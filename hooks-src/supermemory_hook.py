@@ -116,6 +116,7 @@ SHARED_CONTINUITY_SPACES = (
 
 _VERIFIED_REPOS = {
     'github.com/bigsimmo/psychsift': ('psychsift_engineering', 'PsychSift'),
+    'github.com/bigsimmo/database': ('psychsift_engineering', 'PsychSift'),
     'github.com/bigsimmo/ward-flow': ('wardflow_design', 'Ward-Flow'),
     'github.com/bigsimmo/caring-contacts': ('caring_contacts_engineering', 'Caring-contacts'),
     'github.com/bigsimmo/communication': ('communication_engineering', 'Communication'),
@@ -1106,12 +1107,117 @@ def resolve_recall_spaces(primary_ns: str, client: str = 'antigravity') -> list[
     ]
 
 
-def _extract_scored_hits(resp: dict | None, ns: str, conv_or_sid: str, doc_prefix: str) -> list[tuple[float, str, str]]:
+_BRACKET_DATE_RE = re.compile(r'^\s*\[(\d{4}-\d{2}-\d{2})\s*\|')
+_LEADING_DATE_RE = re.compile(r'^(?:\[)?(\d{4}-\d{2}-\d{2})(?:\]|\.|:|\s)')
+_SUPERSEDES_DATE_RE = re.compile(r'\bSupersedes\s+(\d{4}-\d{2}-\d{2})\b', re.IGNORECASE)
+_SUPERSEDES_WORD_RE = re.compile(r'\bSupersedes\b', re.IGNORECASE)
+_STOPWORDS = frozenset({
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'only', 'note',
+    'decision', 'rule', 'supersedes', 'replaced', 'use', 'using', 'via', 'all',
+    'are', 'was', 'were', 'not', 'when', 'must', 'should', 'always', 'never',
+})
+
+
+def _normalize_topic_key(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ''
+    return re.sub(r'[^a-z0-9]+', '-', raw.strip().lower()).strip('-')
+
+
+def _iso_date_prefix(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ''
+    m = re.match(r'^\s*(\d{4}-\d{2}-\d{2})', raw)
+    return m.group(1) if m else ''
+
+
+def _significant_tokens(text: str) -> set[str]:
+    return {
+        tok for tok in re.findall(r'[a-z0-9]{3,}', text.lower())
+        if tok not in _STOPWORDS and not tok.isdigit()
+    }
+
+
+def _parse_hit_supersession_info(item: dict, txt_clean: str) -> dict:
+    meta = item.get('metadata') if isinstance(item.get('metadata'), dict) else {}
+    body = txt_clean
+    date_str = ''
+    topic_key = _normalize_topic_key(meta.get('topic_key') or meta.get('topicKey') or meta.get('topic'))
+
+    if _BRACKET_DATE_RE.match(body) and ']' in body[:160]:
+        header, rest = body.split(']', 1)
+        parts = [p.strip() for p in header.lstrip('[').split('|')]
+        if len(parts) >= 3:
+            date_str = _iso_date_prefix(parts[0])
+            if not topic_key:
+                topic_key = _normalize_topic_key(parts[2])
+            body = rest.lstrip()
+    else:
+        m_lead = _LEADING_DATE_RE.match(body)
+        if m_lead:
+            date_str = m_lead.group(1)
+            body = body[m_lead.end():].lstrip(' .:-')
+
+    if not date_str:
+        date_str = (
+            _iso_date_prefix(meta.get('date'))
+            or _iso_date_prefix(meta.get('timestamp'))
+            or _iso_date_prefix(item.get('updatedAt'))
+            or _iso_date_prefix(item.get('createdAt'))
+        )
+
+    supersedes_date = _iso_date_prefix(meta.get('supersedes_date'))
+    supersedes_id = str(meta.get('supersedes_id') or meta.get('supersedes') or '').strip()
+    m_sup_word = _SUPERSEDES_WORD_RE.search(body)
+    is_superseding = bool(m_sup_word or supersedes_date or supersedes_id)
+    if m_sup_word:
+        m_sup_dt = _SUPERSEDES_DATE_RE.search(body[m_sup_word.start():])
+        if m_sup_dt and not supersedes_date:
+            supersedes_date = m_sup_dt.group(1)
+        after_word = body[m_sup_word.end():]
+        m_ref = re.search(r'\(([^)\s]{2,80})\)', after_word[:80])
+        if m_ref and not supersedes_id:
+            supersedes_id = m_ref.group(1).strip()
+        if ':' in after_word[:100]:
+            body_after_sup = after_word.split(':', 1)[1].strip()
+        else:
+            body_after_sup = after_word.strip()
+    else:
+        body_after_sup = body.strip()
+
+    subject = _normalize_topic_key(meta.get('subject'))
+    if not subject and ':' in body_after_sup[:65]:
+        prefix, rhs = body_after_sup.split(':', 1)
+        if rhs.strip() and '\n' not in prefix and 4 <= len(prefix.strip()) <= 60:
+            cand = _normalize_topic_key(prefix)
+            if len(cand) >= 8 or '-' in cand:
+                subject = cand
+
+    ts_raw = str(meta.get('timestamp') or item.get('updatedAt') or item.get('createdAt') or date_str or '')
+    doc_ids = {
+        str(v).strip()
+        for v in (item.get('documentId'), item.get('customId'), item.get('id'))
+        if isinstance(v, str) and v.strip()
+    }
+    return {
+        'date': date_str,
+        'ts': ts_raw,
+        'topic_key': topic_key,
+        'subject': subject,
+        'is_superseding': is_superseding,
+        'supersedes_date': supersedes_date,
+        'supersedes_id': supersedes_id,
+        'doc_ids': doc_ids,
+        'tokens': _significant_tokens(body_after_sup or txt_clean),
+    }
+
+
+def _extract_hit_records(resp: dict | None, ns: str, conv_or_sid: str, doc_prefix: str) -> list[dict]:
     if not isinstance(resp, dict):
         return []
-    hits: list[tuple[float, str, str]] = []
+    hits: list[dict] = []
     for item in resp.get('results') or []:
-        if item.get('isLatest') is False:
+        if not isinstance(item, dict) or item.get('isLatest') is False:
             continue
         doc_id = str(item.get('documentId') or item.get('customId') or '')
         if conv_or_sid and doc_id == f'{doc_prefix}_{conv_or_sid}':
@@ -1131,8 +1237,93 @@ def _extract_scored_hits(resp: dict | None, ns: str, conv_or_sid: str, doc_prefi
         txt_clean = redact_secrets(txt.strip())[:MAX_RESULT_CHARS]
         raw_sim = item.get('similarity')
         sim = float(raw_sim) if isinstance(raw_sim, (int, float)) else 0.0
-        hits.append((sim, ns, txt_clean))
+        info = _parse_hit_supersession_info(item, txt_clean)
+        hits.append({'sim': sim, 'ns': ns, 'txt': txt_clean, **info})
     return hits
+
+
+def _extract_scored_hits(resp: dict | None, ns: str, conv_or_sid: str, doc_prefix: str) -> list[tuple[float, str, str]]:
+    return [(h['sim'], h['ns'], h['txt']) for h in _extract_hit_records(resp, ns, conv_or_sid, doc_prefix)]
+
+
+def _adjudicate_cross_space_hits(
+    snapshot: dict[str, list[dict]],
+    primary_ns: str,
+) -> dict[str, list[tuple[float, str, str]]]:
+    """Suppress older/superseded entries across spaces when a newer or explicit Supersedes hit matches."""
+    all_hits: list[dict] = []
+    for ns, items in snapshot.items():
+        for idx, h in enumerate(items):
+            ns_prio = 2 if ns == primary_ns else (1 if ns == 'josh_preferences' else 0)
+            all_hits.append({**h, '_idx': (ns, idx), '_ns_prio': ns_prio})
+
+    def _rank(h: dict) -> tuple:
+        return (
+            h['date'],
+            1 if h['is_superseding'] else 0,
+            h['ts'],
+            h['sim'],
+            h['_ns_prio'],
+        )
+
+    suppressed: set[tuple[str, int]] = set()
+    sup_ids = {h['supersedes_id'] for h in all_hits if h['supersedes_id']}
+    if sup_ids:
+        for h in all_hits:
+            if h['doc_ids'] & sup_ids:
+                suppressed.add(h['_idx'])
+
+    by_topic: dict[str, list[dict]] = {}
+    for h in all_hits:
+        if h['_idx'] not in suppressed and h['topic_key']:
+            by_topic.setdefault(h['topic_key'], []).append(h)
+    for group in by_topic.values():
+        if len(group) > 1:
+            winner = max(group, key=_rank)
+            for h in group:
+                if h['_idx'] != winner['_idx']:
+                    suppressed.add(h['_idx'])
+
+    by_subject: dict[str, list[dict]] = {}
+    for h in all_hits:
+        if h['_idx'] not in suppressed and h['subject']:
+            by_subject.setdefault(h['subject'], []).append(h)
+    for group in by_subject.values():
+        if len(group) > 1:
+            distinct_dates = {h['date'] for h in group if h['date']}
+            if len(distinct_dates) > 1 or any(h['is_superseding'] for h in group):
+                winner = max(group, key=_rank)
+                for h in group:
+                    if h['_idx'] != winner['_idx']:
+                        suppressed.add(h['_idx'])
+
+    superseding_hits = [h for h in all_hits if h['_idx'] not in suppressed and h['is_superseding']]
+    for sup_h in superseding_hits:
+        cutoff = sup_h['supersedes_date'] or sup_h['date']
+        if not cutoff:
+            continue
+        for h in all_hits:
+            if h['_idx'] in suppressed or h['_idx'] == sup_h['_idx']:
+                continue
+            if not h['date']:
+                continue
+            if sup_h['supersedes_date'] and h['date'] > sup_h['supersedes_date']:
+                continue
+            if not sup_h['supersedes_date'] and h['date'] >= sup_h['date']:
+                continue
+            shared = sup_h['tokens'] & h['tokens']
+            union = sup_h['tokens'] | h['tokens']
+            if len(shared) >= 2 and union and (len(shared) / len(union) >= 0.25 or len(shared) >= 3):
+                suppressed.add(h['_idx'])
+
+    filtered: dict[str, list[tuple[float, str, str]]] = {}
+    for ns, items in snapshot.items():
+        filtered[ns] = [
+            (h['sim'], h['ns'], h['txt'])
+            for idx, h in enumerate(items)
+            if (ns, idx) not in suppressed
+        ]
+    return filtered
 
 
 def _search_all_spaces(
@@ -1160,14 +1351,14 @@ def _search_all_spaces(
         }
         return ns, api_post(api_key, f'/ns/{ns_esc}/search', body, timeout=RECALL_PER_NS_TIMEOUT_SEC, source=source)
 
-    by_ns: dict[str, list[tuple[float, str, str]]] = {}
+    by_ns: dict[str, list[dict]] = {}
     lock = threading.Lock()
 
     def _worker(ns: str) -> None:
         try:
             _, resp = _query_one(ns)
             if resp:
-                scored = _extract_scored_hits(resp, ns, conv_or_sid, doc_prefix)
+                scored = _extract_hit_records(resp, ns, conv_or_sid, doc_prefix)
                 with lock:
                     by_ns[ns] = scored
         except Exception:
@@ -1184,7 +1375,9 @@ def _search_all_spaces(
         th.join(timeout=rem)
 
     with lock:
-        snapshot = dict(by_ns)
+        raw_snapshot = dict(by_ns)
+
+    snapshot = _adjudicate_cross_space_hits(raw_snapshot, primary_ns)
 
     kept: list[str] = []
     counts: dict[str, int] = {}
@@ -1821,7 +2014,52 @@ def _handle_stop_grok(payload: dict) -> dict:
     return {}
 
 
+_ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local)',
+    re.IGNORECASE,
+)
+_ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
+    r'(?:(?:mcp_)?outlook[_-]local[_-])?outlook_(?:stores|archive_stats)\Z',
+    re.IGNORECASE,
+)
+
+
+def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
+    """Return True if an Antigravity transcript step invoked an outlook-local / mail tool."""
+    calls = obj.get('tool_calls')
+    if not isinstance(calls, list):
+        calls = []
+    # Also inspect step-level tool_name if present without a tool_calls list.
+    step_tool = obj.get('tool_name') or obj.get('toolName')
+    if step_tool:
+        calls = [*calls, {'name': step_tool, 'args': obj.get('args') or obj.get('tool_input')}]
+    for tc in calls:
+        if not isinstance(tc, dict):
+            continue
+        tc_name = str(tc.get('name') or tc.get('tool_name') or tc.get('toolName') or '').strip()
+        args = tc.get('args') or tc.get('arguments') or tc.get('tool_input') or tc.get('input')
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = None
+        server = ''
+        tool = ''
+        if isinstance(args, dict):
+            server = str(args.get('ServerName') or args.get('server_name') or args.get('server') or '').strip().strip('"')
+            tool = str(args.get('ToolName') or args.get('tool_name') or args.get('tool') or '').strip().strip('"')
+        primary_tool = tool or tc_name
+        if primary_tool and _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.search(primary_tool):
+            continue
+        for candidate in (tc_name, tool, f'{server}__{tool}' if server and tool else server):
+            if candidate and _ANTIGRAVITY_PATIENT_TOOL_RE.search(candidate):
+                return True
+    return False
+
+
 def _handle_stop_antigravity(payload: dict) -> dict:
+    if payload.get('subagentType') or payload.get('subagent_type') or payload.get('subagent'):
+        return {}
     if temporary(payload, 'antigravity'):
         return {}
     raw_path = payload.get('transcriptPath')
@@ -1862,6 +2100,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     max_seen_step = last_step
     has_user_input = False
     excluded_turn = bool(state.get('lastTurnExcluded'))
+    turn_start_idx = 0
 
     try:
         with transcript_path.open(encoding='utf-8', errors='replace') as f:
@@ -1879,6 +2118,10 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if not isinstance(idx, int) or idx <= last_step:
                     continue
                 max_seen_step = max(max_seen_step, idx)
+                if _antigravity_step_has_patient_mail_tool(obj):
+                    excluded_turn = True
+                    del captured_turns[turn_start_idx:]
+                    continue
                 source = obj.get('source')
                 if stype == 'USER_INPUT':
                     role = 'user'
@@ -1901,6 +2144,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 cleaned = clean_text(content)
                 is_excluded = _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
                 if role == 'user':
+                    turn_start_idx = len(captured_turns)
                     excluded_turn = is_excluded
                     if excluded_turn:
                         continue

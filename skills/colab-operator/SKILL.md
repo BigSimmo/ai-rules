@@ -1,0 +1,86 @@
+---
+name: colab-operator
+description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
+metadata:
+  owner: ai-rules
+  version: "2.0.0"
+  last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
+---
+
+# Skill: Autonomous Colab Session Operator
+
+> [!CAUTION]
+> **Hard clinical privacy boundary:** Restrict Google Colab to **non-confidential, public, or synthetic data only** (e.g., public clinical literature / `BUCKET_1`, open datasets, de-identified benchmarks, Python stats/charts, ML/GPU prototyping). **Patient-identifiable data, UMRNs, clinical consultation notes, secrets, and WA Health confidential files (`BUCKET_2` / `BUCKET_3`) must stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive.
+
+## When to Auto-Delegate to Colab (Zero User Input)
+Delegate **automatically without asking Josh first** whenever a task involves non-confidential/public/synthetic data AND fits any of:
+1. **GPU/TPU workloads:** PyTorch/CUDA, Transformers, embeddings/rerankers, Whisper, OCR/VLM vision models, fine-tuning, or neural inference.
+2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
+3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
+
+Do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+
+## Route Selection (One Primary, One Fallback)
+1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**
+   - Tools: `colab_status` (balance/sessions, zero cost), `colab_run_script` (**default — ephemeral VM with automatic teardown**), `colab_session_start`, `colab_session_exec`, `colab_session_install`, `colab_session_upload`, `colab_session_download`, `colab_session_ls`, `colab_session_stop`.
+   - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
+2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
+   - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
+   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted Public `BUCKET_1` refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
+3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
+   - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
+   - Automatically translates Windows drive paths (`C:\...`, `D:\...`) to `/mnt/<drive>/...`.
+   - **Cloud Hermes / OpenClaw Cloud (if HTTP hub unavailable):** invoke over Tailscale SSH via `pc 'colab ...'`.
+4. **Interactive Browser Notebook Editing ONLY (`colab-mcp` MCP):**
+   - `colab-mcp` is disabled across headless/local configs by default. Use `open_colab_browser_connection` **only** when Josh explicitly asks to edit a notebook interactively in his browser — never for autonomous background jobs.
+5. **Syncing Notebooks & Exports to Primary AI Storage (`gdrive` CLI -> `josh@stoicable.com`):**
+   - Under `AI-Agent-Storage` (`1zPC7wt0BMqbJRE-SekxEaxUrNMnS_ckq`, shared `writer` with `examinedlearning@gmail.com`):
+     - `Colab-Notebooks`: `1YqFt1njNzu9tvDI9EeMyLKbZ_cKEA0mk` (upload `.ipynb` with `--mime-type "application/vnd.google.colaboratory"`)
+     - `Research-Exports`: `1gjYU9KXAls5dNMWgE2ENeyLwGsmC_sDr`
+     - `Agent-Artifacts`: `18W7Y9Yic7ABL1eLZHYr11LuU1GG0Bxu1`
+   - Bulky datasets / GGUF models / native `drive.mount()`: use `examinedlearning@gmail.com` (`1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`) with `AGY_ACCOUNT=examinedlearning@gmail.com`.
+
+## Hardware Tier Selection & Quotas (Stronger-First Cascade)
+- **GPU cascade order (MANDATORY):** Always try stronger GPU tiers first:
+  **`L4 -> G4 -> A100 -> H100 -> T4`**
+  - `L4` (24 GB VRAM): primary default GPU tier.
+  - `G4` / `A100` / `H100`: step through automatically when `L4` hits its per-type cap (`2`) or capacity refusal (HTTP 503).
+  - `T4` (16 GB VRAM): fallback GPU tier only when `L4 -> G4 -> A100 -> H100` are unavailable/at cap.
+  - **No silent CPU fallback:** Never silently fall back to `"none"` (CPU) when a GPU is requested unless `allow_cpu_fallback=True` is explicitly passed.
+  - `none` (CPU): only for explicitly CPU-intended lightweight Python scripts.
+- **Account concurrency caps (enforced atomically across all agents):**
+  - Max **2 concurrent sessions per GPU type** (at most 2 `L4`, 2 `G4`, 2 `A100`, 2 `H100`, 2 `T4`).
+  - Max **5 active assignments total** across all GPU/CPU types and all agents.
+  - On per-type cap (`2`) or capacity refusal, atomically release the attempted lease slot and step to the next tier in the cascade.
+- **Critical gotcha:** never pass an unrecognised GPU string to raw `colab` CLI (it can fall back to `A100`). Valid GPUs: `L4`, `G4`, `A100`, `H100`, `T4`.
+- **ONNX Runtime CUDA:** GPU runs auto-inject `nvidia/*/lib` directories into `LD_LIBRARY_PATH` (`inject_cuda_ld_path=True`) to avoid missing `libcublasLt.so.*`.
+
+## Execution Patterns
+
+### Pattern A: Ephemeral One-Shot Job (Preferred — Auto-Cleans VM!)
+Use `colab_run_script` (MCP) or `colab run` (CLI). Provisions VM via the atomic lease manager, runs script, captures stdout/stderr/exit code, and releases VM automatically even on error:
+```powershell
+colab run --gpu L4 script.py arg1 arg2
+```
+- `[colab] ...` status goes to **stderr**; script output goes to **stdout**.
+- Always pass isolated `--config` paths when using raw CLI so parallel agents never clobber `~/.config/colab-cli/sessions.json`.
+
+### Pattern B: Persistent Session (Multi-Step Upload -> Run -> Download -> Stop)
+Use only when keeping packages/datasets/kernel state warm across steps:
+1. Provision: `colab_session_start(session="job1", gpu="L4")` or `colab new -s job1 --gpu L4`
+2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
+3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms **`Active assignments: 0`** before reporting completion!
+
+### Never Run Interactively From an Agent
+Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab auth`, or `colab drivemount` from an agent shell — they require a TTY and hang or leak VMs.
+
+## Recovery
+### One expired reservation, no runtime (PC Hermes)
+1. Hold new submissions for the affected workflow and make sure no launch is in flight before preview/apply. The lease lock protects the ledger, not a provider request already sent. Do not use bulk cleanup or runtime stop for this case.
+2. Run `wsl.exe -d Ubuntu --exec python3 -B /mnt/c/Users/joshs/.agents/skills/colab-operator/scripts/lease_cleanup.py <reservation>` via `terminal`. Preview changes nothing. For `eligible`, ask Josh once in the originating chat for approval of the exact reservation and task, unless already expressly approved and still in scope. A fingerprint is not approval. If a PC guard still refuses or times out, report that specific blocker; do not route around it or ask Josh to forward a message.
+3. With approval and the existing guard checks satisfied, run the same command with `--apply <preview fingerprint>`. It rechecks identity, expiry, missing session configs and zero provider assignments/sessions under the existing lock before removing one entry. Require `removed`, then recheck `colab_status`. A changed fingerprint, busy lock or unclear inventory means stop and reconcile, not bulk cleanup. Do not create a real lease to test this; run `scripts/test_lease_cleanup.py` through WSL for fixture verification.
+4. Send one verified receipt to Cloud Hermes through `dispatch-cloud.ps1 -From hermes-local` with a stable idempotency key per cleanup. Include the task, lease, point-in-time inventory and whether launch is authorised separately. Record its run ID, allow a bounded wait for acknowledgement, and don't resend an admitted run. Paperclip writes require valid run context; don't retry a refusal through another identity. Report cleanup, handoff and workload launch as separate outcomes.
+5. If a GPU is rejected for capacity, distinguish that from cleanup failure. Record which jobs were rejected and which ran; do not loop submissions or assume leftover reservations are safe to remove. Use the same exact check and approval path if cleanup is needed.
+- If a VM expires or returns 401/404 mid-session, run `colab_status` (or `/reap` on `:8749`) to prune stale state and recreate cleanly.
+- If a kernel hangs, `colab restart-kernel -s <name>`, or stop and recreate.
+- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop idle sessions (`colab_session_stop(stop_all=true)`).

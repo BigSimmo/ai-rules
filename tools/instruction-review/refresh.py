@@ -280,8 +280,9 @@ def run(preview=False):
         issues.append(filename+' '+category)
     issues = sorted(set(issues))
     count = sum(v=='current' for item in flags.values() for v in item.values())
+    total_sections = sum(len(item) for item in flags.values()) or 18
     summary = (f'JOSA-704 · {now.date()} Perth. Published revision {revision[:12]}. '
-               f'{count}/13 managed sections match on disk. {len(updated)} files updated. '
+               f'{count}/{total_sections} managed sections match on disk. {len(updated)} files updated. '
                f'{len(issues)} local exceptions. Fresh session loading requires native evidence. '
                f"{len(state['fleet'])} delivery routes reviewed. See local receipt for pending routes. Pauses preserved.")
     print(summary)
