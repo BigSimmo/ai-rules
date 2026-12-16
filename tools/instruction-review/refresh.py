@@ -280,7 +280,8 @@ def run(preview=False):
     if new_issues and sys.platform=='win32':
         signal_new(len(new_issues))
     print(json.dumps({'pending':len(state['pending']), 'receipts':list(state.get('published',{}).values())[-8:]}))
-    return int(bool(issues))
+    # A completed review may have advisory findings.
+    return int(bool(set(issues) - {f+' '+c for f, _, c in state.get('wording', [])}))
 
 
 def main():

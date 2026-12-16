@@ -9,12 +9,8 @@ if ((Get-TimeZone).Id -ne $perth.Id) {
     throw "Set the Windows time zone to $($perth.Id) before using this schedule."
 }
 
-# This launcher only starts Python. Prefer the stable Windows inbox path.
-$powerShellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path -LiteralPath $powerShellPath -PathType Leaf)) {
-    $powerShellPath = (Get-Command pwsh.exe -CommandType Application).Source
-}
-$pythonPath = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+$pythonPath = Join-Path (Split-Path (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source) 'pythonw.exe'
+if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) { throw 'Windowless Python is unavailable.' }
 $refreshPath = Join-Path $PSScriptRoot 'refresh.py'
 $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
@@ -30,12 +26,9 @@ if ($daily -le $now) {
 }
 $hourly = $today.AddHours($now.Hour + 1)
 
-$pythonArgument = $pythonPath.Replace("'", "''")
-$refreshArgument = $refreshPath.Replace("'", "''")
-$arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& ' +
-    "'$pythonArgument' -B '$refreshArgument'; exit " + '$LASTEXITCODE"'
+$arguments = '-X utf8 -B "' + $refreshPath + '"'
 $networkQuery = '<QueryList><Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"><Select Path="Microsoft-Windows-NetworkProfile/Operational">*[System[EventID=10000]]</Select></Query></QueryList>'
-$commandXml = [Security.SecurityElement]::Escape($powerShellPath)
+$commandXml = [Security.SecurityElement]::Escape($pythonPath)
 $argumentsXml = [Security.SecurityElement]::Escape($arguments)
 $folderXml = [Security.SecurityElement]::Escape($PSScriptRoot)
 $queryXml = [Security.SecurityElement]::Escape($networkQuery)

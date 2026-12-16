@@ -33,15 +33,9 @@ Assert-That ($triggers.EventTrigger.Subscription -match 'NetworkProfile/Operatio
 Assert-That ($task.Settings.StartWhenAvailable -eq 'true' -and $task.Settings.MultipleInstancesPolicy -eq 'IgnoreNew') 'Expected catch-up and overlap protection.'
 
 $action = $task.Actions.Exec
-$expectedPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path -LiteralPath $expectedPowerShell -PathType Leaf)) {
-    $expectedPowerShell = (Get-Command pwsh.exe -CommandType Application).Source
-}
-$expectedPython = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source.Replace("'", "''")
-$expectedRefresh = (Join-Path $PSScriptRoot 'refresh.py').Replace("'", "''")
-$expectedArguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "& ' +
-    "'$expectedPython' -B '$expectedRefresh'; exit " + '$LASTEXITCODE"'
-Assert-That ($action.Command -eq $expectedPowerShell) 'Expected the stable Windows PowerShell launcher when available.'
+$expectedPython = Join-Path (Split-Path (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source) 'pythonw.exe'
+$expectedArguments = '-X utf8 -B "' + (Join-Path $PSScriptRoot 'refresh.py') + '"'
+Assert-That ($action.Command -eq $expectedPython) 'Expected a single windowless Python interpreter.'
 Assert-That ($action.Arguments -ceq $expectedArguments -and $action.WorkingDirectory -eq $PSScriptRoot) 'Expected hidden non-interactive Python invocation with no refresh arguments.'
 
 # Construct and parse an in-memory definition without registering or running a task.
