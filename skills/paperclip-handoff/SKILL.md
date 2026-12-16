@@ -78,7 +78,7 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 ## 3. Peer notifications
 
 - Use the assignee field to identify the next worker. A mention provides context only. Use an authorised assignment or review request when a response is required. Check for an existing request first.
-- **Blockers & hard lines:** Request a review from `hermes-cloud` (coordinator) on the source issue when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
+- **Blockers & hard lines:** Ask Josh once in the originating chat for decisions reserved to him. Do not require a message to Cloud Hermes, Telegram or another agent first. Request coordination on the source issue only when another worker is actually needed. Coordination cannot grant approval.
 
 ### Broadcast an approved rules release (Windows)
 
