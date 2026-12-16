@@ -145,14 +145,19 @@
         ".agents/skills/paperclip-handoff/SKILL.md",
         ".claude/skills/paperclip-handoff/SKILL.md",
         ".gemini/config/skills/paperclip-handoff/SKILL.md",
-        ".grok/skills/paperclip-handoff/SKILL.md"
+        ".grok/skills/paperclip-handoff/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/paperclip-handoff/SKILL.md",
+        "hermes-cloud-mirror/skills/paperclip-handoff/SKILL.md",
+        ".openclaw-windows-browser/skills/paperclip-handoff/SKILL.md"
       ],
       "known_previous_sha256": [
         "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761",
         "9e9ddfcf5aabe63222ec86b71ede53eaa5ff6a4c44dbedbb9ad6a98259ae6128",
         "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a",
-        "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60"
-      ]
+        "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60",
+        "422df07ca1866c3925b53074e48cbb1f35b1ced7b4af98aaace7e584e4e0d69e"
+      ],
+      "install_if_missing": true
     },
     {
       "name": "smart-agent-allocation",
