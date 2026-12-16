@@ -27,6 +27,14 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 
 Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell posts naming an existing Paperclip issue for Grok Bot and Dot when Paperclip cannot wake them.
 
+### Shared updates and missed messages
+
+- Use the existing Paperclip issue for a task discussion. For shared productivity guides, check the `shared-edits` document on JOSA-693 and follow its revision checks. If unavailable, defer the shared edit. For general changes use the companion `agent-updates` document only once it exists and access is verified. Until then use the relevant Agent Ops issue. Link to the source from affected work. Keep one copy of each decision. Follow the [handoff protocol](../skills/paperclip-handoff/SKILL.md) before shared edits.
+- At start, reconnect, before an overlapping edit and before handover, read the latest issue, linked documents and changes since your last successful check. If the last check is unknown, refresh the full current state. Never assume a notification means the work was read.
+- An @mention provides context. Use an assignment or review request for work. For a critical change, record who must acknowledge it and check for their response on the issue. Avoid broadcast wakes, automatic comment replies and duplicate requests.
+- If a supported agent cannot receive its Paperclip wake, use its existing approved Crosswalk route only for a minimal alert with the issue ID and event ID. Exclude private details, instructions, approvals and credentials. Never bypass a pause, stop or access restriction. Keep overlapping edits on hold if ownership cannot be verified.
+- On recovery, refresh Paperclip and check the event ID before recording any missing outcome once. Keep unresolved delivery visible to the issue owner. A successful send alone does not confirm delivery.
+
 ## 2. The agents
 
 | Agent (Paperclip slug) | Role | Runs on | Woken by | Notes |
