@@ -1,0 +1,150 @@
+"""Build an offline delivery queue from the roster policy and local receipts."""
+
+import hashlib
+import json
+import os
+import re
+import runpy
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+HOME = Path.home()
+HERE = Path(__file__).resolve().parent
+CONFIG = HERE if (HERE / "sync-contract.json").is_file() else HERE.parents[1]
+STATE = HOME / "AppData/Local/AgentInstructionReview/state/latest.json"
+SNAPSHOT = HOME / "hermes-cloud-inbox/status/cloud-snapshot.json"
+RELEASE_CACHE = HOME / "ai-rules-sync"
+MAX_AGE = timedelta(hours=1)
+
+# The ten seats are the Paperclip Agent Ops roster. Routes describe where their
+# separate receipts come from. This reader neither dispatches nor assigns work.
+ROUTES = {
+    "Antigravity": "managed Windows sections; Antigravity native receipt",
+    "Hermes Local": "managed Windows sections; Hermes Local native receipt",
+    "Claude Code": "managed Windows sections; Claude Code native receipt",
+    "Grok Bot": "manual pause; no automated delivery",
+    "Hermes Cloud": "local Hermes status mirror; Hermes Cloud native receipt",
+    "Dot": "manual ChatGPT Dot; Paperclip binding and Dot native receipt",
+    "OpenClaw Cloud": "local Hermes status mirror; OpenClaw gateway native receipt",
+    "OpenClaw Local": "native OpenClaw Local receipt",
+    "Codex": "managed Windows sections; Codex native receipt",
+    "Claude Desktop": "interactive Claude Desktop native receipt",
+    "Gemini CLI": "managed Windows sections; Gemini CLI native receipt",
+    "Grok CLI": "managed Windows sections; Grok CLI native receipt",
+    "Copilot CLI": "managed Windows sections; Copilot CLI native receipt",
+    "Codex Cloud": "manual hosted Codex receipt",
+    "Claude hosted": "manual hosted Claude receipt",
+    "Notion custom agents": "manual Notion agent receipt",
+    "ChatGPT web": "manual web client receipt",
+    "Gemini web": "manual web client receipt",
+    "Cursor GUI": "manual target; installation unverified",
+}
+MANAGED_PATHS = {
+    "Claude Code": ".claude/CLAUDE.md",
+    "Codex": ".codex/AGENTS.md",
+    "Antigravity": ".gemini/GEMINI.md",
+    "Gemini CLI": ".gemini/GEMINI.md",
+    "Copilot CLI": ".copilot/copilot-instructions.md",
+    "Grok CLI": ".grok/rules/josh-shared-core.md",
+    "Hermes Local": "AppData/Local/hermes/SOUL.md",
+}
+CLOUD_NAMES = ("Hermes Cloud", "OpenClaw Cloud")
+
+
+def _mapping(path):
+    try:
+        if path.is_symlink():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _fresh(timestamp, now):
+    if not isinstance(timestamp, str):
+        return False
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and timedelta(0) <= now - parsed <= MAX_AGE
+
+
+def _core_fingerprint(revision):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        return None
+    # Use the local object database. Forbid all Git transports, including lazy fetches.
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    try:
+        result = subprocess.run(
+            ["git", "-c", "protocol.allow=never", "cat-file", "blob", f"{revision}:core.md"],
+            cwd=RELEASE_CACHE, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=8,
+        )
+        if result.returncode == 0 and result.stdout:
+            core = result.stdout.decode("utf-8").replace("\r\n", "\n").rstrip("\n") + "\n"
+            return hashlib.sha256(core.encode("utf-8")).hexdigest()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def inventory(revision: str, *, local_receipt: dict | None = None) -> dict:
+    """Return route and proof states for this exact revision, without network use."""
+    now = datetime.now(timezone.utc)
+    records = {
+        name: {
+            "status": "manual-pause" if name == "Grok Bot" else "pending",
+            "route": route,
+            "installed": "unverified",
+            "native_runtime": "unverified",
+            "pending_revision": revision,
+        }
+        for name, route in ROUTES.items()
+    }
+
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        return records
+
+    receipt = _mapping(STATE) if local_receipt is None else local_receipt
+    if receipt.get("revision") == revision and _fresh(receipt.get("checked_at"), now):
+        contract = _mapping(CONFIG / "sync-contract.json")
+        sections = receipt.get("sections")
+        blocks = contract.get("blocks")
+        if isinstance(sections, dict) and isinstance(blocks, list):
+            for name, path in MANAGED_PATHS.items():
+                expected = {block["name"] for block in blocks if block["target"] == path}
+                observed = sections.get(path)
+                # "updated" is a plan result. Only a post-write/current readback counts.
+                if expected and isinstance(observed, dict) and all(
+                    observed.get(section) == "current" for section in expected
+                ):
+                    records[name].update(status="installed", installed="verified")
+
+    snapshot = _mapping(SNAPSHOT)
+    checker_path = CONFIG / "rules-rollout.py"
+    if not snapshot or not checker_path.is_file():
+        return records
+    checker = runpy.run_path(str(checker_path))
+    if not checker["_valid_snapshot_for_receipts"](snapshot, now):
+        return records
+    fingerprint = _core_fingerprint(revision)
+    if fingerprint is None:
+        return records
+
+    rows = [(name, "Unknown", "Unverified", "") for name in CLOUD_NAMES]
+    rows = checker["apply_hermes_snapshot_fallback"](rows, snapshot, fingerprint, now)
+    rows = checker["native_cloud_rows"](rows, snapshot, revision, fingerprint, now)
+    for name, installed, runtime, _ in rows:
+        if installed == "Differs":
+            records[name].update(status="drift", installed="differs")
+        elif runtime == "Native prompt match":
+            records[name].update(
+                status="verified", installed="verified",
+                native_runtime="verified", pending_revision=None,
+            )
+        elif installed == "Matches core":
+            records[name].update(status="installed", installed="verified")
+    return records
