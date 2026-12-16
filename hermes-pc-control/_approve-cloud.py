@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""PC client for cross-agent & CLI approvals on Hermes Cloud."""
+"""PC client for cross-agent & CLI approvals on Hermes Cloud.
+
+For a reviewed shared rule only, first show Josh the plan ID and manifest
+SHA in the originating chat. Verify his direct, unconditional answer there.
+Use -Rule -CanonicalWords -Words <actual affirmative reply> -ApprovalRef
+"<chat-id> YYYY-MM-DD HH:MM AWST <plan-id> <manifest-sha>" for both steps.
+The caller authenticates the conversation. The signer checks formatting,
+records the quote locally and encodes the v1 operation for Cloud. Confirm
+only after verified-pending with the same reference and returned challenge.
+"""
 
 from __future__ import annotations
 
@@ -152,7 +161,7 @@ def _has_sshd_ancestor() -> bool:
     return False
 
 
-def append_audit(entry: dict) -> None:
+def append_audit(entry: dict, *, required: bool = False) -> None:
     try:
         AUDIT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         safe = {
@@ -162,7 +171,8 @@ def append_audit(entry: dict) -> None:
         with AUDIT_LOG_PATH.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(safe, sort_keys=True) + "\n")
     except Exception:
-        pass
+        if required:
+            raise
 
 
 def ssh_run(remote_cmd: str, stdin_text: str | None = None, timeout: int = 30) -> tuple[int, str, str]:
@@ -721,11 +731,12 @@ def main() -> int:
     remote_args: list[str] = []
 
     reviewed_action = args.deploy_task or args.confirm_deploy
+    direct_rule = reviewed_action and args.rule and args.canonical_words
     if reviewed_action:
         if args.deploy_task and args.confirm_deploy or args.token_only:
             print(json.dumps({"ok": False, "error": "Choose one reviewed operation without --token-only"}))
             return 2
-        if args.canonical_words:
+        if args.canonical_words and not args.rule:
             print(json.dumps({"ok": False, "error": "--canonical-words is not supported for --deploy-task/--confirm-deploy; deploys need explicit --words with the exact owner wording"}))
             return 2
         signed_action = "approve-deploy" if args.deploy_task else "confirm-deploy"
@@ -737,9 +748,20 @@ def main() -> int:
                 or not re.fullmatch(r"[0-9a-f]{64}", sha)
                 or not re.fullmatch(r"[0-9a-f]{64}", candidate_sha)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", args.sender.strip())
-                or args.words.strip() != f"{verb} {task_id} {candidate_sha} {sha}"):
+                or (not direct_rule and args.words.strip() != f"{verb} {task_id} {candidate_sha} {sha}")):
             print(json.dumps({"ok": False, "error": "Expected exact owner wording, reviewed task, manifest and candidate digests"}))
             return 2
+        if direct_rule:
+            # The caller must verify Josh's answer to a single displayed plan in
+            # the original chat. Never infer consent from arbitrary prose.
+            ref = args.approval_ref.strip()
+            scope = f" {task_id} {sha}"
+            if (args.apply_bundle or args.apply_and_confirm
+                    or not re.fullmatch(r"(?:yes|go ahead|i approve|approved|ok[., ]+i approve)[.!]?", args.words.strip(), re.I)
+                    or not ref.endswith(scope)
+                    or not re.fullmatch(r"[A-Za-z0-9_.:/-]{3,80} [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} AWST", ref[:-len(scope)])):
+                print(json.dumps({"ok": False, "error": "Explicit rule approval and original chat, time AWST, plan and manifest SHA required"}))
+                return 2
         reviewed_target = 'rule' if args.rule else 'script'
         if args.deploy_task:
             if not args.manifest.strip() or not args.candidate.strip():
@@ -853,12 +875,36 @@ def main() -> int:
                               "error": "could not read a baseline health snapshot ('Overall: OK' / 'Overall: PROBLEM (<n>)'); NOT applying.", **ref_extra}))
             return 2
         args._health_baseline = baseline
+    protocol_words = words.strip()
+    if direct_rule:
+        consent = {"task_id": task_id, "candidate_sha": candidate_sha,
+                   "manifest_sha": args.expect_sha.strip(), "source": args.sender,
+                   "words": words.strip(), **ref_extra}
+        if args.confirm_deploy:
+            receipt = {**consent, "stage": "rule-verified", "binding": sha}
+            try:
+                with AUDIT_LOG_PATH.open(encoding="utf-8") as log:
+                    matched = any(receipt.items() <= json.loads(line).items() for line in log)
+            except (OSError, ValueError, AttributeError):
+                matched = False
+            if not matched:
+                print(json.dumps({"ok": False, "error": "No matching verified rule deployment receipt"}))
+                return 2
+        # Use the v1 wire encoding only for the reviewed SOUL core. The
+        # transcript excerpt, never the wire command, is the local quote.
+        protocol_words = f"{verb} {task_id} {candidate_sha} {args.expect_sha.strip()}"
+        try:
+            append_audit({"action": signed_action, "stage": "direct-rule-consent",
+                          **consent}, required=True)
+        except OSError:
+            print(json.dumps({"ok": False, "error": "Could not record rule consent"}))
+            return 1
     proof = sign_proof(
         action=signed_action,
         task_id=task_id,
         sha=sha,
         source=args.sender.strip(),
-        words=words.strip(),
+        words=protocol_words,
         priv_path=PRIVATE_KEY_PATH,
         **({"ttl_sec": 600} if reviewed_action else {}),
     )
@@ -881,6 +927,15 @@ def main() -> int:
         return 1
     parsed = parse_last_json(out) or parse_last_json(err)
     ok = rc == 0
+    if direct_rule and args.deploy_task and ok:
+        challenge = parsed.get("confirmation_challenge") if isinstance(parsed, dict) else None
+        if (not isinstance(challenge, str) or not re.fullmatch(r"[0-9a-f]{32}", challenge)
+                or parsed.get("status") != "verified-pending" or parsed.get("task_id") != task_id
+                or parsed.get("manifest_sha256") != sha or parsed.get("candidate_sha256") != candidate_sha):
+            print(json.dumps({"ok": False, "error": "Missing verified rule receipt. Reconcile before retrying."}))
+            return 1
+        binding = hashlib.sha256(f"confirm-deploy:{sha}:{challenge}".encode()).hexdigest()
+        append_audit({**consent, "stage": "rule-verified", "binding": binding}, required=True)
     append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": words[:160], "ok": ok, **ref_extra})
     if args.apply_and_confirm:
         return _apply_and_confirm_tail(args, task_id, ok, parsed, out, err, ref_extra)

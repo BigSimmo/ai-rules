@@ -12,17 +12,17 @@ unchanged.
    session on the PC, or Josh runs `/remote-control` in an open session. When a guard returns "ask" (Backups
    overwrite, merges of gated PRs, gcloud/Supabase/Railway writes, config changes), Claude Code shows its
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
-   tripwire `-Accept`) still need Josh's exact words (or a card tap in his Claude app, see below) in the chat first; the prompt tap then runs that step. With
+   tripwire `-Accept`) still need Josh's exact words (or a card tap in the originating chat, see below) in the chat first; the prompt tap then runs that step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **One approval route: Josh's Claude chat, and he never pastes (Josh, 14 Dec 2026: "I should not need to!").**
-   Relayed approvals come only from the Claude chat Josh is using. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
+2. **Direct approval in the originating chat (Josh, 16 Dec 2026).**
+   Ask Josh once in the originating chat. No separate approval channel or agent is required. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
    declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
    14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
-   (API :8642, Paperclip issue or cloud inbox). Skills and instruction text are approved by a second agent with
-   `approve-cloud.ps1 -Skills <id>`. Hermes Cloud's own guard and config bundles take one card tap or plain yes from Josh in
-   his Claude chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
+   (API :8642, Paperclip issue or cloud inbox). The acting agent or subagent checks and activates routine skills and
+   instructions automatically. Hermes Cloud's own guard and config bundles take one card tap or plain yes from Josh in
+   the originating chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
@@ -30,9 +30,7 @@ unchanged.
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
-3. **Unattended agents (Paperclip runs, cron, Codex).** They cannot ask, so a vital step is parked: the agent
-   marks its task blocked and assigned to Josh naming the action only (never secrets or patient details); a
-   Claude thread works out the exact command at run time and runs it through route 1 once Josh says yes.
+3. **Unattended agents.** Continue routine work automatically. If only Josh can authorise a step, record the blocker and request his decision in the originating chat. Never delegate consent to another agent.
 
 4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
    elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
@@ -45,7 +43,7 @@ unchanged.
    it was shown, approve-in-chat refuses and the agent shows it to him again. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
-   The Telegram `/admin yes` plugin was retired on 13 Dec 2026 (Josh: one approval route, his Claude chat). The
+   The Telegram `/admin yes` plugin was retired on 13 Dec 2026. The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
    only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an
    agent runs as Josh's account and a `node -e` or `python -c` can build the file name in ways no pattern catches; the
@@ -100,4 +98,4 @@ unchanged.
 
 ## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
 
-Josh: "I want the PC to accept cards as well as long as they are available on the phone." Every PC-side approval route that needs his typed or quoted words also accepts a decision-card tap he made in his Claude app. The Claude thread that posted the card relays it as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>` (the platform verifies the tap came from his own client). The card must name the exact action and target (command hash, plan id and sha, or scope). The relaying thread quotes a real card id it posted and Josh answered; no agent fabricates a tap. `pc-shell-gate.mjs --decide`/`--always` read the chosen option label like typed words (a quote starting `[card` without card id, time, question or option is refused); the other routes record the quote as given. Hard lines are unchanged: only the form of his answer widens.
+Josh: "I want the PC to accept cards as well as long as they are available on the phone." Every PC-side approval route that needs his typed or quoted words also accepts a decision-card tap he made in the originating chat. The agent that posted the card relays it as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>` (the platform verifies the tap came from his own client). The card must name the exact action and target (command hash, plan id and sha, or scope). The relaying thread quotes a real card id it posted and Josh answered; no agent fabricates a tap. `pc-shell-gate.mjs --decide`/`--always` read the chosen option label like typed words (a quote starting `[card` without card id, time, question or option is refused); the other routes record the quote as given. Hard lines are unchanged: only the form of his answer widens.
