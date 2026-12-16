@@ -12,6 +12,19 @@ from contextlib import closing
 from pathlib import Path
 
 
+def checked_directory(directory):
+    directory = directory.resolve()
+    repo_root = Path(__file__).resolve().parents[2]
+    reserved = ("/appdata/local/hermes", "/backups", "/.codex")
+    if (
+        any(folder in directory.as_posix().lower() for folder in reserved)
+        or directory == repo_root
+        or repo_root in directory.parents
+    ):
+        raise SystemExit(f"Refusing unsafe work_dir: {directory}")
+    return directory
+
+
 def report_directory():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", type=Path, help="Directory for the JSON report")
@@ -20,17 +33,15 @@ def report_directory():
     args = parser.parse_args()
     if args.work_dir is None:
         return None
-    directory = args.work_dir.resolve()
-    repo_root = Path(__file__).resolve().parents[2]
-    if directory == repo_root or repo_root in directory.parents:
-        parser.error("report directory must be outside the repository")
+    directory = checked_directory(args.work_dir)
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
 
 REPORT_DIR = report_directory()
-scratch = tempfile.TemporaryDirectory(prefix="suite3-sqlite-")
-WORK = Path(scratch.name)
+temp_root = checked_directory(Path(tempfile.gettempdir()))
+scratch = tempfile.TemporaryDirectory(prefix="suite3-sqlite-", dir=temp_root)
+WORK = checked_directory(Path(scratch.name))
 db_path = WORK / "synth_state.db"
 
 # Seed synthetic WAL DB (zero live data)
