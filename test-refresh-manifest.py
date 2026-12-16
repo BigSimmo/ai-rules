@@ -48,6 +48,14 @@ class ScopedRefreshTests(unittest.TestCase):
             refresh.main()
         return json.loads(self.manifest.read_text(encoding='utf-8'))
 
+    def test_windows_checkout_row_is_owned_by_relative_selector(self):
+        fixture = json.loads(self.manifest.read_text(encoding='utf-8'))
+        fixture['tracked_files'][0]['path'] = r'C:\Users\joshs\ai-rules\selected.txt'
+        self.manifest.write_text(json.dumps(fixture), encoding='utf-8')
+        result = self.run_refresh('--write', '--reviewed', 'synthetic scoped file', '--path', 'selected.txt')
+        self.assertEqual(result['tracked_files'][0]['sha256'], self.sha((self.root / 'selected.txt').read_bytes()))
+        self.assertEqual(result['tracked_files'][1], fixture['tracked_files'][1])
+
     def test_scoped_write_preserves_other_dirty_row_and_source_identity(self):
         result = self.run_refresh('--write', '--reviewed', 'synthetic owned file', '--path', 'selected.txt')
         self.assertEqual(result['tracked_files'][0]['sha256'], self.sha((self.root / 'selected.txt').read_bytes()))

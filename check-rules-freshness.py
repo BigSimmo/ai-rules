@@ -3,7 +3,7 @@
 No shell execution, network, model/provider calls, configuration reads or writes.
 Exit 0: equal with explicit loading gaps; 1: drift; 2: blocked/invalid structure.
 """
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import datetime
 import hashlib
 import json
@@ -27,9 +27,13 @@ MIXED_OWNERSHIP_TARGETS = {
 
 def selected_checkout_path(path, checkout):
     """Read a rules worktree's reviewed bytes, retaining exact external targets."""
-    value=Path(path)
-    try:return Path(checkout)/value.relative_to(LIVE_RULES)
-    except ValueError:return value
+    try:
+        relative = PureWindowsPath(path).relative_to(PureWindowsPath(LIVE_RULES))
+    except ValueError:
+        return Path(path)
+    if '..' in relative.parts:
+        raise ValueError('Rules path escapes the selected checkout')
+    return Path(checkout).joinpath(*relative.parts)
 
 sha = lambda data: hashlib.sha256(data).hexdigest()
 result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),

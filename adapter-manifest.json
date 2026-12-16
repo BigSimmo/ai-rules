@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "6a6381bbb478c94023e7491d0e8a0bd48351fe01fa7c8ffcf37fb77a0577198c",
+    "sha256": "2ff9a706243e55c9012fe78d0c58d91f85546c8373dc0406c6d6e0475f773f81",
     "core_sha256": "af940c8185e77ff6754bae9e919e6de6005d128b13a76c9684699edb4b2049a0",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "136fba1bccff0b8f1a0411cd8b3b4368713dc5fd1b57d6d86bae5178d47f8f23",
+    "detail_sha256": "7cbaf736c8e2c2f2b80586eecdd49629de7cca35026e7492f6bc75c51e634a34",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "6a6381bbb478c94023e7491d0e8a0bd48351fe01fa7c8ffcf37fb77a0577198c"
+      "sha256": "2ff9a706243e55c9012fe78d0c58d91f85546c8373dc0406c6d6e0475f773f81"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "136fba1bccff0b8f1a0411cd8b3b4368713dc5fd1b57d6d86bae5178d47f8f23"
+      "sha256": "7cbaf736c8e2c2f2b80586eecdd49629de7cca35026e7492f6bc75c51e634a34"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1165,7 +1165,7 @@
     "approved_public_sha256": "b1844d20d99c25ac59992fb2a642f3d1ca99b3d8af63c54d576e576e851c8d22",
     "reviewed_private_sections_sha256": {
       "core": "82c61487004af8cca597b7f3dc9d72a9edff7be37d8db123a4596d0d17a1605b",
-      "detail": "136fba1bccff0b8f1a0411cd8b3b4368713dc5fd1b57d6d86bae5178d47f8f23"
+      "detail": "7cbaf736c8e2c2f2b80586eecdd49629de7cca35026e7492f6bc75c51e634a34"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1470,7 +1470,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-12-15",
+  "last_updated": "2026-12-16",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1482,10 +1482,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-15T23:51:22Z",
-    "reviewed": "D-05. Codex and independent reviewers checked routing and ordinary PR wording, with two public lines changed. Private projection comparison covers disclosure only. No historical policy ratification.",
+    "utc": "2026-12-16T00:00:24Z",
+    "reviewed": "Only date the historical model example and clarify the outage condition; no portable content, policy, core, or installed evidence changes.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md: 6cf69d1848a4 -> b1844d20d99c"
+      "source_master.sha256: 6a6381bbb478 -> 2ff9a706243e",
+      "source_master.detail_sha256: 136fba1bccff -> 7cbaf736c8e2",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6a6381bbb478 -> 2ff9a706243e",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 136fba1bccff -> 7cbaf736c8e2",
+      "public_projection.reviewed_private_sections: {'core': '82 -> {'core': '82"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

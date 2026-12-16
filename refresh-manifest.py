@@ -33,6 +33,10 @@ ROOT = Path(__file__).resolve().parent
 
 def local(path):
     value = Path(path)
+    if not value.is_absolute() and PureWindowsPath(path).is_absolute():
+        mapped = checkout_path(path)
+        if mapped is not None:
+            return mapped
     if not value.is_absolute():
         return ROOT / value
     try:
