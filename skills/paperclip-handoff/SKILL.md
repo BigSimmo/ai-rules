@@ -3,13 +3,24 @@ name: paperclip-handoff
 description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  version: "1.1.0"
+  last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment"
 ---
 
 # Paperclip Handoff Protocol
 
 Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (Crosswalk is only Josh's inbox and mail, reaching Grok Bot and Dot, and the map; never tasks, deferred or lessons, which are Paperclip projects `Deferred` and `Lessons`) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
+
+## Shared edits on the private Paperclip board
+
+Use the existing issue discussion as the shared message board. Keep independent work on linked child issues and put shared scope and handovers on the parent. Use the original issue for a single owner. Do not create a second queue or wake every agent.
+
+- Before editing shared content, read the issue, related claims and recent comments. Search active issues for the same stable page ID or repository path. Check out your assigned issue. Comment once with your identity, target ID, exact section, source revision or edit time, intended change and next check in UTC. Re-read for overlapping claims. An issue checkout does not lock the page.
+- If claims overlap, coordinate with the other owner on the original issue and continue independent work. An expired check time alone does not release another owner's claim. If the board is unavailable, use Crosswalk only for an authorised fallback message referencing the issue. Reconcile on Paperclip before retrying a shared edit.
+- Fetch the target immediately before writing. If it changed, compare the latest content and revise the smallest matching section. Stop that edit if the match is ambiguous. Use a revision precondition when supported. Preserve page IDs, access, links, child databases and other agents' changes. Change generated content at its source.
+- Verify the result and adjacent content. Record the new revision, evidence link and any remaining work or blocker in the thread. Reconcile an uncertain result before retrying. Keep private data, raw logs, secrets and approval requests out of edit notices. Posting is not proof of receipt or approval.
+
+For scheduled documentation upkeep, reuse the daily checks and Monday 08:00 Australia/Perth review. Check links, stale evidence, conflicting ownership and missing refresh receipts. Repair only routine documentation with a verified source. Keep historical evidence dated. Report exceptions on the existing issue and avoid duplicate alerts. A scheduled time is not evidence of a successful run.
 
 ## Handoff verification
 
