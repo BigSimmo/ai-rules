@@ -16,9 +16,11 @@ fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base)
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json'):
+for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
+             'tools/instruction-review/managed_sections.py'):
+    (source / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / name, source / name)
-(source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
+(source / 'codex-subagent-rule.md').write_text('OLD POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')
 target = home / '.codex/AGENTS.md'
@@ -51,6 +53,13 @@ def publish_fixture():
 # A local file remote exposes the fixture's published branch without network access.
 git('init', '-q', '-b', 'main')
 git('remote', 'add', 'origin', source.as_posix())
+# Only a known release snapshot qualifies for automatic replacement.
+git('commit', '--allow-empty', '-qm', 'Initial fixture')
+git('checkout', '-qb', 'old-policy')
+publish_fixture()
+git('checkout', '-q', 'main')
+git('merge', '--no-ff', '-qm', 'Release previous policy', 'old-policy')
+(source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
 publish_fixture()
 
 def run(*args):
