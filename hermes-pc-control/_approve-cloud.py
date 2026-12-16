@@ -757,7 +757,7 @@ def main() -> int:
             ref = args.approval_ref.strip()
             scope = f" {task_id} {sha}"
             if (args.apply_bundle or args.apply_and_confirm
-                    or not re.fullmatch(r"(?:yes|i approve|approved|ok[., ]+i approve)[.!]?", args.words.strip(), re.I)
+                    or not re.fullmatch(r"(?:yes|go ahead|i approve|approved|ok[., ]+i approve)[.!]?", args.words.strip(), re.I)
                     or not ref.endswith(scope)
                     or not re.fullmatch(r"[A-Za-z0-9_.:/-]{3,80} [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} AWST", ref[:-len(scope)])):
                 print(json.dumps({"ok": False, "error": "Explicit rule approval and original chat, time AWST, plan and manifest SHA required"}))
