@@ -6,6 +6,11 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+tracked_fixtures = subprocess.run(
+    ['git', '-C', str(ROOT), 'ls-files', '--', 'implementation/sync-fixtures'],
+    check=True, capture_output=True,
+)
+assert not tracked_fixtures.stdout, 'generated sync fixtures must stay out of the Git index'
 WINDOWS_BASH = Path('C:/Program Files/Git/bin/bash.exe')
 BASH = str(WINDOWS_BASH) if WINDOWS_BASH.is_file() else shutil.which('bash')
 if BASH is None:

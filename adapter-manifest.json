@@ -576,7 +576,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "fb0278ad9ba6824047ab86b3d64a2f9579651cefc86484c69bcc8e4c811732c2"
+      "sha256": "ab06dd924343ca4a8ccc0f79ac36fa9a353d91afb2015b06501637b358a668fd"
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
