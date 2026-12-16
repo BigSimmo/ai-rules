@@ -54,6 +54,75 @@ for _p in (REPO_ROOT, HERE):
 import hardstops  # noqa: E402  (shared vital fence)
 import patient_filter  # noqa: E402  (shared patient filter)
 
+
+def _windows_status_lines() -> list[str]:
+    """Read native counters without starting PowerShell or contacting WMI."""
+    import ctypes
+
+    class FileTime(ctypes.Structure):
+        _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (name, ctypes.c_uint64) for name in (
+                "total", "available", "page_total", "page_available",
+                "virtual_total", "virtual_available", "extended_available",
+            )
+        ]
+
+    fields = ("uptime hours", "cpu load %", "memory free GB")
+    try:
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (AttributeError, OSError):
+        return [f"{field}: unavailable (native API unavailable)" for field in fields]
+
+    def tick():
+        fn = api.GetTickCount64
+        fn.argtypes = []
+        fn.restype = ctypes.c_uint64
+        return f"{fn() / 3_600_000:.1f}"
+
+    def memory():
+        fn = api.GlobalMemoryStatusEx
+        fn.argtypes = [ctypes.POINTER(MemoryStatus)]
+        fn.restype = ctypes.c_int
+        data = MemoryStatus()
+        data.length = ctypes.sizeof(data)
+        if not fn(ctypes.byref(data)) or not 0 <= data.available <= data.total or not data.total:
+            raise ValueError("invalid native memory sample")
+        gib = 1024 ** 3
+        return f"{data.available / gib:.1f} of {data.total / gib:.1f}"
+
+    def cpu():
+        fn = api.GetSystemTimes
+        fn.argtypes = [ctypes.POINTER(FileTime)] * 3
+        fn.restype = ctypes.c_int
+
+        def sample():
+            counts = [FileTime() for _ in range(3)]
+            if not fn(*(ctypes.byref(entry) for entry in counts)):
+                raise ValueError("OS CPU sample failed")
+            return [(entry.high << 32) | entry.low for entry in counts]
+
+        start = sample()
+        time.sleep(0.12)
+        end = sample()
+        idle, kernel, user = [current - previous for previous, current in zip(start, end)]
+        total = kernel + user  # Windows kernel time includes idle time.
+        if not 0 <= idle <= total or kernel < 0 or user < 0 or not total:
+            raise ValueError("invalid native CPU sample")
+        return f"{100 * (total - idle) / total:.1f}"
+
+    result = []
+    for field, probe in zip(fields, (tick, cpu, memory)):
+        try:
+            result.append(f"{field}: {probe()}")
+        except (AttributeError, OSError, ValueError, OverflowError):
+            result.append(f"{field}: unavailable (native metric failed)")
+    return result
+
+
+
 SERVER_NAME = "dot-pc-door"
 SERVER_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2025-06-18"
@@ -608,18 +677,7 @@ class Door:
             f"system disk free: {free // (1024 ** 3)} GB of {total // (1024 ** 3)} GB",
         ]
         if platform.system() == "Windows":
-            ps = (
-                "$o=Get-CimInstance Win32_OperatingSystem;"
-                "$c=(Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average;"
-                "'uptime hours: '+[math]::Round(((Get-Date)-$o.LastBootUpTime).TotalHours,1);"
-                "'cpu load %: '+$c;"
-                "'memory free GB: '+[math]::Round($o.FreePhysicalMemory/1MB,1)+' of '+[math]::Round($o.TotalVisibleMemorySize/1MB,1)"
-            )
-            try:
-                out = subprocess.run(self.shell + [ps], capture_output=True, text=True, timeout=30)
-                lines.append(out.stdout.strip())
-            except (OSError, subprocess.TimeoutExpired):
-                lines.append("cpu/memory: unavailable")
+            lines.extend(_windows_status_lines())
         return "\n".join(lines)
 
     def _principal(self) -> dict:
