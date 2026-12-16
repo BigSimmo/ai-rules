@@ -18,8 +18,8 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 - Historical, 14 Dec 2026 05:38. The earlier non-deploying PR policy called for a separate agent's `REVIEW: APPROVE <sha>` and reserved rule-text PR merges for Josh. Use the current PR authority above.
 - Workflow record, 14 Dec 2026 14:11. The GitHub Actions workflow `agent-approved-merge.yml` and `scripts/agent_approved_merge.py` were added as an execution route. The workflow's exact-head approval comment, green checks, draft status, `josh-merge` label, and protected-path controls apply when using that route. Use the canonical `/pr` route where available and permitted. The workflow, its tests and classifiers stay owner-gated. The same change introduced collision-free estate ledger IDs (`EE-YYYYMMDD-HHMMSSxx`); old IDs remain valid.
 - 14 Dec 2026 05:38: agents may commit unsigned in agent repos (local setting only, never global).
-- 13 Dec 2026 18:01: Hermes Cloud's own setting changes go through Josh's Apply and Confirm lines in his Claude chat, signed on the PC by Claude.
-- 13 Dec 2026 10:33: a relayed approval comes only from Josh's Claude chat.
+- 16 Dec 2026 (supersedes the Claude-only approval route of 13–14 Dec). Ask once in the original chat. Josh's direct answer there counts. The acting agent handles required signed proofs internally, including Apply and Confirm for the exact Cloud plan id and sha shown to Josh. No second chat or user relay.
+- Approval applies only to the action shown. A changed target or digest requires a new decision.
 - 12 Dec 2026: no Telegram approvals for any agent.
 - 12 Dec 2026 08:53: questions to Josh go as decision cards, always with the question and options also in plain text; plain-text answers count.
 

@@ -16,14 +16,14 @@ JOSA-551 staging needed Josh to paste a Stage sentence into that chat. Staging c
    reports the pending id / PLAN id and sha256. It never demands Josh's confirmation in its own chat for staging.
 2. **Routine activation, no Josh step.** Skills and agent instruction text follow Josh's 12 Dec 2026 rule. An agent other than
    the stager reviews the diff, approves with `approve-cloud.ps1 -Skills <id>` (PC side), and reports in one line.
-3. **Hermes Cloud guard/config bundles: one tap.** Josh taps a card (or says yes) in his Claude chat naming the plan id and
+3. **Hermes Cloud guard/config bundles: one tap.** Josh taps a card (or says yes) in the originating chat naming the plan id and
    sha. The thread runs `approve-cloud.ps1 -ApplyBundle PLAN-x -Manifest M -ExpectSha S -ApplyAndConfirm -ApprovalRef
    "<chat, card id, time>"` (PR 444): it builds the canonical lines itself, applies, waits for the health check and sends a
    freshly signed Confirm; if health fails it does not confirm and the guard auto-reverts. The signed payload is unchanged
-   (`operator_words` = canonical line, `source` = agent name); where and when Josh tapped is kept in the PC audit log
-   (`approvals-audit.jsonl`), which Hermes cannot read. A new sha needs a new tap. Every other hard line (WA Health sends stay
+   (`operator_words` = canonical line, `source` = agent name); where and when Josh approved is kept in the PC audit log
+   (`approvals-audit.jsonl`), which Hermes cannot read. A new sha needs a new approval. Every other hard line (WA Health sends stay
    draft-only, clinical sign-off, patient data, secrets, deploys, billing, unrecoverable deletes) keeps its own rule.
-4. **No impersonation.** A relayed approval quotes a real tap or message from Josh in his Claude chat with time and target. No
+4. **No impersonation.** A relayed approval quotes a real tap or message from Josh in the originating chat with time and target. No
    agent signs a hard-line action without one.
 
 ## Message to Hermes Cloud
@@ -36,7 +36,7 @@ Send via `dispatch-cloud.ps1`:
 > candidate guard/config bundles or diffs, do it and report the pending id or PLAN id and sha256. Never ask Josh to confirm
 > or paste in your own chat for staging. (2) Skills and instruction text: an agent other than the stager approves with
 > `approve-cloud.ps1 -Skills <id>`; no Josh step. (3) Your guard and config.yaml bundles: keep accepting the PC-signed proof
-> exactly as your guard does now; the Claude thread signs only after Josh's tap in his Claude chat. Never require Josh to type
+> exactly as your guard does now; the originating agent signs only after Josh's tap in the originating chat. Never require Josh to type
 > in your chat, Telegram or Desktop. Every other hard line keeps its own rule. (4) Never accept an agent's own say-so as
 > Josh's. Please save a copy of /opt/data/SOUL.md first, then update the part of SOUL.md outside the shared-core markers, and
 > your own memory, to remove any rule that makes you demand Josh's words in your own chat for staging. Reply in one line with
