@@ -33,7 +33,39 @@ class Delivery(unittest.TestCase):
         with d.lock(self.p/'lock'):
             with self.assertRaisesRegex(ValueError,'lock busy'):
                 with d.lock(self.p/'lock',timeout=.01): self.fail('entered busy lock')
-        self.assertFalse((self.p/'lock').exists())
+        self.assertTrue((self.p/'lock').is_file())
+        with d.lock(self.p/'lock'):
+            pass
+
+    def test_killed_sync_releases_os_lock(self):
+        import subprocess
+        import sys
+
+        lock_path = self.p/'lock'
+        ready_path = self.p/'ready'
+        code = """\
+from pathlib import Path
+import sys, time, sync_delivery
+with sync_delivery.lock(Path(sys.argv[1])):
+    Path(sys.argv[2]).touch()
+    time.sleep(30)
+"""
+        process = subprocess.Popen(
+            [sys.executable, '-B', '-c', code, str(lock_path), str(ready_path)], cwd=ROOT,
+        )
+        try:
+            deadline = d.time.monotonic() + 10
+            while not ready_path.exists() and process.poll() is None and d.time.monotonic() < deadline:
+                d.time.sleep(.01)
+            self.assertTrue(ready_path.exists())
+            with self.assertRaisesRegex(ValueError, 'lock busy'):
+                with d.lock(lock_path, timeout=.01):
+                    self.fail('entered another process lock')
+        finally:
+            process.kill()
+            process.wait(timeout=10)
+        with d.lock(lock_path, timeout=.1):
+            pass
     def test_sources_rechecked_before_each_replace(self):
         source=self.p/'source'; source.write_bytes(b'original')
         def replace(src,dst):

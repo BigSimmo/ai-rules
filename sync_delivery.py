@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
+import argparse, contextlib, errno, hashlib, json, os, stat, subprocess, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
@@ -223,17 +223,50 @@ def temporary(p,data):
     return Path(name)
 
 @contextlib.contextmanager
-def lock(path,timeout=2):
+def lock(path, timeout=2):
+    """Use a stable OS lock file so a crashed sync releases its lock automatically."""
     safe_path(path)
-    deadline=time.monotonic()+timeout
-    while True:
-        try:
-            safe_path(path); path.mkdir(); break
-        except FileExistsError:
-            if time.monotonic()>=deadline: raise ValueError(f'live sync lock busy; no takeover: {path}')
-            time.sleep(.05)
-    try: yield
-    finally: path.rmdir()
+    deadline = time.monotonic() + timeout
+    busy = f'live sync lock busy; no takeover: {path}'
+    if path.is_dir():
+        # A pre-upgrade mkdir lock has no owner record. Its state is ambiguous.
+        raise ValueError(busy)
+
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as exc:
+        if path.is_dir():
+            raise ValueError(busy) from exc
+        raise
+    with os.fdopen(descriptor, 'r+b', buffering=0) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f'not a regular sync lock file: {path}')
+        if os.name == 'nt':
+            import msvcrt
+
+            def try_lock():
+                # Windows can lock the first byte even when the sentinel is empty.
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def try_lock():
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        while True:
+            try:
+                try_lock()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError(busy) from exc
+                time.sleep(min(.05, remaining))
+        # Keep the sentinel inode stable for contenders; close releases the OS lock.
+        yield
 
 def apply(sources,items,replace=os.replace):
     staged=[]; applied=[]; retained=[]
@@ -360,7 +393,8 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
-        with lock(home/'.rules-sync-lock'):
+        home_lock = contextlib.nullcontext() if root.resolve() == home.resolve() else lock(home/'.rules-sync-lock')
+        with home_lock:
             revision=source_check(root) if not sandbox and source_check else None
             return execute(revision)
 

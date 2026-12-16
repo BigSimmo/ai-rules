@@ -32,3 +32,6 @@ tools/pc-checklist/**/done/
 # Rendered estate ledger view: generated locally by ledger/estate_ledger.py, never versioned
 # (it changed on every append and conflicted on every open PR). The JSONL is the source of truth.
 /ledger/ESTATE-EDITS-LEDGER.md
+
+# Persistent OS lock for cooperating delivery clients
+/.rules-sync-lock
