@@ -367,7 +367,7 @@ class SyncCloudFastTests(unittest.TestCase):
                     0,
                 )
             if cmd[0] == "ssh":
-                # The live SOUL.md is unchanged until Josh's Apply and the signed Confirm.
+                # The live SOUL.md is unchanged until Josh's approval and signed activation.
                 return _cp(self._default_ssh_out(soul_sha=old_soul))
             if "--rules-sha" in cmd:
                 return _cp(json.dumps({"ok": True, "sha256": old_soul, "multiple_blocks": False}))
@@ -384,6 +384,8 @@ class SyncCloudFastTests(unittest.TestCase):
             {"plan": "PLAN-Rules-Sync-1", "sha256": staged_sha, "status": "awaiting-apply-approval"},
         )
         self.assertIn(f"STAGED PLAN-Rules-Sync-1 {staged_sha}", scf.format_human_report(res))
+        self.assertIn("one scoped decision", scf.format_human_report(res))
+        self.assertNotIn("then a Confirm card", scf.format_human_report(res))
 
     def test_rules_apply_fallback_without_staged_line_still_needs_live_match(self) -> None:
         old_soul = "1" * 64

@@ -1277,8 +1277,8 @@ def format_human_report(payload: dict[str, Any]) -> str:
     staged = payload.get("staged_apply")
     if staged:
         lines.append(
-            f"STAGED {staged['plan']} {staged['sha256']} (not live yet): post Josh one Apply card naming this "
-            "plan id and full sha, then a Confirm card."
+            f"STAGED {staged['plan']} {staged['sha256']} (not live yet): show the plan ID and full SHA in the "
+            "original chat for one scoped decision. Verify signed activation with -Check."
         )
     for act in payload.get("pending_actions") or payload.get("all_pending_actions") or []:
         tag = "NEW" if act.get("is_new") else "EXISTING"
