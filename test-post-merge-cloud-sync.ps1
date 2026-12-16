@@ -61,7 +61,7 @@ if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fail.flag'))) {
 if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'child-five.flag'))) { 'fixture child exit 5'; exit 5 }
 if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'staged.flag'))) {
   'STAGED_PLAN=<full plan id>'
-  'STAGED PLAN-Rules-Sync-1 ' + ('ab' * 32) + ' (not live yet): post Josh one Apply card naming this plan id and full sha, then a Confirm card. Run -Check after.'
+  'STAGED PLAN-Rules-Sync-1 ' + ('ab' * 32) + ' (not live yet): show the plan ID and full SHA in the original chat for one scoped decision. Verify signed activation with -Check.'
   exit 0
 }
 if ($Check) { 'MATCH    Hermes Cloud and OpenClaw Cloud both report the current rules' } else { 'cloud reported the expected fingerprint' }
