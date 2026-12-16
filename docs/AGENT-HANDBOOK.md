@@ -9,7 +9,7 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Kind of thing | One home | Never put it in |
 | --- | --- | --- |
 | Agent tasks, requests to agents, hand-offs, proof | Paperclip issue, one owner (company Josh Agents, `JOSA-n`) | Crosswalk, Notion, chat-only promises |
-| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Josh answers only in his Claude project chat. | Crosswalk owner tasks, Telegram, separate pop-ups |
+| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Ask Josh once in the originating chat. Record the answer there and update the issue without creating a second approval step. | Crosswalk owner tasks, Telegram, separate pop-ups |
 | Deferred and someday agent/system work | Paperclip `Deferred` project, one issue per item with a revisit date | Crosswalk, Notion, memory |
 | Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
 | Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
@@ -31,7 +31,7 @@ Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell
 
 | Agent (Paperclip slug) | Role | Runs on | Woken by | Notes |
 | --- | --- | --- | --- | --- |
-| Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the **(moving)** cloud worker [now: PC worker] | Own guard: config changes need Josh's Apply line in his Claude chat |
+| Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the **(moving)** cloud worker [now: PC worker] | For a guard or config bundle, show the plan ID and SHA in the originating chat. Josh answers there and the acting agent handles the PC proof. |
 | Hermes Local (`hermes-local`) | Backup coordinator; Hermes Mail (sorting, drafts) | Josh's PC | PC worker | WA Health mail is draft-only |
 | Claude Code (`claude-cli`) | Builder and reviewer for Codex when independent review is needed | PC; cloud sessions | PC worker; Claude project threads | |
 | Codex (`codex`) | Builder and reviewer for other agents when independent review is needed | PC; Codex cloud | PC worker | |
@@ -41,7 +41,7 @@ Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
 | Antigravity, Grok Bot | Paused | | | Do not assign |
 
-Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work) for routine PRs. When independent review is required, a different agent reviews the exact head. Use `REVIEW: APPROVE <full sha>` where the applicable workflow calls for it.
+Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Routine eligible merges need green checks and resolved threads. Request an independent review when risk warrants one. Follow any additional checks that the repository enforces.
 
 ## 3. What is guarded, in plain words (the vital set)
 
@@ -67,7 +67,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 | Level | Covers | How |
 | --- | --- | --- |
 | Green | Reversible work in scope and routine non-deploying PR merges after required checks pass and review threads are resolved, within the repository's rules | Act and report the result |
-| Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in his Claude chat; Claude records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
+| Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in the originating chat. The acting agent records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
 | Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
 
 (Amber is the rule in [global-rules.md](../global-rules.md) section 1, "Plan approvals".)
