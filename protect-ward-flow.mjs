@@ -549,13 +549,60 @@ const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|
 // Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
 // invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
 const PROD_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish',
-  'cmd', 'powershell', 'pwsh', 'env', 'exec', 'eval', 'source', '.', 'xargs', 'nohup', 'sudo', 'time', 'timeout', 'start', 'start-process', 'invoke-expression', 'iex', 'call', '&', 'command', 'busybox', 'wsl']);
+  'cmd', 'powershell', 'pwsh', 'env', 'exec', 'eval', 'source', '.', 'xargs', 'nohup', 'sudo', 'time', 'timeout', 'start', 'start-process', 'invoke-expression', 'iex', 'call', '&', 'command', 'busybox', 'wsl', 'uv']);
+const PROD_JS_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn']);
+const PROD_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'powershell', 'pwsh', 'cmd']);
+const PROD_EVAL_WRAPPERS = new Set(['eval', 'iex', 'invoke-expression']);
 const PROD_DYNAMIC_RE = /[$`%]|<\(|>\(/;
 function prodStmtRunsProgram(stmt, shell) {
   const toks = stmt.split(/\s+/).filter(Boolean);
   const p = programOf(toks);
   if (!p) return false;
   return PROD_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program) || /^["'$`(]/.test(toks.find(t => !/^\w+=/.test(t)) || '');
+}
+function prodStmtUsesJsRunner(stmt, shell, depth = 0) {
+  if (depth > 4) return null;
+  for (const tokens of segments(stmt, shell)) {
+    const p = programOf(tokens);
+    if (!p) continue;
+    if (PROD_JS_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program)) return p;
+    if (PROD_SHELLS.has(p.program)) {
+      const idx = p.args.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
+      if (idx >= 0 && p.args[idx + 1] !== undefined) {
+        const inner = prodStmtUsesJsRunner(p.args.slice(idx + 1).join(' '), p.program === 'cmd' ? 'powershell' : p.program, depth + 1);
+        if (inner) return inner;
+      }
+    }
+    if (PROD_EVAL_WRAPPERS.has(p.program) && p.args.length) {
+      const inner = prodStmtUsesJsRunner(p.args.join(' '), shell, depth + 1);
+      if (inner) return inner;
+    }
+    if (PROD_RUNNERS.has(p.program)) {
+      for (let i = 0; i < p.args.length; i++) {
+        const sub = path.win32.basename(path.posix.basename(p.args[i])).toLowerCase().replace(/\.exe$/, '');
+        if (PROD_JS_RUNNERS.has(sub) || /prod\.mjs["']?$/i.test(sub)) {
+          return { program: sub, args: p.args.slice(i + 1) };
+        }
+        if (PROD_SHELLS.has(sub)) {
+          const innerArgs = p.args.slice(i + 1);
+          const innerShell = sub === 'cmd' ? 'powershell' : sub;
+          const idx = innerArgs.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
+          if (idx >= 0 && innerArgs[idx + 1] !== undefined) {
+            const inner = prodStmtUsesJsRunner(innerArgs.slice(idx + 1).join(' '), innerShell, depth + 1);
+            if (inner) return inner;
+          }
+          if (p.program === 'start-process' || p.program === 'start') {
+            const argIdx = innerArgs.findIndex(a => /^-(?:argumentlist|args)$/i.test(a));
+            if (argIdx >= 0 && innerArgs[argIdx + 1] !== undefined) {
+              const inner = prodStmtUsesJsRunner(`${sub} ${innerArgs.slice(argIdx + 1).join(' ')}`, innerShell, depth + 1);
+              if (inner) return inner;
+            }
+          }
+        }
+      }
+    }
+  }
+  return null;
 }
 function prodGlobMatches(arg) {
   if (!/[*?\[]/.test(arg) || !/\.mjs/i.test(arg)) return false;
@@ -571,16 +618,28 @@ function prodSwitchRefusal(text, stmts, shell) {
     if (!hasProd) {
       // indirect: variable/substitution/glob in the script path of a runner, in a command that also names prod
       if (mentions && PROD_DYNAMIC_RE.test(st)) return true;
-      // A runner whose script path is unresolved (an inherited `$P`, `%P%`, a substitution) given a switch word.
-      const toks = st.split(/\s+/).filter(Boolean);
-      const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
-      if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
-      // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
-      // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
-      const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
-      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
+      if (prodStmtUsesJsRunner(st, shell)) {
+        // A JS runner whose script path is unresolved (an inherited `$P`, `%P%`, a substitution) given a switch word.
+        const toks = st.split(/\s+/).filter(Boolean);
+        const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
+        if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
+        // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
+        // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
+        const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
+        if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
+      }
       if (st.split(/\s+/).some(prodGlobMatches)) return true;
       continue;
+    }
+    const jsRunner = prodStmtUsesJsRunner(st, shell);
+    if (jsRunner) {
+      const evalIdx = jsRunner.args.findIndex(a => /^(?:-e|--eval|-p|--print)$/i.test(a));
+      const firstPos = jsRunner.args.findIndex(a => !a.startsWith('-'));
+      const hasInlineSpawnOrImport = /(?:\b(?:exec|spawn|fork|system|getBuiltinModule|child_process|dlopen|Command|binding)|createRequire\b|\brequire\b|\bimport\b)/i.test(st);
+      const hasSwitchToken = /(?:^|[\s"'`,(\[])(?:open|on|off|close)(?=$|[\s"'`),\];])/i.test(st);
+      if (evalIdx >= 0 && (firstPos < 0 || evalIdx < firstPos) && !hasSwitchToken && !hasInlineSpawnOrImport) {
+        continue;
+      }
     }
     if ((st.match(/prod\.mjs/gi) || []).length > 1) return true;
     if (mentions && runners.some(r => r !== st && PROD_DYNAMIC_RE.test(r))) return true;
@@ -1068,14 +1127,17 @@ export function estopDecision(rawOrPayload, opts = {}) {
   const texts = [command, norm, ...enc.decoded];
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
-  const prodTexts = [...texts, ...texts.map(t => t.replace(/["'\\]/g, ''))];
-  for (const text of prodTexts) {
-    if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(text)) continue;
+  // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
+  for (const text of texts) {
+    const strippedText = text.replace(/["'\\]/g, '');
+    if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(strippedText)) continue;
     const nested = [...text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)]
       .flatMap(m => statements(m[1] ?? m[2] ?? m[3] ?? '', shell));
     const prodNonRO = [...statements(text, shell), ...nested]
       .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
-    if (prodSwitchRefusal(text, prodNonRO, shell)) {
+    if (!prodNonRO.length) continue;
+    const strippedStmts = prodNonRO.map(st => st.replace(/["'\\]/g, ''));
+    if (prodSwitchRefusal(text, prodNonRO, shell) || prodSwitchRefusal(strippedText, strippedStmts, shell)) {
       return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` and a plain literal `prod.mjs status` (no variables, substitutions or hidden quoting).';
     }
   }
