@@ -206,9 +206,11 @@ to stdout instead. Both emit the heading `## Sources` (`--style plain` emits
 `Sources:`).
 
 **What `--min-coverage` counts.** Coverage is
-`sentences with declared provenance / prose sentences`. A prose sentence is a
-non-empty line fragment of 4+ words after the Sources block, headings (`#`),
-table rows (`|`), and fenced code are dropped; blockquote markers are stripped.
+`sentences with declared provenance / prose sentences`. The checker counts
+punctuated sentences, including short ones, and unpunctuated fragments of 4+
+words. It excludes the Sources block, headings (`#`), table rows (`|`), and
+fenced code, and strips blockquote markers. A provenance marker immediately
+after terminal punctuation belongs to the preceding sentence.
 Provenance is declared by either a `[n]` citation or an `[unverified]` marker,
 so a sentence carrying both counts once. Run `verify` without a threshold first
 and read the `info: stats:` line to see the counts before picking a number.
