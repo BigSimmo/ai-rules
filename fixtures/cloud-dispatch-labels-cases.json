@@ -28,6 +28,11 @@
     {"text": "Never share the UMRN list with John Citizen.", "expect": "patient_umrn", "why": "two capitalised words veto"},
     {"text": "No UMRN in reports. Ask about the UMRN column.", "expect": "patient_umrn", "why": "second mention is not an exclusion"},
     {"text": "Exclude, after reviewing all the notes and the many other things listed here, the UMRN list.", "expect": "patient_umrn", "why": "exclusion word more than 8 words before"},
+    {"text": "Skip Supermemory in private chats; a UMRN/MRN next to a likely patient name is masked or refused on store/send routes; stamp source/date.", "expect": null, "why": "core.md L24 enforcement predicate after UMRN"},
+    {"text": "UMRNs are redacted before dispatch.", "expect": null, "why": "trailing enforcement predicate"},
+    {"text": "UMRNs must not be logged.", "expect": null, "why": "trailing exclusion cue"},
+    {"text": "UMRN 123456 is masked.", "expect": "patient_umrn", "why": "data veto blocks real UMRN even with enforcement predicate"},
+    {"text": "John Citizen UMRN is masked.", "expect": "patient_umrn", "why": "name veto blocks patient name even with enforcement predicate"},
     {"text": "Keep it clean.", "expect": null, "why": "no hit"}
   ]
 }

@@ -127,10 +127,10 @@ const CONFIG = loadGuardConfig();
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
 const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process|mcp__Windows-MCP__Shell|mcp__Windows-MCP__PowerShell)$/i;
-const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
+const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp|context7(?:_context7)?|deepwiki)$/i;
 // These servers are not browsers, but they take URLs and they may never be a way round the sensitive-site and
 // port-9222 denies, so those two checks always run for them whether or not a browser keyword appears in the call.
-const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
+const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|sentry|hermes)$/i;
 const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
 // The sanctioned agent-vault connector (agentvault/agentvault-mcp.mjs; Josh's decision, 3 Dec 2026). It is the one
 // explicit allow entry for vault access: matched only from the tool's own mcp__agentvault__ prefix (whole name), and only
@@ -227,7 +227,7 @@ function getToolContext(payload) {
   const claimedServers = new Set();
   // Known names are matched case-insensitively and with underscores inside them (mcp_external_agents_query,
   // MCP_hermes_fetch). Matching a name only adds checks; no claimed name can grant an exemption.
-  const single = /^mcp_{1,2}(external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes|gmail|mail)(?=_)/i.exec(rawToolName);
+  const single = /^mcp_{1,2}(external[-_]?agents|edge[-_]?hub|sentry|hermes|gmail|mail)(?=_)/i.exec(rawToolName);
   if (single) claimedServers.add(single[1]);
   for (const v of [prefixServer, serverName, outerInput.ServerName, outerInput.serverName, outerInput.server_name, input.ServerName, input.serverName, input.server_name]) {
     if (typeof v === 'string' && v.trim()) claimedServers.add(v.trim());

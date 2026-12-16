@@ -211,7 +211,7 @@
     },
     {
       "id": "spending.standing_allowances",
-      "capability": "Use included subscriptions and standing allowances (Supermemory plan limit, Composio US$10/mo, Crosswalk US$10/mo, Browser Use Cloud with no weekly cap, MiniMax fallback)",
+      "capability": "Use included subscriptions and standing allowances under working-rules.md §8. No per-run caps. Browser Use and Composio US$2 balance alerts and Railway 50/75/90% alerts are advisory. No automatic top-ups. MiniMax is the sole paid fallback.",
       "level": "allowed",
       "applies_to": [
         "all-agents"
@@ -242,7 +242,7 @@
     },
     {
       "id": "ops.gateway_restart_window",
-      "capability": "One graceful restart of an OpenClaw or Hermes gateway (cloud or local) between 02:00 and 04:00 AWST when that service is idle, at most once per service per night, followed by the post-restart health and model-drift check and a receipt to the main Grok Bot",
+      "capability": "Use a sanctioned graceful OpenClaw or Hermes gateway restart when required by the current task. Notify Josh in one line. Prefer a quiet moment. No fixed time window or nightly cap.",
       "level": "allowed",
       "applies_to": [
         "all-agents",
@@ -257,7 +257,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-04",
-      "notes": "Josh approved M08 as '2-4 AM idle restart rule' and 'Ok go ahead with all your recommendations' (11:55-11:56 PM AWST 4 Dec 2026). Idle means no active sessions or runs. For a PC-local restart, Josh must not be using the PC. Outside the window, or if the service is not idle, still needs Josh's yes. Does not authorise config, key, auth, model or hook changes, re-auth/sign-in, doctor --fix, update repair, reset, a second restart the same night, or a whole-PC reboot. A failed deep check does not authorise a restart outside the window."
+      "notes": "R87 in working-rules.md §5a supersedes the former overnight window. Check activity first, verify health, hooks and model drift afterwards and provide the required receipt. A failed check does not authorise another restart. Stopping a gateway or a restart unrelated to the task requires Josh’s approval. This grants no additional authority over configuration, authentication, models, hooks, repair, reset or reboot."
     },
     {
       "id": "pc.monitor.read_and_open",

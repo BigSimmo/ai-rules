@@ -406,7 +406,7 @@ try {
   }
 
   // These MCP servers get no exemption from the sensitive-site or port-9222 denies, in any session.
-  for (const srv of ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes']) {
+  for (const srv of ['external-agents', 'edge-hub', 'sentry', 'hermes']) {
     for (const env of [hermesInteractiveEnv, hermesHeadlessEnv]) {
       r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, env);
       assert.equal(r.status, 2, `${srv} sensitive site must stay denied: ${r.stdout} ${r.stderr}`);
@@ -416,11 +416,20 @@ try {
       assert.equal(JSON.parse(r.stdout).action, 'block');
     }
   }
+  // context7 and deepwiki are docs/repo-Q&A servers (exempt from URL/sensitive-origin blocking).
+  for (const [tool, input] of [
+    ['mcp__context7__query_docs', { libraryId: '/gov/au', query: 'my.gov.au auth flow' }],
+    ['mcp__deepwiki__ask_question', { repoName: 'org/repo', question: 'https://health.wa.gov.au docs' }],
+  ]) {
+    r = run('antigravity', { tool_name: tool, tool_input: input });
+    assert.equal(r.status, 0, `${tool} docs query must allow: ${r.stdout}`);
+    assert.equal(r.stdout.trim(), '');
+  }
 
-  // Each of the six names is checked on its own, whatever the tool is called, and a spoofed server name never relaxes a check.
+  // Each of the four names is checked on its own, whatever the tool is called, and a spoofed server name never relaxes a check.
   const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
-  const sixServers = ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes'];
-  for (const srv of sixServers) {
+  const fourServers = ['external-agents', 'edge-hub', 'sentry', 'hermes'];
+  for (const srv of fourServers) {
     assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__navigate`, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${srv} sensitive site`);
     assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${srv} port 9222 with no browser keyword`);
     assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://mail.health.wa.gov.au/owa' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
@@ -546,7 +555,7 @@ try {
   }
 
   // Single-underscore and mixed-case server names, including names that contain an underscore.
-  for (const tool of ['mcp_external_agents_query', 'mcp_edge_hub_query', 'mcp_hermes_fetch', 'MCP_hermes_fetch', 'Mcp_Sentry_query', 'mcp_context7_query', 'mcp__External_Agents__query', 'MCP__edge-hub__query', 'mcp_deepwiki_ask']) {
+  for (const tool of ['mcp_external_agents_query', 'mcp_edge_hub_query', 'mcp_hermes_fetch', 'MCP_hermes_fetch', 'Mcp_Sentry_query', 'mcp__External_Agents__query', 'MCP__edge-hub__query']) {
     assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${tool} 9222`);
     assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `${tool} sensitive`);
   }
@@ -582,7 +591,7 @@ try {
   }
 
   // Single-underscore names and the ServerName envelope also trigger the always-on checks (they only ever add checks).
-  for (const srv of sixServers) {
+  for (const srv of fourServers) {
     assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `mcp_${srv}_ single underscore 9222`);
     assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `mcp_${srv}_ single underscore sensitive`);
     for (const key of ['ServerName', 'serverName', 'server_name']) {
@@ -699,6 +708,7 @@ try {
       'hermes', 'hermes chat', 'hermes -c', 'hermes --resume abc123', 'hermes -p work chat', 'hermes chat -q "hi"', 'hermes acp', 'hermes-acp',
       'hermes kanban run t1', 'hermes gateway run', 'hermes config set approvals.mode off',
       'C:\\Users\\joshs\\AppData\\Local\\hermes\\venv\\Scripts\\hermes.exe chat', '& "C:\\Users\\joshs\\AppData\\Local\\hermes\\venv\\Scripts\\hermes.exe"',
+      "python -c \"import subprocess; subprocess.run(['C:\\\\Users\\\\joshs\\\\AppData\\\\Local\\\\hermes\\\\venv\\\\Scripts\\\\hermes.exe'])\"",
       'python -m hermes_cli', 'py -3 -m hermes_cli.main chat', 'bash -lc "hermes chat"', 'cmd /c hermes', 'powershell -NoProfile -ExecutionPolicy Bypass -Command "hermes"',
       'iex "hermes chat"', 'env FOO=1 hermes', 'nohup hermes &', 'timeout 600 hermes chat', 'sudo -E hermes', 'script -q -c hermes /dev/null', 'unbuffer hermes',
       'winpty hermes', "expect -c 'spawn hermes; interact'", "tmux new-session -d 'hermes chat'", "tmux send-keys -t main 'hermes' Enter", "ssh pc 'hermes chat'",
@@ -731,7 +741,7 @@ try {
     // Mentioning, reading or inspecting Hermes, and its one-shot and read-only commands, still pass.
     const fine = [
       'hermes --help', 'hermes chat --help', 'hermes --version', 'hermes status', 'hermes doctor', 'hermes dump > bundle.txt', 'hermes gateway status',
-      'hermes --profile default gateway status', 'hermes skills install official/research/rss-feeds', 'hermes cron list', 'hermes sessions list',
+      'hermes --profile default gateway status', 'hermes skills install official/research/rss-feeds', 'hermes cron list', 'hermes sessions list', 'hermes sessions refresh-prompts',
       'hermes chat --oneshot -Q --query-file C:/tmp/q.txt', 'hermes chat -q "hi" -Q', 'hermes -z "summarise today"',
       'rg -n "hermes chat" docs', 'cat ~/.hermes/config.yaml', 'Get-Process hermes', 'echo "hermes chat"', 'ls hermes_cli', 'git log --oneline -- hermes-profile.md',
       'git commit -m "hermes: document chat"', 'which hermes', 'Get-Command hermes', 'python -m pytest tests/hermes', 'grep -r hermes .', "ssh pc 'Get-Process hermes'",
@@ -739,6 +749,10 @@ try {
       // argv-form spawns must look at the full argument list, not only the executable.
       "python -c \"import subprocess; subprocess.run(['hermes', 'status'])\"",
       "python -c \"import subprocess; subprocess.run(['hermes', '--help'])\"",
+      // Directory paths ending in \hermes without an executable extension/subcommand are not binary launches.
+      "python -c \"import subprocess; subprocess.run(['C:\\\\Users\\\\joshs\\\\AppData\\\\Local\\\\hermes'])\"",
+      "node -e \"const exec = 1; const d = 'C:\\\\Users\\\\joshs\\\\AppData\\\\Local\\\\hermes'\"",
+      "Start-Process 'C:\\Users\\joshs\\AppData\\Local\\hermes'",
     ];
     for (const [host, shape] of Object.entries(shapes)) {
       for (const c of fine) {
@@ -1111,6 +1125,38 @@ try {
     });
     assert.equal(r.status, 0, `adapter must allow approved batch targetPath: ${r.stdout} ${r.stderr}`);
     assert.equal(r.stdout.trim(), '');
+  }
+
+  // Regression: isDirectoryLikeHermesPath must allow real directories, reject extensionless files and .cmd/.bat/.exe shims,
+  // and UNSAFE_MCP_TARGET_RE must detect camelCase verbs like get_deleteFile while allowing get_deployment_status.
+  {
+    const hermesDir = join(tmp, 'hermes-dir');
+    mkdirSync(hermesDir);
+    const dirBin = join(hermesDir, 'hermes');
+    mkdirSync(dirBin);
+    r = run('hermes', { tool_name: 'terminal', args: { command: dirBin } });
+    assert.equal(r.status, 0, `actual hermes directory path must allow: ${r.stdout}`);
+
+    const shimBase = join(tmp, 'hermes-shim');
+    mkdirSync(shimBase);
+    const extless = join(shimBase, 'hermes');
+    writeFileSync(extless, '#!/bin/sh\necho hi\n');
+    r = run('hermes', { tool_name: 'terminal', args: { command: extless } });
+    assert.equal(r.status, 2, `extensionless file named hermes must block: ${r.stdout}`);
+
+    const cmdBase = join(tmp, 'hermes-cmd-dir');
+    mkdirSync(cmdBase);
+    const cmdShim = join(cmdBase, 'hermes');
+    writeFileSync(`${cmdShim}.cmd`, '@echo off\r\n');
+    r = run('hermes', { tool_name: 'terminal', args: { command: cmdShim } });
+    assert.equal(r.status, 2, `hermes.cmd shim without extension must block: ${r.stdout}`);
+
+    r = run('antigravity', { tool_name: 'mcp__supabase__get_deployment_status', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp, HERMES_PROD_OPEN_PATH: join(tmp, 'no-prod-open.json') });
+    assert.equal(r.status, 0, `supabase get_deployment_status must allow: ${r.stdout}`);
+    assert.equal(r.stdout.trim(), '');
+
+    r = run('antigravity', { tool_name: 'mcp__supabase__get_deleteFile', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp, HERMES_PROD_OPEN_PATH: join(tmp, 'no-prod-open.json') });
+    assert.equal(r.status, 2, `supabase get_deleteFile must not allow as read-only: ${r.stdout}`);
   }
 
   const log = readFileSync(logPath, 'utf8');

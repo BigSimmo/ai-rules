@@ -1393,8 +1393,14 @@ function shellWriteLeaseDecision(command, cwd, payload, shells) {
   return null;
 }
 
+function splitCamelTarget(target) {
+  return String(target || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2');
+}
 const READ_ONLY_MCP_TARGET_RE = /^(?:get|list|search|read|fetch|query|describe|view|show|check|inspect|status|whoami|who_am_i|resolve)(?:[-_]|$)|_(?:get|list|search|read|status|info|view)$/i;
-const UNSAFE_MCP_TARGET_RE = /(?:delete|remove|send|exec|run|write|create|update|merge|deploy|push|drop|purge|reset|proxy|workbench|bash|eval|cancel)/i;
+const _UNSAFE_MCP_TARGET_RAW_RE = /(?:^|[-_.:/])(?:delete|remove|send|exec(?:ute)?|run|write|create|update|merge|deploy|redeploy|push|drop|purge|reset|proxy|workbench|bash|eval|cancel)(?:$|[-_.:/])/i;
+const UNSAFE_MCP_TARGET_RE = { test: target => _UNSAFE_MCP_TARGET_RAW_RE.test(splitCamelTarget(target)) };
 const GCLOUD_SHELL_META_RE = /[;|&><`\r\n$]|\$\(/;
 const GCLOUD_BLOCKED_TOKENS = new Set([
   'secrets', 'secretmanager', 'kms', 'iam', 'organizations', 'infra-manager',
@@ -1729,7 +1735,8 @@ export function hermesRecipientsAreOwnAgents(innerArgs, env = process.env) {
 // Josh, 10 Dec 2026: read-only SQL (SELECT / EXPLAIN / SHOW, one statement, no data-modifying CTE) on Supabase execute_sql needs no prompt.
 // Deliberately conservative: comments, dollar-quoting, E'' strings, a second statement, INTO, locking clauses, EXPLAIN ANALYZE and any
 // write / DDL / admin keyword or side-effecting function outside a string literal all fall back to the existing prompt.
-const SQL_WRITE_WORD_RE = /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|current_setting|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b/i;
+const SQL_WRITE_WORD_RE = /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment\s+on|security|discard|load|import|nextval|setval|set_config|current_setting|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b/i;
+const SQL_SECRET_IDENT_RE = /\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\./i;
 export function isReadOnlySql(query) {
   if (typeof query !== 'string') return false;
   const sql = query.trim();
@@ -1749,7 +1756,16 @@ export function isReadOnlySql(query) {
       i = j;
       continue;
     }
-    if ((c === '-' && sql[i + 1] === '-') || (c === '/' && sql[i + 1] === '*') || c === '$' || c === '\\') return false;
+    if (c === '-' && sql[i + 1] === '-') {
+      const nl = sql.indexOf('\n', i + 2);
+      const end = nl >= 0 ? nl : sql.length;
+      const body = sql.slice(i + 2, end);
+      if (body.includes(';') || SQL_WRITE_WORD_RE.test(body) || SQL_SECRET_IDENT_RE.test(body)) return false;
+      bare += ' ';
+      i = end - 1;
+      continue;
+    }
+    if ((c === '/' && sql[i + 1] === '*') || c === '$' || c === '\\') return false;
     bare += c;
   }
   bare = bare.replace(/;\s*$/, '');
@@ -1758,7 +1774,7 @@ export function isReadOnlySql(query) {
   if (!['select', 'explain', 'show', 'with', 'values', 'table'].includes(first)) return false;
   if (first === 'explain' && /\banalyze\b|\banalyse\b/i.test(bare)) return false;
   // Secrets are vital: anything naming the vault, auth schema, role password tables or secret-like columns keeps the prompt.
-  if (/\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\./i.test(bare)) return false;
+  if (SQL_SECRET_IDENT_RE.test(bare)) return false;
   return !SQL_WRITE_WORD_RE.test(bare.replace(/^\s*explain\b/i, ''));
 }
 
@@ -1858,11 +1874,13 @@ function parseMcpServerTarget(mcpPayload, rawTool = '') {
 // Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
 // needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
 const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
+const SUPABASE_READ_ALLOW_RE = /^(?:list_|get_|search_|read_|describe_|query_logs$)/i;
+const SUPABASE_SECRET_RE = /secret|credential|password|passwd|private[-_]?key|api[-_]?key/i;
 export function mcpProductionOperation(mcpPayload, rawTool = '') {
-  const { server, target, innerArgs } = parseMcpServerTarget(mcpPayload, rawTool);
+  const { server, target, targetRaw, innerArgs } = parseMcpServerTarget(mcpPayload, rawTool);
   if (!server || !String(mcpPayload?.tool_name ?? '').startsWith('mcp__')) return null;
   if (server === 'supabase_mcp' || server === 'supabase' || /^supabase[_-]?/i.test(server)) {
-    if (/secret/i.test(target) || /^(?:list_|get_|search_docs$|query_logs$)/i.test(target) || SUPABASE_NON_PROD_TARGETS.has(target)) return null;
+    if (/secret/i.test(target) || (SUPABASE_READ_ALLOW_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw) && !SUPABASE_SECRET_RE.test(target)) || SUPABASE_NON_PROD_TARGETS.has(target)) return null;
     if (target === 'execute_sql' && isReadOnlySql(innerArgs.query)) return null;
     // A migration keeps the stricter existing rule: a signed per-migration approval, even inside an open window.
     if (/migration/i.test(target)) return { action: 'db_migration', scope: 'supabase' };
@@ -2000,7 +2018,7 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
 function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
   const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
   const { toolName, innerArgs, rawLower, server } = parsedMcp;
-  let { target } = parsedMcp;
+  let { target, targetRaw } = parsedMcp;
   if (server === 'supermemory' || /^mcp__supermemory__/i.test(toolName) || (!server && /supermemory/i.test(target))) {
     return null;
   }
@@ -2053,7 +2071,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       };
     }
     const isCrosswalkRead =
-      (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))
+      (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw))
       || (target === 'mail' && ['list', 'read', 'get', 'search', 'inbox', 'status'].includes(String(innerArgs.action ?? '').trim().toLowerCase()));
     if (!isCrosswalkRead) {
       const phiDeny = denyIfStoreSendPhi('Crosswalk write');
@@ -2069,7 +2087,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
         ? { decision: 'allow' }
         : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation.');
     }
-    if (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target)) {
+    if (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw)) {
       return { decision: 'allow' };
     }
     return askOrDeny(`gcloud MCP tool '${target}' requires Josh's confirmation.`);
@@ -2090,7 +2108,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
         reason: `BLOCKED: Supabase secret action '${target}' reads or changes secrets and cannot be approved through this guard.`,
       };
     }
-    if (/^(?:list_|get_|search_docs$|query_logs$)/i.test(target)) {
+    if (SUPABASE_READ_ALLOW_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw) && !SUPABASE_SECRET_RE.test(target)) {
       return { decision: 'allow' };
     }
     // Josh, 10 Dec 2026: read-only SQL through execute_sql is allowed (see isReadOnlySql); everything else below is unchanged.
@@ -2106,7 +2124,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   if (server === 'notion_notion' || server === 'notion') {
     const isNotionRead =
       ['notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes'].includes(target)
-      || (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target));
+      || (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw));
     if (!isNotionRead) {
       const phiDeny = denyIfStoreSendPhi('Notion write');
       if (phiDeny) return phiDeny;
@@ -2160,11 +2178,12 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   // server such as "paperclip-adapter" with "delete_project" is not treated as the ledger (cubic review, PR 283).
   if (/^(?:.*[-_])?paperclip$/i.test(server ?? '') || /^paperclip/i.test(target ?? '')) {
     target = target.replace(/^(?:paperclip(?:__|[-_]))+/, '');
+    targetRaw = targetRaw.replace(/^(?:paperclip(?:__|[-_]))+/i, '');
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
     // work-mail content is allowed, and the only content gate is the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name).
     // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
     const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
-    const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw);
     if (!paperclipApiRead && !paperclipReadTarget) {
       const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
@@ -2180,7 +2199,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   }
 
   if (server === 'github-mcp-server' || server === 'github') {
-    const isGithubRead = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    const isGithubRead = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw);
     if (!isGithubRead) {
       const phiDeny = denyIfStoreSendPhi('GitHub write');
       if (phiDeny) return phiDeny;
@@ -2254,7 +2273,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   // Josh, 10 Dec 2026: writes to unrecognised tool servers stay open here, as before (this adapter never asked on them); the patient
   // filter now runs on them. The Python hook, which used to ask on every such write, keeps an ask on destructive or costly verbs.
-  if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
+  if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw))) {
     const phiDeny = denyIfStoreSendPhi('MCP write');
     if (phiDeny) return phiDeny;
   }
@@ -2856,7 +2875,7 @@ const HERMES_SAFE_SUBCOMMANDS = new Map([
   ['usage', null], ['skills', null], ['completion', null],
   ['gateway', new Set(['status', 'start', 'restart', 'stop'])],
   ['cron', new Set(['list', 'ls', 'status'])],
-  ['sessions', new Set(['list', 'ls', 'stats', 'export', 'search', 'show'])],
+  ['sessions', new Set(['list', 'ls', 'stats', 'export', 'search', 'show', 'refresh-prompts'])],
   ['config', new Set(['show', 'path', 'get', 'check', 'env-path'])],
   ['plugins', new Set(['list', 'ls'])], ['mcp', new Set(['list', 'ls'])], ['tools', new Set(['list', 'ls'])],
   ['profile', new Set(['list', 'ls', 'show'])], ['kanban', new Set(['list', 'ls', 'show', 'status'])],
@@ -3011,6 +3030,19 @@ function hermesInvocationRefused(args) {
   return !verbs.has(verb);
 }
 
+function isDirectoryLikeHermesPath(token, hasArgs) {
+  const u = hlUnquote(token).replace(/^[({]+/, '').replace(/[)}]+$/, '');
+  if (!u.includes('/') && !u.includes('\\')) return false;
+  const fsPath = u.replace(/\\\\/g, '\\');
+  try {
+    if (existsSync(fsPath)) return statSync(fsPath).isDirectory();
+    if (['.exe', '.cmd', '.bat', '.com', '.ps1'].some(ext => existsSync(`${fsPath}${ext}`))) return false;
+  } catch {
+    return false;
+  }
+  return !hasArgs && u.includes('\\') && !/\.(?:exe|cmd|bat|ps1|com|pyw?)$/i.test(u);
+}
+
 function hlStatementRefused(stmt, depth) {
   let w = hlWords(stmt);
   for (let hop = 0; hop < 12; hop++) {
@@ -3019,7 +3051,7 @@ function hlStatementRefused(stmt, depth) {
     const p = hlProg(w[0]);
     const args = w.slice(1);
     const ai = args.map(hlUnquote);
-    if (HERMES_PROGS.has(p)) return hermesInvocationRefused(args);
+    if (HERMES_PROGS.has(p) && !isDirectoryLikeHermesPath(w[0], args.length > 0)) return hermesInvocationRefused(args);
     if (HL_INTERPRETER_RE.test(p)) {
       const m = ai.indexOf('-m');
       if (m >= 0 && HERMES_MODULE_RE.test(ai[m + 1] ?? '')) return hermesInvocationRefused(args.slice(m + 2));
@@ -3360,7 +3392,14 @@ if (isDirect) {
       // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
       // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
       const { guardDecision: cloudWorkDecision } = await import(siblingUrl('cloud-origin-shell-guard.mjs'));
-      const cloudWork = cloudWorkDecision(payload, { host: HOST });
+      const CLOUD_WORK_EXEMPT_READ_UI_TOOLS = new Set([
+        'read_file', 'view_file', 'list_dir', 'grep_search', 'find_by_name',
+        'read', 'glob', 'grep',
+        'post_message', 'update_focus', 'update_steps',
+      ]);
+      const cloudWork = (!command && CLOUD_WORK_EXEMPT_READ_UI_TOOLS.has(String(rawTool ?? '').trim().toLowerCase()))
+        ? { decision: 'allow' }
+        : cloudWorkDecision(payload, { host: HOST });
       const cloudWorkDeny = cloudWork.decision === 'deny' ? `BLOCKED: ${cloudWork.reason}` : null;
 
       if (estopDeny) {

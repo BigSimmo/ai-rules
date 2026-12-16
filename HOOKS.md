@@ -21,7 +21,7 @@ What the shared hooks block now, and nothing else (proved by `node test-hook-nar
   | Claude Code | Yes | `run-ward-shell-hook.mjs` (`protect-ward-flow.mjs`) and the hardstops |
   | Codex | Yes | same hook entry point |
   | Hermes (local, on Josh's PC) | Yes | `shared-guard-adapter.mjs` in `hermes` mode |
-  | Antigravity | Pending | adapter registration on every tool (matcher `.*`) is in a separate hooks PR in flight |
+  | Antigravity | Registered on PC | `shared-guard-adapter.mjs` appears in `~/.gemini/config/hooks.json` (16 Dec 2026). Registration alone does not establish runtime execution. |
   | Grok CLI | Pending | same hooks PR in flight |
   | OpenClaw Windows Browser node (`openclaw_local`) | Yes (14 Dec 2026) | agent-estate PR 42: `BrowserNode/estop-guard.cjs` (loaded with `--require`) refuses every gateway-routed node action through `node scripts/estop.mjs check`, fail closed |
   | OpenClaw Windows Node / Tray app, and hosted gateway (`openclaw_hosted`) | Pending | the compiled Tray app has no hook; the hosted gateway's own tools are unverified; check by hand, the coverage script cannot read them |
