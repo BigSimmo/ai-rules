@@ -3,10 +3,14 @@ from pathlib import Path
 import importlib.util, json, os, tempfile, unittest
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('delivery',ROOT/'sync_delivery.py'); d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
-BASE=ROOT/'implementation/sync-fixtures'; BASE.mkdir(parents=True,exist_ok=True)
+def isolated_fixture(case):
+    directory = tempfile.TemporaryDirectory()
+    case.addCleanup(directory.cleanup)
+    return Path(directory.name)
+
 class Delivery(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.a=self.p/'a'; self.b=self.p/'b'
+        self.p=isolated_fixture(self); self.a=self.p/'a'; self.b=self.p/'b'
         self.a.write_bytes(b'old a'); self.b.write_bytes(b'old b')
     def items(self): return [(self.a,b'old a',b'new a'),(self.b,b'old b',b'new b')]
     def test_peer_edit_after_plan(self):
@@ -182,7 +186,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
 NL=bytes([10])
 class SkillsDelivery(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         (self.root/'skills/x').mkdir(parents=True); self.home.mkdir()
         self.src=self.root/'skills/x/SKILL.md'; self.src.write_bytes(b'v2'+NL)
         self.t1=self.home/'a/skills/x/SKILL.md'; self.t2=self.home/'b/skills/x/SKILL.md'
@@ -295,7 +299,7 @@ class SkillsDelivery(unittest.TestCase):
 
 class DeliveredHashesTests(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
         mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
         for source in {r['source'] for r in mapping['blocks']}:
@@ -333,7 +337,7 @@ class DeliveredHashesTests(unittest.TestCase):
 
 class HardLinesCompositionTests(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
         (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Hard rule.\n')
         (self.root/'global-rules.md').write_bytes(
