@@ -23,6 +23,8 @@ export const DEFAULT_SPEC = Object.freeze({
   cue_window_words: 8,
   exclusion_cue_regex: "\\b(?:no|never|not|nor|without|exclud(?:e|es|ed|ing)|except|avoid(?:s|ing)?|don['\u2019]t|do\\s+not|must\\s+not)\\b",
   exclusion_cue_flags: 'i',
+  enforcement_predicate_regex: '\\b(?:is|are|be|gets?)\\s+(?:masked|redacted|refused|blocked|filtered|scrubbed|stripped)\\b',
+  enforcement_predicate_flags: 'i',
   data_veto_regex: '\\d{4,}|@|https?://|["\u201c\u201d]|\\b(?:from|says|said|wrote|writes|subject|re|regarding|attached|dear)\\b',
   data_veto_flags: 'i',
   name_veto_regex: "\\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\\.?\\s+[A-Z]|\\b[A-Z][A-Za-z'\u2019-]*\\s+[A-Z][A-Za-z'\u2019-]*\\b",
@@ -50,6 +52,10 @@ export function createLabelContext(spec = loadSpec()) {
   const labelRes = Object.values(spec.patterns).map((src) => new RegExp(src, `${fl(spec.pattern_flags)}g`));
   const boundary = new RegExp(spec.clause_boundary_regex, 'g');
   const cue = new RegExp(spec.exclusion_cue_regex, fl(spec.exclusion_cue_flags));
+  const enforcement = new RegExp(
+    spec.enforcement_predicate_regex ?? DEFAULT_SPEC.enforcement_predicate_regex,
+    fl(spec.enforcement_predicate_flags ?? DEFAULT_SPEC.enforcement_predicate_flags),
+  );
   const dataVeto = new RegExp(spec.data_veto_regex, fl(spec.data_veto_flags));
   const nameVeto = new RegExp(spec.name_veto_regex, fl(spec.name_veto_flags));
   const maxClause = Number(spec.max_clause_chars);
@@ -74,9 +80,12 @@ export function createLabelContext(spec = loadSpec()) {
     let stripped = clause;
     for (const rx of labelRes) stripped = stripped.replace(rx, ' ');
     if (dataVeto.test(stripped) || nameVeto.test(stripped)) return false;
-    const words = clause.slice(0, start - offset).match(WORD_RE) || [];
-    if (!words.length) return false;
-    return cue.test(words.slice(-windowWords).join(' '));
+    const leadWords = clause.slice(0, start - offset).match(WORD_RE) || [];
+    if (leadWords.length && cue.test(leadWords.slice(-windowWords).join(' '))) return true;
+    const trailWords = clause.slice(end - offset).match(WORD_RE) || [];
+    if (!trailWords.length) return false;
+    if (cue.test(trailWords.slice(0, windowWords).join(' '))) return true;
+    return enforcement.test(trailWords.slice(0, windowWords + 4).join(' '));
   }
 
   function blockingHit(name, rx, text) {

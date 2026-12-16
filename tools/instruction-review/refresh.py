@@ -159,10 +159,10 @@ def install(changes, verify):
         delivery.apply({p:old for p,old,_ in batch}, batch, checked_replace)
 
 
-def report_queue(state, problems, summary, period, publish):
+def report_queue(state, problems, summary, period, publish, *, complete=True):
     pending = state.setdefault('pending', {})
     prior = state.get('active', {})
-    now = {}
+    now = {} if complete else prior.copy()
     for problem in sorted(problems):
         if problem in prior:
             now[problem] = prior[problem]
@@ -172,16 +172,36 @@ def report_queue(state, problems, summary, period, publish):
         now[problem] = key
         pending[key] = ['Instruction review · '+problem, 'JOSA-704. '+problem+'. Preserve local changes. Review the local receipt before closing.']
     state['active'] = now
+    # A failed check cannot establish recovery. Never replay resolved reports.
+    history = state.setdefault('recovered', {})
+    if complete:
+        for key in list(pending):
+            if key.startswith('instruction-') and key not in now.values():
+                history[key] = {'payload': pending.pop(key), 'week': period}
     if state.get('week') != period:
         pending['weekly-'+period] = ['Weekly instruction review · '+period, summary]
         state['week'] = period
+    # The local-only lookup also reconciles receipts arriving after recovery.
+    if publish is confirmed_receipt:
+        for key, entry in history.items():
+            if key in state.get('published', {}):
+                continue
+            try:
+                receipt = confirmed_receipt(key, *entry['payload'])
+            except (OSError, KeyError, ValueError, TypeError):
+                continue
+            state.setdefault('published', {})[key] = receipt
     for key, args in list(pending.items()):
         try:
             receipt = publish(key, *args)
         except FileNotFoundError:
             continue
         except Exception:
-            break
+            if publish is not confirmed_receipt:
+                break
+            state.setdefault('receipt_errors', {})[key] = 'invalid or unavailable receipt'
+            continue
+        state.get('receipt_errors', {}).pop(key, None)
         state.setdefault('published', {})[key] = receipt
         del pending[key]
 
@@ -278,6 +298,13 @@ def run(preview=False):
         save(STATE/'manual-review.json', packet)
     for filename, _, category in state.get('wording', []):
         issues.append(filename+' '+category)
+    complete = (revision != 'unverified' and state.get('review_revision') == revision
+                and state.get('review_period') == period and bool(flags)
+                and not any(i.startswith('release or delivery') or i.endswith(' unavailable') for i in issues)
+                and all(state['fleet'][name]['installed'] != 'unverified'
+                        for name in state['fleet'] if name+' published text differs' in state.get('active', {})))
+    if not complete:
+        issues.extend(state.get('active', {}))
     issues = sorted(set(issues))
     count = sum(v=='current' for item in flags.values() for v in item.values())
     total_sections = sum(len(item) for item in flags.values()) or 18
@@ -293,7 +320,7 @@ def run(preview=False):
     state.update(checked_at=now.isoformat(), revision=revision, sections=flags,
                  updated=updated, problems=issues)
     new_issues = set(issues)-set(state.get('active', {}))
-    report_queue(state, issues, summary, period, confirmed_receipt)
+    report_queue(state, issues, summary, period, confirmed_receipt, complete=complete)
     save(status_file, state)
     if new_issues and sys.platform=='win32':
         signal_new(len(new_issues))

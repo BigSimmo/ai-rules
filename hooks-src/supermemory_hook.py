@@ -2315,17 +2315,30 @@ class _MemoryServerMatcher:
         return any(t in _MEMORY_SERVER_TOKENS for t in re.split(r'[\s_.:/\\-]+', spaced))
 
 
+def _split_camel_target(target: object) -> str:
+    s = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(target or ''))
+    return re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1_\2', s)
+
+
+class _TargetTokenMatcher:
+    def __init__(self, pattern: re.Pattern[str]):
+        self._pattern = pattern
+
+    def search(self, target: object):
+        return self._pattern.search(_split_camel_target(target))
+
+
 _MEMORY_SERVER_RE = _MemoryServerMatcher()
-_MEMORY_DELETE_RE = re.compile(r'(?:^|[-_])(forget|delete|remove|purge|wipe|erase|reset)(?:[-_]|$)', re.I)
+_MEMORY_DELETE_RE = _TargetTokenMatcher(re.compile(r'(?:^|[-_])(forget|delete|remove|purge|wipe|erase|reset)(?:[-_]|$)', re.I))
 _READ_ONLY_TARGET_RE = re.compile(
     r'^(?:get|list|search|read|fetch|query|describe|view|show|check|inspect|status|whoami|who_am_i|resolve)(?:[-_]|$)|'
     r'_(?:get|list|search|read|status|info|view)$',
     re.I,
 )
-_UNSAFE_TARGET_RE = re.compile(
-    r'(?:delete|remove|send|exec|run|write|create|update|merge|deploy|push|drop|purge|reset|proxy|workbench|bash|eval|cancel)',
+_UNSAFE_TARGET_RE = _TargetTokenMatcher(re.compile(
+    r'(?:^|[-_.:/])(?:delete|remove|send|exec(?:ute)?|run|write|create|update|merge|deploy|redeploy|push|drop|purge|reset|proxy|workbench|bash|eval|cancel)(?:$|[-_.:/])',
     re.I,
-)
+))
 _TRUSTED_MCP_SERVERS = frozenset({
     'notion_notion',
     'paperclip',
@@ -2469,14 +2482,14 @@ _COMPOSIO_WRITE_TOKEN_RE = re.compile(
     re.I,
 )
 # Secret-bearing names never count as a plain read: a tool that returns a token, key or password keeps asking.
-_SECRET_BEARING_TARGET_RE = re.compile(
+_SECRET_BEARING_TARGET_RE = _TargetTokenMatcher(re.compile(
     r'(?:secret|credential|password|passwd|api[-_]?key|private[-_]?key|(?:^|[-_])tokens?(?:$|[-_]))', re.I,
-)
-_DESTRUCTIVE_COSTLY_TARGET_RE = re.compile(
-    r'(?:delete|remove|destroy|drop|purge|reset|revoke|cancel|deploy|publish|pay|purchase|billing|charge|transfer|send'
+))
+_DESTRUCTIVE_COSTLY_TARGET_RE = _TargetTokenMatcher(re.compile(
+    r'(?:^|[-_.:/])(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|drop(?:s|ped|ping)?|purge|reset|revoke|cancel|deploy|redeploy|publish|pay|purchase|billing|charge|transfer|send'
     # Secrets stay vital, so tools that touch credentials keep asking too.
-    r'|secret|credential|password|passwd|token|api[-_]?key|private[-_]?key)', re.I,
-)
+    r'|secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.:/])', re.I,
+))
 
 
 def _composio_slug_is_read(slug: str) -> bool:
@@ -3041,7 +3054,11 @@ _SUPABASE_NON_PROD_TARGETS = frozenset({
     'create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types',
 })
 _SQL_WRITE_WORD_RE = re.compile(
-    r'\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b',
+    r'\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment\s+on|security|discard|load|import|nextval|setval|set_config|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b',
+    re.I,
+)
+_SQL_SECRET_IDENT_RE = re.compile(
+    r'\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\.',
     re.I,
 )
 
@@ -3073,7 +3090,16 @@ def _is_read_only_sql(query: object) -> bool:
             bare += " '' " if c == "'" else ' ident '
             i = j + 1
             continue
-        if (c == '-' and sql[i + 1:i + 2] == '-') or (c == '/' and sql[i + 1:i + 2] == '*') or c in ('$', '\\'):
+        if c == '-' and sql[i + 1:i + 2] == '-':
+            nl = sql.find('\n', i + 2)
+            end = nl if nl >= 0 else len(sql)
+            body = sql[i + 2:end]
+            if ';' in body or _SQL_WRITE_WORD_RE.search(body) or _SQL_SECRET_IDENT_RE.search(body):
+                return False
+            bare += ' '
+            i = end
+            continue
+        if (c == '/' and sql[i + 1:i + 2] == '*') or c in ('$', '\\'):
             return False
         bare += c
         i += 1
@@ -3086,7 +3112,7 @@ def _is_read_only_sql(query: object) -> bool:
         return False
     if first == 'explain' and re.search(r'\banalyze\b|\banalyse\b', bare, re.I):
         return False
-    if re.search(r'\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\.', bare, re.I):
+    if _SQL_SECRET_IDENT_RE.search(bare):
         return False
     return not _SQL_WRITE_WORD_RE.search(re.sub(r'^\s*explain\b', '', bare, flags=re.I))
 
@@ -3129,9 +3155,18 @@ def _cloudflare_names_non_production(target: str, inner_args: dict) -> bool:
     return True
 
 
-def _mcp_production_operation(server: str, target: str, inner_args: dict) -> dict | None:
+def _mcp_production_operation(server: str, target: str, inner_args: dict, raw_target: str = '') -> dict | None:
+    tgt_raw = raw_target or target
     if server in ('supabase_mcp', 'supabase') or re.match(r'^supabase[_-]?', server, re.I):
-        if re.search(r'secret', target, re.I) or re.match(r'^(?:list_|get_|search_docs$|query_logs$)', target, re.I) or target in _SUPABASE_NON_PROD_TARGETS:
+        if (
+            re.search(r'secret', target, re.I)
+            or (
+                re.match(r'^(?:list_|get_|search_|read_|describe_|query_logs$)', target, re.I)
+                and not _UNSAFE_TARGET_RE.search(tgt_raw)
+                and not re.search(r'credential|password|passwd|private[-_]?key|api[-_]?key', target, re.I)
+            )
+            or target in _SUPABASE_NON_PROD_TARGETS
+        ):
             return None
         if target == 'execute_sql' and _is_read_only_sql(inner_args.get('query')):
             return None
@@ -3307,22 +3342,24 @@ def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
 
 
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
-    decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args)
+    decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name)
     # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
     if decision.get('decision') == 'deny' or tool_name in ('list_resources', 'read_resource'):
         return decision
     server = server_name.strip().lower()
     target = (mcp_tool_name or tool_name).strip().lower()
-    raw_target = (raw_mcp_tool_name or mcp_tool_name or tool_name).strip()
+    raw_src = (raw_mcp_tool_name or mcp_tool_name or tool_name).strip()
+    raw_target = raw_src
     if not server and tool_name.startswith('mcp__'):
         parts = tool_name.split('__')
         if len(parts) > 2:
             server = parts[1]
             target = (mcp_tool_name or parts[-1]).strip().lower()
-            raw_target = (raw_mcp_tool_name or mcp_tool_name or parts[-1]).strip()
+            raw_parts = raw_src.split('__')
+            raw_target = (raw_parts[-1] if len(raw_parts) > 2 and raw_src.lower().startswith('mcp__') else raw_src).strip()
     if server == 'supermemory':
         return decision
-    prod = _mcp_production_operation(server, target, inner_args)
+    prod = _mcp_production_operation(server, target, inner_args, raw_target)
     if prod:
         denial = _prod_window_denial(prod, f'mcp__{server}__{target}', inner_args)
         if denial:
@@ -3338,14 +3375,18 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
     return decision
 
 
-def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
+def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
     server = server_name.strip().lower()
     target = (mcp_tool_name or tool_name).strip().lower()
+    raw_src = (raw_mcp_tool_name or mcp_tool_name or tool_name).strip()
+    raw_target = raw_src
     if not server and tool_name.startswith('mcp__'):
         parts = tool_name.split('__')
         if len(parts) > 2:
             server = parts[1]
             target = mcp_tool_name or parts[-1]
+            raw_parts = raw_src.split('__')
+            raw_target = (raw_parts[-1] if len(raw_parts) > 2 and raw_src.lower().startswith('mcp__') else raw_src).strip()
     is_wispr = 'wispr' in server or 'wispr' in target or 'wispr' in tool_name
     wispr_caution = (
         'Privacy caution: Wispr Flow dictation notes may contain accidental credentials, '
@@ -3354,7 +3395,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     )
     if tool_name in ('list_resources', 'read_resource'):
         return {'decision': 'allow', 'additionalContext': wispr_caution} if is_wispr else {'decision': 'allow'}
-    if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+    if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
         return {'decision': 'allow', 'additionalContext': wispr_caution}
 
     args_json = json.dumps(inner_args, ensure_ascii=False, default=str)
@@ -3429,7 +3470,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         # the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name). Keyed on the server, not on one tool name.
         is_paperclip_read = (
             (inner_args.get('method') is not None and str(inner_args.get('method')).strip().upper() == 'GET')
-            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(re.sub(r'^(?:paperclip(?:__|[-_]))+', '', raw_target, flags=re.I)))
         )
         if not is_paperclip_read:
             # Josh, 10 Dec 2026: a bare UMRN/MRN number is allowed; a number with a likely patient name is refused.
@@ -3449,7 +3490,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':
         # Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) is a read and is allowed.
-        if server == 'cloudflare_cloudflare' and str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
+        if server in ('cloudflare', 'cloudflare_cloudflare') and str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
             return {'decision': 'allow'}
         return {'decision': 'ask'}
 
@@ -3505,7 +3546,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     if server == 'crosswalk' or 'crosswalk' in server:
         is_crosswalk_read = (
-            (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+            (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target))
             or (target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('list', 'read', 'get', 'search', 'inbox', 'status'))
         )
         if not is_crosswalk_read:
@@ -3592,13 +3633,13 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if _MAIL_NAME_EVENT_RE.search(target) and _has_attendees(inner_args):
             return {'decision': 'ask'}
 
-    if (_MEMORY_SERVER_RE.search(server) or _MEMORY_SERVER_RE.search(target)) and (
-        _MEMORY_DELETE_RE.search(target) or _MEMORY_DELETE_RE.search(str(inner_args.get('action') or ''))
+    if (_MEMORY_SERVER_RE.search(server) or _MEMORY_SERVER_RE.search(raw_target)) and (
+        _MEMORY_DELETE_RE.search(raw_target) or _MEMORY_DELETE_RE.search(str(inner_args.get('action') or ''))
     ):
         return {'decision': 'ask'}
 
     if server == 'github-mcp-server':
-        is_github_read = _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target)
+        is_github_read = _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target)
         if not is_github_read:
             phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
@@ -3646,7 +3687,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server == 'notion_notion':
         is_notion_read = (
             target in ('notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes')
-            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target))
         )
         if not is_notion_read:
             phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
@@ -3697,9 +3738,9 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server in _TRUSTED_MCP_SERVERS:
         return {'decision': 'allow'}
 
-    if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+    if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
         # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
-        if _SECRET_BEARING_TARGET_RE.search(target):
+        if _SECRET_BEARING_TARGET_RE.search(raw_target):
             return {'decision': 'ask'}
         return {'decision': 'allow'}
     # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
@@ -3710,7 +3751,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             'decision': 'deny',
             'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on MCP write." + _PATIENT_RETRY,
         }
-    if _DESTRUCTIVE_COSTLY_TARGET_RE.search(target):
+    if _DESTRUCTIVE_COSTLY_TARGET_RE.search(raw_target):
         return {'decision': 'ask'}
     return {'decision': 'allow'}
 
@@ -3742,7 +3783,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     )
     client = _detect_client(payload, 'PreToolUse')
     tool = payload.get('toolCall') if isinstance(payload.get('toolCall'), dict) else {}
-    tool_name = str(tool.get('name') or payload.get('tool_name') or payload.get('toolName') or '').strip().lower()
+    raw_tool_name = str(tool.get('name') or payload.get('tool_name') or payload.get('toolName') or '').strip()
+    tool_name = raw_tool_name.lower()
     args = (
         tool.get('args') if isinstance(tool.get('args'), dict) else
         payload.get('toolInput') if isinstance(payload.get('toolInput'), dict) else
@@ -3750,7 +3792,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         {}
     )
     server_name = str(args.get('ServerName') or args.get('serverName') or args.get('server_name') or '').strip().lower()
-    mcp_tool_name = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or '').strip().lower()
+    raw_mcp_tool_name = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or '').strip()
+    mcp_tool_name = raw_mcp_tool_name.lower()
 
     raw_inner = args.get('Arguments') if 'Arguments' in args else args
     if isinstance(raw_inner, str):
@@ -3770,8 +3813,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         or (not server_name and 'supermemory' in tool_name)
     )
     if not is_sm:
-        raw_mcp_tool_name = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or '').strip()
-        res = _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name)
+        res = _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name or raw_tool_name)
         return _coerce_client_decision(res, client)
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
