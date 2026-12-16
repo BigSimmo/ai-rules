@@ -204,5 +204,67 @@ class InstructionRefreshTests(unittest.TestCase):
         self.assertEqual(state["active"][problem], problem_key)
 
 
+    def test_recovery_preserves_history_and_never_replays_resolved_report(self):
+        state = {}
+        missing = Mock(side_effect=FileNotFoundError)
+        period = '2026-12-13'
+        refresh.report_queue(state, ['conflict'], 'summary', period, missing)
+        key = state['active']['conflict']
+        payload = state['pending'][key]
+        refresh.report_queue(state, ['offline'], 'next', period, missing, complete=False)
+        self.assertEqual(state['active']['conflict'], key)
+        self.assertIn(key, state['pending'])
+        missing.reset_mock()
+        refresh.report_queue(state, [], 'next', period, missing)
+        self.assertEqual(state['recovered'][key]['payload'], payload)
+        self.assertEqual(list(state['pending']), ['weekly-'+period])
+        self.assertEqual([c.args[0] for c in missing.call_args_list], ['weekly-'+period])
+        refresh.report_queue(state, ['conflict'], 'next', period, missing)
+        self.assertNotEqual(state['active']['conflict'], key)
+
+    def test_late_receipt_after_recovery(self):
+        import hashlib
+        key = 'instruction-old-1'
+        state = {'pending': {key: ['title', 'text']}}
+        with patch.object(refresh, 'STATE', self.home):
+            refresh.report_queue(state, [], 'next', '2026-12-13', refresh.confirmed_receipt)
+            self.assertIn(key, state['recovered'])
+            receipts = self.home / 'receipts'
+            receipts.mkdir(exist_ok=True)
+            path = receipts / (hashlib.sha256(key.encode()).hexdigest()+'.json')
+            path.write_text(json.dumps({'key':key, 'identifier':'JOSA-901'}))
+            refresh.report_queue(state, [], 'next', '2026-12-13', refresh.confirmed_receipt)
+            self.assertEqual(state['published'][key], 'JOSA-901')
+            self.assertNotIn(key, state['pending'])
+
+
+    def test_missing_cloud_proof_retains_drift_and_nonzero_result(self):
+        drift = 'Hermes Cloud published text differs'
+        path = self.home/'latest.json'
+        path.write_text(json.dumps({'active': {drift:'instruction-1'}}))
+        fleet = {'Hermes Cloud': {'status':'pending','installed':'unverified'}}
+        with patch.object(refresh, 'STATE', self.home), patch.object(refresh, 'HOME', self.home), \
+             patch.object(refresh, 'source', return_value=('a'*40,{})), \
+             patch.object(refresh, 'inspect', return_value=({'file':{'block':'current'}},[])), \
+             patch.object(refresh, 'weekly_review', return_value=[]), \
+             patch('fleet.inventory', return_value=fleet):
+            self.assertEqual(refresh.run(), 1)
+        self.assertIn(drift, json.loads(path.read_bytes())['problems'])
+
+    def test_bad_receipt_does_not_block_independent_readback(self):
+        import hashlib
+        state = {}
+        with patch.object(refresh, 'STATE', self.home):
+            refresh.report_queue(state, ['a', 'b'], 'test', 'period', refresh.confirmed_receipt)
+            folder = self.home/'receipts'
+            folder.mkdir()
+            for key in state['active'].values():
+                (folder/(hashlib.sha256(key.encode()).hexdigest()+'.json')).write_text(
+                    '{' if key == state['active']['a'] else json.dumps({'key':key,'identifier':'JOSA-1'}))
+            refresh.report_queue(state, ['a', 'b'], 'test', 'period', refresh.confirmed_receipt)
+            self.assertIn(state['active']['a'], state['pending'])
+            self.assertEqual(state['published'][state['active']['b']], 'JOSA-1')
+
+
 if __name__ == "__main__":
     unittest.main()
