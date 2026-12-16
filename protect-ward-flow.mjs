@@ -618,11 +618,11 @@ function prodSwitchRefusal(text, stmts, shell) {
     if (!hasProd) {
       // indirect: variable/substitution/glob in the script path of a runner, in a command that also names prod
       if (mentions && PROD_DYNAMIC_RE.test(st)) return true;
+      // Fail closed for unresolved executable dispatch before inferring a runner type.
+      const toks = st.split(/\s+/).filter(Boolean);
+      const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
+      if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
       if (prodStmtUsesJsRunner(st, shell)) {
-        // A JS runner whose script path is unresolved (an inherited `$P`, `%P%`, a substitution) given a switch word.
-        const toks = st.split(/\s+/).filter(Boolean);
-        const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
-        if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
         // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
         // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
         const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
