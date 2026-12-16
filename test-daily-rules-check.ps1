@@ -111,6 +111,13 @@ try {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'copy-manual-rules.ps1') -Destination $fixtureRoot
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
+  # Keep every auxiliary checker inside the disposable fixture.
+  New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'scripts') | Out-Null
+  New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'mcp') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'scripts/skill_ledger.py'), "print('fixture: 0 new, 0 changed, 0 held back')", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'mcp/check-mcp-drift.py'), "print('ok')", $utf8)
+  $memoryProbe = Join-Path $fixtureRoot 'scripts/supermemory-patient-filter.mjs'
+  [IO.File]::WriteAllText($memoryProbe, "process.exit(0)", $utf8)
   # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
   # Synthetic doc-links, APM skills, control-routes, review-digest, and tripwire-state stubs keep offline tests independent of live agent-estate files.
@@ -136,7 +143,7 @@ First heading
   [IO.File]::WriteAllText($chatPath, $fixtureMarkdown, $utf8)
   $script:passed++
   $hostExe = Join-Path $PSHOME 'powershell.exe'
-  foreach ($case in @('clean', 'ok-feature-sync', 'tripwire-hourly-ok', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
+  foreach ($case in @('clean', 'ok-feature-sync', 'tripwire-hourly-ok', 'memory-error', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
     $fixture = New-FreshFixture
     $code = 0
     if ($case -eq 'blocked') { $fixture = @{status = 'blocked'; blocker = 'OSError'}; $code = 2 }
@@ -146,6 +153,8 @@ First heading
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'payload.json'), $json, $utf8)
     $python = "from pathlib import Path`nimport sys`nprint(Path(__file__).with_name('payload.json').read_text(encoding='utf-8'))`nsys.exit($code)`n"
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-rules-freshness.py'), $python, $utf8)
+    $memoryCode = if ($case -eq 'memory-error') { 1 } else { 0 }
+    [IO.File]::WriteAllText($memoryProbe, "process.exit($memoryCode)", $utf8)
     if ($case -eq 'empty-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "exit 0`n", $utf8) }
     elseif ($case -eq 'blank-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf '\n'`n", $utf8) }
     elseif ($case -eq 'ok-feature-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\nOK   codex:prompt-perfector\nSKILL ABSENT grok:optional\n'`n", $utf8) }

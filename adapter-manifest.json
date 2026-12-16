@@ -425,7 +425,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "831738d64699813b27fbf2bfc5ebefc5fb861b4e2c8a1cd334cf53ccbc8860c3"
+      "sha256": "c6a9bdb324dd738d26d31f4c446ea4a97a38a143afe008429d8450be1cbf4c78"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -1482,12 +1482,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-16T08:43:16Z",
+    "utc": "2026-12-16T08:45:25Z",
     "reviewed": "Reviewed source changes to sync locks, isolated fixtures and CI exit handling. No installed verification.",
     "recorded_changes": [
       "sync_delivery.py: c233564807e9 -> 567bd75f8c1b",
       "test-sync-delivery.py: c60512ffc7c0 -> 858083eca64b",
       "test-subagent-sync.py: d5e91e08852b -> fb0278ad9ba6",
+      "test-daily-rules-check.ps1: 831738d64699 -> c6a9bdb324dd",
       ".github/workflows/root-budget.yml: c7c9f5b673ac -> 26e174d03f72"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
