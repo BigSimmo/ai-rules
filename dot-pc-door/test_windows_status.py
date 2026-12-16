@@ -7,7 +7,7 @@ import server
 
 
 class NativeWindowsStatusTest(unittest.TestCase):
-    def api(self, *, have_cpu=True, have_memory=True):
+    def api(self, *, have_cpu=True, have_memory=True, groups=1):
         counts = iter(((10, 20, 10), (30, 60, 20)))
 
         def cpu(*outputs):
@@ -26,7 +26,8 @@ class NativeWindowsStatusTest(unittest.TestCase):
             return int(have_memory)
 
         return SimpleNamespace(GetTickCount64=lambda: 3600000, GetSystemTimes=cpu,
-                               GlobalMemoryStatusEx=memory)
+                               GlobalMemoryStatusEx=memory,
+                               GetActiveProcessorGroupCount=lambda: groups)
 
     def observe(self, api):
         with patch.object(ctypes, "WinDLL", return_value=api, create=True), \
@@ -44,6 +45,15 @@ class NativeWindowsStatusTest(unittest.TestCase):
         observed, wait = self.observe(self.api(have_cpu=False))
         self.assertIn("cpu load %: unavailable (native metric failed)", observed)
         self.assertIn("memory free GB: 4.0 of 32.0", observed)
+        wait.assert_not_called()
+
+    def test_multi_group_cpu_is_never_reported_as_system_wide(self):
+        api = self.api(groups=2)
+        api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
+        observed, wait = self.observe(api)
+        self.assertEqual(observed, ["uptime hours: 1.0",
+                                    "cpu load %: unavailable (native metric failed)",
+                                    "memory free GB: 4.0 of 32.0"])
         wait.assert_not_called()
 
     def test_memory_failure_keeps_cpu(self):

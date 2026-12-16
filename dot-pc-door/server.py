@@ -94,6 +94,11 @@ def _windows_status_lines() -> list[str]:
         return f"{data.available / gib:.1f} of {data.total / gib:.1f}"
 
     def cpu():
+        groups = api.GetActiveProcessorGroupCount
+        groups.argtypes = []
+        groups.restype = ctypes.c_uint16
+        if groups() != 1:
+            raise ValueError("system-wide CPU sample unavailable")
         fn = api.GetSystemTimes
         fn.argtypes = [ctypes.POINTER(FileTime)] * 3
         fn.restype = ctypes.c_int
