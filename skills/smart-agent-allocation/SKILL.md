@@ -14,7 +14,7 @@ Apply smart coordinator + subagent allocation whenever delegation is permitted, 
 ## 1. Primary Coordinator vs. Delegation Gate
 - **Work inline (or via deterministic scripts)** for small, direct, coupled, or 1–2 tool-step tasks whenever briefing and integrating a subagent would cost more total parent + child tokens or time.
 - **Delegate as coordinator** only for genuinely independent parallel streams, bulky read/log/file exploration that would bloat the main context, or required independent review. Keep planning, brief writing, integration, and final judgement in the primary coordinator.
-- **Bounds & isolation:** Max **5 concurrent local / 3 cloud** leaf child workers (`max_spawn_depth: 1`, parent thread exempt and never blocked); **one writer per file or coupled interface** (use a task-owned `D:\Worktrees` checkout on Windows for parallel Git writers).
+- **Bounds & isolation:** For Codex, use the smallest useful team within configured and live capacity, with no additional numeric quota. Other clients retain **5 concurrent local / 3 cloud** leaf child workers (`max_spawn_depth: 1`, parent thread exempt and never blocked); **one writer per file or coupled interface** (use a task-owned `D:\Worktrees` checkout on Windows for parallel Git writers).
 
 ## 2. Dynamic Model Tier & Effort Selection
 Inspect your active subagent tool's live supported model IDs, effort/reasoning controls, and fork/inheritance behavior before dispatch (never invent flags or hardcode another client's model names). When the coordinator runs a heavy or frontier model and explicit child routing is supported, **override `'inherit'` defaults** and choose capability tier and effort **independently**:
@@ -27,7 +27,7 @@ Inspect your active subagent tool's live supported model IDs, effort/reasoning c
 - **Host tier mapping (live schema governs):**
   - *Antigravity (`invoke_subagent`):* `flash_lite` (lightweight) / `flash` (workhorse default) / `pro` or `'inherit'` (frontier only when justified).
   - *Claude Code (`Agent`):* `haiku` / `sonnet` (workhorse default) / `opus`.
-  - *Codex:* use `fork_turns: "none"` + bounded brief when explicit overrides are needed; lightweight if justified / `gpt-6.2-sol` (workhorse default) / `gpt-6.2-astra` or `gpt-6-astra` (frontier necessity floor).
+  - *Codex:* follow the current Codex-specific routing rule over generic tier defaults. Use a bounded fresh brief with explicit supported model and effort. Choose the lowest expected cost including verification and retries among capable routes. Luna for easy checks, Terra 6.1 (`gpt-6.1-terra`) for visual and computer use, Sol for general work, Astra for consequential hard-to-verify judgement, required floors or capability gaps. Match effort from low through high to depth. Use xhigh, max, ultra or persistent only where specifically needed and supported. Diagnose external failures first. Automatically choose a stronger suitable worker on clear capability gaps or two substantive misses of the same check. Reverify and step down for simpler tasks.
   - *Hermes (`delegate_task` / PC CLIs):* keep coordinator active; use `execute_code` for no-reasoning loops; pick lightest adequate helper preset (`/helpers_<preset>`) and `delegation.reasoning_effort` (`low`/`medium` default, `high` only when warranted).
   - *Grok / Copilot / Paperclip:* pick the lightest adequate subagent/fork/worker model and reasoning effort exposed; default Paperclip Codex worker to `gpt-6.2-sol` (`medium`).
 
