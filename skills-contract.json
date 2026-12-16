@@ -150,7 +150,8 @@
       "known_previous_sha256": [
         "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761",
         "9e9ddfcf5aabe63222ec86b71ede53eaa5ff6a4c44dbedbb9ad6a98259ae6128",
-        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a"
+        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a",
+        "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60"
       ]
     },
     {
@@ -177,7 +178,9 @@
         ".grok/skills/adversarial-review/SKILL.md",
         "hermes-cloud-mirror/skills/adversarial-review/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "50d83883399e9e408fe600fd19ca86d04b624b7e93f9b773413e2290548535b9"
+      ]
     },
     {
       "name": "auto-capabilities",
