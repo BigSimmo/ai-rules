@@ -67,6 +67,7 @@ $definition = @"
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
+    <Priority>5</Priority>
   </Settings>
   <Actions Context="CurrentUser">
     <Exec>
