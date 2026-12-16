@@ -13,14 +13,20 @@ Use the `paperclip` MCP server as Josh's one task board: every task, every reque
 
 ## Shared edits on the private Paperclip board
 
-Use the existing issue discussion as the shared message board. Keep independent work on linked child issues and put shared scope and handovers on the parent. Use the original issue for a single owner. Do not create a second queue or wake every agent.
+**Shared productivity guides take precedence over general comment instructions below.** Use the `shared-edits` document on JOSA-693 for claims, verification and releases. Do not post routine comments on blocked, paused or closed issues. Comments can wake agents. Never reopen an issue to announce an edit.
 
-- Before editing shared content, read the issue, related claims and recent comments. Search active issues for the same stable page ID or repository path. Check out your assigned issue. Comment once with your identity, target ID, exact section, source revision or edit time, intended change and next check in UTC. Re-read for overlapping claims. An issue checkout does not lock the page.
+- Read the latest document and revision. Check all active claims for the same page and section. With a unique claim ID, add only your own entry using the observed revision as a required write precondition. Preserve every other entry. Re-read to verify your claim and check for overlap before editing.
+- On a conflict, missing revision support, unavailable document or uncertain write, skip the shared edit. Re-read before any later attempt. Do not substitute comments or fallback claims.
+- After checking the outcome, fetch the latest revision again and update only your own claim with the result and release time using the same revision check. Preserve concurrent entries. Verify the release by reading back. If it fails, leave the claim unresolved and report the exception in the original chat.
+
+For other active work, use the existing issue discussion as the shared message board. Keep independent work on linked child issues and put shared scope and handovers on the parent. Use the original issue for a single owner. Do not create a second queue or wake every agent.
+
+- Before editing shared content, read the issue, related claims and recent comments. Search active issues for the same stable page ID or repository path. Check out your assigned issue. Record in the applicable coordination channel your identity, target ID, exact section, source revision or edit time, intended change and next check in UTC. Re-read for overlapping claims. An issue checkout does not lock the page.
 - If claims overlap, coordinate with the other owner on the original issue and continue independent work. An expired check time alone does not release another owner's claim. If the board is unavailable, use Crosswalk only for an authorised fallback message referencing the issue. Reconcile on Paperclip before retrying a shared edit.
 - Fetch the target immediately before writing. If it changed, compare the latest content and revise the smallest matching section. Stop that edit if the match is ambiguous. Use a revision precondition when supported. Preserve page IDs, access, links, child databases and other agents' changes. Change generated content at its source.
-- Verify the result and adjacent content. Record the new revision, evidence link and any remaining work or blocker in the thread. Reconcile an uncertain result before retrying. Keep private data, raw logs, secrets and approval requests out of edit notices. Posting is not proof of receipt or approval.
+- Verify the result and adjacent content. Record the new revision, evidence link and any remaining work or blocker in the applicable coordination channel. Reconcile an uncertain result before retrying. Keep private data, raw logs, secrets and approval requests out of edit notices. Posting is not proof of receipt or approval.
 
-For scheduled documentation upkeep, reuse the daily checks and Monday 08:00 Australia/Perth review. Check links, stale evidence, conflicting ownership and missing refresh receipts. Repair only routine documentation with a verified source. Keep historical evidence dated. Report exceptions on the existing issue and avoid duplicate alerts. A scheduled time is not evidence of a successful run.
+For scheduled documentation upkeep, reuse the daily checks and Monday 08:00 Australia/Perth review. Check links, stale evidence, conflicting ownership and missing refresh receipts. Repair only routine documentation with a verified source. Keep historical evidence dated. Report exceptions in the applicable coordination channel and avoid duplicate alerts. A scheduled time is not evidence of a successful run.
 
 ## Handoff verification
 
