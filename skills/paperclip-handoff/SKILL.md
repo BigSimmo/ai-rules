@@ -77,8 +77,8 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 
 ## 3. Peer notifications
 
-- Use the assignee field to identify the next worker. A linked agent mention in the handoff comment can wake the recipient before assignment.
-- **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO; coordinates, does not direct) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
+- Use the assignee field to identify the next worker. A mention provides context only. Use an authorised assignment or review request when a response is required. Check for an existing request first.
+- **Blockers & hard lines:** Request a review from `hermes-cloud` (coordinator) on the source issue when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
 
 ### Broadcast an approved rules release (Windows)
 
