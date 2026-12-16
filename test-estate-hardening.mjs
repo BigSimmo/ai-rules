@@ -411,10 +411,26 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   }
   // Josh, 10 Dec 2026: Supabase read-only SQL via execute_sql allows; everything else keeps asking.
   const sql = query => nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query }), 'call_mcp_tool', { canAsk: true })?.decision;
-  for (const q of ['select 1', 'SELECT * FROM t WHERE a = \'x;y\';', 'explain select 1', 'show search_path', 'with a as (select 1) select * from a']) assert.equal(sql(q), 'allow', q);
-  for (const q of ['select 1; select 2', 'select 1; drop table t', 'with a as (delete from t returning *) select * from a', 'explain analyze delete from t', 'select * into x from t',
-    'select 1 -- c', 'update t set a = 1', 'insert into t values (1)', 'select pg_terminate_backend(1)', 'select * from t for update', 'create table x()', 'delete from t', '', 'select set_config(\'a\', \'b\', false)']) {
+  for (const q of [
+    'select 1', 'SELECT * FROM t WHERE a = \'x;y\';', 'explain select 1', 'show search_path', 'with a as (select 1) select * from a',
+    'SELECT id, comment FROM notes', 'SELECT id FROM x -- note', 'select 1 -- c',
+  ]) assert.equal(sql(q), 'allow', q);
+  for (const q of [
+    'select 1; select 2', 'select 1; drop table t', 'with a as (delete from t returning *) select * from a', 'explain analyze delete from t', 'select * into x from t',
+    'select 1 /* c */', 'select 1 -- ; drop table t', 'select 1 -- insert into t values (1)', 'select 1 -- select * from vault.decrypted_secrets',
+    'COMMENT ON TABLE notes IS \'x\'', 'update t set a = 1', 'insert into t values (1)', 'select pg_terminate_backend(1)', 'select * from t for update',
+    'create table x()', 'delete from t', '', 'select set_config(\'a\', \'b\', false)',
+  ]) {
     assert.equal(sql(q), 'ask', q);
+  }
+  // Guard friction trims: token-bounded UNSAFE_MCP_TARGET_RE and expanded Supabase read allowlist (after secret deny).
+  assert.equal(nonSupermemoryMcpDecision(mcp('customtool', 'get_deployment_status', {}), 'call_mcp_tool', { canAsk: true }), null);
+  assert.equal(nonSupermemoryMcpDecision(mcp('customtool', 'list_workflow_runs', {}), 'call_mcp_tool', { canAsk: true }), null);
+  for (const tName of ['list_tables', 'get_logs', 'search_tables', 'read_schema', 'describe_table']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', tName, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow', tName);
+  }
+  for (const secName of ['get_secret', 'search_secrets', 'read_secret']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', secName, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny', secName);
   }
   // Double-quoted identifiers keep their contents for the checks: quoting must not hide secret tables, secret columns or dangerous functions.
   for (const q of ['select * from "vault"."decrypted_secrets"', 'select "pg_terminate_backend"(1)', 'select "password" from users', 'select * from "AUTH"."users"', 'select "set_config"(\'a\', \'b\', false)']) assert.equal(sql(q), 'ask', q);

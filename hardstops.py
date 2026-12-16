@@ -228,7 +228,7 @@ _SEARCH_SWITCHES = {
     "findstr": re.compile(r"^/[bilrsvxmnop]$", re.I),
     "select-string": re.compile(r"^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$", re.I),
 }
-_SEARCH_WORD_RE = re.compile(r'[ \t]*("[^"\'&;\x00-\x1f\\]*"|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)')
+_SEARCH_WORD_RE = re.compile(r'[ \t]*("[^"\'&;\x00-\x1f\\]*"|\'[^"\'&;\x00-\x1f]*\'|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)')
 _BLANK_SHELL_UNSAFE_RE = re.compile(r'[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]')
 _WIN_DRIVE_PATH_RE = re.compile(r'(?:^|(?<=[ \t]))[A-Za-z]:\\(?:[-\w./:+]|\\(?=[A-Za-z0-9_.]))+(?=[ \t]|$)')
 _SUBSTITUTION_RE = re.compile(r"\$\(|`|<\(|>\(|\$\{|@\(")
@@ -575,7 +575,7 @@ def _blank_search_statement_pattern(cmd: str) -> str:
         return cmd
 
     def is_quoted(v: str) -> bool:
-        return v.startswith('"')
+        return (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'"))
 
     def unquote(v: str) -> str:
         return v[1:-1] if is_quoted(v) else v
@@ -643,10 +643,13 @@ def _blank_search_statement_pattern(cmd: str) -> str:
 
 
 def _blank_search_pattern_text(cmd: str) -> str:
-    without_win = _WIN_DRIVE_PATH_RE.sub("PATH", cmd)
-    if _BLANK_SHELL_UNSAFE_RE.search(without_win) or re.search(r"(?<!&)&(?!&)", cmd):
+    if re.search(r"\$\(|`|[<>{}\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]", cmd) or re.search(r"(?<!&)&(?!&)", cmd):
         return cmd
-    unquoted = re.sub(r'"[^"\'\n]*"', "", cmd)
+    without_win = _WIN_DRIVE_PATH_RE.sub("PATH", cmd)
+    without_safe_single = re.sub(r"(?:^|(?<=[ \t=]))'[^\"'\n;&<>`]*'(?=[ \t]|$)", "STR", without_win)
+    if _BLANK_SHELL_UNSAFE_RE.search(without_safe_single):
+        return cmd
+    unquoted = re.sub(r'(?:^|(?<=[ \t=]))(?:"[^"\'\n]*"|\'[^"\'\n]*\')(?=[ \t]|$)', "STR", cmd)
     if re.search(r'[#"\';\n]', unquoted):
         return cmd
     return "\n".join(_blank_search_statement_pattern(stmt) for stmt in _split_shell_statements(cmd))
