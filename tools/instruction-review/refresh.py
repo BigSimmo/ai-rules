@@ -53,9 +53,9 @@ def remote_head():
     return sha.decode('ascii')
 
 
-def snapshots(revision, filenames):
+def snapshots(revision, filenames, include_history=True):
     # Only merge snapshots on main are candidates for automatic replacement.
-    history = git('log', '--first-parent', '--merges', '-40', '--format=%H', revision).decode().split()
+    history = git('log', '--first-parent', '--merges', '-40', '--format=%H', revision).decode().split() if include_history else []
     keys = [(r, f) for r in dict.fromkeys([revision]+history) for f in filenames]
     raw = git('cat-file', '--batch', data=''.join(f'{r}:{f}\n' for r,f in keys).encode())
     pos = 0
@@ -81,17 +81,20 @@ def snapshots(revision, filenames):
 def source(fetch):
     delivery.safe_path(REPO)
     revision = remote_head()
-    if fetch and git('rev-parse', 'origin/main').decode().strip() != revision:
+    local = git('rev-parse', 'origin/main').decode().strip()
+    if fetch and local != revision:
         git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main')
-    if git('rev-parse', 'origin/main').decode().strip() != revision:
+        local = git('rev-parse', 'origin/main').decode().strip()
+    if local != revision:
         raise ValueError('release not available locally')
-    mapping = git('show', revision+':sync-contract.json')
+    published = snapshots(revision, ['sync-contract.json','global-rules.md','hard-lines.md'], include_history=False)
+    mapping = published['sync-contract.json'][0].encode()
     if delivery.normal(mapping) != delivery.normal((CONFIG/'sync-contract.json').read_bytes()):
         raise ValueError('delivery mapping changed')
     contract = delivery.contract(CONFIG, mapping)['blocks']
     versions = snapshots(revision, sorted({x['source'] for x in contract}))
-    master = git('show', revision+':global-rules.md')
-    protected = git('show', revision+':hard-lines.md')
+    master = published['global-rules.md'][0].encode()
+    protected = published['hard-lines.md'][0].encode()
     if delivery.normal(protected) != delivery.normal((CONFIG/'hard-lines.md').read_bytes()):
         raise ValueError('protected source changed')
     for section, filename in delivery.DERIVED_RULES.items():
@@ -202,8 +205,10 @@ def weekly_review(revision):
         'retired confirmation': r'(?:2-step SHA|two-step Telegram|Confirm & Send Now)',
     }
     hits = []
-    for filename in ['hermes-profile.md','global-rules.md','working-rules.md','post-merge-cloud-sync.ps1','skills/adversarial-review/SKILL.md','README.md','HOOKS.md']:
-        for i,line in enumerate(git('show',revision+':'+filename).decode().splitlines(),1):
+    files = ['hermes-profile.md','global-rules.md','working-rules.md','post-merge-cloud-sync.ps1',
+             'skills/adversarial-review/SKILL.md','README.md','HOOKS.md','sync-cloud-rules.ps1','sync_cloud_fast.py']
+    for filename, bodies in snapshots(revision, files, include_history=False).items():
+        for i,line in enumerate(bodies[0].splitlines(),1):
             for label,expr in checks.items():
                 if re.search(expr,line,re.I) and not re.search(r'\b(retired|former|replaced|superseded|old)\b',line,re.I):
                     hits.append([filename,i,label])
