@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -84,6 +85,26 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(rows[0]["owner"], "hermes-local")
         self.assertEqual(rows[0]["agents_extra"], ["hermes-local"])
         self.assertEqual(rows[0]["version"], "2.0.0")
+
+    def test_local_candidates_are_ignored_and_refused_if_tracked_or_delivered(self):
+        candidate = self.r.add("_candidates/codex/demo/SKILL.md", skill("demo"))
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.r.tmp, capture_output=True, check=True)
+
+        git("init", "--quiet")
+        shutil.copy(REPO / ".gitignore", self.r.tmp)
+        rel = candidate.relative_to(self.r.tmp).as_posix()
+        git("check-ignore", "--quiet", rel)
+        self.assertEqual(self.r.check()[0], [])
+
+        git("add", "--force", rel)
+        self.r.sync("demo", rel, [".codex/skills/demo/SKILL.md"])
+        errors, _ = self.r.check()
+        self.assertEqual(errors, [
+            "Local skill candidates must not be tracked by Git",
+            "skills-contract.json: local skill candidates cannot be delivered",
+        ])
 
     def test_invalid_yaml_and_bad_fields_are_errors(self):
         self.r.add("a/SKILL.md", "---\nname: a\ndescription: Brief: answer first: bad\n---\n")

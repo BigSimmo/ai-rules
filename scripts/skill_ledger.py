@@ -39,13 +39,14 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = ROOT / "skills"
-CANDIDATES_DIR = SKILLS_DIR / "_candidates"
+CANDIDATES_PATH = Path("skills/_candidates")
 CONTRACT_PATH = ROOT / "skills-contract.json"
 ALLOW_PATH = SKILLS_DIR / "screen-allow.json"
 PATTERNS_PATH = ROOT / "sensitive-patterns.json"
@@ -229,6 +230,8 @@ def screen_repo_skills(root: Path = ROOT) -> list[str]:
     allow = load_allow(root / "skills" / "screen-allow.json")
     problems = []
     for p in iter_text_files(root / "skills"):
+        if p.is_relative_to(root / CANDIDATES_PATH):
+            continue
         rel = p.relative_to(root).as_posix()
         raw = p.read_bytes()
         found = screen_text(raw.decode("utf-8", errors="replace"), secret_patterns, patient_check, rel)
@@ -245,6 +248,17 @@ def check(root: Path = ROOT, today: dt.date | None = None) -> tuple[list[str], l
     today = today or dt.date.today()
     errors: list[str] = []
     warnings: list[str] = []
+    if (root / ".git").exists():
+        try:
+            tracked = subprocess.run(
+                ["git", "ls-files", "--", CANDIDATES_PATH.as_posix()],
+                cwd=root, capture_output=True, check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            errors.append("Could not verify that local skill candidates are untracked")
+        else:
+            if tracked.stdout:
+                errors.append("Local skill candidates must not be tracked by Git")
     rows = build_ledger(root)
     contract_sources = {str(i.get("source", "")).replace("\\", "/") for i in load_contract(root / "skills-contract.json")}
     for r in rows:
@@ -305,7 +319,9 @@ def check(root: Path = ROOT, today: dt.date | None = None) -> tuple[list[str], l
             # Agent mapping for shared folders comes from vendor docs, so report, don't fail.
             warnings.append(f"possible clash: {agent} may load skill folder '{folder}' from {sorted(srcs)}")
     for src in sorted(contract_sources):
-        if src.endswith("SKILL.md") and not (root / src).is_file():
+        if (root / src).resolve().is_relative_to((root / CANDIDATES_PATH).resolve()):
+            errors.append("skills-contract.json: local skill candidates cannot be delivered")
+        elif src.endswith("SKILL.md") and not (root / src).is_file():
             errors.append(f"skills-contract.json: source {src} does not exist")
     errors.extend(screen_repo_skills(root))
     return errors, warnings
@@ -374,17 +390,16 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
                 continue
             for f in screen_text(p.read_text(encoding="utf-8", errors="replace"), secret_patterns, patient_check):
                 findings.append(f"{f} in {p.relative_to(folder).as_posix()}")
+        dest = root / CANDIDATES_PATH / agent / name
         if findings:
             held = {**entry, "findings": findings}
-            stale = root / "skills" / "_candidates" / agent / name
-            if apply and stale.is_dir():
-                shutil.rmtree(stale)  # an older staged copy must not look current
+            if apply and dest.is_dir():
+                shutil.rmtree(dest)  # an older staged copy must not look current
                 held["removed_stale_candidate"] = True
             report["held_back"].append(held)
             continue
         report[kind].append(entry)
         if apply:
-            dest = root / "skills" / "_candidates" / agent / name
             if dest.exists():
                 shutil.rmtree(dest)
             # Never follow links out of the agent's folder; skip hidden files.
