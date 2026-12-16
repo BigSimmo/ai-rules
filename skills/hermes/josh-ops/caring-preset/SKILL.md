@@ -25,7 +25,7 @@ Josh starts a message with `/caring`, or names Caring Contacts as the project fo
 ## Separation
 - Keep PsychSift, Ward Flow and Caring Contacts apart: no shared keys, files, branches or memory notes.
 - If the task needs another project's code or services, stop and tell Josh.
-- Changing a live database, deploying, merging or pushing to `main` needs Josh's yes.
+- Changing a live database, deploying or pushing to `main` needs Josh's approval. Follow the repository’s rules for eligible routine merges once required checks pass and review threads are resolved.
 
 ## If the project is unclear
 Ask one short question. Do not guess.
