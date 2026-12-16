@@ -39,7 +39,11 @@ Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
-| Antigravity, Grok Bot | Paused | | | Do not assign |
+| Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Active (`idle`/`ready` in Paperclip) |
+| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`); local CLI interactive | Crosswalk doorbell post (`grokbot` headless Paperclip seat paused) | Do not assign headless Paperclip runs while paused |
+| Unified Notion Agent (`Josh Command`) | Single Notion operational control agent | Notion Cloud | Interactive / Notion triggers | Communicates across the estate via Paperclip MCP, MCP Gateway, Crosswalk, Supermemory, and Drive (`josh@stoicable.com`); replaces legacy paused Notion custom agents; all hard lines apply |
+
+Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Crosswalk setup** (board `joshagentshq`, shared `map`, Josh's `@crosswalk.to` inbox/mail, and doorbell routes), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
 
 Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Routine eligible merges need green checks and resolved threads. Request an independent review when risk warrants one. Follow any additional checks that the repository enforces.
 
