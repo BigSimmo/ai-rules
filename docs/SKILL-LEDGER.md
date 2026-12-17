@@ -112,9 +112,12 @@ skills, and Claude Code can edit skill files. Those stay local until promoted:
    `python -B scripts/skill_ledger.py harvest --agent hermes-local --from <agent skills folder> --since <date>`
    lists new and changed skills. Anything with a secret or patient-data match,
    or a binary file, is **held back** and reported by file and pattern class
-   only. Add `--apply` to copy the screened ones to
-   `skills/_candidates/<agent>/<name>/` with a `HARVEST.json` receipt. Links are
-   never followed. Candidates are ignored by the ledger, the index and sync.
+   only. Add `--apply` to stage the screened files with a `HARVEST.json` receipt.
+   The command reports the candidate directory under
+   `%LOCALAPPDATA%/skill-ledger/candidates` on Windows or
+   `${XDG_DATA_HOME:-$HOME/.local/share}/skill-ledger/candidates` elsewhere.
+   Existing files in the legacy `skills/_candidates/` directory stay in place.
+   Reharvest from the original source to stage a fresh copy for review.
 2. **Review on a branch:** a reviewer that is not the authoring agent reads the
    candidate, removes anything personal or machine-specific, merges it with any
    existing canonical skill, bumps `version`, sets `owner`, and moves it into
