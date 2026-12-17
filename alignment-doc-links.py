@@ -80,23 +80,22 @@ def main():
         elif prior_overdue_count:
             fast_note = f"{prior_overdue_count} document(s) past review-by (from last full scan)"
     elif mapper.exists():
-        tmp = Path(tempfile.gettempdir()) / f"doc-map-alignment-{os.getpid()}.csv"
-        margs = [str(mapper), str(tmp)]
-        if os.environ.get("DOC_MAP_ROOTS"):
-            margs += ["--roots", os.environ["DOC_MAP_ROOTS"]]
         try:
-            c2, o2, e2 = run(margs)
-            if c2 == 0 and tmp.exists():
-                with open(tmp, encoding="utf-8", newline="") as fh:
-                    for row in csv.DictReader(fh):
-                        if "review overdue" in row["problems"]:
-                            overdue.append((row["path"], row["review_by"], row["owner"]))
-            else:
-                mapfail = True
+            with tempfile.TemporaryDirectory(prefix="doc-map-alignment-") as temp_dir:
+                tmp = Path(temp_dir) / "results.csv"
+                margs = [str(mapper), str(tmp)]
+                if os.environ.get("DOC_MAP_ROOTS"):
+                    margs += ["--roots", os.environ["DOC_MAP_ROOTS"]]
+                c2, o2, e2 = run(margs)
+                if c2 == 0 and tmp.exists():
+                    with tmp.open(encoding="utf-8", newline="") as fh:
+                        for row in csv.DictReader(fh):
+                            if "review overdue" in row["problems"]:
+                                overdue.append((row["path"], row["review_by"], row["owner"]))
+                else:
+                    mapfail = True
         except Exception:
             mapfail = True
-        finally:
-            tmp.unlink(missing_ok=True)
     else:
         mapfail = True
     parts = []
