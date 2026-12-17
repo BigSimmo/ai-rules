@@ -11,6 +11,8 @@ metadata:
 
 Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (Crosswalk is only Josh's inbox and mail, reaching Grok Bot and Dot, and the map; never tasks, deferred or lessons, which are Paperclip projects `Deferred` and `Lessons`) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
+- **Canonical Paperclip MCP connector:** Always use `user-Paperclip-hub` (`https://paperclip-mcp.joshsimpson.me`). Do **not** use `user-Paperclip-xai` (duplicate, ~2x slower, truncates large `paperclip_search_api` responses at 20 KB) or `user-Paperclip` (broken HTTP 404).
+
 ## Shared edits on the private Paperclip board
 
 **Shared productivity guides take precedence over general comment instructions below.** Use the `shared-edits` document on JOSA-693 for claims, verification and releases. Do not post routine comments on blocked, paused or closed issues. Comments can wake agents. Never reopen an issue to announce an edit.
