@@ -27,3 +27,17 @@ jobs:
         run: node --test tests/regression/test-offline-guards.mjs
       - name: SQLite concurrency with synthetic records
         run: python -I -B tests/regression/run_suite3_sqlite.py
+      - name: Offline tooling and metadata fixtures
+        if: runner.os == 'Linux'
+        run: |
+          python -B test-check-skill-budget.py
+          python -B test-freshness-paths.py
+          python -B test-document-drafts.py
+          python -B test-diagnose-agent-config.py
+          python -B openclaw/test_digest.py
+      # The separate InstalledConverterChecks suite requires a configured host.
+      - name: Offline document intake and index recovery
+        run: python -B openclaw/test_intake.py IntakeChecks
+      - name: Native skill publication fixtures
+        if: runner.os == 'Windows'
+        run: python -B test-skill-install.py
