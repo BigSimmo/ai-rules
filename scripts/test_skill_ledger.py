@@ -5,10 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -84,6 +87,30 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(rows[0]["owner"], "hermes-local")
         self.assertEqual(rows[0]["agents_extra"], ["hermes-local"])
         self.assertEqual(rows[0]["version"], "2.0.0")
+
+    def test_local_candidates_are_ignored_and_refused_if_tracked_or_delivered(self):
+        candidate = self.r.add("_candidates/codex/demo/SKILL.md", skill("demo"))
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.r.tmp, capture_output=True, check=True)
+
+        git("init", "--quiet")
+        shutil.copy(REPO / ".gitignore", self.r.tmp)
+        rel = candidate.relative_to(self.r.tmp).as_posix()
+        git("check-ignore", "--quiet", rel)
+        self.assertEqual(self.r.check()[0], [])
+
+        git("add", "--force", rel)
+        self.r.sync("demo", rel, [".codex/skills/demo/SKILL.md"])
+        errors, _ = self.r.check()
+        self.assertEqual(errors, [
+            "Local skill candidates must not be tracked by Git",
+            "skills-contract.json: sources must be canonical files inside the repository",
+        ])
+
+    def test_legacy_candidate_paths_still_receive_repository_screening(self):
+        self.r.add("_candidates/codex/demo/SKILL.md", skill("demo", body=f"Example {FAKE_KEY}"))
+        self.assertTrue(any(error.startswith("SCREEN skills/_candidates/") for error in self.r.check()[0]))
 
     def test_invalid_yaml_and_bad_fields_are_errors(self):
         self.r.add("a/SKILL.md", "---\nname: a\ndescription: Brief: answer first: bad\n---\n")
@@ -165,11 +192,14 @@ class HarvestTests(unittest.TestCase):
     def setUp(self) -> None:
         self.r = Repo()
         self.r.add("known/SKILL.md", skill("known"))
-        self.agent = Path(tempfile.mkdtemp(prefix="agent-skills-"))
+        self.agent = Path(tempfile.mkdtemp(prefix="agent-skills-")).resolve()
+        self.local = tempfile.TemporaryDirectory(prefix="skill-staging-")
+        self.candidates = Path(self.local.name).resolve() / "candidates"
 
     def tearDown(self) -> None:
         self.r.close()
         shutil.rmtree(self.agent, ignore_errors=True)
+        self.local.cleanup()
 
     def put(self, rel: str, text: str) -> None:
         p = self.agent / rel
@@ -183,24 +213,25 @@ class HarvestTests(unittest.TestCase):
         self.put("fresh/notes.md", "helper notes\n")
         self.put("leak/SKILL.md", skill("leak", body=f"token {FAKE_KEY}\n"))  # held back
         self.put(".hidden/SKILL.md", skill("hidden"))                     # ignored
-        rep = L.harvest("hermes-local", self.agent, None, apply=False, root=self.r.tmp)
+        rep = L.harvest("hermes-local", self.agent, None, apply=False, root=self.r.tmp,
+                        candidate_root=self.candidates)
         self.assertEqual(rep["same"], 1)
         self.assertEqual([e["name"] for e in rep["changed"]], ["known"])
         self.assertEqual([e["name"] for e in rep["new"]], ["fresh"])
         self.assertEqual([e["name"] for e in rep["held_back"]], ["leak"])
         self.assertNotIn(FAKE_KEY, json.dumps(rep))
         self.assertEqual(rep["staged"], [])
-        self.assertFalse((self.r.tmp / "skills" / "_candidates").exists())
+        self.assertFalse(self.candidates.exists())
 
     def test_apply_stages_only_screened_copies(self):
         self.put("fresh/SKILL.md", skill("fresh"))
         self.put("leak/SKILL.md", skill("leak", body=f"token {FAKE_KEY}\n"))
-        rep = L.harvest("openclaw-cloud", self.agent, None, apply=True, root=self.r.tmp)
-        dest = self.r.tmp / "skills" / "_candidates" / "openclaw-cloud"
+        rep = L.harvest("openclaw-cloud", self.agent, None, apply=True, root=self.r.tmp, candidate_root=self.candidates)
+        dest = self.candidates / "openclaw-cloud"
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["fresh"])
         meta = json.loads((dest / "fresh" / "HARVEST.json").read_text())
         self.assertEqual(meta["kind"], "new")
-        self.assertEqual(rep["staged"], ["skills/_candidates/openclaw-cloud/fresh"])
+        self.assertEqual(rep["staged"], [str(dest / "fresh")])
         # Staged candidates never enter the ledger or the delivered set.
         self.assertEqual([r["name"] for r in L.build_ledger(self.r.tmp)], ["known"])
 
@@ -220,8 +251,8 @@ class HarvestTests(unittest.TestCase):
             self.put("linky/SKILL.md", skill("linky"))
             (self.agent / "linky" / "escape").symlink_to(outside, target_is_directory=True)
             (self.agent / "linky" / "file-link.txt").symlink_to(outside / "private.txt")
-            L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp)
-            dest = self.r.tmp / "skills" / "_candidates" / "hermes-local" / "linky"
+            L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp, candidate_root=self.candidates)
+            dest = self.candidates / "hermes-local" / "linky"
             self.assertEqual(sorted(p.name for p in dest.iterdir()), ["HARVEST.json", "SKILL.md"])
         finally:
             shutil.rmtree(outside, ignore_errors=True)
@@ -230,14 +261,50 @@ class HarvestTests(unittest.TestCase):
         (self.agent / "onlylink").mkdir()
         (self.agent / "onlylink" / "SKILL.md").symlink_to(self.r.tmp / "skills" / "known" / "SKILL.md")
         self.put("leak/SKILL.md", skill("leak"))
-        L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp)
-        staged = self.r.tmp / "skills" / "_candidates" / "hermes-local" / "leak"
+        L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp, candidate_root=self.candidates)
+        staged = self.candidates / "hermes-local" / "leak"
         self.assertTrue(staged.is_dir())
         self.put("leak/SKILL.md", skill("leak", body=f"token {FAKE_KEY}\n"))
-        rep = L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp)
+        rep = L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp, candidate_root=self.candidates)
         self.assertEqual([e["name"] for e in rep["held_back"]], ["leak"])
         self.assertFalse(staged.exists())
-        self.assertTrue(any("no regular files" in s["why"] for s in rep["skipped"]))
+        self.assertFalse(any(e["name"] == "known" for e in rep["new"] + rep["changed"]))
+
+    def test_default_location_uses_per_user_application_data(self):
+        self.put("fresh/SKILL.md", skill("fresh"))
+        data_dir = Path(self.local.name).resolve()
+        env_var = "LOCALAPPDATA" if os.name == "nt" else "XDG_DATA_HOME"
+        with mock.patch.dict(os.environ, {env_var: str(data_dir)}):
+            report = L.harvest("codex", self.agent, None, True, self.r.tmp)
+        candidate = data_dir / "skill-ledger" / "candidates" / "codex" / "fresh"
+        self.assertEqual(report["staged"], [str(candidate)])
+        self.assertTrue((candidate / "SKILL.md").is_file())
+
+    def test_rejects_repository_staging_unsafe_names_and_linked_destination(self):
+        self.put("fresh/SKILL.md", skill("fresh"))
+        self.put("reserved/SKILL.md", skill("nul"))
+        legacy = self.r.add("_candidates/codex/old/SKILL.md", skill("old"))
+        with self.assertRaisesRegex(ValueError, "outside version control"):
+            L.harvest("codex", self.agent, None, True, self.r.tmp,
+                      candidate_root=self.r.tmp / "other")
+        report = L.harvest("codex", self.agent, None, True, self.r.tmp,
+                           candidate_root=self.candidates)
+        self.assertEqual([e["why"] for e in report["skipped"]], ["invalid name"])
+        self.assertTrue(legacy.is_file())
+        self.r.sync("fresh", report["staged"][0] + "/SKILL.md", [".codex/skills/fresh/SKILL.md"])
+        self.assertIn("skills-contract.json: sources must be canonical files inside the repository",
+                      self.r.check()[0])
+
+        outside = self.candidates.parent / "untouched"
+        outside.mkdir()
+        link = self.candidates / "hermes-local"
+        link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "source folder must not use a link"):
+            L.harvest("codex", link, None, False, self.r.tmp)
+        with self.assertRaisesRegex(ValueError, "must not use links"):
+            L.harvest("hermes-local", self.agent, None, True, self.r.tmp,
+                      candidate_root=self.candidates)
+        self.assertEqual(list(outside.iterdir()), [])
 
     def test_since_filter_and_unknown_agent(self):
         self.put("fresh/SKILL.md", skill("fresh"))
