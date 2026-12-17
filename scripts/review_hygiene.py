@@ -1,6 +1,9 @@
-"""Report formatting changes from committed blobs without logging their text."""
+"""Report formatting changes and possible ledger duplicates from committed blobs without logging their text."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import PurePosixPath
 import re
 import subprocess
 
@@ -21,6 +24,39 @@ def long_lines(data):
             yield number, line
 
 
+def ledger_overlaps(before, after):
+    """Compare only new IDs with their nearest neighbours, without printing row data."""
+    def rows(data):
+        for number, line in enumerate(data.decode("utf-8-sig").split("\n"), 1):
+            if line.strip():
+                yield number, json.loads(line)
+
+    known = {row["id"] for _, row in rows(before)}
+    current = list(rows(after))
+    retired = {row.get("supersedes_id") for _, row in current}
+    groups = defaultdict(list)
+    for number, row in current:
+        # Explicit references have their own uniqueness check in the ledger validator.
+        if row.get("event_ref") or row["id"] in retired or row["status"] not in ("applied", "verified"):
+            continue
+        files = frozenset(PurePosixPath(f.replace("\\", "/")) for f in row["files_touched"] if f.strip())
+        if not files:
+            continue
+        try:
+            when = datetime.fromisoformat(row["date_awst"].replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            continue  # A date without an explicit instant cannot establish proximity.
+        groups[row["machine"], files].append((when.astimezone(timezone.utc), number, row["id"] not in known))
+
+    for group in groups.values():
+        group.sort()
+        for (start, a, added_a), (end, b, added_b) in zip(group, group[1:]):
+            if (added_a or added_b) and end - start <= timedelta(minutes=10):
+                yield f"Possible duplicate ledger entries on lines {min(a, b)} and {max(a, b)}"
+
+
 def findings(path, before, after):
     if b"\0" in before or b"\0" in after:
         return
@@ -29,6 +65,11 @@ def findings(path, before, after):
         yield "Introduces mixed LF and CRLF endings"
     elif {old, new} == {"lf", "crlf"}:
         yield "Changes line ending style throughout the file"
+    if path == "ledger/estate-edits.jsonl":
+        try:
+            yield from ledger_overlaps(before, after)
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
+            yield "Unable to compare ledger entries"
     if path in RULES:
         existing = Counter(line for _, line in long_lines(before))
         for number, line in long_lines(after):
@@ -73,5 +114,5 @@ if __name__ == "__main__":
     count = 0
     for count, message in enumerate(changes(args.base, args.head), 1):
         print("Review", message)
-    print(f"{count} formatting item(s) for review")
+    print(f"{count} item(s) for review")
     raise SystemExit(1 if count and not args.report_only else 0)
