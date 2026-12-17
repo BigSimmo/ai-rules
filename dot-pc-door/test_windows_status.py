@@ -1,5 +1,6 @@
 import ctypes
 import pathlib
+import sys
 import tempfile
 import threading
 import unittest
@@ -11,6 +12,9 @@ import server
 
 
 class NativeWindowsStatusTest(unittest.TestCase):
+    def setUp(self):
+        server._cpu_samples.clear()
+
     def api(self, *, have_cpu=True, have_memory=True, groups=1):
         counts = iter(((10, 20, 10), (30, 60, 20)))
 
@@ -32,6 +36,45 @@ class NativeWindowsStatusTest(unittest.TestCase):
         return SimpleNamespace(GetTickCount64=lambda: 3600000, GetSystemTimes=cpu,
                                GlobalMemoryStatusEx=memory,
                                GetActiveProcessorGroupCount=lambda: groups)
+
+    def times_for_percents(self, percents):
+        calls = []
+        for percent in percents:
+            calls.append((0, 0, 0))
+            calls.append((100 - percent, 100, 0))
+        pending = iter(calls)
+
+        def cpu(*outputs):
+            values = next(pending)
+            for pointer, value in zip(outputs, values):
+                pointer._obj.low = value
+                pointer._obj.high = 0
+            return 1
+
+        return cpu
+
+    def ntquery(self, snapshots, mismatch_first=False):
+        pending = iter(snapshots)
+        state = {"mismatch": mismatch_first}
+
+        def query(_info_class, output, length, retlen):
+            if state["mismatch"]:
+                state["mismatch"] = False
+                retlen._obj.value = ctypes.sizeof(server._ProcessorPerformance) * 128
+                return server._STATUS_INFO_LENGTH_MISMATCH
+            rows = next(pending)
+            need = len(rows) * ctypes.sizeof(server._ProcessorPerformance)
+            if length < need:
+                retlen._obj.value = need
+                return server._STATUS_INFO_LENGTH_MISMATCH
+            for index, (idle, kernel, user) in enumerate(rows):
+                output._obj[index].idle = idle
+                output._obj[index].kernel = kernel
+                output._obj[index].user = user
+            retlen._obj.value = need
+            return 0
+
+        return query
 
     def observe(self, api):
         with patch.object(ctypes, "WinDLL", return_value=api, create=True), \
@@ -56,6 +99,14 @@ class NativeWindowsStatusTest(unittest.TestCase):
         self.assertEqual(memory.total.offset, 8)
         self.assertEqual(memory.available.offset, 16)
         self.assertEqual(memory.extended_available.offset, 56)
+        cpu = server._ProcessorPerformance
+        self.assertEqual(ctypes.sizeof(cpu), 48)
+        self.assertEqual(cpu.idle.offset, 0)
+        self.assertEqual(cpu.kernel.offset, 8)
+        self.assertEqual(cpu.user.offset, 16)
+        self.assertEqual(cpu.interrupt_count.offset, 40)
+        self.assertGreaterEqual(server._CPU_ROLLING_SAMPLES, 3)
+        self.assertLessEqual(server._CPU_ROLLING_SAMPLES, 8)
 
     def test_sample_window_and_timeout_stay_bounded(self):
         self.assertGreater(server._CPU_SAMPLE_SECONDS, 0)
@@ -106,14 +157,115 @@ class NativeWindowsStatusTest(unittest.TestCase):
         self.assertNotIn("GetSystemTimes", "\n".join(observed))
         wait.assert_not_called()
 
-    def test_multi_group_cpu_is_never_reported_as_system_wide(self):
+    def test_multi_group_without_all_processor_api_does_not_use_one_group(self):
         api = self.api(groups=2)
         api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
         observed, wait = self.observe(api)
-        self.assertEqual(observed, ["uptime hours: 1.0",
-                                    "cpu load %: unavailable (multiple processor groups)",
-                                    "memory free GB: 4.0 of 32.0"])
+        self.assertEqual(observed[1], "cpu load %: unavailable (native metric failed)")
+        self.assertEqual(observed[2], "memory free GB: 4.0 of 32.0")
         wait.assert_not_called()
+
+    def test_multi_group_cpu_sums_every_processor(self):
+        # One processor is fully busy and the other is idle. The machine is at 50%.
+        snapshots = (
+            [(0, 0, 0), (0, 100, 0)],
+            [(0, 50, 50), (100, 200, 0)],
+        )
+        api = self.api(groups=2)
+        api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
+        api.NtQuerySystemInformation = self.ntquery(snapshots)
+        observed, wait = self.observe(api)
+        self.assertEqual(observed[1], "cpu load %: 50.0")
+        self.assertEqual(observed[2], "memory free GB: 4.0 of 32.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+
+    def test_group_count_failure_still_sums_processors(self):
+        snapshots = (
+            [(0, 0, 0), (0, 100, 0)],
+            [(0, 50, 50), (100, 200, 0)],
+        )
+        api = self.api(groups=0)
+        api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
+        api.GetActiveProcessorGroupCount = lambda: self.fail("group count is not a gate")
+        api.NtQuerySystemInformation = self.ntquery(snapshots)
+        observed, wait = self.observe(api)
+        self.assertEqual(observed[1], "cpu load %: 50.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+
+    def test_processor_buffer_grows_then_sums(self):
+        snapshots = (
+            [(0, 0, 0), (0, 100, 0)],
+            [(0, 50, 50), (100, 200, 0)],
+        )
+        api = self.api(groups=4)
+        api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
+        api.NtQuerySystemInformation = self.ntquery(snapshots, mismatch_first=True)
+        observed, wait = self.observe(api)
+        self.assertEqual(observed[1], "cpu load %: 50.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+
+    def test_failed_all_processor_read_on_many_groups_is_not_partial(self):
+        def query(_info_class, _output, _length, retlen):
+            retlen._obj.value = 10 ** 9
+            return server._STATUS_INFO_LENGTH_MISMATCH
+
+        api = self.api(groups=2)
+        api.NtQuerySystemInformation = query
+        api.GetSystemTimes = lambda *_: self.fail("must not sample one group")
+        observed, wait = self.observe(api)
+        self.assertEqual(observed[1], "cpu load %: unavailable (native metric failed)")
+        wait.assert_not_called()
+
+    def test_failed_all_processor_read_keeps_one_group_sample(self):
+        def query(_info_class, _output, _length, retlen):
+            retlen._obj.value = 10 ** 9
+            return server._STATUS_INFO_LENGTH_MISMATCH
+
+        api = self.api()
+        api.NtQuerySystemInformation = query
+        observed, wait = self.observe(api)
+        self.assertEqual(observed[1], "cpu load %: 60.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+
+    def test_cpu_average_returns_the_first_sample_with_one_wait(self):
+        api = self.api()
+        api.GetSystemTimes = self.times_for_percents([10, 90])
+        first, wait = self.observe(api)
+        self.assertEqual(first[1], "cpu load %: 10.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+        second, wait = self.observe(api)
+        self.assertEqual(second[1], "cpu load %: 50.0")
+        wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+
+    def test_cpu_average_keeps_only_recent_samples(self):
+        window = server._CPU_ROLLING_SAMPLES
+        percents = [10 * (index + 1) for index in range(window + 1)]
+        api = self.api()
+        api.GetSystemTimes = self.times_for_percents(percents)
+        last = None
+        for index, _percent in enumerate(percents):
+            observed, wait = self.observe(api)
+            last = observed[1]
+            wait.assert_called_once_with(server._CPU_SAMPLE_SECONDS)
+            if index == 0:
+                self.assertEqual(last, "cpu load %: 10.0")
+        recent = percents[-window:]
+        recent_average = sum(recent) / len(recent)
+        whole_average = sum(percents) / len(percents)
+        self.assertEqual(last, f"cpu load %: {recent_average:.1f}")
+        self.assertNotEqual(f"{whole_average:.1f}", f"{recent_average:.1f}")
+        self.assertEqual(len(server._cpu_samples), window)
+
+    def test_failed_cpu_sample_is_left_out_of_the_average(self):
+        api = self.api()
+        first, _ = self.observe(api)
+        self.assertEqual(first[1], "cpu load %: 60.0")
+        api.GetSystemTimes = lambda *_: 0
+        failed, wait = self.observe(api)
+        self.assertEqual(failed[1], "cpu load %: unavailable (native metric failed)")
+        wait.assert_not_called()
+        again, _ = self.observe(self.api())
+        self.assertEqual(again[1], "cpu load %: 60.0")
 
     def test_processor_group_failure_does_not_sample_cpu(self):
         api = self.api(groups=0)
@@ -283,6 +435,16 @@ class NativeWindowsStatusTest(unittest.TestCase):
         self.assertIn("cpu load %: unavailable (native metric failed)", text)
         self.assertIn("memory free GB: unavailable (native metric failed)", text)
         self.assertNotIn("secret-marker", text)
+
+    @unittest.skipUnless(sys.platform == "win32", "reads the real processor counters")
+    def test_real_windows_processor_totals_are_readable(self):
+        reader = server._all_processor_reader()
+        self.assertIsNotNone(reader)
+        start = reader()
+        self.assertEqual(len(start), 3)
+        self.assertGreater(start[1] + start[2], 0)
+        end = reader()
+        self.assertGreaterEqual(end[1] + end[2], start[1] + start[2])
 
     def test_pc_status_skips_native_metrics_off_windows(self):
         door = self.door()
