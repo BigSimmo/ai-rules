@@ -46,16 +46,56 @@ LOCK_WAIT_SECONDS = 10
 REPLACE_WAIT_SECONDS = 1
 
 
+def _pid_scope() -> str | None:
+    """Identify a Linux PID namespace within the current boot, including on WSL."""
+    if sys.platform != "linux":
+        return None
+    try:
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        return f"{boot_id}:{os.readlink('/proc/self/ns/pid')}" if boot_id else None
+    except OSError:
+        return None
+
+
+def _reap_abandoned_lock(lock_path: Path, pid_scope: str) -> bool:
+    """Serialize recovery on the old inode and never unlink a replacement marker."""
+    import fcntl
+
+    try:
+        with lock_path.open("rb") as marker:
+            fcntl.flock(marker.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            record = json.load(marker)
+            if not isinstance(record, dict) or (
+                record.get("host"), record.get("runtime"), record.get("pid_scope")
+            ) != (socket.gethostname(), sys.platform, pid_scope):
+                return False
+            pid = record.get("pid")
+            if type(pid) is not int or not 0 < pid <= 2**31 - 1:
+                return False
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                if os.path.samestat(os.fstat(marker.fileno()), lock_path.stat()):
+                    lock_path.unlink()
+                    return True
+    except (OSError, ValueError):
+        # Mixed-runtime, malformed, and inaccessible markers remain fail-closed.
+        pass
+    return False
+
+
 @contextmanager
 def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation is shared by native Windows and WSL on the same NTFS path.
     lock_path = ledger_path.with_name(f".{ledger_path.name}.lock")
+    pid_scope = _pid_scope()
     owner = (json.dumps({
         "id": uuid.uuid4().hex,
         "host": socket.gethostname(),
         "runtime": sys.platform,
         "pid": os.getpid(),
+        "pid_scope": pid_scope,
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }) + "\n").encode("utf-8")
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
@@ -64,6 +104,8 @@ def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
             marker = lock_path.open("xb")
             break
         except FileExistsError as exc:
+            if pid_scope is not None and _reap_abandoned_lock(lock_path, pid_scope):
+                continue
             if time.monotonic() >= deadline:
                 raise TimeoutError(
                     f"Rule ledger is busy. If abandoned, verify the recorded writer has exited "
@@ -76,12 +118,21 @@ def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
         marker.write(owner)
         marker.flush()
         os.fsync(marker.fileno())
+    failed = False
     try:
         yield
+    except BaseException:
+        failed = True
+        raise
     finally:
-        if lock_path.read_bytes() != owner:
-            raise OSError(f"Rule ledger write marker changed while held: {lock_path}")
-        lock_path.unlink()
+        try:
+            if lock_path.read_bytes() != owner:
+                raise OSError(f"Rule ledger write marker changed while held: {lock_path}")
+            lock_path.unlink()
+        except OSError as exc:
+            if not failed:
+                raise
+            print(f"Rule ledger lock cleanup also failed: {exc}", file=sys.stderr)
 
 
 def write_atomic(path: Path, payload: bytes, *, verify_source: Callable[[], None] | None = None) -> None:
