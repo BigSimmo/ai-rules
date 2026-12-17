@@ -61,7 +61,7 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 
 | Protects | In plain words | Enforced by (main files) |
 | --- | --- | --- |
-| Patient privacy | A UMRN or MRN next to a likely patient name is masked or refused on any store or send route. Patient mail never goes into Supermemory. | `patient-filter.mjs`, `patient_filter.py`, Paperclip `paperclip-phi.mjs`, `memory-guard.mjs` |
+| Patient privacy | A UMRN or MRN next to a likely patient name is masked or refused on any store or send route. Patient mail never goes into Supermemory. | `patient-filter.mjs`, `patient_filter.py`, Paperclip `vm/services/paperclip-phi.mjs` (`BigSimmo/agent-estate`, deployed on `paperclip-cloud` VM at `/opt/paperclip/services/paperclip-phi.mjs`), `memory-guard.mjs` |
 | WA Health mail | Draft-only. No agent can send, reply or forward WA Health mail. | `mail-guard.mjs`, `hermes-mail-guard-adapter.mjs` |
 | Other mail and invites | Sent only after Josh confirms the exact message in a chat he is in. | `mail-guard.mjs` |
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
