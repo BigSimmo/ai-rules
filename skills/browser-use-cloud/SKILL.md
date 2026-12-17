@@ -11,7 +11,7 @@ metadata:
 
 Run isolated cloud browser sessions on Browser Use Cloud using the shared `josh-shared` profile (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`).
 
-- **Untrusted public pages use `ephemeral-clean`** (id `e2c444f5-c18e-4d94-9808-97246d0812fa`, created 11 Dec 2026, no logins or cookies): pass `profileName="ephemeral-clean"` to `start_remote_daemon`. Never sign in on it. `josh-shared` is only for permitted logged-in work.
+- **Untrusted public pages use `ephemeral-clean`** (id `e2c444f5-c18e-4d94-9808-97246d0812fa`, created 11 Dec 2026, no logins or cookies): pass `profileId="e2c444f5-c18e-4d94-9808-97246d0812fa"` to `start_remote_daemon` (or `--profile ephemeral-clean` to `bu-session`). Never sign in on it. `josh-shared` is only for permitted logged-in work.
 - **Fleet note:** This playbook and the `josh-shared` profile are shared across **Antigravity**, **Codex**, **Claude Code**, **Grok / `grok-headless`**, **Hermes Local**, **OpenClaw Local**, and **Cloud Hermes / OpenClaw Cloud**. All 7 local MCP clients (Antigravity, Gemini CLI, Codex, Claude Code, Grok, `grok-headless`, and Hermes Local) launch through `C:\Users\joshs\Tools\browser-use-shared\bu_mcp_wrapper.py` with `BROWSER_USE_NO_UPDATE_CHECK=1`, `BH_OPEN_LIVE_URL=0`, automatic Perth AU proxy (`au`), and required server-side `sensitive-site-block` (`networkPolicyId`): local Chrome/Chromium is never driven. The CLI and wrapper default to 15 minutes. Antigravity, Gemini CLI, Codex, Grok CLI, Claude Code, Claude Desktop and Copilot set BU_DEFAULT_TIMEOUT=30. Recording is opt-in. Verify other routes separately.
 
 ## Scope & Hard Lines
@@ -31,9 +31,9 @@ Pick the lightest rung that can finish the job; never jump straight to a browser
 3. **Mandatory pre-flight before starting any cloud browser:**
    - Run `bu-session preflight` (`[--max-active 8] [--min-usd 0.50]`) — fast, zero-spend check that verifies `spend-hold.json` is inactive, credit balance is above minimum, and active sessions are under the multi-agent concurrency limit (exits non-zero if blocked; warns if balance < US$2).
 4. **`browser-use` MCP (`browser_exec`):** Default interactive cloud route across Antigravity (`~/.gemini/config/mcp_config.json`), Codex (`~/.codex/config.toml`), Claude Code (`~/.claude.json`), Gemini CLI (`~/.gemini/settings.json`), and Grok / `grok-headless` (`~/.grok/config.toml` / `grok-headless/config.toml`).
-   - **Step 1 (recommended):** Run `bu-session preflight`, then call `start_remote_daemon` before any `new_tab`/`goto_url`/`page_info` (the wrapper auto-applies `profileName="josh-shared"`, the configured timeout, `proxyCountryCode="au"`, and the required `networkPolicyId`; pass `timeout=60` or more when Josh may need to take over). Record the returned `browser_id` so you stop only your own session with `stop_remote_daemon()`:
+   - **Step 1 (recommended):** Run `bu-session preflight`, then call `start_remote_daemon` before any `new_tab`/`goto_url`/`page_info` (pass `profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a"` for `josh-shared` or `profileId="e2c444f5-c18e-4d94-9808-97246d0812fa"` for `ephemeral-clean`; the wrapper enforces the configured timeout, `proxyCountryCode="au"`, and required `networkPolicyId`; pass `timeout=60` or more when Josh may need to take over). Record the returned `browser_id` so you stop only your own session with `stop_remote_daemon()`:
      ```python
-     b = start_remote_daemon("work", profileName="josh-shared", timeout=15)
+     b = start_remote_daemon("work", profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a", timeout=15)
      print({"browser_id": b.get("id")})
      ```
 5. **`bu-session` Autonomous CLI:** Use when MCP is not loaded, for scripted control, or for structured snapshots, phone handover, and downloads:
