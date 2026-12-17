@@ -438,8 +438,11 @@
       "targets": [
         ".agents/skills/clinical-rag/SKILL.md",
         ".claude/skills/clinical-rag/SKILL.md",
+        ".codex/skills/clinical-rag/SKILL.md",
         ".gemini/config/skills/clinical-rag/SKILL.md",
-        ".grok/skills/clinical-rag/SKILL.md"
+        ".grok/skills/clinical-rag/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/clinical-rag/SKILL.md",
+        "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
       ],
       "known_previous_sha256": [
         "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
@@ -461,6 +464,25 @@
         "3caa9d964fe83a46cd32bf31536982a498a8e2fa56043abffa1204d53fef1a04",
         "54b72b7ca6d9ea2d1f6fb8e693bc9ae867083b6a5c0a05f514ee1a911272a9e1",
         "15ed0d3aa97f2a3e8e313a4bcb9c56f3f92d6495b34b2fd22d0726f54c141bc2"
+      ]
+    },
+    {
+      "name": "colab-operator",
+      "source": "skills/colab-operator/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/colab-operator/SKILL.md",
+        ".claude/skills/colab-operator/SKILL.md",
+        ".codex/skills/colab-operator/SKILL.md",
+        ".gemini/config/skills/colab-operator/SKILL.md",
+        ".grok/skills/colab-operator/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/colab-operator/SKILL.md",
+        "hermes-cloud-mirror/skills/colab-operator/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "bbb40f9e8246e207bfccdaabe4afe05370a023336124e9de8814ba8b7a74f183",
+        "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
+        "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6"
       ]
     }
   ]
