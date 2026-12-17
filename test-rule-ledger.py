@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import time
+from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, skipUnless
+from unittest.mock import patch
+
+import rule_ledger
 
 REPO_ROOT = Path(__file__).resolve().parent
 LEDGER_SCRIPT = REPO_ROOT / "rule_ledger.py"
@@ -222,7 +227,7 @@ class RuleLedgerTests(TestCase):
             self.fail(f"Fixture writer exited before its first read (exit {writer.returncode}): {stderr or stdout}")
         self.fail("Fixture writer did not reach its first read within 15 seconds")
 
-    def test_abandoned_writer_blocks_until_verified_marker_removal(self) -> None:
+    def test_abandoned_writer_recovery_is_scoped_to_linux_pid_namespace(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             ledger = root / "ledger" / "rule-ledger.jsonl"
@@ -245,23 +250,46 @@ class RuleLedgerTests(TestCase):
                 abandoned_writer.terminate()
                 self.assertIsNotNone(abandoned_writer.wait(timeout=5))
 
-            blocked = self.run_cli(*append_options)
-            self.assertEqual(blocked.returncode, 1)
-            self.assertIn("verify the recorded writer has exited", blocked.stderr)
             self.assertEqual((ledger.read_bytes(), md.read_bytes()), before)
-            self.assertEqual(json.loads(lock_path.read_bytes())["pid"], abandoned_writer.pid)
+            marker = json.loads(lock_path.read_bytes())
+            self.assertEqual(marker["pid"], abandoned_writer.pid)
 
-            # Only this scratch writer could have owned the marker and its exit is observed above.
-            release = subprocess.run(
-                [sys.executable, "-B", "-c",
-                 "from pathlib import Path; Path('ledger/.rule-ledger.jsonl.lock').unlink()"],
-                cwd=root, capture_output=True, text=True, encoding="utf-8",
-            )
-            self.assertEqual(release.returncode, 0, release.stderr)
+            if not marker.get("pid_scope"):
+                blocked = self.run_cli(*append_options)
+                self.assertEqual(blocked.returncode, 1)
+                self.assertIn("verify the recorded writer has exited", blocked.stderr)
+                self.assertEqual(json.loads(lock_path.read_bytes()), marker)
+                lock_path.unlink()
+
             resumed = self.run_cli(*append_options)
             self.assertEqual(resumed.returncode, 0, resumed.stderr)
             self.assertEqual(json.loads(resumed.stdout)["id"], "new")
             self.assertFalse(lock_path.exists())
+
+    @skipUnless(sys.platform == "linux", "Linux PID namespace recovery")
+    def test_marker_in_other_pid_scope_is_preserved(self) -> None:
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "ledger.jsonl"
+            marker = ledger.with_name(".ledger.jsonl.lock")
+            unknown_owner = b'{"pid": 12345, "runtime": "linux", "pid_scope": "foreign"}'
+            marker.write_bytes(unknown_owner)
+            with patch.object(rule_ledger, "LOCK_WAIT_SECONDS", 0):
+                with self.assertRaises(TimeoutError):
+                    with rule_ledger.ledger_write_lock(ledger):
+                        self.fail("acquired foreign marker")
+            self.assertEqual(marker.read_bytes(), unknown_owner)
+
+    def test_cleanup_failure_preserves_writer_exception(self) -> None:
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "ledger.jsonl"
+            marker = ledger.with_name(".ledger.jsonl.lock")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr), self.assertRaisesRegex(ValueError, "writer failure"):
+                with rule_ledger.ledger_write_lock(ledger):
+                    marker.write_text("replacement", encoding="utf-8")
+                    raise ValueError("writer failure")
+            self.assertIn("cleanup also failed", stderr.getvalue())
+            self.assertEqual(marker.read_text(encoding="utf-8"), "replacement")
 
     def test_append_and_render_preserve_rollout_and_reject_bad_override(self) -> None:
         with TemporaryDirectory() as tmp:

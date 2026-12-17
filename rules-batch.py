@@ -24,7 +24,7 @@ source) never comes here: it runs daily and directly. A same-day safety fix to a
 needs Josh's own yes and goes on a safety-fix/ branch; his approval is his own words, with no signed tag
 (retired 9 Dec 2026).
 """
-import argparse, datetime, json, os, re, shutil, sqlite3, subprocess, sys
+import argparse, datetime, hashlib, json, os, re, shutil, sqlite3, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -405,6 +405,70 @@ def known_manifest_rel_paths(manifest_path):
     return known
 
 
+def batch_git(*args):
+    return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, timeout=120)
+
+
+def publish_batch(batch, wt, branch, prs):
+    """Retry only the recorded commit. Never regenerate files or stage a retained worktree."""
+    try:
+        return _publish_batch(batch, wt, branch, prs)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        if batch.get('status') == 'applied' and current().get('status') == 'applied':
+            return f"PR {batch['pr']} opened; inspect the retained worktree"
+        return 'could not confirm publication; approvals kept, retry apply'
+
+
+def _publish_batch(batch, wt, branch, prs):
+    pending = batch['publication']
+    head = pending['head']
+    keep = f"rules batch {batch['id']}: approvals kept, branch {branch}"
+    if not re.fullmatch(r'[0-9a-f]{40}', head):
+        return keep + '; invalid publication receipt'
+    ref = 'refs/heads/' + branch
+    local = batch_git('rev-parse', '--verify', ref)
+    if local.returncode or local.stdout.strip() != head:
+        return keep + '; batch branch changed, review before retrying'
+    # A lost response after PR creation must not produce another PR or archive the wrong proposals.
+    if prs:
+        view = subprocess.run(['gh', 'pr', 'view', branch, '--json', 'url,headRefOid,isCrossRepository'],
+                              cwd=ROOT, capture_output=True, text=True, timeout=60)
+        pr = json.loads(view.stdout) if not view.returncode else {}
+        url = pr.get('url')
+        if pr.get('isCrossRepository') is not False or pr.get('headRefOid') != head or url not in prs:
+            return keep + '; another rules pull request is open'
+    else:
+        pushed = batch_git('push', '-q', 'origin', f'{head}:{ref}')
+        if pushed.returncode:
+            return keep + '; could not push'
+        created = subprocess.run(['gh', 'pr', 'create', '--head', branch, '--title', pending['title'],
+                                  '--body', pending['body']], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        url = created.stdout.strip()
+        if created.returncode or not url.startswith('https://'):
+            return keep + '; could not confirm PR creation'
+    for i in batch['items']:
+        if not i.get('decision'):
+            continue
+        for f in i['files']:
+            src = PROPOSALS / f
+            if src.exists():
+                move(src, f"submitted/{batch['id']}" if i['decision'] == 'approved' else 'rejected')
+    batch.update(status='applied', pr=url)
+    del batch['publication']
+    save(batch)
+    report = f"rules batch {batch['id']}: PR {url} with {pending['placed']} applied, {pending['manual']} to place by hand"
+    if wt.exists():
+        # Never remove a switched checkout, new commits or local changes (including ignored files).
+        state = batch_git('-C', str(wt), 'status', '--porcelain', '--ignored')
+        active = batch_git('-C', str(wt), 'symbolic-ref', '-q', 'HEAD')
+        tip = batch_git('-C', str(wt), 'rev-parse', '--verify', 'HEAD')
+        if (state.returncode or state.stdout or active.returncode or active.stdout.strip() != ref
+                or tip.returncode or tip.stdout.strip() != head
+                or batch_git('worktree', 'remove', str(wt)).returncode):
+            report += '; retained worktree for inspection'
+    return report
+
+
 def apply(dry=False):
     batch = current()
     if not batch or batch.get('status') == 'applied':
@@ -424,13 +488,19 @@ def apply(dry=False):
     prs = open_batch_prs()
     if prs is None:
         return 'GitHub could not be asked about open rules pull requests; nothing applied, approvals kept'
-    if prs:
-        return 'a rules pull request is already open (' + ', '.join(prs) + '); nothing applied, approvals kept'
     approved = [i for i in batch['items'] if i.get('decision') == 'approved']
     wt = WORKTREE_ROOT / f"ai-rules-rules-batch-{batch['id']}"
     branch = f"rules-batch/{batch['id']}"
+    digest = hashlib.sha256(json.dumps(approved, sort_keys=True).encode()).hexdigest()
+    if not dry and 'publication' in batch:
+        if batch['publication']['digest'] != digest:
+            return 'approved items changed since commit; review the batch before retrying'
+        return publish_batch(batch, wt, branch, prs)
+    if prs:
+        return 'a rules pull request is already open (' + ', '.join(prs) + '); nothing applied, approvals kept'
     if not dry:
-        subprocess.run(['git', '-C', str(ROOT), 'fetch', '-q', 'origin'], timeout=120)
+        if batch_git('fetch', '-q', 'origin').returncode:
+            return 'could not fetch the batch base; approvals kept'
         r = subprocess.run(['git', '-C', str(ROOT), 'worktree', 'add', '-q', '-b', branch, str(wt), 'origin/main'], capture_output=True, text=True)
         if r.returncode:
             return 'could not create the batch worktree: ' + r.stderr.strip()[:200]
@@ -474,7 +544,7 @@ def apply(dry=False):
     ]
     if (wt / 'check-root-budget.py').exists():
         pre_steps.append(([sys.executable, str(wt / 'check-root-budget.py')], 'check root budget'))
-    url, err = run_steps(pre_steps)
+    _, err = run_steps(pre_steps)
     if err:
         return err
     post_steps = []
@@ -493,22 +563,17 @@ def apply(dry=False):
         (['git', '-C', str(wt), 'add', '-A'], 'stage'),
         (['git', '-C', str(wt), '-c', 'user.name=rules batch', '-c', 'user.email=noreply@anthropic.com', 'commit', '-q', '--allow-empty',
           '-m', f"Rules batch {batch['id']}: {len(placed)} approved change(s) applied" + NL + NL + f"Josh approved: {words_line}"], 'commit'),
-        (['git', '-C', str(wt), 'push', '-q', '-u', 'origin', branch], 'push'),
-        (['gh', 'pr', 'create', '--title', f"Rules batch {batch['id']} (Josh approved {len(approved)})", '--body', NL.join(body)], 'open the PR')]
-    out, err = run_steps(post_steps)
+    ]
+    _, err = run_steps(post_steps)
     if err:
         return err
-    url = out or url
-    for i in batch['items']:
-        if not i.get('decision'):
-            continue  # undecided: stays waiting and rolls into next week's batch
-        for f in i['files']:
-            src = PROPOSALS / f
-            if src.exists():
-                move(src, f"submitted/{batch['id']}" if i['decision'] == 'approved' else 'rejected')
-    batch['status'] = 'applied'; batch['pr'] = url
+    commit = batch_git('-C', str(wt), 'rev-parse', '--verify', 'HEAD')
+    if commit.returncode or not commit.stdout.strip():
+        return 'could not identify batch commit; approvals kept'
+    batch['publication'] = dict(head=commit.stdout.strip(), digest=digest, placed=len(placed), manual=len(manual),
+                                title=f"Rules batch {batch['id']} (Josh approved {len(approved)})", body=NL.join(body))
     save(batch)
-    return f"rules batch {batch['id']}: PR {url or 'NOT opened'} with {len(placed)} applied, {len(manual)} to place by hand"
+    return publish_batch(batch, wt, branch, prs)
 
 
 def status():

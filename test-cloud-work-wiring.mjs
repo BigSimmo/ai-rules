@@ -41,3 +41,26 @@ test('shared adapter: Cloud work is refused on every other PC agent; own work pa
     assert.doesNotMatch(own.stdout, /deny|block/i, `${host} own work`);
   }
 });
+
+test('shared adapter: pure read, search and UI-board tools skip cloud gate while shell stays gated', () => {
+  const gatePath = ['C:/Users/joshs/ai-rules/cloud', 'origin', 'shell', 'guard.mjs'].join('-');
+  for (const [tool, tool_input] of [
+    ['read_file', { Path: gatePath }],
+    ['view_file', { AbsolutePath: gatePath }],
+    ['list_dir', { DirectoryPath: 'C:/Users/joshs/ai-rules' }],
+    ['grep_search', { SearchPath: 'C:/Users/joshs/ai-rules', Query: 'PC shell gate' }],
+    ['find_by_name', { SearchDirectory: 'C:/Users/joshs/ai-rules', Pattern: '*.mjs' }],
+    ['Read', { file_path: gatePath }],
+    ['Glob', { pattern: '*.mjs' }],
+    ['Grep', { pattern: 'PC shell gate' }],
+    ['post_message', { text: 'reviewing guard notes' }],
+    ['update_focus', { focus: 'Inspecting guard notes' }],
+    ['update_steps', { steps: [{ title: 'Check guard notes', status: 'in_progress' }] }],
+  ]) {
+    const res = run('./shared-guard-adapter.mjs', ['antigravity'], JSON.stringify({ tool_name: tool, tool_input }), baseEnv(cloud));
+    assert.equal(res.status, 0, `${tool}: ${res.stdout}${res.stderr}`);
+    assert.doesNotMatch(res.stdout, /deny|block/i, `${tool} must not be denied: ${res.stdout}`);
+  }
+  const riskyShell = run('./shared-guard-adapter.mjs', ['antigravity'], bash('Restart-Service made-up'), baseEnv(cloud));
+  assert.match(riskyShell.stdout, /"decision":"deny"/, `shell under cloud origin must still be gated: ${riskyShell.stdout}`);
+});

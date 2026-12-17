@@ -973,6 +973,14 @@ test('secret-print inspection still permits ordinary quoted pattern searches', (
 
     'grep -E "op read|reference" docs | sort',
     'echo "# docs" && rg "op read" docs',
+    "rg 'printenv reference' docs",
+    "rg -n 'op read' docs",
+    "rg -n 'op\\s+read' docs",
+    "rg -n '(op read|printenv)' docs",
+    "rg -n '$API_KEY' docs",
+    "grep -rn 'op item get' docs",
+    "findstr /i 'printenv' docs",
+    "Select-String -Pattern 'op read' notes.md",
   ]) {
     assert.equal(isSecretPrintCommand(cmd), false, cmd);
   }
@@ -982,13 +990,22 @@ test('secret-print inspection does not mask patterns when search syntax is uncer
   // Benign documentation text used to see what is left visible to the detector.
   for (const cmd of [
     'rg --example-option "printenv reference" docs',
-    "rg 'printenv reference' docs",
+    "rg 'printenv reference'' chapter' docs",
+    "rg 'printenv reference' \"$docs\"",
     'rg -r "printenv reference" "guide" docs',
     'rg -g "printenv reference" "guide" docs',
     'rg "-not-a-known-option" "printenv reference" docs',
     'rg "printenv reference" "$docs"',
     'rg "printenv reference" docs > output.txt',
     'rg "printenv reference"" chapter" docs',
+    "rg --pre='cat .env' foo",
+    "rg --ext-diff 'op read' foo",
+    "rg --textconv 'op read' foo",
+    "git -c x=y grep 'op read'",
+    "rg -n '$(op read)' docs",
+    "rg -n '`op read`' docs",
+    "rg -n 'op read' docs; op read op://x",
+    "rg -n 'op read & op read' docs",
   ]) {
     assert.equal(isSecretPrintCommand(cmd), true, cmd);
   }

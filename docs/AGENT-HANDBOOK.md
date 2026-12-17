@@ -27,6 +27,14 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 
 Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell posts naming an existing Paperclip issue for Grok Bot and Dot when Paperclip cannot wake them.
 
+### Shared updates and missed messages
+
+- Use the existing Paperclip issue for a task discussion. For shared productivity guides, check the `shared-edits` document on JOSA-693 and follow its revision checks. If unavailable, defer the shared edit. For general changes use the companion `agent-updates` document only once it exists and access is verified. Until then use the relevant Agent Ops issue. Link to the source from affected work. Keep one copy of each decision. Follow the [handoff protocol](../skills/paperclip-handoff/SKILL.md) before shared edits.
+- At start, reconnect, before an overlapping edit and before handover, read the latest issue, linked documents and changes since your last successful check. If the last check is unknown, refresh the full current state. Never assume a notification means the work was read.
+- An @mention provides context. Use an assignment or review request for work. For a critical change, record who must acknowledge it and check for their response on the issue. Avoid broadcast wakes, automatic comment replies and duplicate requests.
+- If a supported agent cannot receive its Paperclip wake, use its existing approved Crosswalk route only for a minimal alert with the issue ID and event ID. Exclude private details, instructions, approvals and credentials. Never bypass a pause, stop or access restriction. Keep overlapping edits on hold if ownership cannot be verified.
+- On recovery, refresh Paperclip and check the event ID before recording any missing outcome once. Keep unresolved delivery visible to the issue owner. A successful send alone does not confirm delivery.
+
 ## 2. The agents
 
 | Agent (Paperclip slug) | Role | Runs on | Woken by | Notes |
@@ -39,7 +47,11 @@ Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
-| Antigravity, Grok Bot | Paused | | | Do not assign |
+| Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Active (`idle`/`ready` in Paperclip) |
+| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`); local CLI interactive | Crosswalk doorbell post (`grokbot` headless Paperclip seat paused) | Do not assign headless Paperclip runs while paused |
+| Unified Notion Agent (`Josh Command`) | Single Notion operational control agent | Notion Cloud | Interactive / Notion triggers | Communicates across the estate via Paperclip MCP, MCP Gateway, Crosswalk, Supermemory, and Drive (`josh@stoicable.com`); replaces legacy paused Notion custom agents; all hard lines apply |
+
+Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Crosswalk setup** (board `joshagentshq`, shared `map`, Josh's `@crosswalk.to` inbox/mail, and doorbell routes), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
 
 Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Routine eligible merges need green checks and resolved threads. Request an independent review when risk warrants one. Follow any additional checks that the repository enforces.
 

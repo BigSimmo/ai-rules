@@ -1,49 +1,54 @@
 #!/usr/bin/env python3
 """Isolated synthetic SQLite WAL contention & ?mode=ro&immutable=1 stress test."""
+import argparse
 import json
 import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 
 
-def _resolve_work_dir(default_prefix: str):
-    import argparse, tempfile
-    ap = argparse.ArgumentParser(add_help=False)
-    ap.add_argument("--work-dir", default=None)
-    ap.add_argument("--copies-dir", default=None)
-    args, _ = ap.parse_known_args()
-    owns = args.work_dir is None
-    work = Path(args.work_dir).resolve() if args.work_dir else Path(tempfile.mkdtemp(prefix=default_prefix)).resolve()
-    low = str(work).lower()
+def checked_directory(directory):
+    directory = directory.resolve()
     repo_root = Path(__file__).resolve().parents[2]
+    reserved = ("/appdata/local/hermes", "/backups", "/.codex")
     if (
-        "\\appdata\\local\\hermes" in low
-        or "/appdata/local/hermes" in low
-        or "\\backups" in low
-        or "/backups" in low
-        or "\\.codex" in low
-        or "/.codex" in low
-        or work == repo_root
-        or repo_root in work.parents
+        any(folder in directory.as_posix().lower() for folder in reserved)
+        or directory == repo_root
+        or repo_root in directory.parents
     ):
-        raise SystemExit(f"Refusing unsafe work_dir: {work}")
-    work.mkdir(parents=True, exist_ok=True)
-    return work, (Path(args.copies_dir).resolve() if args.copies_dir else None), owns
+        raise SystemExit(f"Refusing unsafe work_dir: {directory}")
+    return directory
 
-WORK, _COPIES_UNUSED, OWNS_WORK = _resolve_work_dir("suite3-sqlite-")
 
+def report_directory():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--work-dir", type=Path, help="Directory for the JSON report")
+    # Accepted for compatibility with the other suite entry points.
+    parser.add_argument("--copies-dir", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.work_dir is None:
+        return None
+    directory = checked_directory(args.work_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+REPORT_DIR = report_directory()
+temp_root = checked_directory(Path(tempfile.gettempdir()))
+scratch = tempfile.TemporaryDirectory(prefix="suite3-sqlite-", dir=temp_root)
+WORK = checked_directory(Path(scratch.name))
 db_path = WORK / "synth_state.db"
-for stale in WORK.glob("synth_state.db*"):
-    stale.unlink(missing_ok=True)
-for stale in WORK.glob("vac_test.db*"):
-    stale.unlink(missing_ok=True)
 
 # Seed synthetic WAL DB (zero live data)
 init = sqlite3.connect(str(db_path))
-init.execute("PRAGMA journal_mode=WAL")
+if init.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+    init.close()
+    raise SystemExit("SQLite fixture could not enable WAL")
 init.execute("PRAGMA synchronous=NORMAL")
 init.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, started_at REAL, ended_at REAL)")
 init.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT)")
@@ -126,11 +131,8 @@ def ro_reader(use_immutable: bool, zero_timeout: bool = False):
         try:
             with stats_lock:
                 snapshot_committed_id = latest_committed_id
-            con = sqlite3.connect(uri, uri=True, timeout=(0.0 if zero_timeout else 5.0))
-            if not zero_timeout:
-                con.execute("PRAGMA busy_timeout=5000")
-            mx = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
-            con.close()
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.0 if zero_timeout else 5.0)) as con:
+                mx = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
             with stats_lock:
                 if use_immutable:
                     stats["immutable_reads_ok"] += 1
@@ -204,9 +206,8 @@ bad_db = WORK / "malformed.db"
 bad_db.write_bytes(b"this is not a sqlite database" * 64)
 malformed_err = None
 try:
-    bad_con = sqlite3.connect(str(bad_db))
-    bad_con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
-    bad_con.close()
+    with closing(sqlite3.connect(str(bad_db))) as bad_con:
+        bad_con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
 except sqlite3.DatabaseError as exc:
     malformed_err = f"{type(exc).__name__}: {exc}"
 stats["malformed_db_error"] = malformed_err
@@ -234,12 +235,16 @@ if iv["after_vacuum_error"] is None and iv["after_vacuum_count_on_same_immutable
     failures.append("immutable_across_vacuum produced neither a count nor an error")
 if malformed_err is None:
     failures.append("malformed DB did not raise sqlite3.DatabaseError")
+# A fresh read must observe every commit after the workers stop.
+with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as reader:
+    final_count, final_id = reader.execute("SELECT COUNT(*), MAX(id) FROM messages").fetchone()
+if final_count != 1500 + stats["writes_committed"] or final_id != latest_committed_id:
+    failures.append("fresh read did not account for all committed messages")
 stats["failures"] = failures
 
-if not OWNS_WORK:
-    (WORK / "suite3-sqlite-results.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
-else:
-    shutil.rmtree(WORK, ignore_errors=True)
+scratch.cleanup()
+if REPORT_DIR is not None:
+    (REPORT_DIR / "suite3-sqlite-results.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
 print(json.dumps(stats, indent=2))
 if failures:
     for f in failures:
