@@ -69,8 +69,7 @@ python scripts/search_openalex.py "CRISPR gene editing" --limit 50 --output resu
 # PubMed: the authority for biomedical and life sciences (35M+ citations)
 python scripts/search_pubmed.py "Alzheimer's disease treatment" --limit 100 --output alz.json
 
-# Google Scholar: broadest reach, but scraped -- rate-limited and prone to blocking
-python scripts/search_google_scholar.py "CRISPR gene editing" --limit 50 --output scholar.json
+# Note: search_google_scholar.py is not bundled in this install; use search_openalex.py or search_pubmed.py above (or WebSearch as a supplement).
 ```
 
 Prefer OpenAlex or PubMed as the primary source. Google Scholar has no API:
@@ -255,7 +254,7 @@ references are illustrative unless recorded as live smoke tests there.
 **Scripts** (in `scripts/`):
 - `search_openalex.py`: OpenAlex search client (optional account API key)
 - `search_pubmed.py`: PubMed E-utilities API client
-- `search_google_scholar.py`: Google Scholar search automation
+- *(Note: `search_google_scholar.py` is not bundled in this install; use `search_openalex.py` and `search_pubmed.py`.)*
 - `extract_metadata.py`: Universal metadata extractor
 - `validate_citations.py`: Citation validation and verification
 - `format_bibtex.py`: BibTeX formatter and cleaner
@@ -305,7 +304,7 @@ BibTeX parsing, rendering, deduplication, and validation are standard library
 ### Optional
 
 ```bash
-uv pip install scholarly  # only for search_google_scholar.py
+# (scholarly / search_google_scholar.py not bundled in this install)
 ```
 
 ### Where credentials are sent

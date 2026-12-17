@@ -1,6 +1,6 @@
 ---
 name: clinical-rag
-description: Query Josh's unified 4,000+ doc clinical OCR + RAG library (WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
+description: "Query Josh's 4,000+ doc clinical OCR/RAG library (WA Health SOPs, MHA 2014, dosing) via clinical-rag MCP first."
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)
@@ -16,9 +16,13 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's unified clin
 
 ## Mandatory Clinical Safety & Citation Rules
 - **Obey `agent_safety.banner_code` on every response:**
-  - `OVERDUE_GUIDELINE_VERIFY_INTRANET`: Surface a prominent warning that the matched guideline's review date has passed and must be verified on the live WA Health intranet before clinical use (see `docs/OVERDUE_GUIDELINES_LEDGER.md` in the clinical OCR repo — overdue docs are retained and flagged, never silently dropped).
+  - `OVERDUE_GUIDELINE_VERIFY_INTRANET`: Surface a prominent warning that the matched guideline's review date has passed and must be verified on the live WA Health intranet before clinical use (see `docs/OVERDUE_GUIDELINES_LEDGER.md` — overdue docs are retained and flagged, never silently dropped).
   - `NO_LOCAL_GUIDELINE_FOUND`: Stop and state plainly that no local guideline covers the query. Never guess or fill clinical gaps from memory.
 - **Heed OCR Review Flags (`agent_safety.has_ocr_review_flags` / `review_flags_count > 0`):** When any hit reports `review_flags_count > 0` (`ocr_flagged_doc_ids`), prominently caution the reader and verify critical doses, lab thresholds, or form fields against the source PDF or live WA Health intranet.
+- **Answer integrity:** Treat abstention as no answer, never as verified evidence; do not expose incidental retrieval results as an answer. A missing or invalid review date is not evidence that a guideline is current. Check that cited passages address every part of a multi-part question, including population, timing and polarity: passage faithfulness alone does not establish completeness. Flag missing or conflicting facets and consult the original sources.
+- **When changing answer-generation code:** Test complete, partial and refusal paths with synthetic evidence through each changed response wrapper. Assert unsupported or uncited claims and incidental hits are withheld while safety warnings remain visible; a safe core response can otherwise be undermined by its surrounding payload. For multi-clause and schedule parsing, test each citation independently, preserve baseline and recurrence as one schedule, and challenge omitted or altered timing, conflicting uncited evidence, and reordered or partial bundles; parser splits can silently change clinical meaning. Run relevant existing regressions and report the exact scope, stubs and untested live integrations; synthetic test success is not clinical sign-off.
+- **Project advisories with evidence:** Derive answer-side review, authority, OCR and AI notices from evidence relevant to the published claims; do not copy arbitrary retrieval warnings or identifiers from incidental or withheld hits. On refusals, retain applicable safety cautions in generic form without exposing withheld material. Recompute dated status consistently across results, badges and banners, and treat missing or conflicting metadata conservatively.
+- **Verify compatibility and relay boundaries:** Compare unchanged client responses case-by-case across the baseline and candidate, recording exact field deltas and genuine incompatibilities rather than treating an expected failure as a pass. Exercise each response wrapper and any mixed-version relay separately; a safe new core does not prove an older responder's raw payload is redacted.
 - **Verbatim accuracy & citations:** Cite exact sources as `[doc_id | p.X | Section]`. Never alter doses, schedules, lab thresholds, or units (`cells/mm³`, `×10⁹/L`, `mg/day`, `mg/L`).
 - **Privacy hard line:** Never send identifiable patient data (UMRNs, patient names + DOB/clinical details) or `phi_flags != 0` records to external LLMs, emails, Google Drive, or Supermemory.
 
