@@ -1,0 +1,26 @@
+name: Plugin inventory tests
+on:
+  pull_request:
+    paths:
+      - third-party/build-plugin-inventory.py
+      - third-party/test_build_plugin_inventory.py
+      - .github/workflows/plugin-inventory-tests.yml
+  push:
+    branches: [main]
+    paths:
+      - third-party/build-plugin-inventory.py
+      - third-party/test_build_plugin_inventory.py
+      - .github/workflows/plugin-inventory-tests.yml
+permissions:
+  contents: read
+jobs:
+  inventory-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -B third-party/test_build_plugin_inventory.py

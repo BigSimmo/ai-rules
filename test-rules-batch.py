@@ -1,5 +1,6 @@
 """rules-batch.py in temporary folders with a fake Hermes store; nothing is sent, pushed or merged."""
-import importlib.util, json, os, shutil, sqlite3, tempfile, time, unittest
+import importlib.util, json, os, shutil, sqlite3, subprocess, tempfile, time, unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -307,6 +308,87 @@ class Batch(unittest.TestCase):
         self.assertIn('could not be placed automatically', body)
         self.assertNotIn('(applied)', body)
 
+    def publication_fixture(self, failure):
+        # Use a disposable local Git origin. No hosted services, credentials or live scripts.
+        root = self.tmp / 'repo'
+        origin = self.tmp / 'origin.git'
+        self.rb.ROOT = root
+        self.rb.WORKTREE_ROOT = self.tmp / 'trees'
+        self.rb.WORKTREE_ROOT.mkdir()
+        run = subprocess.run
+
+        def git(*args):
+            return run(['git', *args], check=True, text=True, capture_output=True).stdout.strip()
+
+        git('init', '-b', 'main', str(root))
+        (root / 'global-rules.md').write_text('One.' + NL, encoding='utf-8')
+        git('-C', str(root), 'add', 'global-rules.md')
+        git('-C', str(root), '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base')
+        git('clone', '--bare', str(root), str(origin))
+        git('-C', str(root), 'remote', 'add', 'origin', str(origin))
+        proposal(self.props, 'a', ['One.'], ['Uno.'], detected=self.rb.now().strftime('%d %b %Y %H:%M'))
+        self.rb.build()
+        self.reply('approve all')
+        self.rb.collect()
+        wt = self.rb.WORKTREE_ROOT / ('ai-rules-rules-batch-' + self.rb.current()['id'])
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            if '--local' in cmd:
+                calls.append('regenerate')
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+            if 'push' in cmd and failure == 'push' and 'push' not in calls:
+                calls.append('push')
+                return subprocess.CompletedProcess(cmd, 1, '', '')
+            if cmd[0] == 'gh':
+                action = cmd[2]
+                failed = action == failure and action not in calls
+                calls.append(action)
+                url = 'https://example.invalid/pr/1'
+                if action == 'view':
+                    data = dict(url=url, headRefOid=self.rb.current()['publication']['head'], isCrossRepository=False)
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps(data), '')
+                return subprocess.CompletedProcess(cmd, int(failed), url, '')
+            return run(cmd, **kwargs)
+
+        wrapper = patch.object(self.rb.subprocess, 'run', fake_run)
+        wrapper.start()
+        self.addCleanup(wrapper.stop)
+        self.assertIn('approvals kept', self.rb.apply())
+        self.assertTrue(wt.exists())
+        self.assertTrue((self.props / 'a.md').exists())
+        return wt, calls
+
+    def test_retry_after_push_failure_publishes_same_commit_and_cleans_up(self):
+        wt, calls = self.publication_fixture('push')
+        self.assertIn('1 applied', self.rb.apply())
+        self.assertEqual(calls, ['regenerate', 'push', 'create'])
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.rb.current()['status'], 'applied')
+
+    def test_retry_after_create_failure_preserves_dirty_tree(self):
+        wt, calls = self.publication_fixture('create')
+        (wt / 'local.txt').write_text('fixture', encoding='utf-8')
+        self.assertIn('retained worktree', self.rb.apply())
+        self.assertEqual(calls, ['regenerate', 'create', 'create'])
+        self.assertTrue((wt / 'local.txt').exists())
+
+    def test_retry_after_lost_response_reconciles_matching_open_pr(self):
+        wt, calls = self.publication_fixture('create')
+        self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
+        self.assertIn('1 applied', self.rb.apply())
+        self.assertEqual(calls, ['regenerate', 'create', 'view'])
+        self.assertFalse(wt.exists())
+
+    def test_retry_refuses_changed_approval_inputs(self):
+        wt, calls = self.publication_fixture('push')
+        batch = self.rb.current()
+        batch['items'][0]['added'] = ['Different.']
+        self.rb.save(batch)
+        self.assertIn('approved items changed', self.rb.apply())
+        self.assertTrue(wt.exists())
+        self.assertEqual(calls, ['regenerate', 'push'])
+
     def test_apply_refreshes_manifest_only_with_changed_declared_paths(self):
         wt_root = self.tmp / 'wtroot'; wt_root.mkdir()
         self.rb.WORKTREE_ROOT = wt_root
@@ -329,6 +411,8 @@ class Batch(unittest.TestCase):
         self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
         def fake_run(cmd, **kw):
             cmds.append(list(cmd))
+            if 'rev-parse' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'a' * 40})()
             if 'diff' in cmd and '--name-only' in cmd:
                 return type('R', (), {'returncode': 0, 'stdout': 'global-rules.md\ncore.md\ncodex-subagent-rule.md\nREADME.md\n', 'stderr': ''})()
             if cmd[0] == 'gh' and 'create' in cmd:
@@ -359,6 +443,8 @@ class Batch(unittest.TestCase):
         self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
         def fake_run(cmd, **kw):
             cmds.append(list(cmd))
+            if 'rev-parse' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'a' * 40})()
             if 'diff' in cmd and '--name-only' in cmd:
                 return type('R', (), {'returncode': 0, 'stdout': 'README.md\n', 'stderr': ''})()
             if cmd[0] == 'gh' and 'create' in cmd:

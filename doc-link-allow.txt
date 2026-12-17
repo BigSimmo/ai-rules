@@ -49,3 +49,5 @@ HOOKS.md::hooks/lib/api.js
 # Optional off-switch sentinel inside admin-ACL'd C:\ProgramData\dot-pc-door\app (exists only when Dot is disabled).
 working-rules.md::C:\ProgramData\dot-pc-door\app\DISABLED
 global-rules.md::C:\ProgramData\dot-pc-door\app\DISABLED
+# Paperclip PHI filter lives in BigSimmo/agent-estate and is deployed on paperclip-cloud VM.
+AGENT-HANDBOOK.md::vm/services/paperclip-phi.mjs

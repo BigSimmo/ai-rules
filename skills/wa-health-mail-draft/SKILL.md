@@ -1,18 +1,19 @@
 ---
 name: wa-health-mail-draft
-description: Draft-only WA Health email workflow; agents never send, reply or forward from the WA Health mailbox (Josh sends drafts himself).
+description: Draft-only WA Health email workflow; agents read, triage, organise, and draft freely, and never send, reply or forward from the WA Health mailbox (Josh sends drafts himself).
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  version: "1.1.0"
+  last-verified: "2026-12-16 hooks-policy-docs: updated for 16 Dec 2026 organising autonomy, unmasked authorised reads, 5 active mailboxes, and universal subagent draft-only access"
 ---
 
 # WA Health Mail Draft
 
-Handle WA Health email safely via `outlook-local` with strict Draft-Only enforcement.
+Handle WA Health email safely via `outlook-local` (or the Josh Personal MCP Gateway) across the 5 active mailboxes (`wa_health`, `personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin retired 12 Dec 2026) with strict Draft-Only enforcement.
 
 ## Hard rules
-1. **Strictly Draft-Only:** Create or update Outlook Drafts only. Never call any send, reply, or forward tool on the WA Health mailbox while Draft-Only is active.
-2. **No later send route:** There is no planned stage at which agents send WA Health mail. Josh sends every WA Health draft himself.
-3. **Prohibited recipients (R24):** Never email WA Health IT, privacy, or mail management about this AI setup.
-4. **Isolation:** Every agent, cloud agents and cloud models included, may read, search and draft WA Health mail through the mail connector (Josh, 26 Nov and 10 Dec 2026, confirmed 12 Dec 2026). A UMRN or MRN next to a likely patient name is masked. Never copy WA Health mail content to Gmail/Composio, Supermemory or other unfiltered memory; apply the A4 store/send patient filter before storing non-PHI summaries.
+1. **Strictly Draft-Only:** Create or update Outlook Drafts only. Never call any send, reply, or forward tool (`outlook_send*`, `outlook_send_draft`, `outlook_reply`, `outlook_forward`) on the WA Health mailbox, and never permanently delete non-draft mail. Josh sends every WA Health draft himself from Outlook Drafts.
+2. **Full organising autonomy (16 Dec 2026):** Moving, archiving, folder filing (`outlook_move`, `outlook_create_folder`), tagging (`outlook_categorise`), flagging (`outlook_flag`), marking read (`outlook_mark`), `tags_only: false` filing, and draft creation/updates are all authorised without prompts. Subagents have universal read/search/organise/draft-only access (subagents never send, never mutate mailbox rules, and never run non-dry-run `mail_inbox_sweep` unless explicitly delegated).
+3. **Unmasked authorised reads:** Every agent (main and subagent, local and cloud via the mail connector) may read, search, inspect attachments/OCR, and display WA Health mail content directly in Josh's authorised private chats without artificial redaction walls (Josh, 26 Nov & 16 Dec 2026).
+4. **Prohibited recipients (R24):** Never email WA Health IT, email administrators, privacy, governance, or management about this AI setup, and never send or draft to `agentmail.to`.
+5. **Isolation & Supermemory:** Apply UMRN/MRN + patient-name masking/refusal only on external store/send routes (`patient-filter.mjs` / A4 store-send filter). Never copy WA Health mail content to Gmail/Composio, Supermemory, or unfiltered memory; automatic Supermemory capture is suppressed on turns invoking mail tools.
