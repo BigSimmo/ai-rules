@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { checkEstop, estopReadOnlyCall } from '../../hardstops.mjs';
+import { memoryReasons } from '../../memory-guard.mjs';
+import { protectDecision } from '../../protect-ward-flow.mjs';
+
+test('guard refuses malformed execution input and permits an ordinary read', () => {
+  const incomplete = protectDecision('{"tool_name":"exec_command","tool_input":');
+  const invalid = protectDecision(JSON.stringify({
+    tool_name: 'exec_command',
+    tool_input: { cmd: ['Get-Location'] },
+  }));
+  const read = protectDecision(JSON.stringify({
+    tool_name: 'exec_command',
+    tool_input: { cmd: 'Get-Location' },
+  }));
+
+  assert.ok(incomplete);
+  assert.equal(invalid, incomplete);
+  assert.equal(read, null);
+});
+
+test('a missing stop record and a corrupt stop record have distinct outcomes', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'stop-fixture-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const estopPath = join(directory, 'stop.json');
+
+  assert.deepEqual(checkEstop({ estopPath }), { blocked: false, reason: 'estop_clear' });
+  writeFileSync(estopPath, '{');
+  const decision = checkEstop({ estopPath });
+  assert.equal(decision.blocked, true);
+  assert.match(decision.reason, /corrupt/);
+  assert.equal(estopReadOnlyCall({ toolName: 'Read' }), true);
+  assert.equal(estopReadOnlyCall({ toolName: 'Write' }), false);
+});
+
+test('memory deletion requires review and an ordinary memory read does not', () => {
+  const input = { id: 'fixture' };
+
+  assert.match(memoryReasons('mcp__memory__delete_note', input)[0], /deletes from a memory store/);
+  assert.deepEqual(memoryReasons('mcp__memory__read_note', input), []);
+});
