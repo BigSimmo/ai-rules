@@ -147,6 +147,19 @@ def main():
         ("src unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
         ("src composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
         ("src composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
+        ("src cloudflare short server execute GET allow", mcp("cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("src cloudflare short server execute POST deny (no prod window)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("src cloudflare short server execute GET with code deny (no prod window)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
+        ("src unknown get_deployment_status allow (token boundaries)", mcp("brand_new_plugin", "get_deployment_status"), "allow"),
+        ("src unknown list_workflow_runs allow (token boundaries)", mcp("brand_new_plugin", "list_workflow_runs"), "allow"),
+        ("src unknown deploy_service ask (token boundaries)", mcp("brand_new_plugin", "deploy_service"), "ask"),
+        ("src unknown redeploy ask", mcp("brand_new_plugin", "redeploy"), "ask"),
+        ("src supabase describe_table allow", mcp("supabase_mcp", "describe_table", {"project_id": "p"}), "allow"),
+        ("src supabase search_tables allow", mcp("supabase_mcp", "search_tables", {"project_id": "p"}), "allow"),
+        ("src supabase read_schema allow", mcp("supabase_mcp", "read_schema", {"project_id": "p"}), "allow"),
+        ("src supabase execute_sql comment column + trailing note allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT id, comment FROM notes -- benign"}), "allow"),
+        ("src supabase execute_sql COMMENT ON deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "deny"),
+        ("src supabase execute_sql comment hiding semicolon deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT 1 -- ; DROP TABLE x"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
@@ -408,6 +421,19 @@ def main():
         _os.environ.pop("HERMES_OWN_AGENT_IDS", None)
         if _prev_own is not None:
             _os.environ["HERMES_OWN_AGENT_IDS"] = _prev_own
+
+    # Regression: camelCase destructive/unsafe targets must still ask, while deployment/runs reads allow cleanly.
+    for label, payload, want in [
+        ("unknown camelCase deleteFile ask", mcp("brand_new", "deleteFile", {"path": "x"}), "ask"),
+        ("unknown camelCase deployApp ask", mcp("brand_new", "deployApp", {"app": "x"}), "ask"),
+        ("unknown camelCase get_deleteFile ask", mcp("brand_new", "get_deleteFile", {"path": "x"}), "ask"),
+        ("unknown camelCase sendEmail ask", mcp("brand_new", "sendEmail", {"to": "a@b.com"}), "ask"),
+        ("unknown camelCase revokeToken ask", mcp("brand_new", "revokeToken", {"id": "1"}), "ask"),
+        ("unknown get_deployment_status allow", mcp("brand_new", "get_deployment_status", {}), "allow"),
+        ("unknown list_workflow_runs allow", mcp("brand_new", "list_workflow_runs", {}), "allow"),
+    ]:
+        got = mod.handle_pre_tool(payload)["decision"]
+        assert got == want, f"{label}: got {got}, want {want}"
 
     # Option 1A fail-closed verification for github-mcp-server.merge_pull_request
     assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}))["decision"] == "ask"

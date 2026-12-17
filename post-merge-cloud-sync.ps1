@@ -10,7 +10,7 @@ confirmation is pending. Use the emitted recheck command with the same time cuto
 a plain -Check is only a general health check. Do not repeat -Apply just to refresh
 evidence. Further fast-child verification errors are reported separately.
 A staged SOUL.md change (STAGED <plan> <sha> from sync-cloud-rules.ps1 -Send) reports
-approval-pending with staged_plan and staged_sha256: it waits on Josh's Apply card and
+approval-pending with staged_plan and staged_sha256: it waits on Josh's original-chat approval and
 is never checked as a delivery.
 
   post-merge-cloud-sync.ps1                  Dry-run preview + live Cloud hash check
@@ -156,7 +156,7 @@ $deliveryStatus = 'unverified'
 $approvalStatus = $null
 $applyOutput = $applyRes.output
 # sync-cloud-rules.ps1 -Send stages SOUL.md on Hermes Cloud (PR 458): the live copy changes only after Josh's
-# Apply card and the signed Confirm, so a staged result waits on approval and is not checked as a delivery.
+# scoped approval and signed activation, so a staged result waits on approval and is not checked as a delivery.
 $stagedPattern = '\A(PLAN-[A-Za-z0-9._-]+)\z'
 $stagedPlan = $null
 $stagedSha = $null
@@ -193,7 +193,7 @@ if ($UseInbox) {
   }
   # Keep raw dispatch payloads out of the wrapper report; this is evidence, not an approval relay.
   $applyOutput = "Fast child exit $($applyRes.returncode); delivery evidence: $deliveryStatus."
-  if ($stagedPlan) { $applyOutput += " STAGED $stagedPlan $stagedSha (not live yet): post Josh one Apply card naming this plan id and full sha, then a Confirm card. Run -Check after." }
+  if ($stagedPlan) { $applyOutput += " STAGED $stagedPlan $stagedSha (not live yet): show the plan ID and full SHA in the original chat for one scoped decision. Verify signed activation with -Check." }
 }
 $fastCheckFailed = (-not $UseInbox -and $applyRes.returncode -ne 0 -and $deliveryStatus -in @('reported', 'dispatch-accepted'))
 

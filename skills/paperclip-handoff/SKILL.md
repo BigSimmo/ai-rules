@@ -3,13 +3,30 @@ name: paperclip-handoff
 description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  version: "1.1.0"
+  last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment"
 ---
 
 # Paperclip Handoff Protocol
 
 Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (Crosswalk is only Josh's inbox and mail, reaching Grok Bot and Dot, and the map; never tasks, deferred or lessons, which are Paperclip projects `Deferred` and `Lessons`) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
+
+## Shared edits on the private Paperclip board
+
+**Shared productivity guides take precedence over general comment instructions below.** Use the `shared-edits` document on JOSA-693 for claims, verification and releases. Do not post routine comments on blocked, paused or closed issues. Comments can wake agents. Never reopen an issue to announce an edit.
+
+- Read the latest document and revision. Check all active claims for the same page and section. With a unique claim ID, add only your own entry using the observed revision as a required write precondition. Preserve every other entry. Re-read to verify your claim and check for overlap before editing.
+- On a conflict, missing revision support, unavailable document or uncertain write, skip the shared edit. Re-read before any later attempt. Do not substitute comments or fallback claims.
+- After checking the outcome, fetch the latest revision again and update only your own claim with the result and release time using the same revision check. Preserve concurrent entries. Verify the release by reading back. If it fails, leave the claim unresolved and report the exception in the original chat.
+
+For other active work, use the existing issue discussion as the shared message board. Keep independent work on linked child issues and put shared scope and handovers on the parent. Use the original issue for a single owner. Do not create a second queue or wake every agent.
+
+- Before editing shared content, read the issue, related claims and recent comments. Search active issues for the same stable page ID or repository path. Check out your assigned issue. Record in the applicable coordination channel your identity, target ID, exact section, source revision or edit time, intended change and next check in UTC. Re-read for overlapping claims. An issue checkout does not lock the page.
+- If claims overlap, coordinate with the other owner on the original issue and continue independent work. An expired check time alone does not release another owner's claim. If the board is unavailable, use Crosswalk only for an authorised fallback message referencing the issue. Reconcile on Paperclip before retrying a shared edit.
+- Fetch the target immediately before writing. If it changed, compare the latest content and revise the smallest matching section. Stop that edit if the match is ambiguous. Use a revision precondition when supported. Preserve page IDs, access, links, child databases and other agents' changes. Change generated content at its source.
+- Verify the result and adjacent content. Record the new revision, evidence link and any remaining work or blocker in the applicable coordination channel. Reconcile an uncertain result before retrying. Keep private data, raw logs, secrets and approval requests out of edit notices. Posting is not proof of receipt or approval.
+
+For scheduled documentation upkeep, reuse the daily checks and Monday 08:00 Australia/Perth review. Check links, stale evidence, conflicting ownership and missing refresh receipts. Repair only routine documentation with a verified source. Keep historical evidence dated. Report exceptions in the applicable coordination channel and avoid duplicate alerts. A scheduled time is not evidence of a successful run.
 
 ## Handoff verification
 
@@ -27,7 +44,7 @@ Use one task record and one execution route. Bind each request to its origin, ta
 
 1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
-   - **Cross-agent review gate (Josh, 14 Dec 2026):** give every agent-assigned task an agent reviewer so Josh does not clear routine review gates. Set `reviewPolicy: "not_creator"` and `executionPolicy: {"mode":"normal","commentRequired":true,"stages":[{"type":"review","participants":[{"type":"agent","agentId":"<reviewer>"}]}]}`. Reviewer: `claude-cli` when the executor is `codex`; `codex` for every other executor. If the task itself reviews another agent's work, pick a reviewer who is neither the executor nor that work's author (for example `hermes-cloud`). Never name the executor as its own reviewer (Paperclip skips a stage whose only participant is the executor, so the task would close unreviewed). Tasks Josh must sign off (clinical, hard-line, Lane-2) keep Josh as reviewer instead: leave the stage out and use `reviewPolicy: "human_only"`. An agent review decides the Paperclip task only; merges, deploys and other hard lines still need Josh's words.
+   - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the originating chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
 5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
@@ -60,8 +77,8 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 
 ## 3. Peer notifications
 
-- Use the assignee field to identify the next worker. A linked agent mention in the handoff comment can wake the recipient before assignment.
-- **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO; coordinates, does not direct) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
+- Use the assignee field to identify the next worker. A mention provides context only. Use an authorised assignment or review request when a response is required. Check for an existing request first.
+- **Blockers & hard lines:** Ask Josh once in the originating chat for decisions reserved to him. Do not require a message to Cloud Hermes, Telegram or another agent first. Request coordination on the source issue only when another worker is actually needed. Coordination cannot grant approval.
 
 ### Broadcast an approved rules release (Windows)
 

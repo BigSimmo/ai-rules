@@ -1,6 +1,10 @@
 ---
 name: cloud-coder
-description: "Run on-demand Google Cloud Run Jobs (4 vCPU/8 GiB or 8 vCPU/32 GiB, $0 idle) on 'turn cloud on', 'use cloud', or 'Google Cloud max'."
+description: "Run on-demand Google Cloud Run Jobs on 'turn cloud on', 'use cloud', or 'Google Cloud max'."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-17 antigravity: reconciled canonical skill and verified via sync_delivery"
 ---
 
 # Cloud Coder (Google Cloud Run Jobs)

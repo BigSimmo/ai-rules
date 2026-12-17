@@ -18,7 +18,7 @@ TARGET = "/data/.openclaw/workspace/SOUL.md"
 APPROVAL = re.compile(
     r"I approve applying PR #([1-9][0-9]{0,8}), commit ([a-f0-9]{40}), "
     rf"to the managed rules block only in {re.escape(TARGET)}"
-    r"(?:, from SHA-256 ([a-f0-9]{64}) to ([a-f0-9]{64}))?\."
+    r"(?:, from SHA-256 ([a-f0-9]{64}) to ([a-f0-9]{64}))?\.(?:\r?\n)?"
 )
 BEGIN = b"<!-- BEGIN:josh-hermes-shared-core"
 END = b"<!-- END:josh-hermes-shared-core"

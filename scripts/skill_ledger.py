@@ -12,7 +12,7 @@ Commands (all read-only unless --apply is given):
   check [--strict]           lint, screen for secrets/patient data, check coverage
   harvest --agent A --from DIR [--since YYYY-MM-DD] [--apply]
                              find skills an agent wrote or changed itself; with
-                             --apply copy screened ones to skills/_candidates/A/
+                             --apply copy screened ones to per-user app data
   stamp --name N [--verified "who: how"] [--bump patch|minor|major] [--owner O]
                              set ledger fields in a canonical SKILL.md
   scan [--days 7] [--home DIR]
@@ -37,15 +37,19 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
+import subprocess
 import sys
+import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = ROOT / "skills"
-CANDIDATES_DIR = SKILLS_DIR / "_candidates"
+LEGACY_CANDIDATES_PATH = Path("skills/_candidates")
 CONTRACT_PATH = ROOT / "skills-contract.json"
 ALLOW_PATH = SKILLS_DIR / "screen-allow.json"
 PATTERNS_PATH = ROOT / "sensitive-patterns.json"
@@ -245,6 +249,17 @@ def check(root: Path = ROOT, today: dt.date | None = None) -> tuple[list[str], l
     today = today or dt.date.today()
     errors: list[str] = []
     warnings: list[str] = []
+    if (root / ".git").exists():
+        try:
+            tracked = subprocess.run(
+                ["git", "ls-files", "--", LEGACY_CANDIDATES_PATH.as_posix()],
+                cwd=root, capture_output=True, check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            errors.append("Could not verify that local skill candidates are untracked")
+        else:
+            if tracked.stdout:
+                errors.append("Local skill candidates must not be tracked by Git")
     rows = build_ledger(root)
     contract_sources = {str(i.get("source", "")).replace("\\", "/") for i in load_contract(root / "skills-contract.json")}
     for r in rows:
@@ -304,14 +319,54 @@ def check(root: Path = ROOT, today: dt.date | None = None) -> tuple[list[str], l
         if len(srcs) > 1:
             # Agent mapping for shared folders comes from vendor docs, so report, don't fail.
             warnings.append(f"possible clash: {agent} may load skill folder '{folder}' from {sorted(srcs)}")
+    repo_path = root.resolve()
+    legacy_candidates = (root / LEGACY_CANDIDATES_PATH).resolve()
     for src in sorted(contract_sources):
-        if src.endswith("SKILL.md") and not (root / src).is_file():
+        source_path = (root / src).resolve()
+        if not source_path.is_relative_to(repo_path) or source_path.is_relative_to(legacy_candidates):
+            errors.append("skills-contract.json: sources must be canonical files inside the repository")
+        elif src.endswith("SKILL.md") and not source_path.is_file():
             errors.append(f"skills-contract.json: source {src} does not exist")
     errors.extend(screen_repo_skills(root))
     return errors, warnings
 
 
 # ---------------------------------------------------------------- harvest
+def _is_link(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    junction = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == junction
+
+
+def _safe_component(name: str) -> bool:
+    return (
+        bool(name) and name == name.rstrip(" .")
+        and not re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+        and not PureWindowsPath(name).is_reserved()
+    )
+
+
+def _candidate_root() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "skill-ledger" / "candidates"
+
+
+def _harvest_files(root: Path):
+    for folder, dirs, files in os.walk(root):
+        parent = Path(folder)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".") and not _is_link(parent / name))
+        for name in sorted(files):
+            path = parent / name
+            if not name.startswith(".") and not _is_link(path) and path.is_file():
+                yield path
+
+
 def _agent_copy_matches(folder: Path, files: list[Path], canon_folder: Path) -> bool:
     """True when every file in the agent's copy exists, byte-identical, in the canonical folder.
 
@@ -327,31 +382,40 @@ def _agent_copy_matches(folder: Path, files: list[Path], canon_folder: Path) -> 
             return False
     return True
 
-def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root: Path = ROOT) -> dict:
+def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root: Path = ROOT,
+            *, candidate_root: Path | None = None) -> dict:
     """Find skills an agent wrote or changed; optionally stage screened copies for review."""
     if agent not in KNOWN_AGENTS:
         raise ValueError(f"unknown agent '{agent}'")
-    src_dir = src_dir.expanduser().resolve()
+    src_dir = src_dir.expanduser().absolute()
+    if _is_link(src_dir) or any(_is_link(parent) for parent in src_dir.parents):
+        raise ValueError("source folder must not use a link")
     if not src_dir.is_dir():
         raise ValueError(f"not a folder: {src_dir}")
+    staging = candidate_root if candidate_root is not None else _candidate_root()
+    if apply:
+        if not staging.is_absolute() or ".." in staging.parts:
+            raise ValueError("skill candidate directory must be an absolute path")
+        if any(_is_link(parent) or (parent / ".git").exists() for parent in (staging, *staging.parents)):
+            raise ValueError("skill candidate directory must be outside version control and must not use links")
+        if staging.resolve().is_relative_to(root.resolve()) or staging.resolve().is_relative_to(src_dir.resolve()):
+            raise ValueError("skill candidate directory must be outside version control and the source directory")
     canon = {r["name"]: r for r in build_ledger(root)}
     secret_patterns = _load_secret_patterns(root)
     patient_check = _patient_checker(root)
     report = {"agent": agent, "from": str(src_dir), "new": [], "changed": [], "same": 0,
               "held_back": [], "staged": [], "skipped": []}
-    for skill_md in sorted(src_dir.rglob("SKILL.md")):
-        if len(skill_md.relative_to(src_dir).parts) > 7:
+    for skill_md in _harvest_files(src_dir):
+        if skill_md.name != "SKILL.md" or len(skill_md.relative_to(src_dir).parts) > 7:
             continue
         folder = skill_md.parent
-        if any(part.startswith(".") for part in folder.relative_to(src_dir).parts):
-            continue
         text = skill_md.read_text(encoding="utf-8", errors="replace")
         fm, err = read_frontmatter(text)
         name = str(fm.get("name") or folder.name)
-        if err or not NAME_RE.match(name):
+        if err or not NAME_RE.fullmatch(name) or len(name) > 64 or not _safe_component(name):
             report["skipped"].append({"path": str(skill_md), "why": err or "invalid name"})
             continue
-        files = [p for p in sorted(folder.rglob("*")) if p.is_file() and not p.is_symlink()]
+        files = list(_harvest_files(folder))
         if not files:
             report["skipped"].append({"path": str(folder), "why": "no regular files (links are not followed)"})
             continue
@@ -368,36 +432,50 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
             report["skipped"].append({"path": str(folder), "why": "over 100 files or 1 MiB"})
             continue
         findings = []
+        screened = {}
         for p in files:
+            rel = p.relative_to(folder)
+            if not all(_safe_component(part) for part in rel.parts):
+                findings.append("unsafe path component")
+                continue
             if p.suffix.lower() not in TEXT_SUFFIXES:
                 findings.append(f"binary:{p.name}")
                 continue
-            for f in screen_text(p.read_text(encoding="utf-8", errors="replace"), secret_patterns, patient_check):
-                findings.append(f"{f} in {p.relative_to(folder).as_posix()}")
+            raw = p.read_bytes()
+            screened[rel] = raw
+            for finding in screen_text(raw.decode("utf-8", errors="replace"), secret_patterns, patient_check):
+                findings.append(f"{finding} in {rel.as_posix()}")
+        dest = staging / agent / name
+        if apply and (_is_link(dest.parent) or _is_link(dest)):
+            raise ValueError("skill candidate path must not use links")
         if findings:
             held = {**entry, "findings": findings}
-            stale = root / "skills" / "_candidates" / agent / name
-            if apply and stale.is_dir():
-                shutil.rmtree(stale)  # an older staged copy must not look current
+            if apply and dest.is_dir():
+                shutil.rmtree(dest)  # an older staged copy must not look current
                 held["removed_stale_candidate"] = True
             report["held_back"].append(held)
             continue
         report[kind].append(entry)
         if apply:
-            dest = root / "skills" / "_candidates" / agent / name
-            if dest.exists():
-                shutil.rmtree(dest)
-            # Never follow links out of the agent's folder; skip hidden files.
-            shutil.copytree(folder, dest, symlinks=False,
-                            ignore=lambda d, names: [n for n in names
-                                                     if n.startswith(".") or Path(d, n).is_symlink()])
-            (dest / "HARVEST.json").write_text(json.dumps({
-                "agent": agent, "kind": kind, "source_path": str(folder),
-                "skill_md_sha256": sha256_bytes(skill_md.read_bytes()),
-                "harvested": dt.date.today().isoformat(),
-                "canonical": c["source"] if c else None,
-            }, indent=2) + "\n", encoding="utf-8")
-            report["staged"].append(dest.relative_to(root).as_posix())
+            staging.mkdir(parents=True, exist_ok=True, mode=0o700)
+            dest.parent.mkdir(exist_ok=True, mode=0o700)
+            with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+                candidate = Path(tmp) / name
+                candidate.mkdir(mode=0o700)
+                for rel, raw in screened.items():
+                    target = candidate / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(raw)
+                (candidate / "HARVEST.json").write_text(json.dumps({
+                    "agent": agent, "kind": kind, "source_path": str(folder),
+                    "skill_md_sha256": sha256_bytes(screened[Path("SKILL.md")]),
+                    "harvested": dt.date.today().isoformat(),
+                    "canonical": c["source"] if c else None,
+                }, indent=2) + "\n", encoding="utf-8")
+                if dest.exists():
+                    shutil.rmtree(dest)
+                candidate.rename(dest)
+            report["staged"].append(str(dest))
     return report
 
 

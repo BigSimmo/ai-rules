@@ -38,8 +38,8 @@ your work is blocked on two or more things only he can do at the PC. One step ca
   "closing": "When done, tell Claude \"done\" and it will re-test each agent.",
   "done_message": "done: search_everywhere setup",
   "steps": [
-    {"title": "Hermes Cloud (Telegram)", "detail": "Copies the approval and opens Telegram. Paste and send.",
-     "action": "copy_open", "text": "approve search_everywhere", "url": "tg://resolve?domain=example_bot"},
+    {"title": "Open connection settings", "detail": "Check the connector status.",
+     "action": "open", "url": "https://chatgpt.com/settings"},
     {"title": "OpenClaw connector", "detail": "Copies the header. Add it as a custom header, save.",
      "action": "copy", "text": "X-Edge-Key: {{secret}}", "secret": "HermesSecrets/EDGE_HUB_KEY"},
     {"title": "Merge gateway PR #20", "action": "open", "url": "https://github.com/OWNER/REPO/pull/20"},

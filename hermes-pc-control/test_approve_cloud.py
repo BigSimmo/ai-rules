@@ -136,11 +136,17 @@ class DeployCanonical(Harness):
                 "--canonical-words", "--approval-ref", ref, "--words", "ok... I approve."]
         deploy = ["--deploy-task", PLAN, "--manifest", "m", "--candidate", "c"]
         confirm = ["--confirm-deploy", PLAN, "--challenge", "f"*32]
-        for extra in (["--words", "yes if tested"], ["--words", "no"], ["--approval-ref", REF],
+        for extra in (["--words", "go ahead if tested"], ["--words", "do not go ahead"],
+                      ["--words", "yes if tested"], ["--words", "no"], ["--approval-ref", REF],
                       ["--expect-sha", "d"*64], ["--deploy-task", "PLAN-X2"], ["--token-only"]):
             self.assertEqual(self.run_main(*deploy, *base, *extra)[0], 2)
         self.assertEqual(self.run_main(*confirm, *base)[0], 2)
         self.assertFalse(self.signed)
+        with mock.patch.object(ac, "ssh_run", return_value=(1, "{}", "")):
+            self.assertEqual(self.run_main(*deploy, *base, "--words", "go ahead")[0], 1)
+        self.assertEqual(self.signed.pop()["words"], f"Approve live deploy {PLAN} {c} {SHA}")
+        self.assertIn("go ahead", self.audit.read_text())
+        self.assertEqual(self.run_main(*confirm, *base, "--words", "go ahead")[0], 2)
         receipt = dict(task_id=PLAN, status="verified-pending", confirmation_challenge="f"*32, manifest_sha256=SHA, candidate_sha256=c)
         with mock.patch.object(ac, "ssh_run", return_value=(0, json.dumps(receipt), "")):
             self.assertEqual(self.run_main(*deploy, *base)[0], 0)

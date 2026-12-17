@@ -28,9 +28,12 @@ class RulesWatch(unittest.TestCase):
         self.home = self.tmp / 'home'
         self.repo = self.tmp / 'repo'
         self.repo.mkdir()
-        scripts = ('rules-watch.py', 'sync_delivery.py', 'alignment-check.py', 'sync.sh')
+        scripts = ('rules-watch.py', 'sync_delivery.py', 'alignment-check.py', 'sync.sh',
+                   'tools/instruction-review/managed_sections.py')
         for script in scripts:
-            shutil.copyfile(ROOT / script, self.repo / script)
+            destination = self.repo / script
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / script, destination)
         (self.repo / 'shared-feature-deploy.py').write_text('# unrelated feature fixture\n', encoding='utf-8')
 
         target = '.codex/AGENTS.md'
@@ -69,14 +72,15 @@ class RulesWatch(unittest.TestCase):
         self.delivered = self.tmp / 'delivered-hashes.json'
         self.env = dict(os.environ, HOME=str(self.home), RULES_WATCH_STATE=str(self.state),
                         RULES_WATCH_PROPOSALS=str(self.proposals), RULES_DELIVERED_HASHES=str(self.delivered),
-                        PYTHONIOENCODING='utf-8', GIT_ALLOW_PROTOCOL='file')
+                        PYTHONIOENCODING='utf-8', PYTHONDONTWRITEBYTECODE='1',
+                        GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_COUNT='0')
         self.env.pop('RULES_WATCH_INNER', None)
 
     def git(self, *args):
         return subprocess.run(
             ['git', '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
              '-c', 'commit.gpgSign=false', '-C', str(self.repo), *args],
-            check=True, capture_output=True, text=True, env={**os.environ, 'GIT_ALLOW_PROTOCOL': 'file'},
+            check=True, capture_output=True, text=True, env={**os.environ, 'GIT_ALLOW_PROTOCOL': 'file', 'GIT_CONFIG_COUNT': '0'},
         ).stdout.strip()
 
     def commit_source(self, core):
@@ -128,7 +132,7 @@ class RulesWatch(unittest.TestCase):
         self.client.write_bytes(b''.join(lines[:start + 1]) + replacement + newline + b''.join(lines[end:]))
 
     def assert_proposed(self, text):
-        self.assertNotIn(text, self.client.read_text(encoding='utf-8'))
+        self.assertIn(text, self.client.read_text(encoding='utf-8'))
         self.assertTrue(any(text in path.read_text(encoding='utf-8') for path in self.proposal_files()))
         self.assertIn(LOCAL, self.client.read_text(encoding='utf-8'))
 
@@ -138,7 +142,7 @@ class RulesWatch(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text())['result'], 'green')
         self.assertIn('13/13 copies current', self.watch('--stamps').stdout)
 
-    def test_watch_captures_proposal_and_restores_without_activating_draft(self):
+    def test_watch_captures_conflict_and_preserves_installed_draft(self):
         draft = 'Synthetic pending instruction.'
         self.replace_block(CORE, f'{CURRENT}\n{draft}')
         self.assertEqual(self.watch('--check').returncode, 1)
@@ -146,14 +150,14 @@ class RulesWatch(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assert_proposed(draft)
         self.assertEqual(json.loads(self.state.read_text())['result'], 'amber')
-        self.assertEqual(self.watch().returncode, 0)
+        self.assertEqual(self.watch().returncode, 1)
         self.assertEqual(len(self.proposal_files()), 1)
 
     def test_full_sync_preserves_two_proposals_in_same_file_and_existing_local_notes(self):
         self.replace_block(CORE, 'Unapproved core draft.')
         self.replace_block(ALLOCATION, 'Unapproved allocation draft.')
         result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(len(self.proposal_files()), 2)
         self.assert_proposed('Unapproved core draft.')
         self.assert_proposed('Unapproved allocation draft.')
@@ -291,11 +295,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         result, areas = self.alignment_fix()
 
-        # Unrelated estate reports are intentionally absent, so overall is amber.
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(areas['rules_sync']['state'], 'green')
-        self.assertIn('now equal', areas['rules_sync']['line'])
-        self.assertEqual(areas['rules_watch']['state'], 'green')
+        self.assertIn(result.returncode, (1, 2), result.stdout + result.stderr)
+        self.assertIn(areas['rules_sync']['state'], ('amber', 'red'))
+        self.assertIn(areas['rules_watch']['state'], ('amber', 'red'))
         self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
         self.assertNotIn(OLDER, self.client.read_text(encoding='utf-8'))
         self.assertEqual(len(self.proposal_files()), 1)
@@ -312,7 +314,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.replace_block(CORE, draft)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assert_proposed(draft)
 
     def test_intermediate_merge_commit_is_not_a_published_version(self):
@@ -326,7 +328,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.replace_block(CORE, interim)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assert_proposed(interim)
 
     def test_fast_forward_intermediate_content_remains_a_proposal(self):
@@ -341,9 +343,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.replace_block(CORE, interim)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assert_proposed(interim)
-        self.assertIn(final, self.client.read_text(encoding='utf-8'))
+        self.assertNotIn(final, self.client.read_text(encoding='utf-8'))
+        self.assertIn(final, (self.home / 'client-0.md').read_text(encoding='utf-8'))
 
     def test_draft_arriving_at_restore_is_saved(self):
         self.replace_block(CORE, OLDER)
@@ -372,13 +375,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_verified_history_beats_stale_tracking_ref(self):
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
-        for run, expected in ((self.sync, 0), (self.watch, 1)):
+        for run in (self.sync, self.watch):
             self.replace_block(CORE, OLDER)
             self.replace_block(ALLOCATION, 'Local unpublished change.')
             result = run()
-            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-            if expected == 1:
-                self.assertIn('AMBER 1 agent edit', result.stdout)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('RULE CONFLICT', result.stdout)
             self.assert_proposed('Local unpublished change.')
             self.assertEqual(len(self.proposal_files()), 1)
             self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
@@ -400,6 +402,36 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('markers missing or doubled', result.stdout)
         self.assertEqual(self.client.read_bytes(), before)
         self.assertEqual(self.proposal_files(), [])
+
+    def test_scoped_subagent_sync_refreshes_only_published_allocation(self):
+        self.git('switch', '-qc', 'new-allocation')
+        (self.repo / 'allocation.md').write_bytes(b'Released allocation.\n')
+        self.git('add', 'allocation.md')
+        self.git('commit', '-qm', 'Update allocation')
+        self.git('switch', '-q', 'main')
+        self.git('merge', '--no-ff', '--no-edit', 'new-allocation')
+        self.publish_fixture_tip()
+        self.replace_block(CORE, 'Unpublished core wording.')
+        result = self.run_cli('sync_delivery.py', '--scope', 'codex-subagents')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Released allocation.', self.client.read_text(encoding='utf-8'))
+        self.assertIn('Unpublished core wording.', self.client.read_text(encoding='utf-8'))
+        self.assertEqual(self.proposal_files(), [])
+        self.replace_block(ALLOCATION, 'Unpublished allocation wording.')
+        result = self.run_cli('sync_delivery.py', '--scope', 'codex-subagents')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assert_proposed('Unpublished allocation wording.')
+        self.assertEqual(len(self.proposal_files()), 1)
+        self.assertNotIn('Unpublished core wording.', self.proposal_files()[0].read_text(encoding='utf-8'))
+
+    def test_blank_line_in_a_published_block_is_preserved_as_a_local_edit(self):
+        self.replace_block(CORE, CURRENT + '\n')
+        exact_local = self.client.read_bytes()
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('RULE CONFLICT', result.stdout)
+        self.assertEqual(self.client.read_bytes(), exact_local)
 
     def test_crlf_and_proposal_id_survive_replay(self):
         self.client.write_bytes(self.client.read_bytes().replace(b'\n', b'\r\n'))

@@ -28,3 +28,6 @@ D:\Repos\Ward-Flow\AGENTS.md
 D:\Repos\Caring-contacts\AGENTS.md
 C:\Users\joshs\ai-rules\lookup-guide.md
 C:\Users\joshs\ai-rules\BROWSER-USE-CLOUD.md
+C:\Users\joshs\ai-rules\docs\AGENT-HANDBOOK.md
+C:\Users\joshs\ai-rules\mcp\EXCEPTIONS-AND-LATER.md
+C:\Users\joshs\ai-rules\mcp\SEARCH-EVERYWHERE.md
