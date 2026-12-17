@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,10 +20,42 @@ class InventoryTests(unittest.TestCase):
         root = Path(scratch.name)
         self.snapshot = root / "cloud.json"
         self.state = root / "latest.json"
-        overrides = patch.multiple(fleet, SNAPSHOT=self.snapshot, STATE=self.state)
+        self.home = root
+        overrides = patch.multiple(fleet, HOME=root, RELEASE_CACHE=root, SNAPSHOT=self.snapshot, STATE=self.state)
         overrides.start()
         self.addCleanup(overrides.stop)
         self.now = datetime.now(timezone.utc)
+
+    def test_local_block_readback_is_independent_of_cloud_and_not_runtime(self):
+        path = self.home / ".openclaw/workspace/AGENTS.md"
+        path.parent.mkdir(parents=True)
+        block = "<!-- BEGIN:josh-rules-core -->\nbody\n<!-- END:josh-rules-core -->\n"
+        with patch.object(fleet, "_core_fingerprint", return_value=hashlib.sha256(b"body\n").hexdigest()):
+            for text, status in [(block, "installed"), (block*2, "pending"),
+                                 (block.replace("body", "edit"), "pending"), (block[:-5], "pending")]:
+                path.write_text(text, encoding="utf8")
+                row = fleet.inventory(REVISION)["OpenClaw Local"]
+                self.assertEqual(row["status"], status)
+                self.assertEqual(row["native_runtime"], "unverified")
+
+    def test_direct_cloud_probe_without_snapshot(self):
+        with patch.object(fleet, "_core_fingerprint", return_value=FINGERPRINT):
+            for sha, status in [(None, "pending"), (FINGERPRINT, "installed"), ("c"*64, "drift"),
+                                ("MULTIPLE_BLOCKS", "pending")]:
+                checker = fleet.runpy.run_path(str(fleet.CONFIG / "rules-rollout.py"))
+                with patch.object(fleet.runpy, "run_path", return_value=dict(checker, openclaw_cloud_sha256=lambda: sha)):
+                    row = fleet.inventory(REVISION, probe_cloud=True)["OpenClaw Cloud"]
+                self.assertEqual(row["status"], status)
+                self.assertEqual(row["native_runtime"], "unverified")
+
+    def test_optional_checker_failure_does_not_lose_local_evidence(self):
+        with patch.object(fleet, "_core_fingerprint", return_value=FINGERPRINT), \
+             patch.object(fleet, "_openclaw_local", return_value=True), \
+             patch.object(fleet.runpy, "run_path", side_effect=[FileNotFoundError(), {}, SyntaxError()]):
+            for _ in range(3):
+                rows = fleet.inventory(REVISION, probe_cloud=True)
+                self.assertEqual(rows["OpenClaw Local"]["status"], "installed")
+                self.assertEqual(rows["OpenClaw Cloud"]["status"], "pending")
 
     def test_covers_private_roster_and_preserves_manual_pause(self):
         roster = {

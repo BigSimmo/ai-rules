@@ -1,4 +1,4 @@
-"""Build an offline delivery queue from the roster policy and local receipts."""
+"""Build a delivery queue from the roster policy and local receipts."""
 
 import hashlib
 import json
@@ -80,7 +80,7 @@ def _core_fingerprint(revision):
     env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
     try:
         result = subprocess.run(
-            ["git", "-c", "protocol.allow=never", "cat-file", "blob", f"{revision}:core.md"],
+            ["git", "--no-replace-objects", "-c", "protocol.allow=never", "cat-file", "blob", f"{revision}:core.md"],
             cwd=RELEASE_CACHE, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=8,
         )
         if result.returncode == 0 and result.stdout:
@@ -91,8 +91,22 @@ def _core_fingerprint(revision):
     return None
 
 
-def inventory(revision: str, *, local_receipt: dict | None = None) -> dict:
-    """Return route and proof states for this exact revision, without network use."""
+def _openclaw_local(path, fingerprint):
+    """Only a unique, complete managed section counts as installed."""
+    try:
+        if path.resolve(strict=True) != path or path.stat().st_nlink != 1 or path.stat().st_size >= 20000:
+            return False
+        text = path.read_text(encoding="utf-8")
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if text.count("BEGIN:josh-rules-core") != 1 or text.count("END:josh-rules-core") != 1:
+        return False
+    match = re.search(r"^<!-- BEGIN:josh-rules-core -->\n(.*?)^<!-- END:josh-rules-core -->$", text, re.M | re.S)
+    return bool(match and hashlib.sha256(match[1].encode()).hexdigest() == fingerprint)
+
+
+def inventory(revision: str, *, local_receipt: dict | None = None, probe_cloud=False) -> dict:
+    """Return route and proof states for this exact revision, with an optional read-only gateway check."""
     now = datetime.now(timezone.utc)
     records = {
         name: {
@@ -126,20 +140,32 @@ def inventory(revision: str, *, local_receipt: dict | None = None) -> dict:
                 ):
                     records[name].update(status="installed", installed="verified")
 
-    snapshot = _mapping(SNAPSHOT)
-    checker_path = CONFIG / "rules-rollout.py"
-    if not snapshot or not checker_path.is_file():
-        return records
-    checker = runpy.run_path(str(checker_path))
-    if not checker["_valid_snapshot_for_receipts"](snapshot, now):
-        return records
     fingerprint = _core_fingerprint(revision)
     if fingerprint is None:
         return records
+    if _openclaw_local(HOME / ".openclaw/workspace/AGENTS.md", fingerprint):
+        records["OpenClaw Local"].update(status="installed", installed="verified")
 
+    snapshot = _mapping(SNAPSHOT)
+    checker_path = CONFIG / "rules-rollout.py"
+    if not checker_path.is_file():
+        return records
+    try:
+        checker = runpy.run_path(str(checker_path))
+    except (OSError, ImportError, SyntaxError, ValueError):
+        return records
     rows = [(name, "Unknown", "Unverified", "") for name in CLOUD_NAMES]
-    rows = checker["apply_hermes_snapshot_fallback"](rows, snapshot, fingerprint, now)
-    rows = checker["native_cloud_rows"](rows, snapshot, revision, fingerprint, now)
+    snapshot_api = ("_valid_snapshot_for_receipts", "apply_hermes_snapshot_fallback", "native_cloud_rows")
+    if snapshot and all(callable(checker.get(k)) for k in snapshot_api) and checker[snapshot_api[0]](snapshot, now):
+        rows = checker["apply_hermes_snapshot_fallback"](rows, snapshot, fingerprint, now)
+        rows = checker["native_cloud_rows"](rows, snapshot, revision, fingerprint, now)
+    if probe_cloud:
+        try:
+            observed = checker["openclaw_cloud_sha256"]()
+            rows = checker["apply_openclaw_cloud_probe"](rows, observed, fingerprint)
+        except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+            # A missing or older optional checker must not discard local results.
+            pass
     for name, installed, runtime, _ in rows:
         if installed == "Differs":
             records[name].update(status="drift", installed="differs")
