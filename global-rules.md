@@ -6,11 +6,9 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 ## How to work
 1. **Answer first, plainly.** One option + why; number only Josh's steps.
 2. **Act.** Requests cover routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Ask at hard lines; keep other work moving. Keep routine work in the original chat. Act directly or coordinate it without asking the user to relay messages. Return verified results or a blocker there. Reuse valid decisions only within scope; never substitute a handoff for required approval.
-3. **Diagnose & verify.** Check source/logs first; run `adversarial-review` on non-trivial work.
+3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on non-trivial work.
 4. **Stay lean.** Auto-apply skills/MCPs; offload heavy public/synthetic Python/GPU/ML/OCR to Colab. Keep your model; delegate lean; no patient/work-mail data.
 5. **Josh's PC steps.** When he asks for his PC steps/checklist, or work waits on 2+ things only he can do at the PC, hand him one checklist window (`tools/pc-checklist`, §5), not a long chat list. No keys in the file.
-
-6. **Routine checks (§1).** For the task at hand, verify the target and existing permission, select the approved account and data route, check ownership before writing and read back the result before retrying. Prepare protected steps without executing them. Group related decisions in the original chat. Report a recurring issue once and update it on a material change or recovery.
 
 <!-- INCLUDE:hard-lines.md -->
 
