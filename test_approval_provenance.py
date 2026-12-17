@@ -44,6 +44,32 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_openclaw_environment_is_never_evidence(self):
+        notice = deepcopy(self.events[1])
+        payload = notice['payload']
+        payload['content'][0]['text'] = '<environment_context>test</environment_context>'
+        meta = payload['internal_chat_message_metadata_passthrough']
+        meta['content_item_kinds'] = ['environments.environment_context']
+        meta['content_item_metadata'] = [{'provenance': {'type': 'harness', 'hook': False}}]
+        header, human = self.events
+
+        def check(*items):
+            self.events = [header, *items]
+            self.write()
+            return verify(self.ref, database=self.db, session_root=self.root,
+                          allow_steered_turn=True, allow_openclaw_environment=True)
+
+        self.assertEqual(check(notice, human).line, 3)
+        self.deny()  # Default callers still reject the same turn.
+        for items in [(notice,), (notice, notice, human), (human, notice), (notice, human, human)]:
+            with self.assertRaises(ValueError):
+                check(*items)
+        for provenance in [{'type': 'user'}, {'type': 'harness', 'hook': True},
+                           {'type': 'harness', 'hook': 0}]:
+            meta['content_item_metadata'] = [{'provenance': provenance}]
+            with self.assertRaises(ValueError):
+                check(notice, human)
+
     def test_direct_user_evidence(self):
         evidence = self.check()
         self.assertEqual(evidence.turn_id, T)
