@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache, isExplicitlyCleanPhiFlags, isCloudSafeClinicalRagRecord } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
 import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 import { makeNameIndex, walkNames } from './name-index.mjs';
@@ -740,4 +740,161 @@ test('14 Dec PR 424 review: excluded folders never stay in a saved checkpoint, a
   assert.equal(walks, 1, 'an unfinished walk is not continued before its pause, however often it is asked');
   const saved = readFileSync(path.join(dir, 'name-index-ckpt_src.partial.json'), 'utf8');
   assert.ok(!/HealthWA/i.test(saved));
+});
+
+test('17 Dec: clinical_rag cloud door enforces bucket_filter public_only, fail-closed filtering, separate cache keys, and doc_date/section_path mapping', async () => {
+  const calls = [];
+  const fakeHits = [
+    {
+      doc_id: 'b1-doc',
+      title: 'Public Clinical Guideline',
+      text: 'Evidence-based monitoring schedule.',
+      doc_date: '2025-06-15',
+      review_due_date: '2028-06-15',
+      section_path: 'Section 2 > Monitoring',
+      source_links: { reader_html: 'library/b1-doc/document_reader.html' },
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: 0,
+    },
+    {
+      doc_id: 'b1-url-doc',
+      title: 'Public Reference With URL',
+      text: 'Public guideline with external link.',
+      doc_date: 'Unknown',
+      review_due_date: '2027-01-10',
+      section_path: '',
+      source_links: 'https://example.org/guideline.pdf',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: [],
+    },
+    {
+      doc_id: 'b1-phi-doc',
+      title: 'Flagged B1 Doc',
+      text: 'Flagged content should never reach cloud.',
+      doc_date: '2026-01-01',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: ['umrn_hit'],
+    },
+    {
+      doc_id: 'b1-missing-phi-doc',
+      title: 'B1 Missing PHI Flags',
+      text: 'Missing phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-02',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+    },
+    {
+      doc_id: 'b1-null-phi-doc',
+      title: 'B1 Null PHI Flags',
+      text: 'Null phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-03',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: null,
+    },
+    {
+      doc_id: 'b1-blank-phi-doc',
+      title: 'B1 Blank PHI Flags',
+      text: 'Empty-string phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-04',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: '',
+    },
+    {
+      doc_id: 'b2-doc',
+      title: 'WA Health Internal SOP',
+      text: 'Local health service procedure.',
+      doc_date: '2026-02-01',
+      section_path: 'SOP > Ward',
+      privacy_bucket: 'BUCKET_2_WA_HEALTH_SOP_LOCAL',
+      phi_flags: 0,
+    },
+    {
+      doc_id: 'b3-doc',
+      title: 'Quarantined B3 Doc',
+      text: 'Must never leave local.',
+      doc_date: '2026-03-01',
+      section_path: 'Private',
+      privacy_bucket: 'BUCKET_3_CONFIDENTIAL',
+      phi_flags: 1,
+    },
+  ];
+  const callTool = async (route, tool, args, opts) => {
+    calls.push({ route, tool, args, opts });
+    // Even if an upstream ignores bucket_filter and returns mixed buckets, the adapter and core must fail-closed filter on cloud.
+    return { content: [{ type: 'text', text: JSON.stringify({ results: fakeHits }) }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  assert.equal(adapters.clinical_rag.timeoutMs, 11_000);
+
+  // 1. Local search gets all buckets and caches under local key.
+  const localOut = await runSearch({ query: 'guideline', sources: ['clinical_rag'] }, { door: 'local', adapters, estop: noEstop });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args.bucket_filter, 'all');
+  assert.equal(calls[0].opts.timeoutMs, 11_000);
+  assert.equal(localOut.results.length, 8);
+  const b1Local = localOut.results.find(r => r.title === 'Public Clinical Guideline');
+  assert.equal(b1Local.date, '2025-06-15T00:00:00.000Z');
+  assert.equal(b1Local.path, 'Section 2 > Monitoring');
+  assert.equal(b1Local.link, null);
+  assert.equal(b1Local.privacy_bucket, undefined, 'internal fields stripped from results');
+  assert.equal(b1Local.phi_flags, undefined, 'internal fields stripped from results');
+  const b1UrlLocal = localOut.results.find(r => r.title === 'Public Reference With URL');
+  assert.equal(b1UrlLocal.date, '2027-01-10T00:00:00.000Z');
+  assert.equal(b1UrlLocal.link, 'https://example.org/guideline.pdf');
+  assert.equal(b1UrlLocal.path, undefined, 'path omitted when URL link exists');
+
+  // 2. Cloud search with same query MUST NOT reuse local cache entry and MUST pass public_only + drop non-B1/flagged records.
+  const cloudOut = await runSearch({ query: 'guideline', sources: ['clinical_rag'] }, { door: 'cloud', adapters, estop: noEstop });
+  assert.equal(calls.length, 2, 'cloud door does not reuse local clinical_rag cache');
+  assert.equal(calls[1].args.bucket_filter, 'public_only');
+  assert.deepEqual(cloudOut.results.map(r => r.title).sort(), ['Public Clinical Guideline', 'Public Reference With URL']);
+  for (const r of cloudOut.results) {
+    assert.equal(r.privacy_bucket, undefined);
+    assert.equal(r.phi_flags, undefined);
+  }
+
+  // 3. Core post-adapter fail-closed guard drops raw non-B1, non-empty phi_flags, and missing/null/blank phi_flags even when adapter returns them directly.
+  const rawCloud = await runSearch(
+    { query: 'guideline', sources: ['clinical_rag'] },
+    {
+      door: 'cloud',
+      estop: noEstop,
+      cache: false,
+      adapters: {
+        clinical_rag: async () => [
+          { title: 'Clean B1', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: 0 },
+          { title: 'Clean B1 String Zero', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '0' },
+          { title: 'Clean B1 Empty JSON Array', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '[]' },
+          { title: 'Clean B1 False', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: false },
+          { title: 'Missing Bucket', snippet: 'unsafe' },
+          { title: 'B2 Leak', snippet: 'unsafe', privacy_bucket: 'BUCKET_2_WA_HEALTH_SOP_LOCAL', phi_flags: 0 },
+          { title: 'PHI Flagged', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: ['name'] },
+          { title: 'Missing PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK' },
+          { title: 'Null PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: null },
+          { title: 'Blank PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '   ' },
+        ],
+      },
+    },
+  );
+  assert.deepEqual(rawCloud.results.map(r => r.title).sort(), [
+    'Clean B1',
+    'Clean B1 Empty JSON Array',
+    'Clean B1 False',
+    'Clean B1 String Zero',
+  ]);
+  assert.equal(rawCloud.dropped.patient, 4);
+  assert.equal(rawCloud.dropped.excluded_path, 2);
+
+  // 4. Direct helper boundary checks: require an explicitly supported clean phi_flags value.
+  for (const clean of [0, false, [], '0', 'false', '[]', ' [] ', 'FALSE']) {
+    assert.equal(isExplicitlyCleanPhiFlags(clean), true, `clean: ${JSON.stringify(clean)}`);
+    assert.equal(isCloudSafeClinicalRagRecord({ privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: clean }), true);
+  }
+  for (const unsafe of [undefined, null, '', '   ', true, 1, -1, Number.NaN, ['umrn'], '1', 'true', 'null', '{}', {}]) {
+    assert.equal(isExplicitlyCleanPhiFlags(unsafe), false, `unsafe: ${String(unsafe)}`);
+    assert.equal(isCloudSafeClinicalRagRecord({ privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: unsafe }), false);
+  }
 });

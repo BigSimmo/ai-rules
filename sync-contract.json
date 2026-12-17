@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 13,
+  "expected_block_count": 18,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -65,6 +65,31 @@
     {
       "name": "curated-supermemory-saving",
       "source": "curated-supermemory-saving.md",
+      "target": "AppData/Local/hermes/SOUL.md"
+    },
+    {
+      "name": "clinical-rag-agent-keys",
+      "source": "clinical-rag-agent-keys.md",
+      "target": ".claude/CLAUDE.md"
+    },
+    {
+      "name": "clinical-rag-agent-keys",
+      "source": "clinical-rag-agent-keys.md",
+      "target": ".codex/AGENTS.md"
+    },
+    {
+      "name": "clinical-rag-agent-keys",
+      "source": "clinical-rag-agent-keys.md",
+      "target": ".gemini/GEMINI.md"
+    },
+    {
+      "name": "clinical-rag-agent-keys",
+      "source": "clinical-rag-agent-keys.md",
+      "target": ".grok/rules/josh-shared-core.md"
+    },
+    {
+      "name": "clinical-rag-agent-keys",
+      "source": "clinical-rag-agent-keys.md",
       "target": "AppData/Local/hermes/SOUL.md"
     }
   ]

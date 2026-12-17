@@ -12,7 +12,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXCLUSIONS, extractRecords, genericRecord } from './core.mjs';
+import { EXCLUSIONS, extractRecords, isCloudSafeClinicalRagRecord } from './core.mjs';
 import { makeNameIndex } from './name-index.mjs';
 
 const HOME = os.homedir();
@@ -248,12 +248,38 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // Usually answers in about a second now; the longer limit only matters on the fallback route.
     adapters.paperclip.timeoutMs = 20_000;
 
-    adapters.clinical_rag = async ({ query, limit }) => {
-      const res = await callTool('/clinical-rag', 'search_clinical_library', { query, limit: Math.min(limit, 25) }, { timeoutMs: 14_000 });
-      return extractRecords(res).map(genericRecord);
+    const ragDate = v => (typeof v === 'string' && v.trim() && v.trim().toLowerCase() !== 'unknown' ? v.trim() : undefined);
+    const ragLink = sl => {
+      if (typeof sl === 'string') return /^https?:\/\//i.test(sl.trim()) ? sl.trim() : undefined;
+      if (Array.isArray(sl)) return sl.find(v => typeof v === 'string' && /^https?:\/\//i.test(v.trim()))?.trim();
+      if (sl && typeof sl === 'object') {
+        for (const v of Object.values(sl)) {
+          if (typeof v === 'string' && /^https?:\/\//i.test(v.trim())) return v.trim();
+        }
+      }
+      return undefined;
     };
-    // A library search takes 5.6 to 8.5 s on the PC (13 Dec 2026 log), right at the old 8 s limit.
-    adapters.clinical_rag.timeoutMs = 15_000;
+    adapters.clinical_rag = async ({ query, limit, door }) => {
+      const isCloud = door === 'cloud';
+      const res = await callTool(
+        '/clinical-rag',
+        'search_clinical_library',
+        { query, limit: Math.min(limit, 25), bucket_filter: isCloud ? 'public_only' : 'all' },
+        { timeoutMs: 11_000 },
+      );
+      const rows = extractRecords(res);
+      return (isCloud ? rows.filter(isCloudSafeClinicalRagRecord) : rows).map(h => ({
+        title: h.title || h.doc_id || '',
+        snippet: h.text || '',
+        date: ragDate(h.doc_date) || ragDate(h.review_due_date),
+        link: ragLink(h.source_links),
+        path: h.section_path || h.doc_id,
+        privacy_bucket: h.privacy_bucket,
+        phi_flags: h.phi_flags,
+      }));
+    };
+    // Kept inside search_deadline_ms (12 s) so a busy RAG server fails cleanly on its own clock.
+    adapters.clinical_rag.timeoutMs = 11_000;
 
     // Mail goes through the Outlook archive index, filtered by mailbox: live Outlook search needs a 30-second session
     // start plus about 9 seconds per store list, too slow for one search. Each kind is asked by its own mailbox keys,

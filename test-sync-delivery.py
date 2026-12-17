@@ -80,7 +80,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         stale=self.p/'a.sync-tmp'; stale.write_bytes(b'peer temp')
         d.apply({self.a:b'old a',self.b:b'old b'},self.items()); self.assertEqual(stale.read_bytes(),b'peer temp')
     def test_every_contract_mapping_and_marker_refusal(self):
-        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),13)
+        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),18)
         for row in mapping['blocks']:
             name=row['name']; begin=d.marker(name,row['source']); end=f'<!-- END:{name} -->'.encode()
             data=b'PREFIX\r\n'+begin+b'\r\nOLD\r\n'+end+b'\r\nSUFFIX NO NEWLINE'
@@ -143,7 +143,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         original=(ROOT/'sync-contract.json').read_bytes()
         # An explicit expected snapshot must be parsed without any second read.
         with patch.object(Path,'read_bytes',side_effect=AssertionError('second read')):
-            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],13)
+            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],18)
     def test_windows_reparse_flag_on_ancestor_refused(self):
         from unittest.mock import patch
         from types import SimpleNamespace
