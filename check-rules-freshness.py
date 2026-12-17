@@ -120,7 +120,7 @@ try:
         'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'archive/rule-crosswalk-2026-10-01.csv',
         'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
         'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
-        'test-freshness-paths.py',
+        'test-freshness-paths.py', 'clinical-rag-agent-keys.md',
         'cursor-user-rules.txt', 'check-rules-freshness.py', 'curated-supermemory-saving.md', 'claude-core-import.md',
         'MAINTENANCE.md', 'HOOKS.md', 'codex-subagent-rule.md', 'refresh-manifest.py', 'PUBLIC-PROJECTION.md',
         'codex-subagent-allocation.md', 'protect-ward-flow.mjs',

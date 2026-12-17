@@ -1,5 +1,5 @@
 """Exact scope and worktree reads; isolate pure resolver, never execute checker."""
-import ast,pathlib,tempfile,unittest
+import ast,json,pathlib,tempfile,unittest
 from pathlib import Path, PureWindowsPath
 from typing import Any
 source=Path(__file__).with_name('check-rules-freshness.py')
@@ -10,6 +10,13 @@ exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),env)
 resolve=env['selected_checkout_path']
 
 class Paths(unittest.TestCase):
+    def test_declared_block_sources_are_in_reviewed_paths(self):
+        contract=json.loads(source.with_name('sync-contract.json').read_text('utf8'))
+        known=next(n.value for n in ast.walk(tree) if isinstance(n,ast.Assign)
+                   and any(isinstance(t,ast.Name) and t.id=='known' for t in n.targets))
+        paths={n.value for n in ast.walk(known) if isinstance(n,ast.Constant)}
+        self.assertFalse({b['source'] for b in contract['blocks']}-paths)
+
     def test_selected_worktree_content_not_live_content(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout=Path(directory)/'isolated';checkout.mkdir()
