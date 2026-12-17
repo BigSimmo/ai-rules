@@ -23,6 +23,7 @@ Zero third-party dependencies. MCP over streamable HTTP, JSON responses only.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import datetime as _dt
 import hashlib
 import hmac
@@ -55,41 +56,148 @@ import hardstops  # noqa: E402  (shared vital fence)
 import patient_filter  # noqa: E402  (shared patient filter)
 
 
-def _windows_status_lines() -> list[str]:
-    """Read native counters without starting PowerShell or contacting WMI."""
-    import ctypes
+class _WindowsFileTime(ctypes.Structure):
+    _fields_ = (("low", ctypes.c_uint32), ("high", ctypes.c_uint32))
 
-    class FileTime(ctypes.Structure):
-        _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
 
-    class MemoryStatus(ctypes.Structure):
-        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
-            (name, ctypes.c_uint64) for name in (
-                "total", "available", "page_total", "page_available",
-                "virtual_total", "virtual_available", "extended_available",
-            )
-        ]
+class _WindowsMemoryStatus(ctypes.Structure):
+    # MEMORYSTATUSEX. Two DWORDs, then seven DWORDLONGs. 64 bytes, no padding.
+    _fields_ = (
+        ("length", ctypes.c_uint32),
+        ("load", ctypes.c_uint32),
+        ("total", ctypes.c_uint64),
+        ("available", ctypes.c_uint64),
+        ("page_total", ctypes.c_uint64),
+        ("page_available", ctypes.c_uint64),
+        ("virtual_total", ctypes.c_uint64),
+        ("virtual_available", ctypes.c_uint64),
+        ("extended_available", ctypes.c_uint64),
+    )
 
-    fields = ("uptime hours", "cpu load %", "memory free GB")
+
+_WINDOWS_STATUS_FIELDS = ("uptime hours", "cpu load %", "memory free GB")
+_CPU_SAMPLE_SECONDS = 0.12
+_METRIC_TIMEOUT_SECONDS = 1.0
+_MAX_METRIC_TIMEOUT_SECONDS = 2.0
+_WINDOWS_STATUS_REASONS = frozenset({
+    "native API unavailable",
+    "native metric failed",
+    "invalid sample",
+    "multiple processor groups",
+    "timed out",
+    "already running",
+})
+_WINERROR_REASON = re.compile(r"native metric failed, winerror [1-9][0-9]{0,9}\Z")
+_metric_slots = {field: threading.Lock() for field in _WINDOWS_STATUS_FIELDS}
+
+
+class _MetricUnavailable(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _valid_sample_window(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value <= 0.25
+
+
+def _timeout_seconds(sample: float = 0.0) -> float:
+    extra = _METRIC_TIMEOUT_SECONDS
+    if isinstance(extra, bool) or not isinstance(extra, (int, float)) or not 0 < extra <= _MAX_METRIC_TIMEOUT_SECONDS:
+        extra = 1.0
+    window = 0.0
+    if not isinstance(sample, bool) and isinstance(sample, (int, float)) and sample > 0:
+        window = min(float(sample), 0.25)
+    return min(window + float(extra), _MAX_METRIC_TIMEOUT_SECONDS)
+
+
+def _windows_unavailable(field: str, reason: str) -> str:
+    if reason not in _WINDOWS_STATUS_REASONS and _WINERROR_REASON.fullmatch(reason or "") is None:
+        reason = "native metric failed"
+    return f"{field}: unavailable ({reason})"
+
+
+def _set_last_error(code: int = 0) -> None:
+    # set_last_error is Windows-only. Offline tests and non-Windows imports still run the probes.
+    setter = getattr(ctypes, "set_last_error", None)
+    if setter is not None:
+        setter(code)
+
+
+def _winerror_reason() -> str:
+    getter = getattr(ctypes, "get_last_error", None)
+    if getter is None:
+        return "native metric failed"
+    try:
+        code = int(getter())
+    except (TypeError, ValueError, OverflowError):
+        return "native metric failed"
+    if 0 < code <= 0xFFFFFFFF:
+        return f"native metric failed, winerror {code}"
+    return "native metric failed"
+
+
+def _bounded_metric(field: str, probe, timeout: float):
+    """Run one counter on its own thread so a stuck call cannot block the others."""
+    slot = _metric_slots[field]
+    if not slot.acquire(blocking=False):
+        raise _MetricUnavailable("already running")
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["value"] = probe()
+        except Exception as exc:
+            box["error"] = exc
+        finally:
+            slot.release()
+
+    worker = threading.Thread(target=run, name="pc-door-metric", daemon=True)
+    try:
+        worker.start()
+    except Exception:
+        slot.release()
+        raise
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError
+    if "error" in box:
+        raise box["error"]
+    if "value" not in box:
+        raise _MetricUnavailable("native metric failed")
+    return box["value"]
+
+
+def _collect_windows_status() -> list[str]:
     try:
         api = ctypes.WinDLL("kernel32", use_last_error=True)
-    except (AttributeError, OSError):
-        return [f"{field}: unavailable (native API unavailable)" for field in fields]
+    except Exception:
+        return [_windows_unavailable(field, "native API unavailable") for field in _WINDOWS_STATUS_FIELDS]
+
+    def call(fn):
+        _set_last_error(0)
+        return fn()
 
     def tick():
         fn = api.GetTickCount64
         fn.argtypes = []
         fn.restype = ctypes.c_uint64
-        return f"{fn() / 3_600_000:.1f}"
+        raw = call(fn)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+            raise _MetricUnavailable("invalid sample")
+        return f"{float(raw) / 3_600_000:.1f}"
 
     def memory():
         fn = api.GlobalMemoryStatusEx
-        fn.argtypes = [ctypes.POINTER(MemoryStatus)]
+        fn.argtypes = [ctypes.POINTER(_WindowsMemoryStatus)]
         fn.restype = ctypes.c_int
-        data = MemoryStatus()
+        data = _WindowsMemoryStatus()
         data.length = ctypes.sizeof(data)
-        if not fn(ctypes.byref(data)) or not 0 <= data.available <= data.total or not data.total:
-            raise ValueError("invalid native memory sample")
+        _set_last_error(0)
+        if not fn(ctypes.byref(data)):
+            raise _MetricUnavailable(_winerror_reason())
+        if not 0 <= data.available <= data.total or not data.total:
+            raise _MetricUnavailable("invalid sample")
         gib = 1024 ** 3
         return f"{data.available / gib:.1f} of {data.total / gib:.1f}"
 
@@ -97,34 +205,75 @@ def _windows_status_lines() -> list[str]:
         groups = api.GetActiveProcessorGroupCount
         groups.argtypes = []
         groups.restype = ctypes.c_uint16
-        if groups() != 1:
-            raise ValueError("system-wide CPU sample unavailable")
+        count = int(call(groups))
+        if count != 1:
+            # GetSystemTimes covers the calling thread's processor group only.
+            # A count of 0 means the call failed. More than one group would under-report the machine.
+            if count > 1:
+                raise _MetricUnavailable("multiple processor groups")
+            raise _MetricUnavailable(_winerror_reason())
+        if not _valid_sample_window(_CPU_SAMPLE_SECONDS):
+            raise _MetricUnavailable("native metric failed")
         fn = api.GetSystemTimes
-        fn.argtypes = [ctypes.POINTER(FileTime)] * 3
+        fn.argtypes = [ctypes.POINTER(_WindowsFileTime)] * 3
         fn.restype = ctypes.c_int
 
         def sample():
-            counts = [FileTime() for _ in range(3)]
+            counts = [_WindowsFileTime() for _ in range(3)]
+            _set_last_error(0)
             if not fn(*(ctypes.byref(entry) for entry in counts)):
-                raise ValueError("OS CPU sample failed")
+                raise _MetricUnavailable(_winerror_reason())
             return [(entry.high << 32) | entry.low for entry in counts]
 
         start = sample()
-        time.sleep(0.12)
+        time.sleep(_CPU_SAMPLE_SECONDS)
         end = sample()
         idle, kernel, user = [current - previous for previous, current in zip(start, end)]
         total = kernel + user  # Windows kernel time includes idle time.
         if not 0 <= idle <= total or kernel < 0 or user < 0 or not total:
-            raise ValueError("invalid native CPU sample")
+            raise _MetricUnavailable("invalid sample")
         return f"{100 * (total - idle) / total:.1f}"
 
-    result = []
-    for field, probe in zip(fields, (tick, cpu, memory)):
+    cpu_window = _CPU_SAMPLE_SECONDS if _valid_sample_window(_CPU_SAMPLE_SECONDS) else 0.0
+    probes = (
+        ("uptime hours", tick, _timeout_seconds()),
+        ("cpu load %", cpu, _timeout_seconds(cpu_window)),
+        ("memory free GB", memory, _timeout_seconds()),
+    )
+    lines = []
+    for field, probe, timeout in probes:
         try:
-            result.append(f"{field}: {probe()}")
-        except (AttributeError, OSError, ValueError, OverflowError):
-            result.append(f"{field}: unavailable (native metric failed)")
-    return result
+            value = _bounded_metric(field, probe, timeout)
+            if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value:
+                raise _MetricUnavailable("invalid sample")
+            lines.append(f"{field}: {value}")
+        except AssertionError:
+            raise
+        except TimeoutError:
+            lines.append(_windows_unavailable(field, "timed out"))
+        except _MetricUnavailable as exc:
+            lines.append(_windows_unavailable(field, exc.reason))
+        except Exception:
+            lines.append(_windows_unavailable(field, "native metric failed"))
+    return lines
+
+
+def _windows_status_lines() -> list[str]:
+    """Uptime, CPU and free memory from kernel32, one line each.
+
+    Each metric stands alone. A failed or slow counter becomes an explicit
+    unavailable line, and the others are still read. No PowerShell, WMI or shell.
+    The text is a fixed reason, never an exception message.
+    """
+    try:
+        lines = _collect_windows_status()
+    except AssertionError:
+        raise
+    except Exception:
+        lines = []
+    if len(lines) != len(_WINDOWS_STATUS_FIELDS):
+        return [_windows_unavailable(field, "native metric failed") for field in _WINDOWS_STATUS_FIELDS]
+    return lines
 
 
 
@@ -682,7 +831,12 @@ class Door:
             f"system disk free: {free // (1024 ** 3)} GB of {total // (1024 ** 3)} GB",
         ]
         if platform.system() == "Windows":
-            lines.extend(_windows_status_lines())
+            try:
+                lines.extend(_windows_status_lines())
+            except Exception:
+                lines.extend(
+                    _windows_unavailable(field, "native metric failed") for field in _WINDOWS_STATUS_FIELDS
+                )
         return "\n".join(lines)
 
     def _principal(self) -> dict:

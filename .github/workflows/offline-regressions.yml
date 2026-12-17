@@ -41,3 +41,22 @@ jobs:
       - name: Native skill publication fixtures
         if: runner.os == 'Windows'
         run: python -B test-skill-install.py
+
+  pc-door-offline:
+    name: Dot PC door offline tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Door status and access tests
+        working-directory: dot-pc-door
+        run: python -B -m unittest -q test_server test_windows_status
