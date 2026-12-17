@@ -11,6 +11,9 @@ run-turbo-boost-hidden.vbs
 implementation/sync-fixtures/
 skills-delivery-state.json
 
+# Local skill harvest staging
+/skills/_candidates/
+
 # rules-watch proposals wait locally for the weekly rules batch (plan Amendment 12)
 proposals/*
 !proposals/README.md

@@ -152,6 +152,11 @@ def validate_entry(entry: Any, index: int | None = None) -> list[str]:
     if not isinstance(eid, str) or not ID_RE.fullmatch(eid):
         errors.append(f"{prefix} ({eid!r}) id must match EE-YYYYMMDD-NN or EE-YYYYMMDD-HHMMSSxx")
 
+    if "event_ref" in entry:
+        ref = entry["event_ref"]
+        if not isinstance(ref, str) or not ref or ref != ref.strip() or not ref.isprintable():
+            errors.append(f"{prefix} ({eid}) event_ref must be a non-empty printable string without surrounding whitespace")
+
     for field in ("date_awst", "actor", "summary", "approval_ref", "e2e_verified", "rollback_cmd"):
         val = entry.get(field)
         if not isinstance(val, str) or not val.strip():
@@ -192,9 +197,14 @@ def validate_collection(entries: list[dict[str, Any]]) -> list[str]:
     errors: list[str] = []
     by_id: dict[str, dict[str, Any]] = {}
     positions: dict[str, list[int]] = {}
+    by_event_ref: dict[str, str] = {}
     for pos, entry in enumerate(entries, 1):
         positions.setdefault(entry["id"], []).append(pos)
         by_id.setdefault(entry["id"], entry)
+        if "event_ref" in entry:
+            first_id = by_event_ref.setdefault(entry["event_ref"], entry["id"])
+            if first_id != entry["id"]:
+                errors.append(f"Duplicate event_ref on ledger entries {first_id} and {entry['id']}")
     for eid, where in positions.items():
         if len(where) > 1:
             errors.append(
@@ -388,6 +398,14 @@ def add_entry(
                 raise ValueError("; ".join(load_errors))
 
         prepared = dict(entry)
+        matched_event = next(
+            (row for row in existing if prepared.get("event_ref") and row.get("event_ref") == prepared["event_ref"]),
+            None,
+        )
+        if matched_event is not None:
+            for field in ("id", "date_awst"):
+                if not prepared.get(field):
+                    prepared[field] = matched_event[field]
         if not prepared.get("date_awst"):
             prepared["date_awst"] = now_awst_iso()
         if not prepared.get("id"):
@@ -401,6 +419,9 @@ def add_entry(
         if entry_errors:
             raise ValueError("; ".join(entry_errors))
 
+        if matched_event is not None and matched_event["id"] != prepared["id"]:
+            raise ValueError(f"event_ref already belongs to ledger entry {matched_event['id']}")
+
         for row in existing:
             if row["id"] == prepared["id"]:
                 diffs = rule_ledger.differing_event_fields(row, prepared)
@@ -410,6 +431,9 @@ def add_entry(
                     expected_md = render_markdown(existing, _rule_count(rule_ledger_path))
                     rule_ledger.write_atomic(md_path, expected_md.encode("utf-8"))
                 return {"action": "unchanged", "id": prepared["id"], "total": len(existing)}
+
+        if ID_RE.fullmatch(prepared["id"]).group(2) is not None:
+            raise ValueError("New entries require an EE-YYYYMMDD-HHMMSSxx id. Omit the id to allocate one.")
 
         candidate = [*existing, prepared]
         coll_errors = validate_collection(candidate)
@@ -526,6 +550,29 @@ def git_added_ledger_ids(repo_root: Path, ledger_path: Path, diff_ref: str) -> s
     return added_ids
 
 
+def git_base_ledger_ids(repo_root: Path, ledger_path: Path, diff_ref: str) -> set[str] | None:
+    try:
+        rel = ledger_path.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        return None
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), *args], encoding="utf-8", capture_output=True,
+            stdin=subprocess.DEVNULL, timeout=15, check=True,
+        )
+        return result.stdout
+
+    base = git("merge-base", "--", diff_ref, "HEAD").strip()
+    if not git("ls-tree", "--name-only", base, "--", rel):
+        return set()
+    return {
+        json.loads(line)["id"]
+        for line in git("show", f"{base}:{rel}").splitlines()
+        if line.strip()
+    }
+
+
 def check_ledger(
     ledger_path: Path,
     md_path: Path | None,
@@ -553,13 +600,25 @@ def check_ledger(
             errors.append(str(exc))
 
     files_to_check: list[str] = []
-    if changed_files:
+    if changed_files is not None:
         files_to_check = [_norm_rel(f) for f in changed_files if f.strip()]
     elif diff_against:
         try:
             files_to_check = git_changed_files(repo_root, diff_against)
         except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             errors.append(str(exc))
+
+    if diff_against and not errors:
+        try:
+            baseline = git_base_ledger_ids(repo_root, ledger_path, diff_against)
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"Unable to read ledger IDs at the diff baseline ({type(exc).__name__})")
+        else:
+            if baseline is not None:
+                for entry in entries:
+                    eid = entry["id"]
+                    if eid not in baseline and ID_RE.fullmatch(eid).group(2) is not None:
+                        errors.append(f"New ledger id {eid} uses legacy format; use EE-YYYYMMDD-HHMMSSxx")
 
     uncovered: list[str] = []
     if files_to_check and not errors:
@@ -736,25 +795,30 @@ def _split_csv_list(items: list[str] | None) -> list[str]:
 
 def _entry_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if args.input:
-        return json.loads(Path(args.input).read_text(encoding="utf-8"))
-    if args.json_str:
-        return json.loads(args.json_str)
-    return {
-        "id": args.id or "",
-        "date_awst": args.date_awst or now_awst_iso(),
-        "actor": args.actor,
-        "component_type": args.component_type,
-        "task_ids": _split_csv_list(args.task_ids),
-        "machine": args.machine,
-        "summary": args.summary,
-        "files_touched": _split_csv_list(args.files_touched),
-        "services_affected": _split_csv_list(args.services_affected),
-        "approval_ref": args.approval_ref,
-        "e2e_verified": args.e2e_verified,
-        "rollback_cmd": args.rollback_cmd,
-        "supersedes_id": args.supersedes_id,
-        "status": args.status,
-    }
+        entry = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    elif args.json_str:
+        entry = json.loads(args.json_str)
+    else:
+        entry = {
+            "id": args.id or "",
+            "date_awst": args.date_awst,
+            "actor": args.actor,
+            "component_type": args.component_type,
+            "task_ids": _split_csv_list(args.task_ids),
+            "machine": args.machine,
+            "summary": args.summary,
+            "files_touched": _split_csv_list(args.files_touched),
+            "services_affected": _split_csv_list(args.services_affected),
+            "approval_ref": args.approval_ref,
+            "e2e_verified": args.e2e_verified,
+            "rollback_cmd": args.rollback_cmd,
+            "supersedes_id": args.supersedes_id,
+            "status": args.status,
+        }
+    if args.event_ref is not None:
+        if entry.setdefault("event_ref", args.event_ref) != args.event_ref:
+            raise ValueError("--event-ref conflicts with the entry's event_ref")
+    return entry
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -775,6 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--input", type=Path, help="JSON file containing one estate entry")
     p_add.add_argument("--json", dest="json_str", help="Inline JSON string for one estate entry")
     p_add.add_argument("--id", default=None)
+    p_add.add_argument("--event-ref", help="Stable reference for one event. Reuse it when retrying the same entry.")
     p_add.add_argument("--date-awst", default=None)
     p_add.add_argument("--actor", default="antigravity")
     p_add.add_argument("--component-type", default="script")
@@ -794,7 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", parents=[common_sub], help="Validate JSONL, Markdown sync, and protected diffs")
     p_check.add_argument("--diff-against", default=None, help="Git ref to diff against (e.g. origin/main)")
-    p_check.add_argument("--changed-files", nargs="*", default=None, help="Explicit changed paths to check coverage for")
+    p_check.add_argument("--changed-files", nargs="*", default=None, help="Explicit changed paths for coverage; pass with no paths to check only ledger records and any requested ID diff")
 
     p_query = sub.add_parser("query", parents=[common_sub], help="Query estate ledger entries")
     p_query.add_argument("--component-type")
