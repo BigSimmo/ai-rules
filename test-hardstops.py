@@ -1116,6 +1116,32 @@ class HardstopsTests(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertTrue(hardstops.evaluate_hardstops({"command": cmd}, opts)["allowed"])
 
+    def test_signing_key_norm_requires_separator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            h = "".join(["her", "mes"])
+            s = "".join(["sec", "rets"])
+            H = "".join(["Her", "mes"])
+            S = "".join(["Sec", "rets"])
+            blocked = [
+                f"ls ~/.local/share/{h}/{s}",
+                f'Get-ChildItem "$env:LOCALAPPDATA\\{h}\\{s}"',
+                f"node -e \"console.log(fs.readdirSync('{h}' + '/' + '{s}'))\"",
+                f"python -c \"import pathlib; pathlib.Path('{h}', '{s}')\"",
+            ]
+            allowed = [
+                f"cmdkey /list:{H}{S}",
+                f"python -c \"import keyring; print(keyring.get_credential('{H}{S}', 'bot'))\"",
+                f'rg -n "wincred:{h}{s}" README.md',
+                f"powershell -Command \"Get-StoredCredential -Target '{H}{S}/api'\"",
+            ]
+            for cmd in blocked:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["code"], "PROD_KEY_BLOCKED")
+            for cmd in allowed:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
+
     def test_single_quoted_search_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
             opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}

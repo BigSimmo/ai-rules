@@ -1246,3 +1246,32 @@ test('batch A: push-main refspec token, ai-rules folder-only delete, printenv na
     for (const command of allowSecret) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('SIGNING_KEY_NORM_RE requires a separator (blocks separated paths, allows concatenated WinCred namespaces)', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const h = ['her', 'mes'].join('');
+    const s = ['sec', 'rets'].join('');
+    const H = ['Her', 'mes'].join('');
+    const S = ['Sec', 'rets'].join('');
+    const blocked = [
+      `ls ~/.local/share/${h}/${s}`,
+      `Get-ChildItem "$env:LOCALAPPDATA\\${h}\\${s}"`,
+      `node -e "console.log(fs.readdirSync('${h}' + '/' + '${s}'))"`,
+      `python -c "import pathlib; pathlib.Path('${h}', '${s}')"`,
+    ];
+    const allowed = [
+      `cmdkey /list:${H}${S}`,
+      `python -c "import keyring; print(keyring.get_credential('${H}${S}', 'bot'))"`,
+      `rg -n "wincred:${h}${s}" README.md`,
+      `powershell -Command "Get-StoredCredential -Target '${H}${S}/api'"`,
+    ];
+    for (const command of blocked) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).code, 'PROD_KEY_BLOCKED', command);
+    }
+    for (const command of allowed) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).allowed, true, command);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

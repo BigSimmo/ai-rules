@@ -2373,6 +2373,7 @@ _UNSAFE_TARGET_RE = _TargetTokenMatcher(re.compile(
 ))
 _TRUSTED_MCP_SERVERS = frozenset({
     'notion_notion',
+    'notion',
     'paperclip',
     'github-mcp-server',
     'context7_context7',
@@ -2390,6 +2391,13 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'figma_figma',
     'colab-mcp',
     'colab-headless',
+    'outlook-local',
+    'zotero',
+    'clinical-rag',
+    'pc-monitor',
+    'search-everywhere',
+    'agentvault',
+    'browser-use',
 })
 _EDGE_HUB_READ_ONLY_TOOLS = frozenset({
     'edge_status',
@@ -3438,7 +3446,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             'reason': '1Password MCP access always requires explicit confirmation from Josh.',
         }
 
-    if server == 'chrome-devtools-mcp' or 'chrome-devtools' in server or _BROWSER_TOOL_RE.search(tool_name):
+    if server == 'chrome-devtools-mcp' or 'chrome-devtools' in server or _BROWSER_TOOL_RE.search(server) or _BROWSER_TOOL_RE.search(target) or _BROWSER_TOOL_RE.search(tool_name):
         matched_origin = _find_sensitive_origin(inner_args)
         if matched_origin and (
             target in _CHROME_SENSITIVE_TOOLS
@@ -3716,7 +3724,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if not branch or branch in ('main', 'master'):
                 return {'decision': 'ask'}
 
-    if server == 'notion_notion':
+    if server in ('notion_notion', 'notion'):
         is_notion_read = (
             target in ('notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes')
             or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target))

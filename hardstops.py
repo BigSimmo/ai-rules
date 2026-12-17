@@ -703,7 +703,7 @@ _PROD_KEY_FILE_RE = re.compile(r"(?:prod|admin)-approval\.key\b", re.I)  # Josh,
 _SIGNING_KEY_NAMES = ("prod-approval.key", "admin-approval.key")
 # Josh, 14 Dec 2026 (#313 post-merge review): also reversed text and path-join pieces ('hermes', 'secrets'); see the
 # comment on SIGNING_KEY_NAMES in hardstops.mjs.
-_SIGNING_KEY_NORM_RE = re.compile(r"(?:prod|admin)-approval\b|approval\.key\b|hermes(?:/+|['\"]\s*[,/+]\s*['\"])?secrets\b")
+_SIGNING_KEY_NORM_RE = re.compile(r"(?:prod|admin)-approval\b|approval\.key\b|hermes(?:/+|['\"]\s*[,/+]\s*['\"])+secrets\b")
 _KEY_TOKEN_SPLIT_RE = re.compile(r"[\s'\"=,;|&()<>{}]+")
 
 

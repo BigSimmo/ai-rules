@@ -152,7 +152,7 @@ const PROD_KEY_FILE_RE = /(?:prod|admin)-approval\.key\b/i; // Josh, 12 Dec 2026
 // computed some other way (character codes, a directory listing filtered by prefix) cannot be caught by pattern; the
 // installer therefore no longer leaves any copy of the admin key that Josh's account (and so an agent) can read.
 const SIGNING_KEY_NAMES = ['prod-approval.key', 'admin-approval.key'];
-const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes(?:\/+|['"]\s*[,/+]\s*['"])?secrets\b/;
+const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes(?:\/+|['"]\s*[,/+]\s*['"])+secrets\b/;
 function normalizeKeyText(text) {
   const slashed = String(text).toLowerCase().replace(/\\+/g, '/').replace(/[`^]/g, '');
   const joined = slashed.replace(/['"]\s*[+,&.]?\s*['"]/g, '');
