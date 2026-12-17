@@ -87,7 +87,7 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 
 ## Build notes (12 Dec 2026)
 
-- **Local door** is live at `http://127.0.0.1:8746/search` on the Codex hub. The core is `mcp/search-everywhere/` (`core.mjs`, `local-adapters.mjs`, `mcp-handler.mjs`, `exclusions.json`); the hub imports it and reuses its existing routes, so no second copy of any server starts.
+- **Local door** uses the configured endpoint (verify with a read-only MCP `tools/list` and confirm `search_everywhere` before use) at `http://127.0.0.1:8746/search` on the Codex hub. The core is `mcp/search-everywhere/` (`core.mjs`, `local-adapters.mjs`, `mcp-handler.mjs`, `exclusions.json`); the hub imports it and reuses its existing routes, so no second copy of any server starts.
 - **Mail** on the local door goes through the Outlook archive index by mailbox key (`mail_personal`, `mail_wa_health`), because a live Outlook search needs a 30-second session start. A personal-mail search never asks the `wa_health` key. Curtin is not in the index.
 - **Drive** searches the `ai`, `library` and `root` scopes in parallel; the slow `emails` scope is skipped.
 - **DoH OneDrive** is not in Windows Search, so it is matched by file name only, with an empty snippet.
