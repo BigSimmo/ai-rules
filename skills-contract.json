@@ -445,6 +445,7 @@
         "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
       ],
       "known_previous_sha256": [
+        "19addbf0df443cdc875759b54f6df9e98bcba57095af6d9db2d4236eafdc8b7c",
         "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
         "ea19a69fc1dd69f79683b8658cf5aa2e5817d30704c494ba3c67465147d193e7",
         "6b196c12bd7aaed39315aa129310aa23930135373c83cbee3e05fdbebd70a73a",
