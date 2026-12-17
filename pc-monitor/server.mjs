@@ -20,6 +20,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -28,7 +29,8 @@ import { ensureDirs, paths } from './approvals.mjs';
 import { createMonitor } from './core.mjs';
 
 export const DEFAULT_PORT = 8752;
-const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+// 2026-07-28 is stateless MCP: tools/list, tools/call and ping need no session, and an unknown session id is ignored.
+export const PROTOCOL_VERSIONS = ['2026-07-28', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'pc-monitor', version: '1.0.0' };
 const MASK = '[patient details removed]';
 
@@ -77,25 +79,40 @@ export async function handleRpc(monitor, msg, ctx = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Token (DPAPI, current user). Made with PowerShell; the value passes on stdin, never on a command line.
+// Token (DPAPI, current user). Read with the native Python DPAPI helper (no PowerShell); PowerShell is only the
+// fallback if the helper or Python is missing or fails, and is still used to make a new token on first run.
+// The value passes on stdin/stdout, never on a command line, and is never logged.
 // ---------------------------------------------------------------------------------------------------------------
 
 export function tokenPath(env = process.env) {
   return path.join(paths(env).base, 'token.dpapi');
 }
 
-function loadOrCreateToken(env = process.env) {
+export function credHelperPath(env = process.env) {
+  return env.PC_MONITOR_CRED_HELPER || path.join(env.USERPROFILE || os.homedir(), '.codex', 'scripts', 'fast_cred_helper.py');
+}
+
+export function loadOrCreateToken(env = process.env, exec = execFileSync) {
   const file = tokenPath(env);
   const esc = file.replace(/'/g, "''");
   const opts = { encoding: 'utf8', windowsHide: true, timeout: 60_000 };
-  if (!existsSync(file)) {
+  if (existsSync(file)) {
+    const helper = credHelperPath(env);
+    if (existsSync(helper)) {
+      try {
+        const val = String(exec('python', ['-E', '-s', helper, '--dpapi-raw', file],
+          { encoding: 'utf8', windowsHide: true, timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }) || '').trim();
+        if (val) return val;
+      } catch { /* fall through to PowerShell; never log the error (it can name the file) */ }
+    }
+  } else {
     ensureDirs(env);
     const fresh = randomBytes(32).toString('base64url');
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       `Add-Type -AssemblyName System.Security; $t = [Console]::In.ReadToEnd().Trim(); $b = [System.Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($t), $null, 'CurrentUser'); [IO.File]::WriteAllBytes('${esc}', $b)`],
     { ...opts, input: fresh });
   }
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  return exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Add-Type -AssemblyName System.Security; $b = [IO.File]::ReadAllBytes('${esc}'); [Console]::Out.Write([Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser')).Trim())`],
   { ...opts, input: '' }).trim();
 }
@@ -141,17 +158,29 @@ export function createHttpServer(monitor, { token }) {
     for await (const chunk of req) { raw += chunk; if (raw.length > 256 * 1024) return send(413, { error: 'too large' }); }
     let body;
     try { body = JSON.parse(raw); } catch { return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
+    const msgs = Array.isArray(body) ? body : [body];
+    // Stateless (MCP 2026-07-28): a known session id keeps the client name from initialize; an unknown or obsolete
+    // one is ignored (never 400/404). A new session id is handed out only on initialize, for legacy clients.
+    // Auth, scope and caller are decided per request either way.
     let sid = String(req.headers['mcp-session-id'] || '');
-    let ctx = sessions.get(sid);
-    if (!ctx) { sid = randomBytes(16).toString('hex'); ctx = {}; sessions.set(sid, ctx); if (sessions.size > 500) sessions.delete(sessions.keys().next().value); }
+    let ctx = sid ? sessions.get(sid) : undefined;
+    if (!ctx) {
+      ctx = {};
+      sid = '';
+      if (msgs.some(m => m && m.method === 'initialize')) {
+        sid = randomBytes(16).toString('hex');
+        sessions.set(sid, ctx);
+        if (sessions.size > 500) sessions.delete(sessions.keys().next().value);
+      }
+    }
+    const sidHeader = sid ? { 'Mcp-Session-Id': sid } : {};
     const caller = String(req.headers['x-pc-monitor-caller'] || '');
     if (CALLER_RE.test(caller)) ctx.caller = caller;
     ctx.scope = req.headers['x-pc-monitor-scope'] === 'full' ? 'full' : 'read-open';
-    const msgs = Array.isArray(body) ? body : [body];
     const out = [];
     for (const m of msgs) { const r = await handleRpc(monitor, m, ctx); if (r) out.push(r); }
-    if (!out.length) { res.writeHead(202, { 'Mcp-Session-Id': sid }); return res.end(); }
-    return send(200, Array.isArray(body) ? out : out[0], { 'Mcp-Session-Id': sid });
+    if (!out.length) { res.writeHead(202, sidHeader); return res.end(); }
+    return send(200, Array.isArray(body) ? out : out[0], sidHeader);
   }
 }
 
@@ -179,7 +208,7 @@ async function main() {
   // read, declined or carried out twice.
   const loop = () => { monitor.tick().catch(() => {}).finally(() => setTimeout(loop, 1000)); };
   loop();
-  // PowerShell (DPAPI) can stall for minutes on an overloaded PC (e.g. after a restart, when every
+  // DPAPI (Python helper, or the PowerShell fallback) can stall for minutes on an overloaded PC (e.g. after a restart, when every
   // agent session starts its helpers at once). Keep trying for about 20 minutes before giving up.
   let token;
   for (let attempt = 1; ; attempt++) {
