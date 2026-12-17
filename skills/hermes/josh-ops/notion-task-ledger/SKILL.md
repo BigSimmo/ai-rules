@@ -72,6 +72,7 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 - Quote table and column names with double quotes; reserve single quotes for SQL string literals.
 - Use `mode: "rows"` when the answer depends on rich text, mentions, or link destinations that SQL strips.
 - Repeat every needed filter in `WHERE`; saved-view filters do not apply to SQL.
+- If rows or view mode returns `has_more: true` without a usable `next_cursor`, restart from the first page in SQL mode. Page large data sources with `ORDER BY url LIMIT ? OFFSET ?`, advancing the offset by the number of rows returned until SQL returns a short or empty page. If SQL cannot preserve the needed filters or fields, report that the result is partial.
 
 ## The rows-mode response shape (read this before parsing)
 

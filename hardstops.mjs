@@ -152,7 +152,7 @@ const PROD_KEY_FILE_RE = /(?:prod|admin)-approval\.key\b/i; // Josh, 12 Dec 2026
 // computed some other way (character codes, a directory listing filtered by prefix) cannot be caught by pattern; the
 // installer therefore no longer leaves any copy of the admin key that Josh's account (and so an agent) can read.
 const SIGNING_KEY_NAMES = ['prod-approval.key', 'admin-approval.key'];
-const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes(?:\/+|['"]\s*[,/+]\s*['"])?secrets\b/;
+const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes(?:\/+|['"]\s*[,/+]\s*['"])+secrets\b/;
 function normalizeKeyText(text) {
   const slashed = String(text).toLowerCase().replace(/\\+/g, '/').replace(/[`^]/g, '');
   const joined = slashed.replace(/['"]\s*[+,&.]?\s*['"]/g, '');
@@ -516,7 +516,7 @@ const SEARCH_SWITCHES = new Map([
 
 function blankSearchStatementPattern(cmd) {
   // This runs only after shell-specific syntax has been excluded for the whole command.
-  const word = /[ \t]*("[^"'&;\x00-\x1f\\]*"|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)/gyd;
+  const word = /[ \t]*("[^"'&;\x00-\x1f\\]*"|'[^"'&;\x00-\x1f]*'|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)/gyd;
   const input = cmd.replace(/[ \t]+$/, '');
   const args = [];
   const spans = [];
@@ -527,7 +527,7 @@ function blankSearchStatementPattern(cmd) {
     spans.push(token.indices[1]);
   }
 
-  const quoted = value => value?.startsWith('"');
+  const quoted = value => (value?.startsWith('"') && value?.endsWith('"')) || (value?.startsWith("'") && value?.endsWith("'"));
   const unquote = value => quoted(value) ? value.slice(1, -1) : value;
   let tool = args[0]?.toLowerCase().replace(/\.exe$/, '');
   if (tool === 'sls') tool = 'select-string';
@@ -587,11 +587,14 @@ function blankSearchStatementPattern(cmd) {
 function blankSearchPatternText(cmd) {
   // Only split flat chains/pipelines. In shell-specific or compound syntax, leave
   // the original text visible rather than guessing where a command starts.
+  if (/\$\(|`|[<>{}\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(cmd) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
   const withoutWinPaths = cmd.replace(/(?:^|(?<=[ \t]))[A-Za-z]:\\(?:[-\w./:+]|\\(?=[A-Za-z0-9_.]))+(?=[ \t]|$)/g, 'PATH');
-  if (/[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(withoutWinPaths) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
-  // The shell is unknown: only double quotes may group words here. Do not
-  // assume POSIX/PowerShell meanings for single quotes or semicolons.
-  const unquoted = cmd.replace(/"[^"'\n]*"/g, '');
+  // Single-quoted search patterns cannot expand variables or commands in bash/PowerShell;
+  // strip balanced safe single-quoted tokens before checking \, $, (), etc.
+  const withoutSafeSingle = withoutWinPaths.replace(/(?:^|(?<=[ \t=]))'[^"'\n;&<>`]*'(?=[ \t]|$)/g, 'STR');
+  if (/[\\`^$%!(){}<>]/.test(withoutSafeSingle)) return cmd;
+  // Reject adjacent quotes ("a""b", 'a''b'), unclosed quotes, #, ;, and newlines outside safe quoted tokens.
+  const unquoted = cmd.replace(/(?:^|(?<=[ \t=]))(?:"[^"'\n]*"|'[^"'\n]*')(?=[ \t]|$)/g, 'STR');
   if (/[#"';\n]/.test(unquoted)) return cmd;
   return splitShellStatements(cmd).map(blankSearchStatementPattern).join('\n');
 }

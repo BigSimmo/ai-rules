@@ -47,7 +47,7 @@ class RuleApprovalTests(unittest.TestCase):
         before = self.before.read_bytes()
         candidate = self.candidate.read_bytes()
         receipt = self.check()
-        self.verify.assert_called_once_with(REFERENCE, allow_steered_turn=True)
+        self.verify.assert_called_once_with(REFERENCE, allow_steered_turn=True, allow_openclaw_environment=True)
         self.assertEqual(receipt["result"], "evidence-verified")
         self.assertEqual(receipt["mergeCommit"], COMMIT)
         self.assertEqual(receipt["beforeSha256"], approval.sha256(before).hexdigest())
@@ -58,7 +58,8 @@ class RuleApprovalTests(unittest.TestCase):
         self.assertEqual(self.candidate.read_bytes(), candidate)
 
     def test_rejects_missing_native_evidence_and_extra_or_different_scope(self):
-        for text in (f"Quoted approval: {TEXT}", TEXT + "\nAnother request", TEXT.replace("SOUL.md", "AGENTS.md")):
+        for text in (f"Quoted approval: {TEXT}", TEXT + "\nAnother request", TEXT + "\n\n",
+                     TEXT + "\r", TEXT + " \n", TEXT + "\r\n\n", TEXT.replace("SOUL.md", "AGENTS.md")):
             with self.subTest(text=text):
                 self.source(text)
                 with self.assertRaisesRegex(approval.Blocked, "exact PR, commit and OpenClaw managed block"):
@@ -92,8 +93,11 @@ class RuleApprovalTests(unittest.TestCase):
             self.check(for_apply=True)
         before_hash = approval.sha256(self.before.read_bytes()).hexdigest()
         after_hash = approval.sha256(self.candidate.read_bytes()).hexdigest()
-        self.source(TEXT[:-1] + f", from SHA-256 {before_hash} to {after_hash}.")
-        self.assertEqual(self.check(for_apply=True)["result"], "write-scope-verified")
+        message = TEXT[:-1] + f", from SHA-256 {before_hash} to {after_hash}."
+        for ending in ("", "\n", "\r\n"):
+            with self.subTest(ending=ending):
+                self.source(message + ending)
+                self.assertEqual(self.check(for_apply=True)["result"], "write-scope-verified")
         self.candidate.write_bytes(PREFIX + CORE + SUFFIX)
         with self.assertRaisesRegex(approval.Blocked, "differ from the approved hashes"):
             self.check(for_apply=True)

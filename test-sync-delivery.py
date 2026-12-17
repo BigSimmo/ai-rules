@@ -3,10 +3,14 @@ from pathlib import Path
 import importlib.util, json, os, tempfile, unittest
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('delivery',ROOT/'sync_delivery.py'); d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
-BASE=ROOT/'implementation/sync-fixtures'; BASE.mkdir(parents=True,exist_ok=True)
+def isolated_fixture(case):
+    directory = tempfile.TemporaryDirectory()
+    case.addCleanup(directory.cleanup)
+    return Path(directory.name)
+
 class Delivery(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.a=self.p/'a'; self.b=self.p/'b'
+        self.p=isolated_fixture(self); self.a=self.p/'a'; self.b=self.p/'b'
         self.a.write_bytes(b'old a'); self.b.write_bytes(b'old b')
     def items(self): return [(self.a,b'old a',b'new a'),(self.b,b'old b',b'new b')]
     def test_peer_edit_after_plan(self):
@@ -33,7 +37,39 @@ class Delivery(unittest.TestCase):
         with d.lock(self.p/'lock'):
             with self.assertRaisesRegex(ValueError,'lock busy'):
                 with d.lock(self.p/'lock',timeout=.01): self.fail('entered busy lock')
-        self.assertFalse((self.p/'lock').exists())
+        self.assertTrue((self.p/'lock').is_file())
+        with d.lock(self.p/'lock'):
+            pass
+
+    def test_killed_sync_releases_os_lock(self):
+        import subprocess
+        import sys
+
+        lock_path = self.p/'lock'
+        ready_path = self.p/'ready'
+        code = """\
+from pathlib import Path
+import sys, time, sync_delivery
+with sync_delivery.lock(Path(sys.argv[1])):
+    Path(sys.argv[2]).touch()
+    time.sleep(30)
+"""
+        process = subprocess.Popen(
+            [sys.executable, '-B', '-c', code, str(lock_path), str(ready_path)], cwd=ROOT,
+        )
+        try:
+            deadline = d.time.monotonic() + 10
+            while not ready_path.exists() and process.poll() is None and d.time.monotonic() < deadline:
+                d.time.sleep(.01)
+            self.assertTrue(ready_path.exists())
+            with self.assertRaisesRegex(ValueError, 'lock busy'):
+                with d.lock(lock_path, timeout=.01):
+                    self.fail('entered another process lock')
+        finally:
+            process.kill()
+            process.wait(timeout=10)
+        with d.lock(lock_path, timeout=.1):
+            pass
     def test_sources_rechecked_before_each_replace(self):
         source=self.p/'source'; source.write_bytes(b'original')
         def replace(src,dst):
@@ -44,7 +80,7 @@ class Delivery(unittest.TestCase):
         stale=self.p/'a.sync-tmp'; stale.write_bytes(b'peer temp')
         d.apply({self.a:b'old a',self.b:b'old b'},self.items()); self.assertEqual(stale.read_bytes(),b'peer temp')
     def test_every_contract_mapping_and_marker_refusal(self):
-        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),13)
+        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),18)
         for row in mapping['blocks']:
             name=row['name']; begin=d.marker(name,row['source']); end=f'<!-- END:{name} -->'.encode()
             data=b'PREFIX\r\n'+begin+b'\r\nOLD\r\n'+end+b'\r\nSUFFIX NO NEWLINE'
@@ -107,7 +143,7 @@ class Delivery(unittest.TestCase):
         original=(ROOT/'sync-contract.json').read_bytes()
         # An explicit expected snapshot must be parsed without any second read.
         with patch.object(Path,'read_bytes',side_effect=AssertionError('second read')):
-            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],13)
+            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],18)
     def test_windows_reparse_flag_on_ancestor_refused(self):
         from unittest.mock import patch
         from types import SimpleNamespace
@@ -150,7 +186,7 @@ class Delivery(unittest.TestCase):
 NL=bytes([10])
 class SkillsDelivery(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         (self.root/'skills/x').mkdir(parents=True); self.home.mkdir()
         self.src=self.root/'skills/x/SKILL.md'; self.src.write_bytes(b'v2'+NL)
         self.t1=self.home/'a/skills/x/SKILL.md'; self.t2=self.home/'b/skills/x/SKILL.md'
@@ -263,7 +299,7 @@ class SkillsDelivery(unittest.TestCase):
 
 class DeliveredHashesTests(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
         mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
         for source in {r['source'] for r in mapping['blocks']}:
@@ -301,7 +337,7 @@ class DeliveredHashesTests(unittest.TestCase):
 
 class HardLinesCompositionTests(unittest.TestCase):
     def setUp(self):
-        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
         (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Hard rule.\n')
         (self.root/'global-rules.md').write_bytes(

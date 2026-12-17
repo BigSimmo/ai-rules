@@ -35,6 +35,8 @@ DEFAULT_SPEC: dict = {
     "cue_window_words": 8,
     "exclusion_cue_regex": r"\b(?:no|never|not|nor|without|exclud(?:e|es|ed|ing)|except|avoid(?:s|ing)?|don['’]t|do\s+not|must\s+not)\b",
     "exclusion_cue_flags": "i",
+    "enforcement_predicate_regex": r"\b(?:is|are|be|gets?)\s+(?:masked|redacted|refused|blocked|filtered|scrubbed|stripped)\b",
+    "enforcement_predicate_flags": "i",
     "data_veto_regex": r'\d{4,}|@|https?://|["“”]|\b(?:from|says|said|wrote|writes|subject|re|regarding|attached|dear)\b',
     "data_veto_flags": "i",
     "name_veto_regex": r"\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+[A-Z]|\b[A-Z][A-Za-z'’-]*\s+[A-Z][A-Za-z'’-]*\b",
@@ -74,6 +76,10 @@ class LabelContext:
         self.max_clause = int(spec["max_clause_chars"])
         self.window = int(spec["cue_window_words"])
         self.cue = re.compile(spec["exclusion_cue_regex"], _flags(spec.get("exclusion_cue_flags", "i")))
+        self.enforcement = re.compile(
+            spec.get("enforcement_predicate_regex", DEFAULT_SPEC["enforcement_predicate_regex"]),
+            _flags(spec.get("enforcement_predicate_flags", DEFAULT_SPEC["enforcement_predicate_flags"])),
+        )
         self.data_veto = re.compile(spec["data_veto_regex"], _flags(spec.get("data_veto_flags", "i")))
         self.name_veto = re.compile(spec["name_veto_regex"], _flags(spec.get("name_veto_flags", "")))
 
@@ -97,10 +103,15 @@ class LabelContext:
             stripped = rx.sub(" ", stripped)
         if self.data_veto.search(stripped) or self.name_veto.search(stripped):
             return False
-        words = _WORD_RE.findall(clause[:rel_start])
-        if not words:
+        lead_words = _WORD_RE.findall(clause[:rel_start])
+        if lead_words and self.cue.search(" ".join(lead_words[-self.window:])):
+            return True
+        trail_words = _WORD_RE.findall(clause[rel_end:])
+        if not trail_words:
             return False
-        return bool(self.cue.search(" ".join(words[-self.window:])))
+        if self.cue.search(" ".join(trail_words[:self.window])):
+            return True
+        return bool(self.enforcement.search(" ".join(trail_words[:self.window + 4])))
 
     def blocking_hit(self, name: str, rx: Pattern[str], text: str) -> bool:
         """True when rx matches text anywhere that is not an allowed exclusion mention."""

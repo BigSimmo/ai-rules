@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
+import argparse, contextlib, errno, hashlib, json, os, stat, subprocess, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
@@ -26,7 +26,7 @@ def compose_core_section(core_bytes, read_hard_lines):
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
     rows=value['blocks']
-    if value['version'] != 1 or value['expected_block_count'] != 13 or len(rows)!=13:
+    if value['version'] != 1 or value['expected_block_count'] != 18 or len(rows)!=18:
         raise ValueError('invalid delivery contract count/version')
     if len({(r['target'],r['name']) for r in rows})!=len(rows):
         raise ValueError('duplicate delivery mapping')
@@ -81,7 +81,9 @@ def check_sandbox_home(home):
         raise ValueError(f'sandbox home must not be or contain the real home: {home}')
     return home
 
-def plan(root,home,scope,install_missing=False):
+def plan(root,home,scope,install_missing=False,managed=None):
+    managed_targets={}
+    notes=[]
     sources={}; outputs={}; old={}
     def read(p):
         safe_path(p)
@@ -109,13 +111,27 @@ def plan(root,home,scope,install_missing=False):
             if not wanted.strip(): raise ValueError('SOURCE UNAVAILABLE')
             p=home/row['target']; data=target(p)
             lines,a,b=span(data,f'<!-- BEGIN:{name} '.encode(),f'<!-- END:{name} -->'.encode(),True)
+            if managed is not None:
+                managed_targets.setdefault(p,{})[name]=(source,wanted)
+                continue
             body=b''.join(lines[a+1:b])
-            if normal(body)==normal(wanted) and lines[a].rstrip(b'\r\n')==marker(name,source): continue
+            if body.replace(b'\r\n',b'\n')==normal(wanted)+b'\n': continue
             newline=b'\r\n' if lines[a].endswith(b'\r\n') else b'\n'
             outputs[p]=b''.join(lines[:a])+marker(name,source)+newline+normal(wanted).replace(b'\n',newline)+newline+b''.join(lines[b:])
-    notes=[]
+    for p,selected in managed_targets.items():
+        managed_plan,published=managed
+        relative=p.relative_to(home).as_posix()
+        # Include other managed names in the same file to forbid overlaps in a scoped delivery.
+        blocks={row['name']:('',[]) for row in mapping['blocks'] if row['target']==relative}
+        for name,(source,wanted) in selected.items():
+            blocks[name]=(wanted.decode('utf-8','surrogateescape'),
+                          [data.decode('utf-8','surrogateescape') for data in published(source)])
+        planned,statuses=managed_plan(outputs[p].decode('utf-8','surrogateescape'),blocks)
+        outputs[p]=planned.encode('utf-8','surrogateescape')
+        notes.extend(('RULE CONFLICT',relative,name) for name in selected
+                     if statuses[name] in ('conflict','missing'))
     if scope in ('all','skills'):
-        notes=skills_plan(root,home,read,target,outputs,old=old,install_missing=install_missing)
+        notes.extend(skills_plan(root,home,read,target,outputs,old=old,install_missing=install_missing))
     return sources,[(p,old[p],data) for p,data in outputs.items()],notes
 
 NL=bytes([10]); CRLF=bytes([13,10])
@@ -207,17 +223,50 @@ def temporary(p,data):
     return Path(name)
 
 @contextlib.contextmanager
-def lock(path,timeout=2):
+def lock(path, timeout=2):
+    """Use a stable OS lock file so a crashed sync releases its lock automatically."""
     safe_path(path)
-    deadline=time.monotonic()+timeout
-    while True:
-        try:
-            safe_path(path); path.mkdir(); break
-        except FileExistsError:
-            if time.monotonic()>=deadline: raise ValueError(f'live sync lock busy; no takeover: {path}')
-            time.sleep(.05)
-    try: yield
-    finally: path.rmdir()
+    deadline = time.monotonic() + timeout
+    busy = f'live sync lock busy; no takeover: {path}'
+    if path.is_dir():
+        # A pre-upgrade mkdir lock has no owner record. Its state is ambiguous.
+        raise ValueError(busy)
+
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as exc:
+        if path.is_dir():
+            raise ValueError(busy) from exc
+        raise
+    with os.fdopen(descriptor, 'r+b', buffering=0) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ValueError(f'not a regular sync lock file: {path}')
+        if os.name == 'nt':
+            import msvcrt
+
+            def try_lock():
+                # Windows can lock the first byte even when the sentinel is empty.
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def try_lock():
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        while True:
+            try:
+                try_lock()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError(busy) from exc
+                time.sleep(min(.05, remaining))
+        # Keep the sentinel inode stable for contenders; close releases the OS lock.
+        yield
 
 def apply(sources,items,replace=os.replace):
     staged=[]; applied=[]; retained=[]
@@ -245,6 +294,7 @@ def apply(sources,items,replace=os.replace):
             else:
                 replace(tmp,p)
             applied.append((p,old,data,tmp,backup))
+            if p.read_bytes()!=data: raise ValueError(f'readback failed: {p}')
     except BaseException as error:
         for p,old,data,tmp,backup in reversed(applied):
             try:
@@ -268,19 +318,22 @@ def apply(sources,items,replace=os.replace):
             tmp.unlink(missing_ok=True)
             if backup is not None and str(backup) not in retained: backup.unlink(missing_ok=True)
 
-def capture_agent_edits(root,home,revision=None,snapshot=None):
-    """Save edits to managed blocks as proposals before a full sync.
-    Absent watcher (fixtures) = no-op.
-    A failing capture stops the sync, so an edit is never overwritten unsaved."""
-    w=root/'rules-watch.py'
-    if not w.exists(): return
-    import importlib.util, datetime
-    spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def load_delivery_module(name,path):
+    import importlib.util
+    safe_path(path)
+    spec=importlib.util.spec_from_file_location(name,path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def capture_agent_edits(watcher,root,home,snapshot,conflicts):
+    """Capture the conflicts classified from the locked delivery snapshot."""
+    import datetime
     now=datetime.datetime.now()
-    edits=m.edited(root,home,revision=revision,snapshot=snapshot)
-    if m.INVALID: raise ValueError('invalid markers in delivery snapshot')
-    for item in edits:
-        print(f'captured         {m.capture(item,now).name} (pending owner review)')
+    for item in watcher.blocks(root,home,snapshot,conflicts):
+        print(f'captured         {watcher.capture(item,now).name} (local edit preserved)')
+    if watcher.INVALID: raise ValueError('invalid markers in delivery snapshot')
 
 
 def require_current_source(root):
@@ -310,18 +363,27 @@ def require_current_source(root):
 def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
     def execute(revision=None):
-        sources,items,notes=plan(root,home,scope,install_missing=install_missing)
+        watcher=None
+        managed=None
+        if revision is not None and scope in ('all','codex-subagents'):
+            watcher=load_delivery_module('rules_watch',root/'rules-watch.py')
+            planner=load_delivery_module('managed_sections',root/'tools/instruction-review/managed_sections.py')
+            managed=(planner.plan,lambda source: watcher.published_sources(root,source,revision))
+        sources,items,notes=plan(root,home,scope,install_missing=install_missing,managed=managed)
         for p,old,data in items:
             if old is None and check: continue
             print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
+            elif n[0]=='RULE CONFLICT': print(f'RULE CONFLICT    {n[1]} ({n[2]}): kept installed block')
             elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; pass --install-missing or set install_if_missing)')
             elif n[0]=='install' and check: print(f'SKILL MISSING    {n[1]}: {n[2]} target missing (will install)')
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
-        conflicts=any(n[0]=='CONFLICT' for n in notes)
-        if check: return int(any(old!=data for _,old,data in items) or conflicts)
-        if scope=='all' and not sandbox: capture_agent_edits(root,home,revision,sources)
+        rule_conflicts={(n[1],n[2]) for n in notes if n[0]=='RULE CONFLICT'}
+        conflicts=rule_conflicts or any(n[0]=='CONFLICT' for n in notes)
+        if check: return int(bool(any(old!=data for _,old,data in items) or conflicts))
+        if watcher is not None and rule_conflicts:
+            capture_agent_edits(watcher,root,home,sources,rule_conflicts)
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
@@ -331,7 +393,8 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
-        with lock(home/'.rules-sync-lock'):
+        home_lock = contextlib.nullcontext() if root.resolve() == home.resolve() else lock(home/'.rules-sync-lock')
+        with home_lock:
             revision=source_check(root) if not sandbox and source_check else None
             return execute(revision)
 

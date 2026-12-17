@@ -9,10 +9,12 @@
         ".agents/skills/supermemory-context/SKILL.md",
         ".claude/skills/supermemory-context/SKILL.md",
         ".gemini/config/skills/supermemory-context/SKILL.md",
-        ".grok/skills/supermemory-context/SKILL.md"
+        ".grok/skills/supermemory-context/SKILL.md",
+        "AppData/Local/hermes/profiles/questions/skills/supermemory-context/SKILL.md"
       ],
       "known_previous_sha256": [
-        "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3"
+        "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3",
+        "a1b559d03c2c0746f89384ba2207438b80989219f86dbd8711d4688a3268e53c"
       ]
     },
     {
@@ -36,7 +38,9 @@
         ".claude/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
         ".grok/skills/remember/SKILL.md",
-        "hermes-cloud-mirror/skills/remember/SKILL.md"
+        "hermes-cloud-mirror/skills/remember/SKILL.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/remember/SKILL.md",
+        "AppData/Local/hermes/profiles/questions/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
@@ -48,7 +52,8 @@
         "221ad488df208dbc3db28cfb23a0da524267cf1d3258fdfde8c05d19c87d19bb",
         "059c0f843728f9afbe75c1432db7c215b0939ef9d304cd6d05bc3ef621a2ac93",
         "b59a960b79005c934d582fff3d77c0dde32d02ab3c87f24d2edd0f06733005ec",
-        "0bb28d9a632b247ef5c04bdb08240ac8e2d58859fde85d1c6a767712dc70ce0a"
+        "0bb28d9a632b247ef5c04bdb08240ac8e2d58859fde85d1c6a767712dc70ce0a",
+        "1029a616899efffcab9f3337b7d731f0d5c3b779f155c2716419497fefee2e78"
       ]
     },
     {
@@ -102,7 +107,9 @@
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         ".grok/skills/remember/references/batch-export-runner.md",
         ".openclaw-windows-browser/skills/remember/references/batch-export-runner.md",
-        "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
+        "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/profiles/questions/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
         "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6",
@@ -110,7 +117,8 @@
         "2ec76a9b5d891f3d844da6d06cf86f8be38d5aa2b311401966ce55eb9a72dddb",
         "12235cf4c860dc293b33eb59d724b9cd2b8064b458ae8c2a6792be3a8520452b",
         "843a881b2e930a80ce412d4588bfd59fb6df71add8af8a2eaa94105e688cbde0"
-      ]
+      ],
+      "install_if_missing": true
     },
     {
       "name": "remember-hosts",
@@ -122,7 +130,9 @@
         ".grok/skills/remember/references/hosts.md",
         "hermes-cloud-mirror/skills/remember/references/hosts.md",
         ".codex/skills/remember/references/hosts.md",
-        ".openclaw-windows-browser/skills/remember/references/hosts.md"
+        ".openclaw-windows-browser/skills/remember/references/hosts.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/remember/references/hosts.md",
+        "AppData/Local/hermes/profiles/questions/skills/remember/references/hosts.md"
       ],
       "known_previous_sha256": [],
       "install_if_missing": true
@@ -145,13 +155,19 @@
         ".agents/skills/paperclip-handoff/SKILL.md",
         ".claude/skills/paperclip-handoff/SKILL.md",
         ".gemini/config/skills/paperclip-handoff/SKILL.md",
-        ".grok/skills/paperclip-handoff/SKILL.md"
+        ".grok/skills/paperclip-handoff/SKILL.md",
+        "hermes-cloud-mirror/skills/paperclip-handoff/SKILL.md",
+        ".openclaw-windows-browser/skills/paperclip-handoff/SKILL.md"
       ],
       "known_previous_sha256": [
         "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761",
         "9e9ddfcf5aabe63222ec86b71ede53eaa5ff6a4c44dbedbb9ad6a98259ae6128",
-        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a"
-      ]
+        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a",
+        "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60",
+        "08f34b0dab7a22587aec16c4f8d00cfc4ef375e51ce48e935891faa4f1309203",
+        "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8"
+      ],
+      "install_if_missing": true
     },
     {
       "name": "smart-agent-allocation",
@@ -177,7 +193,9 @@
         ".grok/skills/adversarial-review/SKILL.md",
         "hermes-cloud-mirror/skills/adversarial-review/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "50d83883399e9e408fe600fd19ca86d04b624b7e93f9b773413e2290548535b9"
+      ]
     },
     {
       "name": "auto-capabilities",
@@ -214,9 +232,12 @@
         ".claude/skills/prompt-perfector/SKILL.md",
         ".gemini/config/skills/prompt-perfector/SKILL.md",
         ".grok/skills/prompt-perfector/SKILL.md",
-        "hermes-cloud-mirror/skills/prompt-perfector/SKILL.md"
+        "hermes-cloud-mirror/skills/prompt-perfector/SKILL.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/prompt-perfector/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "c76899f798b99448b71825cb3c6863240d68351e36db387e12ec93de30dc07e1"
+      ]
     },
     {
       "name": "google-drive-stoicable",
@@ -232,7 +253,8 @@
       "known_previous_sha256": [
         "88ad85dc67597e2440c9d79cc4d0aef40e7e3befbd04cc801e73891b11100905",
         "f6c21aca7a02f6a22e8e416c81781ffb935b7032409dcd1041605bf9d28ac788",
-        "86fea37b0f8356cd989d358715e9f80058a6a605e2a6d38477d164f8dc973c17"
+        "86fea37b0f8356cd989d358715e9f80058a6a605e2a6d38477d164f8dc973c17",
+        "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8"
       ]
     },
     {
@@ -362,11 +384,17 @@
       "source": "skills/wa-health-mail-draft/SKILL.md",
       "install_if_missing": true,
       "targets": [
-        "AppData/Local/hermes/skills/josh-ops/wa-health-mail-draft/SKILL.md",
+        ".agents/skills/wa-health-mail-draft/SKILL.md",
+        ".claude/skills/wa-health-mail-draft/SKILL.md",
+        ".gemini/config/skills/wa-health-mail-draft/SKILL.md",
         ".grok/skills/wa-health-mail-draft/SKILL.md",
         "hermes-cloud-mirror/skills/josh-ops/wa-health-mail-draft/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "1a7c36dd93513d1e650b382abe501b870860293676e2c29b061b70fa00503100",
+        "6e5a29c73499280d3c4406929274eb2526f8f20002649a61fbbceafebeb9b3c6",
+        "6daf866a242989a7e6d6b10184a0ba1c65e6531efe1d09830e7a2f5860ccc024"
+      ]
     },
     {
       "name": "pr",
@@ -379,10 +407,82 @@
         ".gemini/config/skills/pr/SKILL.md",
         ".grok/skills/pr/SKILL.md",
         ".openclaw-windows-browser/skills/pr/SKILL.md",
-        "hermes-cloud-mirror/skills/pr/SKILL.md"
+        "hermes-cloud-mirror/skills/pr/SKILL.md",
+        "AppData/Local/hermes/profiles/questions/skills/pr/SKILL.md"
       ],
       "known_previous_sha256": [
-        "40d205daaac1e7f8ae8ff5c26f59154462d5b12338c4526f0b97f80eaac1e765"
+        "40d205daaac1e7f8ae8ff5c26f59154462d5b12338c4526f0b97f80eaac1e765",
+        "e8d3565f2646324f7d2d8b72a66ce791fa7fbf7c31980892abfcf1a3ceb9442c"
+      ]
+    },
+    {
+      "name": "browser-use-cloud",
+      "source": "skills/browser-use-cloud/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/browser-use-cloud/SKILL.md",
+        ".claude/skills/browser-use-cloud/SKILL.md",
+        ".gemini/config/skills/browser-use-cloud/SKILL.md",
+        ".grok/skills/browser-use-cloud/SKILL.md",
+        ".openclaw-windows-browser/skills/browser-use-cloud/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "b5f785e2ad4d9bf8780382f1a582085d3a007f6e3c3df25e97baf0856350d106",
+        "33a300c8b251dbf34abf712ab4be80f6021bad4c8201234b548f664ac6131910"
+      ]
+    },
+    {
+      "name": "clinical-rag",
+      "source": "skills/clinical-rag/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/clinical-rag/SKILL.md",
+        ".claude/skills/clinical-rag/SKILL.md",
+        ".codex/skills/clinical-rag/SKILL.md",
+        ".gemini/config/skills/clinical-rag/SKILL.md",
+        ".grok/skills/clinical-rag/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/clinical-rag/SKILL.md",
+        "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
+        "ea19a69fc1dd69f79683b8658cf5aa2e5817d30704c494ba3c67465147d193e7",
+        "6b196c12bd7aaed39315aa129310aa23930135373c83cbee3e05fdbebd70a73a",
+        "ce4c90cbc8ce7d7cd424e477c587053d7ee1246a53b0e078af8d11ce49539c14"
+      ]
+    },
+    {
+      "name": "cloud-coder",
+      "source": "skills/cloud-coder/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/cloud-coder/SKILL.md",
+        ".claude/skills/cloud-coder/SKILL.md",
+        ".gemini/config/skills/cloud-coder/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "3caa9d964fe83a46cd32bf31536982a498a8e2fa56043abffa1204d53fef1a04",
+        "54b72b7ca6d9ea2d1f6fb8e693bc9ae867083b6a5c0a05f514ee1a911272a9e1",
+        "15ed0d3aa97f2a3e8e313a4bcb9c56f3f92d6495b34b2fd22d0726f54c141bc2"
+      ]
+    },
+    {
+      "name": "colab-operator",
+      "source": "skills/colab-operator/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/colab-operator/SKILL.md",
+        ".claude/skills/colab-operator/SKILL.md",
+        ".codex/skills/colab-operator/SKILL.md",
+        ".gemini/config/skills/colab-operator/SKILL.md",
+        ".grok/skills/colab-operator/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/colab-operator/SKILL.md",
+        "hermes-cloud-mirror/skills/colab-operator/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "bbb40f9e8246e207bfccdaabe4afe05370a023336124e9de8814ba8b7a74f183",
+        "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
+        "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6"
       ]
     }
   ]

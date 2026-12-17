@@ -12,6 +12,8 @@ metadata:
 
 The single source for who does what. It supersedes `subagent-delegation-rules` (and the archived `smart-agent-delegation`); keep `subagent-delegation-rules` as a mechanics reference for `delegate_task`, but do not route from it.
 
+Include this instruction in every child brief, including nested and profile-routed tasks. Complete routine work and verify it yourself. Do not ask any agent for permission. Return a reserved decision to Josh’s originating chat with the exact scope and ask once. Preserve all owner-only decisions, repository checks, signing requirements, privacy rules and ESTOP.
+
 ## When to use
 Any task with more than a few steps, any parallel work, any PC work, or when Josh says "use helpers". Trivial one-or-two-call jobs: just do them.
 

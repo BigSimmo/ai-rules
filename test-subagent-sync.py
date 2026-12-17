@@ -6,19 +6,25 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+tracked_fixtures = subprocess.run(
+    ['git', '-C', str(ROOT), 'ls-files', '--', 'implementation/sync-fixtures'],
+    check=True, capture_output=True,
+)
+assert not tracked_fixtures.stdout, 'generated sync fixtures must stay out of the Git index'
 WINDOWS_BASH = Path('C:/Program Files/Git/bin/bash.exe')
 BASH = str(WINDOWS_BASH) if WINDOWS_BASH.is_file() else shutil.which('bash')
 if BASH is None:
     raise RuntimeError('bash is required for the sync fixture')
-fixture_base = ROOT / 'implementation/sync-fixtures'
-fixture_base.mkdir(parents=True, exist_ok=True)
-fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base))
+temporary = tempfile.TemporaryDirectory(prefix='codex-subagent-sync-')
+fixture = Path(temporary.name)
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json'):
+for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
+             'tools/instruction-review/managed_sections.py'):
+    (source / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / name, source / name)
-(source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
+(source / 'codex-subagent-rule.md').write_text('OLD POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')
 target = home / '.codex/AGENTS.md'
@@ -51,6 +57,13 @@ def publish_fixture():
 # A local file remote exposes the fixture's published branch without network access.
 git('init', '-q', '-b', 'main')
 git('remote', 'add', 'origin', source.as_posix())
+# Only a known release snapshot qualifies for automatic replacement.
+git('commit', '--allow-empty', '-qm', 'Initial fixture')
+git('checkout', '-qb', 'old-policy')
+publish_fixture()
+git('checkout', '-q', 'main')
+git('merge', '--no-ff', '-qm', 'Release previous policy', 'old-policy')
+(source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
 publish_fixture()
 
 def run(*args):
@@ -127,4 +140,4 @@ print('PASS: missing, empty and whitespace-only source fail without mutation')
 assert run('--unknown').returncode == 2
 assert all(p.read_bytes() == b for p, b in others)
 print('PASS: unknown options rejected; other tool files preserved')
-print(f'Fixtures retained at {fixture}')
+temporary.cleanup()

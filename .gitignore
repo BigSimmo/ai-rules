@@ -11,6 +11,9 @@ run-turbo-boost-hidden.vbs
 implementation/sync-fixtures/
 skills-delivery-state.json
 
+# Local skill harvest staging
+/skills/_candidates/
+
 # rules-watch proposals wait locally for the weekly rules batch (plan Amendment 12)
 proposals/*
 !proposals/README.md
@@ -32,3 +35,6 @@ tools/pc-checklist/**/done/
 # Rendered estate ledger view: generated locally by ledger/estate_ledger.py, never versioned
 # (it changed on every append and conflicted on every open PR). The JSONL is the source of truth.
 /ledger/ESTATE-EDITS-LEDGER.md
+
+# Persistent OS lock for cooperating delivery clients
+/.rules-sync-lock

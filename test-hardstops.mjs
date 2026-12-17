@@ -973,6 +973,14 @@ test('secret-print inspection still permits ordinary quoted pattern searches', (
 
     'grep -E "op read|reference" docs | sort',
     'echo "# docs" && rg "op read" docs',
+    "rg 'printenv reference' docs",
+    "rg -n 'op read' docs",
+    "rg -n 'op\\s+read' docs",
+    "rg -n '(op read|printenv)' docs",
+    "rg -n '$API_KEY' docs",
+    "grep -rn 'op item get' docs",
+    "findstr /i 'printenv' docs",
+    "Select-String -Pattern 'op read' notes.md",
   ]) {
     assert.equal(isSecretPrintCommand(cmd), false, cmd);
   }
@@ -982,13 +990,22 @@ test('secret-print inspection does not mask patterns when search syntax is uncer
   // Benign documentation text used to see what is left visible to the detector.
   for (const cmd of [
     'rg --example-option "printenv reference" docs',
-    "rg 'printenv reference' docs",
+    "rg 'printenv reference'' chapter' docs",
+    "rg 'printenv reference' \"$docs\"",
     'rg -r "printenv reference" "guide" docs',
     'rg -g "printenv reference" "guide" docs',
     'rg "-not-a-known-option" "printenv reference" docs',
     'rg "printenv reference" "$docs"',
     'rg "printenv reference" docs > output.txt',
     'rg "printenv reference"" chapter" docs',
+    "rg --pre='cat .env' foo",
+    "rg --ext-diff 'op read' foo",
+    "rg --textconv 'op read' foo",
+    "git -c x=y grep 'op read'",
+    "rg -n '$(op read)' docs",
+    "rg -n '`op read`' docs",
+    "rg -n 'op read' docs; op read op://x",
+    "rg -n 'op read & op read' docs",
   ]) {
     assert.equal(isSecretPrintCommand(cmd), true, cmd);
   }
@@ -1227,5 +1244,34 @@ test('batch A: push-main refspec token, ai-rules folder-only delete, printenv na
     for (const command of allowDelete) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
     for (const command of blockSecret) assert.equal(evaluateHardstops({ command }, opts).code, 'SECRET_PRINT_BLOCKED', command);
     for (const command of allowSecret) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('SIGNING_KEY_NORM_RE requires a separator (blocks separated paths, allows concatenated WinCred namespaces)', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const h = ['her', 'mes'].join('');
+    const s = ['sec', 'rets'].join('');
+    const H = ['Her', 'mes'].join('');
+    const S = ['Sec', 'rets'].join('');
+    const blocked = [
+      `ls ~/.local/share/${h}/${s}`,
+      `Get-ChildItem "$env:LOCALAPPDATA\\${h}\\${s}"`,
+      `node -e "console.log(fs.readdirSync('${h}' + '/' + '${s}'))"`,
+      `python -c "import pathlib; pathlib.Path('${h}', '${s}')"`,
+    ];
+    const allowed = [
+      `cmdkey /list:${H}${S}`,
+      `python -c "import keyring; print(keyring.get_credential('${H}${S}', 'bot'))"`,
+      `rg -n "wincred:${h}${s}" README.md`,
+      `powershell -Command "Get-StoredCredential -Target '${H}${S}/api'"`,
+    ];
+    for (const command of blocked) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).code, 'PROD_KEY_BLOCKED', command);
+    }
+    for (const command of allowed) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).allowed, true, command);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

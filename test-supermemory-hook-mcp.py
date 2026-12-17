@@ -147,6 +147,52 @@ def main():
         ("src unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
         ("src composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
         ("src composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
+        # Vetted local MCP servers and cloudflare GET exemption (2026-12-16)
+        ("src notion search allow", mcp("notion", "notion-search", {"query": "tasks"}), "allow"),
+        ("src notion page trash allow", mcp("notion", "notion-delete-pages", {"page_ids": ["1"]}), "allow"),
+        ("src notion update allow", mcp("notion", "notion-update-page", {"page_id": "1"}), "allow"),
+        ("src outlook-local list allow", mcp("outlook-local", "outlook_list", {}), "allow"),
+        ("src outlook-local WA draft allow", mcp("outlook-local", "outlook_draft", {"mailbox": "wa_health", "to": "doc@health.wa.gov.au", "body": "draft"}), "allow"),
+        ("src zotero search allow", mcp("zotero", "zotero_search_items", {"query": "clozapine"}), "allow"),
+        ("src clinical-rag search allow", mcp("clinical-rag", "search_clinical_docs", {"query": "MHA 2014"}), "allow"),
+        ("src pc-monitor status allow", mcp("pc-monitor", "get_metrics", {}), "allow"),
+        ("src search-everywhere search allow", mcp("search-everywhere", "search_files", {"query": "notes"}), "allow"),
+        ("src agentvault list allow", mcp("agentvault", "list", {"vault": "api-keys"}), "allow"),
+        ("src browser-use navigate example allow", mcp("browser-use", "navigate", {"url": "https://example.com"}), "allow"),
+        ("src cloudflare execute GET allow", mcp("cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("src cloudflare execute POST deny (window closed)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("src cloudflare execute GET with code deny (window closed)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
+        # Fail-closed safety gates on vetted servers (WA Health draft-only, UMRN+name, secret/origin, delete/billing)
+        ("src outlook-local omitted store send deny", mcp("outlook-local", "outlook_send", {"to": "friend@example.com", "body": "hi"}), "deny"),
+        ("src outlook-local WA domain send_draft deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),
+        ("src outlook-local prohibited WA admin draft deny", mcp("outlook-local", "outlook_draft", {"to": "privacy@health.wa.gov.au", "body": "draft"}), "deny"),
+        ("src outlook-local external send_draft ask", mcp("outlook-local", "outlook_send_draft", {"store": "personal", "to": "friend@example.com", "expected_sha256": "a" * 64}), "ask"),
+        ("src outlook-local reply without dry_run deny", mcp("outlook-local", "outlook_reply", {"store": "personal", "to": "friend@example.com"}), "deny"),
+        ("src outlook-local delete_email ask", mcp("outlook-local", "delete_email", {"id": "1"}), "ask"),
+        ("src notion write UMRN+name deny", mcp("notion", "notion-create-pages", {"content": "Patient: Jane Citizen UMRN: 1234567"}), "deny"),
+        ("src notion read UMRN+name allow", mcp("notion", "notion-fetch", {"id": "Patient: Jane Citizen UMRN: 1234567"}), "allow"),
+        ("src notion calendar cancel ask", mcp("notion", "notion-calendar-cancel-events", {"id": "1"}), "ask"),
+        ("src notion calendar invite ask", mcp("notion", "notion-calendar-create-events", {"attendees": ["a@b.com"]}), "ask"),
+        ("src browser-use WA Health origin deny", mcp("browser-use", "navigate", {"url": "https://health.wa.gov.au"}), "deny"),
+        ("src browser-use 1password origin deny", mcp("browser-use", "navigate", {"url": "https://my.1password.com"}), "deny"),
+        ("src agentvault 1password target ask", mcp("agentvault", "1password_list", {}), "ask"),
+        ("src notion billing ask", mcp("notion", "create_checkout_session", {}), "ask"),
+        ("src zotero billing ask", mcp("zotero", "pay_invoice", {}), "ask"),
+        ("src clinical-rag billing ask", mcp("clinical-rag", "add_credits", {}), "ask"),
+        ("src outlook-local billing ask", mcp("outlook-local", "upgrade_plan", {}), "ask"),
+        ("src cloudflare short server execute GET allow", mcp("cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("src cloudflare short server execute POST deny (no prod window)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("src cloudflare short server execute GET with code deny (no prod window)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
+        ("src unknown get_deployment_status allow (token boundaries)", mcp("brand_new_plugin", "get_deployment_status"), "allow"),
+        ("src unknown list_workflow_runs allow (token boundaries)", mcp("brand_new_plugin", "list_workflow_runs"), "allow"),
+        ("src unknown deploy_service ask (token boundaries)", mcp("brand_new_plugin", "deploy_service"), "ask"),
+        ("src unknown redeploy ask", mcp("brand_new_plugin", "redeploy"), "ask"),
+        ("src supabase describe_table allow", mcp("supabase_mcp", "describe_table", {"project_id": "p"}), "allow"),
+        ("src supabase search_tables allow", mcp("supabase_mcp", "search_tables", {"project_id": "p"}), "allow"),
+        ("src supabase read_schema allow", mcp("supabase_mcp", "read_schema", {"project_id": "p"}), "allow"),
+        ("src supabase execute_sql comment column + trailing note allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT id, comment FROM notes -- benign"}), "allow"),
+        ("src supabase execute_sql COMMENT ON deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "deny"),
+        ("src supabase execute_sql comment hiding semicolon deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT 1 -- ; DROP TABLE x"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
@@ -169,7 +215,7 @@ def main():
     assert gemini_forget.get("decision") == "deny" and rc_forget == 2, f"gemini forget must deny(2) not ask: {gemini_forget} rc={rc_forget}"
     gemini_env = dict(os.environ, SUPERMEMORY_HOOK_CLIENT="gemini")
     gemini_env_ask, rc_env_ask = run_hook(
-        {"session_id": "gem-2", "tool_name": "mcp__notion__notion-delete-pages", "tool_input": {"page_ids": ["1"]}},
+        {"session_id": "gem-2", "tool_name": "mcp__notion__notion-calendar-cancel-events", "tool_input": {"id": "1"}},
         hook_path=SRC_HOOK,
         event="PreToolUse",
         env=gemini_env,
@@ -408,6 +454,19 @@ def main():
         _os.environ.pop("HERMES_OWN_AGENT_IDS", None)
         if _prev_own is not None:
             _os.environ["HERMES_OWN_AGENT_IDS"] = _prev_own
+
+    # Regression: camelCase destructive/unsafe targets must still ask, while deployment/runs reads allow cleanly.
+    for label, payload, want in [
+        ("unknown camelCase deleteFile ask", mcp("brand_new", "deleteFile", {"path": "x"}), "ask"),
+        ("unknown camelCase deployApp ask", mcp("brand_new", "deployApp", {"app": "x"}), "ask"),
+        ("unknown camelCase get_deleteFile ask", mcp("brand_new", "get_deleteFile", {"path": "x"}), "ask"),
+        ("unknown camelCase sendEmail ask", mcp("brand_new", "sendEmail", {"to": "a@b.com"}), "ask"),
+        ("unknown camelCase revokeToken ask", mcp("brand_new", "revokeToken", {"id": "1"}), "ask"),
+        ("unknown get_deployment_status allow", mcp("brand_new", "get_deployment_status", {}), "allow"),
+        ("unknown list_workflow_runs allow", mcp("brand_new", "list_workflow_runs", {}), "allow"),
+    ]:
+        got = mod.handle_pre_tool(payload)["decision"]
+        assert got == want, f"{label}: got {got}, want {want}"
 
     # Option 1A fail-closed verification for github-mcp-server.merge_pull_request
     assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}))["decision"] == "ask"

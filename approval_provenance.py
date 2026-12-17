@@ -64,7 +64,8 @@ def comparable(path):
     return Path(value)
 
 
-def verify(reference, *, database=None, session_root=None, allow_steered_turn=False):
+def verify(reference, *, database=None, session_root=None, allow_steered_turn=False,
+           allow_openclaw_environment=False):
     """Return privately reviewable evidence, never a permission decision.
 
     reference is {sessionId, turnId, textSha256}. Path always comes from native
@@ -99,6 +100,7 @@ def verify(reference, *, database=None, session_root=None, allow_steered_turn=Fa
         raise ValueError('invalid native rollout path')
     meta = None
     found = []
+    saw_environment = False
     with resolved.open('rb') as stream:
         for number, raw in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
             if len(raw) > MAX_LINE:
@@ -123,6 +125,18 @@ def verify(reference, *, database=None, session_root=None, allow_steered_turn=Fa
             content = payload.get('content')
             kinds = metadata.get('content_item_kinds')
             provenance = metadata.get('content_item_metadata')
+            # A separate harness notice can precede the human message. It never supplies evidence.
+            if (allow_openclaw_environment and not found and not saw_environment
+                    and kinds == ['environments.environment_context']
+                    and provenance == [{'provenance': {'type': 'harness', 'hook': False}}]
+                    and provenance[0]['provenance']['hook'] is False
+                    and isinstance(content, list) and len(content) == 1
+                    and isinstance(content[0], dict) and content[0].keys() == {'type', 'text'}
+                    and content[0]['type'] == 'input_text' and isinstance(content[0]['text'], str)
+                    and content[0]['text'].startswith('<environment_context>')
+                    and content[0]['text'].endswith('</environment_context>')):
+                saw_environment = True
+                continue
             if not isinstance(content, list) or not content or kinds != ['user.text'] * len(content) or not isinstance(provenance, list) or len(provenance) != len(content):
                 raise ValueError('selected turn is not exclusively direct user text')
             if any(c.get('type') != 'input_text' or not isinstance(c.get('text'), str) for c in content):

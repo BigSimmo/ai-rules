@@ -151,11 +151,47 @@ function cacheSet(key, value, now) {
   while (CACHE.size > EXCLUSIONS.cache_max_entries) CACHE.delete(CACHE.keys().next().value);
 }
 
-function withTimeout(promise, ms) {
+export const CLINICAL_RAG_PUBLIC_BUCKET = 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK';
+
+export function isExplicitlyCleanPhiFlags(phiFlags) {
+  if (phiFlags === 0 || phiFlags === false) return true;
+  if (Array.isArray(phiFlags)) return phiFlags.length === 0;
+  if (typeof phiFlags === 'string') {
+    const s = phiFlags.trim().toLowerCase();
+    return s === '0' || s === 'false' || s === '[]';
+  }
+  return false;
+}
+
+export function hasNonEmptyPhiFlags(phiFlags) {
+  if (phiFlags === undefined || phiFlags === null) return false;
+  if (typeof phiFlags === 'string' && phiFlags.trim() === '') return false;
+  return !isExplicitlyCleanPhiFlags(phiFlags);
+}
+
+export function isCloudSafeClinicalRagRecord(record) {
+  return Boolean(
+    record &&
+    typeof record === 'object' &&
+    record.privacy_bucket === CLINICAL_RAG_PUBLIC_BUCKET &&
+    isExplicitlyCleanPhiFlags(record.phi_flags)
+  );
+}
+
+function withTimeout(fnOrPromise, ms) {
+  const ac = new AbortController();
   let timer;
+  const p = typeof fnOrPromise === 'function'
+    ? Promise.resolve().then(() => fnOrPromise(ac.signal))
+    : Promise.resolve(fnOrPromise);
   return Promise.race([
-    promise.finally(() => clearTimeout(timer)),
-    new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { timeout: true })), ms); }),
+    p.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(Object.assign(new Error('timed out'), { timeout: true }));
+      }, ms);
+    }),
   ]);
 }
 
@@ -205,15 +241,18 @@ export async function runSearch(rawArgs, {
       // targeted changes the answer only for the file sources (content fallback), so only they key on it; other
       // answers stay shared between the doors.
       const deep = EXCLUSIONS.cloud_titles_only_sources?.includes(name) && door === 'local' && Boolean(args.sources);
-      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '', Boolean(deep)]);
+      const cacheDoor = name === 'clinical_rag' ? (door === 'cloud' ? 'cloud' : 'local') : null;
+      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '', Boolean(deep), ...(cacheDoor ? [cacheDoor] : [])]);
       const useCache = cache && cacheable(name);
       const hit = useCache ? cacheGet(key, Date.now()) : undefined;
       if (hit) return { name, items: hit };
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources) })),
+      const items = await withTimeout(
+        signal => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources), door, signal }),
         // A deliberate local file search that falls back to Windows Search (11 to 20 s on a busy PC) keeps its own
         // 20 s limit: under the 12 s search deadline it always timed out, the saved key-leak search included
         // (14 Dec 2026). Every other source keeps the deadline.
-        deep ? capped : Math.min(capped, deadlineMs || capped));
+        deep ? capped : Math.min(capped, deadlineMs || capped)
+      );
       const list = Array.isArray(items) ? items : [];
       if (useCache) cacheSet(key, list, Date.now());
       return { name, items: list };
@@ -233,6 +272,14 @@ export async function runSearch(rawArgs, {
       || (door === 'cloud' && (EXCLUSIONS.cloud_titles_only_sources || []).includes(r.name));
     for (const raw of r.items) {
       if (!raw || typeof raw !== 'object') continue;
+      if (r.name === 'clinical_rag' && door === 'cloud' && !isCloudSafeClinicalRagRecord(raw)) {
+        if (hasNonEmptyPhiFlags(raw.phi_flags) || (raw.privacy_bucket === CLINICAL_RAG_PUBLIC_BUCKET && !isExplicitlyCleanPhiFlags(raw.phi_flags))) {
+          dropped.patient += 1;
+        } else {
+          dropped.excluded_path += 1;
+        }
+        continue;
+      }
       if (isExcludedPath(raw.title, raw.link, raw.path)) { dropped.excluded_path += 1; continue; }
       const date = toIsoDate(raw.date);
       if (args.since && date && date < args.since) { dropped.before_since += 1; continue; }

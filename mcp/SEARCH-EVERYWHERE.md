@@ -87,7 +87,7 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 
 ## Build notes (12 Dec 2026)
 
-- **Local door** is live at `http://127.0.0.1:8746/search` on the Codex hub. The core is `mcp/search-everywhere/` (`core.mjs`, `local-adapters.mjs`, `mcp-handler.mjs`, `exclusions.json`); the hub imports it and reuses its existing routes, so no second copy of any server starts.
+- **Local door** uses the configured endpoint (verify with a read-only MCP `tools/list` and confirm `search_everywhere` before use) at `http://127.0.0.1:8746/search` on the Codex hub. The core is `mcp/search-everywhere/` (`core.mjs`, `local-adapters.mjs`, `mcp-handler.mjs`, `exclusions.json`); the hub imports it and reuses its existing routes, so no second copy of any server starts.
 - **Mail** on the local door goes through the Outlook archive index by mailbox key (`mail_personal`, `mail_wa_health`), because a live Outlook search needs a 30-second session start. A personal-mail search never asks the `wa_health` key. Curtin is not in the index.
 - **Drive** searches the `ai`, `library` and `root` scopes in parallel; the slow `emails` scope is skipped.
 - **DoH OneDrive** is not in Windows Search, so it is matched by file name only, with an empty snippet.
@@ -104,5 +104,5 @@ Josh picked three saved searches. They run daily at 7:30 AM AWST (scheduled task
 - **Key leaks:** GitHub and PC files, for common key prefixes. This is a backup to the daily leak alarm and reports the pattern and the file or repo path only, never a value.
 - **Agent errors:** Paperclip tasks and notes, for failed, timeout and blocked.
 
-When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
+When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node mcp/search-everywhere/saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
 

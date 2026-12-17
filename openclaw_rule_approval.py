@@ -18,7 +18,7 @@ TARGET = "/data/.openclaw/workspace/SOUL.md"
 APPROVAL = re.compile(
     r"I approve applying PR #([1-9][0-9]{0,8}), commit ([a-f0-9]{40}), "
     rf"to the managed rules block only in {re.escape(TARGET)}"
-    r"(?:, from SHA-256 ([a-f0-9]{64}) to ([a-f0-9]{64}))?\."
+    r"(?:, from SHA-256 ([a-f0-9]{64}) to ([a-f0-9]{64}))?\.(?:\r?\n)?"
 )
 BEGIN = b"<!-- BEGIN:josh-hermes-shared-core"
 END = b"<!-- END:josh-hermes-shared-core"
@@ -67,7 +67,7 @@ def reviewed_core(pr, commit):
 
 
 def check(reference, before_path, candidate_path, *, for_apply=False):
-    source = verify(reference, allow_steered_turn=True)
+    source = verify(reference, allow_steered_turn=True, allow_openclaw_environment=True)
     approval = APPROVAL.fullmatch(source.text)
     if approval is None or not source.timestamp:
         raise Blocked("user turn must approve the exact PR, commit and OpenClaw managed block")

@@ -6,7 +6,7 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 
 ## Organisation
 
-- 14 Dec 2026 10:02: accepted the "one home for everything" design: Paperclip holds agent tasks, the Needs you queue, deferred work, ideas and alerts; Josh answers only in his Claude project chat; Todoist is his own list (Renewals & bills project, `agents` label for phone capture); one morning brief and a Sunday review; monthly tidy-up; one Notion page per product, kept separate; agent scorecard and cost tracker in the weekly review; every alert has an owner; Paperclip work must not depend on the laptop being awake. See [AGENT-HANDBOOK.md](AGENT-HANDBOOK.md).
+- 14 Dec 2026 10:02: accepted the "one home for everything" design: Paperclip holds agent tasks, the Needs you queue, deferred work, ideas and alerts; the original Claude-only response route was superseded on 16 Dec by the originating-chat rule below; Todoist is his own list (Renewals & bills project, `agents` label for phone capture); one morning brief and a Sunday review; monthly tidy-up; one Notion page per product, kept separate; agent scorecard and cost tracker in the weekly review; every alert has an owner; Paperclip work must not depend on the laptop being awake. See [AGENT-HANDBOOK.md](AGENT-HANDBOOK.md).
 - 13 Dec 2026 11:00: Paperclip is the source of truth for task tracking and agent coordination; Crosswalk is for messages only, with no task fallback.
 - 13 Dec 2026 09:06: everything in Paperclip is handled by agents.
 - 13 Dec 2026 10:33: a 1 to 2 day finish-don't-start pause on new features.
@@ -14,7 +14,7 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 
 ## Approvals and authority
 
-- Current PR authority follows [working-rules.md §3](../working-rules.md#3-git-and-parallel-work). Agents can merge routine PRs, including ordinary ai-rules rule-text PRs, once required checks pass and review threads are resolved. Repository controls, the PsychSift auto-merge exception and all owner-gated paths still apply. An independent agent (never the author) may clear Paperclip review gates.
+- Current PR authority follows [working-rules.md §3](../working-rules.md#3-git-and-parallel-work). Agents can merge routine PRs, including ordinary ai-rules rule-text PRs, once required checks pass and review threads are resolved. Repository controls, the PsychSift auto-merge exception and all owner-gated paths still apply. Routine tasks do not need a new Paperclip review stage. Honour existing required checks and keep owner decisions in the originating chat.
 - Historical, 14 Dec 2026 05:38. The earlier non-deploying PR policy called for a separate agent's `REVIEW: APPROVE <sha>` and reserved rule-text PR merges for Josh. Use the current PR authority above.
 - Workflow record, 14 Dec 2026 14:11. The GitHub Actions workflow `agent-approved-merge.yml` and `scripts/agent_approved_merge.py` were added as an execution route. The workflow's exact-head approval comment, green checks, draft status, `josh-merge` label, and protected-path controls apply when using that route. Use the canonical `/pr` route where available and permitted. The workflow, its tests and classifiers stay owner-gated. The same change introduced collision-free estate ledger IDs (`EE-YYYYMMDD-HHMMSSxx`); old IDs remain valid.
 - 14 Dec 2026 05:38: agents may commit unsigned in agent repos (local setting only, never global).

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from threading import Barrier
 from types import SimpleNamespace
 import zipfile
@@ -18,6 +19,55 @@ BASE = Path(__file__).resolve().parent
 
 
 class IntakeChecks(unittest.TestCase):
+    """Portable fixtures. No installed converter required."""
+
+    @contextmanager
+    def mock_converter(self, directory, convert):
+        marker = Path(directory) / "synthetic-converter"
+        marker.touch()
+        with patch.object(intake, "CONVERTER", marker), patch.object(intake.subprocess, "run", side_effect=convert) as run:
+            yield run
+
+    def test_failed_conversion_never_replaces_committed_output(self):
+        with tempfile.TemporaryDirectory(prefix="failure-", dir=BASE) as directory:
+            root = Path(directory) / "inbox"
+            output = Path(directory) / "output"
+            root.mkdir()
+            source = root / "fixture.txt"
+            source.write_text("initial", encoding="utf-8")
+            args = SimpleNamespace(file=source.name)
+
+            def convert(arguments, **kwargs):
+                self.assertEqual(arguments[:3], [str(intake.CONVERTER), str(source), "-o"])
+                Path(arguments[-1]).write_text("first generation", encoding="utf-8")
+                return SimpleNamespace(returncode=0)
+
+            def snapshot():
+                return {p.name: p.read_bytes() for p in output.iterdir() if p.name != ".index.lock"}
+
+            with self.mock_converter(directory, convert), patch("builtins.print"):
+                intake.ingest(args, root, output)
+            committed = snapshot()
+            self.assertIn("index.json", committed)
+            self.assertEqual(len(committed), 2)
+            source.write_text("updated", encoding="utf-8")
+            for failure in ("nonzero", "missing", "empty", "timeout", "source changed"):
+                def fail_conversion(arguments, **kwargs):
+                    if failure == "timeout":
+                        raise subprocess.TimeoutExpired("fixture", 90)
+                    if failure != "missing":
+                        Path(arguments[-1]).write_text(" " if failure == "empty" else "partial", encoding="utf-8")
+                    if failure == "source changed":
+                        source.write_text("changed again", encoding="utf-8")
+                    return SimpleNamespace(returncode=1 if failure == "nonzero" else 0)
+
+                with self.subTest(failure=failure), self.mock_converter(directory, fail_conversion) as run:
+                    error = subprocess.TimeoutExpired if failure == "timeout" else intake.IntakeError
+                    with self.assertRaises(error):
+                        intake.ingest(args, root, output)
+                    run.assert_called_once()
+                    self.assertEqual(snapshot(), committed)
+
     def test_concurrent_conversion_keeps_both_index_entries(self):
         with tempfile.TemporaryDirectory(prefix="concurrent-", dir=BASE) as directory:
             root = Path(directory) / "inbox"
@@ -35,29 +85,10 @@ class IntakeChecks(unittest.TestCase):
             def ingest(name):
                 intake.ingest(SimpleNamespace(file=name), root, output)
 
-            with patch.object(intake.subprocess, "run", side_effect=convert), ThreadPoolExecutor(2) as pool:
+            with self.mock_converter(directory, convert), ThreadPoolExecutor(2) as pool:
                 list(pool.map(ingest, ("first.txt", "second.txt")))
             index = intake.read_index(output, root)
             self.assertEqual({entry["source"] for entry in index["documents"].values()}, {"first.txt", "second.txt"})
-
-    def test_real_concurrent_cli_imports_and_search(self):
-        with tempfile.TemporaryDirectory(prefix="processes-", dir=BASE) as directory:
-            root = Path(directory) / "inbox"
-            output = Path(directory) / "output"
-            root.mkdir()
-            for name in ("alpha.txt", "beta.txt"):
-                (root / name).write_text("synthetic concurrency receipt", encoding="utf-8")
-            command = [sys.executable, "-B", str(BASE / "intake.py"), "--root", str(root), "--output", str(output)]
-            with subprocess.Popen([*command, "ingest", "--file", "alpha.txt"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as alpha, \
-                    subprocess.Popen([*command, "ingest", "--file", "beta.txt"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as beta:
-                interim = subprocess.run([*command, "search", "concurrency"], capture_output=True, timeout=20)
-                self.assertEqual(interim.returncode, 0, interim.stderr)
-                for worker in (alpha, beta):
-                    _, error = worker.communicate(timeout=30)
-                    self.assertEqual(worker.returncode, 0, error)
-            final = subprocess.run([*command, "search", "concurrency"], capture_output=True, timeout=20)
-            self.assertEqual(final.returncode, 0, final.stderr)
-            self.assertEqual({item["source"] for item in json.loads(final.stdout)["matches"]}, {"alpha.txt", "beta.txt"})
 
     def test_interrupted_publication_preserves_previous_searchable_generation(self):
         with tempfile.TemporaryDirectory(prefix="interrupted-", dir=BASE) as directory:
@@ -74,7 +105,7 @@ class IntakeChecks(unittest.TestCase):
             def ingest():
                 intake.ingest(SimpleNamespace(file=source.name), root, output)
 
-            with patch.object(intake.subprocess, "run", side_effect=convert):
+            with self.mock_converter(directory, convert):
                 ingest()
                 previous = (output / "index.json").read_bytes()
                 source.write_text("new searchable generation", encoding="utf-8")
@@ -160,6 +191,9 @@ class IntakeChecks(unittest.TestCase):
                                                  "--root", str(inbox), "--output", str(output), *command],
                                                 capture_output=True, text=True)
                         self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(result.stderr.strip(), {
+                            "Index does not belong to this nominated root", "Invalid intake manifest entry",
+                        })
                         self.assertNotIn("Traceback", result.stderr)
                         self.assertNotIn("DO_NOT_ECHO", result.stdout + result.stderr)
                         self.assertEqual(result.stdout, "")
@@ -175,6 +209,29 @@ class IntakeChecks(unittest.TestCase):
             with self.assertRaisesRegex(intake.IntakeError, "Reparse points"):
                 intake.safe_path(BASE / "synthetic-dangling-link")
             resolve.assert_not_called()
+
+
+class InstalledConverterChecks(unittest.TestCase):
+    """Run explicitly on a configured host or as part of the full module suite."""
+
+    def test_real_concurrent_cli_imports_and_search(self):
+        with tempfile.TemporaryDirectory(prefix="processes-", dir=BASE) as directory:
+            root = Path(directory) / "inbox"
+            output = Path(directory) / "output"
+            root.mkdir()
+            for name in ("alpha.txt", "beta.txt"):
+                (root / name).write_text("synthetic concurrency receipt", encoding="utf-8")
+            command = [sys.executable, "-B", str(BASE / "intake.py"), "--root", str(root), "--output", str(output)]
+            with subprocess.Popen([*command, "ingest", "--file", "alpha.txt"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as alpha, \
+                    subprocess.Popen([*command, "ingest", "--file", "beta.txt"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as beta:
+                interim = subprocess.run([*command, "search", "concurrency"], capture_output=True, timeout=20)
+                self.assertEqual(interim.returncode, 0, interim.stderr)
+                for worker in (alpha, beta):
+                    _, error = worker.communicate(timeout=30)
+                    self.assertEqual(worker.returncode, 0, error)
+            final = subprocess.run([*command, "search", "concurrency"], capture_output=True, timeout=20)
+            self.assertEqual(final.returncode, 0, final.stderr)
+            self.assertEqual({item["source"] for item in json.loads(final.stdout)["matches"]}, {"alpha.txt", "beta.txt"})
 
     def test_real_conversion_and_boundaries(self):
         with tempfile.TemporaryDirectory(prefix="test-", dir=BASE) as directory:
