@@ -438,8 +438,11 @@
       "targets": [
         ".agents/skills/clinical-rag/SKILL.md",
         ".claude/skills/clinical-rag/SKILL.md",
+        ".codex/skills/clinical-rag/SKILL.md",
         ".gemini/config/skills/clinical-rag/SKILL.md",
-        ".grok/skills/clinical-rag/SKILL.md"
+        ".grok/skills/clinical-rag/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/clinical-rag/SKILL.md",
+        "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
       ],
       "known_previous_sha256": [
         "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
@@ -480,25 +483,6 @@
         "bbb40f9e8246e207bfccdaabe4afe05370a023336124e9de8814ba8b7a74f183",
         "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
         "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6"
-      ]
-    },
-    {
-      "name": "clinical-rag",
-      "source": "skills/clinical-rag/SKILL.md",
-      "install_if_missing": true,
-      "targets": [
-        ".agents/skills/clinical-rag/SKILL.md",
-        ".claude/skills/clinical-rag/SKILL.md",
-        ".codex/skills/clinical-rag/SKILL.md",
-        ".gemini/config/skills/clinical-rag/SKILL.md",
-        ".grok/skills/clinical-rag/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/clinical-rag/SKILL.md",
-        "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
-      ],
-      "known_previous_sha256": [
-        "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
-        "ea19a69fc1dd69f79683b8658cf5aa2e5817d30704c494ba3c67465147d193e7",
-        "6b196c12bd7aaed39315aa129310aa23930135373c83cbee3e05fdbebd70a73a"
       ]
     }
   ]
