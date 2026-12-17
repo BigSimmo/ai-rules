@@ -245,6 +245,105 @@ class SupermemoryHookIsolationTests(unittest.TestCase):
         self.assertNotIn('requires manual stop', joined)
         self.assertIn('Paperclip is the single task board', joined)
 
+    def _kept_texts(self, snapshot):
+        filtered = HOOK._adjudicate_cross_space_hits(snapshot, 'codex_continuity')
+        return [txt for rows in filtered.values() for _sim, _ns, txt in rows]
+
+    def test_generic_labels_do_not_count_as_the_same_topic(self):
+        paper = '2026-12-10. Decision: Paperclip is the single task board for agents.'
+        gpu = '2026-12-16. Decision: All GPU compute must run on Colab.'
+        short = '2026-12-01. Preference: keep replies short.'
+        long = '2026-12-16. Preference: use numbered steps when Josh must act.'
+        for text in (paper, gpu, short, long):
+            info = HOOK._parse_hit_supersession_info({}, text)
+            self.assertEqual(info['subject'], '', text)
+        snapshot = {
+            'josh_preferences': [
+                {'sim': 0.9, 'ns': 'josh_preferences', 'txt': paper, **HOOK._parse_hit_supersession_info({}, paper)},
+                {'sim': 0.8, 'ns': 'josh_preferences', 'txt': short, **HOOK._parse_hit_supersession_info({}, short)},
+            ],
+            'codex_continuity': [
+                {'sim': 0.9, 'ns': 'codex_continuity', 'txt': gpu, **HOOK._parse_hit_supersession_info({}, gpu)},
+                {'sim': 0.8, 'ns': 'codex_continuity', 'txt': long, **HOOK._parse_hit_supersession_info({}, long)},
+            ],
+        }
+        kept = self._kept_texts(snapshot)
+        self.assertIn(paper, kept)
+        self.assertIn(gpu, kept)
+        self.assertIn(short, kept)
+        self.assertIn(long, kept)
+
+    def test_specific_shared_subject_still_suppresses_the_older_memory(self):
+        older = '2026-12-10. Clinical RAG Cloud Tier: B1+B2+clean B3 in cloud.'
+        newer = '2026-12-16. Clinical RAG Cloud Tier: B1 and B2 clean only; B3 stays PC-only.'
+        snapshot = {
+            'hermes': [{'sim': 0.9, 'ns': 'hermes', 'txt': older, **HOOK._parse_hit_supersession_info({}, older)}],
+            'codex_continuity': [{'sim': 0.9, 'ns': 'codex_continuity', 'txt': newer, **HOOK._parse_hit_supersession_info({}, newer)}],
+        }
+        kept = self._kept_texts(snapshot)
+        self.assertIn(newer, kept)
+        self.assertNotIn(older, kept)
+
+    def test_different_explicit_topic_keys_are_not_lexically_suppressed(self):
+        older = '2026-12-10. Colab GPU sessions must be stopped after completion.'
+        newer = '2026-12-16. Supersedes 2026-12-10: Colab GPU sessions select L4 before T4.'
+        older_info = HOOK._parse_hit_supersession_info(
+            {'metadata': {'topic_key': 'colab-session-cleanup'}, 'documentId': 'cleanup'},
+            older,
+        )
+        newer_info = HOOK._parse_hit_supersession_info(
+            {'metadata': {'topic_key': 'colab-gpu-order'}, 'documentId': 'order'},
+            newer,
+        )
+        self.assertEqual(older_info['topic_key'], 'colab-session-cleanup')
+        self.assertEqual(newer_info['topic_key'], 'colab-gpu-order')
+        self.assertTrue(newer_info['is_superseding'])
+        self.assertGreaterEqual(len(older_info['tokens'] & newer_info['tokens']), 3)
+        snapshot = {
+            'hermes': [{'sim': 0.8, 'ns': 'hermes', 'txt': older, **older_info}],
+            'codex_continuity': [{'sim': 0.8, 'ns': 'codex_continuity', 'txt': newer, **newer_info}],
+        }
+        kept = self._kept_texts(snapshot)
+        self.assertIn(older, kept)
+        self.assertIn(newer, kept)
+
+    def test_same_explicit_topic_key_still_suppresses_the_older_memory(self):
+        older = '[2026-12-10 | prefs | colab-gpu-order] Colab GPU order: lightest first T4 then L4.'
+        newer = '[2026-12-16 | codex | colab-gpu-order] Colab GPU cascade is L4 then G4.'
+        snapshot = {
+            'josh_preferences': [{'sim': 0.9, 'ns': 'josh_preferences', 'txt': older, **HOOK._parse_hit_supersession_info({}, older)}],
+            'codex_continuity': [{'sim': 0.8, 'ns': 'codex_continuity', 'txt': newer, **HOOK._parse_hit_supersession_info({}, newer)}],
+        }
+        kept = self._kept_texts(snapshot)
+        self.assertIn(newer, kept)
+        self.assertNotIn(older, kept)
+
+    def test_named_supersession_target_does_not_drop_an_overlapping_other_fact(self):
+        named = '2026-12-10. Colab GPU sessions must be stopped after completion.'
+        replacement = '2026-12-16. Supersedes 2026-12-10 (doc_old_stop): Colab GPU sessions auto-stop after completion.'
+        other = '2026-12-11. Colab GPU sessions select L4 before T4 for new jobs.'
+        named_info = HOOK._parse_hit_supersession_info({'documentId': 'doc_old_stop'}, named)
+        replacement_info = HOOK._parse_hit_supersession_info(
+            {'metadata': {'topic_key': 'colab-session-cleanup'}, 'documentId': 'doc_new_stop'},
+            replacement,
+        )
+        other_info = HOOK._parse_hit_supersession_info(
+            {'metadata': {'topic_key': 'colab-gpu-order'}, 'documentId': 'doc_order'},
+            other,
+        )
+        self.assertEqual(replacement_info['supersedes_id'], 'doc_old_stop')
+        snapshot = {
+            'hermes': [{'sim': 0.9, 'ns': 'hermes', 'txt': named, **named_info}],
+            'codex_continuity': [
+                {'sim': 0.9, 'ns': 'codex_continuity', 'txt': replacement, **replacement_info},
+                {'sim': 0.8, 'ns': 'codex_continuity', 'txt': other, **other_info},
+            ],
+        }
+        kept = self._kept_texts(snapshot)
+        self.assertNotIn(named, kept)
+        self.assertIn(replacement, kept)
+        self.assertIn(other, kept)
+
 
 if __name__ == '__main__':
     unittest.main()

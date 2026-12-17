@@ -1118,10 +1118,34 @@ _STOPWORDS = frozenset({
 })
 
 
+_GENERIC_SUBJECT_LABELS = frozenset({
+    'a', 'an', 'the',
+    'decision', 'decisions', 'preference', 'preferences', 'note', 'notes',
+    'rule', 'rules', 'update', 'updates', 'fact', 'facts', 'memory', 'memories',
+    'reminder', 'reminders', 'summary', 'summaries', 'lesson', 'lessons',
+    'info', 'information', 'important', 'warning', 'warnings', 'status',
+    'todo', 'action', 'actions', 'item', 'items', 'policy', 'policies',
+    'change', 'changes', 'context', 'record', 'records', 'entry', 'entries',
+    'tip', 'tips', 'insight', 'insights',
+})
+
+
 def _normalize_topic_key(raw: object) -> str:
     if not isinstance(raw, str):
         return ''
     return re.sub(r'[^a-z0-9]+', '-', raw.strip().lower()).strip('-')
+
+
+def _is_generic_subject_label(cand: str) -> bool:
+    """Labels such as 'Decision:' are not topics and must not group unrelated memories."""
+    parts = [part for part in cand.split('-') if part]
+    return not parts or all(part in _GENERIC_SUBJECT_LABELS for part in parts)
+
+
+def _explicit_topic_keys_conflict(left: dict, right: dict) -> bool:
+    left_key = left.get('topic_key') or ''
+    right_key = right.get('topic_key') or ''
+    return bool(left_key and right_key and left_key != right_key)
 
 
 def _iso_date_prefix(raw: object) -> str:
@@ -1186,11 +1210,13 @@ def _parse_hit_supersession_info(item: dict, txt_clean: str) -> dict:
         body_after_sup = body.strip()
 
     subject = _normalize_topic_key(meta.get('subject'))
+    if _is_generic_subject_label(subject):
+        subject = ''
     if not subject and ':' in body_after_sup[:65]:
         prefix, rhs = body_after_sup.split(':', 1)
         if rhs.strip() and '\n' not in prefix and 4 <= len(prefix.strip()) <= 60:
             cand = _normalize_topic_key(prefix)
-            if len(cand) >= 8 or '-' in cand:
+            if (len(cand) >= 8 or '-' in cand) and not _is_generic_subject_label(cand):
                 subject = cand
 
     ts_raw = str(meta.get('timestamp') or item.get('updatedAt') or item.get('createdAt') or date_str or '')
@@ -1299,6 +1325,10 @@ def _adjudicate_cross_space_hits(
 
     superseding_hits = [h for h in all_hits if h['_idx'] not in suppressed and h['is_superseding']]
     for sup_h in superseding_hits:
+        # A named document id is the whole target. Shared wording must not
+        # suppress any other memory once that id has been applied above.
+        if sup_h.get('supersedes_id'):
+            continue
         cutoff = sup_h['supersedes_date'] or sup_h['date']
         if not cutoff:
             continue
@@ -1306,6 +1336,8 @@ def _adjudicate_cross_space_hits(
             if h['_idx'] in suppressed or h['_idx'] == sup_h['_idx']:
                 continue
             if not h['date']:
+                continue
+            if _explicit_topic_keys_conflict(sup_h, h):
                 continue
             if sup_h['supersedes_date'] and h['date'] > sup_h['supersedes_date']:
                 continue
