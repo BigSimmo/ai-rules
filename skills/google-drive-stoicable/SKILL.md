@@ -56,11 +56,11 @@ Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agen
 
 | Agent | Primary Route | Named Fallback | Notes |
 |---|---|---|---|
-| **Antigravity** | `drive-store` / `G:\My Drive` / `gdrive` (`josh@stoicable.com`) | `composio` MCP (`~/.gemini/config/mcp_config.json`) & `gws-stoicable` (`gsheets`=`account-2`) | `gdocs.cmd` binary ready |
-| **Gemini CLI / Grok CLI** | `drive-store` / `G:\My Drive` | `composio` MCP (`googledrive`) | `gdrive` CLI is not on global PATH outside Antigravity |
-| **Claude Code** | `drive-store` / `G:\My Drive` | `composio` MCP (`googledrive`) | `gdrive` CLI not on global PATH |
+| **Antigravity** | `drive-store` / `G:\My Drive` / `gdrive` (`josh@stoicable.com`) | `gws-stoicable` (`gsheets`=`account-2`); `composio` MCP is disabled locally on AG | `gdocs.cmd` binary ready; use `drive-store` / `gdrive` locally |
+| **Gemini CLI / Grok CLI** | `drive-store` / `G:\My Drive` | `drive-store` CLI (`composio` MCP disabled locally on Grok) | `gdrive` CLI is not on global PATH outside Antigravity |
+| **Claude Code** | `drive-store` / `G:\My Drive` | `composio` MCP via Codex Hub (`http://127.0.0.1:8746/composio`, `googledrive`) | `gdrive` CLI not on global PATH |
 | **Claude Desktop** | `composio` MCP (`googledrive`) | `drive-store` / `G:\My Drive` (when granted) | Verify `claude.ai` Drive connector points to `josh@stoicable.com` |
-| **Codex / Dot Local Work** | `drive-store` / `G:\My Drive` | Codex Hub `composio` (`127.0.0.1:8746/composio`) | Verify `google-drive@openai-curated` account before use |
+| **Codex / Dot Local Work** | `drive-store` / `G:\My Drive` | Codex Hub `composio` (`http://127.0.0.1:8746/composio`, once registered in `config.toml`) | Verify `google-drive@openai-curated` account before use |
 | **Hermes Local (`default` / `questions`)** | `drive-store` / `G:\My Drive` | `composio` MCP (`googledrive`) | `joshmail` keeps `composio` off; routes via `mail_drive_docs.py` / `doc_catalogue.py` only |
 | **OpenClaw Local** | `drive-store` / `G:\My Drive` via `exec` | Cloud `composio` | No local `composio` plugin |
 | **Cloud Hermes (`/opt/data`)** | `/opt/data/.local/bin/drive-store --transport composio` / `composio execute GOOGLEDRIVE_*` (`googledrive_varda-flag`) | `pc 'drive-store ...'` | Never select `one_drive_*` in Composio |
