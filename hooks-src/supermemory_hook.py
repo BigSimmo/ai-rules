@@ -1051,7 +1051,7 @@ def temporary(payload: dict, client: str = 'antigravity') -> bool:
             save_state(sid, state, state_dir)
         return blocked
 
-    conv = payload.get('conversationId') or payload.get('session_id') or payload.get('sessionId') or 'default'
+    conv = _antigravity_session_id(payload)
     state = load_state(conv, state_dir, client='antigravity')
     if state.get('privacyBlocked'):
         return True
@@ -1555,14 +1555,27 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
     return inject_system(ctx_block)
 
 
+def _antigravity_session_id(payload: dict) -> str:
+    return payload.get('conversationId') or payload.get('session_id') or payload.get('sessionId') or 'default'
+
+
+def _antigravity_subagent(payload: dict) -> bool:
+    return any(payload.get(key) for key in ('subagentType', 'subagent_type', 'subagent'))
+
+
 def handle_pre_invocation(payload: dict) -> dict:
-    if temporary(payload, 'antigravity'):
+    if _antigravity_subagent(payload) or temporary(payload, 'antigravity'):
         return {}
     raw_query = (payload.get('lastUserInput') or '').strip()
+    conv_id = _antigravity_session_id(payload)
+    state_dir = _state_dir_for('antigravity')
+    if _antigravity_mail_event(payload):
+        state = load_state(conv_id, state_dir, client='antigravity')
+        state['patientMailPending'] = True
+        save_state(conv_id, state, state_dir)
+        return {}
     if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
         return {}
-    conv_id = payload.get('conversationId') or 'default'
-    state_dir = _state_dir_for('antigravity')
     prompt_hash = sha16(raw_query)
     state = load_state(conv_id, state_dir, client='antigravity')
     if state.get('lastPromptHash') == prompt_hash:
@@ -2047,41 +2060,60 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local)',
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail|gmail[-_])',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
-    r'(?:(?:mcp_)?outlook[_-]local[_-])?outlook_(?:stores|archive_stats)\Z',
+    r'(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?outlook_(?:stores|archive_stats)\Z',
     re.IGNORECASE,
 )
+_ANTIGRAVITY_TOOL_FIELDS = ('tool_call', 'toolCall', 'tool_calls', 'toolCalls',
+                           'tool_name', 'toolName', 'ToolName', 'tool')
 
 
 def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
     """Return True if an Antigravity transcript step invoked an outlook-local / mail tool."""
-    calls = obj.get('tool_calls')
-    if not isinstance(calls, list):
-        calls = []
-    # Also inspect step-level tool_name if present without a tool_calls list.
-    step_tool = obj.get('tool_name') or obj.get('toolName')
-    if step_tool:
-        calls = [*calls, {'name': step_tool, 'args': obj.get('args') or obj.get('tool_input')}]
+    calls = [obj]
+    for key in _ANTIGRAVITY_TOOL_FIELDS[:4]:
+        group = obj.get(key)
+        if isinstance(group, list):
+            calls.extend(group)
+        elif isinstance(group, dict):
+            calls.append(group)
     for tc in calls:
+        if isinstance(tc, str):
+            if _ANTIGRAVITY_PATIENT_TOOL_RE.search(tc) and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(tc):
+                return True
+            continue
         if not isinstance(tc, dict):
             continue
-        tc_name = str(tc.get('name') or tc.get('tool_name') or tc.get('toolName') or '').strip()
-        args = tc.get('args') or tc.get('arguments') or tc.get('tool_input') or tc.get('input')
+        function = tc.get('function')
+        if not isinstance(function, dict):
+            function = {}
+        tc_name = str(function.get('name') or tc.get('name') or tc.get('tool_name')
+                      or tc.get('toolName') or tc.get('ToolName') or tc.get('tool') or '').strip()
+        args = (function.get('arguments') or tc.get('args') or tc.get('arguments')
+                or tc.get('tool_input') or tc.get('toolInput') or tc.get('input'))
         if isinstance(args, str):
             try:
                 args = json.loads(args)
             except Exception:
                 args = None
-        server = ''
+        server = str(tc.get('ServerName') or tc.get('serverName') or tc.get('server_name') or tc.get('server') or '').strip()
         tool = ''
         if isinstance(args, dict):
-            server = str(args.get('ServerName') or args.get('server_name') or args.get('server') or '').strip().strip('"')
-            tool = str(args.get('ToolName') or args.get('tool_name') or args.get('tool') or '').strip().strip('"')
+            server = str(args.get('ServerName') or args.get('serverName') or args.get('server_name') or args.get('server') or server).strip().strip('"')
+            tool = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or args.get('tool') or '').strip().strip('"')
+        # A wrapper, function name or metadata alias cannot hide a sensitive alias.
+        for source in (tc, function, args):
+            if isinstance(source, dict):
+                for key in ('name', 'tool_name', 'toolName', 'ToolName', 'tool'):
+                    alias = str(source.get(key) or '').strip().strip('"')
+                    if (_ANTIGRAVITY_PATIENT_TOOL_RE.search(alias)
+                            and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(alias)):
+                        return True
         primary_tool = tool or tc_name
-        if primary_tool and _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.search(primary_tool):
+        if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
         for candidate in (tc_name, tool, f'{server}__{tool}' if server and tool else server):
             if candidate and _ANTIGRAVITY_PATIENT_TOOL_RE.search(candidate):
@@ -2089,12 +2121,39 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
     return False
 
 
+_ANTIGRAVITY_PATIENT_MAIL_TEXT = re.compile(r'\bpatient[ _-]+(?:e[ _-]?)?mails?\b', re.I)
+
+
+def _antigravity_patient_mail_text(value: object) -> bool:
+    return any(_ANTIGRAVITY_PATIENT_MAIL_TEXT.search(text) for text in _iter_strings(value))
+
+
+def _antigravity_mail_marker(record: dict) -> bool:
+    metadata = record.get('metadata')
+    for fields in (record, metadata):
+        if isinstance(fields, dict) and any(fields.get(key) is True for key in ('patientMail', 'patient_mail')):
+            return True
+    return (_antigravity_step_has_patient_mail_tool(record)
+            or _antigravity_patient_mail_text(metadata))
+
+
+def _antigravity_mail_event(payload: dict) -> bool:
+    return (_antigravity_mail_marker(payload)
+            or _antigravity_patient_mail_text(payload.get('lastUserInput') or get_prompt_text(payload)))
+
+
 def _handle_stop_antigravity(payload: dict) -> dict:
-    if payload.get('subagentType') or payload.get('subagent_type') or payload.get('subagent'):
+    if _antigravity_subagent(payload):
         return {}
     if temporary(payload, 'antigravity'):
         return {}
-    raw_path = payload.get('transcriptPath')
+    conv_id = _antigravity_session_id(payload)
+    state_dir = _state_dir_for('antigravity')
+    state = load_state(conv_id, state_dir, client='antigravity')
+    if _antigravity_mail_event(payload):
+        state['patientMailPending'] = True
+        save_state(conv_id, state, state_dir)
+    raw_path = payload.get('transcriptPath') or payload.get('transcript_path')
     if not isinstance(raw_path, str) or not raw_path.strip():
         return {}
     transcript_path = pathlib.Path(raw_path)
@@ -2102,101 +2161,102 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
 
     full_map: dict[int, str] | None = None
-    try:
-        for line in transcript_path.read_text(encoding='utf-8', errors='replace').splitlines():
-            if not line.strip() or not re.search(r'<\/?private\b', line, re.I):
-                continue
-            try:
-                item = json.loads(line)
-            except Exception:
-                continue
-            stype = item.get('type')
-            if stype == 'USER_INPUT' or (stype == 'PLANNER_RESPONSE' and item.get('source') == 'MODEL' and not item.get('tool_calls')):
-                item_content = item.get('content')
-                if 'content' in (item.get('truncated_fields') or []):
-                    if full_map is None:
-                        full_map = _load_full_map(transcript_path)
-                    idx = item.get('step_index')
-                    if isinstance(idx, int):
-                        item_content = full_map.get(idx, item_content)
-                if isinstance(item_content, str) and _has_unquoted_private_tag(item_content):
-                    return {}
-    except Exception:
-        return {}
-
-    conv_id = payload.get('conversationId') or 'default'
-    state_dir = _state_dir_for('antigravity')
-    state = load_state(conv_id, state_dir, client='antigravity')
     last_step = int(state.get('lastCapturedStep', -1))
     captured_turns: list[str] = []
+    turn_text: list[str] = []
     max_seen_step = last_step
-    has_user_input = False
-    excluded_turn = bool(state.get('lastTurnExcluded'))
-    turn_start_idx = 0
+    pending_mail = bool(state.get('patientMailPending'))
+    excluded_turn = pending_mail or bool(state.get('lastTurnExcluded'))
+    turn_start: int | None = None
+    has_final = False
 
     try:
-        with transcript_path.open(encoding='utf-8', errors='replace') as f:
+        with transcript_path.open(encoding='utf-8') as f:
             for line in f:
                 if not line.strip():
                     continue
-                try:
-                    obj = json.loads(line)
-                except Exception:
-                    continue
+                # A damaged row might be the only evidence of a sensitive tool call.
+                obj = json.loads(line)
                 stype = obj.get('type')
-                if stype == 'USER_INPUT':
-                    has_user_input = True
                 idx = obj.get('step_index')
-                if not isinstance(idx, int) or idx <= last_step:
-                    continue
-                max_seen_step = max(max_seen_step, idx)
-                if _antigravity_step_has_patient_mail_tool(obj):
-                    excluded_turn = True
-                    del captured_turns[turn_start_idx:]
-                    continue
-                source = obj.get('source')
-                if stype == 'USER_INPUT':
-                    role = 'user'
-                elif stype == 'PLANNER_RESPONSE' and source == 'MODEL' and not obj.get('tool_calls'):
-                    role = 'assistant'
-                else:
-                    continue
-                content = obj.get('content')
-                if 'content' in (obj.get('truncated_fields') or []):
+                if type(idx) is not int:
+                    return {}
+                is_user_row = stype == 'USER_INPUT'
+                is_final = (stype == 'PLANNER_RESPONSE' and obj.get('source') == 'MODEL'
+                            and not any(obj.get(k) for k in _ANTIGRAVITY_TOOL_FIELDS))
+                preview = content = obj.get('content')
+                truncated = obj.get('truncated_fields') or []
+                if 'content' in truncated:
                     if full_map is None:
                         full_map = _load_full_map(transcript_path)
-                    content = full_map.get(idx, content)
-                if not isinstance(content, str) or not content.strip():
+                    content = full_map.get(idx)
+                visible = cleaned = ''
+                has_text = isinstance(content, str) and bool(content.strip())
+                # Ineligible rows can still carry a whole-session privacy directive.
+                for text in (preview, content):
+                    if isinstance(text, str) and _has_unquoted_private_tag(text):
+                        return {}
+                if has_text and (is_user_row or stype == 'PLANNER_RESPONSE'):
+                    visible = strip_private(_strip_wrappers(content))
+                    if _has_session_private_directive(visible):
+                        return {}
+                    if idx > last_step and (is_user_row or is_final):
+                        cleaned = clean_text(content)
+                if idx <= last_step:
                     continue
-                if _has_unquoted_private_tag(content):
-                    return {}
-                visible = strip_private(_strip_wrappers(content))
-                if _has_session_private_directive(visible):
-                    return {}
-                cleaned = clean_text(content)
-                is_excluded = _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
-                if role == 'user':
-                    turn_start_idx = len(captured_turns)
-                    excluded_turn = is_excluded
-                    if excluded_turn:
-                        continue
-                elif role == 'assistant' and (excluded_turn or is_excluded):
+                if idx <= max_seen_step:
+                    return {}  # Can't safely assign out-of-order or duplicate steps.
+                max_seen_step = idx
+
+                if is_user_row and cleaned:
+                    if has_final and not excluded_turn:
+                        captured_turns.extend(turn_text)
+                    turn_text.clear()
+                    turn_start = idx
+                    has_final = False
+                    # Event-level flags have no step ID; suppress the whole unseen batch.
+                    excluded_turn = pending_mail
+
+                if ((is_user_row and not cleaned)
+                        or ('content' in truncated and not has_text)
+                        or any(k in truncated for k in (*_ANTIGRAVITY_TOOL_FIELDS, 'metadata',
+                                                         'args', 'arguments', 'tool_input', 'toolInput'))
+                        or _antigravity_mail_marker(obj)
+                        or _antigravity_patient_mail_text(preview)
+                        or _antigravity_patient_mail_text(content)
+                        or _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
+                        or (is_user_row and _REMEMBER_USER_RE.match(cleaned))):
+                    excluded_turn = True
+                    turn_text.clear()
+
+                if turn_start is None or excluded_turn or not (is_user_row or is_final):
                     continue
-                if not cleaned or _is_mostly_logs(visible):
+                if not cleaned or _is_mostly_logs(visible) or (is_final and _REMEMBER_RECEIPT_RE.search(cleaned)):
                     continue
-                if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
-                    continue
-                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned):
-                    continue
-                captured_turns.append(f'[{role}]\n{cleaned}')
+                has_final |= is_final
+                role = 'user' if is_user_row else 'assistant'
+                turn_text.append(f'[{role}]\n{cleaned}')
     except Exception:
         return {}
 
-    if not has_user_input or not captured_turns:
-        if max_seen_step > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
-            state['lastCapturedStep'] = max_seen_step
-            state['lastTurnExcluded'] = excluded_turn
-            save_state(conv_id, state, state_dir)
+    checkpoint = max_seen_step
+    if not excluded_turn and turn_start is not None:
+        if has_final:
+            captured_turns.extend(turn_text)
+        else:
+            # Replay unfinished turns on the next Stop without persisting their text.
+            checkpoint = turn_start - 1
+
+    def save_progress() -> None:
+        state['lastCapturedStep'] = checkpoint
+        state['lastTurnExcluded'] = excluded_turn
+        if turn_start is not None:
+            state.pop('patientMailPending', None)
+        save_state(conv_id, state, state_dir)
+
+    if not captured_turns:
+        if checkpoint > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
+            save_progress()
         return {}
 
     api_key = load_api_key('antigravity')
@@ -2235,9 +2295,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
-        state['lastCapturedStep'] = max_seen_step
-        state['lastTurnExcluded'] = excluded_turn
-        save_state(conv_id, state, state_dir)
+        save_progress()
     return {}
 
 

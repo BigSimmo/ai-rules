@@ -1,0 +1,235 @@
+"""Offline synthetic regressions for the Antigravity Stop transcript contract."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HOOK = Path(__file__).resolve().parents[1] / 'hooks-src' / 'supermemory_hook.py'
+spec = importlib.util.spec_from_file_location('sm_hook', HOOK)
+assert spec is not None and spec.loader is not None
+hook = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hook)
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.tp = self.tmp / 'transcript.jsonl'
+        self.state_dir = self.tmp / 'state'
+        self.next_step = 0
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch.object(hook, '_state_dir_for', return_value=self.state_dir))
+        self.enterContext(patch.object(hook, 'load_api_key', return_value='offline-placeholder'))
+        self.api = self.enterContext(patch.object(hook, 'api_post', return_value={'id': 'offline', 'status': 'queued'}))
+        self.search = self.enterContext(patch.object(hook, '_search_all_spaces', return_value=([], {})))
+
+    def row(self, kind, content='', **fields):
+        with self.tp.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(type=kind, step_index=self.next_step, content=content, **fields)) + '\n')
+        self.next_step += 1
+
+    def model(self, text, **fields):
+        self.row('PLANNER_RESPONSE', text, source='MODEL', **fields)
+
+    def stop(self, **fields):
+        return hook.handle_stop(dict(conversationId='sandbox', transcriptPath=str(self.tp), **fields), 'gemini')
+
+    def state(self):
+        return hook.load_state('sandbox', self.state_dir)
+
+    def clean_turn(self):
+        self.row('USER_INPUT', 'Explain the prism build fixture')
+        self.model('CLEAN-PRISM fixture result')
+
+    def assert_only_clean_turn(self):
+        self.api.assert_called_once()
+        content = self.api.call_args.args[2]['content']
+        self.assertEqual(content.split('\n', 1)[1], '[user]\nExplain the prism build fixture\n\n[assistant]\nCLEAN-PRISM fixture result')
+
+    def test_subagent_stop_never_captures_or_advances_parent(self):
+        self.clean_turn()
+        for flag in ('subagentType', 'subagent_type', 'subagent'):
+            with self.subTest(flag=flag):
+                self.stop(**{flag: 'synthetic-leaf'})
+                self.api.assert_not_called()
+        self.stop(subagent=False)
+        self.assert_only_clean_turn()
+
+    def test_private_tool_row_blocks_entire_transcript(self):
+        self.row('USER_INPUT', 'Synthetic request')
+        self.model('<private>synthetic only</private>', toolCall={'name': 'calculator'})
+        self.model('ORDINARY')
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_generic_name_cannot_mask_sensitive_tool_alias(self):
+        self.row('USER_INPUT', 'Synthetic request')
+        self.row('TOOL_RESULT', name='wrapper', tool_name='outlook_read')
+        self.model('ORDINARY')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_named_mail_tool_suppresses_turn_even_without_content_marker(self):
+        self.row('USER_INPUT', 'Synthetic tool request')
+        self.model('NOT-FOR-CAPTURE', tool_calls=[{'function': {'name': 'mcp__josh_mail__mail_outlook_read'}}])
+        self.model('UNMARKED-RESPONSE')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_native_mcp_tool_call_wrapper_suppresses_turn(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {
+            'ServerName': 'josh-mail', 'ToolName': 'mail_outlook_read',
+        }})
+        self.model('UNMARKED-RESPONSE')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_recovered_full_tool_result_can_quarantine_turn(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('BUFFERED-FINAL')
+        self.row('TOOL_RESULT', 'Preview only', truncated_fields=['content'])
+        self.tp.with_name('transcript_full.jsonl').write_text(
+            json.dumps({'step_index': 2, 'content': 'Synthetic patient email fixture'}) + '\n',
+            encoding='utf-8',
+        )
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_clean_prompt_still_uses_recall(self):
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture'})
+        self.search.assert_called_once()
+
+    def test_unrelated_tool_stays_eligible(self):
+        self.row('USER_INPUT', 'Explain the prism build fixture')
+        self.model('WORKING', tool_calls=[{'function': {'name': 'fake_calculator'}}])
+        self.model('CLEAN-PRISM fixture result')
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_late_marker_drops_buffer_but_not_adjacent_turn(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('BEFORE-MARKER', tool_calls=[{}])
+        self.row('TOOL_RESULT', {'classification': 'patient email'})
+        self.model('AFTER-MARKER')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_cross_stop_buffer_and_flag_then_recover(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('BUFFERED-CHUNK', tool_calls=[{}])
+        self.stop()
+        self.api.assert_not_called()
+        self.row('TOOL_RESULT', 'FLAGGED-FIXTURE', patient_mail=True)
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+        self.model('UNMARKED-TAIL')
+        self.stop()
+        self.api.assert_not_called()
+        self.clean_turn()
+        self.stop()
+        self.stop()
+        self.assert_only_clean_turn()
+        self.assertFalse(self.state()['lastTurnExcluded'])
+
+    def test_stop_flag_suppresses_buffer_and_tail(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('UNMARKED-FIXTURE')
+        self.stop(patientMail=True)
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+        self.model('UNMARKED-TAIL')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_patient_mail_prompt_skips_recall(self):
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Summarize the patient mail fixture'})
+        self.search.assert_not_called()
+
+    def test_pre_invocation_flag_survives_missing_transcript(self):
+        hook.handle_pre_invocation({'session_id': 'sandbox', 'metadata': {'patientMail': True}})
+        self.assertTrue(self.state().get('patientMailPending'))
+        self.stop()
+        self.assertTrue(self.state().get('patientMailPending'))
+        self.model('ORPHAN-BEFORE-USER')
+        self.stop()
+        self.assertTrue(self.state().get('patientMailPending'))
+        self.api.assert_not_called()
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('UNMARKED-OUTPUT')
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+        self.assertNotIn('patientMailPending', self.state())
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_missing_full_text_withholds_turn(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.row('TOOL_RESULT', 'Preview only', truncated_fields=['content'])
+        self.model('UNMARKED-OUTPUT')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_tool_marker_after_final_row_before_stop_withholds_turn(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('BUFFERED-FINAL')
+        self.row('TOOL_RESULT', 'Generic fixture result', metadata={'classification': 'patient-mail'})
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+
+    def test_false_marker_does_not_block_clean_turn(self):
+        self.clean_turn()
+        self.stop(patientMail=False)
+        self.assert_only_clean_turn()
+
+    def test_private_flag_remains_session_sticky(self):
+        self.clean_turn()
+        self.stop(incognito=True)
+        self.clean_turn()
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['privacyBlocked'])
+
+    def test_unfinished_clean_turn_waits_without_losing_prompt(self):
+        self.row('USER_INPUT', 'Explain the prism build fixture')
+        self.stop()
+        self.api.assert_not_called()
+        self.model('CLEAN-PRISM fixture result')
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_late_assistant_marker_purges_user_text(self):
+        self.row('USER_INPUT', 'Summarize the synthetic fixture')
+        self.model('This is patient email fixture output')
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+
+    def test_empty_user_row_cannot_release_quarantine(self):
+        self.row('USER_INPUT', 'Summarize the patient mail fixture')
+        self.model('NO-CAPTURE')
+        self.stop()
+        self.row('USER_INPUT')
+        self.model('ORPHAN-SUFFIX')
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['lastTurnExcluded'])
+
+
+if __name__ == '__main__':
+    unittest.main()
