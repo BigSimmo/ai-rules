@@ -1571,13 +1571,16 @@ def handle_pre_invocation(payload: dict) -> dict:
     state_dir = _state_dir_for('antigravity')
     if _antigravity_mail_event(payload):
         state = load_state(conv_id, state_dir, client='antigravity')
-        state['patientMailPending'] = True
+        _hold_mail_event(state, payload)
         save_state(conv_id, state, state_dir)
         return {}
     if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
         return {}
     prompt_hash = sha16(raw_query)
     state = load_state(conv_id, state_dir, client='antigravity')
+    if (state.get('mailTextPending') or _held_mail_turn(state, payload)
+            or (state.get('patientMailPending') and not _mail_turn_key(payload, raw_query))):
+        return {}
     if state.get('lastPromptHash') == prompt_hash:
         return {}
 
@@ -1599,6 +1602,8 @@ def handle_pre_invocation(payload: dict) -> dict:
         save_state(conv_id, state, state_dir)
         return inject_system(advisory) if advisory else {}
 
+    if state.get('patientMailPending'):
+        state['mailNextClean'] = _mail_turn_key(payload, raw_query)
     namespace, _, _ = resolve_scope(payload.get('workspacePaths'))
     state['lastPromptHash'] = prompt_hash
     seen = list(state.get('seenHashes') or [])
@@ -2078,7 +2083,7 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
         group = obj.get(key)
         if isinstance(group, list):
             calls.extend(group)
-        elif isinstance(group, dict):
+        elif isinstance(group, (dict, str)):
             calls.append(group)
     for tc in calls:
         if isinstance(tc, str):
@@ -2142,6 +2147,33 @@ def _antigravity_mail_event(payload: dict) -> bool:
             or _antigravity_patient_mail_text(payload.get('lastUserInput') or get_prompt_text(payload)))
 
 
+def _mail_turn_key(record: dict, text: str) -> str | None:
+    # Never infer turn identity from text, timestamps or conversation IDs.
+    turn = record.get('turnId')
+    if not isinstance(turn, str) or not turn.strip():
+        return None
+    return hashlib.sha256(json.dumps([turn, text.strip()]).encode()).hexdigest()
+
+
+def _held_mail_turn(state: dict, record: dict) -> bool:
+    # Releasing a batch never authorises retries of a previously excluded ID.
+    return _mail_turn_key(record, '') in (state.get('mailHeldIds') or [])
+
+
+def _hold_mail_event(state: dict, payload: dict) -> None:
+    key = _mail_turn_key(payload, '')
+    if key:
+        state['mailHeldIds'] = sorted(set(state.get('mailHeldIds') or []) | {key})
+    # Events lack reliable step IDs. Never retain the sensitive prompt or its hash.
+    # A literal text marker is checked independently on every transcript row.
+    # It must never downgrade an event-only flag or an already held retry.
+    if not _antigravity_mail_marker(payload) and not key:
+        state['mailTextPending'] = True
+        return
+    state['patientMailPending'] = True
+    state.pop('mailNextClean', None)
+
+
 def _handle_stop_antigravity(payload: dict) -> dict:
     if _antigravity_subagent(payload):
         return {}
@@ -2150,8 +2182,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     conv_id = _antigravity_session_id(payload)
     state_dir = _state_dir_for('antigravity')
     state = load_state(conv_id, state_dir, client='antigravity')
-    if _antigravity_mail_event(payload):
-        state['patientMailPending'] = True
+    if _antigravity_mail_event(payload) or _held_mail_turn(state, payload):
+        _hold_mail_event(state, payload)
         save_state(conv_id, state, state_dir)
     raw_path = payload.get('transcriptPath') or payload.get('transcript_path')
     if not isinstance(raw_path, str) or not raw_path.strip():
@@ -2166,7 +2198,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     turn_text: list[str] = []
     max_seen_step = last_step
     pending_mail = bool(state.get('patientMailPending'))
-    excluded_turn = pending_mail or bool(state.get('lastTurnExcluded'))
+    held_batch = pending_mail
+    text_pending = bool(state.get('mailTextPending'))
+    excluded_turn = pending_mail or text_pending or bool(state.get('lastTurnExcluded'))
     turn_start: int | None = None
     has_final = False
 
@@ -2209,18 +2243,28 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 max_seen_step = idx
 
                 if is_user_row and cleaned:
-                    if has_final and not excluded_turn:
+                    if has_final and not excluded_turn and not held_batch:
                         captured_turns.extend(turn_text)
                     turn_text.clear()
                     turn_start = idx
                     has_final = False
-                    # Event-level flags have no step ID; suppress the whole unseen batch.
-                    excluded_turn = pending_mail
+                    # An older unread turn cannot consume a later event.
+                    if held_batch:
+                        # Only the final unseen turn may match the fresh clean event.
+                        expected = state.get('mailNextClean')
+                        pending_mail = not (expected and isinstance(content, str) and
+                                            _mail_turn_key(obj, content) == expected)
+                    excluded_turn = pending_mail or text_pending
+                    # The marked turn stays excluded, including its assistant tail.
+                    # Only a subsequent user row can resume ordinary capture.
+                    if text_pending and _antigravity_patient_mail_text(content):
+                        text_pending = False
 
                 if ((is_user_row and not cleaned)
                         or ('content' in truncated and not has_text)
                         or any(k in truncated for k in (*_ANTIGRAVITY_TOOL_FIELDS, 'metadata',
                                                          'args', 'arguments', 'tool_input', 'toolInput'))
+                        or _held_mail_turn(state, obj)
                         or _antigravity_mail_marker(obj)
                         or _antigravity_patient_mail_text(preview)
                         or _antigravity_patient_mail_text(content)
@@ -2250,8 +2294,11 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     def save_progress() -> None:
         state['lastCapturedStep'] = checkpoint
         state['lastTurnExcluded'] = excluded_turn
-        if turn_start is not None:
+        if not text_pending:
+            state.pop('mailTextPending', None)
+        if not pending_mail:
             state.pop('patientMailPending', None)
+            state.pop('mailNextClean', None)
         save_state(conv_id, state, state_dir)
 
     if not captured_turns:

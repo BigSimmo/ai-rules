@@ -41,8 +41,8 @@ class Capture(unittest.TestCase):
     def state(self):
         return hook.load_state('sandbox', self.state_dir)
 
-    def clean_turn(self):
-        self.row('USER_INPUT', 'Explain the prism build fixture')
+    def clean_turn(self, **fields):
+        self.row('USER_INPUT', 'Explain the prism build fixture', **fields)
         self.model('CLEAN-PRISM fixture result')
 
     def assert_only_clean_turn(self):
@@ -57,6 +57,99 @@ class Capture(unittest.TestCase):
                 self.stop(**{flag: 'synthetic-leaf'})
                 self.api.assert_not_called()
         self.stop(subagent=False)
+        self.assert_only_clean_turn()
+
+    def test_string_tool_suppresses_buffer_and_preserves_next_turn(self):
+        self.row('USER_INPUT', 'Synthetic request')
+        self.model('WORKING', toolCall='mcp__josh_mail__mail_outlook_read')
+        self.model('NOT-FOR-CAPTURE')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_older_unread_turn_does_not_consume_pending_event(self):
+        self.row('USER_INPUT', 'Older unrelated request')
+        self.model('Older reply')
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True,
+                                    'lastUserInput': 'Delayed synthetic request'})
+        self.stop()
+        self.row('USER_INPUT', 'Delayed synthetic request')
+        self.model('NOT-FOR-CAPTURE')
+        self.stop()
+        self.api.assert_not_called()
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture',
+                                    'turnId': 'next-clean'})
+        self.clean_turn(turnId='next-clean')
+        self.stop()
+        self.assert_only_clean_turn()
+        self.assertNotIn('patientMailPending', self.state())
+
+    def test_repeated_clean_prompt_cannot_release_earlier_mail_turn(self):
+        self.clean_turn()
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True})
+        self.row('USER_INPUT', 'Delayed synthetic request')
+        self.model('NOT-FOR-CAPTURE')
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture',
+                                    'turnId': 'next-clean'})
+        self.clean_turn(turnId='next-clean')
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_same_text_delayed_private_turn_cannot_impersonate_clean_turn(self):
+        prompt = 'Explain the prism build fixture'
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True,
+                                    'lastUserInput': prompt, 'turnId': 'private-one'})
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': prompt,
+                                    'turnId': 'clean-two'})
+        self.row('USER_INPUT', prompt, turnId='private-one')
+        self.model('NOT-FOR-CAPTURE')
+        self.stop()
+        self.api.assert_not_called()
+        self.row('USER_INPUT', prompt, turnId='clean-two')
+        self.model('CLEAN-PRISM fixture result')
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_missing_identity_cannot_release_on_text_alone(self):
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True})
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture'})
+        self.clean_turn()
+        self.stop()
+        self.api.assert_not_called()
+        self.assertTrue(self.state()['patientMailPending'])
+
+    def test_unflagged_retry_of_same_turn_does_not_release_it(self):
+        event = {'conversationId': 'sandbox', 'turnId': 'retry-one',
+                 'lastUserInput': 'Explain the prism build fixture'}
+        hook.handle_pre_invocation(dict(event, patientMail=True))
+        hook.handle_pre_invocation(event)
+        self.clean_turn(turnId='retry-one')
+        self.stop()
+        self.api.assert_not_called()
+        self.search.assert_not_called()
+
+    def test_held_id_stays_excluded_after_clean_turn(self):
+        event = {'conversationId': 'sandbox', 'turnId': 'private-one',
+                 'lastUserInput': 'Synthetic delayed request'}
+        hook.handle_pre_invocation(dict(event, patientMail=True))
+        self.row('USER_INPUT', event['lastUserInput'], turnId='private-one')
+        self.model('NOT-FOR-CAPTURE')
+        self.stop()
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'turnId': 'clean-two',
+                                    'lastUserInput': 'Explain the prism build fixture'})
+        self.clean_turn(turnId='clean-two')
+        self.stop()
+        self.assert_only_clean_turn()
+        self.api.reset_mock()
+        self.search.reset_mock()
+        hook.handle_pre_invocation(event)
+        self.row('USER_INPUT', event['lastUserInput'], turnId='private-one')
+        self.model('NOT-FOR-CAPTURE-RETRY')
+        self.stop()
+        self.api.assert_not_called()
+        self.search.assert_not_called()
+        self.clean_turn(turnId='clean-three')
+        self.stop()
         self.assert_only_clean_turn()
 
     def test_private_tool_row_blocks_entire_transcript(self):
@@ -149,9 +242,54 @@ class Capture(unittest.TestCase):
         self.api.assert_not_called()
         self.assertTrue(self.state()['lastTurnExcluded'])
         self.model('UNMARKED-TAIL')
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture',
+                                    'turnId': 'next-clean'})
+        self.clean_turn(turnId='next-clean')
+        self.stop()
+        self.assert_only_clean_turn()
+        self.assertNotIn('patientMailPending', self.state())
+
+    def test_visible_mail_text_does_not_disable_later_idless_work(self):
+        prompt = 'Summarize the patient mail fixture'
+        event = {'conversationId': 'sandbox', 'lastUserInput': prompt}
+        hook.handle_pre_invocation(event)
+        self.search.assert_not_called()
+        self.row('USER_INPUT', prompt)
+        self.model('NOT-FOR-CAPTURE')
+        self.stop(lastUserInput=prompt)
+        self.api.assert_not_called()
+        self.assertNotIn('patientMailPending', self.state())
+        hook.handle_pre_invocation({'conversationId': 'sandbox',
+                                    'lastUserInput': 'Explain the prism build fixture'})
+        self.search.assert_called_once()
         self.clean_turn()
         self.stop()
         self.assert_only_clean_turn()
+
+    def test_delayed_text_resumes_after_visible_boundary(self):
+        prompt = 'Summarize patient email fixture'
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': prompt})
+        self.stop()
+        self.row('USER_INPUT', 'Earlier unread row')
+        self.model('UNRELATED')
+        self.stop()
+        self.api.assert_not_called()
+        self.row('USER_INPUT', prompt)
+        self.model('NOT-FOR-CAPTURE')
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
+
+    def test_visible_text_does_not_cancel_an_opaque_flag(self):
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True})
+        prompt = 'Summarize patient email fixture'
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': prompt})
+        self.row('USER_INPUT', prompt)
+        self.model('NOT-FOR-CAPTURE')
+        self.clean_turn()
+        self.stop()
+        self.assertTrue(self.state()['patientMailPending'])
+        self.api.assert_not_called()
 
     def test_patient_mail_prompt_skips_recall(self):
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Summarize the patient mail fixture'})
@@ -171,10 +309,13 @@ class Capture(unittest.TestCase):
         self.stop()
         self.api.assert_not_called()
         self.assertTrue(self.state()['lastTurnExcluded'])
-        self.assertNotIn('patientMailPending', self.state())
-        self.clean_turn()
+        self.assertTrue(self.state().get('patientMailPending'))
+        hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture',
+                                    'turnId': 'next-clean'})
+        self.clean_turn(turnId='next-clean')
         self.stop()
         self.assert_only_clean_turn()
+        self.assertNotIn('patientMailPending', self.state())
 
     def test_missing_full_text_withholds_turn(self):
         self.row('USER_INPUT', 'Summarize the synthetic fixture')
