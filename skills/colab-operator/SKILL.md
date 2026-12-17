@@ -10,10 +10,10 @@ metadata:
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST):** Verified non-patient clinical guidelines (`BUCKET_1` + `BUCKET_2` clean WA Health SOPs/protocols with `phi_flags == 0`, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail, `phi_flags != 0`, quarantined `BUCKET_3` / `read_umrn_and_name` collision docs) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive.
+> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, including non-patient WA Health SOPs and MHA 2014 forms, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail, `phi_flags != 0`, quarantined `BUCKET_3` / `read_umrn_and_name` collision docs) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
-Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data (including verified `BUCKET_1` + `BUCKET_2` `phi_flags == 0` clinical guidelines) AND fits any of:
+Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data (including verified `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents with `phi_flags == 0`) AND fits any of:
 1. **GPU/TPU workloads:** All GPU workloads run on Google Colab GPUs — never Josh's local laptop RTX 3050 Ti (force CPU-only for local serving/evals/tests). Offload PyTorch/CUDA, Transformers, embeddings/rerankers, Whisper, OCR/VLM vision models, fine-tuning, or neural inference.
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
@@ -26,7 +26,7 @@ Do **not** ask Josh "Should I run this on Colab?" or open interactive browser lo
    - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
 2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
    - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
-   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted clean `BUCKET_1`/`BUCKET_2` (`phi_flags == 0`) guideline refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
+   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
 3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
    - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
    - Automatically translates Windows drive paths (`C:\...`, `D:\...`) to `/mnt/<drive>/...`.

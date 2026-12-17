@@ -1,7 +1,7 @@
 # L1.14 Exceptions & Later Register
 
 - **Lane:** L1 (Access & Shared Tools) — Item `L1.14`
-- **Last verified:** 2026-12-08 AWST
+- **Last verified:** 2026-12-17 AWST
 - **Source of truth:** `mcp/manifest.json` (`ai-rules#l1-tool-manifest`)
 - **Rule:** Items listed here are intentionally **not rolled out** as shared estate MCP tools in Phase B Wave 1. Do not re-add them to client configs without an explicit scope change or Sitting approval.
 
@@ -21,7 +21,7 @@
 ## Immutable Keep List (Q258 — Never Pruned)
 For clarity alongside the exceptions above, the following 5 tools are **protected invariants** enforced by `mcp/test-manifest.py` and must never be pruned from PC clients:
 1. `clinical-rag` (`T2`)
-2. `outlook-local` (`T3`) — WA Health mailbox strictly Draft-Only until A4 R52 + S3 `PERMISSIONS.md`
+2. `outlook-local` (`T3`) — WA Health mailbox strictly Draft-Only (Josh sends; see `%LOCALAPPDATA%\hermes\healthwa\PERMISSIONS.md`)
 3. `paperclip` (`T7`)
 4. `chrome-devtools-mcp` (`T22`)
 5. `colab-mcp` (`T17`)

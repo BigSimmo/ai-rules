@@ -51,10 +51,14 @@ SCHEMA_VERSION = 1
 _CITE_RE = re.compile(r"\[(\d{1,4})\](?![(:])")
 _SOURCES_HEADER_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?sources:?(?:\*\*)?\s*$", re.IGNORECASE)
 _SOURCE_LINE_RE = re.compile(r"^\s*\[(\d{1,4})\]\s*[-–:]?\s*(\S+)")
-_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)\]}]+")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 # Explicit declaration that a claim comes from model knowledge, not a source.
 _UNVERIFIED_RE = re.compile(r"\[unverified\]", re.IGNORECASE)
+# Post-punctuation provenance markers belong to the preceding sentence.
+_SENTENCE_END_RE = re.compile(
+    r"[.!?](?:[ \t]*\[(?:[0-9]{1,4}|unverified)\](?![(:]))*(?=\s|$)",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -349,8 +353,10 @@ def _split_draft(text: str) -> tuple[str, dict[int, str]]:
         for line in lines[header_idx + 1:]:
             m = _SOURCE_LINE_RE.match(line)
             if m:
-                url_match = _URL_IN_TEXT_RE.search(line)
-                listed[int(m.group(1))] = url_match.group(0) if url_match else m.group(2)
+                url = m.group(2)
+                if url.startswith("<") and url.endswith(">"):
+                    url = url[1:-1]
+                listed[int(m.group(1))] = url
         body_lines = lines[:header_idx]
     else:
         body_lines = lines
@@ -391,10 +397,15 @@ def _sentences(prose: str) -> list[str]:
             continue
         if stripped.startswith(">"):
             stripped = stripped.lstrip("> ").strip()
-        for part in re.split(r"(?<=[.!?])\s+", stripped):
-            part = part.strip()
-            if len(part.split()) >= 4:
-                out.append(part)
+        start = 0
+        for boundary in _SENTENCE_END_RE.finditer(stripped):
+            sentence = stripped[start:boundary.end()].strip()
+            if any(char.isalnum() for char in sentence):
+                out.append(sentence)
+            start = boundary.end()
+        fragment = stripped[start:].strip()
+        if len(fragment.split()) >= 4:
+            out.append(fragment)
     return out
 
 

@@ -1,0 +1,29 @@
+name: Offline regressions
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  offline-regressions:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Guard decisions from synthetic inputs
+        run: node --test tests/regression/test-offline-guards.mjs
+      - name: SQLite concurrency with synthetic records
+        run: python -I -B tests/regression/run_suite3_sqlite.py

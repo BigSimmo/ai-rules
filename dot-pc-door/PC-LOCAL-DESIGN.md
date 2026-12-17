@@ -1,8 +1,9 @@
-# pc-local: one shared PC door for every agent (design, not built)
+# pc-local: one shared PC door for every agent
 
-Status: design for Josh's review, 14 Dec 2026. Nothing here is installed or live. Building it changes
-a guarded door, so it needs Josh's own words before install (guard change) and his yes to deploy
-the gateway part.
+Status: installed and live on Josh's PC (verified 17 Dec 2026). `pc-local-owner` (`127.0.0.1:8751`,
+scheduled task `PC_Local_Owner`, `server.py --mode owner`) and `pc-local-dot` (`127.0.0.1:8750`) are
+installed and enforcing `401` auth; future edits to the guarded door still require Josh's own words,
+and gateway deploys still require his yes. Original design note (14 Dec 2026) preserved below.
 
 ## The answer
 

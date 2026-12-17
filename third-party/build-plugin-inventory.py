@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Lane H: build plugin-inventory.csv. Reads KEY NAMES, enabled flags and versions only.
-Never prints or stores a value from config.toml, config.yaml, .env or any secret-bearing file.
+TOML inventory exports entry names and boolean enabled flags only. Requires Python 3.11+.
 Run: python build-plugin-inventory.py [OUT.csv]   (default: agent-estate\\docs\\plugin-inventory.csv)
 Moved here from agent-estate\\docs\\tools on 22 Nov 2026 so APM pins and the inventory change in one place (lane G).
 """
-import csv, json, os, re, sys
+import csv, json, os, sys, tomllib
 from pathlib import Path
 
 H = Path(os.environ.get("USERPROFILE", r"C:\Users\joshs"))
@@ -47,6 +47,28 @@ def skills(agent, root):
             add(agent, "skill", d.name, str(root), "", "yes" if has else "no", "" if has else "no SKILL.md")
 
 
+def toml_inventory(agent, config, sections):
+    """Inventory immediate entries without exporting settings or parse errors."""
+    try:
+        data = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as exc:
+        add(agent, "note", "config.toml not parsed", notes=type(exc).__name__)
+        return
+
+    for section, kind in sections.items():
+        entries = data.get(section)
+        if not isinstance(entries, dict):
+            continue
+        for name, settings in entries.items():
+            if not isinstance(settings, dict):
+                continue
+            source = name.split("@")[-1] if kind == "plugin" else "config.toml"
+            enabled = flag(settings["enabled"]) if "enabled" in settings else "(default)"
+            add(agent, kind, name, source, enabled=enabled)
+
+
 # ---- Claude Code
 s = jload(H / ".claude/settings.json") or {}
 inst = jload(H / ".claude/plugins/installed_plugins.json") or {}
@@ -65,27 +87,9 @@ for k in (cj.get("_disabledMcpServers") or cj.get("_disabled_mcpServers") or [])
     add("Claude Code", "mcp", nm(k), ".claude.json (user)", "", "false", "listed as disabled")
 skills("Claude Code", H / ".claude/skills")
 
-# ---- Codex: headers + enabled lines only
-cfg = H / ".codex/config.toml"
-if cfg.exists():
-    cur = None
-    for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
-        t = line.strip()
-        m = re.match(r'^\[(plugins|mcp_servers|marketplaces)\.(.+)\]$', t)
-        if m:
-            kind = {"plugins": "plugin", "mcp_servers": "mcp", "marketplaces": "marketplace"}[m.group(1)]
-            name = m.group(2).strip('"')
-            cur = [kind, name]
-            if (kind == "plugin" and ".mcp_servers." in name) or (kind == "mcp" and "." in name):
-                cur = None  # nested plugin tool server: part of its plugin
-                continue
-            rows.append(["Codex", kind, name, name.split("@")[-1] if kind == "plugin" else "config.toml", "", "(default)", ""])
-            continue
-        if t.startswith("["):
-            cur = None
-            continue
-        if cur and re.match(r'^enabled\s*=\s*(true|false)\s*$', t):
-            rows[-1][5] = t.split("=")[1].strip()
+# ---- Codex
+toml_inventory("Codex", H / ".codex/config.toml",
+               {"plugins": "plugin", "mcp_servers": "mcp", "marketplaces": "marketplace"})
 skills("Codex", H / ".codex/skills")
 
 # ---- Copilot CLI
@@ -115,12 +119,7 @@ for p in oc.get("plugin") or []:
 skills("OpenCode", H / ".config/opencode/skills")
 
 # ---- Grok CLI
-g = H / ".grok/config.toml"
-if g.exists():
-    for line in g.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = re.match(r'^\[mcp_servers\.(.+)\]$', line.strip())
-        if m:
-            add("Grok CLI", "mcp", m.group(1).strip('"'), "config.toml", "", "(default)")
+toml_inventory("Grok CLI", H / ".grok/config.toml", {"mcp_servers": "mcp"})
 reg = jload(H / ".grok/installed-plugins/registry.json") or {}
 for k in (reg.get("repos") or {}):
     add("Grok CLI", "plugin", nm(k), "installed-plugins/registry.json")

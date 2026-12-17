@@ -39,12 +39,7 @@ Use this skill when:
 
 For systematic reviews, use the appropriate [PRISMA 2020 flow template](https://www.prisma-statement.org/prisma-2020-flow-diagram) and reconciled screening counts. Distinguish records, reports, and studies, including reports not retrieved and reasons for full-text exclusions. Use tables or deterministic plotting for exact numbers, effect estimates, and risk-of-bias results.
 
-Conceptual schematics are optional. The bundled generator needs `OPENROUTER_API_KEY` and creates a PNG draft with up to two generation/review iterations:
-
-```bash
-python scripts/generate_schematic.py "Conceptual evidence map; labels from the reviewed extraction table" \
-  -o figures/evidence_map.png --doc-type journal --iterations 2
-```
+Conceptual schematics are optional. *(Note: `scripts/generate_schematic.py` is not bundled in this install; use Markdown tables, Mermaid diagrams, deterministic Python plotting, or the `scientific-schematics` skill instead.)*
 
 Generation uses OpenRouter's `POST /api/v1/images` with
 `google/gemini-3.1-flash-image`; review uses `POST /api/v1/chat/completions` with

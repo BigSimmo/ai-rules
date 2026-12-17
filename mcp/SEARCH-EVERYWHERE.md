@@ -104,5 +104,5 @@ Josh picked three saved searches. They run daily at 7:30 AM AWST (scheduled task
 - **Key leaks:** GitHub and PC files, for common key prefixes. This is a backup to the daily leak alarm and reports the pattern and the file or repo path only, never a value.
 - **Agent errors:** Paperclip tasks and notes, for failed, timeout and blocked.
 
-When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
+When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node mcp/search-everywhere/saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
 

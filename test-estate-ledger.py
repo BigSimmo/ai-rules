@@ -87,6 +87,67 @@ class EstateLedgerTests(TestCase):
             for eid in ids:
                 self.assertRegex(eid, r"^EE-20261209-153000[a-z0-9]{2}$")
 
+    def test_event_ref_retries_share_one_id_without_merging_independent_work(self) -> None:
+        with TemporaryDirectory() as tmp:
+            jsonl = Path(tmp) / "estate-edits.jsonl"
+            payload = sample_entry(summary="Update example module", files_touched=["example.mjs"])
+            del payload["date_awst"]
+            payload["event_ref"] = "fixture:work-1"
+
+            def add(entry: dict) -> subprocess.CompletedProcess[str]:
+                return run_cli("add", "--ledger", str(jsonl), "--no-render", "--json", json.dumps(entry))
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(add, [payload] * 4))
+            for result in results:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            statuses = [json.loads(result.stdout) for result in results]
+            self.assertCountEqual([item["action"] for item in statuses], ["appended"] + ["unchanged"] * 3)
+            self.assertEqual(len({item["id"] for item in statuses}), 1)
+
+            retry_json = {key: value for key, value in payload.items() if key != "event_ref"}
+            retry = run_cli("add", "--ledger", str(jsonl), "--no-render",
+                            "--json", json.dumps(retry_json), "--event-ref", payload["event_ref"])
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertEqual(json.loads(retry.stdout)["action"], "unchanged")
+
+            first_row = json.loads(jsonl.read_text(encoding="utf-8"))
+            conflicting = add({**payload, "summary": "Changed event payload"})
+            self.assertEqual(conflicting.returncode, 1)
+            self.assertIn("differing: summary", conflicting.stderr)
+            first_id = first_row["id"]
+            other_id = first_id[:-1] + ("b" if first_id.endswith("a") else "a")
+            explicit_id = add({**payload, "id": other_id})
+            self.assertEqual(explicit_id.returncode, 1)
+            self.assertIn("event_ref already belongs", explicit_id.stderr)
+            self.assertEqual(add({**payload, "event_ref": "fixture:work-2",
+                                  "date_awst": first_row["date_awst"]}).returncode, 0)
+
+            rows = [json.loads(line) for line in jsonl.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0], first_row)
+            self.assertNotEqual(rows[0]["id"], rows[1]["id"])
+            rows[1]["event_ref"] = rows[0]["event_ref"]
+            jsonl.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            checked = run_cli("check", "--ledger", str(jsonl))
+            self.assertEqual(checked.returncode, 1)
+            self.assertIn("Duplicate event_ref", checked.stdout)
+
+    def test_add_only_rejects_new_legacy_ids(self) -> None:
+        with TemporaryDirectory() as tmp:
+            jsonl = Path(tmp) / "estate-edits.jsonl"
+            old = sample_entry("EE-20261209-01")
+            baseline = json.dumps(old) + "\n"
+            jsonl.write_text(baseline, encoding="utf-8")
+            unchanged = run_cli("add", "--ledger", str(jsonl), "--no-render", "--json", json.dumps(old))
+            self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+            self.assertEqual(json.loads(unchanged.stdout)["action"], "unchanged")
+            rejected = run_cli("add", "--ledger", str(jsonl), "--no-render",
+                               "--json", json.dumps({**old, "id": "EE-20261209-02"}))
+            self.assertEqual(rejected.returncode, 1)
+            self.assertIn("New entries require", rejected.stderr)
+            self.assertEqual(jsonl.read_text(encoding="utf-8"), baseline)
+
     def test_both_id_forms_valid_sorted_by_time_and_duplicates_fail(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "ledger"))
         import estate_ledger as el
@@ -235,13 +296,29 @@ class EstateLedgerTests(TestCase):
 
             # Stage protected edit and covering ledger entry without committing
             hook_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
-            cover_entry = sample_entry("EE-20261209-02", summary="Cover hook", files_touched=[".githooks/pre-push"])
+            cover_entry = sample_entry("EE-20261209-153000ab", summary="Cover hook", files_touched=[".githooks/pre-push"])
             jsonl.write_text(jsonl.read_text(encoding="utf-8") + json.dumps(cover_entry) + "\n", encoding="utf-8")
             md.write_text(el.render_markdown([init_entry, cover_entry], None), encoding="utf-8")
             subprocess.run(["git", "add", ".githooks/pre-push", "ledger/estate-edits.jsonl", "ledger/ESTATE-EDITS-LEDGER.md"], cwd=repo, check=True, capture_output=True)
 
             ok, report = el.check_ledger(jsonl, md, diff_against="HEAD", repo_root=repo, rule_ledger_path=repo / "ledger" / "rule-ledger.jsonl")
             self.assertTrue(ok, report)
+
+            # Edits to an existing legacy row do not turn its ID into a new ID.
+            edited_history = {**init_entry, "summary": "Edited historical description"}
+            rows = (edited_history, cover_entry)
+            jsonl.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            ok, report = el.check_ledger(jsonl, None, diff_against="HEAD", changed_files=[], repo_root=repo)
+            self.assertTrue(ok, report)
+
+            # A second legacy ID is rejected even when coverage checks are disabled.
+            legacy = sample_entry("EE-20261209-02", files_touched=["example.mjs"])
+            with jsonl.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(legacy) + "\n")
+            ok, report = el.check_ledger(jsonl, None, diff_against="HEAD", changed_files=[], repo_root=repo)
+            self.assertFalse(ok, report)
+            self.assertEqual(len(report["errors"]), 1, report)
+            self.assertIn("New ledger id EE-20261209-02 uses legacy format", report["errors"][0])
 
 
 if __name__ == "__main__":
