@@ -10,6 +10,12 @@ exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),env)
 resolve=env['selected_checkout_path']
 
 class Paths(unittest.TestCase):
+    def test_clinical_instructions_are_explicitly_allowed(self):
+        lists = [x for x in ast.walk(tree) if isinstance(x, ast.List)
+                 and any(isinstance(v, ast.Constant) and v.value == 'chat-preferences.md' for v in x.elts)]
+        self.assertEqual(len(lists), 1)
+        self.assertIn('clinical-rag-agent-keys.md', ast.literal_eval(lists[0]))
+
     def test_selected_worktree_content_not_live_content(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout=Path(directory)/'isolated';checkout.mkdir()

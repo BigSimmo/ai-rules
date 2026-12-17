@@ -131,7 +131,7 @@ try:
         'repository_rule_targets.py', 'test-repository-rule-targets.py', 'test-shared-safeguards.mjs',
         'test-audit-repairs.mjs', 'test-unknown-context.mjs', 'test-explicit-publication.mjs',
         'test-guard-envelopes.mjs', 'test-refresh-manifest.py', 'archive/rules-history-2026-10.md',
-        'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
+        'clinical-rag-agent-keys.md', 'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
         'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
         'review-2026-10-01.md', 'token-habits-cheat-sheet.md', 'claude-operating-reference.md',
         'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
