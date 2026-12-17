@@ -35,6 +35,9 @@ jobs:
           python -B test-document-drafts.py
           python -B test-diagnose-agent-config.py
           python -B openclaw/test_digest.py
+      # The separate InstalledConverterChecks suite requires a configured host.
+      - name: Offline document intake and index recovery
+        run: python -B openclaw/test_intake.py IntakeChecks
       - name: Native skill publication fixtures
         if: runner.os == 'Windows'
         run: python -B test-skill-install.py
