@@ -238,6 +238,12 @@ class InstructionRefreshTests(unittest.TestCase):
             self.assertNotIn(key, state['pending'])
 
 
+    def test_follow_up_includes_unverified_installations_and_respects_pauses(self):
+        rows = {key: {"status": key, "native_runtime": "unverified"}
+                for key in ("pending", "installed", "drift", "manual-pause")}
+        rows["ok"] = {"status": "verified", "native_runtime": "verified"}
+        self.assertEqual(refresh.follow_up(rows), ["pending", "installed", "drift"])
+
     def test_missing_cloud_proof_retains_drift_and_nonzero_result(self):
         drift = 'Hermes Cloud published text differs'
         path = self.home/'latest.json'

@@ -249,7 +249,12 @@ def check_stop():
         raise RuntimeError('owner stop')
 
 
-def run(preview=False):
+def follow_up(records):
+    return [name for name, row in records.items()
+            if row["status"] != "manual-pause" and row.get("native_runtime") != "verified"]
+
+
+def run(preview=False, *, probe_cloud=False):
     check_stop()
     now = datetime.now(PERTH)
     period = week(now)
@@ -287,14 +292,16 @@ def run(preview=False):
         except (ValueError, OSError, subprocess.SubprocessError):
             issues.append('weekly source review incomplete')
     from fleet import inventory
-    state['fleet'] = inventory(revision, local_receipt={'revision':revision, 'checked_at':now.isoformat(), 'sections':flags})
+    check_stop()
+    state['fleet'] = inventory(revision, probe_cloud=probe_cloud and not preview and bool(flags),
+                               local_receipt={'revision':revision, 'checked_at':now.isoformat(), 'sections':flags})
     for client, record in state['fleet'].items():
         if record['status'] == 'drift':
             issues.append(client+' published text differs')
     if revision != 'unverified' and flags and not preview:
         packet = {'revision': revision, 'instructions': REMOTE.removesuffix('.git')+'/blob/'+revision+'/core.md',
                   'action': 'Compare only shared text. Preserve local protections. Verify in a fresh session.',
-                  'routes': [n for n,r in state['fleet'].items() if r['status']=='pending']}
+                  'routes': follow_up(state['fleet'])}
         save(STATE/'manual-review.json', packet)
     for filename, _, category in state.get('wording', []):
         issues.append(filename+' '+category)
@@ -311,7 +318,7 @@ def run(preview=False):
     summary = (f'JOSA-704 · {now.date()} Perth. Published revision {revision[:12]}. '
                f'{count}/{total_sections} managed sections match on disk. {len(updated)} files updated. '
                f'{len(issues)} local exceptions. Fresh session loading requires native evidence. '
-               f"{len(state['fleet'])} delivery routes reviewed. See local receipt for pending routes. Pauses preserved.")
+               f"{len(state['fleet'])} routes reviewed. {len(follow_up(state['fleet']))} lack native verification excluding manual pauses.")
     print(summary)
     print(json.dumps(flags))
     if preview:
@@ -339,7 +346,7 @@ def main():
     delivery.safe_path(STATE)
     STATE.mkdir(parents=True, exist_ok=True)
     with delivery.lock(STATE/'active.lock'):
-        return run()
+        return run(probe_cloud=True)
 
 
 if __name__ == '__main__':
