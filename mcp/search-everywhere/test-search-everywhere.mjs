@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache, isExplicitlyCleanPhiFlags, isCloudSafeClinicalRagRecord } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
 import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 import { makeNameIndex, walkNames } from './name-index.mjs';
@@ -777,6 +777,32 @@ test('17 Dec: clinical_rag cloud door enforces bucket_filter public_only, fail-c
       phi_flags: ['umrn_hit'],
     },
     {
+      doc_id: 'b1-missing-phi-doc',
+      title: 'B1 Missing PHI Flags',
+      text: 'Missing phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-02',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+    },
+    {
+      doc_id: 'b1-null-phi-doc',
+      title: 'B1 Null PHI Flags',
+      text: 'Null phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-03',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: null,
+    },
+    {
+      doc_id: 'b1-blank-phi-doc',
+      title: 'B1 Blank PHI Flags',
+      text: 'Empty-string phi_flags must fail closed on cloud.',
+      doc_date: '2026-01-04',
+      section_path: 'Section 1',
+      privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK',
+      phi_flags: '',
+    },
+    {
       doc_id: 'b2-doc',
       title: 'WA Health Internal SOP',
       text: 'Local health service procedure.',
@@ -808,7 +834,7 @@ test('17 Dec: clinical_rag cloud door enforces bucket_filter public_only, fail-c
   assert.equal(calls.length, 1);
   assert.equal(calls[0].args.bucket_filter, 'all');
   assert.equal(calls[0].opts.timeoutMs, 11_000);
-  assert.equal(localOut.results.length, 5);
+  assert.equal(localOut.results.length, 8);
   const b1Local = localOut.results.find(r => r.title === 'Public Clinical Guideline');
   assert.equal(b1Local.date, '2025-06-15T00:00:00.000Z');
   assert.equal(b1Local.path, 'Section 2 > Monitoring');
@@ -830,7 +856,7 @@ test('17 Dec: clinical_rag cloud door enforces bucket_filter public_only, fail-c
     assert.equal(r.phi_flags, undefined);
   }
 
-  // 3. Core post-adapter fail-closed guard drops raw non-B1 / non-empty phi_flags even when adapter returns them directly.
+  // 3. Core post-adapter fail-closed guard drops raw non-B1, non-empty phi_flags, and missing/null/blank phi_flags even when adapter returns them directly.
   const rawCloud = await runSearch(
     { query: 'guideline', sources: ['clinical_rag'] },
     {
@@ -840,14 +866,35 @@ test('17 Dec: clinical_rag cloud door enforces bucket_filter public_only, fail-c
       adapters: {
         clinical_rag: async () => [
           { title: 'Clean B1', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: 0 },
+          { title: 'Clean B1 String Zero', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '0' },
+          { title: 'Clean B1 Empty JSON Array', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '[]' },
+          { title: 'Clean B1 False', snippet: 'safe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: false },
           { title: 'Missing Bucket', snippet: 'unsafe' },
           { title: 'B2 Leak', snippet: 'unsafe', privacy_bucket: 'BUCKET_2_WA_HEALTH_SOP_LOCAL', phi_flags: 0 },
           { title: 'PHI Flagged', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: ['name'] },
+          { title: 'Missing PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK' },
+          { title: 'Null PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: null },
+          { title: 'Blank PHI Flags', snippet: 'unsafe', privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: '   ' },
         ],
       },
     },
   );
-  assert.deepEqual(rawCloud.results.map(r => r.title), ['Clean B1']);
-  assert.equal(rawCloud.dropped.patient, 1);
+  assert.deepEqual(rawCloud.results.map(r => r.title).sort(), [
+    'Clean B1',
+    'Clean B1 Empty JSON Array',
+    'Clean B1 False',
+    'Clean B1 String Zero',
+  ]);
+  assert.equal(rawCloud.dropped.patient, 4);
   assert.equal(rawCloud.dropped.excluded_path, 2);
+
+  // 4. Direct helper boundary checks: require an explicitly supported clean phi_flags value.
+  for (const clean of [0, false, [], '0', 'false', '[]', ' [] ', 'FALSE']) {
+    assert.equal(isExplicitlyCleanPhiFlags(clean), true, `clean: ${JSON.stringify(clean)}`);
+    assert.equal(isCloudSafeClinicalRagRecord({ privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: clean }), true);
+  }
+  for (const unsafe of [undefined, null, '', '   ', true, 1, -1, Number.NaN, ['umrn'], '1', 'true', 'null', '{}', {}]) {
+    assert.equal(isExplicitlyCleanPhiFlags(unsafe), false, `unsafe: ${String(unsafe)}`);
+    assert.equal(isCloudSafeClinicalRagRecord({ privacy_bucket: 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK', phi_flags: unsafe }), false);
+  }
 });

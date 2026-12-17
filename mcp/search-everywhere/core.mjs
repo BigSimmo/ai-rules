@@ -153,15 +153,20 @@ function cacheSet(key, value, now) {
 
 export const CLINICAL_RAG_PUBLIC_BUCKET = 'BUCKET_1_PUBLIC_LITERATURE_COLAB_OK';
 
-export function hasNonEmptyPhiFlags(phiFlags) {
-  if (phiFlags === undefined || phiFlags === null || phiFlags === 0 || phiFlags === false || phiFlags === '') return false;
-  if (Array.isArray(phiFlags)) return phiFlags.length > 0;
-  if (typeof phiFlags === 'number') return phiFlags !== 0;
+export function isExplicitlyCleanPhiFlags(phiFlags) {
+  if (phiFlags === 0 || phiFlags === false) return true;
+  if (Array.isArray(phiFlags)) return phiFlags.length === 0;
   if (typeof phiFlags === 'string') {
     const s = phiFlags.trim().toLowerCase();
-    return s !== '' && s !== '0' && s !== 'false' && s !== '[]';
+    return s === '0' || s === 'false' || s === '[]';
   }
-  return true;
+  return false;
+}
+
+export function hasNonEmptyPhiFlags(phiFlags) {
+  if (phiFlags === undefined || phiFlags === null) return false;
+  if (typeof phiFlags === 'string' && phiFlags.trim() === '') return false;
+  return !isExplicitlyCleanPhiFlags(phiFlags);
 }
 
 export function isCloudSafeClinicalRagRecord(record) {
@@ -169,7 +174,7 @@ export function isCloudSafeClinicalRagRecord(record) {
     record &&
     typeof record === 'object' &&
     record.privacy_bucket === CLINICAL_RAG_PUBLIC_BUCKET &&
-    !hasNonEmptyPhiFlags(record.phi_flags)
+    isExplicitlyCleanPhiFlags(record.phi_flags)
   );
 }
 
@@ -268,8 +273,11 @@ export async function runSearch(rawArgs, {
     for (const raw of r.items) {
       if (!raw || typeof raw !== 'object') continue;
       if (r.name === 'clinical_rag' && door === 'cloud' && !isCloudSafeClinicalRagRecord(raw)) {
-        if (hasNonEmptyPhiFlags(raw.phi_flags)) dropped.patient += 1;
-        else dropped.excluded_path += 1;
+        if (hasNonEmptyPhiFlags(raw.phi_flags) || (raw.privacy_bucket === CLINICAL_RAG_PUBLIC_BUCKET && !isExplicitlyCleanPhiFlags(raw.phi_flags))) {
+          dropped.patient += 1;
+        } else {
+          dropped.excluded_path += 1;
+        }
         continue;
       }
       if (isExcludedPath(raw.title, raw.link, raw.path)) { dropped.excluded_path += 1; continue; }
