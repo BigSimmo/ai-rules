@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createMonitor } from './core.mjs';
 import { createCard, readCard, recordDecision, setOff, paths, decisionFromWords, needsPhoneCode, readAnswer } from './approvals.mjs';
 import { createPhoneCode, hotp, totp, stepAt, splitCode, base32Encode, base32Decode, checkCode, setup as phoneSetup, secretPath } from './phone-code.mjs';
-import { handleRpc, filterReply, createHttpServer } from './server.mjs';
+import { handleRpc, filterReply, createHttpServer, PROTOCOL_VERSIONS, loadOrCreateToken, tokenPath } from './server.mjs';
 import { run as approveCli } from './approve.mjs';
 
 const FAKE_NAME = 'Jane Citizen';
@@ -493,6 +493,65 @@ test('HTTP: token required, loopback Host only, no browser Origin', async () => 
   } finally {
     server.close();
   }
+});
+
+test('HTTP stateless MCP 2026-07-28: no session needed, an obsolete session id is ignored, DELETE is 200', async () => {
+  const { mon } = setup();
+  const token = ['made-up', 'test', 'token', 'not-a-secret'].join('-');
+  const server = createHttpServer(mon, { token });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const rpc = (msg, headers = {}) => fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { ...auth, ...headers }, body: JSON.stringify(msg) });
+  try {
+    assert.equal(PROTOCOL_VERSIONS[0], '2026-07-28');
+    const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2026-07-28' } });
+    assert.equal(init.status, 200);
+    assert.equal((await init.json()).result.protocolVersion, '2026-07-28');
+    assert.ok(init.headers.get('mcp-session-id'), 'legacy clients still get a session id on initialize');
+    const old = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+    assert.equal((await old.json()).result.protocolVersion, '2025-06-18');
+    const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    assert.equal(list.status, 200);
+    assert.ok((await list.json()).result.tools.length >= 1);
+    const obsolete = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { 'Mcp-Session-Id': 'deadbeef-obsolete' });
+    assert.equal(obsolete.status, 200);
+    const oBody = await obsolete.json();
+    assert.ok(oBody.result.tools.length >= 1);
+    assert.ok(!oBody.result.tools.some(t => t.name === 'pc_close_program'), 'an obsolete session does not widen scope');
+    const ping = await rpc({ jsonrpc: '2.0', id: 4, method: 'ping' }, { 'Mcp-Session-Id': 'deadbeef-obsolete' });
+    assert.equal(ping.status, 200);
+    const call = await rpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'pc_connectors_status', arguments: {} } });
+    assert.equal(call.status, 200);
+    assert.ok((await call.json()).result.content);
+    const del = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'DELETE', headers: { ...auth, 'Mcp-Session-Id': 'deadbeef-obsolete' } });
+    assert.equal(del.status, 200);
+    const delNoAuth = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'DELETE', headers: { 'Mcp-Session-Id': 'x' } });
+    assert.equal(delNoAuth.status, 401);
+    assert.equal((await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/list' }, { Authorization: 'Bearer wrong', 'Mcp-Session-Id': 'deadbeef-obsolete' })).status, 401);
+  } finally {
+    server.close();
+  }
+});
+
+test('token is read with the Python DPAPI helper (no PowerShell), with PowerShell only as the fallback', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-token-'));
+  const helper = path.join(dir, 'fast_cred_helper.py');
+  writeFileSync(helper, '# stand-in');
+  const env = { ...process.env, PC_MONITOR_DIR: dir, PC_MONITOR_CRED_HELPER: helper };
+  writeFileSync(tokenPath(env), 'stand-in for the DPAPI file');
+  const calls = [];
+  const viaHelper = loadOrCreateToken(env, (cmd, args, opts) => { calls.push(cmd); assert.equal(opts.stdio[0], 'ignore'); return 'helper-value\n'; });
+  assert.equal(viaHelper, 'helper-value');
+  assert.deepEqual(calls, ['python']);
+  calls.length = 0;
+  const viaFallback = loadOrCreateToken(env, cmd => { calls.push(cmd); if (cmd === 'python') throw new Error('no python'); return 'ps-value'; });
+  assert.equal(viaFallback, 'ps-value');
+  assert.deepEqual(calls, ['python', 'powershell.exe']);
+  calls.length = 0;
+  const noHelper = loadOrCreateToken({ ...env, PC_MONITOR_CRED_HELPER: path.join(dir, 'missing.py') }, cmd => { calls.push(cmd); return 'ps-value'; });
+  assert.equal(noHelper, 'ps-value');
+  assert.deepEqual(calls, ['powershell.exe']);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

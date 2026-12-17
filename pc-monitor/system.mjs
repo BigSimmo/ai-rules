@@ -93,8 +93,16 @@ export function windowsSystem({ env = process.env } = {}) {
     outlook: () => ps(OUTLOOK_PS, { timeout: 30_000 }),
     serviceState: async name => {
       if (!SAFE_SERVICE_RE.test(name)) return null;
-      const r = await ps(`$s = Get-Service -Name '${name}' -ErrorAction SilentlyContinue; if ($s) { ([string]$s.Status) | ConvertTo-Json } else { 'null' }`);
-      return r;
+      // Native sc.exe (<50 ms) instead of a PowerShell Get-Service spawn. Returns e.g. 'Running' / 'Stopped', or null.
+      return await new Promise(resolve => {
+        execFile('sc.exe', ['query', name], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+          if (err || !stdout) return resolve(null);
+          const m = stdout.match(/STATE\s*:\s*\d+\s+([A-Za-z_]+)/i);
+          if (!m) return resolve(null);
+          const s = m[1].toLowerCase();
+          resolve(s.charAt(0).toUpperCase() + s.slice(1));
+        });
+      });
     },
     portListening: port => new Promise(resolve => {
       const s = net.connect({ host: '127.0.0.1', port: Number(port) });
