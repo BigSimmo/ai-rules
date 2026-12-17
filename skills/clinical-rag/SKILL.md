@@ -1,6 +1,10 @@
 ---
 name: clinical-rag
 description: "Query Josh's 4,000+ doc clinical OCR/RAG library (WA Health SOPs, MHA 2014, dosing) via clinical-rag MCP first."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-17 antigravity: reconciled canonical skill and verified via sync_delivery"
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)

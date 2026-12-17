@@ -1,6 +1,10 @@
 ---
 name: browser-use-cloud
 description: "Run Browser Use Cloud (josh-shared) with 1Password auth and phone-friendly handover across local/cloud agents."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-17 antigravity: reconciled canonical skill and verified via sync_delivery"
 ---
 
 # Browser Use Cloud (`josh-shared`) — Autonomous Playbook

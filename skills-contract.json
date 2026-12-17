@@ -107,7 +107,9 @@
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         ".grok/skills/remember/references/batch-export-runner.md",
         ".openclaw-windows-browser/skills/remember/references/batch-export-runner.md",
-        "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
+        "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/profiles/questions/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
         "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6",
@@ -115,7 +117,8 @@
         "2ec76a9b5d891f3d844da6d06cf86f8be38d5aa2b311401966ce55eb9a72dddb",
         "12235cf4c860dc293b33eb59d724b9cd2b8064b458ae8c2a6792be3a8520452b",
         "843a881b2e930a80ce412d4588bfd59fb6df71add8af8a2eaa94105e688cbde0"
-      ]
+      ],
+      "install_if_missing": true
     },
     {
       "name": "remember-hosts",
@@ -127,7 +130,9 @@
         ".grok/skills/remember/references/hosts.md",
         "hermes-cloud-mirror/skills/remember/references/hosts.md",
         ".codex/skills/remember/references/hosts.md",
-        ".openclaw-windows-browser/skills/remember/references/hosts.md"
+        ".openclaw-windows-browser/skills/remember/references/hosts.md",
+        "AppData/Local/hermes/profiles/joshmail/skills/remember/references/hosts.md",
+        "AppData/Local/hermes/profiles/questions/skills/remember/references/hosts.md"
       ],
       "known_previous_sha256": [],
       "install_if_missing": true
