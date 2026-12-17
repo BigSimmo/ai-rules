@@ -425,7 +425,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "831738d64699813b27fbf2bfc5ebefc5fb861b4e2c8a1cd334cf53ccbc8860c3"
+      "sha256": "c6a9bdb324dd738d26d31f4c446ea4a97a38a143afe008429d8450be1cbf4c78"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -576,7 +576,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "d5e91e08852bea49c4191fd7c9edf46fa8c34982d7e6d6394461c0f1d6a9b15c"
+      "sha256": "ab06dd924343ca4a8ccc0f79ac36fa9a353d91afb2015b06501637b358a668fd"
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
@@ -648,12 +648,12 @@
     {
       "path": "C:/Users/joshs/ai-rules/sync_delivery.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "6bf8a251c474b295974672d2275e09d574fee3d4811274f882d073749bb59b3e"
+      "sha256": "760749d286192c66e1882877bf4a19d64a109081200f21e6e2527d629ccb2f03"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-sync-delivery.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "64f89ff7192f37bcaf874f0f1237d493603502f58fd420689f2e159e5a58254e"
+      "sha256": "1a5bf396ad257193785c5fec219e8083042d81f9f4e43bdb796306f6b6a76ac3"
     },
     {
       "path": "C:/Users/joshs/ai-rules/check-root-budget.py",
@@ -718,7 +718,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
       "role": "reviewed_local_control_dependency",
-      "sha256": "c7c9f5b673ac68f6a3879fdf92ecdec2b67d889509b2ac44bcbc98cd72addd09"
+      "sha256": "26e174d03f72e879ed35fad9620f41186a522c48f6dfdd216bc604c352bea205"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",

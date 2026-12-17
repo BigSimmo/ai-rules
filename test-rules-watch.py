@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sync_delivery import marker, span
+from sync_delivery import lock, marker, span
 
 
 ROOT = Path(__file__).resolve().parent
@@ -229,7 +229,8 @@ class RulesWatch(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('live sync lock busy; no takeover', result.stdout)
         self.assertTrue(home_lock.is_dir())
-        self.assertFalse((self.repo / '.rules-sync-lock').exists())
+        with lock(self.repo / '.rules-sync-lock', timeout=0):
+            pass
 
     def alignment_fix(self):
         # Real alignment CLI, sync.sh, watcher and delivery. Stub only the unrelated
