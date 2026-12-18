@@ -149,7 +149,8 @@ Codex, `shared-guard-adapter.mjs` for the rest), before any other early exit.
 ahead and do this for me and merge both" for this PR and #341).** The five routes below that start a PC agent now mark
 Cloud work or refuse it. Scheduled jobs (`scheduled`) and direct launches of other agents (`other-agents`) are not
 covered here: they still rely on the gated command that creates them. The launchers live outside this repo, so `implementation/cloud-origin-marking/` keeps a patch of each live edit, and
-`test-cloud-origin-routes.mjs` checks each one on the PC (skipped where a launcher is absent):
+`test-cloud-origin-routes.mjs` checks the route contracts offline with synthetic tasks and a fake transport.
+The suite never starts installed launchers. See the [coverage limits](../implementation/cloud-origin-marking/README.md).
 
 | Route | Launcher | What it does |
 |---|---|---|

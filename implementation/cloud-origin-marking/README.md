@@ -2,8 +2,14 @@
 
 Spec: `docs/hermes-cloud-pc-shell-approval-spec.md`, "Origin marking". These launchers start PC agents and live
 outside git, so each live edit is kept here as a patch (unified diff against the file as it was). Backups of the
-originals are on the PC under `Backups\claude-work\cloud-origin-marking\20261213`. Checked by
-`test-cloud-origin-routes.mjs` (made-up data; each test is skipped where its launcher is absent).
+originals are on the PC under `Backups\claude-work\cloud-origin-marking\20261213`.
+
+Run `node --test test-cloud-origin-routes.mjs` with Node 24. The offline suite exercises the worker's origin
+lookup and adapter policy from the versioned JavaScript patches, current `cloud-intake.mjs`, the repository
+hook and shell gate. Only an in-memory recorder receives accepted tasks. The worker and sender patches
+predate the vital-only rule, so current dispatch decisions come from `startForTask()`. Python and PowerShell
+patches are checked as text with synthetic inputs for the corresponding intake decisions. This does not
+verify installed launchers, file I/O, process exit codes or delivery.
 
 | Patch | File on the PC | Route |
 |---|---|---|
