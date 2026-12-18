@@ -150,11 +150,17 @@ function Get-RulesFreshnessHealth {
 }
 
 if ($FunctionsOnly) { return }
+# The PC daily mirror and hourly tripwire share one installed Claude filter.
+# Other checkouts (including isolated fixtures) keep their own filter.
+$captureFilter = Join-Path $PSScriptRoot 'scripts/supermemory-capture-filter.mjs'
+if ($PSScriptRoot -eq (Join-Path $HOME 'ai-rules-sync')) {
+  $captureFilter = Join-Path $HOME 'ai-rules/scripts/supermemory-capture-filter.mjs'
+}
 # Guard tripwire (agent estate plan v6, stage 1.4): the hourly trigger runs only this part.
 if ($Tripwire) {
   # Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch; put it back
   # every run. Quiet; repairs and failures go to supermemory-patient-filter.log, and the daily run below alerts.
-  try { & node (Join-Path $PSScriptRoot 'scripts/supermemory-patient-filter.mjs') --ensure --quiet *> $null } catch { }
+  try { & node (Join-Path $PSScriptRoot 'scripts/supermemory-patient-filter.mjs') --filter $captureFilter --ensure --quiet *> $null } catch { }
   & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE
 }
 $ErrorActionPreference = 'Stop'
@@ -301,7 +307,7 @@ try {
 # plugin updates. Normal runs put it back (--ensure); -CheckOnly only reports. Critical when a copy stays unpatched.
 try {
   $smMode = if ($CheckOnly) { '--check' } else { '--ensure' }
-  $smOut = @(& node "$dir/scripts/supermemory-patient-filter.mjs" $smMode --quiet 2>&1)
+  $smOut = @(& node "$dir/scripts/supermemory-patient-filter.mjs" --filter $captureFilter $smMode --quiet 2>&1)
   if ($LASTEXITCODE -ne 0) { $critical += "Supermemory patient filter not in place, automatic saves may not be masked: $((@($smOut) | Select-Object -First 1))" }
 } catch { $critical += 'Supermemory patient filter check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
