@@ -66,6 +66,12 @@ class JournalTests(unittest.TestCase):
         for text in ['"b/config.yaml"', 'config.yaml.old:', 'config.yaml:stream']:
             self.assertIsNone(journal.ledger_agent([dict(row, change=text)], "config.yaml", 110))
 
+    def test_quoted_paths_are_atomic(self):
+        for quote in ('"', "'", chr(96)):
+            row = dict(id="3", ts=100, lane="test", change=f"edit {quote}other a/config.yaml{quote}: done")
+            self.assertIsNone(journal.ledger_agent([row], "a/config.yaml", 110))
+            self.assertEqual(journal.ledger_agent([row], "other a/config.yaml", 110), "test (3)")
+
     def test_exact_path(self):
         row = dict(id="1", ts=100, lane="test")
         for text in ["b/name.py", "name.py", "x/a/name.py", "a/name.py.old", "aa/name.py"]:
