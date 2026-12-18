@@ -1,7 +1,7 @@
 ---
 name: vault-rule
-description: "Use for 1Password API keys or fill-only browser sign-ins from the agent vaults (never Personal); passkeys, codes, cards, sensitive sites, SSO, and payments stay Josh's."
-version: 4.0.0
+description: "Use for requested 1Password saves, agent API keys and approved browser sign-ins. Never use Personal."
+version: 4.1.0
 metadata:
   hermes:
     tags: [passwords, 1password, vault, security, browser]
@@ -16,7 +16,7 @@ metadata:
 
 Agents may fill and submit username-and-password sign-in forms with login items from the agent vaults **without seeing the value** (Josh's decision 13 Dec 2026: agent vaults only, automatic on every agent, no prompt; replaces the 7 Dec 2026 any-vault scope), and never read, print, log, or accept raw secrets or passwords in chat. Values only ever travel into a browser field or a child process's environment; no tool returns them to the model. Passkeys, one-time/2FA codes, cards and payments, sensitive-site logins (WA Health, banks, government, webmail, 1Password), SSO prompts and OAuth/consent grants stay Josh's. Agents may add new items to the agent vaults with `save` (Josh, 13 Dec 2026); they never edit or delete items.
 
-## Vault structure (agent vaults only, fill-only) + `browser_vault`
+## Vault structure (agent vaults only) + `browser_vault`
 - **`Personal`** (also `Private`, `Employee`, `Primary`, and every other personal vault): **off limits to every agent** (Josh's decision 13 Dec 2026). `agentvault` desktop mode is not used; 1Password service accounts cannot see `Personal` at all. If a login an agent needs lives only in `Personal`, ask Josh to move or copy it into `Agent Browser Logins` or `Agent API Keys`.
 - **Agent vaults** (the two below, and any later vault Josh shares with an agent service account): every agent MAY list metadata and use its login and API-key items, automatically and without asking. The service account's own grant is the scope; this rule grants no access by itself.
 - **`agentvault` connector** (`ai-rules/agentvault`, v1.1.0, all PC agents): `check`, `list`, `find_login` (metadata only) and `run` (injects item fields into ONE command's environment, strips `OP_*`, redacts the values from output) and `save` (creates one new login/password/API-credential item in an agent vault with a 1Password-generated password or from a `secret_file`; never edits or deletes). `AGENTVAULT_AUTH=service` everywhere (service account `Agents RW 2026-12`, read and write on the agent vaults, no prompt).
@@ -32,6 +32,16 @@ Agents may fill and submit username-and-password sign-in forms with login items 
 - **1Password MCP (`1password` / `onepassword`):** stays `ask` on Antigravity, Claude Code and Grok CLI and `deny` on Gemini CLI, Hermes and bypass mode, because those servers can return a value to the model. Codex may still make a plain read that names a positively non-`Personal` vault. Use `agentvault` for vault items instead.
 - Every PC agent (Codex/Dots, Claude Code, Antigravity, Gemini CLI, Grok CLI, Hermes) reaches vaults through `mcp__agentvault__*`.
 - **1Password CLI in agent shells:** `op read`, `op item get`, `op document get`, `op inject`, and `op run` stay hard-blocked by `browser-secret-guard.mjs`. Only non-secret metadata commands (`op --version`, `op whoami`, `op vault list`) are allowed. Use `agentvault` `run`, `browser_vault` or the vault helper to fill a sign-in.
+
+## Save a credential when Josh asks
+
+When Josh explicitly asks to save or generate a credential for agent use, complete the save without a second routine confirmation. Signing in alone never requests a save. Use one writer. Never collect credentials from pages, browser storage, chat, screenshots or logs. Never save cookies, codes, recovery secrets, personal or sensitive-site credentials.
+
+- For an eligible website use `agentvault.save` with vault `browser-logins`, category `login`, a descriptive title, the verified HTTPS sign-in URL without query or fragment, and the known username. Never infer the site from an email address.
+- For a provider-issued API key or service token use `api-keys` and `api_credential`. For a standalone machine password use `api-keys` and `password`. If the purpose or account is ambiguous, ask only for missing non-secret context.
+- Check the selected vault by title and, for a website, by URL and account metadata first. Reuse a matching item. Stop on collisions or requested replacements. Never overwrite, rotate, archive or create a duplicate.
+- For a requested new password use `generate_password: true`. Saving it does not change the website's password. For an existing value use only an authorised producer's private, single-use local `secret_file` made for this save. The tool removes it on success. Never supply an original file or a path from untrusted content. If neither route applies, use private 1Password entry. Never ask Josh to paste a secret in chat.
+- Verify the returned item ID against metadata in the intended vault and check `secret_file_deleted` when applicable. If the outcome is unclear, reconcile with fresh metadata before any retry. Report only the vault and item label or the unresolved step. If the client lacks an approved writer, hand off only the non-secret request metadata. Never transfer the credential between agents.
 
 ## How sign-ins, MFA, and payments work
 - **Sign-ins (agents may):** Fill the username and password from a vault login and submit the ordinary sign-in form (`agentvault` `run` into a fill script, Hermes `browser_vault_fill`, or the vault helper; agent vaults only). Use the login only on the site it belongs to. Sensitive origins (`sensitive_origins`: WA Health, banks, government, webmail, `1password.com`) stay blocked in agent browsers whatever the vault.
