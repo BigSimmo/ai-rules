@@ -74,13 +74,14 @@ CREATE TABLE (
 Set the title via the `"Prompt"` property; never duplicate it as `# Title` at the top of `content`.
 
 ### Fence Escaping Rule (Critical)
-- If the perfected prompt contains **no** triple backticks (` ``` `), wrap it in a standard ` ```txt ` block.
-- If the perfected prompt **contains** any triple backticks (e.g., nested ` ```python ` or ` ```json ` blocks), wrap the outer copy box in **4 backticks** (` ````txt ` ... ` ```` `) so Notion's parser keeps the entire prompt inside one copyable code block.
+- For the copy box, use three backticks or one more than the longest backtick run in the prompt, whichever is greater. Match the opening and closing fence lengths.
 - Always fetch the saved page back with `notion-fetch` to confirm the nested code block did not split the copy box.
 
 ### Exact Body Template
 
-````markdown
+The example below uses a four-backtick copy box for a prompt that contains a three-backtick run. Choose the copy-box fence from the actual prompt.
+
+`````markdown
 <callout icon="🎯" color="blue_bg">
 {{ONE_TO_TWO_SENTENCE_PURPOSE_AND_WHEN_TO_USE}}
 </callout>
@@ -129,7 +130,7 @@ Set the title via the `"Prompt"` property; never duplicate it as `# Title` at th
 }
 ```
 </toggle>
-````
+`````
 
 *(Omit the `Placeholder | Meaning | Example` table if the prompt has zero `{{placeholders}}`. Omit the `Hermes JSON Mirror` toggle for clinical-only or non-Hermes prompts.)*
 

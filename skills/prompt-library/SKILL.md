@@ -36,7 +36,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 2. Recall Supermemory `josh_preferences` (plus the single verified project namespace if project-scoped) for durable style and domain constraints (Australian English, any active punctuation preferences such as zero semicolons/em dashes when requested, synthetic-only Ward Flow rules).
 
 ### Stage 3: Duplicate & Update Guard
-- **Same purpose exists in `Prompt Vault`:** Update that existing page in place. Move the prior prompt text into `<toggle color="gray">Original Draft & Improvements Made</toggle>`, update `Last Refined` to today's ISO date, and post an updated Supermemory card on the same `topic_key` starting with `Supersedes YYYY-MM-DD note:`.
+- **Same purpose exists in `Prompt Vault`:** Update that existing page in place. Move the prior prompt text into `<toggle color="gray">Original Draft & Improvements Made</toggle>`, update `Last Refined` to today's ISO date, and post the updated Supermemory card on the same `topic_key` using the Stage 5 replacement format.
 - **Distinct specialization (clearly different inputs/outputs):** Create a new `Prompt Vault` entry, add a `<mention url="...">Related Prompt</mention>` cross-reference in `Usage, Best-Fit Mode & Guardrails`, and state the boundary for when to use each.
 
 ### Stage 4: Perfection + Compaction Pass
@@ -54,8 +54,10 @@ Read `references/notion-schema-and-format.md` for exact IDs, properties, and syn
    - `josh_preferences` — general, clinical-template, or writing-style prompts
    - `codex_continuity` — general coding, agent, or meta-prompting workflows
    - `psychsift_engineering` / `wardflow_design` / `caring_contacts_engineering` / `communication_engineering` — project-scoped prompts (keep strictly isolated)
-   - Required format:
+   - New card
      `YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
+   - Replacement card
+     `YYYY-MM-DD. Supersedes <previous ISO date> note. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
 3. **Return:** Notion page link, Supermemory namespace/status, the ready-to-copy Perfected Prompt, and key refinements made.
 
 ## Notion Page-Shape Recipe (Required Order)
@@ -63,7 +65,7 @@ Read `references/notion-schema-and-format.md` for exact IDs, properties, and syn
 Set the page title in the `Prompt` database property; do not repeat `# Title` inside the body. Body blocks MUST appear in this exact order:
 
 1. **Purpose Callout:** `<callout icon="🎯" color="blue_bg">` with 1–2 sentences stating what the prompt achieves and when to use it.
-2. **Copy-Ready Prompt Box:** `#### Prompt` followed immediately by one fenced code block (` ```txt ` normally, or **4-backtick outer fence** ` ````txt ` whenever the prompt itself contains triple backticks) so Notion's native Copy button grabs the entire prompt in one click.
+2. **Copy-Ready Prompt Box:** `#### Prompt` followed immediately by one fenced `txt` block. Use matching fences of three backticks or one more than the longest backtick run in the prompt, whichever is greater. This keeps the entire prompt in one copyable block.
 3. **Inputs Table** *(include when `{{placeholders}}` exist; omit if none)*: 3-column pipe table `Placeholder | Meaning | Example`.
 4. **Collapsed Reference Toggles** *(Notion `<toggle color="gray">`, never HTML `<details>`)*:
    - `Usage, Best-Fit Mode & Guardrails`
@@ -78,7 +80,7 @@ Set the page title in the `Prompt` database property; do not repeat `# Title` in
 | "I don't know the Notion IDs, so search and improvise a subpage under Prompts" | Improvising subpages fragments prompts and drops `Prompt Vault` filters. Use `references/notion-schema-and-format.md`. |
 | "The user only gave a rough fragment or named a prompt, so save `[Insert prompt here]` as a Draft" | Draft placeholders pollute `Prompt Vault`. Inspect thread/repo context, run the Perfection Pass, or gather the text before writing. |
 | "Put a status/metadata callout and Purpose heading above the copy box" | Buries the Copy button below the fold. Put only the 1-line `🎯` callout above `#### Prompt`, and put metadata in properties and collapsed toggles. |
-| "Use HTML `<details><summary>` or triple backticks around nested code" | HTML `<details>` is not Notion-flavored Markdown, and triple backticks prematurely close nested ` ``` ` blocks. Use `<toggle color="gray">` and ` ````txt `. |
+| "Use HTML `<details><summary>` or triple backticks around nested code" | HTML `<details>` is not Notion-flavored Markdown, and a nested backtick run can close the copy box early. Use `<toggle color="gray">` and the fence length from the Page-Shape Recipe. |
 | "Ask the user whether to duplicate or merge an overlapping prompt first" | Same purpose updates the existing `Prompt Vault` page in place with the prior version archived in its toggle; only distinct scopes get a second linked page. |
 | "Skip slash-workflow sync because `.claude/commands` or `.codex/prompts` doesn't exist yet" | `scripts/sync_prompt_skill.py` creates missing target directories safely after checking for broken symlinks/junctions. |
 
@@ -86,7 +88,7 @@ Set the page title in the `Prompt` database property; do not repeat `# Title` in
 
 - An API key (`sk-...`) or token anywhere in the payload
 - Full prompt text or code snippet inside the Supermemory payload
-- Triple-backtick outer fence wrapping a prompt that contains ` ``` `
+- A copy-box fence at most as long as a backtick run inside the prompt
 - HTML `<details>` or `# Title` heading inside the Notion page body
 - Creating a second `Prompt Vault` page when an entry with the same purpose already exists
 - Returning without fetching the saved Notion page back to verify rendering
