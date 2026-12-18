@@ -65,7 +65,16 @@ class InventoryTests(unittest.TestCase):
         result = fleet.inventory(REVISION)
         self.assertLess(roster, result.keys())
         self.assertEqual(result["Grok Bot"]["status"], "manual-pause")
-        self.assertTrue(all(entry["pending_revision"] == REVISION for entry in result.values()))
+        excluded = {"Cursor GUI": "retired", "Notion custom agents": "docs-only"}
+        for name, entry in result.items():
+            if name in excluded:
+                self.assertEqual(entry["status"], excluded[name])
+                self.assertEqual(entry["installed"], "unverified")
+                self.assertEqual(entry["native_runtime"], "unverified")
+                self.assertIsNone(entry["pending_revision"])
+            else:
+                self.assertEqual(entry["pending_revision"], REVISION)
+        self.assertLessEqual(excluded.keys(), result.keys())
 
     def test_installed_requires_all_sections_and_current_readback(self):
         flags = {"josh-rules-core": "current", "codex-subagent-allocation": "current"}
