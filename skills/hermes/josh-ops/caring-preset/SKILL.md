@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [preset, caring-contacts, project, routing]
-    related_skills: [psychsift-preset, wardflow-preset, josh-github-pr-workflow, smart-agent-delegation]
+    related_skills: [psychsift-preset, wardflow-preset, josh-github-pr-workflow, delegation]
 ---
 
 # /caring preset

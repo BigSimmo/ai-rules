@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [review, second-model, josh-ops]
-    related_skills: [smart-agent-delegation, ci-diagnose, evidence-on-request]
+    related_skills: [delegation, ci-diagnose, evidence-on-request]
 ---
 
 # Review preset (second-model check)

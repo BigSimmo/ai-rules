@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [overnight, queue, kanban, josh-ops]
-    related_skills: [smart-agent-delegation, change-journal, review-preset, evidence-on-request]
+    related_skills: [delegation, change-journal, review-preset, evidence-on-request]
 ---
 
 # Overnight queue
