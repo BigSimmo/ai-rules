@@ -1,5 +1,5 @@
 """rules-batch.py in temporary folders with a fake Hermes store; nothing is sent, pushed or merged."""
-import importlib.util, json, os, shutil, sqlite3, subprocess, tempfile, time, unittest
+import importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
 from unittest.mock import patch
 from pathlib import Path
 
@@ -326,7 +326,8 @@ class Batch(unittest.TestCase):
         git('-C', str(root), '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base')
         git('clone', '--bare', str(root), str(origin))
         git('-C', str(root), 'remote', 'add', 'origin', str(origin))
-        proposal(self.props, 'a', ['One.'], ['Uno.'], detected=self.rb.now().strftime('%d %b %Y %H:%M'))
+        proposal(self.props, 'a', ['One.'], ['Uno.'], detected=self.rb.now().strftime('%d %b %Y %H:%M'),
+                 summary=r'Refresh `adapter.md` and C:\temp\notes, keep \t literal, café')
         self.rb.build()
         self.reply('approve all')
         self.rb.collect()
@@ -348,6 +349,12 @@ class Batch(unittest.TestCase):
                 if action == 'view':
                     data = dict(url=url, headRefOid=self.rb.current()['publication']['head'], isCrossRepository=False)
                     return subprocess.CompletedProcess(cmd, 0, json.dumps(data), '')
+                self.assertNotIn('--body', cmd)
+                body_path = Path(cmd[cmd.index('--body-file') + 1])
+                expected = self.rb.current()['publication']['body']
+                self.assertIn(r'Refresh `adapter.md` and C:\temp\notes, keep \t literal, café', expected)
+                self.assertEqual(body_path.read_bytes(), expected.encode('utf-8'))
+                self.addCleanup(lambda: self.assertFalse(body_path.exists()))
                 return subprocess.CompletedProcess(cmd, int(failed), url, '')
             return run(cmd, **kwargs)
 
@@ -388,6 +395,35 @@ class Batch(unittest.TestCase):
         self.assertIn('approved items changed', self.rb.apply())
         self.assertTrue(wt.exists())
         self.assertEqual(calls, ['regenerate', 'push'])
+
+    def test_body_cli_checks_bytes_without_echoing_the_file_or_path(self):
+        body = self.tmp / 'synthetic-private-name.md'
+        command = [sys.executable, str(HERE / 'tools' / 'pr_body.py'), str(body)]
+        good = 'synthetic-private-text `x` café\r\n'.encode()
+        for data, code in ((None, 1), (good, 0), (b'\xef\xbb\xbf' + good, 1),
+                           (good + b'\xff', 1), (good + b'\x07', 1)):
+            if data is not None:
+                body.write_bytes(data)
+            result = subprocess.run(command, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, code)
+            self.assertNotIn(b'synthetic-private', result.stderr + result.stdout)
+            self.assertEqual(body.read_bytes() if body.exists() else None, data)
+
+    def test_retry_rejects_control_characters_without_pushing(self):
+        wt, calls = self.publication_fixture('push')
+        batch = self.rb.current()
+        clean_body = batch['publication']['body']
+        for char in ('\x07', '\t', '\r', '\x00'):
+            with self.subTest(char=char):
+                batch['publication']['body'] = clean_body + f'Refreshes {char}dapter.md'
+                self.rb.save(batch)
+                with patch.object(self.rb, 'batch_git', wraps=self.rb.batch_git) as batch_git:
+                    self.assertIn(f'U+{ord(char):04X}', self.rb.apply())
+                self.assertFalse(any(call.args[0] == 'push' for call in batch_git.call_args_list))
+                self.assertEqual(self.rb.current(), batch)
+                self.assertEqual(calls, ['regenerate', 'push'])
+        self.assertTrue(wt.exists())
+        self.assertTrue((self.props / 'a.md').exists())
 
     def test_apply_refreshes_manifest_only_with_changed_declared_paths(self):
         wt_root = self.tmp / 'wtroot'; wt_root.mkdir()

@@ -102,7 +102,17 @@ If the local gateway SDK fails to load, status and alerts give a fixed explanati
 
 A rejected retrieval request leaves Supermemory retrieval unverified. A completed tool response reporting failure or missing the known fixture is a failed check. The repository's CI runs the alert and hosted collector fixture suites on pull requests and main updates.
 
-The same on-demand configuration read compares the global defaults with the checked policy chain `openai/gpt-6.2-sol` (or `openai/gpt-6.1-sol`) -> `openai/gpt-6-luna`, optionally then a `minimax/*` model, with every model in the chain in the global allowlist; it fails if `openrouter` appears in the chain, the allowlist or any agent override (Josh D12, 21 Nov 2026; Sol default 22 Nov 2026). A mismatch alerts without running a model. This comparison reads global defaults independently of agent overrides; it does not establish the model route currently selected by an agent. Successful failover and restart persistence require separate verification.
+The on-demand configuration check compares global defaults with the policy in `model-policy.json` (Josh D12, 21 Nov 2026, updated 22 Nov). A mismatch alerts without running a model.
+
+<!-- model-policy -->
+Allowed primary models are `openai/gpt-6.2-sol` or `openai/gpt-6.1-sol`.
+The first fallback must be `openai/gpt-6-luna`. Any additional fallbacks must use `minimax/*`.
+Every model in the global chain must appear in the allowlist. The check rejects `openrouter` in allowlist keys or agent model overrides.
+<!-- end model-policy -->
+
+After an authorised policy change, run `node openclaw/model-policy.mjs` from the repository root. Replace the marked blocks in `hosted_health.mjs` and this guide with the output. Run `node --test openclaw/test_hosted_health.mjs` to check both copies. The installed collector needs no policy file at runtime.
+
+The check looks for the excluded provider in agent overrides. It cannot establish the route an agent selected. Successful failover and restart persistence require separate verification.
 
 The collector also reads health/configuration/plugin/skill metadata and checks retrieval of an existing synthetic fixture in `openclaw_josh` using existing Supermemory credits. It returns no memory content, raw errors, credentials, device payloads or configuration. Native scopes and pairings stay unchanged. The monitor expects Supermemory automatic capture and recall to be enabled. An explicitly disabled setting produces a failed setting check. Missing or malformed current metadata produces an unverified setting check. Automatic saving and per-turn skill selection remain unverified coverage gaps. Browser Handoff and hosted updater recovery are outside this check.
 

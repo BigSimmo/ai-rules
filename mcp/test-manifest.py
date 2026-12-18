@@ -178,10 +178,19 @@ class TestCheckMcpDrift(unittest.TestCase):
         spec.loader.exec_module(mod)
         cls.drift = mod
 
-    def _write_synthetic_home(self, home: Path, manifest: dict) -> None:
+    def _manifest(self, home: Path) -> Path:
+        path = home / "synthetic-baseline.json"
+        clients = {
+            cid: {"live_mcp_servers": {"enabled": ["example"], "disabled": ["inactive"]}}
+            for cid in self.drift.CLIENT_LOADERS
+        }
+        tools = {"example": {"cloud_endpoint": "https://secret.example.invalid"}}
+        path.write_text(json.dumps({"clients": clients, "tools": tools}), encoding="utf-8")
+        return path
+
+    def _write_synthetic_home(self, home: Path, manifest: dict, url_val: str = "") -> None:
         secret_tok = "sk-" + "synthetic-test-" + "0" * 16
         bearer_prefix = "Bear" + "er "
-        url_val = "https://secret.example.invalid/mcp?token=abc"
 
         def json_servers(cmeta: dict) -> dict:
             out = {}
@@ -222,12 +231,23 @@ class TestCheckMcpDrift(unittest.TestCase):
             h_lines.append(f'  {s}:\n    enabled: false\n    url: "{url_val}"')
         hermes_p.write_text("\n".join(h_lines) + "\n", encoding="utf-8")
 
-    def test_exact_match_and_zero_secret_leakage(self):
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    def test_checked_in_registration_names_match_without_endpoint_evidence(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)
-            self._write_synthetic_home(home, manifest)
+            self._write_synthetic_home(home, json.loads(MANIFEST_PATH.read_text(encoding="utf-8")))
             report = self.drift.audit_mcp_drift(home, MANIFEST_PATH, require_present=True)
+            self.assertTrue(report["ok"])
+            for entry in report["clients"]:
+                if entry["client"] in self.drift.CLIENT_LOADERS:
+                    self.assertEqual(entry["metadata_checked"], {"endpoint_host": 0, "tool_count": 0})
+
+    def test_exact_match_and_zero_secret_leakage(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            baseline = self._manifest(home)
+            self._write_synthetic_home(home, json.loads(baseline.read_text(encoding="utf-8")),
+                                       "https://secret.example.invalid/mcp?token=abc")
+            report = self.drift.audit_mcp_drift(home, baseline, require_present=True)
             self.assertTrue(report["ok"], report)
             self.assertEqual(report["drift_count"], 0)
             serialized = json.dumps(report)
@@ -235,10 +255,101 @@ class TestCheckMcpDrift(unittest.TestCase):
             self.assertNotIn("secret.example.invalid", serialized)
             self.assertNotIn("Bearer", serialized)
 
+    def test_metadata_drift_is_redacted_and_counted_once_per_client(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            baseline = self._manifest(home)
+            manifest = json.loads(baseline.read_text(encoding="utf-8"))
+            manifest["clients"]["codex"]["live_mcp_servers"]["metadata"] = {
+                "example": {"endpoint": "https://expected.invalid", "tool_count": 1}
+            }
+            baseline.write_text(json.dumps(manifest), encoding="utf-8")
+            config = home / ".codex/config.toml"
+            config.parent.mkdir()
+            # Even a catalog host cannot override a client-specific declaration.
+            config.write_text('[mcp_servers.example]\nurl = "https://user:marker@secret.example.invalid/private"\n'
+                              'tool_count = 0\n[mcp_servers.inactive]\nenabled = false\n', encoding="utf-8")
+            for flags, code in (([], 1), (["--json"], 1), (["--report-only"], 0)):
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(DRIFT_PATH), "--home", td, "--manifest", str(baseline), *flags],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, code)
+                self.assertEqual(proc.stderr, "")
+                for marker in (td, "synthetic-baseline", "config.toml", "marker", ".invalid", "private"):
+                    self.assertNotIn(marker, proc.stdout)
+                for field in ("endpoint_host", "tool_count"):
+                    self.assertIn(field, proc.stdout)
+                if "--json" in flags:
+                    report = json.loads(proc.stdout)
+                    self.assertEqual(report["drift_count"], 1)
+                    entry = next(c for c in report["clients"] if c["client"] == "codex")
+                    for field in ("endpoint_host", "tool_count"):
+                        self.assertEqual(entry["diff"][field], ["example"])
+                        self.assertEqual(entry["metadata_checked"][field], 1)
+
+    def test_only_explicit_comparable_metadata_counts(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            baseline = self._manifest(home)
+            manifest = json.loads(baseline.read_text(encoding="utf-8"))
+            manifest["tools"]["example"].update(tool_count=0)
+            manifest["tools"]["inactive"] = {"local_endpoint": "https://other.invalid", "tool_count": 1}
+            baseline.write_text(json.dumps(manifest), encoding="utf-8")
+            config = home / ".claude.json"
+            for url, count, coverage in (
+                ("https://SECRET.example.invalid.:8443/different", 0, 1),
+                ("https://[broken", False, 0),
+                ("https://example.invalid:bad", -1, 0),
+                ("https://${HOST}", None, 0),
+            ):
+                servers = {
+                    "example": {"httpUrl": url, "tool_count": count},
+                    "inactive": {"disabled": True, "command": "ignored", "tools": ["*"], "enabled_tools": []},
+                }
+                config.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+                report = self.drift.audit_mcp_drift(home, baseline)
+                self.assertTrue(report["ok"])
+                entry = next(c for c in report["clients"] if c["client"] == "claude_code")
+                self.assertEqual(entry["metadata_checked"], {"endpoint_host": coverage, "tool_count": coverage})
+                self.assertEqual(entry["metadata_total"], 2)
+
+    def test_catalog_host_drift_and_ambiguous_endpoints(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            baseline = self._manifest(home)
+            config = home / ".claude.json"
+            config.write_text(json.dumps({"mcpServers": {
+                "example": {"serverUrl": "https://different.invalid"}, "inactive": False,
+            }}), encoding="utf-8")
+            report = self.drift.audit_mcp_drift(home, baseline)
+            self.assertEqual(report["drift_count"], 1)
+            manifest = json.loads(baseline.read_text(encoding="utf-8"))
+            manifest["tools"]["example"].update(local_endpoint="https://local.invalid", host_binding="hybrid")
+            baseline.write_text(json.dumps(manifest), encoding="utf-8")
+            report = self.drift.audit_mcp_drift(home, baseline)
+            self.assertTrue(report["ok"])
+            entry = next(c for c in report["clients"] if c["client"] == "claude_code")
+            self.assertEqual(entry["metadata_checked"]["endpoint_host"], 0)
+
+    def test_missing_manifest_does_not_echo_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(DRIFT_PATH), "--home", td,
+                 "--manifest", str(Path(td) / "private-name.json"), "--json"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(proc.stderr, "")
+            self.assertNotIn(td, proc.stdout)
+            self.assertNotIn("private-name", proc.stdout)
+            self.assertFalse(json.loads(proc.stdout)["ok"])
+
     @unittest.skipUnless(importlib.util.find_spec("yaml"), "requires PyYAML")
     def test_malformed_hermes_yaml_reports_type_without_source(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)
+            baseline = self._manifest(home)
             config = home / "AppData/Local/hermes/config.yaml"
             config.parent.mkdir(parents=True)
             marker = "synthetic-yaml-marker"
@@ -248,7 +359,7 @@ class TestCheckMcpDrift(unittest.TestCase):
                 with self.subTest(mode=mode):
                     proc = subprocess.run(
                         [sys.executable, "-B", str(DRIFT_PATH), "--home", str(home),
-                         "--manifest", str(MANIFEST_PATH), *mode],
+                         "--manifest", str(baseline), *mode],
                         capture_output=True, text=True, check=False,
                     )
                     self.assertEqual(proc.returncode, 1)
@@ -265,20 +376,22 @@ class TestCheckMcpDrift(unittest.TestCase):
                         self.assertIn(f"ERROR ({error})", proc.stdout)
 
     def test_detects_extra_missing_and_disabled_flip_without_secrets(self):
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)
-            self._write_synthetic_home(home, manifest)
-            # Mutate ~/.claude.json: add rogue server, disable clinical-rag
+            baseline = self._manifest(home)
+            self._write_synthetic_home(home, json.loads(baseline.read_text(encoding="utf-8")),
+                                       "https://secret.example.invalid/mcp?token=abc")
+            # Mutate ~/.claude.json: add rogue server, disable example
             cj = home / ".claude.json"
             data = json.loads(cj.read_text(encoding="utf-8"))
             rogue_tok = "sk-" + "rogue-test-" + "9" * 16
             data["mcpServers"]["rogue-mcp"] = {"url": "https://rogue.example.invalid", "token": rogue_tok}
-            data["mcpServers"]["clinical-rag"]["disabled"] = True
+            data["mcpServers"]["example"]["disabled"] = True
+            data["mcpServers"]["https://rogue.example.invalid/path"] = {}
             cj.write_text(json.dumps(data), encoding="utf-8")
 
             proc = subprocess.run(
-                [sys.executable, "-B", str(DRIFT_PATH), "--home", str(home), "--manifest", str(MANIFEST_PATH), "--json"],
+                [sys.executable, "-B", str(DRIFT_PATH), "--home", str(home), "--manifest", str(baseline), "--json"],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -289,8 +402,9 @@ class TestCheckMcpDrift(unittest.TestCase):
             claude_entry = next(c for c in out["clients"] if c["client"] == "claude_code")
             self.assertEqual(claude_entry["status"], "DRIFT")
             self.assertIn("rogue-mcp", claude_entry["diff"]["extra_enabled"])
-            self.assertIn("clinical-rag", claude_entry["diff"]["missing_enabled"])
-            self.assertIn("clinical-rag", claude_entry["diff"]["extra_disabled"])
+            self.assertIn("[redacted]", claude_entry["diff"]["extra_enabled"])
+            self.assertIn("example", claude_entry["diff"]["missing_enabled"])
+            self.assertIn("example", claude_entry["diff"]["extra_disabled"])
             self.assertNotIn("rogue-test-", proc.stdout + proc.stderr)
             self.assertNotIn("rogue.example.invalid", proc.stdout + proc.stderr)
 

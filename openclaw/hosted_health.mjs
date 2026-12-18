@@ -67,18 +67,20 @@ function supermemoryRecallOk(recall) {
   return memories.some(memory => memory.content.includes('Cedar4827') && memory.content.includes('violet sprockets'));
 }
 
-// Josh D12 (21 Nov 2026, replaces the 20 Nov OpenRouter decision): no OpenRouter anywhere;
-// MiniMax is the only paid fallback allowed. Required: Sol primary, then luna, then optional minimax/* only.
+// Keep the installed collector self-contained. See README.md for regeneration.
+// Generated from model-policy.json by model-policy.mjs
+const PRIMARY_ALLOWED = ["openai/gpt-6.2-sol","openai/gpt-6.1-sol"];
+const FIRST_FALLBACK = "openai/gpt-6-luna";
 const PAID_ALLOWED = /^minimax\//i;
-const PRIMARY_ALLOWED = ['openai/gpt-6.2-sol', 'openai/gpt-6.1-sol'];
+const EXCLUDED_PROVIDER = /openrouter/i;
+// End generated model policy
 function chainOk(model) {
   if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
   if (typeof model?.primary !== 'string') return null;
   if (model.fallbacks !== undefined && (!Array.isArray(model.fallbacks) ||
       !model.fallbacks.every(fallback => typeof fallback === 'string'))) return null;
   const fallbacks = model.fallbacks ?? [];
-  // Josh 22 Nov 2026: Sol at medium is the default chat model (6.2 once the OpenClaw build supports it, 6.1 until then).
-  if (!PRIMARY_ALLOWED.includes(model.primary) || fallbacks[0] !== 'openai/gpt-6-luna') return false;
+  if (!PRIMARY_ALLOWED.includes(model.primary) || fallbacks[0] !== FIRST_FALLBACK) return false;
   return fallbacks.slice(1).every(id => PAID_ALLOWED.test(id));
 }
 function globalModelChainOk(agents) {
@@ -88,12 +90,12 @@ function globalModelChainOk(agents) {
   const models = defaults.models;
   if (models === undefined) return false;
   if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
-  if (Object.keys(models).some(id => /openrouter/i.test(id))) return false;
+  if (Object.keys(models).some(id => EXCLUDED_PROVIDER.test(id))) return false;
   if (![defaults.model.primary, ...defaults.model.fallbacks].every(id => Object.hasOwn(models, id))) return false;
-  // Per-agent overrides survive container restarts, so they must obey the same rule.
+  // Only the excluded provider is checked in per-agent overrides.
   for (const entry of Object.values(agents?.entries ?? agents?.list ?? {})) {
     if (entry?.model === undefined) continue;
-    if (/openrouter/i.test(JSON.stringify(entry.model))) return false;
+    if (EXCLUDED_PROVIDER.test(JSON.stringify(entry.model))) return false;
   }
   return true;
 }
