@@ -95,6 +95,14 @@ export function guardDecision(payload, { host = 'claude', env = process.env, pat
     if (targets.length && targets.every(target => intakeDecision({ origin, route, action: 'write', target }) === 'allow')) return { decision: 'allow' };
     return deny('This work came from Hermes Cloud: it may only change ordinary files inside a worktree under D:\\Worktrees (not agent, editor or git settings and hooks, and never the shell gate).');
   }
+  // Claude's cloud-origin Hub review may read only the fixed Paperclip issue.
+  if (host === 'claude' && input?.issueId === '1d8d34cd-3510-40ca-a6b7-622bcd6be3cf' &&
+      Object.hasOwn(input, 'issueId')) {
+    const fields = Object.keys(input).length;
+    if (name === 'mcp__paperclip__paperclipListDocuments' && fields === 1) return { decision: 'allow' };
+    if (name === 'mcp__paperclip__paperclipGetDocument' && fields === 2 && Object.hasOwn(input, 'key') &&
+        ['controls', 'overview'].includes(input.key)) return { decision: 'allow' };
+  }
   if (READ_TOOL_RE.test(name) || MCP_READ_RE.test(name) || MCP_REPLY_RE.test(name)) return { decision: 'allow' };
   return deny(`This work came from Hermes Cloud (${signal}); the ${name || 'unnamed'} tool is not on the list it may use. It may read, reply on the task board, change worktree files, or send a command to Josh's approval card.`);
 }
