@@ -23,3 +23,24 @@ test('Other issues, keys, fields, hosts and mutations stay outside the exception
     assert.equal(decision(method,read), 'deny');
   assert.equal(decision('GetDocument', read, 'hermes'), 'deny');
 });
+
+function wrapped(args, host = 'antigravity', name = 'call_mcp_tool') {
+  return guardDecision({toolCall:{name,args}}, {host,env:{PC_TASK_ORIGIN:'hermes-cloud'}}).decision;
+}
+const call = {ServerName:'paperclip',ToolName:'paperclipGetDocument',Arguments:{issueId,key:'overview'}};
+test('Antigravity can list the Hub and read only its review pair', () => {
+  assert.equal(wrapped({...call,ToolName:'paperclipListDocuments',Arguments:{issueId}}),'allow');
+  for (const key of ['controls','overview']) assert.equal(wrapped({...call,Arguments:{issueId,key}}),'allow');
+});
+test('Antigravity rejects wrong routes, mutations, ambiguous fields and wrong documents', () => {
+  for (const Arguments of [null,{},JSON.stringify(call.Arguments),{issueId,key:'other'},
+    {issueId:'other',key:'overview'},{...call.Arguments,extra:1}])
+    assert.equal(wrapped({...call,Arguments}),'deny');
+  for (const ToolName of ['paperclipListDocuments','paperclipUpsertIssueDocument','paperclipDeleteDocument',
+    'paperclipGetIssue',['paperclipGetDocument']]) assert.equal(wrapped({...call,ToolName}),'deny');
+  assert.equal(wrapped({...call,ServerName:'other'}),'deny');
+  assert.equal(wrapped({...call,serverName:'other'}),'deny');
+  assert.equal(wrapped(call,'claude'),'deny');
+  assert.equal(wrapped(call,'antigravity','run_command'),'deny');
+  assert.equal(decision('GetDocument',call.Arguments,'antigravity'),'deny');
+});
