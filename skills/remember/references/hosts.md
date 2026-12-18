@@ -3,7 +3,7 @@
 | Host / Route | Writable Spaces | Notes |
 |---|---|---|
 | Antigravity, Gemini CLI, Claude Code, Codex, Grok CLI, Hermes Cloud MCP, Copilot CLI and authenticated web or cloud clients | `josh_preferences` plus one verified project or `codex_continuity` when the commissioned route supports these spaces | Verify the route and scope first. Hold project notes whose writable space is unavailable or unverified. |
-| Hermes native provider on local or hosted clients | Approved `hermes` route | Use `supermemory_*` actions and include scope in the note. Hold project-isolated notes as `Blocked`. |
+| Hermes native provider on local or hosted clients | Approved `hermes` route | Use `supermemory-search`, `supermemory-save` and `supermemory-read-document` where listed. Some hosts expose `supermemory_search`, `supermemory_store` and `supermemory_read_document` instead. Use one exposed set and include scope in the note. Hold project-isolated notes as `Blocked`. |
 | OpenClaw | Approved `openclaw_josh` route | Use the active plugin. Hold project-isolated notes as `Blocked`. |
 
 Project spaces are `psychsift_engineering`, `wardflow_design` (synthetic only), `caring_contacts_engineering` and `communication_engineering`. Route each item in a standalone document to its verified project regardless of `cwd`, including documents that span several projects. Keep each note within one project. Use `josh_preferences` for shared preferences and `codex_continuity` for tooling, estate and confirmed projectless work. Skip `codex_continuity` recall for project sessions.
