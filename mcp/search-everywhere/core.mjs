@@ -301,7 +301,8 @@ export async function runSearch(rawArgs, {
         if (link && hasPatientData(title, snippet, link)) link = null;
         if (path && hasPatientData(title, snippet, path)) path = null;
       }
-      const item = { source: r.name, title, snippet, date, link };
+      // The selected adapter establishes provenance. Retrieved text and metadata cannot remove this label.
+      const item = { source: r.name, ...(r.name === 'github' && { contentTrust: 'untrusted' }), title, snippet, date, link };
       if (path) item.path = path;
       // Supermemory hits carry their space; a space name is a fixed label, never caller text.
       if (typeof raw.space === 'string' && /^[a-z0-9_-]{1,64}$/i.test(raw.space)) item.space = raw.space;

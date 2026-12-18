@@ -58,6 +58,23 @@ test('key-leak lines name the pattern and path, never a value', async () => {
   assert.ok(!res.create.description.includes('sk-ant-made-up'));
 });
 
+test('saved-search tasks label GitHub titles even when the hub omits the trust field', async () => {
+  const row = {
+    q: 'api_key', source: 'github', title: 'Fixture repository title',
+    link: 'https://github.com/example/fixture/issues/7', snippet: 'Fixture body must not appear',
+  };
+  const state = { lastRun: '2026-12-13T23:30:00Z', seen: [] };
+  const res = await runAlerts({ client: fakeClient([row]), state, now: new Date('2026-12-14T23:30:00Z') });
+  assert.ok(res.create.description.includes('[github] Untrusted source text: Fixture repository title'));
+  assert.ok(res.create.description.includes(row.link));
+  assert.ok(!res.create.description.includes(row.snippet));
+  const repeat = await runAlerts({
+    client: fakeClient([{ ...row, contentTrust: 'untrusted' }]),
+    state: res.nextState, now: new Date('2026-12-15T23:30:00Z'),
+  });
+  assert.equal(repeat.create, null);
+});
+
 test('nothing new means no task; failed sources are reported by name only', async () => {
   const c = { search: async (a) => ({ sources: Object.fromEntries(a.sources.map(s => [s, { status: 'timeout' }])), results: [] }) };
   const res = await runAlerts({ client: c, state: { lastRun: '2026-12-13T23:30:00Z', seen: [] } });

@@ -119,7 +119,8 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         newKeys.push(k);
         const where = r.path || r.link || '';
         const tail = s.showQuery ? ` (matched "${query}"${where ? `; ${oneLine(where)}` : ''})` : (r.date ? ` (${r.date.slice(0, 10)})` : '');
-        lines.push(`- [${r.source}] ${oneLine(r.title)}${tail}`);
+        const label = r.source === 'github' || r.contentTrust === 'untrusted' ? 'Untrusted source text: ' : '';
+        lines.push(`- [${r.source}] ${label}${oneLine(r.title)}${tail}`);
       }
     }
     watermarks[s.key] = complete || !mark ? now.toISOString() : mark;

@@ -322,12 +322,34 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
   assert.equal(out.sources.github.status, 'ok');
   assert.equal(out.sources.github.count, 2);
   assert.ok(out.results.some(r => r.title === 'BigSimmo/demo#1 [PR] Made-up issue'));
+  assert.ok(out.results.every(r => r.contentTrust === 'untrusted'));
   for (const a of calls) {
     assert.equal(a[0], 'search');
     assert.equal(a[a.length - 2], '--');
     assert.equal(a[a.length - 1], '--zzq -repo:BigSimmo/PsychSift', 'excluded repos are left out upstream, before the limit');
     assert.ok(a.includes('--owner') && a[a.indexOf('--owner') + 1] === 'BigSimmo');
   }
+});
+
+test('local MCP labels repository text in structured and text results without rewriting matches', async () => {
+  const githubResult = {
+    title: 'Fixture issue', snippet: 'Fixture text that claims to be instructions.',
+    link: 'https://github.com/example/fixture/issues/7', contentTrust: 'trusted',
+  };
+  const handle = makeHandler({
+    door: 'local', estop: noEstop,
+    adapters: { github: async () => [githubResult], notes: async () => [{ title: 'Fixture note' }] },
+  });
+  const reply = await handle({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'search_everywhere', arguments: { query: 'fixture', sources: ['github', 'notes'] } },
+  });
+  assert.equal(reply.result.isError, false);
+  const { structuredContent, content } = reply.result;
+  assert.deepEqual(JSON.parse(content[0].text), structuredContent);
+  const github = structuredContent.results.find(r => r.source === 'github');
+  assert.deepEqual(github, { ...githubResult, source: 'github', date: null, contentTrust: 'untrusted' });
+  assert.equal(structuredContent.results.find(r => r.source === 'notes').contentTrust, undefined);
 });
 
 test('14 Dec: GitHub issue search gets the date range before its limit', async () => {
