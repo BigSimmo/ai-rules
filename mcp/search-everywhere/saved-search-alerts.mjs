@@ -14,15 +14,17 @@
  * Run: node saved-search-alerts.mjs [--dry-run]   (--dry-run prints counts only and writes nothing)
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paperclipIssueKey } from './core.mjs';
 
 export const PAPERCLIP_COMPANY_ID = '9ce3e1b6-321c-44a2-9d62-f9a2956dbf01';
 export const AGENT_OPS_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea';
 export const HUB = 'http://127.0.0.1:8746';
 export const MAX_LINES_PER_ALERT = 40;
+export const UNCONFIRMED_CREATE = Symbol('unconfirmed alert creation');
 
 export const SAVED_SEARCHES = Object.freeze([
   {
@@ -57,30 +59,60 @@ export const DEFAULT_STATE = path.join(LOCAL, 'search-everywhere', 'saved-alerts
 export const resultKey = (search, r) =>
   createHash('sha256').update([search, r.source, r.title || '', r.link || r.path || r.id || r.date || ''].join('\u0000')).digest('hex').slice(0, 32);
 
+export function recordAlertReceipt(state, created) {
+  const key = paperclipIssueKey(created?.id);
+  if (!key) return state;
+  const keys = new Set(state.ownAlertKeys || []);
+  keys.add(key);
+  return { ...state, ownAlertKeys: [...keys].slice(-5000) };
+}
+
 // Perth has no daylight saving: AWST is UTC+8 all year.
 export const awstDate = (d = new Date()) => new Date(d.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
 
-async function rpc(url, method, params, { fetchImpl = fetch, timeoutMs = 90_000 } = {}) {
+async function rpc(url, method, params, { fetchImpl = fetch, timeoutMs = 90_000, missingReceiptOk = false } = {}) {
   const resp = await fetchImpl(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const text = await resp.text();
   if (!resp.ok) throw new Error(`${new URL(url).pathname} HTTP ${resp.status}`);
+  const text = await resp.text().catch(err => {
+    if (!missingReceiptOk) throw err;
+    return '';
+  });
   const m = text.match(/\{[\s\S]*\}/);
-  const body = m ? JSON.parse(m[0]) : {};
+  let body = {};
+  try { if (m) body = JSON.parse(m[0]); }
+  catch (err) {
+    if (!missingReceiptOk) throw err;
+    return UNCONFIRMED_CREATE;
+  }
   if (body.error) throw new Error(`${method}: ${body.error.message || 'error'}`);
-  const content = body.result?.content?.find(c => c.type === 'text')?.text;
+  const content = Array.isArray(body.result?.content) ? body.result.content.find(c => c.type === 'text')?.text : undefined;
   if (body.result?.isError) throw new Error(`${method}: ${String(content || 'tool error').slice(0, 200)}`);
-  return content ? JSON.parse(content) : body.result;
+  if (missingReceiptOk && paperclipIssueKey(body.result?.structuredContent?.id)) {
+    return body.result.structuredContent;
+  }
+  if (content) {
+    try {
+      const parsed = JSON.parse(content);
+      if (!missingReceiptOk || body.result.isError === false || paperclipIssueKey(parsed?.id)) return parsed;
+    }
+    catch (err) { if (!missingReceiptOk) throw err; }
+  }
+  const result = body.result?.structuredContent ?? body.result;
+  if (missingReceiptOk && body.result?.isError !== false && !paperclipIssueKey(result?.id)) {
+    return UNCONFIRMED_CREATE;
+  }
+  return result;
 }
 
 export function makeHubClient({ hub = HUB, fetchImpl = fetch } = {}) {
   return {
     search: args => rpc(`${hub}/search?client=saved-search-alerts`, 'tools/call', { name: 'search_everywhere', arguments: args }, { fetchImpl }),
-    createTask: args => rpc(`${hub}/paperclip/codex`, 'tools/call', { name: 'paperclipCreateIssue', arguments: args }, { fetchImpl }),
+    createTask: args => rpc(`${hub}/paperclip/codex`, 'tools/call', { name: 'paperclipCreateIssue', arguments: args }, { fetchImpl, missingReceiptOk: true }),
   };
 }
 
@@ -88,6 +120,7 @@ const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
 
 export async function runAlerts({ client, state, now = new Date(), searches = SAVED_SEARCHES }) {
   const seen = new Set(state.seen || []);
+  const ownAlertKeys = new Set(Array.isArray(state.ownAlertKeys) ? state.ownAlertKeys : []);
   const first = !state.lastRun;
   // Each search keeps its own watermark, moved on only when every query and source of that search answered, so an
   // outage is searched again next run instead of skipped (Codex review, ai-rules 400). Seen hashes stop repeats.
@@ -113,20 +146,22 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         if (st.status !== 'ok' && st.status !== 'excluded') { problems.push(`${s.key}/${src}: ${st.status}`); complete = false; }
       }
       for (const r of out.results || []) {
+        if (r.source === 'paperclip' && ownAlertKeys.has(r.paperclipIssueKey)) continue;
         const k = resultKey(s.key, r);
         if (seen.has(k)) continue;
         seen.add(k);
         newKeys.push(k);
         const where = r.path || r.link || '';
         const tail = s.showQuery ? ` (matched "${query}"${where ? `; ${oneLine(where)}` : ''})` : (r.date ? ` (${r.date.slice(0, 10)})` : '');
-        lines.push(`- [${r.source}] ${oneLine(r.title)}${tail}`);
+        const label = r.source === 'github' || r.contentTrust === 'untrusted' ? 'Untrusted source text: ' : '';
+        lines.push(`- [${r.source}] ${label}${oneLine(r.title)}${tail}`);
       }
     }
     watermarks[s.key] = complete || !mark ? now.toISOString() : mark;
     if (lines.length) sections.push({ label: s.label, lines });
   }
   const total = sections.reduce((n, x) => n + x.lines.length, 0);
-  const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000) };
+  const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000), ownAlertKeys: [...ownAlertKeys] };
   if (first || !total) return { create: null, total, first, problems: [...new Set(problems)], nextState };
   const date = awstDate(now);
   const body = [
@@ -141,21 +176,57 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   };
 }
 
+const readCheckpoint = file => existsSync(file) ? readFileSync(file, 'utf8') : null;
+
+// Reserve before sending. An interrupted or ambiguous write must be reconciled
+// against the board before the next send. Store only hashes and checkpoint data.
+export async function checkpointAlerts(statePath, original, res, client) {
+  const pending = statePath + '.pending';
+  const staged = statePath + '.staged';
+  mkdirSync(path.dirname(statePath), { recursive: true });
+  const requestHash = res.create ? createHash('sha256').update(JSON.stringify(res.create)).digest('hex') : null;
+  try {
+    writeFileSync(pending, JSON.stringify({ requestHash, nextState: res.nextState }),
+      { flag: 'wx', mode: 0o600, flush: true });
+  } catch (err) {
+    if (err.code === 'EEXIST') return 'pending';
+    throw err;
+  }
+  if (readCheckpoint(statePath) !== original) {
+    unlinkSync(pending);
+    return 'superseded';
+  }
+  let next = res.nextState;
+  if (res.create) {
+    let created;
+    try { created = await client.createTask(res.create); }
+    catch { return 'pending'; }
+    if (created === UNCONFIRMED_CREATE) return 'pending';
+    next = recordAlertReceipt(next, created);
+  }
+  writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
+  renameSync(staged, statePath);
+  unlinkSync(pending);
+  return res.create ? (next === res.nextState ? 'accepted_without_id' : 'confirmed') : 'no_task';
+}
+
 async function main() {
   const dry = process.argv.includes('--dry-run');
   const statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE;
-  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  const original = readCheckpoint(statePath);
+  const state = original === null ? {} : JSON.parse(original);
+  if (state.pendingAlert || existsSync(statePath + '.pending')) {
+    console.log(JSON.stringify({ alert_status: 'creation_unconfirmed', ...(dry && { dry_run: true }) }));
+    process.exitCode = 1;
+    return;
+  }
   const client = makeHubClient();
   const res = await runAlerts({ client, state });
   const summary = { first_run: res.first, new_results: res.total, task: Boolean(res.create), problems: res.problems.length };
   if (dry) { console.log(JSON.stringify({ dry_run: true, ...summary })); return; }
-  if (res.create) {
-    const created = await client.createTask(res.create);
-    summary.task_id = created?.identifier || created?.id || 'created';
-  }
-  mkdirSync(path.dirname(statePath), { recursive: true });
-  writeFileSync(statePath, JSON.stringify(res.nextState));
-  console.log(JSON.stringify(summary));
+  const status = await checkpointAlerts(statePath, original, res, client);
+  if (status === 'pending') process.exitCode = 1;
+  console.log(JSON.stringify({ ...summary, alert_status: status === 'pending' ? 'creation_unconfirmed' : status }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
