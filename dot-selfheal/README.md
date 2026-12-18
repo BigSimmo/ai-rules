@@ -44,3 +44,5 @@ dot-selfheal.ps1 -DryRun -StateJson '{"agentStatus":"error","patch":1,"binding":
 Log: `%LOCALAPPDATA%\hermes\pc-control\alerts\dot-selfheal.log`. Runbook: `docs/dot-paperclip-reconnect.md` (PR 401).
 
 Pickup checks use the latest offer only. Missing or malformed evidence is unverified. A successful probe, subscription renewal or unrelated acceptance cannot close a pickup incident. Require a fresh unattended acceptance and matching completion receipt. Expiry warnings remain independent. Run Test-Pickup.ps1 offline to verify classification.
+
+The assignment field describes the latest offer on the current binding generation. Awaiting acceptance, accepted but unfinished, fenced after acceptance and settled are distinct. A settled offer can still have a failed result. Check the matching Paperclip run, author and answer before recording success. Missing evidence stays unverified.

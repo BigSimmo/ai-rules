@@ -44,16 +44,28 @@ select json_build_object(
  'agentStatus', (select status from agents where id='$Agent'),
  'binding', (select json_build_object('id',b.id,'status',b.status,'generation',b.generation,'ready',b.ready_at is not null,
              'refresh', exists(select 1 from mcp_oauth_tokens t where t.grant_id=b.grant_id and t.kind='refresh'),
-             'missedPickup', (select a.status='fenced' and a.accepted_at is null and a.accept_by <= now()
-                  and exists (select 1 from dot_mailbox_items m join mcp_event_deliveries d on d.mailbox_item_id=m.id
-                              where m.assignment_id=a.id and m.kind='assignment' and d.outcome='delivered' and d.finished_at <= a.accept_by)
-                  from dot_runner_assignments a where a.binding_id=b.id and a.binding_generation=b.generation
-                  order by a.created_at desc limit 1),
+             'offerStatus', offer.status,
+             'offerAccepted', offer.accepted_at is not null,
+             'missedPickup', case when offer.id is not null then
+                  offer.status='fenced' and offer.accepted_at is null and offer.accept_by <= now()
+                  and delivery.finished_at is not null end,
              'subHoursLeft', (select round(extract(epoch from (max(e.expires_at) - now()))/3600.0, 2) from mcp_event_subscriptions e
                               where e.binding_id=b.id and e.stopped_at is null and e.expires_at > now()),
              'subExpires', (select to_char(max(e.expires_at) at time zone 'Australia/Perth','DD Mon HH24:MI') from mcp_event_subscriptions e
                               where e.binding_id=b.id and e.stopped_at is null and e.expires_at > now()))
-             from dot_agent_bindings b where b.agent_id='$Agent' and b.revoked_at is null order by b.created_at desc limit 1))
+             from dot_agent_bindings b
+             left join lateral (
+                 select a.id,a.status,a.created_at,a.accept_by,a.accepted_at
+                 from dot_runner_assignments a where a.binding_id=b.id and a.binding_generation=b.generation
+                 order by a.created_at desc, a.id desc limit 1
+             ) offer on true
+             left join lateral (
+                 select min(d.finished_at) as finished_at
+                 from dot_mailbox_items m join mcp_event_deliveries d on d.mailbox_item_id=m.id
+                 where m.assignment_id=offer.id and m.kind='assignment' and d.outcome='delivered'
+                       and d.finished_at <= offer.accept_by
+             ) delivery on true
+             where b.agent_id='$Agent' and b.revoked_at is null order by b.created_at desc limit 1))
 "@
   $sh = @"
 cd /tmp
@@ -93,6 +105,21 @@ function Get-PickupState($s) {
   if ($null -eq $pickup -or $pickup.Value -isnot [bool]) { return 'unverified' }
   if ($pickup.Value) { return 'missed' }
   return 'not-observed'
+}
+
+# A healthy transport cannot establish that an accepted job finished successfully.
+function Get-AssignmentState($s) {
+  if ((Get-PickupState $s) -eq 'missed') { return 'missed-pickup' }
+  $b = $s.binding
+  if ($b.offerAccepted -isnot [bool]) { return 'unverified' }
+  if ($b.offerAccepted) {
+    switch ($b.offerStatus) {
+      'accepted' { return 'accepted-unfinished' }
+      'settled'  { return 'settled' }
+      'fenced'   { return 'fenced-after-acceptance' }
+    }
+  } elseif ($b.offerStatus -eq 'offered') { return 'awaiting-acceptance' }
+  return 'unverified'
 }
 
 function Get-Message([string]$branch, $s) {
@@ -144,7 +171,7 @@ if ($branch -ne 'ok') { $problems += $branch }
 if ($branch -eq 'error' -and ([double]$s.binding.subHoursLeft -lt $WarnHours)) { $problems += 'expiring' }
 if ($doorDown) { $problems += 'door' }
 if ($s.patch -lt 1) { $problems += 'patch' }
-Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} subHoursLeft={5} patch={6}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.binding.subHoursLeft, $s.patch)
+Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} subHoursLeft={5} patch={6} assignment={7}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.binding.subHoursLeft, $s.patch, (Get-AssignmentState $s))
 
 $prev = @{}
 if (Test-Path $State) { (Get-Content $State -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $prev[$_.Name] = $_.Value } }
@@ -159,4 +186,4 @@ foreach ($p in $problems) {
   $next[$p] = $now.ToString('o')
 }
 if (-not $DryRun) { ($next | ConvertTo-Json) | Set-Content -LiteralPath $State -Encoding UTF8 }
-Write-Output ("branch={0} problems={1} pickup={2}" -f $branch, ($problems -join ','), (Get-PickupState $s))
+Write-Output ("branch={0} problems={1} pickup={2} assignment={3}" -f $branch, ($problems -join ','), (Get-PickupState $s), (Get-AssignmentState $s))
