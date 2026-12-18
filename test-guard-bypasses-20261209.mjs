@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 // Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
@@ -157,9 +157,11 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
   assert.ok(b44.count >= 1 && b44.kinds.includes('otp'), 'B44 2-step verification secret must be redacted');
   assert.match(JSON.stringify(b44.response), /\[REDACTED:otp\]/);
 
-  // B42 tier boundary: store_send blocks lowercase 2-word patient+UMRN, read tier leaves it untouched
+  // Both tiers recognise the synthetic identifier and name pair. Ordinary text still passes.
   assert.equal(checkObjectPatientData({ content: 'patient: jane doe, A9182736 follow up plan' }, { tier: 'store_send' }).blocked, true);
-  assert.equal(checkObjectPatientData({ content: 'patient: jane doe, A9182736 follow up plan' }, { tier: 'read' }).blocked, false);
+  assert.equal(checkObjectPatientData({ content: 'patient: jane doe, A9182736 follow up plan' }, { tier: 'read' }).blocked, true);
+  assert.equal(checkObjectPatientData({ content: 'Synthetic progress report' }, { tier: 'read' }).blocked, false);
+  assert.equal(checkObjectPatientData({ content: 'A9182736' }, { tier: 'read' }).blocked, false);
 
   // Python parity checks (supermemory_hook)
   assert.equal(runPyHook({ tool_name: 'mcp__browser-use__navigate', tool_input: { url: 'https://user@nab.com.au/login' } }).decision, 'deny');
@@ -243,7 +245,9 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'hermes.exe\'\\").Terminate()"' } })));
   assert.equal(nonSupermemoryMcpDecision({ tool_name: 'mcp__gcloud-mcp__run_gcloud_command', tool_input: { args: ['logging', 'read', 'severity>=ERROR', '--limit=10'] } }, 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } })));
-  assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'write_file', tool_input: { TargetFile: 'C:\\Users\\joshs\\ai-rules\\skills\\..\\hardstops.mjs', Content: '// x' } })));
+  const guardTarget = [homedir(), 'ai-rules', 'skills', '..', 'hardstops.mjs'].join(path.sep);
+  const fileGuard = guardFileDecision(JSON.stringify({ tool_name: 'write_file', tool_input: { TargetFile: guardTarget, Content: '// x' } }));
+  assert.match(fileGuard?.reason ?? '', /^GUARD FILE: .*hardstops\.mjs/i);
   assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push --dry-run origin main' } }, 'claude', { identity: () => ({ ward: false }) }), null);
 
   // Tier-2 adversarial diff review regression checks
