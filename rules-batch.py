@@ -24,8 +24,10 @@ source) never comes here: it runs daily and directly. A same-day safety fix to a
 needs Josh's own yes and goes on a safety-fix/ branch; his approval is his own words, with no signed tag
 (retired 9 Dec 2026).
 """
-import argparse, datetime, hashlib, json, os, re, shutil, sqlite3, subprocess, sys
+import argparse, datetime, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
+
+from tools.pr_body import validate_body
 
 ROOT = Path(__file__).resolve().parent
 PROPOSALS = Path(os.environ.get('RULES_BATCH_PROPOSALS', ROOT / 'proposals'))
@@ -438,11 +440,19 @@ def _publish_batch(batch, wt, branch, prs):
         if pr.get('isCrossRepository') is not False or pr.get('headRefOid') != head or url not in prs:
             return keep + '; another rules pull request is open'
     else:
-        pushed = batch_git('push', '-q', 'origin', f'{head}:{ref}')
-        if pushed.returncode:
-            return keep + '; could not push'
-        created = subprocess.run(['gh', 'pr', 'create', '--head', branch, '--title', pending['title'],
-                                  '--body', pending['body']], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        try:
+            body = pending['body'].encode('utf-8')
+            validate_body(body)
+        except ValueError as exc:
+            return keep + f'; invalid PR body ({exc})'
+        with tempfile.TemporaryDirectory(prefix='rules-batch-body-') as tmp:
+            body_path = Path(tmp) / 'body.md'
+            body_path.write_bytes(body)
+            pushed = batch_git('push', '-q', 'origin', f'{head}:{ref}')
+            if pushed.returncode:
+                return keep + '; could not push'
+            created = subprocess.run(['gh', 'pr', 'create', '--head', branch, '--title', pending['title'],
+                                      '--body-file', str(body_path)], cwd=ROOT, capture_output=True, text=True, timeout=120)
         url = created.stdout.strip()
         if created.returncode or not url.startswith('https://'):
             return keep + '; could not confirm PR creation'

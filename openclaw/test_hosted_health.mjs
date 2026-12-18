@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { policyBlocks, renderPolicy } from './model-policy.mjs';
 
 // Keep synthetic modules off the Windows command line, even as the collector grows.
 function runCliFixture(source) {
@@ -103,6 +104,40 @@ test('retrieval request rejection stays unknown and preserves independent health
     assert.ok(!JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TRANSPORT_ERROR'));
   }
 });
+test('generated model policy matches collector and guide', async () => {
+  const { code, guidance } = policyBlocks();
+  for (const [file, block] of [['hosted_health.mjs', code], ['README.md', guidance]]) {
+    const source = (await readFile(new URL(file, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+    assert.equal(source.split(block).length, 2, `Regenerate ${file} with node openclaw/model-policy.mjs`);
+  }
+});
+
+test('model policy rejects ambiguous chains and unsafe provider patterns', () => {
+  const policy = { primaries: ['example/one'], firstFallback: 'example/two',
+    extraProvider: 'extra', excludedProvider: 'blocked' };
+  for (const change of [
+    { primaries: [] }, { primaries: ['example/one', 'example/one'] },
+    { firstFallback: 'example/one' }, { firstFallback: 'blocked/model' },
+    { extraProvider: 'extra|other' }, { excludedProvider: '.*' }, { unknown: true },
+  ]) assert.throws(() => renderPolicy({ ...policy, ...change }), /Invalid model policy/);
+});
+
+test('global policy preserves provider case handling and unknown results', async () => {
+  const policy = JSON.parse(await readFile(new URL('./model-policy.json', import.meta.url), 'utf8'));
+  const extra = policy.extraProvider.toUpperCase() + '/sample';
+  for (const primary of policy.primaries) {
+    const model = { primary, fallbacks: [policy.firstFallback, extra] };
+    const models = Object.fromEntries([primary, ...model.fallbacks].map(id => [id, {}]));
+    const check = entries => projectSnapshot({ config: { config: {
+      agents: { defaults: { model, models }, entries },
+    } } }).global_model_chain_ok;
+    assert.equal(check({}), true);
+    assert.equal(check({ sample: { model: policy.excludedProvider.toUpperCase() + '/sample' } }), false);
+    model.fallbacks = null;
+    assert.equal(check({}), null);
+  }
+});
+
 
 test('global model check: Sol primary (6.2 or 6.1), luna, then optional minimax only; openrouter fails everywhere', () => {
   const primary = 'openai/gpt-6.2-sol';

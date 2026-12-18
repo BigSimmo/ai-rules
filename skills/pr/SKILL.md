@@ -42,3 +42,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 
 ## Opening a PR (when creating new PRs)
 Use `--repo github.com/OWNER/REPO` with concise **Summary**, **Evidence** (before/after checks), and **Merge Danger** (door + blast radius) sections, keeping repo-specific PR template headers intact when required.
+
+Write PR Markdown directly to a UTF-8 file without a byte-order mark. Use an editor, a single-quoted PowerShell here-string, or a Bash here-document with a quoted delimiter to preserve backticks and backslashes. Use spaces for indentation and spell literal escapes such as `\t` in code spans.
+
+From the ai-rules checkout, run `python tools/pr_body.py <body-file>` on that file. If it reports an error, fix the text from its original source and check again. Pass the checked file with `--body-file` to `gh pr create` or `gh pr edit`, or read its text directly into the PR API body field when using MCP. With file access unavailable, inspect the body for control characters and pass the original Markdown as structured text.

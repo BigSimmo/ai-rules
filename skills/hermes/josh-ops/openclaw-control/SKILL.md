@@ -5,7 +5,7 @@ version: 1.0.3
 metadata:
   hermes:
     tags: [openclaw, delegation, fallback, block-list]
-    related_skills: [browser-fallback, smart-agent-delegation, vault-rule]
+    related_skills: [browser-fallback, delegation, vault-rule]
 ---
 
 # OpenClaw control

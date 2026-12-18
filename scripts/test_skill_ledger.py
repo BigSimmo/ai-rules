@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -399,6 +400,20 @@ class PackageTests(unittest.TestCase):
 
 
 class RealRepoTest(unittest.TestCase):
+    def test_hermes_delegation_links(self):
+        ops = REPO / "skills/hermes/josh-ops"
+        target = (ops / "delegation/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("name: delegation", target.splitlines())
+        for name in ("caring-preset", "evidence-on-request", "openclaw-control",
+                     "overnight-queue", "psychsift-preset", "review-preset"):
+            with self.subTest(name=name):
+                guide = (ops / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertNotIn("smart-agent-delegation", guide)
+                header = guide.split("---", 2)[1]
+                links = re.search(r"(?m)^\s*related_skills:\s*\[([^\]]*)\]", header)
+                self.assertIsNotNone(links, name)
+                self.assertIn("delegation", [item.strip() for item in links.group(1).split(",")])
+
     def test_repository_ledger_has_no_errors(self):
         errors, _ = L.check(REPO)
         self.assertEqual(errors, [])

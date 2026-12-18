@@ -161,9 +161,12 @@ def scheduling(report, key='schedule'):
         return 'unverified'
     if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')):
         return 'disabled_or_misconfigured'
-    if schedule.get('last_result') == 267011:
+    result = schedule.get('last_result')
+    if type(result) is not int:
+        return 'unverified'
+    if result == 267011:
         return 'not_yet_run'
-    return 'enabled' if schedule.get('last_result') in (0, 1, 267009, 2147946720) else 'failed_last_run'  # 0x800710E0: skipped, previous instance still running (lane E 22 Nov)
+    return 'enabled' if result in (0, 267009) else 'failed_last_run'
 
 
 def scheduling_coverage(report):

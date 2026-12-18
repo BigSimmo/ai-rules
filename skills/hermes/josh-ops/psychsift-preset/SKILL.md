@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [preset, psychsift, project, routing]
-    related_skills: [wardflow-preset, caring-preset, josh-github-pr-workflow, smart-agent-delegation]
+    related_skills: [wardflow-preset, caring-preset, josh-github-pr-workflow, delegation]
 ---
 
 # /psychsift preset
@@ -19,7 +19,7 @@ Josh starts a message with `/psychsift`, or names PsychSift as the project for a
 1. **Project:** PsychSift only. Repo `BigSimmo/PsychSift`; work in the PC's PsychSift worktree or a feature branch, never on `main`. Check the real remote before pushing.
 2. **Read first:** the repo's own instructions (its `AGENTS.md` / rules) before editing.
 3. **Memory:** use the PsychSift namespace (`psychsift_engineering`) only. Do not mix in Ward Flow or Caring Contacts notes.
-4. **Helpers:** brief any subagent with "PsychSift only" and the repo path. Route through `smart-agent-delegation`.
+4. **Helpers:** brief any subagent with "PsychSift only" and the repo path. Route through `delegation`.
 5. **Data:** keep real patient data out of committed code, tests and fixtures (use synthetic data there). Working with real data at Josh's request is fine.
 
 ## Hard separation
