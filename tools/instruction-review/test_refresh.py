@@ -240,7 +240,7 @@ class InstructionRefreshTests(unittest.TestCase):
 
     def test_follow_up_includes_unverified_installations_and_respects_pauses(self):
         rows = {key: {"status": key, "native_runtime": "unverified"}
-                for key in ("pending", "installed", "drift", "manual-pause")}
+                for key in ("pending", "installed", "drift", "manual-pause", "docs-only", "retired")}
         rows["ok"] = {"status": "verified", "native_runtime": "verified"}
         self.assertEqual(refresh.follow_up(rows), ["pending", "installed", "drift"])
 

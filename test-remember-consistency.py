@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""The remember skills for each host share one text; only the host-notes block may differ."""
+"""Every entry point uses the same Remember policy and shared host reference."""
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -10,26 +9,41 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VARIANTS = ["skills/remember/SKILL.md", "skills/remember-codex/SKILL.md", "skills/remember-hermes-openclaw/SKILL.md"]
-BLOCK = re.compile(r"<!-- host-notes:start -->\n.*?<!-- host-notes:end -->\n", re.S)
 
 
 class RememberConsistency(unittest.TestCase):
     def test_shared_text_identical(self):
-        texts = {v: (ROOT / v).read_text(encoding="utf-8") for v in VARIANTS}
-        for v, t in texts.items():
-            self.assertEqual(len(BLOCK.findall(t)), 1, f"{v} needs exactly one host-notes block")
-        shared = {v: BLOCK.sub("", t) for v, t in texts.items()}
-        base = shared[VARIANTS[0]]
-        for v in VARIANTS[1:]:
-            self.assertEqual(shared[v], base, f"{v} drifted from {VARIANTS[0]} outside its host-notes block")
+        expected = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
+        self.assertIn("[hosts.md](references/hosts.md)", expected)
+        for variant in VARIANTS[1:]:
+            self.assertEqual((ROOT / variant).read_text(encoding="utf-8"), expected, variant)
 
-    def test_host_references_installed_everywhere(self):
-        contract = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))
-        hosts = next(s for s in contract["skills"] if s["name"] == "remember-hosts")
-        self.assertTrue(hosts.get("install_if_missing"))
-        skill_dirs = {t.rsplit("/SKILL.md", 1)[0] for s in contract["skills"] if s["name"] in ("remember", "remember-codex", "remember-openclaw") for t in s["targets"]}
-        host_dirs = {t.rsplit("/references/hosts.md", 1)[0] for t in hosts["targets"]}
-        self.assertEqual(skill_dirs - host_dirs, set(), "every remember install needs references/hosts.md")
+    def test_receipt_requires_source_linked_extracted_evidence(self):
+        text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
+        self.assertIn("`dreamingStatus: done` can yield zero extracted facts", text)
+        self.assertIn("Match the new note's `documentId` and intended detail in `results[]`", text)
+        self.assertIn("A hit only in `chunks[]` shows source text retrieval", text)
+        self.assertIn("Without a link, attribution is unconfirmed", text)
+
+    def test_host_contract_includes_both_references_for_all_variants(self):
+        entries = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))["skills"]
+        for name, filename in (("remember-hosts", "hosts.md"),
+                               ("remember-batch-export-runner", "batch-export-runner.md")):
+            item = next(s for s in entries if s["name"] == name)
+            self.assertTrue(item.get("install_if_missing"))
+            for variant in VARIANTS:
+                entry = next(s for s in entries if s["source"] == variant)
+                self.assertTrue(entry["targets"])
+                for target in entry["targets"]:
+                    expected = Path(target).parent / "references" / filename
+                    self.assertIn(expected.as_posix(), item["targets"])
+
+    def test_delegated_candidates_and_uncertain_writes_do_not_trigger_saves(self):
+        text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
+        batch = (ROOT / "skills/remember/references/batch-export-runner.md").read_text(encoding="utf-8")
+        self.assertIn("delegated analysis do not trigger filing", text)
+        self.assertIn("They never invoke Remember or write to filing destinations", batch)
+        self.assertIn("If unresolved, report `Not confirmed` and do not resubmit", text)
 
 
 class LayoutTest(unittest.TestCase):

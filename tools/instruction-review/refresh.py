@@ -251,7 +251,8 @@ def check_stop():
 
 def follow_up(records):
     return [name for name, row in records.items()
-            if row["status"] != "manual-pause" and row.get("native_runtime") != "verified"]
+            if row["status"] not in ("manual-pause", "retired", "docs-only")
+            and row.get("native_runtime") != "verified"]
 
 
 def run(preview=False, *, probe_cloud=False):
@@ -318,7 +319,7 @@ def run(preview=False, *, probe_cloud=False):
     summary = (f'JOSA-704 · {now.date()} Perth. Published revision {revision[:12]}. '
                f'{count}/{total_sections} managed sections match on disk. {len(updated)} files updated. '
                f'{len(issues)} local exceptions. Fresh session loading requires native evidence. '
-               f"{len(state['fleet'])} routes reviewed. {len(follow_up(state['fleet']))} lack native verification excluding manual pauses.")
+               f"{len(state['fleet'])} routes reviewed. {len(follow_up(state['fleet']))} active clients need native verification.")
     print(summary)
     print(json.dumps(flags))
     if preview:

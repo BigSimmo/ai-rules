@@ -14,7 +14,8 @@
       ],
       "known_previous_sha256": [
         "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3",
-        "a1b559d03c2c0746f89384ba2207438b80989219f86dbd8711d4688a3268e53c"
+        "a1b559d03c2c0746f89384ba2207438b80989219f86dbd8711d4688a3268e53c",
+        "c28b11d16adecc5ca595bce09705b4ae73b558d92a4b85f28aee4844f2393f82"
       ]
     },
     {
@@ -27,7 +28,8 @@
       ],
       "known_previous_sha256": [
         "3a42796c640a91e5970daec7ec63f777a53e7738469fcbed4fbc0e5636e14c63",
-        "c488719d752202ee1dd03932866ffc63ffd23e32d7a561eda670f92842f526ee"
+        "c488719d752202ee1dd03932866ffc63ffd23e32d7a561eda670f92842f526ee",
+        "2f250da7a61521dedb04985c93bd861f3a7b2e9838e84a8887947c9c8f5abe8c"
       ]
     },
     {
@@ -53,7 +55,8 @@
         "059c0f843728f9afbe75c1432db7c215b0939ef9d304cd6d05bc3ef621a2ac93",
         "b59a960b79005c934d582fff3d77c0dde32d02ab3c87f24d2edd0f06733005ec",
         "0bb28d9a632b247ef5c04bdb08240ac8e2d58859fde85d1c6a767712dc70ce0a",
-        "1029a616899efffcab9f3337b7d731f0d5c3b779f155c2716419497fefee2e78"
+        "1029a616899efffcab9f3337b7d731f0d5c3b779f155c2716419497fefee2e78",
+        "b3af8c8e1d6bf581cd903b3f081b98dd9da0555818725cd3372bbb96038a01d0"
       ]
     },
     {
@@ -68,7 +71,8 @@
         "a9dc79c59ed02d0105f862cf860095a744b2ef8c2e5b4493e1cd6c7cee62ea26",
         "a9f8b7f2cd0c06ad9b41948205596ea5f9d5cd2b9b051362916363138997bd3d",
         "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599",
-        "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86"
+        "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86",
+        "6b2aa32bb9253349d8fafbc46284e42de16b1b82d974fd1ba1a79d6026bf1b30"
       ]
     },
     {
@@ -85,7 +89,8 @@
         "6dc5087cc42aef01547b9bab6f8c59f69c5c12d7af172cda927dac93c1307257",
         "82dbec6e4ffee2694b357e733025d2e2a3d55b0907dce832b434d6b2b46432c9",
         "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
-        "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45"
+        "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45",
+        "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -116,7 +121,8 @@
         "eb7ffdae8fad7c4ace1db9362fb3f4f37264b71f66b54679471fde5f1301a664",
         "2ec76a9b5d891f3d844da6d06cf86f8be38d5aa2b311401966ce55eb9a72dddb",
         "12235cf4c860dc293b33eb59d724b9cd2b8064b458ae8c2a6792be3a8520452b",
-        "843a881b2e930a80ce412d4588bfd59fb6df71add8af8a2eaa94105e688cbde0"
+        "843a881b2e930a80ce412d4588bfd59fb6df71add8af8a2eaa94105e688cbde0",
+        "d2dcb0ac32f12ee7283aa15cd083b2a9f7f1eaec010f6d8b443a41fd93409576"
       ],
       "install_if_missing": true
     },
@@ -134,7 +140,9 @@
         "AppData/Local/hermes/profiles/joshmail/skills/remember/references/hosts.md",
         "AppData/Local/hermes/profiles/questions/skills/remember/references/hosts.md"
       ],
-      "known_previous_sha256": [],
+      "known_previous_sha256": [
+        "23894186ee7956c2512eef26faaa56843e0bfbc22ef3f0a36e3e612e96ff1eaa"
+      ],
       "install_if_missing": true
     },
     {
