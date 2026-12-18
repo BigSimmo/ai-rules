@@ -26,7 +26,7 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 | Antigravity | `context7` plugin (`1.0.1`) / static MCP (`launch-static-mcp.mjs` -> `https://mcp.context7.com/mcp` with `Authorization: Bearer`) and built-in browser/search | Official docs |
 | Gemini CLI | `context7` via `launch-static-mcp.mjs` (`https://mcp.context7.com/mcp` with `Authorization: Bearer` in `~/.gemini/settings.json`) and built-in web | Official docs |
 | OpenClaw (Cloud / Local) | Hosted gateway Codex Apps connector (`codex_apps.context7` via `plugins.entries.codex`, live v4.9.11; no duplicate `mcp.servers` entry), `tools.web.search` (`openaiCodex`), and `browser` plugin (`target="node"` Windows BrowserNode primary / `"host"` fallback) | Official docs |
-| Dot / Grok Bot | Dot has `crosswalk` + `josh-personal-mcp` (`josh-mcp-gateway` intentionally excludes Context7; connect ChatGPT's native Context7 OAuth connector at `https://mcp.context7.com/mcp` in Settings -> Apps & Connectors); Grok Bot is paused | Official docs |
+| Dot / Grok Bot | Dot uses `josh-personal-mcp` (`josh-mcp-gateway` intentionally excludes Context7). If available, use ChatGPT's native Context7 OAuth connector at `https://mcp.context7.com/mcp` in Settings -> Apps & Connectors. The headless Grok Bot seat is paused | Official docs |
 
 ## Adding Context7 to an agent that lacks it
 

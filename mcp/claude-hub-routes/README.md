@@ -13,7 +13,7 @@ Every Claude Code session starts its own copy of each stdio MCP server, and each
 | clinical-rag (RAG shim) | hub `/clinical-rag` | Hub proxies to the shared :8748 server; only the hub reads the token file. Also drops the venv launcher process |
 | hermes (`hermes-mcp-serve`) | hub `/hermes` | One lazy stdio worker shared by all clients |
 | paperclip | **unchanged** | The launcher uses `PAPERCLIP_RUN_ID` / `PAPERCLIP_API_KEY` for Paperclip-launched runs. The hub worker always uses the static CLAUDE_CLI key, so per-run identity would be lost |
-| crosswalk (static launcher) | direct `https://mcp.crosswalk.to` | Already remote HTTP. The header is the literal `${CROSSWALK_AUTHORIZATION}`, which Claude Code expands from its own env at connect time, so no secret is written. Switched only if the variable is set as `Bearer ...` in the environment that runs the script, otherwise skipped |
+| Crosswalk | Retired for use | The relay and OpenClaw connector were removed on 18 Dec 2026. Removal of the Claude Code launcher is unverified. |
 | openclaw-tray | **unchanged** (stdio bridge) | The tray rejects Node's `fetch` (it sends `Sec-Fetch-*` headers, answered 403). Claude Code's HTTP client would hit the same refusal |
 | browser-use | **unchanged** | Stateful: one browser per server. A shared copy would make sessions fight over one browser |
 | agentvault | **unchanged** | Injects 1Password secrets. A shared loopback copy would open the vault to any local process |

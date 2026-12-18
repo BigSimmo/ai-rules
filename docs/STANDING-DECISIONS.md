@@ -7,7 +7,7 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 ## Organisation
 
 - 14 Dec 2026 10:02: accepted the "one home for everything" design: Paperclip holds agent tasks, the Needs you queue, deferred work, ideas and alerts; the original Claude-only response route was superseded on 16 Dec by the originating-chat rule below; Todoist is his own list (Renewals & bills project, `agents` label for phone capture); one morning brief and a Sunday review; monthly tidy-up; one Notion page per product, kept separate; agent scorecard and cost tracker in the weekly review; every alert has an owner; Paperclip work must not depend on the laptop being awake. See [AGENT-HANDBOOK.md](AGENT-HANDBOOK.md).
-- 13 Dec 2026 11:00: Paperclip is the source of truth for task tracking and agent coordination; Crosswalk is for messages only, with no task fallback.
+- 13 Dec 2026 11:00 — Paperclip is the source of truth for task tracking and agent coordination. At the time, Crosswalk was for messages only, with no task fallback. Josh stopped using Crosswalk on 15 Dec 2026. The relay and OpenClaw connector were removed on 18 Dec 2026.
 - 13 Dec 2026 09:06: everything in Paperclip is handled by agents.
 - 13 Dec 2026 10:33: a 1 to 2 day finish-don't-start pause on new features.
 - 12 Dec 2026: Notion is documents only; the dot Task Ledger is archived history.
