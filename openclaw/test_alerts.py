@@ -305,17 +305,24 @@ class AlertsContract(unittest.TestCase):
             result = alerts.run(report, Path(tmp) / 'state.json', lambda *a: True, now=100)
         self.assertEqual(result['hosted_integration_scheduling'], 'enabled')
 
-    def test_watchdog_schedule_accepts_zero_or_one_and_flags_two(self):
-        report = {'schedule': {'enabled': True, 'action_matches': True,
-                               'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}}
-        self.assertEqual(alerts.scheduling(report), 'enabled')
-        report['schedule']['last_result'] = 1
-        self.assertEqual(alerts.scheduling(report), 'enabled')
-        report['schedule']['future_run'] = False
-        self.assertNotEqual(alerts.scheduling(report), 'enabled')
-        report['schedule']['future_run'] = True
-        report['schedule']['last_result'] = 2
-        self.assertEqual(alerts.scheduling(report), 'failed_last_run')
+    def test_watchdog_and_daily_alert_task_classify_last_results(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'time_matches': True, 'future_run': True}
+        cases = [(0, 'enabled'), (267009, 'enabled'), (267011, 'not_yet_run'),
+                 (1, 'failed_last_run'), (2, 'failed_last_run'), (0x800710E0, 'failed_last_run'),
+                 (False, 'unverified'), (0.0, 'unverified'), (267009.0, 'unverified'),
+                 (267011.0, 'unverified'), ('0', 'unverified'), (None, 'unverified')]
+        for result, expected in cases:
+            with self.subTest(result=result):
+                task = {**schedule, 'last_result': result}
+                coverage = alerts.scheduling_coverage({'schedule': task, 'alert_task': task})
+                self.assertEqual(coverage['watchdog_scheduling'], expected)
+                self.assertEqual(coverage['hosted_integration_scheduling'], expected)
+
+        task = {**schedule, 'future_run': False, 'last_result': 0}
+        coverage = alerts.scheduling_coverage({'schedule': task, 'alert_task': task})
+        self.assertEqual(coverage['watchdog_scheduling'], 'disabled_or_misconfigured')
+        self.assertEqual(coverage['hosted_integration_scheduling'], 'disabled_or_misconfigured')
 
     def test_status_recovers_schedule_after_one_transient_read(self):
         raw = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
