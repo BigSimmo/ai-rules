@@ -390,4 +390,24 @@ check('UMRN next to, inside or glued to a broken UUID still blocks (fail closed)
   }
 });
 
+check('technical wording preserves neighbouring protected pairs in every tier', () => {
+  const term = "client-side rendering for id A1234567";
+  const protectedExample = "patient: jane doe, A9182736 follow up plan";
+  const labelled = 'client: alex example ' + term.split(' ').at(-1);
+  for (const tier of ['store_send', 'read', 'paperclip_write']) {
+    assert.equal(checkObjectPatientData({content: term}, {tier}).blocked, false);
+    const terminal = 'id ' + term.split(' ').at(-1) + ' client-side rendering';
+    assert.equal(checkObjectPatientData({content: terminal}, {tier}).blocked, false);
+    for (const ending of ['\n', '\r\n']) {
+      assert.equal(checkObjectPatientData({content: terminal + ending}, {tier}).blocked, true);
+    }
+    for (const content of [
+      protectedExample, term + '. ' + protectedExample, protectedExample + '. ' + term,
+      labelled, term + '. ' + labelled, labelled + '. ' + term,
+    ]) {
+      assert.equal(checkObjectPatientData({content}, {tier}).blocked, true);
+    }
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

@@ -518,8 +518,9 @@ def _map_view_spans(spans: list[tuple[int, int]], index_map: list[int] | None, o
 
 # Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
 _PP_LOWER_WORD = r"[a-z][a-z'’-]{1,24}"
+# The hyphen in the software term is not a record label separator. Keep scanning the remaining text.
 _PAPERCLIP_LOWER_LABEL_RE = re.compile(
-    r'\b(?:' + '|'.join(_ci_phrase(l) for l in ('Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'))
+    r'\b(?!client-side rendering(?:[ \t]|\Z))(?:' + '|'.join(_ci_phrase(l) for l in ('Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'))
     + r')\s*[:#-]+[ \t]*(' + _PP_LOWER_WORD + r'(?:[ \t]+' + _PP_LOWER_WORD + r'){1,2})(?![A-Za-z])'
 )
 

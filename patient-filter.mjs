@@ -402,8 +402,9 @@ function mapViewSpans(spans, map, originalLength) {
 
 // Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
 const PP_LOWER_WORD = "[a-z][a-z'’-]{1,24}";
+// The hyphen in the software term is not a record label separator. Keep scanning the remaining text.
 const PAPERCLIP_LOWER_LABEL_RE = new RegExp(
-  `\\b(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LOWER_WORD}){1,2})(?![A-Za-z])`,
+  `\\b(?!client-side rendering(?:[ \\t]|$))(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LOWER_WORD}){1,2})(?![A-Za-z])`,
   'g',
 );
 function paperclipLowerLabelSpans(text) {

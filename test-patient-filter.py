@@ -302,6 +302,22 @@ def main() -> int:
 
 
 class StructuredPatientFilterTests(unittest.TestCase):
+    def test_software_term_keeps_other_protected_pairs(self):
+        term = "client-side rendering for id A1234567"
+        protected_example = "patient: jane doe, A9182736 follow up plan"
+        labelled = 'client: alex example ' + term.split()[-1]
+        for tier in ('store_send', 'read', 'paperclip_write'):
+            self.assertFalse(pf.check_object_patient_data({'content': term}, tier=tier)['blocked'])
+            terminal = 'id ' + term.split()[-1] + ' client-side rendering'
+            self.assertFalse(pf.check_object_patient_data({'content': terminal}, tier=tier)['blocked'])
+            for ending in ('\n', '\r\n'):
+                self.assertTrue(pf.check_object_patient_data({'content': terminal + ending}, tier=tier)['blocked'])
+            for text in (
+                protected_example, term + '. ' + protected_example, protected_example + '. ' + term,
+                labelled, term + '. ' + labelled, labelled + '. ' + term,
+            ):
+                self.assertTrue(pf.check_object_patient_data({'content': text}, tier=tier)['blocked'])
+
     def test_structured_projection(self):
         for key in ("name", "client", "pt"):
             self.assertFalse(pf.check_object_patient_data({key: "Example Product", "notes": "diagnosis discussion"})["blocked"])
