@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "audit_date": "2026-12-17",
+  "audit_date": "2026-12-18",
   "owner_lane": "L1",
   "wave": "Phase B Wave 1 (L1.1)",
   "apply_status": "manifest-only-no-live-rewrites",
@@ -531,6 +531,17 @@
       "patient_data_boundary": "disabled legacy MCP entry in Hermes Local; use dispatch-cloud.ps1 over tailnet SSH",
       "credential_ref": "disabled",
       "notes": "Disabled legacy entry in Hermes Local config.yaml; cloud dispatch uses dispatch-cloud.ps1."
+    },
+    "estate-heal": {
+      "t_ref": "T37",
+      "category": "ops-self-heal",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "http://127.0.0.1:8746/estate-heal (Codex Local MCP Hub loopback-only route)",
+      "patient_data_boundary": "loopback-only (403 on CF-Connecting-IP/X-Forwarded-For); ESTOP fail-closed; allow-listed connector probes/recycles only; zero PHI or secrets",
+      "credential_ref": "none (loopback Host-checked; blocked in PhoneLoginLinks denyPorts)",
+      "notes": "Pillar 4 self-callable agent connector health and bounded recovery tool (estate_connector_health, estate_heal_connector, reconnect_mcp). Live across all 7 local PC clients."
     }
   },
   "clients": {
@@ -543,7 +554,7 @@
         "~/.claude/settings.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -553,6 +564,7 @@
           "composio",
           "context7",
           "crosswalk",
+          "estate-heal",
           "hermes",
           "notion",
           "openclaw-tray",
@@ -590,7 +602,8 @@
           "colab-headless",
           "hermes",
           "edge-hub",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -662,14 +675,16 @@
         "~/.codex/hooks.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
           "browser-use",
           "clinical-rag",
+          "colab-headless",
           "context7",
           "crosswalk",
+          "estate-heal",
           "hermes",
           "local-chats",
           "node_repl",
@@ -720,7 +735,8 @@
           "colab-headless",
           "hermes",
           "edge-hub",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -787,14 +803,16 @@
         "~/.gemini/config/config.json (Desktop UI only - never hand-edit)"
       ],
       "write_method": "desktop-ui-plugins-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
           "browser-use",
           "clinical-rag",
+          "cloudflare",
           "colab-headless",
           "crosswalk",
+          "estate-heal",
           "hermes",
           "notion",
           "outlook-local",
@@ -805,7 +823,6 @@
         ],
         "disabled": [
           "chrome-devtools-mcp",
-          "cloudflare",
           "composio",
           "edge-hub",
           "zotero"
@@ -849,7 +866,8 @@
           "colab-headless",
           "hermes",
           "edge-hub",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -911,7 +929,7 @@
         "~/.grok/config.toml"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -920,7 +938,10 @@
           "cloudflare",
           "colab-headless",
           "context7",
+          "crosswalk",
           "edge-hub",
+          "estate-heal",
+          "notion",
           "outlook-local",
           "paperclip",
           "pc-monitor",
@@ -931,9 +952,7 @@
           "chrome-devtools-mcp",
           "colab-mcp",
           "composio",
-          "crosswalk",
           "hermes",
-          "notion",
           "railway",
           "zotero"
         ]
@@ -957,7 +976,8 @@
           "gh-cli",
           "colab-headless",
           "edge-hub",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -1023,7 +1043,7 @@
         "%LOCALAPPDATA%\\hermes\\healthwa\\PERMISSIONS.md"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -1032,12 +1052,12 @@
           "clinical-rag",
           "cloudflare",
           "colab-headless",
-          "colab-mcp",
           "composio",
           "context7",
           "crosswalk",
           "deepwiki",
           "edge-hub",
+          "estate-heal",
           "external-agents",
           "josh-gateway",
           "notion",
@@ -1051,6 +1071,7 @@
           "zotero"
         ],
         "disabled": [
+          "colab-mcp",
           "hermes-cloud",
           "hugging_face",
           "onepassword",
@@ -1081,7 +1102,8 @@
           "colab-headless",
           "hermes",
           "edge-hub",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -1406,7 +1428,7 @@
         "~/.gemini/settings.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -1415,11 +1437,11 @@
           "clinical-rag",
           "cloudflare",
           "colab-headless",
-          "colab-mcp",
           "composio",
           "context7",
           "crosswalk",
           "edge-hub",
+          "estate-heal",
           "hermes",
           "outlook-local",
           "paperclip",
@@ -1451,7 +1473,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "estate-heal"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -1498,7 +1521,7 @@
         "~/.copilot/mcp-config.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-17",
+      "live_audit_date": "2026-12-18",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -1506,6 +1529,7 @@
           "clinical-rag",
           "colab-headless",
           "context7",
+          "estate-heal",
           "outlook-local",
           "pc-monitor",
           "search-everywhere",
@@ -1530,7 +1554,8 @@
           "colab-headless",
           "gh-cli",
           "outlook-local",
-          "search-everywhere"
+          "search-everywhere",
+          "estate-heal"
         ],
         "on_demand": [
           "browser-use",
