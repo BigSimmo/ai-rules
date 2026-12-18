@@ -102,6 +102,62 @@ test('capture screens separated identifiers without rewriting ordinary text or n
   ]) check(safe, safe);
 });
 
+const invisibleSeparators = '\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\ufeff';
+const asSession = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n';
+
+test('capture screens mixed boundary and internal separators without losing adjacent fields', () => {
+  const id = 'Q0000000';
+  const held = '[REDACTED:patient_filter_withheld]';
+  const payload = text => ({ content: [{ text }], note: 'Keep the SOP' });
+  for (const gap of invisibleSeparators) {
+    const split = id.slice(0, 4) + gap + id.slice(4);
+    for (const text of ['note' + gap + split, split + gap + 'post', 'Jane Citizen note' + gap + split]) {
+      assert.equal(maskCaptureText(text), held);
+      assert.deepEqual(maskCaptureValue(payload(text)), payload(held));
+      const session = value => asSession([{ text: 'Previous' }, payload(value), { text: 'Next' }]);
+      assert.equal(maskSessionRaw(session(text)), session(held));
+    }
+    for (let i = 1; i < id.length; i++) {
+      assert.equal(maskCaptureText('note' + gap + id.slice(0, i) + gap + gap + id.slice(i) + gap + 'post'), held);
+    }
+  }
+});
+
+test('capture screens split MRN and DOB labels in text, objects and session records', () => {
+  for (const gap of invisibleSeparators) {
+    for (const [field, sample] of [['MRN', '0000000'], ['dob', '01/01/1900']]) {
+      const key = field.split('').join(gap);
+      const masked = '[patient details removed]';
+      const row = value => ({ [key]: value, note: 'Keep the SOP' });
+      assert.deepEqual(maskCaptureValue(row(sample)), row(masked));
+      assert.deepEqual(maskCaptureValue({ type: key, value: sample }), { type: key, value: masked });
+      const session = value => asSession([row(value), { text: 'Next' }]);
+      assert.equal(maskSessionRaw(session(sample)), session(masked));
+      assert.ok(!maskCaptureText(key + ': ' + sample).includes(sample));
+      assert.equal(maskCaptureText(key + ': 1'), '[REDACTED:patient_filter_withheld]');
+      assert.equal(maskCaptureText(key + ': [blank]'), key + ': [blank]');
+    }
+  }
+});
+
+test('capture preserves professional records and existing identifier masks', () => {
+  const rows = [
+    { title: 'Discharge Checklist', revision: 'B1234567' },
+    { subject: 'Weekly Standup', commit: 'a1234567' },
+    { title: 'Supplier Invoice', invoice_id: 'A1234567' },
+    { build_2000000000_done: 'keep' }, { release_A1234567_done: 'keep' },
+    { title: 'WA Health workflow SOP', mrn: '[blank]', dob: 'dd/mm/yyyy' },
+    { '{"year": 2026}': 'keep', '{"year":2026}': 'keep' },
+    { title: 'Review\u200b notes', uuid: 'a0000000-0000-0000-0000-000000000000' },
+  ];
+  const expected = rows.map(row => ({ ...row }));
+  expected[0].revision = expected[1].commit = expected[2].invoice_id = '[patient details removed]';
+  assert.deepEqual(maskCaptureValue(rows), expected);
+  assert.equal(maskSessionRaw(asSession(rows)), asSession(expected));
+  const paired = maskCaptureText(JSON.stringify({ Q0000000: 'omit', ok: 'keep', name: 'Jane Citizen' }));
+  assert.ok(!paired.includes('Jane Citizen') && !paired.includes('Q0000000'));
+});
+
 test('finds the installed copy and nothing else', (t) => {
   const { root, redact } = fakePlugin(t);
   // Decoy 1: has capture.js but no 'supermemory' in its path. Decoy 2: a supermemory path without capture.js.
