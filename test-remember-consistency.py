@@ -37,6 +37,16 @@ class RememberConsistency(unittest.TestCase):
         for tool in ("supermemory-search", "supermemory-save", "supermemory-read-document"):
             self.assertIn(f"`{tool}`", hosts)
 
+    def test_explicit_lookup_is_scoped_and_distinct_from_blind_recall(self):
+        for entry in VARIANTS:
+            text = (ROOT / entry).read_text(encoding="utf-8")
+            self.assertIn("**Host notes** in [hosts.md](references/hosts.md)", text)
+        hosts = (ROOT / "skills/remember/references/hosts.md").read_text(encoding="utf-8")
+        self.assertIn("Skip `codex_continuity` in routine project recall", hosts)
+        self.assertIn("same commissioned route for an authorised explicit lookup", hosts)
+        self.assertIn("separately from blind recall", hosts)
+        self.assertIn("Never broaden the search to another project", hosts)
+
     def test_host_contract_includes_both_references_for_all_variants(self):
         entries = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))["skills"]
         for name, filename in (("remember-hosts", "hosts.md"),

@@ -58,7 +58,8 @@
         "0bb28d9a632b247ef5c04bdb08240ac8e2d58859fde85d1c6a767712dc70ce0a",
         "1029a616899efffcab9f3337b7d731f0d5c3b779f155c2716419497fefee2e78",
         "b3af8c8e1d6bf581cd903b3f081b98dd9da0555818725cd3372bbb96038a01d0",
-        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e",
+        "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121"
       ]
     },
     {
@@ -75,7 +76,8 @@
         "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599",
         "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86",
         "6b2aa32bb9253349d8fafbc46284e42de16b1b82d974fd1ba1a79d6026bf1b30",
-        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e",
+        "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121"
       ]
     },
     {
@@ -94,7 +96,8 @@
         "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
         "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45",
         "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70",
-        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e",
+        "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -146,7 +149,8 @@
       ],
       "known_previous_sha256": [
         "23894186ee7956c2512eef26faaa56843e0bfbc22ef3f0a36e3e612e96ff1eaa",
-        "763bc88639108c0e8ebd3ac1709af2bcda8e6c0471cedf22e77a6b1124fb5d1d"
+        "763bc88639108c0e8ebd3ac1709af2bcda8e6c0471cedf22e77a6b1124fb5d1d",
+        "91347de6075f6e7e396272a76165900ec547a068fed5f6f60b35f378c71e029f"
       ],
       "install_if_missing": true
     },
