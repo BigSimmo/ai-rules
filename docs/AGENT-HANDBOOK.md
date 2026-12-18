@@ -14,25 +14,25 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
 | Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
 | Shared memory, lessons, preferences | Supermemory for notes and preferences. Paperclip `Lessons` project for new lessons. | Crosswalk, patient or WA Health mail content |
-| Reference map (how agents reach each system) | Crosswalk map for now | Supermemory |
+| Reference map (how agents reach each system) | Current service and connector documentation | Supermemory |
 | Documents Josh reads | Notion, plus one "Reports index" page linking finished reports | Chat-only artifacts |
 | Files and backups | Google Drive (josh@stoicable.com) | Crosswalk files |
 | Rules, guards, this handbook | `ai-rules` | Notes or preferences copies |
 | Change history | `ai-rules` estate ledger + git; task story on its Paperclip issue | Chat |
-| Mail | Outlook (5 mailboxes, WA Health draft-only) and Gmail | Crosswalk inbox **(moving to Gmail forward)** |
+| Mail | Outlook (5 mailboxes) via `outlook-local` on the PC or the Josh Personal MCP Gateway in the cloud. WA Health stays Draft-Only. Gmail uses its existing route. | Retired Crosswalk inbox |
 | Calendar | Outlook (work) and Google (personal), never merged | Crosswalk calendar proposals |
 | Alerts | One standing Paperclip alerts issue per source, with an agent owner; only unfixable alerts go to Needs you. Telegram is a one-way emergency pager only. | Unowned logs |
 | Keys and secrets | 1Password only (agent vaults for agents) | Anywhere else |
 | Standing decisions | [docs/STANDING-DECISIONS.md](STANDING-DECISIONS.md) | Per-agent memory only |
 
-Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell posts naming an existing Paperclip issue for Grok Bot and Dot when Paperclip cannot wake them.
+Crosswalk is retired. Josh stopped using it on 15 Dec 2026, and the relay and OpenClaw connector were removed on 18 Dec 2026. Keep work and its discussion on the existing Paperclip issue if an agent cannot be reached.
 
 ### Shared updates and missed messages
 
 - Use the existing Paperclip issue for a task discussion. For shared productivity guides, check the `shared-edits` document on JOSA-693 and follow its revision checks. If unavailable, defer the shared edit. For general changes use the companion `agent-updates` document only once it exists and access is verified. Until then use the relevant Agent Ops issue. Link to the source from affected work. Keep one copy of each decision. Follow the [handoff protocol](../skills/paperclip-handoff/SKILL.md) before shared edits.
 - At start, reconnect, before an overlapping edit and before handover, read the latest issue, linked documents and changes since your last successful check. If the last check is unknown, refresh the full current state. Never assume a notification means the work was read.
 - An @mention provides context. Use an assignment or review request for work. For a critical change, record who must acknowledge it and check for their response on the issue. Avoid broadcast wakes, automatic comment replies and duplicate requests.
-- If a supported agent cannot receive its Paperclip wake, use its existing approved Crosswalk route only for a minimal alert with the issue ID and event ID. Exclude private details, instructions, approvals and credentials. Never bypass a pause, stop or access restriction. Keep overlapping edits on hold if ownership cannot be verified.
+- If a supported agent misses a Paperclip wake, record the missed wake and event ID on the existing issue. Leave overlapping edits on hold until ownership is verified. Respect pauses, stops and access limits. Exclude private details and credentials.
 - On recovery, refresh Paperclip and check the event ID before recording any missing outcome once. Keep unresolved delivery visible to the issue owner. A successful send alone does not confirm delivery.
 
 ## 2. The agents
@@ -46,12 +46,12 @@ Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell
 | OpenClaw Cloud (`openclaw-cloud`) | Browser work, long jobs | Hostinger (joshsimpson.me) | **(moving)** cloud worker [now: PC worker] | |
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
-| Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
+| Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | No replacement wake route documented | |
 | Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Active (`idle`/`ready` in Paperclip) |
-| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`); local CLI interactive | Crosswalk doorbell post (`grokbot` headless Paperclip seat paused) | Do not assign headless Paperclip runs while paused |
-| Unified Notion Agent (`Josh Command`) | Single Notion operational control agent | Notion Cloud | Interactive / Notion triggers | Communicates across the estate via Paperclip MCP, MCP Gateway, Crosswalk, Supermemory, and Drive (`josh@stoicable.com`); replaces legacy paused Notion custom agents; all hard lines apply |
+| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`); local CLI interactive | Headless Paperclip seat paused. No replacement wake route documented | Do not assign headless Paperclip runs while paused |
+| Unified Notion Agent (`Josh Command`) | Documentation | Notion Cloud | Interactive access | Keep tasks and agent requests in Paperclip. Preserve the existing holds on legacy custom agents. |
 
-Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Crosswalk setup** (board `joshagentshq`, shared `map`, Josh's `@crosswalk.to` inbox/mail, and doorbell routes), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
+Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
 
 Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Routine eligible merges need green checks and resolved threads. Request an independent review when risk warrants one. Follow any additional checks that the repository enforces.
 

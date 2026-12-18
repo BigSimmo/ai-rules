@@ -24,9 +24,9 @@ One time-sorted view of what changed in Hermes: when (Perth time), source, and w
 `python journal.py --config <config.json> [--since 2h] [--json] [--watch-once] [--all]`
 
 - Config (JSON): `hermes_home`, `watch` (default config.yaml, SOUL.md, AGENTS.md, skills, scripts, hooks, plugins), `repos` (git repos for `git log --since`), `state_dir` (hash index; keep it OUTSIDE the live hermes tree).
-- The first run only builds the index. Later runs list files that differ from the last look (new, modified, deleted), so an outside edit shows on the next run, well inside a minute.
+- The first default scan builds the index. Later default scans list new, modified and deleted files when they complete.
 - `--since` also adds checkpoints, snapshots, backups, ledger rows and git commits in the window. `--all` does the same without a window.
-- Agent comes from the run ledger lane (a row naming the file, written before the change), commit author, or checkpoint metadata. No record means `unknown/outside edit`.
+- Match a file change to a run-ledger entry naming the exact relative path. The entry must be less than 24 hours before the recorded file change or no more than 60 seconds after it. For commits, report the recorded author. For snapshots, report the recorded snapshot creator. A snapshot alone does not identify the file editor. Use `unknown/outside edit` where edit ownership is unclear.
 - Secret files (auth.json, .env, mcp-tokens, vault, keys) are skipped by name and never read.
 
 ## Undo
