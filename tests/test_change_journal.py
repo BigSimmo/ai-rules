@@ -72,6 +72,22 @@ class JournalTests(unittest.TestCase):
             self.assertIsNone(journal.ledger_agent([row], "a/config.yaml", 110))
             self.assertEqual(journal.ledger_agent([row], "other a/config.yaml", 110), "test (3)")
 
+    def test_quoted_fragments_do_not_outrank_a_complete_path(self):
+        valid = dict(id="1", ts=90, lane="older", change=r'edit "a\config.yaml": done')
+        for text in ['"a/config.yaml":stream', 'x/"a/config.yaml"', 'x"a/config.yaml"',
+                     '"a/config.yaml"~', '"prefix"a/config.yaml', 'a/config.yaml"suffix"',
+                     'x/"other a/config.yaml"']:
+            with self.subTest(text=text):
+                newer = dict(id="2", ts=100, lane="newer", change="edit " + text)
+                self.assertEqual(journal.ledger_agent([valid, newer], "a/config.yaml", 110),
+                                 "older (1)")
+
+    def test_second_path_after_quoted_name(self):
+        row = dict(id="3", ts=100, lane="test", change="owner's 'my a/config.yaml', ./a/item.py.")
+        for path in ["my a/config.yaml", "a/item.py"]:
+            self.assertEqual(journal.ledger_agent([row], path, 110), "test (3)")
+        self.assertIsNone(journal.ledger_agent([row], "a/config.yaml", 110))
+
     def test_exact_path(self):
         row = dict(id="1", ts=100, lane="test")
         for text in ["b/name.py", "name.py", "x/a/name.py", "a/name.py.old", "aa/name.py"]:

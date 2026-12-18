@@ -170,7 +170,49 @@ $state = Join-Path $dir '.daily-check-chat-preferences.sha256'
 $bash = 'C:\Program Files\Git\bin\bash.exe'
 $critical = @()
 $housekeeping = @()
+# BEGIN daily rules phase timing
+if (-not $CheckOnly) {
+  $dailyRulesPhasePath = $null
+  try { $dailyRulesPhasePath = Join-Path $env:LOCALAPPDATA 'hermes/logs/daily-rules-check-phases.log' } catch { }
+  $dailyRulesPhaseRun = [guid]::NewGuid().ToString('N')
+}
 
+function Write-DailyRulesPhase([string]$Phase, [string]$Outcome, [long]$ElapsedMs) {
+  if ($CheckOnly -or -not $dailyRulesPhasePath) { return }
+  try {
+    $utc = [datetime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    $ms = $ElapsedMs.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $line = "$utc $dailyRulesPhaseRun $Phase $Outcome $ms" + [Environment]::NewLine
+    [IO.File]::AppendAllText($dailyRulesPhasePath, $line)
+  } catch { }
+}
+
+function Start-DailyRulesPhase([string]$Phase) {
+  if ($CheckOnly) { return }
+  Write-DailyRulesPhase $Phase 'start' 0
+  [pscustomobject]@{
+    Phase = $Phase
+    Started = [Diagnostics.Stopwatch]::GetTimestamp()
+    Critical = $critical.Count
+    Housekeeping = $housekeeping.Count
+  }
+}
+
+function Complete-DailyRulesPhase($Phase, [string]$Override = "") {
+  if ($CheckOnly) { return }
+  $ticks = [Diagnostics.Stopwatch]::GetTimestamp() - $Phase.Started
+  $ms = [long][math]::Floor(1000.0 * $ticks / [Diagnostics.Stopwatch]::Frequency)
+  $outcome = if ($Override) { $Override }
+    elseif ($critical.Count -gt $Phase.Critical) { 'attention' }
+    elseif ($housekeeping.Count -gt $Phase.Housekeeping) { 'housekeeping' }
+    else { 'ok' }
+  Write-DailyRulesPhase $Phase.Phase $outcome $ms
+}
+# END daily rules phase timing
+
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'copy-alignment'
+# END daily rules phase timing
 $syncOk = $false
 try {
   $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
@@ -183,7 +225,13 @@ try {
     $syncOk = $true
   }
 } catch { $critical += 'copy checker could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'freshness'
+# END daily rules phase timing
 $mirrorStale = $null
 try {
   $freshOutput = @(& python "$dir/check-rules-freshness.py" 2>&1)
@@ -197,7 +245,13 @@ try {
   }
   $mirrorStale = $health.MirrorStale
 } catch { $critical += 'freshness checker could not run or be evaluated' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'chat-hash'
+# END daily rules phase timing
 try {
   $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() }
   $legacy = $lastChat -match '^[A-Fa-f0-9]{64}$'
@@ -221,12 +275,24 @@ try {
     if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $observedChat -NoNewline }
   }
 } catch { $critical += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'guard-report'
+# END daily rules phase timing
 try {
   $trip = (& (Join-Path $dir 'guard-tripwire.ps1') -ReportOnly | Out-String | ConvertFrom-Json)
   foreach ($p in @($trip.Problems)) { $critical += "guard tripwire: $p" }
 } catch { $critical += 'guard tripwire could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Documentation link check (lane H, plan v8 stage 6.3): dead paths/commands and OneDrive save instructions (housekeeping).
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'doc-links'
+# END daily rules phase timing
 try {
   $docOut = @(& python "$dir/check-doc-links.py" --list "$dir/doc-link-targets.txt" --allow "$dir/doc-link-allow.txt" --onedrive 2>&1)
   if ($LASTEXITCODE -ne 0) {
@@ -234,8 +300,14 @@ try {
     $housekeeping += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
   }
 } catch { $critical += 'documentation link checker could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Shared skill ledger (14 Dec 2026, docs/SKILL-LEDGER.md): housekeeping only. Read-only: lists skills agents wrote or
 # changed in their own folders in the last 7 days, so they can be harvested and reviewed into ai-rules/skills.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'skill-ledger'
+# END daily rules phase timing
 try {
   $skillOut = @(& python -B "$dir/scripts/skill_ledger.py" scan --days 7 2>&1)
   if ($LASTEXITCODE -ne 0) { $housekeeping += 'skill ledger scan could not run' }
@@ -244,7 +316,13 @@ try {
     if ($skillLine -notmatch ': 0 new, 0 changed, 0 held back') { $housekeeping += "$skillLine; review: python -B scripts/skill_ledger.py harvest" }
   }
 } catch { $housekeeping += 'skill ledger scan could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # MCP configuration drift (read-only, names only; L1.1): housekeeping, never urgent. Account connectors are labelled, not missing.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'mcp-drift'
+# END daily rules phase timing
 try {
   $mcpOut = @(& python "$dir/mcp/check-mcp-drift.py" 2>&1)
   if ($LASTEXITCODE -ne 0) {
@@ -252,9 +330,19 @@ try {
     $housekeeping += "MCP config drift: $($driftLines.Count) client(s); first: $((@($driftLines) | Select-Object -First 1))"
   }
 } catch { $housekeeping += 'MCP drift check could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Armed auto-merge PRs across the estate repos (read-only, uses gh, about 11 remote queries): housekeeping only.
 # Opt-in (set RULES_CHECK_ARMED_PRS=1) with one overall 60-second timeout, so a GitHub outage cannot stall the daily check.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'armed-prs'
+$armedPhaseOutcome = 'skipped'
+# END daily rules phase timing
 if ($env:RULES_CHECK_ARMED_PRS -eq '1') {
+  # BEGIN daily rules phase timing
+  $armedPhaseOutcome = $null
+  # END daily rules phase timing
   try {
     $armedJob = Start-Job -ScriptBlock { param($d) & python "$d/scripts/audit-armed-prs.py" --digest 2>&1 } -ArgumentList $dir
     if (Wait-Job $armedJob -Timeout 60) {
@@ -267,13 +355,22 @@ if ($env:RULES_CHECK_ARMED_PRS -eq '1') {
         $housekeeping += "armed auto-merge PRs: $($Matches[1]); run scripts/audit-armed-prs.py --digest for the list"
       }
     } else {
+      # BEGIN daily rules phase timing
+      $armedPhaseOutcome = 'timeout'
+      # END daily rules phase timing
       Stop-Job $armedJob
       $housekeeping += 'armed-PR audit timed out after 60 seconds'
     }
     Remove-Job $armedJob -Force -ErrorAction SilentlyContinue
   } catch { $housekeeping += 'armed-PR audit could not run' }
 }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase $armedPhaseOutcome
+# END daily rules phase timing
 # Overdue review-by dates (lane H review digest): housekeeping only, never urgent alert.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'review-digest'
+# END daily rules phase timing
 $reviewDigest = 'C:\Users\joshs\Backups\claude-work\agent-estate\docs\review-digest.md'
 if ($env:RULES_CHECK_REVIEW_DIGEST) { $reviewDigest = $env:RULES_CHECK_REVIEW_DIGEST }  # tests only
 try {
@@ -284,7 +381,13 @@ try {
     }
   }
 } catch { $housekeeping += 'overdue review-by digest could not be read' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Third-party skills check (lane G, APM adopted by Josh 22 Nov): pinned skills unchanged, no unapproved executables.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'third-party-skills'
+# END daily rules phase timing
 $apmCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\rules-tooling\apm-adoption\apm-check.ps1'
 if ($env:RULES_CHECK_APM_SCRIPT) { $apmCheck = $env:RULES_CHECK_APM_SCRIPT }  # tests only
 try {
@@ -293,8 +396,14 @@ try {
     if ($LASTEXITCODE -ne 0) { $critical += "third-party skills: $apmOut" }
   } else { $critical += 'third-party skills check missing (apm-check.ps1)' }
 } catch { $critical += 'third-party skills check could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Control routes (lane M): silent today; reports "REOPENED ..." if a desktop or browser control route closed on
 # 22 Nov opens again (for example a skip-permissions flag coming back).
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'control-routes'
+# END daily rules phase timing
 $controlCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\control\check-control-routes.ps1'
 if ($env:RULES_CHECK_CONTROL_SCRIPT) { $controlCheck = $env:RULES_CHECK_CONTROL_SCRIPT }  # tests only
 try {
@@ -303,15 +412,27 @@ try {
     if ($LASTEXITCODE -ne 0) { $critical += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
   } else { $critical += 'control-routes check missing (check-control-routes.ps1)' }
 } catch { $critical += 'control-routes check could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Supermemory automatic saves (12 Dec 2026, PR 326 review): the Claude Code plugin's patient-filter patch is lost when the
 # plugin updates. Normal runs put it back (--ensure); -CheckOnly only reports. Critical when a copy stays unpatched.
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'patient-filter'
+# END daily rules phase timing
 try {
   $smMode = if ($CheckOnly) { '--check' } else { '--ensure' }
   $smOut = @(& node "$dir/scripts/supermemory-patient-filter.mjs" --filter $captureFilter $smMode --quiet 2>&1)
   if ($LASTEXITCODE -ne 0) { $critical += "Supermemory patient filter not in place, automatic saves may not be masked: $((@($smOut) | Select-Object -First 1))" }
 } catch { $critical += 'Supermemory patient filter check could not run' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its hourly run is still happening (last run within 180 minutes, matching PT1H + slack).
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'tripwire-liveness'
+# END daily rules phase timing
 $tripStatePath = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json'
 if ($env:RULES_CHECK_TRIPWIRE_STATE) { $tripStatePath = $env:RULES_CHECK_TRIPWIRE_STATE }  # tests only
 try {
@@ -319,7 +440,13 @@ try {
   $tripLast = [datetime]$tripState.lastRun
   if ($tripLast -lt (Get-Date).AddMinutes(-180)) { $critical += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
 } catch { $critical += 'guard tripwire last-run time could not be read' }
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+# END daily rules phase timing
 
+# BEGIN daily rules phase timing
+$dailyRulesPhase = Start-DailyRulesPhase 'report'
+# END daily rules phase timing
 $status = if ($critical.Count) { 'ATTENTION' } elseif ($housekeeping.Count) { 'HOUSEKEEPING' } else { 'ok' }
 if (-not $CheckOnly) {
   try {
@@ -368,5 +495,10 @@ if ($critical.Count -and -not $CheckOnly -and -not $NoNotification) {
   Critical = @($critical)
   Housekeeping = @($housekeeping)
 } | ConvertTo-Json -Depth 5
+# BEGIN daily rules phase timing
+Complete-DailyRulesPhase $dailyRulesPhase
+$dailyRulesExit = if ($critical.Count) { 'exit-1' } else { 'exit-0' }
+Write-DailyRulesPhase 'run' $dailyRulesExit 0
+# END daily rules phase timing
 if ($critical.Count) { exit 1 }
 exit 0

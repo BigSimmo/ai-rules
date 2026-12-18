@@ -143,15 +143,16 @@ def read_ledger(home):
 def ledger_agent(rows, rel, ts):
     path = os.path.normcase(rel).replace("\\", "/")
     mention = re.compile(r"(?:^|[\s(\[])(?:\./)?" + re.escape(path) + r"(?=$|[\s),;\]]|[.:](?:\s|$))")
-    quoted = re.compile(r"""(?<!\w)(["'`])(.+?)\1""")
+    quoted = re.compile(r"""(["`]|(?<!\w)')(.+?)\1""")
     best = None
     for r in rows:
         ch = os.path.normcase(r["change"]).replace("\\", "/")
         if not (r["ts"] <= ts + 60 and ts - r["ts"] < 86400):
             continue
-        # A quoted path can contain spaces. Never match a suffix inside it.
-        if (any(m[2].removeprefix("./") == path for m in quoted.finditer(ch))
-                or mention.search(quoted.sub(" ", ch))):
+        # Keep whole quoted names only. A masked span must not create a word
+        # boundary where a path fragment was touching its neighbour.
+        masked = quoted.sub(lambda m: path if m[2].removeprefix("./") == path else "\0", ch)
+        if mention.search(masked):
             if best is None or r["ts"] > best["ts"]:
                 best = r
     return "%s (%s)" % (best["lane"], best["id"]) if best else None

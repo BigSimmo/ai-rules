@@ -93,10 +93,17 @@ jobs:
         run: python -B test-estate-self-heal.py
       - name: Public projection privacy and lineage fixtures
         run: python -B test-public-rules.py
+      - name: Journal attribution and prompt sync fixtures
+        run: |
+          python -B tests/test_change_journal.py
+          python -B -m unittest discover -s tests -p test_sync_prompt_skill.py
       - name: Documentation link checker (offline test)
         run: python -B test-check-doc-links.py
       - name: Alignment document area (offline test)
         run: python -B test-alignment-doc-links.py
+      - name: Check Markdown links in tracked documentation
+        # Installed-client and sibling-repository checks still run on the PC.
+        run: python -B check-doc-links.py --checkout-links --status --list doc-link-targets.txt
       - name: Emergency stop temporary hold expiry and release fixtures
         run: python -B -m unittest test_emergency_stop_holds -q
       - name: Cloud dispatch filter allows exclusion rules only (12 Dec 2026)

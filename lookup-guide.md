@@ -1,6 +1,6 @@
 # Look it up, do not guess
 
-Reference for every agent. It is not rule text: the rule is the one line in `working-rules.md` ("Look up facts yourself instead of asking") and this page says how, per agent. Read only your own row. Last reviewed 16 Dec 2026 (2026-12-16); review again by 16 Jan 2027 (2027-01-16). Tool-inventory generator: `third-party\build-plugin-inventory.py` (no `plugin-inventory.csv` is currently checked into `agent-estate\docs\`).
+Reference for every agent. It is not rule text: the rule is the one line in `working-rules.md` ("Look up facts yourself instead of asking") and this page says how, per agent. Read only your own row. Last reviewed 16 Dec 2026 (2026-12-16); review again by 16 Jan 2027 (2027-01-16). Tool-inventory generator: [build-plugin-inventory.py](third-party/build-plugin-inventory.py).
 
 ## The method (all agents)
 
@@ -18,7 +18,7 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 |---|---|---|
 | Claude Code | `context7` HTTP MCP (`http://127.0.0.1:8746/context7` via Codex Local MCP Hub, injecting `Authorization: Bearer`), `claude.ai Context7` (`https://mcp.context7.com/mcp`), built-in web search and fetch | Use web fetch on the official docs |
 | Claude Desktop | `claude.ai Context7` connector (`https://mcp.context7.com/mcp`), plus its browser (no local `context7` in `claude_desktop_config.json`) | Same |
-| Copilot CLI | `context7` HTTP MCP (`http://127.0.0.1:8746/context7` in `~/.copilot/mcp-config.json`), `microsoft-docs` plugin and built-in web (MCP config valid; CLI turns currently blocked by GitHub 402 monthly quota / `gh auth token` 5s timeout) | Official docs |
+| Copilot CLI | `context7` HTTP MCP (`http://127.0.0.1:8746/context7` in `~/.copilot/mcp-config.json`), `microsoft-docs` plugin and built-in web (check availability in the current Copilot session) | Official docs |
 | Hermes local | `context7` (`launch-static-mcp.mjs` -> `https://mcp.context7.com/mcp` with `Authorization: Bearer` on `default` and `questions`; disabled on `joshmail`) and `deepwiki` servers | Its web route |
 | Hermes Cloud | `context7` HTTP MCP (`https://mcp.context7.com/mcp`, keyless Streamable HTTP in `/opt/data/config.yaml`; `CONTEXT7_API_KEY` not provisioned on cloud host) | Its web route |
 | Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, `context7` HTTP MCP (`http://127.0.0.1:8746/context7` in `~/.codex/config.toml`), built-in web | Official docs (check the tools you can actually call) |
