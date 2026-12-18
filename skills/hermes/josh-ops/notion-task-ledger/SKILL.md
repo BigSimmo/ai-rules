@@ -124,7 +124,7 @@ A title ending in a bare filename is stored as a markdown link — `AGENTS.md`
 becomes a markdown link with an http URL. A literal string comparison then
 misses the existing row and the task is created a second time.
 
-Normalise before matching: strip the link wrapper down to its label, remove
+For display only, normalise titles: strip the link wrapper down to its label, remove
 emphasis and backticks, collapse whitespace, compare case-insensitively.
 `notion_ledger_sync.py` has `norm_title` for exactly this.
 
@@ -134,7 +134,7 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 - **Owner is one name per row** from the active roster: `Josh`, `Hermes Cloud`, `Hermes local`, `OpenClaw`, `Codex`, `Claude Code`, `Antigravity`, `Grok`, `Paperclip`, `dots`, `Notion agent`. Never write `"Unassigned"`, `"Suggested: ..."`, two names in one cell, or leave `Owner` blank on an open row (default unclaimed coordinator ownership to `Hermes Cloud` until claimed).
 - **Status words are strictly the six options.** There is no `"not started"`: use `Paused`, keep `"not started"` in `Next action` (not the title), and move to `In progress` when work begins.
 - **Row title:** verb plus outcome, under 80 characters, plain English. Estate work uses `Project` = `Estate` (verify against the fetched schema first).
-- **Source reference is one key, never prose.** Match existing rows by that key first, then by normalised title.
+- **Source reference is one key, never prose.** Never select a row by title or use it to break a tie. A conversation key can cover several tasks.
 - **Evidence is a path, link, or receipt id**, never a pasted log. No secrets, tokens, patient names, or mailbox content in any title or body.
 - **Read-back rule:** after every write, re-fetch the row and confirm `Status`, `Owner`, `Project`, and key fields match what you wrote; report a mismatch instead of blindly retrying.
 - **Only the row's owner (or Hermes Cloud coordinator for Josh-owned/unclaimed rows after Josh's explicit answer) updates it**, one exact row at a time, then reads it back.
@@ -146,6 +146,9 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 - Search by the stable task ID in `Source reference` or `Source task link` before updating an existing legacy row.
 - Constrain that search to the row's exclusive `Project` so a task never matches across boards.
 - Run the search for the intended `Project` and for `dot` to locate the exact legacy row.
+- Before any write, collect all exact key hits from both searches across every page. If either search is partial, a field is missing, a link disagrees with the key or the project is ambiguous, stop without writing.
+- Count distinct page IDs. Repeated hits for the same page must agree on its single project and key. With zero hits, stop. With multiple pages, stop and list only safe candidate references privately for the owner. Never choose the first hit. For a conversation key, also confirm the requested task against independent task evidence or an owner-specified page ID.
+- The offline preflight in `scripts/legacy_match.py` takes only `page_id`, `project` (one exact value) and `key` for each candidate. Pass `complete=True` only after both searches finish. Treat `None` as a stop. A unique ID identifies a candidate only. Re-fetch that page and repeat the uniqueness check immediately before updating. Stop if the ID or task identity changed. Keep owner and write restrictions in force.
 - Never create a new or duplicate Notion row for any task; update/pause/close only existing legacy rows (create live tasks in Paperclip instead).
 - Read the returned `Task`, `Status`, `Project`, and `date:Last verified:start` before writing.
 
@@ -163,7 +166,7 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 
 ## Verify
 
-- Re-query the row by its stable task ID and confirm `Status`, `Project`, `Owner`, `Next action`, `Current verified receipt`, and `date:Last verified:start` match what you wrote.
+- Re-fetch the same page ID, re-query by its stable task ID and confirm `Status`, `Project`, `Owner`, `Next action`, `Current verified receipt`, and `date:Last verified:start` match what you wrote.
 - Confirm exactly one row matches that task ID and that it carries exactly one `Project` value.
 - Confirm no property you did not intend to change was altered, by comparing against the pre-write fetch.
 - Confirm **no** task status was copied into Supermemory and no helper wrote built-in or long-term memory. Verify any separately authorized decision save through the parent-only curation procedure.
