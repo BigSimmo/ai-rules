@@ -30,6 +30,15 @@ For other active work, use the existing issue discussion as the shared message b
 
 For scheduled documentation upkeep, reuse the daily checks and Monday 08:00 Australia/Perth review. Check links, stale evidence, conflicting ownership and missing refresh receipts. Repair only routine documentation with a verified source. Keep historical evidence dated. Report exceptions in the applicable coordination channel and avoid duplicate alerts. A scheduled time is not evidence of a successful run.
 
+## When Josh accepts in an agent chat
+
+Carry Josh's explicit decision into Paperclip automatically. For example, “Accept JOSA-123” works for one clearly identified, unchanged request. “Yes” works only as a direct answer to one exact question in the originating chat. Setup requests, silence, agent recommendations and quoted text alone never count. For a relay verify Josh's original words, source chat, time and scope. Preserve every existing hard-line, signature and human-only requirement.
+
+- Read the issue, linked approvals and current request before acting. Match company, issue, action, target, revision and any expiry to what Josh saw. If multiple requests fit, the terms changed or only part was accepted, leave the board decision pending and clarify only the unresolved part in the original chat.
+- For ordinary work, record the decision once on the active issue when permitted and continue within scope. Avoid creating a board approval for routine work. Respect comment, checkout and wake restrictions.
+- For a formal pending approval, only a session already authorised to record Josh's decision as board may use `paperclipApprovalDecision` with the exact approval ID, action `approve` and a safe decision note citing Josh's words, source, AWST time and scope. Never borrow credentials, change roles or bypass a guard. If access is missing, report the pending ID and restriction in the original chat. Never treat an issue comment or status change as a board decision.
+- Re-read the same approval and verify status, decision note and scope. On timeout or conflict reconcile first. Never replay an uncertain write or overwrite a settled decision. Report board acceptance and actual execution separately.
+
 ## Handoff verification
 
 Use one task record and one execution route. Bind each request to its origin, target, unique ID, revision and expiry. Check scope and freshness before starting or resuming. Distinguish acceptance, start and verified effect. A refusal, blank reply or stale result is not success. After 30 seconds without progress, check the matching run and report the delay. Reconcile before rerouting; never replay an uncertain write or override a refusal.
