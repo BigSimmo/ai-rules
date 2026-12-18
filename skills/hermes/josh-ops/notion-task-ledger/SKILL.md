@@ -13,7 +13,7 @@ metadata:
 
 # notion-task-ledger
 
-> **Status: RETIRED for new tasks (10 Dec 2026).** **Paperclip** holds every task, every request to an agent and its discussion (12 Dec 2026). **Notion** is Docs-only (SOPs, Prompt Vault, and read-only Rules Register mirror). **Crosswalk** (`joshagentshq`) is for Josh's inbox, shared notes (`lessons`, `deferred`, map), keys and alerts; never tasks, not even as a fallback (an agent Paperclip can't wake gets a Crosswalk post naming its JOSA issue). **Todoist** is personal only.
+> **Status: RETIRED for new tasks (10 Dec 2026).** **Paperclip** holds every task, every request to an agent and its discussion (12 Dec 2026). **Notion** is Docs-only (SOPs, Prompt Vault, and read-only Rules Register mirror). Use Paperclip for deferred work and lessons. **Todoist** is personal only.
 
 Legacy reference for pausing, closing, or inspecting existing rows in the retired `dot Task Ledger`.
 
@@ -25,7 +25,7 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 
 ## Authority
 
-- **Paperclip** holds every task, every request to an agent and its discussion; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) is for messages, shared notes, keys and alerts, never a second task list; deferred work stays in the Crosswalk `deferred` table; **Todoist** is personal.
+- **Paperclip** holds every task, every request to an agent and its discussion; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). Use Paperclip for deferred work and lessons. **Todoist** is personal.
 - Keep live task state, blockers, and next actions strictly in **Paperclip** (never Crosswalk, not even when Paperclip is down: keep the work in your session and put it on its issue when Paperclip returns; only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
