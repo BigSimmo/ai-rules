@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, patchBlock,
 } from './supermemory-patient-filter.mjs';
-import { maskCaptureText, maskSessionRaw } from './supermemory-capture-filter.mjs';
+import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
@@ -74,6 +74,33 @@ function captureV5(plugin, entries) {
 }
 
 const assertNoIds = (out) => { for (const id of FAKE_IDS) assert.ok(!out.includes(id), `${id} leaked: ${out}`); };
+
+test('capture screens separated identifiers without rewriting ordinary text or neighbouring records', () => {
+  const id = 'Q0000000';
+  const held = '[REDACTED:patient_filter_withheld]';
+  const check = (text, expected) => {
+    assert.equal(maskCaptureText(text), expected);
+    const payload = value => ({ content: [{ text: value }], note: 'Keep the SOP' });
+    assert.deepEqual(maskCaptureValue(payload(text)), payload(expected));
+    const session = value => [payload(value), { text: 'Next turn' }].map(row => JSON.stringify(row)).join('\n') + '\n';
+    assert.equal(maskSessionRaw(session(text)), session(expected));
+  };
+  check(id, '[patient details removed]');
+  check('_' + id + '_', held);
+  for (const separator of '\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\ufeff') {
+    const split = id.slice(0, 4) + separator + id.slice(4);
+    check(split, held);
+    check('_' + split + '_', held);
+    check('note' + separator + id, 'note' + separator + '[patient details removed]');
+    check('team' + separator + 'calendar', 'team' + separator + 'calendar');
+  }
+  for (const safe of [
+    'Public WA Health inpatient SOP', 'Workflow checklist for discharge and referrals',
+    'Patient name: required', 'MRN: [blank]', 'DOB: dd/mm/yyyy', 'personal travel plans',
+    'team calendar', 'task_id_42', 'order reference ORD-42', 'order 1111111111',
+    'guideline for medication orders', 'long_term_workflow_v2',
+  ]) check(safe, safe);
+});
 
 test('finds the installed copy and nothing else', (t) => {
   const { root, redact } = fakePlugin(t);

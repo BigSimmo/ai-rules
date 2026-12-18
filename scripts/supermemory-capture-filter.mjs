@@ -449,7 +449,14 @@ export function maskCaptureText(text, depth = 0) {
   const named = redactObjectPatientData(text);
   let out = named.blocked ? MASK : named.changed ? named.value : text;
   out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
-  return checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked ? WITHHELD : out;
+  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC }).blocked;
+  if (blocked(out)) return WITHHELD;
+  // Check joined and separated zero-width characters without rewriting safe text.
+  const zeroWidth = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+  const spaced = out.replace(/_/g, ' ');
+  const joined = spaced.replace(zeroWidth, '');
+  if (joined !== out && blocked(joined)) return WITHHELD;
+  return joined !== spaced && blocked(spaced.replace(zeroWidth, ' ')) ? WITHHELD : out;
 }
 
 // FHIR-style pairs: an object whose type, system, code or label names an identifier (`{"type":"MRN","value":"…"}`,
