@@ -151,6 +151,28 @@ test('a connector with no health address shows health_ok as null, not left out',
   assert.equal(rows.find(r => r.name === 'codex-hub').health_ok, true);
 });
 
+test('pc_connectors_status checks process and multiple ports for cloudflared', async () => {
+  const { mon, sys } = setup({
+    sysOverrides: {
+      portListening: async port => port === 17885 || port === 17887,
+    },
+  });
+  let rows = (await call(mon, 'pc_connectors_status')).connectors;
+  let cf = rows.find(r => r.name === 'cloudflared');
+  assert.equal(cf.process, 'cloudflared');
+  assert.equal(cf.running, false);
+  assert.equal(cf.process_count, 0);
+  assert.deepEqual(cf.ports, { 17885: true, 17886: false, 17887: true });
+  assert.equal(cf.listening, true);
+  assert.equal(cf.health_ok, true);
+
+  sys.procs.push({ name: 'cloudflared', pid: 8100, memory: 20e6, cpu_pct: 0.1 });
+  rows = (await call(mon, 'pc_connectors_status')).connectors;
+  cf = rows.find(r => r.name === 'cloudflared');
+  assert.equal(cf.running, true);
+  assert.equal(cf.process_count, 1);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // Open
 // ---------------------------------------------------------------------------------------------------------------
