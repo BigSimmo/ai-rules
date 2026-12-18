@@ -80,15 +80,25 @@ function Get-Branch($s) {
   $b = $s.binding
   if (-not $b -or $b.status -notin @('connected','ready') -or -not $b.refresh) { return 'gone' }
   if (-not $b.ready -or $null -eq $b.subHoursLeft) { return 'unsub' }   # no live event subscription
+  if ($s.agentStatus -eq 'error' -or (Get-PickupState $s) -eq 'missed') { return 'error' }
   if ([double]$b.subHoursLeft -lt $WarnHours) { return 'expiring' }      # Paperclip caps it at 24 h
-  if ($s.agentStatus -eq 'error') { return 'error' }
   return 'ok'
+}
+
+function Get-PickupState($s) {
+  if ($null -eq $s) { return 'unverified' }
+  $binding = $s.PSObject.Properties['binding']
+  if ($null -eq $binding -or $null -eq $binding.Value) { return 'unverified' }
+  $pickup = $binding.Value.PSObject.Properties['missedPickup']
+  if ($null -eq $pickup -or $pickup.Value -isnot [bool]) { return 'unverified' }
+  if ($pickup.Value) { return 'missed' }
+  return 'not-observed'
 }
 
 function Get-Message([string]$branch, $s) {
   switch ($branch) {
     'error' {
-      if ($s.binding.missedPickup) {
+      if ((Get-PickupState $s) -eq 'missed') {
         return "Dot's latest offer reached the webhook but expired without acceptance. Check the hosted Dot watcher and its inbox permissions before retrying in Paperclip."
       }
       return "Dot is connected but Paperclip reports an error. Check the latest run in Paperclip before changing the connection."
@@ -131,6 +141,7 @@ try {
 $branch = Get-Branch $s
 $problems = @()
 if ($branch -ne 'ok') { $problems += $branch }
+if ($branch -eq 'error' -and ([double]$s.binding.subHoursLeft -lt $WarnHours)) { $problems += 'expiring' }
 if ($doorDown) { $problems += 'door' }
 if ($s.patch -lt 1) { $problems += 'patch' }
 Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} subHoursLeft={5} patch={6}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.binding.subHoursLeft, $s.patch)
@@ -148,4 +159,4 @@ foreach ($p in $problems) {
   $next[$p] = $now.ToString('o')
 }
 if (-not $DryRun) { ($next | ConvertTo-Json) | Set-Content -LiteralPath $State -Encoding UTF8 }
-Write-Output ("branch={0} problems={1}" -f $branch, ($problems -join ','))
+Write-Output ("branch={0} problems={1} pickup={2}" -f $branch, ($problems -join ','), (Get-PickupState $s))
