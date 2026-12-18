@@ -12,7 +12,7 @@ queries `agents` and `dot_agent_bindings`, checks whether the grant has a refres
 | State | Meaning | Action |
 |---|---|---|
 | ok | connected, subscribed (`ready_at` set), agent not in error | none |
-| error | connected or ready, subscribed, agent status `error` | alert: clear the error (board `POST /api/agents/{id}/clear-error` after `/dot-binding/event-test`) |
+| error | connected, subscribed, agent status `error` | Check the latest run. If the latest offer on this binding generation was delivered before its deadline and fenced without acceptance, inspect hosted pickup. HTTP delivery alone does not prove a Dot turn ran. |
 | unsub | connected, no live event subscription | alert: the exact Dot message, with the live binding ID filled in |
 | door | PC door down 2 checks in a row (local 127.0.0.1:8750 not 401, or tunnel /pc-door/mcp not 401/403) | one Start-ScheduledTask "Dot PC Door" try, then alert |
 | expiring | live subscription ends within 2 h (Paperclip caps it at 24 h; ChatGPT does not renew it by itself) | alert: the re-subscribe message, before it lapses |
