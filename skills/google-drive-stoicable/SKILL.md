@@ -64,7 +64,7 @@ Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agen
 | **Hermes Local (`default` / `questions`)** | `drive-store` / `G:\My Drive` | `composio` MCP (`googledrive`) | `joshmail` keeps `composio` off; routes via `mail_drive_docs.py` / `doc_catalogue.py` only |
 | **OpenClaw Local** | `drive-store` / `G:\My Drive` via `exec` | Cloud `composio` | No local `composio` plugin |
 | **Cloud Hermes (`/opt/data`)** | `/opt/data/.local/bin/drive-store --transport composio` / `composio execute GOOGLEDRIVE_*` (`googledrive_varda-flag`) | `pc 'drive-store ...'` | Never select `one_drive_*` in Composio |
-| **OpenClaw Cloud / Cloud Dot** | `composio` plugin (`googledrive`, `josh@stoicable.com`) | Stage to `C:\Users\joshs\...` + `drive-store` / Crosswalk | BrowserNode `file-transfer` excludes `G:/My Drive/**` |
+| **OpenClaw Cloud / Cloud Dot** | `composio` plugin (`googledrive`, `josh@stoicable.com`) | Stage to `C:\Users\joshs\...` + `drive-store` | BrowserNode `file-transfer` excludes `G:/My Drive/**` |
 
 ## 4. Verified Composio `googledrive` Slugs
 

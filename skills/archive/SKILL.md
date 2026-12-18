@@ -16,7 +16,7 @@ Continue `archive-workflow-20261103` (Windows adaptation of https://app.notion.c
 Read the current host's `remember` skill and use its commissioned route for this explicit filing run across the full accessible thread and supplied documents in scope. Follow its privacy exclusions, verified namespaces and coverage rules.
 
 - **Exhaustive Remember:** File every eligible atomic finding with no count cap. Use Remember's four-line receipt and item evidence to distinguish storage, processing, extraction and retrieval. Keep ambiguous results pending and follow Remember's no-resubmission rule.
-- **Existing boards and verified namespaces:** Keep tasks and agent requests in Paperclip, each in one verified owning project. Crosswalk is Josh's inbox and mail, the map, and the route to reach Grok Bot or Dot by naming the JOSA issue. Notion is Docs-only with a read-only Rules Register mirror. Pause or close existing legacy task rows only with authority and evidence. Keep task status and blockers out of Supermemory. Use the existing ledgers and spaces.
+- **Existing boards and verified namespaces:** Keep tasks and agent requests in Paperclip, each in one verified owning project. Keep agent discussions on the owning Paperclip issue. Notion is Docs-only with a read-only Rules Register mirror. Pause or close existing legacy task rows only with authority and evidence. Keep task status and blockers out of Supermemory. Use the existing ledgers and spaces.
 
 ## Step 2: Pre-Close Safety Net (Read-Only)
 
