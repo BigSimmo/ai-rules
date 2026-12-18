@@ -22,6 +22,13 @@ class PromptFormatTests(unittest.TestCase):
         self.assertIn("**Hermes JSON Mirror**", body)
         self.assertIn('```json\n{', body)
 
+    def test_grounding_keeps_source_limits(self):
+        rubric = (SKILL / "references/perfection-rubric.md").read_text(encoding="utf-8")
+        rule = next(line for line in rubric.splitlines() if "RULES & GUARDRAILS" in line)
+        for phrase in ("provided input only", "already authorised", "[Not provided]",
+                       "Stricter domain limits still apply"):
+            self.assertIn(phrase, rule)
+
     def test_copy_box_rule_is_consistent(self):
         for name in ("SKILL.md", "references/notion-schema-and-format.md"):
             guide = (SKILL / name).read_text(encoding="utf-8")
