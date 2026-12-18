@@ -36,11 +36,12 @@ ROUTES = {
     "Copilot CLI": "managed Windows sections; Copilot CLI native receipt",
     "Codex Cloud": "manual hosted Codex receipt",
     "Claude hosted": "manual hosted Claude receipt",
-    "Notion custom agents": "manual Notion agent receipt",
+    "Notion custom agents": "Docs only; verify the reference page separately",
     "ChatGPT web": "manual web client receipt",
     "Gemini web": "manual web client receipt",
-    "Cursor GUI": "manual target; installation unverified",
+    "Cursor GUI": "retired; inventory only",
 }
+INVENTORY_ONLY = {"Cursor GUI": "retired", "Notion custom agents": "docs-only"}
 MANAGED_PATHS = {
     "Claude Code": ".claude/CLAUDE.md",
     "Codex": ".codex/AGENTS.md",
@@ -110,11 +111,11 @@ def inventory(revision: str, *, local_receipt: dict | None = None, probe_cloud=F
     now = datetime.now(timezone.utc)
     records = {
         name: {
-            "status": "manual-pause" if name == "Grok Bot" else "pending",
+            "status": "manual-pause" if name == "Grok Bot" else INVENTORY_ONLY.get(name, "pending"),
             "route": route,
             "installed": "unverified",
             "native_runtime": "unverified",
-            "pending_revision": revision,
+            "pending_revision": None if name in INVENTORY_ONLY else revision,
         }
         for name, route in ROUTES.items()
     }
