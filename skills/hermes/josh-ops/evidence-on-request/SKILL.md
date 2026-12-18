@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [evidence, reporting, josh-ops]
-    related_skills: [ci-diagnose, review-preset, smart-agent-delegation]
+    related_skills: [ci-diagnose, review-preset, delegation]
 ---
 
 # Evidence only when Josh asks
