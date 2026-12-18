@@ -3,8 +3,8 @@
  * runs on the PC; none starts a second copy of a server. Credentials stay inside the hub and the CLIs; nothing here
  * reads or prints one.
  *
- * deps.callTool(route, tool, args, { timeoutMs }) calls an existing Codex hub route (for example '/outlook-local')
- * and resolves to the MCP tool result. deps.runFile(exe, args, { env, timeoutMs }) runs a program with no shell, so a
+ * deps.callTool(route, tool, args, { timeoutMs, signal }) calls an existing Codex hub route (for example '/outlook-local')
+ * and resolves to the MCP tool result. deps.runFile(exe, args, { env, timeoutMs, signal }) runs a program with no shell, so a
  * query can never be read as a command.
  */
 import { execFile } from 'node:child_process';
@@ -35,12 +35,14 @@ export const DEFAULT_PATHS = Object.freeze({
   home: HOME,
 });
 
-export function runFileDefault(exe, args, { env, timeoutMs = 8000 } = {}) {
+export function runFileDefault(exe, args, { env, timeoutMs = 8000, signal } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(exe, args, { env: env ? { ...process.env, ...env } : process.env, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+    signal?.throwIfAborted();
+    const child = execFile(exe, args, { env: env ? { ...process.env, ...env } : process.env, timeout: timeoutMs,
+      signal, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
       // A timed-out or killed program may have printed only part of its output, so that counts as a failure. A
       // normal non-zero exit that still printed output is kept: some of these CLIs exit 1 after printing full JSON.
-      (err, stdout) => (err && (!stdout || err.killed || err.signal) ? reject(new Error(`${path.basename(exe)} failed`)) : resolve(stdout)));
+      (err, stdout) => (err && (!stdout || err.killed || err.signal || signal?.aborted) ? reject(new Error(`${path.basename(exe)} failed`)) : resolve(stdout)));
     // Some CLIs wait for input when stdin stays open; close it so they run and exit.
     child.stdin?.end();
   });
@@ -121,17 +123,17 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   const adapters = {};
   const unavailable = {};
 
-  adapters.notion = async ({ query, limit }) => {
-    const out = await runFile(paths.ntn, ['api', 'v1/search', `query=${query}`]);
+  adapters.notion = async ({ query, limit, signal }) => {
+    const out = await runFile(paths.ntn, ['api', 'v1/search', `query=${query}`], { signal });
     const data = parseJson(out) || {};
     return (data.results || []).slice(0, limit).map(o => ({ title: notionTitle(o) || '(untitled Notion page)', snippet: '', date: o.last_edited_time, link: o.url }));
   };
 
   // Drive: the AI-Agent-Storage, library and top-level scopes in parallel. The Emails scope is left out: it takes
   // about 20 seconds to walk and the mail sources already cover mail.
-  adapters.drive = async ({ query, limit }) => {
+  adapters.drive = async ({ query, limit, signal }) => {
     const scopes = ['ai', 'library', 'root'];
-    const runs = await Promise.allSettled(scopes.map(scope => runFile(paths.python, ['-I', paths.driveStore, 'scan', query, '--scope', scope, '--limit', String(limit), '--json', '--read-preview', '--max-chars', '300'], { timeoutMs: 11_000 })));
+    const runs = await Promise.allSettled(scopes.map(scope => runFile(paths.python, ['-I', paths.driveStore, 'scan', query, '--scope', scope, '--limit', String(limit), '--json', '--read-preview', '--max-chars', '300'], { timeoutMs: 11_000, signal })));
     if (runs.every(r => r.status === 'rejected')) throw new Error('drive-store scan failed');
     const seen = new Set();
     return runs.flatMap(r => (r.status === 'fulfilled' ? (parseJson(r.value)?.items || []) : []))
@@ -145,22 +147,23 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   // (names and contents, 11 to 20 s on a busy PC) answers instead until the first index is built or when it is over 3
   // hours old, and also when the caller named the source (targeted) and no file name matched, so a deliberate search
   // such as the key-leak saved search still looks inside files.
-  const fromIndexOr = async (idx, { query, limit, targeted }, fallback) => {
+  const fromIndexOr = async (idx, { query, limit, targeted, signal }, fallback) => {
     const hits = await idx.search({ query, limit });
+    signal?.throwIfAborted();
     if (hits && (hits.length || !targeted)) return hits;
     return fallback();
   };
-  const winSearch = async (scope, query, limit) => {
+  const winSearch = async (scope, query, limit, signal) => {
     const out = await runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
       env: { SE_Q: query, SE_SCOPE: scope, SE_LIMIT: String(limit) },
-      timeoutMs: 19_000,
+      timeoutMs: 19_000, signal,
     });
     const rows = parseJson(out);
     return (Array.isArray(rows) ? rows : rows ? [rows] : []).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
   };
 
   const oneDriveIndex = nameIndex('onedrive_personal', [paths.oneDrivePersonal]);
-  adapters.onedrive_personal = async a => fromIndexOr(oneDriveIndex, a, () => winSearch(paths.oneDrivePersonal, a.query, a.limit));
+  adapters.onedrive_personal = async a => fromIndexOr(oneDriveIndex, a, () => winSearch(paths.oneDrivePersonal, a.query, a.limit, a.signal));
   // PowerShell start alone took 11 s on a busy PC (13 Dec 2026), so the fallback keeps a longer limit.
   adapters.onedrive_personal.timeoutMs = 20_000;
 
@@ -169,7 +172,7 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   const pcFolders = (EXCLUSIONS.pc_files_folders || []).map(f => (/^[a-z]:/i.test(f) ? f : path.join(paths.home, f))).filter(f => existsSync(f));
   const pcIndex = nameIndex('pc_files', pcFolders);
   adapters.pc_files = async a => fromIndexOr(pcIndex, a, async () => {
-    const runs = await Promise.allSettled(pcFolders.map(scope => winSearch(scope, a.query, a.limit)));
+    const runs = await Promise.allSettled(pcFolders.map(scope => winSearch(scope, a.query, a.limit, a.signal)));
     if (runs.length && runs.every(r => r.status === 'rejected')) throw new Error('Windows Search failed');
     return runs.flatMap(r => (r.status === 'fulfilled' ? r.value : []));
   });
@@ -183,8 +186,8 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     unavailable.onedrive_doh = 'no Department of Health OneDrive folder on this PC';
   }
 
-  adapters.zotero = async ({ query, limit }) => {
-    const out = await runFile(paths.zoteroPython, [paths.zoteroSearch, '--json', '--limit', String(limit), ...query.split(/\s+/)]);
+  adapters.zotero = async ({ query, limit, signal }) => {
+    const out = await runFile(paths.zoteroPython, [paths.zoteroSearch, '--json', '--limit', String(limit), ...query.split(/\s+/)], { signal });
     const data = parseJson(out) || {};
     return (data.results || []).map(r => ({ title: r.title, snippet: r.abstract || '', date: r.dateModified || r.date, link: r.url || (r.doi ? `https://doi.org/${r.doi}` : undefined) }));
   };
@@ -198,50 +201,55 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // list tool instead of paying the lookup again.
     let companyId = null;
     let companyFailedUntil = 0;
-    const apiParsed = async (pathname, timeoutMs) => {
-      const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: pathname }, { timeoutMs });
+    const apiParsed = async (pathname, timeoutMs, signal) => {
+      signal?.throwIfAborted();
+      const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: pathname }, { timeoutMs, signal });
+      signal?.throwIfAborted();
       if (!res || res.isError) throw new Error('paperclip API request failed');
       const text = (res.content || []).filter(c => c?.type === 'text').map(c => c.text).join('');
       return res.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return undefined; } })();
     };
-    const apiCall = async (pathname, timeoutMs) => {
-      const parsed = await apiParsed(pathname, timeoutMs);
+    const apiCall = async (pathname, timeoutMs, signal) => {
+      const parsed = await apiParsed(pathname, timeoutMs, signal);
       // An error object (or anything that is not a list) counts as a failure, never as "no results".
       const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.result) ? parsed.result : null;
       if (!list) throw new Error('paperclip API gave no list');
       return list;
     };
-    const paperclipCompany = async () => {
+    const paperclipCompany = async signal => {
       if (companyId) return companyId;
       if (Date.now() < companyFailedUntil) throw new Error('Paperclip company unknown');
       try {
         // The hub's Paperclip key is an agent key: /companies needs board access and answers 403 (14 Dec 2026), but
         // /agents/me names the agent's own company.
         try {
-          const me = await apiParsed('/agents/me', 4_000);
+          const me = await apiParsed('/agents/me', 4_000, signal);
           if (me && !me.error && typeof me.companyId === 'string' && me.companyId) { companyId = me.companyId; return companyId; }
         } catch { /* fall through to the board route */ }
-        const active = (await apiCall('/companies', 4_000)).filter(c => c && c.status === 'active' && typeof c.id === 'string');
+        const active = (await apiCall('/companies', 4_000, signal)).filter(c => c && c.status === 'active' && typeof c.id === 'string');
         if (active.length !== 1) throw new Error(`expected one active Paperclip company, found ${active.length}`);
         companyId = active[0].id;
         return companyId;
       } catch (err) {
+        signal?.throwIfAborted();
         companyFailedUntil = Date.now() + 10 * 60_000;
         throw err;
       }
     };
-    const issueRecord = o => ({ title: [o.identifier, o.title].filter(Boolean).join(' '), snippet: o.description || '', date: o.updatedAt || o.createdAt });
-    adapters.paperclip = async ({ query, limit }) => {
+    const issueRecord = o => ({ title: [o.identifier, o.title].filter(Boolean).join(' '), snippet: o.description || '',
+      date: o.updatedAt || o.createdAt, paperclipIssueId: o.id });
+    adapters.paperclip = async ({ query, limit, signal }) => {
       const n = Math.max(1, Math.min(50, limit));
       const started = Date.now();
       try {
-        const id = await paperclipCompany();
+        const id = await paperclipCompany(signal);
         const left = Math.max(1_000, 10_000 - (Date.now() - started));
-        return (await apiCall(`/companies/${encodeURIComponent(id)}/issues?q=${encodeURIComponent(query)}&limit=${n}`, left)).slice(0, n).map(issueRecord);
+        return (await apiCall(`/companies/${encodeURIComponent(id)}/issues?q=${encodeURIComponent(query)}&limit=${n}`, left, signal)).slice(0, n).map(issueRecord);
       } catch {
+        signal?.throwIfAborted();
         const left = 19_500 - (Date.now() - started);
         if (left < 2_000) throw new Error('paperclip API failed with no time left for the list tool');
-        const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: left });
+        const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: left, signal });
         return extractRecords(res).slice(0, n).map(issueRecord);
       }
     };
@@ -259,13 +267,13 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
       }
       return undefined;
     };
-    adapters.clinical_rag = async ({ query, limit, door }) => {
+    adapters.clinical_rag = async ({ query, limit, door, signal }) => {
       const isCloud = door === 'cloud';
       const res = await callTool(
         '/clinical-rag',
         'search_clinical_library',
         { query, limit: Math.min(limit, 25), bucket_filter: isCloud ? 'public_only' : 'all' },
-        { timeoutMs: 11_000 },
+        { timeoutMs: 11_000, signal },
       );
       const rows = extractRecords(res);
       return (isCloud ? rows.filter(isCloudSafeClinicalRagRecord) : rows).map(h => ({
@@ -284,8 +292,8 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // Mail goes through the Outlook archive index, filtered by mailbox: live Outlook search needs a 30-second session
     // start plus about 9 seconds per store list, too slow for one search. Each kind is asked by its own mailbox keys,
     // so a personal-mail search never fetches WA Health mail.
-    const searchArchive = async (keys, { query, limit, since }) => {
-      const each = await Promise.allSettled(keys.map(store => callTool('/outlook-local', 'outlook_archive_search', { query, store, limit, since: day(since) }, { timeoutMs: 18_000 })));
+    const searchArchive = async (keys, { query, limit, since, signal }) => {
+      const each = await Promise.allSettled(keys.map(store => callTool('/outlook-local', 'outlook_archive_search', { query, store, limit, since: day(since) }, { timeoutMs: 18_000, signal })));
       if (each.length && each.every(r => r.status === 'rejected')) throw new Error('mail archive search failed');
       return each.flatMap(r => (r.status === 'fulfilled' ? extractRecords(r.value) : []))
         .filter(m => keys.includes(String(m.store_key || '').toLowerCase()))
@@ -303,20 +311,22 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // The store list rarely changes and Outlook is slow to give it under load, so it is kept for 10 minutes
     // (latency follow-up, 14 Dec 2026). Only names are kept, in memory; a failed read is not kept.
     let storeCache = null;
-    const calendarStores = async () => {
+    const calendarStores = async signal => {
       if (storeCache && storeCache.expires > Date.now()) return storeCache.list;
-      const list = storeNames(await callTool('/outlook-local', 'outlook_stores', {}, { timeoutMs: 10_000 }));
+      const list = storeNames(await callTool('/outlook-local', 'outlook_stores', {}, { timeoutMs: 10_000, signal }));
+      signal?.throwIfAborted();
       storeCache = { list, expires: Date.now() + 10 * 60_000 };
       return list;
     };
-    const searchCalendar = kind => async ({ query, limit, since, until }) => {
-      const list = await calendarStores();
+    const searchCalendar = kind => async ({ query, limit, since, until, signal }) => {
+      const list = await calendarStores(signal);
+      signal?.throwIfAborted();
       const stores = list.map(String).filter(n => classifyStore(n) === kind);
       const startD = since ? new Date(since) : new Date(Date.now() - 30 * 86_400_000);
       const endD = until ? new Date(`${day(until)}T23:59:59`) : new Date(Date.now() + 90 * 86_400_000);
       const days = Math.max(1, Math.min(400, Math.ceil((endD - startD) / 86_400_000)));
       const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-      const each = await Promise.allSettled(stores.map(store => callTool('/outlook-local', 'outlook_calendar', { start: startD.toISOString().slice(0, 10), days, store }, { timeoutMs: 18_000 })));
+      const each = await Promise.allSettled(stores.map(store => callTool('/outlook-local', 'outlook_calendar', { start: startD.toISOString().slice(0, 10), days, store }, { timeoutMs: 18_000, signal })));
       if (each.length && each.every(r => r.status === 'rejected')) throw new Error('calendar read failed');
       return each.flatMap(r => (r.status === 'fulfilled' ? extractRecords(r.value) : []))
         .filter(e => { const hay = `${e.subject || ''} ${e.location || ''}`.toLowerCase(); return words.every(w => hay.includes(w)); })
@@ -334,10 +344,10 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   // Crosswalk: read-only search with the hub's Codex Crosswalk key (Josh, 12 Dec 2026). peek: true, so nothing is
   // marked seen or delivered. Briefs only; open a post with Crosswalk's own tools.
   if (callTool) {
-    const cwSearch = async (query, crosswalk) => {
+    const cwSearch = async (query, crosswalk, signal) => {
       const args = { action: 'search', query, peek: true, budget_tokens: 4000, agent: 'search-everywhere (PC hub)' };
       if (crosswalk) args.crosswalk = crosswalk;
-      const res = await callTool('/search-private/crosswalk', 'read', args, { timeoutMs: 10_000 });
+      const res = await callTool('/search-private/crosswalk', 'read', args, { timeoutMs: 10_000, signal });
       return extractRecords(res).filter(r => r && (r.brief || r.title));
     };
     const cwRecord = r => ({
@@ -346,9 +356,9 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
       id: r.id ? `crosswalk:${r.id}` : undefined,
       date: Number.isFinite(r.age_days) ? new Date(Date.now() - r.age_days * 86_400_000).toISOString() : undefined,
     });
-    adapters.notes = async ({ query }) => (await cwSearch(query, 'notes')).map(cwRecord);
+    adapters.notes = async ({ query, signal }) => (await cwSearch(query, 'notes', signal)).map(cwRecord);
     adapters.notes.timeoutMs = 12_000;
-    adapters.crosswalk = async ({ query }) => (await cwSearch(query)).filter(r => r.crosswalk !== 'notes').map(cwRecord);
+    adapters.crosswalk = async ({ query, signal }) => (await cwSearch(query, undefined, signal)).filter(r => r.crosswalk !== 'notes').map(cwRecord);
     adapters.crosswalk.timeoutMs = 12_000;
   } else {
     unavailable.notes = 'hub routes not available';
@@ -360,10 +370,10 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   if (memorySearch) {
     // A search with no space named found nothing on 12 Dec 2026, so each memory space is searched by name, side by
     // side, and the hits are merged best first. One space failing doesn't lose the others.
-    adapters.supermemory = async ({ query, limit }) => {
+    adapters.supermemory = async ({ query, limit, signal }) => {
       const per = Math.min(limit, 20);
       const settled = await Promise.allSettled(supermemorySpaces.map(space =>
-        memorySearch({ q: query, containerTag: space, limit: per, searchMode: 'memories' }, { timeoutMs: 10_000 })
+        memorySearch({ q: query, containerTag: space, limit: per, searchMode: 'memories' }, { timeoutMs: 10_000, signal })
           .then(res => (res?.results || []).map(r => ({ r, space })))));
       const hits = settled.filter(s => s.status === 'fulfilled').flatMap(s => s.value);
       if (!hits.length && settled.length && settled.every(s => s.status === 'rejected')) throw settled[0].reason;
@@ -389,7 +399,7 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
 
   // GitHub: issues, pull requests and code across every BigSimmo repository (private ones too), through the gh CLI's
   // own sign-in. Search only: gh search never writes. The query follows '--' so it can never be read as a flag.
-  adapters.github = async ({ query, limit, since, until }) => {
+  adapters.github = async ({ query, limit, since, until, signal }) => {
     const per = String(Math.min(limit, 20));
     // Date bounds go to GitHub before its result limit, so in-range issues aren't crowded out (PR 393 review).
     const from = day(since), to = day(until);
@@ -398,8 +408,8 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     const ghQuery = [query, ...(EXCLUSIONS.github_excluded_repos || []).map(r => `-repo:${r}`)].join(' ');
     const updated = from && to ? `${from}..${to}` : from ? `>=${from}` : to ? `<=${to}` : '';
     const [issues, code] = await Promise.allSettled([
-      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', ghQuery], { timeoutMs: 11_000 }),
-      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', ghQuery], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', ghQuery], { timeoutMs: 11_000, signal }),
+      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', ghQuery], { timeoutMs: 11_000, signal }),
     ]);
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
     const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };

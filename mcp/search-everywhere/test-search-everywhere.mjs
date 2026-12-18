@@ -2,12 +2,13 @@
 // Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache, isExplicitlyCleanPhiFlags, isCloudSafeClinicalRagRecord } from './core.mjs';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache, isExplicitlyCleanPhiFlags, isCloudSafeClinicalRagRecord, paperclipIssueKey } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
-import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
+import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, runFileDefault, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 import { makeNameIndex, walkNames } from './name-index.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -126,6 +127,57 @@ test('4. with one source timing out the others still return', async () => {
   assert.equal(out.sources.drive.status, 'error');
   assert.equal(out.sources.notion.status, 'ok');
   assert.equal(out.results.length, 1);
+});
+
+test('source deadline aborts every local CLI fan-out without changing a healthy source result', async () => {
+  const calls = [];
+  const runFile = (_exe, args, { signal, timeoutMs } = {}) => {
+    calls.push({ args, signal, timeoutMs });
+    return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  };
+  const cli = process.execPath;
+  const { adapters } = makeLocalAdapters({
+    runFile, paths: { ...DEFAULT_PATHS, ntn: cli, driveStore: cli, zoteroSearch: cli, gh: cli }, nameIndex: noIndex,
+  });
+  const out = await runSearch({ query: 'fixture', sources: ['notion', 'drive', 'zotero', 'github', 'notes'] }, {
+    adapters: { ...adapters, notes: async () => [{ title: 'Fixture note' }] }, estop: noEstop, deadlineMs: 25,
+  });
+  for (const key of ['notion', 'drive', 'zotero', 'github']) assert.equal(out.sources[key].status, 'timeout', key);
+  assert.equal(calls.length, 7);
+  assert.ok(calls.every(call => call.signal?.aborted));
+  assert.equal(calls.filter(call => call.timeoutMs === 11_000).length, 5);
+  assert.deepEqual(out.results.map(r => r.title), ['Fixture note']);
+});
+
+test('CLI abort stops a running child and its own timeout remains enforced', async t => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'search-cli-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const ready = path.join(folder, 'ready');
+  const late = path.join(folder, 'late');
+  const controller = new AbortController();
+  const run = runFileDefault(process.execPath, ['-e', `
+    const fs = require('node:fs');
+    fs.writeFileSync(process.argv[1], String(process.pid));
+    setTimeout(() => { fs.writeFileSync(process.argv[2], 'late'); console.log('[]'); }, 800);
+  `, ready, late], { timeoutMs: 3000, signal: controller.signal });
+  const rejected = assert.rejects(run, /failed/);
+  // Attach a rejection handler before waiting for the child to start.
+  rejected.catch(() => {});
+  const waitUntil = Date.now() + 2000;
+  while (!existsSync(ready) && Date.now() < waitUntil) await delay(10);
+  assert.ok(existsSync(ready), 'child started before abort');
+  const pid = Number(readFileSync(ready, 'utf8'));
+  controller.abort();
+  await rejected;
+  const stopped = () => {
+    try { process.kill(pid, 0); return false; }
+    catch (err) { if (err.code === 'ESRCH') return true; throw err; }
+  };
+  const stopBy = Date.now() + 1000;
+  while (!stopped() && Date.now() < stopBy) await delay(10);
+  assert.ok(stopped(), 'abort terminated the child process');
+  assert.ok(!existsSync(late));
+  await assert.rejects(runFileDefault(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { timeoutMs: 50 }), /failed/);
 });
 
 test('5. ESTOP on returns nothing and asks no source', async () => {
@@ -584,7 +636,10 @@ test('14 Dec: OneDrive and PC files answer from the index when it exists, withou
 
 test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, and falls back to the list tool', async () => {
   const calls = [];
-  const issues = Array.from({ length: 30 }, (_, i) => ({ identifier: `JOSA-${i}`, title: 'Synthetic task', description: 'd', updatedAt: '2026-12-01T00:00:00Z' }));
+  const issues = Array.from({ length: 30 }, (_, i) => ({
+    id: `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, '0')}`, identifier: `JOSA-${i}`,
+    title: 'Synthetic task', description: 'd', updatedAt: '2026-12-01T00:00:00Z',
+  }));
   let apiWorks = true;
   const callTool = async (route, tool, args) => {
     calls.push({ route, tool, args });
@@ -608,6 +663,36 @@ test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, a
   apiWorks = false;
   const { adapters: a2 } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
   assert.equal((await a2.paperclip({ query: 'x', limit: 4 })).length, 4, 'old list tool answers when the API route fails');
+  for (const working of [true, false]) {
+    apiWorks = working;
+    const result = await runSearch({ query: 'synthetic', sources: ['paperclip'], limit: 1 }, {
+      adapters: working ? adapters : a2, estop: noEstop, cache: false,
+    });
+    assert.equal(result.results[0].paperclipIssueKey, paperclipIssueKey(issues[0].id));
+    assert.ok(!JSON.stringify(result).includes(issues[0].id));
+  }
+});
+
+test('an aborted Paperclip lookup starts no fallback and does not poison subsequent searches', async () => {
+  const calls = [];
+  const callTool = async (_route, tool, args, { signal }) => {
+    calls.push({ tool, path: args.path });
+    if (calls.length === 1) {
+      await delay(40);
+      return { structuredContent: { companyId: 'stale-company' } };
+    }
+    assert.equal(signal.aborted, false);
+    if (args.path === '/agents/me') return { structuredContent: { companyId: 'fresh-company' } };
+    return { structuredContent: [{ identifier: 'TEST-1', title: 'Synthetic task' }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, nameIndex: noIndex });
+  const args = { query: 'synthetic', sources: ['paperclip'] };
+  const opts = { adapters, estop: noEstop, cache: false };
+  assert.equal((await runSearch(args, { ...opts, deadlineMs: 20 })).sources.paperclip.status, 'timeout');
+  await delay(50);
+  assert.deepEqual(calls.map(call => call.path), ['/agents/me']);
+  assert.equal((await runSearch(args, opts)).sources.paperclip.status, 'ok');
+  assert.deepEqual(calls.map(call => call.path), ['/agents/me', '/agents/me', '/companies/fresh-company/issues?q=synthetic&limit=20']);
 });
 
 test('14 Dec review: the cloud door never asks for a content search and gets file names without snippets', async () => {

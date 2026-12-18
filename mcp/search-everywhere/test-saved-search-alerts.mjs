@@ -1,7 +1,8 @@
 // Saved-search alerts: made-up results only.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, awstDate, runAlerts } from './saved-search-alerts.mjs';
+import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, UNCONFIRMED_CREATE, awstDate, makeHubClient, recordAlertReceipt, runAlerts } from './saved-search-alerts.mjs';
+import { paperclipIssueKey } from './core.mjs';
 
 const fakeClient = (rows) => {
   const calls = [];
@@ -73,6 +74,57 @@ test('saved-search tasks label GitHub titles even when the hub omits the trust f
     state: res.nextState, now: new Date('2026-12-15T23:30:00Z'),
   });
   assert.equal(repeat.create, null);
+});
+
+test('own alert receipts suppress only matching Paperclip issues across edits and searches', async () => {
+  const ownId = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const organicId = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const title = 'Saved-search alerts, 2026-12-14';
+  const hub = makeHubClient({ fetchImpl: async (_url, init) => {
+    assert.equal(JSON.parse(init.body).params.name, 'paperclipCreateIssue');
+    return Response.json({ result: { structuredContent: { id: ownId.toUpperCase(), identifier: 'TEST-1' } } });
+  } });
+  const state = { lastRun: '2026-12-13T23:30:00Z', seen: [] };
+  assert.strictEqual(recordAlertReceipt(state, { identifier: 'TEST-1', title }), state);
+  const recorded = recordAlertReceipt(state, await hub.createTask({ title }));
+  assert.ok(!JSON.stringify(recorded).includes(ownId));
+  const rows = [
+    { q: 'failed', source: 'paperclip', title: 'Edited aggregate alert', paperclipIssueKey: paperclipIssueKey(ownId) },
+    { q: 'timeout', source: 'paperclip', title: 'Renamed aggregate alert', paperclipIssueKey: paperclipIssueKey(ownId) },
+    { q: 'failed', source: 'paperclip', title, paperclipIssueKey: paperclipIssueKey(organicId) },
+    { q: 'failed', source: 'paperclip', title: 'Legacy alert without receipt' },
+    { q: 'timeout', source: 'notes', title: 'Original incident', paperclipIssueKey: paperclipIssueKey(ownId) },
+  ];
+  const result = await runAlerts({ client: fakeClient(rows), state: recorded, now: new Date('2026-12-14T23:30:00Z') });
+  assert.equal(result.total, 3);
+  assert.ok(result.create.description.includes(title));
+  assert.ok(result.create.description.includes('Legacy alert without receipt'));
+  assert.ok(result.create.description.includes('Original incident'));
+  assert.ok(!result.create.description.includes('aggregate alert'));
+  assert.deepEqual(result.nextState.ownAlertKeys, recorded.ownAlertKeys);
+});
+
+test('distinguishes explicit wrapper success without an identity from ambiguous creation', async () => {
+  const result = await runAlerts({
+    client: fakeClient([{ q: 'failed', source: 'notes', title: 'Fixture incident' }]),
+    state: { lastRun: '2026-12-13T23:30:00Z', seen: [] },
+  });
+  const responses = [new Response('', { status: 200 }), new Response('{not a receipt}'),
+    Response.json({ result: { content: [{ type: 'text', text: 'Issue accepted' }] } }),
+    Response.json({ result: { content: [{ type: 'text', text: '{}' }] } })];
+  for (const response of responses) {
+    const client = makeHubClient({ fetchImpl: async () => response });
+    assert.equal(await client.createTask(result.create), UNCONFIRMED_CREATE);
+  }
+  const accepted = makeHubClient({ fetchImpl: async () => Response.json({
+    result: { isError: false, content: [{ type: 'text', text: 'Issue accepted' }] },
+  }) });
+  const created = await accepted.createTask(result.create);
+  assert.notEqual(created, UNCONFIRMED_CREATE);
+  assert.strictEqual(recordAlertReceipt(result.nextState, created), result.nextState);
+  assert.equal(result.nextState.seen.length, 1);
+  const rejected = makeHubClient({ fetchImpl: async () => Response.json({ result: { isError: true } }) });
+  await assert.rejects(rejected.createTask(result.create), /tool error/);
 });
 
 test('nothing new means no task; failed sources are reported by name only', async () => {
