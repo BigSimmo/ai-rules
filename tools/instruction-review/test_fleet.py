@@ -36,7 +36,9 @@ class InventoryTests(unittest.TestCase):
                 path.write_text(text, encoding="utf8")
                 row = fleet.inventory(REVISION)["OpenClaw Local"]
                 self.assertEqual(row["status"], status)
-                self.assertEqual(row["native_runtime"], "unverified")
+                current = status == "installed"
+                self.assertEqual(row["native_runtime"], "node-only" if current else "unverified")
+                self.assertEqual(row["pending_revision"], None if current else REVISION)
 
     def test_direct_cloud_probe_without_snapshot(self):
         with patch.object(fleet, "_core_fingerprint", return_value=FINGERPRINT):
