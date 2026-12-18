@@ -1,7 +1,7 @@
 {
-  "_about": "Connectors and services pc_connectors_status reports. restart names the estate-ctl.py service used by pc_restart_connector; null means it is never restarted from here (Hermes and OpenClaw gateways follow the 2-4 AM idle rule, global-rules 5a; clinical RAG belongs to other agents, 5b; mail and security services are left alone).",
+  "_about": "Connectors and services pc_connectors_status reports. restart names the estate-ctl.py service used by pc_restart_connector; null means it is never restarted from here (Hermes and OpenClaw gateways follow the R87 graceful-restart rule with a one-line notice, global-rules 5a; clinical RAG belongs to other agents, 5b; mail and security services are left alone).",
   "connectors": [
-    { "name": "outlook-mail-connector", "port": 8742, "restart": null },
+    { "name": "outlook-mail-connector", "port": 8742, "health": "http://127.0.0.1:8742/health", "restart": null },
     { "name": "clinical-rag", "port": 8743, "restart": null },
     { "name": "clinical-rag-shared", "port": 8748, "restart": null },
     { "name": "zotero", "port": 8744, "restart": null },
@@ -13,7 +13,7 @@
     { "name": "phone-links", "port": 17891, "health": "http://127.0.0.1:17891/health", "restart": "phonelinks" },
     { "name": "desktop-cloudflare", "port": 6080, "health": "http://127.0.0.1:6080/health", "restart": "desktop-cf" },
     { "name": "tailscale", "service": "Tailscale", "restart": null },
-    { "name": "cloudflared", "service": "cloudflared", "restart": null },
+    { "name": "cloudflared", "process": "cloudflared", "ports": [17885, 17886, 17887], "health": "http://127.0.0.1:17887/ready", "restart": null },
     { "name": "openssh", "service": "sshd", "restart": null }
   ]
 }

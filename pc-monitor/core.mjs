@@ -34,6 +34,7 @@ const gb = bytes => round(Number(bytes) / 1024 ** 3, 2);
 const mb = bytes => round(Number(bytes) / 1024 ** 2, 0);
 export const PROGRAM_NAME_RE = /^[A-Za-z0-9 ._+()-]{1,64}$/;
 export const cleanName = n => (PROGRAM_NAME_RE.test(String(n ?? '')) ? String(n) : '[unnamed]');
+const normProcName = n => String(n ?? '').trim().toLowerCase().replace(/\.exe$/, '');
 
 function controlsBlocked({ env, estopPath }) {
   if (isOff(env)) return 'pc-monitor controls are switched off (/pcmonoff). Josh can turn them back on with /pcmonon';
@@ -102,6 +103,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
 
   async function pc_connectors_status() {
     const out = [];
+    let procs = null;
     for (const c of lists.connectors) {
       const row = { name: c.name };
       if (c.service) {
@@ -109,10 +111,25 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
         row.running = s === 'Running';
         row.state = s ? String(s).replace(/[^A-Za-z]/g, '') : 'not installed';
       }
+      if (c.process) {
+        if (!procs) procs = await sys.processes({ sampleCpu: false });
+        const target = normProcName(c.process);
+        const matches = (procs || []).filter(p => normProcName(p.name) === target);
+        row.process = c.process;
+        row.process_count = matches.length;
+        row.running = matches.length > 0;
+      }
       if (c.port) {
         row.port = c.port;
         row.listening = await sys.portListening(c.port);
         row.running = row.listening;
+      }
+      if (Array.isArray(c.ports) && c.ports.length > 0) {
+        const ports = {};
+        for (const p of c.ports) ports[String(p)] = await sys.portListening(p);
+        row.ports = ports;
+        row.listening = Object.values(ports).some(Boolean);
+        if (row.running === undefined) row.running = row.listening;
       }
       // null: this connector has no health address to check, so only running/listening says anything.
       row.health_ok = c.health ? await sys.healthOk(c.health) : null;
@@ -156,7 +173,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       logAction({ caller, tool: 'pc_close_program', name: cleanName(name), outcome: 'refused', reason }, { env });
       return { ok: false, refused: reason };
     }
-    const want = String(name ?? '').trim().toLowerCase().replace(/\.exe$/, '');
+    const want = normProcName(name);
     if (!want) return { ok: false, refused: 'give the program name (and its process ID if more than one is running)' };
     if (lists.protectedNames.has(want)) {
       const reason = `${cleanName(want)} is on the protected list and is never closed from here`;

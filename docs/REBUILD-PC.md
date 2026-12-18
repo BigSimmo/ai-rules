@@ -56,7 +56,7 @@ Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
 | What | Where | Restore |
 | --- | --- | --- |
 | Hermes databases and config | `%LOCALAPPDATA%\hermes\backups\nightly-encrypted\daily\hermes-pc-*.zip.enc` (task `Hermes_Nightly_Encrypted_Backup`, 02:30) | `nightly-backup-unified.py` with the key item "Hermes PC Nightly Backup Key" in the Agent API Keys vault |
-| Paperclip database | Cloud VM backups in R2 since 11 Dec 2026. The PC copy task `Paperclip_Daily_Drive_Copy` was disabled on 12 Dec (ledger EE-20261212-01) and the PC R2 pull task is disabled (EE-20261212-06), so the newest Drive dump in `Estate Backups\paperclip-daily` predates the cloud move | Restore from R2 into the VM database; needs a read key for the bucket (see section 5) |
+| Paperclip database | Cloud VM backups in R2 since 11 Dec 2026. The 7 legacy local Paperclip PC tasks (including `Paperclip_Daily_Drive_Copy` and `Paperclip_R2_Backup_Pull`) were retired and unregistered on 16 Dec 2026 (XML & launcher backups archived in `Backups\claude-work\paperclip-local-retire-20261216\`); local `:3100` is permanently retired | Restore from R2 into the VM database; needs a read key for the bucket (see section 5) |
 | Git repos | Drive `Estate Backups\<date>\*.bundle` (task `Estate weekly Drive copy`) | `git clone <bundle>` |
 | Scheduled task XML | `Backups\scheduled-task-backups\` and `%LOCALAPPDATA%\golden-config\<date>\scheduled-tasks\` (or the reviewed copy in `Backups\claude-work\golden-config\<date>\`) | `Register-ScheduledTask -Xml` |
 | MCP and tool config | `%LOCALAPPDATA%\golden-config\<date>\mcp\` (names only) and `Backups\config-backups\` | re-enter secrets from 1Password |
