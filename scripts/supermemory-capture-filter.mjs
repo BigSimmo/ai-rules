@@ -51,6 +51,12 @@ function identifierSpec() {
   };
 }
 const SPEC = identifierSpec();
+const ZERO_WIDTH = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+const GAP = ZERO_WIDTH.source + '*';
+// Require an internal split. Invisible separators elsewhere must not turn a UUID into an ID.
+const SPLIT_ID = new RegExp('\\b[A-Za-z](?=\\d{0,6}' + ZERO_WIDTH.source + ')(?:' + GAP + '\\d){7}\\b');
+const SPLIT_LABEL = new RegExp('(?<![a-z0-9])(?:m' + GAP + 'r' + GAP + 'n|d' + GAP + 'o' + GAP + 'b)(?![a-z0-9])', 'gi');
+const joinLabels = text => text.replace(SPLIT_LABEL, label => label.replace(ZERO_WIDTH, ''));
 
 // Keys whose value is an identifier whatever it looks like (`mrn: "1234567"`, `dob: "1980-01-01"`, `umrn: 1234567`).
 // One list, used both for parsed objects and for `key: value` pairs written inside text.
@@ -62,7 +68,7 @@ const ID_KEY =
 const ID_KEY_WORDS_RE = new RegExp(`(?:^|_)(?:${ID_KEY})(?=_|$)`, 'i');
 function isIdKey(key) {
   if (typeof key !== 'string' || !key) return false;
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[^A-Za-z0-9.]+/).filter(Boolean).join('_');
+  const words = joinLabels(key).replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[^A-Za-z0-9.]+/).filter(Boolean).join('_');
   return ID_KEY_WORDS_RE.test(words);
 }
 
@@ -452,11 +458,13 @@ export function maskCaptureText(text, depth = 0) {
   const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC }).blocked;
   if (blocked(out)) return WITHHELD;
   // Check joined and separated zero-width characters without rewriting safe text.
-  const zeroWidth = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
   const spaced = out.replace(/_/g, ' ');
-  const joined = spaced.replace(zeroWidth, '');
+  const joined = spaced.replace(ZERO_WIDTH, '');
   if (joined !== out && blocked(joined)) return WITHHELD;
-  return joined !== spaced && blocked(spaced.replace(zeroWidth, ' ')) ? WITHHELD : out;
+  if (joined === spaced) return out;
+  if (SPLIT_ID.test(spaced) || blocked(spaced.replace(ZERO_WIDTH, ' '))) return WITHHELD;
+  const labels = joinLabels(out);
+  return labels !== out && maskKeyedText(labels) !== labels ? WITHHELD : out;
 }
 
 // FHIR-style pairs: an object whose type, system, code or label names an identifier (`{"type":"MRN","value":"…"}`,
@@ -465,7 +473,7 @@ const PAIR_LABEL_KEY = /^(?:type|system|code|name|label|kind|use|text|display|ke
 const PAIR_VALUE_KEY = /^(?:value|values|number|no|num|identifier|id|data)$/i;
 function namesIdentifier(value, depth = 0) {
   if (depth > 4) return false;
-  if (typeof value === 'string') return isIdLabel(value);
+  if (typeof value === 'string') return isIdLabel(value) || isIdLabel(joinLabels(value));
   if (Array.isArray(value)) return value.some((v) => namesIdentifier(v, depth + 1));
   if (value && typeof value === 'object') {
     return Object.entries(value).some(([k, v]) =>
