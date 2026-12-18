@@ -44,6 +44,11 @@ select json_build_object(
  'agentStatus', (select status from agents where id='$Agent'),
  'binding', (select json_build_object('id',b.id,'status',b.status,'generation',b.generation,'ready',b.ready_at is not null,
              'refresh', exists(select 1 from mcp_oauth_tokens t where t.grant_id=b.grant_id and t.kind='refresh'),
+             'missedPickup', (select a.status='fenced' and a.accepted_at is null and a.accept_by <= now()
+                  and exists (select 1 from dot_mailbox_items m join mcp_event_deliveries d on d.mailbox_item_id=m.id
+                              where m.assignment_id=a.id and m.kind='assignment' and d.outcome='delivered' and d.finished_at <= a.accept_by)
+                  from dot_runner_assignments a where a.binding_id=b.id and a.binding_generation=b.generation
+                  order by a.created_at desc limit 1),
              'subHoursLeft', (select round(extract(epoch from (max(e.expires_at) - now()))/3600.0, 2) from mcp_event_subscriptions e
                               where e.binding_id=b.id and e.stopped_at is null and e.expires_at > now()),
              'subExpires', (select to_char(max(e.expires_at) at time zone 'Australia/Perth','DD Mon HH24:MI') from mcp_event_subscriptions e
@@ -82,7 +87,12 @@ function Get-Branch($s) {
 
 function Get-Message([string]$branch, $s) {
   switch ($branch) {
-    'error' { return "Dot is connected and subscribed but Paperclip shows it in error. Open Paperclip > Agents > Dot > Harness / Runtime and press Refresh connection; if it stays in error, reply 'dot error' to Claude." }
+    'error' {
+      if ($s.binding.missedPickup) {
+        return "Dot's latest offer reached the webhook but expired without acceptance. Check the hosted Dot watcher and its inbox permissions before retrying in Paperclip."
+      }
+      return "Dot is connected but Paperclip reports an error. Check the latest run in Paperclip before changing the connection."
+    }
     'unsub' { return "Dot is signed in to Paperclip but has not subscribed to events, so it cannot get work. Send Dot exactly: `"Josh here. The current Paperclip binding ID is $($s.binding.id) (generation $($s.binding.generation), resource https://paperclip-mcp.joshsimpson.me/mcp/runner). Please subscribe that binding to paperclip.dot.mailbox_updated and confirm the event test passes.`"" }
     'expiring' { return "Dot's Paperclip event subscription runs out at $($s.binding.subExpires) (Paperclip caps it at 24 hours). Before then, send Dot exactly: `"Josh here. Please subscribe again to paperclip.dot.mailbox_updated for binding $($s.binding.id) with the same settings and confirm.`"" }
     'gone'  { return "Dot is signed out of Paperclip and needs one reconnect (only you can approve it): 1) open $PluginLink 2) tap the ... next to the account, Reconnect, Continue 3) reply 'code' to Claude for a pairing code, paste it and tap Allow agent connection." }
