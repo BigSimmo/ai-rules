@@ -57,7 +57,7 @@ Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Ro
 
 ## 3. What is guarded, in plain words (the vital set)
 
-These protect Josh's hard lines. They are enforced in code; this list says what and where. Changing any of them is Josh's (exact words in his chat).
+These protect Josh's hard lines. They are enforced in code; this list says what and where. Since 19 Dec 2026 agents may change guard code, but loosening a row below that is still Josh's needs his exact words in his chat.
 
 | Protects | In plain words | Enforced by (main files) |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 | WA Health mail | Draft-only. No agent can send, reply or forward WA Health mail. | `mail-guard.mjs`, `hermes-mail-guard-adapter.mjs` |
 | Other mail and invites | Sent only after Josh confirms the exact message in a chat he is in. | `mail-guard.mjs` |
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
-| Production and git | No push to main, force-push, deploy, live database write or public exposure without Josh's words. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
+| Production and git | Agents may push main, deploy and write to production (Josh, 19 Dec 2026), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. Code still asks in places until the guard update lands. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
 | Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
 | Irreversible deletes | Recoverable trash only; permanent purge needs Josh. | `hardstops.*`, `drive-write-guard.mjs` |
 | Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
