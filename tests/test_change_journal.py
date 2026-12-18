@@ -1,0 +1,71 @@
+"""Offline fixtures for journal watch selection and attribution."""
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+SOURCE = Path(__file__).resolve().parents[1] / "skills/hermes/josh-ops/change-journal/journal.py"
+spec = importlib.util.spec_from_file_location("journal", SOURCE)
+journal = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(journal)
+
+
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.cfg = {"hermes_home": str(self.home), "watch": [], "state_dir": str(self.base)}
+
+    def test_watch_selection(self):
+        for name in ["normal.md", ".env.example", "a/one.key", "vault/a.md",
+                     "a/normal.md", "../outside.md"]:
+            path = self.home / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("fixture")
+            self.cfg["watch"].append(name)
+        self.cfg["watch"].extend(["a", str(self.base / "outside.md")])
+        self.assertEqual(set(journal.scan(self.cfg)), {"normal.md", "a/normal.md"})
+
+    def test_no_link_traversal(self):
+        (self.home / "a").mkdir()
+        (self.home / ".env").write_text("fixture")
+        try:
+            (self.home / "a/ref").symlink_to(self.home / ".env")
+            (self.home / "alias").symlink_to(self.home, target_is_directory=True)
+        except OSError:
+            self.skipTest("cannot create symlinks")
+        (self.home / "normal.md").write_text("fixture")
+        self.cfg["watch"] = ["a", "alias/normal.md", "a/ref"]
+        self.assertEqual(journal.scan(self.cfg), {})
+
+    def test_old_index(self):
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        index = self.base / "index.json"
+        index.write_text(json.dumps({".env": {}, "vault/a.md": {}, "normal.md": {}}))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            journal.run(SimpleNamespace(config=str(config), since=None, watch_once=True,
+                                        json=True, no_save=False, all=False))
+        events = json.loads(output.getvalue())["events"]
+        self.assertEqual([e["what"] for e in events], ["deleted: normal.md"])
+        self.assertEqual(json.loads(index.read_text()), {})
+
+    def test_exact_path(self):
+        row = dict(id="1", ts=100, lane="test")
+        for text in ["b/name.py", "name.py", "x/a/name.py", "a/name.py.old", "aa/name.py"]:
+            self.assertIsNone(journal.ledger_agent([dict(row, change=text)], "a/name.py", 110))
+        match = dict(row, change=r"edit `a\name.py`")
+        self.assertEqual(journal.ledger_agent([match], "a/name.py", 110), "test (1)")
+        self.assertIsNone(journal.ledger_agent([match], "name.py", 110))
+
+
+if __name__ == "__main__":
+    unittest.main()

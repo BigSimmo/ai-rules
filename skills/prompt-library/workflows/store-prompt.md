@@ -16,6 +16,6 @@ Follow the **`prompt-library`** skill strictly for every `/store-prompt` invocat
 3. **Duplicate / Update Check:** Update an existing matching `Prompt Vault` page in place (archiving the prior version in its collapsed toggle and updating `Last Refined`) rather than creating a duplicate.
 4. **Perfection + Compaction Pass:** Apply `../references/perfection-rubric.md` (operational structure, `{{PLACEHOLDER}}` inputs, Australian English, zero filler, preserved intent).
 5. **Save & Verify:**
-   - Write/update the Notion `Prompt Vault` entry using the exact Page-Shape Recipe (`🎯` callout -> `#### Prompt` copy box with 4-backtick outer fence if needed -> `Inputs` table -> collapsed `<toggle color="gray">` sections), then fetch it back via `notion-fetch`.
-   - Save one `< 1 KB` metadata-only index card (never full prompt text or raw code) to the single verified Supermemory namespace.
+   - Write/update the Notion `Prompt Vault` entry using the exact Page-Shape Recipe (`🎯` callout -> `#### Prompt` copy box with matching fences longer than any backtick run in the prompt -> `Inputs` table -> collapsed `<toggle color="gray">` sections), then fetch it back via `notion-fetch`.
+   - Save one date-first `< 1 KB` metadata-only index card to the single verified Supermemory namespace. Use the new or replacement format in the skill’s Stage 5. Keep full prompt text and raw code in Notion.
 6. **Report:** Return the Notion page URL, Supermemory namespace/status, the ready-to-copy Perfected Prompt, and key refinements made.

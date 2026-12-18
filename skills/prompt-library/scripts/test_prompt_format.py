@@ -1,0 +1,43 @@
+"""Offline checks for the Prompt Vault Markdown examples and index card formats."""
+
+from pathlib import Path
+import re
+import unittest
+
+
+SKILL = Path(__file__).resolve().parents[1]
+
+
+class PromptFormatTests(unittest.TestCase):
+    def test_template_keeps_copy_box_and_toggles_inside_one_example(self):
+        guide = (SKILL / "references/notion-schema-and-format.md").read_text(encoding="utf-8")
+        template = guide.split("### Exact Body Template\n", 1)[1]
+        opening = re.search(r"^(`{3,})markdown$", template, re.MULTILINE)
+        self.assertIsNotNone(opening)
+        fence = opening.group(1)
+        body = re.split(rf"^`{{{len(fence)},}} *$", template[opening.end():], maxsplit=1,
+                        flags=re.MULTILINE)[0]
+        self.assertIn("{{SANITIZED_PERFECTED_PROMPT_TEXT}}", body)
+        self.assertEqual(body.count('<toggle color="gray">'), 3)
+        self.assertIn("**Hermes JSON Mirror**", body)
+        self.assertIn('```json\n{', body)
+
+    def test_copy_box_rule_is_consistent(self):
+        for name in ("SKILL.md", "references/notion-schema-and-format.md"):
+            guide = (SKILL / name).read_text(encoding="utf-8")
+            self.assertIn("three backticks or one more than the longest backtick run", guide)
+        workflow = (SKILL / "workflows/store-prompt.md").read_text(encoding="utf-8")
+        self.assertIn("matching fences longer than any backtick run", workflow)
+
+    def test_new_and_replacement_cards_start_with_current_date(self):
+        guide = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        cards = re.findall(r"^[ \t]+`(YYYY-MM-DD\. .*?)`$", guide, re.MULTILINE)
+        self.assertEqual(len(cards), 2)
+        new, replacement = cards
+        self.assertTrue(new.startswith("YYYY-MM-DD. Prompt: "))
+        self.assertTrue(replacement.startswith("YYYY-MM-DD. Supersedes <previous ISO date> note. Prompt: "))
+        self.assertEqual(replacement.split("Prompt: ", 1)[1], new.split("Prompt: ", 1)[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

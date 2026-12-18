@@ -57,15 +57,43 @@ def load_config(path):
     return cfg
 
 
+def excluded(path):
+    name = os.path.basename(os.path.normpath(path))
+    return (name in SKIP_DIRS or is_secret(name) or os.path.islink(path)
+            or (hasattr(os.path, "isjunction") and os.path.isjunction(path)))
+
+
+def watch_path(home, name):
+    # Apply the same exclusions to explicitly selected parents and old index rows.
+    path = os.path.abspath(home)
+    if os.path.isabs(name):
+        try:
+            name = os.path.relpath(name, path)
+        except ValueError:  # different drive
+            return None
+    for part in name.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." or ":" in part:
+            return None
+        path = os.path.join(path, part)
+        if excluded(path):
+            return None
+    return path
+
+
 def iter_files(root):
+    if excluded(root):
+        return
     if os.path.isfile(root):
         yield root
         return
     for d, dirs, files in os.walk(root):
-        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not is_secret(x)]
+        dirs[:] = [x for x in dirs if not excluded(os.path.join(d, x))]
         for fn in files:
-            if not is_secret(fn):
-                yield os.path.join(d, fn)
+            path = os.path.join(d, fn)
+            if not excluded(path) and os.path.isfile(path):
+                yield path
 
 
 def file_sig(p):
@@ -79,7 +107,10 @@ def file_sig(p):
 def scan(cfg):
     home, out = cfg["hermes_home"], {}
     for w in cfg["watch"]:
-        for p in iter_files(os.path.join(home, w)):
+        root = watch_path(home, w)
+        if root is None:
+            continue
+        for p in iter_files(root):
             try:
                 out[os.path.relpath(p, home).replace("\\", "/")] = file_sig(p)
             except OSError:
@@ -110,12 +141,12 @@ def read_ledger(home):
 
 
 def ledger_agent(rows, rel, ts):
-    base = os.path.basename(rel).lower()
-    rl = rel.lower()
+    path = re.escape(os.path.normcase(rel).replace("\\", "/"))
+    mention = re.compile(r"(?:^|[\s`'(\[])(?:\./)?" + path + r"(?=$|[\s`'),;\]]|\.(?:\s|$))")
     best = None
     for r in rows:
-        ch = r["change"].lower().replace("\\", "/")
-        if (rl in ch or base in ch) and r["ts"] <= ts + 60 and ts - r["ts"] < 86400:
+        ch = os.path.normcase(r["change"]).replace("\\", "/")
+        if mention.search(ch) and r["ts"] <= ts + 60 and ts - r["ts"] < 86400:
             if best is None or r["ts"] > best["ts"]:
                 best = r
     return "%s (%s)" % (best["lane"], best["id"]) if best else None
@@ -202,7 +233,7 @@ def run(args):
                 ev.append({"ts": s["m"], "what": "%s: %s" % (kind, rel), "source": "file-watch",
                            "agent": ledger_agent(ledger, rel, s["m"]) or UNKNOWN})
         for rel in old:
-            if rel not in cur:
+            if rel not in cur and watch_path(home, rel) is not None:
                 ev.append({"ts": now, "what": "deleted: " + rel, "source": "file-watch",
                            "agent": ledger_agent(ledger, rel, now) or UNKNOWN})
     if since:
