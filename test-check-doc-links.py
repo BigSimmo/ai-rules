@@ -44,6 +44,26 @@ class T(unittest.TestCase):
         kinds = sorted(r['kind'] for r in __import__('json').loads(out))
         self.assertEqual(kinds, ['dead-command', 'dead-link', 'dead-path'])
 
+    def test_checkout_links_fail_only_for_missing_in_checkout_links(self):
+        doc = self.doc(
+            "Service is currently healthy.\n"
+            "[existing](with%20space.md) [outside](../external.md)\n"
+            "The old [target](missing.md) was removed.\n"
+            "Run `python scripts/missing.py`.\n"
+        )
+        (self.root / 'with space.md').touch()
+        with patch.object(cdl, 'RULES_CHECKOUT', str(self.root)), contextlib.redirect_stderr(io.StringIO()) as stderr:
+            code, out = run([doc, str(self.root / '..' / 'installed.md'), '--checkout-links', '--status'])
+            self.assertEqual(code, 1, out)
+            self.assertIn('dead-link: missing.md', out)
+            self.assertIn('warn-outside-checkout: ../external.md', out)
+            self.assertIn('warn-status-claim:', out)
+            self.assertIn('skipped scan target', stderr.getvalue())
+            self.assertNotIn('with%20space.md', out)
+            self.assertNotIn('scripts/missing.py', out)
+            (self.root / 'missing.md').touch()
+            self.assertEqual(run([doc, '--checkout-links', '--status'])[0], 0)
+
     def test_placeholders_and_history_skipped(self):
         d = self.doc("Save to C:\\Backups\\claude-work\\<task>\\x.md and C:\\logs\\*.log\n"
                      "The old path C:\\gone\\before.txt was removed.\n")

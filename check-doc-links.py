@@ -10,6 +10,7 @@ and reports the ones that do not exist. Placeholders (<task>, *, %VAR%, $VAR, {x
 
 Also:
   --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
+  --checkout-links check only Markdown links resolved relative to the document inside this checkout
   --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`; lines with history words (was, formerly, retired, removed...) are skipped, so this is a guard, not a full audit
   --map FROM=TO     override path prefixes in scan targets and references, e.g. C:/Users/joshs=/home/hermes/josh
   --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots; warns (does not fail) on a skill folder that ships its own install, deploy or setup script (the delivery step in the rules repository is the one route)
@@ -21,6 +22,7 @@ Exit 0 = nothing dead, 1 = at least one dead reference, 2 = usage error.
 """
 import argparse, hashlib, json, os, re, sys
 from pathlib import Path
+from urllib.parse import unquote
 
 ABS_WIN = re.compile(
     r"""(?P<delimiter>[`'"])(?P<literal>[A-Za-z]:[\\/](?:(?!(?P=delimiter))[^\r\n])*)(?P=delimiter)|"""
@@ -147,7 +149,7 @@ def absolute_paths(line, base):
             yield p
 
 
-def scan(doc, base, onedrive, repo_root, status=False, stale=()):
+def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=False):
     findings = []
     try:
         text = Path(doc).read_text(encoding='utf-8', errors='replace')
@@ -157,16 +159,30 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     has_pointer = bool(LIVE_POINTER.search(text))
     for n, line in enumerate(text.splitlines(), 1):
         hist = bool(HISTORY.search(line))
-        refs = [('path', path) for path in absolute_paths(line, base)]
+        refs = [] if checkout_links else [('path', path) for path in absolute_paths(line, base)]
         for m in MD_LINK.finditer(line):
             t = m.group(1)
             if not re.match(r'^[a-z][a-z0-9+.\-]*:', t, re.I) and not t.startswith('#'):
                 refs.append(('link', t))
-        for m in CMD.finditer(line):
-            refs.append(('command', clean(m.group(1))))
-        for m in REPO_PATH.finditer(line):
-            refs.append(('repo-path', m.group(1)))
+        if not checkout_links:
+            for m in CMD.finditer(line):
+                refs.append(('command', clean(m.group(1))))
+            for m in REPO_PATH.finditer(line):
+                refs.append(('repo-path', m.group(1)))
         for kind, ref in refs:
+            if checkout_links:
+                path = unquote(ref)
+                if is_placeholder(path):
+                    continue
+                if path.startswith(('/', '~')):
+                    findings.append((n, 'warn-outside-checkout', ref, ''))
+                    continue
+                target = (docdir / path).resolve()
+                if not target.is_relative_to(repo_root):
+                    findings.append((n, 'warn-outside-checkout', ref, ''))
+                elif not target.exists():
+                    findings.append((n, 'dead-link', ref, ''))
+                continue
             if is_placeholder(ref) or hist:
                 continue
             if kind in ('link', 'command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
@@ -286,6 +302,7 @@ def main(argv=None):
     ap.add_argument('--onedrive', action='store_true', help='also flag instructions that save working files under OneDrive')
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--status', action='store_true', help='warn on live-state claims with no pointer to a live command (warnings do not fail the run)')
+    ap.add_argument('--checkout-links', action='store_true', help='check relative Markdown links within this checkout only')
     ap.add_argument('--map', action='append', default=[], metavar='FROM=TO', help='map a path prefix to another location (repeatable)')
     ap.add_argument('--stale', metavar='FILE', help='warn on wording a later decision has replaced (lines: phrase => replacement)')
     ap.add_argument('--skills', action='store_true', help='treat PATHs as skills roots and check the skill folders')
@@ -313,6 +330,19 @@ def main(argv=None):
         ap.print_usage(sys.stderr)
         return 2
     paths = [apply_maps(p) for p in paths]
+    if a.checkout_links:
+        checkout = Path(RULES_CHECKOUT).resolve()
+        checkout_paths = []
+        for p in paths:
+            target = Path(p)
+            if (os.name != 'nt' and re.match(r'^[A-Za-z]:[\\/]', p)) or not target.expanduser().resolve().is_relative_to(checkout):
+                print(f'warn-outside-checkout: skipped scan target {p}', file=sys.stderr)
+            else:
+                checkout_paths.append(str(target.expanduser().resolve()))
+        if not checkout_paths:
+            print('no checkout scan targets', file=sys.stderr)
+            return 2
+        paths = checkout_paths
     allow = set()
     if a.allow:
         try:
@@ -340,10 +370,13 @@ def main(argv=None):
             return 2
     results = []
     for d in collect(paths):
-        repo_root = d.parent
-        while repo_root != repo_root.parent and not (repo_root / '.git').exists():
+        if a.checkout_links and not d.resolve().is_relative_to(checkout):
+            print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
+            continue
+        repo_root = checkout if a.checkout_links else d.parent
+        while not a.checkout_links and repo_root != repo_root.parent and not (repo_root / '.git').exists():
             repo_root = repo_root.parent
-        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status, stale):
+        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status, stale, a.checkout_links):
             if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})

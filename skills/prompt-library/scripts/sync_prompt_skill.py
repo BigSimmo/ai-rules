@@ -68,11 +68,15 @@ def assert_safe_path(path: Path) -> None:
             raise ValueError(f"symlink/reparse or broken link refused: {component}")
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
 def iter_canonical_files(root: Path) -> dict[Path, bytes]:
     """Collect canonical relative file paths -> bytes under the skill root."""
     assert_safe_path(root)
     files: dict[Path, bytes] = {}
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         dp = Path(dirpath)
         assert_safe_path(dp)
         dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_NAMES)
@@ -99,7 +103,7 @@ def iter_target_files(target_dir: Path) -> dict[Path, Path]:
     found: dict[Path, Path] = {}
     if not target_dir.exists():
         return found
-    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False, onerror=_raise_walk_error):
         dp = Path(dirpath)
         assert_safe_path(dp)
         for d in list(dirnames):
@@ -194,7 +198,7 @@ def sync_all(source_root: Path, home: Path) -> None:
             print(f"removed extra    {extra_path}")
 
         # Clean empty leftover subdirectories inside target_dir
-        for dirpath, dirnames, filenames in os.walk(target_dir, topdown=False, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(target_dir, topdown=False, followlinks=False, onerror=_raise_walk_error):
             dp = Path(dirpath)
             if dp != target_dir and not any(dp.iterdir()):
                 dp.rmdir()
