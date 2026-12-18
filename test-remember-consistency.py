@@ -24,6 +24,9 @@ class RememberConsistency(unittest.TestCase):
         self.assertIn("Match the new note's `documentId` and intended detail in `results[]`", text)
         self.assertIn("A hit only in `chunks[]` shows source text retrieval", text)
         self.assertIn("Without a link, attribution is unconfirmed", text)
+        self.assertIn("leave attribution to the new note unconfirmed", text)
+        self.assertIn("Credit the cited source only when its content confirms the fact", text)
+        self.assertIn("Flag conflicting links without repeating the save", text)
 
     def test_current_host_routes_and_verification(self):
         for entry in [*VARIANTS, "skills/archive/SKILL.md"]:
