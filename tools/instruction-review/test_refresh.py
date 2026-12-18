@@ -244,6 +244,14 @@ class InstructionRefreshTests(unittest.TestCase):
         rows["ok"] = {"status": "verified", "native_runtime": "verified"}
         self.assertEqual(refresh.follow_up(rows), ["pending", "installed", "drift"])
 
+    def test_windows_node_only_skips_current_local_prompt_check(self):
+        row = {"status": "installed", "native_runtime": "node-only"}
+        rows = {"OpenClaw Local": row, "OpenClaw Cloud": dict(row)}
+        self.assertEqual(refresh.follow_up(rows), ["OpenClaw Cloud"])
+        for status in ("pending", "drift"):
+            row["status"] = status
+            self.assertIn("OpenClaw Local", refresh.follow_up(rows))
+
     def test_missing_cloud_proof_retains_drift_and_nonzero_result(self):
         drift = 'Hermes Cloud published text differs'
         path = self.home/'latest.json'

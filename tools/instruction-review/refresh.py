@@ -252,7 +252,9 @@ def check_stop():
 def follow_up(records):
     return [name for name, row in records.items()
             if row["status"] not in ("manual-pause", "retired", "docs-only")
-            and row.get("native_runtime") != "verified"]
+            and row.get("native_runtime") != "verified"
+            and not (name == "OpenClaw Local" and row["status"] == "installed"
+                     and row.get("native_runtime") == "node-only")]
 
 
 def run(preview=False, *, probe_cloud=False):

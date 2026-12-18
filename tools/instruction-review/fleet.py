@@ -28,7 +28,7 @@ ROUTES = {
     "Hermes Cloud": "local Hermes status mirror; Hermes Cloud native receipt",
     "Dot": "manual ChatGPT Dot; Paperclip binding and Dot native receipt",
     "OpenClaw Cloud": "local Hermes status mirror; OpenClaw gateway native receipt",
-    "OpenClaw Local": "native OpenClaw Local receipt",
+    "OpenClaw Local": "Windows Node (JOSH) workspace; model runs on OpenClaw Cloud",
     "Codex": "managed Windows sections; Codex native receipt",
     "Claude Desktop": "interactive Claude Desktop native receipt",
     "Gemini CLI": "managed Windows sections; Gemini CLI native receipt",
@@ -145,7 +145,9 @@ def inventory(revision: str, *, local_receipt: dict | None = None, probe_cloud=F
     if fingerprint is None:
         return records
     if _openclaw_local(HOME / ".openclaw/workspace/AGENTS.md", fingerprint):
-        records["OpenClaw Local"].update(status="installed", installed="verified")
+        # This PC hosts the Windows node. Only the cloud gateway loads the model prompt.
+        records["OpenClaw Local"].update(status="installed", installed="verified",
+                                         native_runtime="node-only", pending_revision=None)
 
     snapshot = _mapping(SNAPSHOT)
     checker_path = CONFIG / "rules-rollout.py"
