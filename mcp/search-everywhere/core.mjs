@@ -14,6 +14,7 @@
  * Both doors drop results whose title, link or path matches an excluded path, respect ESTOP (nothing returned), and
  * write one content-free audit line per call: client, time, sources asked, counts. Never the query or results.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { checkPatientData, redactPatientData, PATIENT_MASK } from '../../patient-filter.mjs';
 import { checkEstop, defaultEstopPath } from '../../hardstops.mjs';
@@ -21,6 +22,12 @@ import { checkEstop, defaultEstopPath } from '../../hardstops.mjs';
 export const EXCLUSIONS = JSON.parse(readFileSync(new URL('./exclusions.json', import.meta.url), 'utf8'));
 export const ALL_SOURCES = Object.freeze(Object.keys(EXCLUSIONS.sources));
 const EXCLUDED_PATH_RES = EXCLUSIONS.excluded_path_patterns.map(p => new RegExp(p, 'i'));
+
+// Internal issue IDs survive edits and are globally scoped. The result needs only a stable fingerprint.
+export function paperclipIssueKey(id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return null;
+  return createHash('sha256').update(`paperclip-issue:${id.toLowerCase()}`).digest('hex');
+}
 
 // Common credential shapes. A match is replaced, never returned.
 const SECRET_RES = [
@@ -188,8 +195,9 @@ function withTimeout(fnOrPromise, ms) {
     p.finally(() => clearTimeout(timer)),
     new Promise((_, reject) => {
       timer = setTimeout(() => {
-        ac.abort();
-        reject(Object.assign(new Error('timed out'), { timeout: true }));
+        const error = Object.assign(new Error('timed out'), { timeout: true });
+        reject(error);
+        ac.abort(error);
       }, ms);
     }),
   ]);
@@ -301,7 +309,12 @@ export async function runSearch(rawArgs, {
         if (link && hasPatientData(title, snippet, link)) link = null;
         if (path && hasPatientData(title, snippet, path)) path = null;
       }
-      const item = { source: r.name, title, snippet, date, link };
+      // The selected adapter establishes provenance. Retrieved text and metadata cannot remove this label.
+      const item = { source: r.name, ...(r.name === 'github' && { contentTrust: 'untrusted' }), title, snippet, date, link };
+      if (r.name === 'paperclip') {
+        const issueKey = paperclipIssueKey(raw.paperclipIssueId);
+        if (issueKey) item.paperclipIssueKey = issueKey;
+      }
       if (path) item.path = path;
       // Supermemory hits carry their space; a space name is a fixed label, never caller text.
       if (typeof raw.space === 'string' && /^[a-z0-9_-]{1,64}$/i.test(raw.space)) item.space = raw.space;

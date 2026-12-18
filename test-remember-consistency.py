@@ -25,6 +25,18 @@ class RememberConsistency(unittest.TestCase):
         self.assertIn("A hit only in `chunks[]` shows source text retrieval", text)
         self.assertIn("Without a link, attribution is unconfirmed", text)
 
+    def test_current_host_routes_and_verification(self):
+        for entry in [*VARIANTS, "skills/archive/SKILL.md"]:
+            text = (ROOT / entry).read_text(encoding="utf-8")
+            self.assertIn("same Paperclip issue", text)
+            self.assertNotIn("Crosswalk is Josh", text)
+            if entry in VARIANTS:
+                self.assertIn("replace the usual leading date header", text)
+                self.assertIn("A pre-save duplicate check cannot verify a new note", text)
+        hosts = (ROOT / "skills/remember/references/hosts.md").read_text(encoding="utf-8")
+        for tool in ("supermemory-search", "supermemory-save", "supermemory-read-document"):
+            self.assertIn(f"`{tool}`", hosts)
+
     def test_host_contract_includes_both_references_for_all_variants(self):
         entries = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))["skills"]
         for name, filename in (("remember-hosts", "hosts.md"),

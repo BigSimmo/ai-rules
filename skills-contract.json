@@ -29,7 +29,8 @@
       "known_previous_sha256": [
         "3a42796c640a91e5970daec7ec63f777a53e7738469fcbed4fbc0e5636e14c63",
         "c488719d752202ee1dd03932866ffc63ffd23e32d7a561eda670f92842f526ee",
-        "2f250da7a61521dedb04985c93bd861f3a7b2e9838e84a8887947c9c8f5abe8c"
+        "2f250da7a61521dedb04985c93bd861f3a7b2e9838e84a8887947c9c8f5abe8c",
+        "5339cb1172ffe3aa61b2e72cd5b11d5d6dd880e5532f9c50e2bd0a1d37b6000d"
       ]
     },
     {
@@ -56,7 +57,8 @@
         "b59a960b79005c934d582fff3d77c0dde32d02ab3c87f24d2edd0f06733005ec",
         "0bb28d9a632b247ef5c04bdb08240ac8e2d58859fde85d1c6a767712dc70ce0a",
         "1029a616899efffcab9f3337b7d731f0d5c3b779f155c2716419497fefee2e78",
-        "b3af8c8e1d6bf581cd903b3f081b98dd9da0555818725cd3372bbb96038a01d0"
+        "b3af8c8e1d6bf581cd903b3f081b98dd9da0555818725cd3372bbb96038a01d0",
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
       ]
     },
     {
@@ -72,7 +74,8 @@
         "a9f8b7f2cd0c06ad9b41948205596ea5f9d5cd2b9b051362916363138997bd3d",
         "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599",
         "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86",
-        "6b2aa32bb9253349d8fafbc46284e42de16b1b82d974fd1ba1a79d6026bf1b30"
+        "6b2aa32bb9253349d8fafbc46284e42de16b1b82d974fd1ba1a79d6026bf1b30",
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
       ]
     },
     {
@@ -90,7 +93,8 @@
         "82dbec6e4ffee2694b357e733025d2e2a3d55b0907dce832b434d6b2b46432c9",
         "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
         "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45",
-        "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70"
+        "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70",
+        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -141,7 +145,8 @@
         "AppData/Local/hermes/profiles/questions/skills/remember/references/hosts.md"
       ],
       "known_previous_sha256": [
-        "23894186ee7956c2512eef26faaa56843e0bfbc22ef3f0a36e3e612e96ff1eaa"
+        "23894186ee7956c2512eef26faaa56843e0bfbc22ef3f0a36e3e612e96ff1eaa",
+        "763bc88639108c0e8ebd3ac1709af2bcda8e6c0471cedf22e77a6b1124fb5d1d"
       ],
       "install_if_missing": true
     },

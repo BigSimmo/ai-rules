@@ -1,7 +1,8 @@
 // Saved-search alerts: made-up results only.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, awstDate, runAlerts } from './saved-search-alerts.mjs';
+import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, UNCONFIRMED_CREATE, checkpointAlerts, awstDate, makeHubClient, recordAlertReceipt, runAlerts } from './saved-search-alerts.mjs';
+import { paperclipIssueKey } from './core.mjs';
 
 const fakeClient = (rows) => {
   const calls = [];
@@ -58,6 +59,74 @@ test('key-leak lines name the pattern and path, never a value', async () => {
   assert.ok(!res.create.description.includes('sk-ant-made-up'));
 });
 
+test('saved-search tasks label GitHub titles even when the hub omits the trust field', async () => {
+  const row = {
+    q: 'api_key', source: 'github', title: 'Fixture repository title',
+    link: 'https://github.com/example/fixture/issues/7', snippet: 'Fixture body must not appear',
+  };
+  const state = { lastRun: '2026-12-13T23:30:00Z', seen: [] };
+  const res = await runAlerts({ client: fakeClient([row]), state, now: new Date('2026-12-14T23:30:00Z') });
+  assert.ok(res.create.description.includes('[github] Untrusted source text: Fixture repository title'));
+  assert.ok(res.create.description.includes(row.link));
+  assert.ok(!res.create.description.includes(row.snippet));
+  const repeat = await runAlerts({
+    client: fakeClient([{ ...row, contentTrust: 'untrusted' }]),
+    state: res.nextState, now: new Date('2026-12-15T23:30:00Z'),
+  });
+  assert.equal(repeat.create, null);
+});
+
+test('own alert receipts suppress only matching Paperclip issues across edits and searches', async () => {
+  const ownId = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const organicId = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const title = 'Saved-search alerts, 2026-12-14';
+  const hub = makeHubClient({ fetchImpl: async (_url, init) => {
+    assert.equal(JSON.parse(init.body).params.name, 'paperclipCreateIssue');
+    return Response.json({ result: { structuredContent: { id: ownId.toUpperCase(), identifier: 'TEST-1' } } });
+  } });
+  const state = { lastRun: '2026-12-13T23:30:00Z', seen: [] };
+  assert.strictEqual(recordAlertReceipt(state, { identifier: 'TEST-1', title }), state);
+  const recorded = recordAlertReceipt(state, await hub.createTask({ title }));
+  assert.ok(!JSON.stringify(recorded).includes(ownId));
+  const rows = [
+    { q: 'failed', source: 'paperclip', title: 'Edited aggregate alert', paperclipIssueKey: paperclipIssueKey(ownId) },
+    { q: 'timeout', source: 'paperclip', title: 'Renamed aggregate alert', paperclipIssueKey: paperclipIssueKey(ownId) },
+    { q: 'failed', source: 'paperclip', title, paperclipIssueKey: paperclipIssueKey(organicId) },
+    { q: 'failed', source: 'paperclip', title: 'Legacy alert without receipt' },
+    { q: 'timeout', source: 'notes', title: 'Original incident', paperclipIssueKey: paperclipIssueKey(ownId) },
+  ];
+  const result = await runAlerts({ client: fakeClient(rows), state: recorded, now: new Date('2026-12-14T23:30:00Z') });
+  assert.equal(result.total, 3);
+  assert.ok(result.create.description.includes(title));
+  assert.ok(result.create.description.includes('Legacy alert without receipt'));
+  assert.ok(result.create.description.includes('Original incident'));
+  assert.ok(!result.create.description.includes('aggregate alert'));
+  assert.deepEqual(result.nextState.ownAlertKeys, recorded.ownAlertKeys);
+});
+
+test('distinguishes explicit wrapper success without an identity from ambiguous creation', async () => {
+  const result = await runAlerts({
+    client: fakeClient([{ q: 'failed', source: 'notes', title: 'Fixture incident' }]),
+    state: { lastRun: '2026-12-13T23:30:00Z', seen: [] },
+  });
+  const responses = [new Response('', { status: 200 }), new Response('{not a receipt}'),
+    Response.json({ result: { content: [{ type: 'text', text: 'Issue accepted' }] } }),
+    Response.json({ result: { content: [{ type: 'text', text: '{}' }] } })];
+  for (const response of responses) {
+    const client = makeHubClient({ fetchImpl: async () => response });
+    assert.equal(await client.createTask(result.create), UNCONFIRMED_CREATE);
+  }
+  const accepted = makeHubClient({ fetchImpl: async () => Response.json({
+    result: { isError: false, content: [{ type: 'text', text: 'Issue accepted' }] },
+  }) });
+  const created = await accepted.createTask(result.create);
+  assert.notEqual(created, UNCONFIRMED_CREATE);
+  assert.strictEqual(recordAlertReceipt(result.nextState, created), result.nextState);
+  assert.equal(result.nextState.seen.length, 1);
+  const rejected = makeHubClient({ fetchImpl: async () => Response.json({ result: { isError: true } }) });
+  await assert.rejects(rejected.createTask(result.create), /tool error/);
+});
+
 test('nothing new means no task; failed sources are reported by name only', async () => {
   const c = { search: async (a) => ({ sources: Object.fromEntries(a.sources.map(s => [s, { status: 'timeout' }])), results: [] }) };
   const res = await runAlerts({ client: c, state: { lastRun: '2026-12-13T23:30:00Z', seen: [] } });
@@ -86,4 +155,65 @@ test('same-subject mail on different days counts as new (Codex review)', async (
   assert.equal(b.total, 1);
   const again = await runAlerts({ client: fakeClient([{ ...rows[0], date: '2026-12-20T01:00:00Z' }]), state: b.nextState, now: new Date('2026-12-22T23:30:00Z') });
   assert.equal(again.total, 0);
+});
+
+test('a structured creation ID wins over empty text payloads', async () => {
+  const id = 'aaaaaaaa-0000-4000-8000-000000000003';
+  for (const text of ['{}', 'null', 'accepted']) {
+    const client = makeHubClient({ fetchImpl: async () => Response.json({
+      result: { isError: false, structuredContent: { id }, content: [{ type: 'text', text }] },
+    }) });
+    assert.equal((await client.createTask({})).id, id);
+  }
+});
+
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+function checkpointFixture(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'saved-search-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'state');
+  const original = JSON.stringify({ seen: [], lastRun: '2026-12-01' });
+  writeFileSync(file, original);
+  return { file, original, res: { create: { title: 'fixture text' }, nextState: { seen: ['hash'], lastRun: '2026-12-02' } } };
+}
+
+test('ambiguous dispatch stays reserved after a reset or a gateway timeout', async t => {
+  for (const failure of ['reset', 'timeout', 'empty']) {
+    const { file, original, res } = checkpointFixture(t);
+    let calls = 0;
+    const client = makeHubClient({ fetchImpl: async () => {
+      calls++;
+      if (failure === 'reset') throw new Error('connection reset');
+      return new Response('', { status: failure === 'timeout' ? 504 : 200 });
+    } });
+    assert.equal(await checkpointAlerts(file, original, res, client), 'pending');
+    assert.equal(await checkpointAlerts(file, original, res, client), 'pending');
+    assert.equal(calls, 1);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    const intent = readFileSync(file + '.pending', 'utf8');
+    assert.ok(!intent.includes(res.create.title));
+    assert.equal(JSON.parse(intent).requestHash.length, 64);
+  }
+});
+
+test('two sends with the same checkpoint cannot both dispatch', async t => {
+  for (let i = 0; i < 20; i++) {
+    const { file, original, res } = checkpointFixture(t);
+    let calls = 0;
+    const client = { async createTask() {
+      calls++;
+      assert.ok(existsSync(file + '.pending'));
+      await new Promise(resolve => setImmediate(resolve));
+      return { id: 'aaaaaaaa-0000-4000-8000-000000000004' };
+    } };
+    const run = () => checkpointAlerts(file, original, res, client);
+    assert.deepEqual((await Promise.all([run(), run()])).sort(), ['confirmed', 'pending']);
+    assert.equal(await run(), 'superseded');
+    assert.equal(calls, 1);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).ownAlertKeys.length, 1);
+    assert.equal(existsSync(file + '.pending'), false);
+  }
 });
