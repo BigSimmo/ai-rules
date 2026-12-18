@@ -28,6 +28,14 @@ class RememberConsistency(unittest.TestCase):
         self.assertIn("Credit the cited source only when its content confirms the fact", text)
         self.assertIn("Flag conflicting links without repeating the save", text)
 
+    def test_read_limit_survives_handover(self):
+        text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
+        self.assertIn("three same-source reads per save across tools, agents and later checks combined", text)
+        self.assertIn("Carry the count through handovers", text)
+        self.assertIn("report the unresolved stage without polling", text)
+        self.assertNotIn("These are per-turn limits", text)
+        self.assertIn("Batch up to ten writes per turn", text)
+
     def test_current_host_routes_and_verification(self):
         for entry in [*VARIANTS, "skills/archive/SKILL.md"]:
             text = (ROOT / entry).read_text(encoding="utf-8")
