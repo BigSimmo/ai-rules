@@ -1,7 +1,7 @@
 // Saved-search alerts: made-up results only.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, UNCONFIRMED_CREATE, awstDate, makeHubClient, recordAlertReceipt, runAlerts } from './saved-search-alerts.mjs';
+import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, UNCONFIRMED_CREATE, checkpointAlerts, awstDate, makeHubClient, recordAlertReceipt, runAlerts } from './saved-search-alerts.mjs';
 import { paperclipIssueKey } from './core.mjs';
 
 const fakeClient = (rows) => {
@@ -155,4 +155,65 @@ test('same-subject mail on different days counts as new (Codex review)', async (
   assert.equal(b.total, 1);
   const again = await runAlerts({ client: fakeClient([{ ...rows[0], date: '2026-12-20T01:00:00Z' }]), state: b.nextState, now: new Date('2026-12-22T23:30:00Z') });
   assert.equal(again.total, 0);
+});
+
+test('a structured creation ID wins over empty text payloads', async () => {
+  const id = 'aaaaaaaa-0000-4000-8000-000000000003';
+  for (const text of ['{}', 'null', 'accepted']) {
+    const client = makeHubClient({ fetchImpl: async () => Response.json({
+      result: { isError: false, structuredContent: { id }, content: [{ type: 'text', text }] },
+    }) });
+    assert.equal((await client.createTask({})).id, id);
+  }
+});
+
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+function checkpointFixture(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'saved-search-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'state');
+  const original = JSON.stringify({ seen: [], lastRun: '2026-12-01' });
+  writeFileSync(file, original);
+  return { file, original, res: { create: { title: 'fixture text' }, nextState: { seen: ['hash'], lastRun: '2026-12-02' } } };
+}
+
+test('ambiguous dispatch stays reserved after a reset or a gateway timeout', async t => {
+  for (const failure of ['reset', 'timeout', 'empty']) {
+    const { file, original, res } = checkpointFixture(t);
+    let calls = 0;
+    const client = makeHubClient({ fetchImpl: async () => {
+      calls++;
+      if (failure === 'reset') throw new Error('connection reset');
+      return new Response('', { status: failure === 'timeout' ? 504 : 200 });
+    } });
+    assert.equal(await checkpointAlerts(file, original, res, client), 'pending');
+    assert.equal(await checkpointAlerts(file, original, res, client), 'pending');
+    assert.equal(calls, 1);
+    assert.equal(readFileSync(file, 'utf8'), original);
+    const intent = readFileSync(file + '.pending', 'utf8');
+    assert.ok(!intent.includes(res.create.title));
+    assert.equal(JSON.parse(intent).requestHash.length, 64);
+  }
+});
+
+test('two sends with the same checkpoint cannot both dispatch', async t => {
+  for (let i = 0; i < 20; i++) {
+    const { file, original, res } = checkpointFixture(t);
+    let calls = 0;
+    const client = { async createTask() {
+      calls++;
+      assert.ok(existsSync(file + '.pending'));
+      await new Promise(resolve => setImmediate(resolve));
+      return { id: 'aaaaaaaa-0000-4000-8000-000000000004' };
+    } };
+    const run = () => checkpointAlerts(file, original, res, client);
+    assert.deepEqual((await Promise.all([run(), run()])).sort(), ['confirmed', 'pending']);
+    assert.equal(await run(), 'superseded');
+    assert.equal(calls, 1);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).ownAlertKeys.length, 1);
+    assert.equal(existsSync(file + '.pending'), false);
+  }
 });

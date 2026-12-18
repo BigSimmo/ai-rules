@@ -14,7 +14,7 @@
  * Run: node saved-search-alerts.mjs [--dry-run]   (--dry-run prints counts only and writes nothing)
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,6 +92,9 @@ async function rpc(url, method, params, { fetchImpl = fetch, timeoutMs = 90_000,
   if (body.error) throw new Error(`${method}: ${body.error.message || 'error'}`);
   const content = Array.isArray(body.result?.content) ? body.result.content.find(c => c.type === 'text')?.text : undefined;
   if (body.result?.isError) throw new Error(`${method}: ${String(content || 'tool error').slice(0, 200)}`);
+  if (missingReceiptOk && paperclipIssueKey(body.result?.structuredContent?.id)) {
+    return body.result.structuredContent;
+  }
   if (content) {
     try {
       const parsed = JSON.parse(content);
@@ -173,11 +176,46 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   };
 }
 
+const readCheckpoint = file => existsSync(file) ? readFileSync(file, 'utf8') : null;
+
+// Reserve before sending. An interrupted or ambiguous write must be reconciled
+// against the board before the next send. Store only hashes and checkpoint data.
+export async function checkpointAlerts(statePath, original, res, client) {
+  const pending = statePath + '.pending';
+  const staged = statePath + '.staged';
+  mkdirSync(path.dirname(statePath), { recursive: true });
+  const requestHash = res.create ? createHash('sha256').update(JSON.stringify(res.create)).digest('hex') : null;
+  try {
+    writeFileSync(pending, JSON.stringify({ requestHash, nextState: res.nextState }),
+      { flag: 'wx', mode: 0o600, flush: true });
+  } catch (err) {
+    if (err.code === 'EEXIST') return 'pending';
+    throw err;
+  }
+  if (readCheckpoint(statePath) !== original) {
+    unlinkSync(pending);
+    return 'superseded';
+  }
+  let next = res.nextState;
+  if (res.create) {
+    let created;
+    try { created = await client.createTask(res.create); }
+    catch { return 'pending'; }
+    if (created === UNCONFIRMED_CREATE) return 'pending';
+    next = recordAlertReceipt(next, created);
+  }
+  writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
+  renameSync(staged, statePath);
+  unlinkSync(pending);
+  return res.create ? (next === res.nextState ? 'accepted_without_id' : 'confirmed') : 'no_task';
+}
+
 async function main() {
   const dry = process.argv.includes('--dry-run');
   const statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE;
-  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
-  if (state.pendingAlert) {
+  const original = readCheckpoint(statePath);
+  const state = original === null ? {} : JSON.parse(original);
+  if (state.pendingAlert || existsSync(statePath + '.pending')) {
     console.log(JSON.stringify({ alert_status: 'creation_unconfirmed', ...(dry && { dry_run: true }) }));
     process.exitCode = 1;
     return;
@@ -186,22 +224,9 @@ async function main() {
   const res = await runAlerts({ client, state });
   const summary = { first_run: res.first, new_results: res.total, task: Boolean(res.create), problems: res.problems.length };
   if (dry) { console.log(JSON.stringify({ dry_run: true, ...summary })); return; }
-  let nextState = res.nextState;
-  if (res.create) {
-    const created = await client.createTask(res.create);
-    if (created === UNCONFIRMED_CREATE) {
-      nextState = { ...state, pendingAlert: true };
-      summary.alert_status = 'creation_unconfirmed';
-      process.exitCode = 1;
-    } else {
-      summary.task_id = created?.identifier || created?.id || 'receipt_unavailable';
-      nextState = recordAlertReceipt(nextState, created);
-      summary.alert_identity_recorded = nextState !== res.nextState;
-    }
-  }
-  mkdirSync(path.dirname(statePath), { recursive: true });
-  writeFileSync(statePath, JSON.stringify(nextState));
-  console.log(JSON.stringify(summary));
+  const status = await checkpointAlerts(statePath, original, res, client);
+  if (status === 'pending') process.exitCode = 1;
+  console.log(JSON.stringify({ ...summary, alert_status: status === 'pending' ? 'creation_unconfirmed' : status }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
