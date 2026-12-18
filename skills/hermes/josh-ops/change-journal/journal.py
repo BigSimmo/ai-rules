@@ -142,7 +142,7 @@ def read_ledger(home):
 
 def ledger_agent(rows, rel, ts):
     path = re.escape(os.path.normcase(rel).replace("\\", "/"))
-    mention = re.compile(r"(?:^|[\s`'(\[])(?:\./)?" + path + r"(?=$|[\s`'),;\]]|\.(?:\s|$))")
+    mention = re.compile(r"(?:^|[\s`'\"(\[])(?:\./)?" + path + r"(?=$|[\s`'\"),;\]]|[.:](?:\s|$))")
     best = None
     for r in rows:
         ch = os.path.normcase(r["change"]).replace("\\", "/")

@@ -58,6 +58,14 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([e["what"] for e in events], ["deleted: normal.md"])
         self.assertEqual(json.loads(index.read_text()), {})
 
+    def test_punctuated_path(self):
+        row = dict(id="2", ts=100, lane="test")
+        for text in ['Updated "config.yaml"', "config.yaml: changed", 'edit "a/config.yaml": done']:
+            rel = "a/config.yaml" if "a/" in text else "config.yaml"
+            self.assertEqual(journal.ledger_agent([dict(row, change=text)], rel, 110), "test (2)")
+        for text in ['"b/config.yaml"', 'config.yaml.old:', 'config.yaml:stream']:
+            self.assertIsNone(journal.ledger_agent([dict(row, change=text)], "config.yaml", 110))
+
     def test_exact_path(self):
         row = dict(id="1", ts=100, lane="test")
         for text in ["b/name.py", "name.py", "x/a/name.py", "a/name.py.old", "aa/name.py"]:
