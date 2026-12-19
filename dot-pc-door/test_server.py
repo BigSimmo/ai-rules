@@ -450,9 +450,11 @@ class ProfileTests(PcLocalBase):
         candidate = self.root / "other-folder"
         candidate.mkdir()
         stat = server.os.stat
+        # The door walks real, case-normalised paths; on Windows realpath also expands 8.3 temp names.
+        target = os.path.normcase(os.path.realpath(str(candidate)))
 
         def restricted_stat(path, *args, **kwargs):
-            if os.path.normcase(os.fspath(path)) == os.path.normcase(str(candidate)):
+            if os.path.normcase(os.fspath(path)) == target:
                 raise PermissionError("synthetic metadata access failure")
             return stat(path, *args, **kwargs)
 
