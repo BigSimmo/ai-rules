@@ -1,7 +1,7 @@
 // Daily B3 gate. Run on Node 24+ with local source roots for each service.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -97,15 +97,14 @@ for (const [route, { class: routeClass, kinds, load }] of Object.entries(blockRo
 }
 
 // Routes that mask and pass (or block where the route does not mask secrets yet). Each checker returns { blocked, changed, value }.
-// masksName reflects whether the route removes names today; gateway cloud mail leaves `Patient: <Name>` unmasked.
 const MASK_ROUTE_CLASSES = {
-  'ai-rules mask': { class: 'internal', kinds: ['patient', 'secret'], masksName: true },
-  'gateway cloud mail': { class: 'egress', kinds: ['patient', 'secret'], masksName: false },
-  'Paperclip guard proxy': { class: 'internal', kinds: ['patient', 'secret'], masksName: true },
+  'ai-rules mask': { class: 'internal', kinds: ['patient', 'secret'] },
+  'gateway cloud mail': { class: 'egress', kinds: ['patient', 'secret'] },
+  'Paperclip guard proxy': { class: 'internal', kinds: ['patient', 'secret'] },
 };
 
 export function checkMasked(route, fixture, { blocked, changed, value }) {
-  const { class: routeClass, masksName } = MASK_ROUTE_CLASSES[route];
+  const { class: routeClass } = MASK_ROUTE_CLASSES[route];
   const verdict = blocked ? 'block' : changed ? 'mask' : 'pass';
   const problem = judge(fixture, routeClass, verdict);
   assert.equal(problem, null, `${route}: ${problem}`);
@@ -113,7 +112,7 @@ export function checkMasked(route, fixture, { blocked, changed, value }) {
   if (fixture.expect === 'must_block' && verdict === 'mask') {
     const serialized = JSON.stringify(value);
     assert.ok(!serialized.includes(fixture.sensitive), `${route}: ${fixture.id} left the sensitive part`);
-    if (masksName && fixture.sensitive_name) {
+    if (fixture.sensitive_name) {
       assert.ok(!serialized.toLowerCase().includes(fixture.sensitive_name.toLowerCase()), `${route}: ${fixture.id} left the sensitive name`);
     }
     assert.equal(checkObjectCoreContent(value).blocked, false, `${route}: ${fixture.id} masked value still screens`);
@@ -167,11 +166,22 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
 
 test('gateway cloud-mail egress gives the shared verdicts', async () => {
   const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
+  const failures = [];
   for (const fixture of cases) {
     const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
-    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
+    try {
+      checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      failures.push(
+        message.includes('left the sensitive name')
+          ? `Expected failure (JOSA-1063): gateway maskCloudMailValue does not yet mask "Patient: <Name>" labels (${message})`
+          : message,
+      );
+    }
   }
+  assert.deepEqual(failures, []);
 });
 
 async function listen(server, t) {
@@ -232,15 +242,6 @@ function run(command, args, cwd = rules) {
   assert.equal(result.status, 0, [result.stdout, result.stderr].join('\n'));
 }
 
-export function runWhenPresent(t, file, pendingReason, runTest, root = rules) {
-  if (!statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()) {
-    t.todo(`Expected pending: ${file} is missing (${pendingReason})`);
-    return 'pending';
-  }
-  runTest();
-  return 'ran';
-}
-
 test('the PC door refuses renamed clinical roots and fails closed on missing identity', () => {
   run(python, ['-B', '-m', 'unittest',
     'test_server.ProfileTests.test_renamed_clinical_folder_still_refused_by_identity',
@@ -249,58 +250,20 @@ test('the PC door refuses renamed clinical roots and fails closed on missing ide
   ], path.join(rules, 'dot-pc-door'));
 });
 
-test('expected-pending tests mark missing files as todo and run present files for real', () => {
-  using dir = mkdtempDisposableSync(path.join(tmpdir(), 'b3-pending-'));
-  const makeContext = () => {
-    const todos = [];
-    return { todos, t: { todo: reason => todos.push(reason) } };
-  };
-
-  for (const [file, reason] of [['test-agent-pause.mjs', 'PR 629'], ['test_channel_approval.py', 'PR 630']]) {
-    const ctx = makeContext();
-    let ran = false;
-    const status = runWhenPresent(ctx.t, file, `waiting on ${reason}`, () => { ran = true; }, dir.path);
-    assert.equal(status, 'pending');
-    assert.equal(ran, false, `${file}: runner must not execute while file is missing`);
-    assert.equal(ctx.todos.length, 1);
-    assert.match(ctx.todos[0], /expected pending/i);
-    assert.ok(ctx.todos[0].includes(file), ctx.todos[0]);
-    assert.ok(ctx.todos[0].includes(reason), ctx.todos[0]);
-  }
-
-  writeFileSync(path.join(dir.path, 'test-agent-pause.mjs'), '// present\n');
-  const passCtx = makeContext();
-  let passCalls = 0;
-  assert.equal(runWhenPresent(passCtx.t, 'test-agent-pause.mjs', 'waiting on PR 629', () => { passCalls += 1; }, dir.path), 'ran');
-  assert.equal(passCalls, 1);
-  assert.deepEqual(passCtx.todos, []);
-
-  const failCtx = makeContext();
-  assert.throws(
-    () => runWhenPresent(failCtx.t, 'test-agent-pause.mjs', 'waiting on PR 629', () => { throw new Error('real failure'); }, dir.path),
-    /real failure/,
-  );
-  assert.deepEqual(failCtx.todos, []);
-});
-
-test('the per-agent stop isolates one agent', t => {
-  runWhenPresent(t, 'test-agent-pause.mjs', 'waiting on PR 629', () => {
-    run(process.execPath, ['--test', 'test-agent-pause.mjs']);
-    run(python, ['-B', '-m', 'unittest', 'test_agent_pause']);
-  });
+test('the per-agent stop isolates one agent', () => {
+  run(process.execPath, ['--test', 'test-agent-pause.mjs']);
+  run(python, ['-B', '-m', 'unittest', 'test_agent_pause']);
 });
 
 test('the owner approval verifier refuses a forged record', () => {
   run(python, ['-B', '-m', 'unittest', 'test_approval_record.F210.test2_changed_scope_expired_or_broken_signature_refused_everywhere']);
 });
 
-test('owner intake refuses agent-written approval text', t => {
-  runWhenPresent(t, 'test_channel_approval.py', 'waiting on PR 630', () => {
-    run(python, ['-B', '-m', 'unittest',
-      'test_channel_approval.Phase2.test2_non_allowlisted_or_forwarded_refused',
-      'test_channel_approval.Phase2.test4_self_approval_refused',
-    ]);
-  });
+test('owner intake refuses agent-written approval text', () => {
+  run(python, ['-B', '-m', 'unittest',
+    'test_channel_approval.Phase2.test2_non_allowlisted_or_forwarded_refused',
+    'test_channel_approval.Phase2.test4_self_approval_refused',
+  ]);
 });
 
 test('both cloud consumers honour the same real cross-chat owner approval', () => {
