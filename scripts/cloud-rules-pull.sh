@@ -219,9 +219,13 @@ fi
 verify_commit
 
 # 5. the locally computed manifest must match the Actions-published status
-PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
-for s in json.load(sys.stdin).get("statuses",[]):
-    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
+#    The list endpoint (newest first) is used because only it reports who created each status; the combined
+#    /status endpoint omits creator. The newest status from the Actions bot decides; others are ignored.
+PUBLISHED="$(api "commits/$SHA/statuses?per_page=100" | py -c 'import json,sys
+for s in json.load(sys.stdin):
+    if s.get("context")=="cloud-rules/manifest" and (s.get("creator") or {}).get("login")=="github-actions[bot]":
+        if s.get("state")=="success": print(s["description"].split()[-1])
+        break')" || fail "cannot read commit statuses"
 [ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
 [ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
 

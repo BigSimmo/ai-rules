@@ -84,7 +84,9 @@ class PullTests(unittest.TestCase):
         STUB[f'commits/{sha}'] = {'commit': {'verification': {'verified': verified}}}
         STUB[f'commits/{sha}/pulls'] = [{'number': 7, 'merged_at': '2026-12-19T00:00:00Z', 'base': {'ref': 'main'}}] if prs else []
         m = manifest or crm.build(self.work)['manifest_sha256']
-        STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}', 'creator': {'login': 'github-actions[bot]'}}]}
+        # the list endpoint carries creator; the combined /status endpoint does not (as on github.com)
+        STUB[f'commits/{sha}/statuses'] = [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}', 'creator': {'login': 'github-actions[bot]'}}]
+        STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}'}]}
         return sha
 
     def run_sh(self, *args, **extra):
@@ -202,10 +204,18 @@ class PullTests(unittest.TestCase):
         self.publish(manifest='0' * 64); self.refused('manifest mismatch')
 
     def test_refuses_missing_status(self):
-        sha = self.publish(); STUB[f'commits/{sha}/status'] = {'statuses': []}; self.refused('no successful cloud-rules/manifest status')
+        sha = self.publish(); STUB[f'commits/{sha}/statuses'] = []; self.refused('no successful cloud-rules/manifest status')
         # a status posted by anyone other than the Actions bot is ignored
-        st = STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': 'manifest x', 'creator': {'login': 'someone'}}]}
+        STUB[f'commits/{sha}/statuses'] = [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': 'manifest x', 'creator': {'login': 'someone'}}]
         self.refused('no successful cloud-rules/manifest status')
+
+    def test_newest_bot_status_wins(self):
+        sha = self.publish(); good = STUB[f'commits/{sha}/statuses'][0]
+        failed = dict(good, state='failure')  # a later re-run failed: newest first, so refuse
+        STUB[f'commits/{sha}/statuses'] = [failed, good]; self.refused('no successful cloud-rules/manifest status')
+        forged = dict(good, state='success', description='manifest ' + 'a' * 64, creator={'login': 'someone'})
+        STUB[f'commits/{sha}/statuses'] = [forged, good]  # a newer non-bot status is skipped
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'installed')
 
     def test_refuses_direct_unsigned_push(self):
         self.publish(prs=False, verified=False); self.refused('no merged pull request and no verified signature')

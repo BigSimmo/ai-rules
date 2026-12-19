@@ -1,10 +1,11 @@
 // Shared zero-dependency two-tier patient data filter (Phase A4, S1a-calibrated).
 // Canonical spec: ./sensitive-patterns.json (v2.0.0). Fails closed to embedded v2 spec
 // if the JSON file is missing or corrupt.
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
-export const DEFAULT_SPEC_PATH = fileURLToPath(new URL('./sensitive-patterns.json', import.meta.url));
+// Workers supply the same bundled JSON policy explicitly. Node callers keep the adjacent-file loader.
+const nodeRuntime = globalThis.process;
+const nodeUrl = nodeRuntime?.getBuiltinModule?.('node:url');
+const nodeFs = nodeRuntime?.getBuiltinModule?.('node:fs');
+export const DEFAULT_SPEC_PATH = nodeUrl?.fileURLToPath(new URL('./sensitive-patterns.json', import.meta.url));
 
 const EMBEDDED_FALLBACK_WA_ROUTING = Object.freeze({
   wa_health_email_regex: '@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b',
@@ -167,10 +168,11 @@ function isValidPatientSpec(obj) {
 }
 
 export function loadPatientSpec(specPath = DEFAULT_SPEC_PATH) {
+  if (!nodeFs) throw new Error('The patient filter requires a bundled policy in Workers');
   const isDefault = specPath === DEFAULT_SPEC_PATH;
   if (isDefault && defaultSpecCache) return defaultSpecCache;
   try {
-    const raw = readFileSync(specPath, 'utf8').replace(/^\uFEFF/, '');
+    const raw = nodeFs.readFileSync(specPath, 'utf8').replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw);
     const pf = parsed && typeof parsed === 'object' ? parsed.patient_filter : null;
     if (!isValidPatientSpec(pf)) {
@@ -189,8 +191,9 @@ export function loadPatientSpec(specPath = DEFAULT_SPEC_PATH) {
 }
 
 export function loadWaHealthRoutingSpec(specPath = DEFAULT_SPEC_PATH) {
+  if (!nodeFs) throw new Error('The mail routing filter requires a bundled policy in Workers');
   try {
-    const raw = readFileSync(specPath, 'utf8').replace(/^\uFEFF/, '');
+    const raw = nodeFs.readFileSync(specPath, 'utf8').replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw);
     const routing = parsed && typeof parsed === 'object' ? parsed.wa_health_routing_and_send : null;
     if (routing && typeof routing === 'object' && typeof routing.wa_health_prohibited_recipients_regex === 'string') {
@@ -928,8 +931,8 @@ export const CORE_FILTER_TIER = PAPERCLIP_WRITE_TIER;
 export function checkCoreContent(text) {
   return checkPatientData(text, { tier: CORE_FILTER_TIER });
 }
-export function checkObjectCoreContent(value) {
-  return checkObjectPatientData(value, { tier: CORE_FILTER_TIER });
+export function checkObjectCoreContent(value, { spec } = {}) {
+  return checkObjectPatientData(value, { tier: CORE_FILTER_TIER, spec });
 }
 export const PATIENT_MASK = '[patient details removed]';
 const IDENTIFIER_KEY_RE = /^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$/i;
