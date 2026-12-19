@@ -5,7 +5,7 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 ## Work and approvals
 
 - Paperclip holds agent assignments, handoffs, follow-ups, proof, deferred work, ideas and lessons. The owner’s own to-dos stay in Todoist. Notion holds documentation. The previous task routes are retired.
-- Ask once in the originating chat for a decision reserved to the owner. Record the verified scope and time only through the authorised route. A changed target or revision needs a matching decision. Telegram is a one-way urgent pager.
+- Use the Agent contract for owner approvals. A changed target or revision needs a matching decision.
 - An independent agent reviews within the applicable review workflow. A board interaction already assigned to a human needs that assignee to act through the supported route.
 - Agent repositories may use unsigned local commits. Keep the setting repository-local.
 
@@ -19,5 +19,5 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 ## Costs and reporting
 
 - Paperclip’s monthly cap is AUD 60. Railway alerts at 50%, 75% and 90%. The owner decides new spend.
-- Keep non-urgent updates within 07:00–21:00 AWST and outside clinical shifts. Use the urgent route for safety, privacy and outage issues.
+- Use the Agent contract for quiet hours. Keep routine owner updates outside clinical shifts.
 - One morning brief, a Sunday review with the scorecard and cost tracker, a monthly tidy-up and one Notion documentation page per product. Give every alert an owner.

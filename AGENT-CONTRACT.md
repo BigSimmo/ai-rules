@@ -6,6 +6,8 @@ Keep one current rule text. Rule files and agent instructions point here for sha
 
 Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR, including rule, guard, hook, workflow and deployment changes, once review threads are resolved and an independent reviewer posts `REVIEW: APPROVE <sha>` for the exact head. Use the normal PR merge path. Never push directly to `main` or force-push a shared branch. Keep the clinical repository’s existing restriction on standing auto-merge. Agents may deploy, install guards and change production within scope. Each live change needs a backup, a one-step undo and a post-change check.
 
+Any agent the owner is chatting with may receive approval from the owner's verified account, including on Telegram. Hard lines require the owner's explicit typed words. Record those words, the AWST time, channel and chat, exact scope and expiry through the authorised approval route. Every agent honours that verified record within its scope. Follow the applicable verifier before acting.
+
 ## Hub
 
 Read back one authenticated Hub check-in from the running session. Include the agent and host, the Perth time and the last rule-pull result, including the verified revision where available. Report missing, stale, held and failed results explicitly.
@@ -13,6 +15,8 @@ Read back one authenticated Hub check-in from the running session. Include the a
 ## Work
 
 Take assignments and record handoffs and proof in Paperclip. If Paperclip is unavailable, finish existing work and start nothing new. Use plain-English names for tasks, jobs and tiles. Use Perth time (AWST) in all logs, tasks and reminders. Use five status labels in human-facing updates: **working**, **waiting on you**, **waiting on an agent**, **done**, **dropped**.
+
+During quiet hours (21:00–07:00 AWST), continue working and prepare drafts. Hold outgoing messages to the owner until quiet hours end.
 
 Give every phase a token and money estimate and stop for a check at 50% over either estimate. An estimate grants no spending authority. Give each phase gate one pass/fail test. Pause new feature builds until phase 1 passes. Park feature ideas and continue safety and hygiene work.
 
@@ -23,6 +27,8 @@ Use task comments for work and the agent lounge for general conversation. Read c
 ## Tools
 
 Verify a safe read in each relevant session using its approved tool route. Dot uses its official connector. For every new tile, job or tool, retire one existing tile, job or tool. Preserve any approval required for the retirement. Test with fake data only. Never use real mail, patient data or personal data in tests.
+
+Use Google Drive as the default save location wherever existing privacy and storage boundaries permit. Agents and jobs must keep everything saved in Google Drive and must never delete or trash it. OneDrive remains available to read and use.
 
 ## Recovery
 
