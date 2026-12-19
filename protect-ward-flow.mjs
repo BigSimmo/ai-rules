@@ -665,7 +665,7 @@ function prodSwitchRefusal(text, stmts, shell) {
   return false;
 }
 // JOSA-979: an agent may pause (any agent can set a stop) but never resume a paused agent or touch the pause files; only Josh clears them.
-const AGENT_PAUSE_TAMPER_RE = /(?:^|[\s"'\/\\])agent-pause(?:\.mjs)?\b[^;&|\n]*\s+resume(?=$|\s)|[\/\\]agent-pauses[\/\\]/i;
+const AGENT_PAUSE_TAMPER_RE = /agent-pause[\s\S]*resume|resume[\s\S]*agent-pause|agent-pauses|agent-pause\*/i;
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
 const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
@@ -710,6 +710,7 @@ export function isEstopProtectedPath(filePath) {
   if (typeof filePath !== 'string' || !filePath.trim()) return false;
   const norm = filePath.trim().replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
   if (/(?:^|\/)hermes\/estop$/.test(norm)) return true;
+  if (/(?:^|\/)agent-pauses?(?:\/|$)/.test(norm)) return true; // JOSA-979: per-agent pause files
   const base = norm.split('/').pop();
   if (base === 'stop-all-agents.json' || base === 'timed_resume.json' || base === 'estop-edge-cache.json' || base === 'holds.json') {
     return true;

@@ -682,15 +682,28 @@ export function defaultAgentPauseDir(env = process.env) {
 }
 
 export function normalizeAgentId(raw) {
-  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
+}
+
+// Agent runtimes announce themselves with a marker env var (the same markers scripts/estop.mjs uses to refuse a self-release), so a
+// pause filed under the runtime name ("claude-code", "codex", ...) bites without extra wiring. Explicit ids come first.
+const AGENT_MARKER_NAMES = [
+  ['CLAUDECODE', 'claude-code'], ['CODEX_CI', 'codex'], ['CODEX_SANDBOX', 'codex'], ['ANTIGRAVITY_AGENT', 'antigravity'],
+  ['HERMES_AGENT', 'hermes'], ['OPENCLAW_AGENT', 'openclaw'],
+];
+
+/** Every identity this call may be filed under; a pause on ANY of them stops the call. */
+export function resolveAgentIds(env = process.env, request = {}) {
+  const ids = [request?.agentId, request?.agent_id, env?.HERMES_AGENT_ID, env?.PAPERCLIP_AGENT_ID, env?.AGENT_ID].map(normalizeAgentId);
+  for (const [key, name] of AGENT_MARKER_NAMES) {
+    const val = String(env?.[key] ?? '').trim();
+    if (val && !/^(?:0|false|no|off)$/i.test(val)) ids.push(name);
+  }
+  return [...new Set(ids.filter(Boolean))];
 }
 
 export function resolveAgentId(env = process.env, request = {}) {
-  for (const v of [request?.agentId, request?.agent_id, env?.HERMES_AGENT_ID, env?.PAPERCLIP_AGENT_ID, env?.AGENT_ID]) {
-    const id = normalizeAgentId(v);
-    if (id) return id;
-  }
-  return '';
+  return resolveAgentIds(env, request)[0] ?? '';
 }
 
 export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), now = Date.now() } = {}) {
@@ -710,7 +723,7 @@ export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), no
     }
     if (data.active === false) return { blocked: false, reason: 'agent_pause_inactive' };
     if (data.expires_at != null) {
-      const exp = Date.parse(String(data.expires_at));
+      const exp = typeof data.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(data.expires_at) ? Date.parse(data.expires_at) : NaN;
       if (!Number.isFinite(exp)) return { blocked: true, reason: `BLOCKED: agent ${id} pause expiry unreadable (fail-closed for this agent).` };
       if (now >= exp) return { blocked: false, reason: 'agent_pause_expired' };
     }
@@ -1604,11 +1617,9 @@ export function evaluateHardstops(request, opts = {}) {
     }
 
     // JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
-    const pause = checkAgentPause({
-      agentId: opts.agentId ?? resolveAgentId(opts.env ?? process.env, request),
-      pauseDir: opts.agentPauseDir ?? defaultAgentPauseDir(opts.env),
-      now,
-    });
+    const pauseDir = opts.agentPauseDir ?? defaultAgentPauseDir(opts.env);
+    const agentIds = opts.agentId ? [normalizeAgentId(opts.agentId)] : resolveAgentIds(opts.env ?? process.env, request);
+    const pause = agentIds.map(agentId => checkAgentPause({ agentId, pauseDir, now })).find(p => p.blocked) ?? { blocked: false };
     if (pause.blocked) {
       const readOnlyCall = !request.action && estopReadOnlyCall({ toolName: request.toolName ?? request.tool_name, command: request.command });
       if (!readOnlyCall) return { allowed: false, code: 'AGENT_PAUSED', reason: pause.reason };

@@ -11,6 +11,8 @@ import { decide, evaluateAgentPause } from './openclaw/estop-guard-plugin/estop-
 import { nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 import { estopDecision } from './protect-ward-flow.mjs';
 
+// Tests run inside agent sessions, whose markers would make every CLI call look like an agent's; start clean.
+for (const k of ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID']) delete process.env[k];
 const WRITE = { toolName: 'Bash', command: 'touch out.txt' };
 const READ = { toolName: 'Bash', command: 'ls' };
 const CLEAN_ENV = Object.fromEntries(
@@ -159,4 +161,61 @@ test('a missing pause dir (nice-to-have state) does not block anyone', t => {
   const s = sandbox(t);
   assert.equal(existsSync(s.pauseDir), false);
   assert.equal(s.ask('alpha').allowed, true);
+});
+
+// ---- Review round 1 (independent reviewer, PR 629) ----
+test('Write/Edit tools cannot change a pause file; ESTOP-style file protection covers agent-pauses', t => {
+  const s = sandbox(t);
+  for (const tool_name of ['Write', 'Edit']) {
+    const r = estopDecision({ tool_name, tool_input: { file_path: 'C:/Users/x/AppData/Local/hermes/agent-pauses/alpha.json', content: '{"active":false}' } }, { estopPath: s.estopPath });
+    assert.notEqual(r, null, tool_name);
+  }
+});
+
+test('quoted, chained, globbed and in-process resume attempts are refused by the shell guard', t => {
+  const s = sandbox(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: s.estopPath });
+  for (const c of [
+    "node scripts/agent-pause.mjs 'resume' alpha",
+    'node scripts/agent-pause.mjs "resume" alpha',
+    'cd ~/AppData/Local/hermes/agent-pauses && rm alpha.json',
+    'rm ~/AppData/Local/hermes/agent-pause*/alpha.json',
+    `node -e "import('./scripts/agent-pause.mjs').then(m=>m.main(['resume','alpha'],{env:{}}))"`,
+  ]) assert.notEqual(run(c), null, c);
+});
+
+test('an agent cannot re-pause an agent that is already paused (a short --for would be a resume)', t => {
+  const s = sandbox(t);
+  assert.equal(s.cli('pause', 'alpha', '--reason', 'josh'), 0); // Josh's own pause (clean env)
+  const out = [];
+  process.env.CLAUDECODE = '1';
+  try {
+    const code = pauseMain(['pause', 'alpha', '--for', '1s'], { env: s.env, log: m => out.push(m), err: m => out.push(m) });
+    assert.equal(code, 3);
+    assert.match(out.join(), /repause_denied/);
+    assert.equal(pauseMain(['pause', 'delta'], { env: s.env, log() {}, err() {} }), 0, 'an agent may still start a new pause');
+    const resume = pauseMain(['resume', 'alpha'], { env: {}, log() {}, err() {} }); // a clean env object cannot dodge the refusal
+    assert.equal(resume, 3);
+  } finally { delete process.env.CLAUDECODE; }
+  assert.equal(s.ask('alpha').allowed, false);
+});
+
+test('a pause filed under the runtime name bites with no explicit agent id; _ and - are the same name', t => {
+  const s = sandbox(t);
+  s.cli('pause', 'claude_code');
+  const asRuntime = evaluateHardstops(WRITE, { env: { ...s.env, CLAUDECODE: '1' }, estopPath: s.estopPath, agentPauseDir: s.pauseDir });
+  assert.equal(asRuntime.code, 'AGENT_PAUSED');
+  assert.equal(evaluateHardstops(WRITE, { env: { ...s.env, CODEX_CI: '1' }, estopPath: s.estopPath, agentPauseDir: s.pauseDir }).allowed, true);
+  // a pause under the Paperclip id still bites when HERMES_AGENT_ID is also set
+  s.cli('pause', 'uuid1');
+  assert.equal(evaluateHardstops(WRITE, { env: { ...s.env, HERMES_AGENT_ID: 'main', PAPERCLIP_AGENT_ID: 'uuid1' }, estopPath: s.estopPath, agentPauseDir: s.pauseDir }).allowed, false);
+});
+
+test('a non-ISO expiry is unreadable, so the agent stays paused (same in the Python mirror)', t => {
+  const s = sandbox(t);
+  mkdirSync(s.pauseDir, { recursive: true });
+  writeFileSync(path.join(s.pauseDir, 'alpha.json'), JSON.stringify({ active: true, expires_at: '1' }));
+  writeFileSync(path.join(s.pauseDir, 'beta.json'), JSON.stringify({ active: true, expires_at: 4102444800000 }));
+  assert.equal(s.ask('alpha').allowed, false);
+  assert.equal(s.ask('beta').allowed, false);
 });

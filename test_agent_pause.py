@@ -79,6 +79,21 @@ class AgentPause(unittest.TestCase):
         self.assertTrue(self.ask("beta")["allowed"])
         self.assertFalse(self.ask("gamma")["allowed"])
 
+    def test_runtime_marker_identity_and_underscore(self):
+        self.put("claude-code", {"active": True})
+        out = hardstops.evaluate_hardstops(WRITE, {"estop_path": str(self.estop), "env": {"HERMES_AGENT_PAUSE_DIR": str(self.dir), "CLAUDECODE": "1"}})
+        self.assertEqual(out["code"], "AGENT_PAUSED")
+        self.assertEqual(hardstops.normalize_agent_id("Claude_Code"), "claude-code")
+        self.put("uuid1", {"active": True})
+        env = {"HERMES_AGENT_PAUSE_DIR": str(self.dir), "HERMES_AGENT_ID": "main", "PAPERCLIP_AGENT_ID": "uuid1"}
+        self.assertFalse(hardstops.evaluate_hardstops(WRITE, {"estop_path": str(self.estop), "env": env})["allowed"])
+
+    def test_non_iso_expiry_stays_paused(self):
+        self.put("alpha", {"active": True, "expires_at": "1"})
+        self.put("beta", {"active": True, "expires_at": 4102444800000})
+        self.assertFalse(self.ask("alpha")["allowed"])
+        self.assertFalse(self.ask("beta")["allowed"])
+
     def test_path_shaped_names_collapse(self):
         self.assertEqual(hardstops.normalize_agent_id("../Victim"), "victim")
         self.assertFalse(hardstops.check_agent_pause("../../etc/passwd", self.dir)["blocked"])

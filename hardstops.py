@@ -872,18 +872,31 @@ def default_agent_pause_dir(env: dict[str, str] | None = None) -> pathlib.Path:
 
 
 def normalize_agent_id(raw) -> str:
-    s = re.sub(r"[^a-z0-9._-]+", "-", str(raw if raw is not None else "").strip().lower())
+    s = re.sub(r"[^a-z0-9.]+", "-", str(raw if raw is not None else "").strip().lower())
     return re.sub(r"^[.-]+|[.-]+$", "", s)[:64]
 
 
-def resolve_agent_id(env: dict[str, str] | None = None, request: dict | None = None) -> str:
+_AGENT_MARKER_NAMES = (
+    ("CLAUDECODE", "claude-code"), ("CODEX_CI", "codex"), ("CODEX_SANDBOX", "codex"), ("ANTIGRAVITY_AGENT", "antigravity"),
+    ("HERMES_AGENT", "hermes"), ("OPENCLAW_AGENT", "openclaw"),
+)
+
+
+def resolve_agent_ids(env: dict[str, str] | None = None, request: dict | None = None) -> list[str]:
+    """Every identity this call may be filed under; a pause on ANY of them stops the call (mirror of resolveAgentIds)."""
     src = os.environ if env is None else env
     req = request if isinstance(request, dict) else {}
-    for v in (req.get("agentId"), req.get("agent_id"), src.get("HERMES_AGENT_ID"), src.get("PAPERCLIP_AGENT_ID"), src.get("AGENT_ID")):
-        agent = normalize_agent_id(v)
-        if agent:
-            return agent
-    return ""
+    ids = [normalize_agent_id(v) for v in (req.get("agentId"), req.get("agent_id"), src.get("HERMES_AGENT_ID"), src.get("PAPERCLIP_AGENT_ID"), src.get("AGENT_ID"))]
+    for key, name in _AGENT_MARKER_NAMES:
+        val = str(src.get(key) or "").strip()
+        if val and not re.fullmatch(r"(?:0|false|no|off)", val, re.I):
+            ids.append(name)
+    return list(dict.fromkeys(i for i in ids if i))
+
+
+def resolve_agent_id(env: dict[str, str] | None = None, request: dict | None = None) -> str:
+    ids = resolve_agent_ids(env, request)
+    return ids[0] if ids else ""
 
 
 def check_agent_pause(agent_id=None, pause_dir=None, now_ms: int | None = None) -> dict:
@@ -906,7 +919,8 @@ def check_agent_pause(agent_id=None, pause_dir=None, now_ms: int | None = None) 
         if data["active"] is False:
             return {"blocked": False, "reason": "agent_pause_inactive"}
         if data.get("expires_at") is not None:
-            exp = _parse_estop_timestamp_ms(data.get("expires_at"))
+            raw_exp = data.get("expires_at")
+            exp = _parse_estop_timestamp_ms(raw_exp) if isinstance(raw_exp, str) and re.match(r"\d{4}-\d{2}-\d{2}", raw_exp) else None
             if exp is None:
                 return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause expiry unreadable (fail-closed for this agent)."}
             if now >= exp:
@@ -1716,11 +1730,9 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                 return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
 
         # JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
-        pause = check_agent_pause(
-            cfg.get("agent_id") or resolve_agent_id(cfg.get("env"), request),
-            cfg.get("agent_pause_dir") or default_agent_pause_dir(cfg.get("env")),
-            now_ms=now,
-        )
+        pause_dir = cfg.get("agent_pause_dir") or default_agent_pause_dir(cfg.get("env"))
+        agent_ids = [normalize_agent_id(cfg["agent_id"])] if cfg.get("agent_id") else resolve_agent_ids(cfg.get("env"), request)
+        pause = next((p for p in (check_agent_pause(a, pause_dir, now_ms=now) for a in agent_ids) if p["blocked"]), {"blocked": False})
         if pause["blocked"]:
             if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
                 return {"allowed": False, "code": "AGENT_PAUSED", "reason": pause["reason"]}

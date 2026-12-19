@@ -35,3 +35,12 @@ unreadable, malformed or has an unreadable expiry means paused, for that one age
 Convenience paths stay fail-open and are covered by a test: the ESTOP corrupt-state alert write (`estopCorruptAlert`) and a missing pause directory never change a decision.
 
 Audited, not changed: `antigravitySupermemoryGuard` reads a private-session state file in a bare `try/catch {}`; an unreadable (not missing) file should count as private. It is not exported, so it needs its own change.
+
+## Review round 1 (independent reviewer) and known limits
+
+Fixed: Write/Edit tools can no longer touch `agent-pauses/` (same file protection as ESTOP); quoted, chained, globbed and in-process `resume` forms are refused; an agent cannot re-pause an agent already paused (a short `--for` would have been a resume) and cannot resume even with a clean env object; identity also comes from the runtime marker (`CLAUDECODE` = `claude-code`, `CODEX_CI` = `codex`, and so on), every candidate id is checked, `_` and `-` are one name; expiry must be an ISO date string in both languages; the filter-error text is no longer echoed in the deny reason.
+
+Known limits (not fixed here):
+- The OpenClaw plugin reads its own directory (`/data/.openclaw/agent-pauses`); a pause set on the PC does not reach the cloud gateway until something syncs the folder. Set it there too, or add a sync in a follow-up.
+- `env -u CLAUDECODE node scripts/agent-pause.mjs resume x` is stopped only by the shell-guard regex; the CLI's marker check is a second line, not a proof.
+- A direct call to `nonSupermemoryMcpDecision` with no filter injected still allows (unchanged; `main()` always injects).

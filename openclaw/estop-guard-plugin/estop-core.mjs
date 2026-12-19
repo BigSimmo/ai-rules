@@ -189,7 +189,7 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
 // One file per agent in pauseDir. Missing file or no agent identity -> not paused; a present file that is unreadable, corrupt or has an
 // unreadable expiry -> paused (fail closed for that one agent). Other agents are never affected.
 export function normalizeAgentId(raw) {
-  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
 }
 export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = { readFileSync, statSync: lstatSync } }) {
   const id = normalizeAgentId(agentId);
@@ -208,7 +208,7 @@ export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = {
     }
     if (rec.active === false) return { active: false, reason: 'agent pause released' };
     if (rec.expires_at != null) {
-      const exp = Date.parse(String(rec.expires_at));
+      const exp = typeof rec.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rec.expires_at) ? Date.parse(rec.expires_at) : NaN;
       if (!Number.isFinite(exp)) return { active: true, reason: `agent ${id} pause expiry unreadable (fail-closed for this agent)` };
       if (now >= exp) return { active: false, reason: 'agent pause expired' };
     }

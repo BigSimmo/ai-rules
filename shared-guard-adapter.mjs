@@ -2114,7 +2114,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       return {
         decision: 'deny',
         hard: true,
-        reason: `BLOCKED: Patient filter (${label}) could not run (${String(err?.message ?? err).slice(0, 120)}), so this write is refused (privacy checks fail closed). Retry once the filter is available.`,
+        reason: `BLOCKED: Patient filter (${label}) could not run (${err?.name || 'Error'}), so this write is refused (privacy checks fail closed). Retry once the filter is available.`,
       };
     }
     if (!phi.blocked) return null;

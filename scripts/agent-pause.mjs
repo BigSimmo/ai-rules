@@ -34,9 +34,16 @@ function parseArgs(argv) {
   return out;
 }
 
-export function pausePause({ agent, pauseDir, forMs, reason, setBy = 'cli', now = Date.now() }) {
+export function pausePause({ agent, pauseDir, forMs, reason, setBy = 'cli', now = Date.now(), env = process.env }) {
   const id = normalizeAgentId(agent);
   if (!id) throw new Error('an agent name is required (letters, digits, . _ -)');
+  // An agent may start a pause but never overwrite one that is in force: re-pausing with a short --for would be a resume.
+  const marker = detectAgentCaller(env) ?? detectAgentCaller(process.env);
+  if (marker && checkAgentPause({ agentId: id, pauseDir, now }).blocked) {
+    const e = new Error(`BLOCKED: agent_repause_denied (${marker} set). ${id} is already paused; only Josh may change it.`);
+    e.code = 'AGENT_REPAUSE_DENIED';
+    throw e;
+  }
   const body = {
     schema_version: 1,
     agent: id,
@@ -54,14 +61,13 @@ export function pausePause({ agent, pauseDir, forMs, reason, setBy = 'cli', now 
   return { id, file, body };
 }
 
-export function resumeAgent({ agent, pauseDir, env = process.env, allowAgent = false }) {
-  if (!allowAgent) {
-    const marker = detectAgentCaller(env);
-    if (marker) {
-      const e = new Error(`BLOCKED: agent_resume_denied (${marker} set). Only Josh may resume a paused agent.`);
-      e.code = 'AGENT_RESUME_DENIED';
-      throw e;
-    }
+export function resumeAgent({ agent, pauseDir, env = process.env }) {
+  // The caller's own env and the real process env are both checked, so passing a clean env object cannot dodge the refusal.
+  const marker = detectAgentCaller(env) ?? detectAgentCaller(process.env);
+  if (marker) {
+    const e = new Error(`BLOCKED: agent_resume_denied (${marker} set). Only Josh may resume a paused agent.`);
+    e.code = 'AGENT_RESUME_DENIED';
+    throw e;
   }
   const id = normalizeAgentId(agent);
   if (!id) throw new Error('an agent name is required');
@@ -90,10 +96,10 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       }
       try {
         const marker = detectAgentCaller(env);
-        const r = pausePause({ agent: args.agent, pauseDir, forMs, reason: args.flags.reason, setBy: marker ? `agent:${marker}` : 'josh:cli', now });
+        const r = pausePause({ agent: args.agent, pauseDir, forMs, reason: args.flags.reason, setBy: marker ? `agent:${marker}` : 'josh:cli', now, env });
         log(`Agent ${r.id} paused${r.body.expires_at ? ` until ${r.body.expires_at}` : ' until resumed'}. Others keep running. Resume: node scripts/agent-pause.mjs resume ${r.id}`);
         return 0;
-      } catch (e) { err(e.message); return 2; }
+      } catch (e) { err(e.message); return e.code === 'AGENT_REPAUSE_DENIED' ? 3 : 2; }
     }
     case 'resume': {
       try {
