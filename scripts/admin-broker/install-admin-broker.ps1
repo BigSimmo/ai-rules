@@ -29,8 +29,12 @@
 #     minute) that runs `cmd.exe /d /c run-broker.cmd`. That wrapper clears NODE_OPTIONS and the other node/OpenSSL
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
 #     (#313 review). Folder paths come from Windows' known-folder API, never from environment variables.
+#  5. -PaperclipTokenFile <path> (F230, Josh 19 Dec 2026): stores a Paperclip read token as paperclip-read.token next to
+#     the code, admin-only like the key, so the broker can fetch Josh's [JOSH-APPROVAL v1] comment itself before it runs
+#     a held command. Without it, held commands never run (fail closed); everything else is unchanged. Delete the source
+#     file afterwards; the token's home is 1Password. A re-run without the switch keeps the stored token.
 [CmdletBinding()]
-param([switch]$Uninstall, [switch]$NoChatApprovals, [switch]$AutoApprove, [switch]$NoAutoApprove)
+param([switch]$Uninstall, [switch]$NoChatApprovals, [switch]$AutoApprove, [switch]$NoAutoApprove, [string]$PaperclipTokenFile)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -124,6 +128,16 @@ $keyValue = $null
 # No copy for Josh's account any more (the /admin plugin that used it was retired 13 Dec 2026); remove an old one.
 if (Test-Path -LiteralPath $legacyUserKeyFile) { Remove-Item -LiteralPath $legacyUserKeyFile -Force; Write-Host 'Removed the old user-readable admin key copy.' }
 Write-Host 'Wrote a fresh approval key (not shown) for the broker only (Administrators and SYSTEM), and reset its permissions.'
+# 5. Paperclip read token for held-command approvals (F230). Same admin-only staging as the key; never printed.
+if ($PaperclipTokenFile) {
+  $tok = ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $PaperclipTokenFile).Path)).Trim()
+  if (-not $tok) { throw "PaperclipTokenFile $PaperclipTokenFile is empty." }
+  Write-KeyFile (Join-Path $install 'paperclip-read.token') $tok
+  $tok = $null
+  Write-Host 'Stored the Paperclip read token (not shown) for the broker only. Delete the source file now; 1Password keeps the original.'
+} elseif (-not (Test-Path -LiteralPath (Join-Path $install 'paperclip-read.token'))) {
+  Write-Host 'No Paperclip read token: held commands (Defender, firewall, accounts, remote access, Tailscale, disks) cannot run until you re-run with -PaperclipTokenFile.'
+}
 
 # 3. State folders. The whole tree is admin-owned and admin-written (set by Set-AdminOnlyWrite on $install above and
 #    re-applied here); Josh's account then gets narrow extra rights on three children only.
@@ -153,4 +167,4 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
-Write-Host 'Agents now ask you in your Claude chat and record your yes (admin.mjs approve-in-chat <id> --sha256 <hash>).'
+Write-Host 'Ordinary admin requests run automatically. Held ones run only after your yes is recorded on the Paperclip task by your chat (admin.mjs approve-paperclip); the broker checks it itself.'

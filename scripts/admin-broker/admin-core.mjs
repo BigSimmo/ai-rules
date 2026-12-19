@@ -114,7 +114,7 @@ const HIDDEN_RE = [
 // here (guard changes go via PR and deploy). Still refused, because elevation would let them undo a core line: the
 // ESTOP and its state files, this helper's own install and state (AgentAdminBroker, so it cannot widen itself), and the
 // admin/prod approval keys (secrets).
-const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents/i;
+const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|paperclip-read\.token|\bESTOP\b|stop-all-agents/i;
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
@@ -238,6 +238,114 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   return { ok: true, request: req, expires };
 }
 
+// Held commands: Josh's approval verified by the broker itself (F230; Josh, 19 Dec 2026 14:03 AWST card "Yes, build it
+// as a PR"). Every agent runs as Josh's Windows account, so an approval file it writes, or a quote it types, proves
+// nothing: the asking agent could write its own yes. For the held list (Defender, firewall, accounts, remote access,
+// Tailscale, disks/boot) a chat quote is no longer enough. The chat Josh said yes in writes a [JOSH-APPROVAL v1]
+// comment on the Paperclip task through the Paperclip MCP, which authors it as Josh's own Paperclip user (agent keys
+// author as agents and cannot fake that). The agent then files approve-paperclip with the issue and comment ids, and
+// the elevated broker fetches that comment from Paperclip ITSELF with its own admin-only read token
+// (paperclip-read.token next to the installed code) and checks: written by Josh's user and no agent, names this
+// request (plan ADMIN-<id>) and its request_sha256, holds his words, and is under 30 minutes old. Same block format as
+// hermes-pc-control/owner_approval.py. Limit (accepted, as for every chat approval): any client signed in to
+// Paperclip as Josh could write the comment. Ordinary (non-held) commands still run in auto mode with no step.
+export const PAPERCLIP_MARKER = '[JOSH-APPROVAL v1]';
+export const PAPERCLIP_OWNER_USER_IDS = ['Bz13YzVIwy32v5jwK1R7dI8jqDj3b06q']; // Paperclip user "Joshua Simpson"
+export const PAPERCLIP_API_URL = 'https://paperclip-mcp.joshsimpson.me/api';
+export const PAPERCLIP_TTL_MS = 30 * 60_000;
+const PAPERCLIP_CLOCK_SKEW_MS = 5 * 60_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PC_FIELD_RE = /^(plan|bundle_sha256|scope|words|said_in|said_at)\s*:\s*(.*)$/i;
+export function paperclipTokenFile(env = process.env) {
+  return (testMode(env) && env.HERMES_ADMIN_PAPERCLIP_TOKEN_FILE) || path.join(INSTALL_ROOT, 'paperclip-read.token');
+}
+export function readPaperclipToken(env = process.env) {
+  if (!RUNNING_INSTALLED && !testMode(env)) return null; // only the installed (elevated) copy reads it
+  try { return readFileSync(paperclipTokenFile(env), 'utf8').trim() || null; } catch { return null; }
+}
+// The text the chat writes on the Paperclip task, for the agent to hand to the chat (or write itself from that chat).
+export function paperclipApprovalBlock(req, requestSha256, { words = '<Josh\'s exact words>', saidIn = '<this chat>', saidAt = new Date().toISOString() } = {}) {
+  return [PAPERCLIP_MARKER, `plan: ADMIN-${req.id}`, `bundle_sha256: ${requestSha256}`, `scope: run admin command ${req.id} once`,
+    `words: "${words}"`, `said_in: ${saidIn}`, `said_at: ${saidAt}`].join('\n');
+}
+function parsePaperclipBlock(body) {
+  const text = String(body ?? '');
+  if (text.split(PAPERCLIP_MARKER).length !== 2) return { error: 'comment must hold exactly one approval block' };
+  const f = {};
+  for (const line of text.split(PAPERCLIP_MARKER)[1].split(/\r?\n/)) {
+    const m = PC_FIELD_RE.exec(line.trim());
+    if (!m) continue;
+    const k = m[1].toLowerCase();
+    if (k in f) return { error: `field repeated: ${k}` };
+    let v = m[2].trim();
+    if (k === 'words') v = v.replace(/^["'\u201c](.*)["'\u201d]$/s, '$1').trim();
+    f[k] = v;
+  }
+  const missing = ['plan', 'bundle_sha256', 'scope', 'words', 'said_in', 'said_at'].filter(k => !f[k]);
+  return missing.length ? { error: `missing fields: ${missing.join(', ')}` } : { fields: f };
+}
+const parseTime = v => { const s = String(v ?? '').trim(); if (!/(?:Z|[+-]\d\d:?\d\d)$/i.test(s)) return NaN; return Date.parse(s); };
+// '' when the comment is Josh's approval of exactly this request; otherwise the reason.
+export function paperclipApprovalProblem(comment, { approval, req, requestSha256, now = Date.now() } = {}) {
+  if (!comment || typeof comment !== 'object') return 'could not fetch the approval comment from Paperclip';
+  if (String(comment.id ?? '') !== approval.comment_id) return 'Paperclip returned a different comment';
+  if (String(comment.issueId ?? '') !== approval.issue_id) return 'approval comment is not on the named Paperclip issue';
+  if (comment.authorAgentId) return 'approval comment was written by an agent key; only Josh\'s own Paperclip account counts';
+  if (!PAPERCLIP_OWNER_USER_IDS.includes(String(comment.authorUserId ?? ''))) return 'approval comment was not written by Josh\'s Paperclip account';
+  const { fields, error } = parsePaperclipBlock(comment.body);
+  if (error) return error;
+  if (fields.plan !== `ADMIN-${req.id}`) return 'approval comment is for a different admin request';
+  if (fields.bundle_sha256.toLowerCase() !== requestSha256) return 'approval comment names a different request_sha256';
+  if (/\b(?:release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20}\b(?:release|clear|lift)\b/i.test(`${fields.scope} ${fields.words}`)) return 'an ESTOP release is Josh-only and cannot be relayed';
+  const created = parseTime(comment.createdAt);
+  const saidAt = parseTime(fields.said_at);
+  if (Number.isNaN(created) || Number.isNaN(saidAt)) return 'approval times are missing or have no timezone';
+  if (saidAt > created + PAPERCLIP_CLOCK_SKEW_MS || created > now + PAPERCLIP_CLOCK_SKEW_MS) return 'approval times are in the future';
+  if (now - created > PAPERCLIP_TTL_MS || now - saidAt > PAPERCLIP_TTL_MS) return 'approval comment is older than 30 minutes';
+  return '';
+}
+export function approveViaPaperclip(id, { requestSha256 = '', issueId = '', commentId = '', by = '', env = process.env, now = Date.now() } = {}) {
+  if (!UUID_RE.test(String(issueId)) || !UUID_RE.test(String(commentId))) return { ok: false, reason: 'give the Paperclip --issue and --comment ids (UUIDs) of Josh\'s approval comment' };
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const expires = now + PAPERCLIP_TTL_MS;
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'paperclip',
+    issue_id: String(issueId).toLowerCase(), comment_id: String(commentId).toLowerCase(), by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_paperclip_filed', id: req.id, by: rec.by, issue_id: rec.issue_id, comment_id: rec.comment_id });
+  return { ok: true, request: req, expires };
+}
+// For the elevated run: the Paperclip comments to fetch before runApproved (admin.mjs does the network call).
+export function pendingPaperclipApprovals(env = process.env) {
+  const d = dirs(env);
+  const out = [];
+  for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
+    const id = f.slice(0, -5);
+    if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
+    try {
+      const a = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8'));
+      if (a?.kind === 'paperclip' && UUID_RE.test(String(a.issue_id)) && UUID_RE.test(String(a.comment_id))) out.push({ id, issue_id: a.issue_id, comment_id: a.comment_id });
+    } catch {}
+  }
+  return out;
+}
+export async function fetchPaperclipComment({ issueId, commentId, token, fetchImpl = globalThis.fetch, base = PAPERCLIP_API_URL }) {
+  const url = `${base.replace(/\/+$/, '')}/issues/${encodeURIComponent(issueId)}/comments/${encodeURIComponent(commentId)}`;
+  const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const c = data && typeof data === 'object' ? (data.comment ?? data) : null;
+  return c && String(c.id ?? '').toLowerCase() === String(commentId).toLowerCase() ? { ...c, id: String(c.id).toLowerCase(), issueId: String(c.issueId ?? '').toLowerCase() } : null;
+}
+
 // Auto mode (Josh, 13 Dec 2026: "try and automate ... give yourself and all agents access to have maximal and full
 // control"; default since 19 Dec 2026). Unless the admin-only marker auto-approve.off exists (install-admin-broker.ps1
 // -NoAutoApprove writes it), the elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
@@ -303,7 +411,7 @@ function autoApprovePending(d, env, now, hardstopOpts) {
   } catch {}
 }
 
-function verify(approval, req, requestSha256, key, now, env = process.env) {
+function verify(approval, req, requestSha256, key, now, env = process.env, paperclipComments = {}) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
@@ -317,8 +425,14 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
   }
+  if (approval.kind === 'paperclip') {
+    if (approval.expires > now + PAPERCLIP_TTL_MS) return 'approval lasts too long';
+    return paperclipApprovalProblem(paperclipComments?.[approval.comment_id], { approval, req, requestSha256, now });
+  }
   if (approval.kind === 'chat') {
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
+    const held = autoHoldReason(req.command);
+    if (held) return `this command ${held}; a typed chat quote cannot approve it (F230), it needs Josh's approval comment on Paperclip (approve-paperclip)`;
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
@@ -331,11 +445,11 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
 }
 
 // Runs in the elevated scheduled task. exec(command) -> { code, stdout, stderr }.
-export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
+export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts, paperclipComments = {} } = {}) {
   const d = dirs(env);
   const out = [];
   const auto = autoApproveEnabled(env);
-  if (!key && !chatApprovalsEnabled(env) && !auto) { log(d, { event: 'broker_no_key' }); return out; }
+  if (!key && !chatApprovalsEnabled(env) && !auto && !Object.keys(paperclipComments).length) { log(d, { event: 'broker_no_key' }); return out; }
   if (auto) autoApprovePending(d, env, now, hardstopOpts);
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
@@ -351,7 +465,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     // Re-read and re-hash the request now; the command that runs below comes from these same bytes.
     const file = readRequestFile(id, env);
     const req = file?.req ?? null;
-    const bad = verify(approval, req, file?.requestSha256 ?? '', key, now, env);
+    const bad = verify(approval, req, file?.requestSha256 ?? '', key, now, env, paperclipComments);
     if (bad) {
       log(d, { event: 'refuse', id, reason: bad, approved_sha256: approval?.request_sha256 ?? null, request_sha256: file?.requestSha256 ?? null });
       out.push({ id, ran: false, reason: bad }); continue;
@@ -393,7 +507,7 @@ export function requestState(id, env = process.env) {
   if (autoApproveEnabled(env)) {
     const hold = autoHoldReason(req.command);
     if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
-    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
+    return { state: `held: this command ${hold}, so it needs Josh's yes in chat recorded on Paperclip by that chat (then: admin.mjs approve-paperclip ${id} --sha256 <request_sha256> --issue <paperclip issue id> --comment <approval comment id>)` };
   }
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }

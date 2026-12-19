@@ -556,7 +556,9 @@ t('log records each decision without command text', () => {
 t('installer leaves no admin key copy that Josh\'s account (and so an agent) can read', () => {
   const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
   const code = ps1.replace(/^\s*#.*$/gm, '');
-  assert.equal((code.match(/Write-KeyFile \$/g) || []).length, 1, 'one key file, the broker\'s own');
+  // The broker's own key, plus (F230, 19 Dec 2026) the optional Paperclip read token, both written admin-only.
+  assert.deepEqual(code.match(/Write-KeyFile \S+/g), ['Write-KeyFile $brokerKeyFile', "Write-KeyFile (Join-Path"], 'only the broker key and its Paperclip token');
+  assert.match(code, /Write-KeyFile \(Join-Path \$install 'paperclip-read\.token'\) \$tok/);
   assert.doesNotMatch(code, /FileSystemAccessRule\(\$user, 'Read'/); // no user read grant on a key
   assert.match(code, /Remove-Item -LiteralPath \$legacyUserKeyFile -Force/); // the retired /admin plugin's copy goes
   assert.match(code, /\.key-stage-/); // key written inside an admin-only staging folder, then moved into place
@@ -578,4 +580,87 @@ t('bad ids are rejected', () => {
   assert.equal(m.readRequest('../../x', env), null);
   assert.equal(existsSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', '..')), true);
 });
+// F230 (Josh, 19 Dec 2026 14:03 AWST card "Yes, build it as a PR"): a held command needs Josh's approval comment on
+// Paperclip, fetched and checked by the broker itself; a quote the asking agent types cannot approve it.
+const JOSH = m.PAPERCLIP_OWNER_USER_IDS[0];
+const ISSUE = '11111111-2222-4333-8444-555555555555';
+const COMMENT = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+let pcN = 0;
+const pcEnv = () => ({ ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `broker-pc-${++pcN}`), ADMIN_AUTO_APPROVE: '1', ADMIN_CHAT_APPROVALS: '1' });
+const HELD = 'Set-NetFirewallProfile -Profile Public -Enabled False';
+const pcComment = (r, o = {}) => ({ id: COMMENT, issueId: ISSUE, authorUserId: JOSH, authorAgentId: null,
+  createdAt: new Date(o.created ?? Date.now()).toISOString(),
+  body: o.body ?? m.paperclipApprovalBlock(r.request, r.requestSha256, { words: 'yes run that firewall change', saidIn: 'Claude app thread', saidAt: new Date(o.saidAt ?? o.created ?? Date.now()).toISOString() }), ...(o.extra ?? {}) });
+const filePc = (r, e) => m.approveViaPaperclip(r.id, { requestSha256: r.requestSha256, issueId: ISSUE, commentId: COMMENT, by: 'claude', env: e });
+t('F230: a typed chat quote cannot approve a held command', () => {
+  const e = pcEnv();
+  const r = m.createRequest(HELD, { env: e });
+  assert.ok(r.ok, r.reason);
+  assert.match(m.requestState(r.id, e).state, /approve-paperclip/);
+  assert.ok(aic(r.id, { quote: 'yes', where: 'chat', env: e }).ok); // the file can be written ...
+  const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false); // ... but the broker will not run it
+  assert.match(out.reason, /F230|Paperclip/);
+});
+t('F230: auto mode still never approves a held command', () => {
+  const e = pcEnv();
+  const r = m.createRequest(HELD, { env: e });
+  assert.deepEqual(m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).filter(o => o.id === r.id), []);
+});
+t('F230: Josh\'s Paperclip approval comment, checked by the broker, runs the held command once', () => {
+  const e = pcEnv();
+  const r = m.createRequest(HELD, { env: e });
+  assert.ok(filePc(r, e).ok);
+  const before = ran.length;
+  const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs, paperclipComments: { [COMMENT]: pcComment(r) } }).find(o => o.id === r.id);
+  assert.equal(out?.ran, true, out?.reason);
+  assert.equal(ran.length, before + 1);
+  assert.equal(m.runApproved({ key: null, exec, env: e, hardstopOpts: hs, paperclipComments: { [COMMENT]: pcComment(r) } }).find(o => o.id === r.id), undefined);
+});
+t('F230: the broker refuses a Paperclip approval that is missing, from an agent, stale, or for another request', () => {
+  const cases = [
+    [r => undefined, /could not fetch/],
+    [r => pcComment(r, { extra: { authorAgentId: 'agent-1', authorUserId: null } }), /agent key/],
+    [r => pcComment(r, { extra: { authorUserId: 'someone-else' } }), /not written by Josh/],
+    [r => pcComment(r, { created: Date.now() - 31 * 60_000 }), /older than 30 minutes/],
+    [r => pcComment(r, { body: m.paperclipApprovalBlock({ id: 'deadbeef' }, r.requestSha256, { saidAt: new Date().toISOString() }) }), /different admin request/],
+    [r => pcComment(r, { body: m.paperclipApprovalBlock(r.request, 'f'.repeat(64), { saidAt: new Date().toISOString() }) }), /different request_sha256/],
+    [r => pcComment(r, { extra: { issueId: '99999999-2222-4333-8444-555555555555' } }), /not on the named Paperclip issue/],
+    [r => pcComment(r, { body: 'yes' }), /exactly one approval block/],
+    [r => pcComment(r, { body: m.paperclipApprovalBlock(r.request, r.requestSha256, { words: 'release the estop', saidAt: new Date().toISOString() }) }), /ESTOP/],
+  ];
+  for (const [make, want] of cases) {
+    const e = pcEnv();
+    const r = m.createRequest(HELD, { env: e });
+    assert.ok(filePc(r, e).ok);
+    const c = make(r);
+    const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs, paperclipComments: c ? { [COMMENT]: c } : {} }).find(o => o.id === r.id);
+    assert.equal(out?.ran, false, String(want));
+    assert.match(out.reason, want);
+  }
+});
+t('F230: approve-paperclip needs real ids and the shown request hash; the token file is core-refused', () => {
+  const e = pcEnv();
+  const r = m.createRequest(HELD, { env: e });
+  assert.equal(m.approveViaPaperclip(r.id, { requestSha256: r.requestSha256, issueId: 'x', commentId: COMMENT, env: e }).ok, false);
+  assert.equal(m.approveViaPaperclip(r.id, { requestSha256: 'f'.repeat(64), issueId: ISSUE, commentId: COMMENT, env: e }).ok, false);
+  assert.equal(m.createRequest('Get-Content C:\\ProgramData\\AgentAdminBroker\\paperclip-read.token', { env: e }).ok, false);
+  assert.equal(m.createRequest('Get-Content paperclip-read.token', { env: e }).ok, false);
+  assert.equal(m.readPaperclipToken({}), null); // the repo copy (agents) never reads it
+  assert.deepEqual(m.pendingPaperclipApprovals(e), []);
+  assert.ok(filePc(r, e).ok);
+  assert.deepEqual(m.pendingPaperclipApprovals(e).map(p => p.comment_id), [COMMENT]);
+});
+await (async () => {
+  const calls = [];
+  const fake = async (url, opts) => { calls.push([url, opts.headers.Authorization]); return { ok: true, json: async () => ({ comment: { id: COMMENT.toUpperCase(), issueId: ISSUE, body: 'x' } }) }; };
+  const c = await m.fetchPaperclipComment({ issueId: ISSUE, commentId: COMMENT, token: 'tok', fetchImpl: fake });
+  try {
+    assert.equal(c.id, COMMENT);
+    assert.match(calls[0][0], new RegExp(`/api/issues/${ISSUE}/comments/${COMMENT}$`));
+    assert.equal(calls[0][1], 'Bearer tok');
+    assert.equal(await m.fetchPaperclipComment({ issueId: ISSUE, commentId: COMMENT, token: 't', fetchImpl: async () => ({ ok: false }) }), null);
+    pass++; console.log('ok   F230: the broker fetches the comment itself from Paperclip with its own token');
+  } catch (e) { console.log('FAIL F230 fetch', '\n', e.message); process.exitCode = 1; }
+})();
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);

@@ -34,6 +34,17 @@ unchanged.
    `rules-batch.py collect --relay`.
 3. **Unattended agents.** Continue routine work automatically. If only Josh can authorise a step, record the blocker and request his decision in the originating chat. Never delegate consent to another agent.
 
+4. **Held admin commands need a Paperclip-verified yes (F230, Josh 19 Dec 2026 14:03 AWST card "Yes, build it as a PR").**
+   Ordinary admin requests run automatically (auto mode). The held list (Defender, firewall, Windows accounts, remote
+   access, Tailscale, disks/boot/BitLocker) no longer accepts `approve-in-chat`: every agent runs as Josh's Windows
+   account, so a quote it types could be its own. Instead the chat Josh said yes in writes the block printed by
+   `admin.mjs approval-block <id>` as a comment on the Paperclip task through the Paperclip MCP (authored as Josh's own
+   Paperclip user), the agent runs `admin.mjs approve-paperclip <id> --sha256 <request_sha256> --issue <id> --comment <id>`,
+   and the elevated broker fetches that comment itself with its admin-only `paperclip-read.token` and checks author
+   (Josh's user, no agent key), request id, request hash and age (30 minutes). Without the token, held commands never
+   run. Accepted limit: any client signed in to Paperclip as Josh could write the comment.
+   The text below describes the earlier chat-quote route, still used only when auto mode is switched off.
+
 4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
    elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
    characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
