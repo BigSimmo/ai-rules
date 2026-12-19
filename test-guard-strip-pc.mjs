@@ -55,7 +55,7 @@ test('protected-root deletes stay refused in both modes; worktree, branch and di
     assert.equal(r.dflt, 'deny', c);
     assert.equal(r.strict, 'deny', c);
   }
-  for (const c of ['git worktree remove --force D:/Worktrees/made-up', 'git worktree move D:/Worktrees/a D:/Worktrees/b', 'rm -rf D:/Worktrees/made-up-repo']) {
+  for (const c of ['git worktree remove --force D:/Worktrees/made-up', 'git worktree remove -ff D:/Worktrees/made-up', 'git worktree move D:/Worktrees/a D:/Worktrees/b', 'rm -rf D:/Worktrees/made-up-repo']) {
     const r = both(() => del(c));
     assert.equal(r.dflt, 'deny', c);
     assert.equal(r.strict, 'deny', `strict: ${c}`);
