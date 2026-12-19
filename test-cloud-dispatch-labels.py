@@ -117,6 +117,51 @@ class CloudDispatchLabelTests(unittest.TestCase):
         pats = [("patient_umrn", re.compile(r"\bumrns?\b", re.I))]
         self.assertEqual(cdl.first_blocking(text, pats), "patient_umrn")
 
+    def test_name_veto_is_fast_on_100kb_adversarial_input(self) -> None:
+        # B3 K8 (JOSA-1166): the name veto regex re-read a long run of name characters from every capital (quadratic).
+        import time
+
+        n = 100_000
+
+        def rep(unit: str) -> str:
+            return (unit * (n // len(unit) + 1))[:n]
+
+        veto = cdl.LabelContext().name_veto
+        inputs = {
+            "capital word plus apostrophes": rep("Ab'"),
+            "upper-case with apostrophes": rep("AB'"),
+            "curly apostrophes": rep("Ab\u2019"),
+            "capitals and hyphens": rep("A-"),
+            "run then a lower-case word": rep("Ab'") + " lower",
+            "run then a digit-ended word": rep("Ab'") + " Ab_",
+            "title then whitespace": "Dr" + " " * n,
+            "many titles": rep("Mr "),
+            "run then whitespace only": rep("Ab'") + " " * 10,
+        }
+        for label, text in inputs.items():
+            started = time.perf_counter()
+            veto.search(text)
+            self.assertLess(time.perf_counter() - started, 0.5, label)
+
+    def test_name_veto_matches_the_regex_it_replaces(self) -> None:
+        import random
+
+        old = re.compile(cdl.DEFAULT_SPEC["name_veto_regex"])
+        veto = cdl.LabelContext().name_veto
+        rng = random.Random(1166)
+        alphabets = ["aAbB' -_1", "AB'\u2019- \t\n", "Dr.Mr \u00e9\u00a0Ab", "xX9_ '", "Ab Cd,;:."]
+        for _ in range(6000):
+            text = "".join(rng.choice(rng.choice(alphabets)) for _ in range(rng.randint(0, 30)))
+            self.assertEqual(bool(old.search(text)), bool(veto.search(text)), text)
+        for text in ("Jane Citizen", "jane citizen", "Dr Smith", "Mr. x", "Ab Cd_", "WA Health", "the UMRN list", "Ab\u2019 Cd"):
+            self.assertEqual(bool(old.search(text)), bool(veto.search(text)), text)
+
+    def test_name_veto_with_a_custom_spec_regex_is_searched_as_given(self) -> None:
+        spec = dict(cdl.DEFAULT_SPEC, name_veto_regex=r"\bZed\b", name_veto_flags="i")
+        veto = cdl.LabelContext(spec).name_veto
+        self.assertTrue(veto.search("see zed here"))
+        self.assertFalse(veto.search("Jane Citizen"))
+
 
 if __name__ == "__main__":
     unittest.main()

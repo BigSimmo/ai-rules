@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import unittest
@@ -460,8 +461,165 @@ class StructuredPatientFilterTests(unittest.TestCase):
                 self.assertTrue(pf.check_patient_data(f"Patient: Jane Citizen {lead}-18ea-b0da-bf1e-ecc9a6d479d2")["blocked"])
 
 
+class AdversarialInputTimingTests(unittest.TestCase):
+    """B3 K8 (JOSA-1166): crafted 100 KB inputs must be screened in well under a second on every route.
+
+    Each input is made-up text of one shape that used to take seconds to forever (cubic or quadratic regex scans). The
+    verdict must also stay correct: padding never hides a real finding, and a harmless pad never creates one.
+    """
+
+    N = 100_000
+    LIMIT_SECONDS = 0.5
+
+    @staticmethod
+    def _repeat(unit: str, size: int = 100_000) -> str:
+        return (unit * (size // len(unit) + 1))[:size]
+
+    def _inputs(self) -> dict[str, str]:
+        n, rep = self.N, self._repeat
+        return {
+            'whitespace after "UMRN:"': 'UMRN:' + ' ' * n,
+            'whitespace after "UMRN #"': 'UMRN #' + ' ' * n + 'x',
+            'whitespace after "MRN"': 'MRN' + ' ' * n,
+            'repeated "a-b-"': rep('a-b-'),
+            'repeated "a-b-" then a secret word': rep('a-b-') + 'token=abcdefghijkl',
+            'capital word plus apostrophes before a UMRN': 'UMRN A1234567 ' + rep("Ab'"),
+            'capital word plus apostrophes before DOB': rep("Ab'") + ' DOB',
+            'many PEM BEGIN lines': rep('-----BEGIN PRIVATE KEY-----\n'),
+            'many PEM BEGIN lines then one END': rep('-----BEGIN PRIVATE KEY-----\n', n - 40) + '-----END PRIVATE KEY-----',
+            'names next to numbers': rep('Jane Citizen A1234567 '),
+            'repeated URL scheme characters': rep('a.'),
+            'URL scheme characters then "://"': rep('a.', n - 20) + '://u:pw1234@host',
+            'whitespace after "BSB"': 'BSB' + ' ' * n,
+            'whitespace after "TFN"': 'TFN' + ' ' * n,
+            'whitespace after "medicare"': 'medicare' + ' ' * n,
+            'whitespace after "passport"': 'passport' + ' ' * n,
+            'whitespace after "account no"': 'account no' + ' ' * n,
+            'whitespace after "IBAN"': 'IBAN' + ' ' * n,
+            'whitespace after "MHA order"': 'MHA order' + ' ' * n,
+            'whitespace after "DOB"': 'DOB' + ' ' * n,
+            'whitespace after "NDIS"': 'NDIS' + ' ' * n,
+            'whitespace after "IHI"': 'IHI' + ' ' * n,
+            'whitespace after "DVA"': 'DVA' + ' ' * n,
+            'capitalised words': rep('Ab Cd '),
+            'upper-case words with apostrophes': rep("AB'"),
+            'lower-case label names': rep('re: jane '),
+            'names before labelled numbers': rep('jane citizen | mrn: 1234567 '),
+        }
+
+    def _routes(self):
+        def read(t):
+            return pf.check_patient_data(t, tier='read')
+
+        def store_send(t):
+            return pf.check_patient_data(t, tier='store_send')
+
+        def paperclip(t):
+            return pf.check_patient_data(t, tier='paperclip_write')
+
+        def strict_store_send(t):
+            os.environ['HARDSTOPS_STRICT'] = '1'
+            try:
+                return pf.check_patient_data(t, tier='store_send')
+            finally:
+                os.environ.pop('HARDSTOPS_STRICT', None)
+
+        def core(t):
+            return pf.find_core_spans(t)
+
+        def redact(t):
+            return pf.redact_patient_data(t, tier='store_send')
+
+        return {'read': read, 'store_send': store_send, 'paperclip_write': paperclip, 'strict': strict_store_send, 'core': core, 'redact': redact}
+
+    def test_each_100kb_input_is_fast_on_every_route(self):
+        import time
+        slow = []
+        for label, text in self._inputs().items():
+            self.assertGreaterEqual(len(text), self.N - 100, label)
+            for route, fn in self._routes().items():
+                started = time.perf_counter()
+                fn(text)
+                took = time.perf_counter() - started
+                if took >= self.LIMIT_SECONDS:
+                    slow.append(f'{label} / {route}: {took * 1000:.0f} ms')
+        self.assertEqual(slow, [])
+
+    def test_padding_does_not_hide_findings(self):
+        pad = ' ' * 50_000
+        cases = {
+            'umrn near a name': (pad + 'Patient: Jane Citizen UMRN A1234567', ('read', 'store_send', 'paperclip_write'), False),
+            'secret after a long name-like run': (self._repeat('a-b-', 50_000) + 'password=hunter2hunter2', ('store_send',), True),
+            'url password after scheme characters': (self._repeat('a.', 50_000) + '://user:pw1234@host', ('store_send',), True),
+            'private key after many BEGIN lines': (self._repeat('-----BEGIN PRIVATE KEY-----\n', 50_000) + 'x', ('store_send',), True),
+            'bsb after spaces': ('BSB' + pad + '123-456', ('store_send',), True),
+            'bank number after label and spaces': ('BSB:' + pad + '123456', ('store_send',), True),
+            'tfn after spaces': ('TFN' + pad + '123 456 782', ('store_send',), True),
+            'name before dob after a long capital run': (self._repeat("Ab'", 50_000) + ' Jane Citizen DOB 01/02/1980 A1234567', ('paperclip_write',), False),
+        }
+        for label, (text, tiers, core_only) in cases.items():
+            for tier in tiers:
+                with self.subTest(case=label, tier=tier):
+                    self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'])
+        # A harmless pad stays allowed.
+        for tier in ('read', 'store_send', 'paperclip_write'):
+            for text in (self._repeat('a-b-', 100_000), self._repeat('Ab Cd ', 100_000), 'UMRN' + ' ' * 100_000, 'DOB' + ' ' * 100_000):
+                with self.subTest(tier=tier, text=text[:12]):
+                    self.assertFalse(pf.check_patient_data(text, tier=tier)['blocked'])
+
+    def test_many_names_and_numbers_block_with_every_span_found(self):
+        text = self._repeat('Jane Citizen A1234567 ', 40_000)
+        res = pf.check_patient_data(text, tier='paperclip_write')
+        self.assertTrue(res['blocked'])
+        redacted, reasons = pf.redact_patient_data(text, tier='paperclip_write')
+        self.assertTrue(reasons)
+        self.assertNotIn('A1234567', redacted)
+        self.assertNotIn('Citizen', redacted)
+
+    def test_scanned_patterns_match_the_regexes_they_replace(self):
+        """The code-scanned patterns give the same matches as the regexes they replaced, on short generated strings."""
+        import random
+        old_url = re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | re.A)
+        old_assign = re.compile(
+            r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
+            r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+            re.I | re.A,
+        )
+        old_pem = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?', re.A)
+        old_dob = re.compile(
+            r'\b' + pf._PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + pf._ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
+        )
+        rng = random.Random(1166)
+        alphabets = ["aAbB'-_ :=\n1", "AbDOBdob ,(\n'", "token_-aA=: \n\"'1", "a-://:@x. 1Ab", "-BEGINPRIVATEKEYEND\n ", "AB' \u00e9\u00a0\u2019-"]
+        for _ in range(4000):
+            text = ''.join(rng.choice(rng.choice(alphabets)) for _ in range(rng.randint(1, 36)))
+            self.assertEqual([(m.start(), m.end(), m.group(1)) for m in old_url.finditer(text)],
+                             [(h.start(), h.end(), h.group(1)) for h in pf._url_password_matches(text)], text)
+            self.assertEqual([(m.start(), m.end(), m.group(1), m.group(2)) for m in old_assign.finditer(text)],
+                             [(h.start(), h.end(), h.group(1), h.group(2)) for h in pf._assign_matches(text)], text)
+            self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
+            self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
+
+    def test_proximity_spans_match_the_pairwise_rule(self):
+        import random
+        rng = random.Random(7)
+        for _ in range(600):
+            a = [(s_, s_ + rng.randint(1, 12)) for s_ in (rng.randint(0, 400) for _ in range(rng.randint(0, 8)))]
+            b = [(s_, s_ + rng.randint(1, 12)) for s_ in (rng.randint(0, 400) for _ in range(rng.randint(0, 8)))]
+            dist = rng.choice((0, 5, 40, 200))
+            pairwise = set()
+            for x in a:
+                for y in b:
+                    if pf._span_distance(x, y) <= dist:
+                        pairwise.update((x, y))
+            self.assertEqual(set(pf._find_proximity_spans(a, b, dist)), pairwise)
+
+
 if __name__ == '__main__':
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests)
+    suite = unittest.TestSuite([
+        unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests),
+        unittest.defaultTestLoader.loadTestsFromTestCase(AdversarialInputTimingTests),
+    ])
     if not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful():
         raise SystemExit(1)
     raise SystemExit(main())
