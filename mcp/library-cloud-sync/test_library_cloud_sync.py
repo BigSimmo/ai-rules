@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import library_cloud_sync as lcs  # noqa: E402
 
+GRANT = {"private": {"granted_on": "2026-12-01"}}
 CLEAN = "Lithium monitoring. Check serum levels 12 hours after the last dose. " * 10
 PATIENT = "Referral letter. Jane Citizen UMRN A1234567 was admitted to the ward. " + CLEAN
 
@@ -76,10 +77,12 @@ class SyncTests(unittest.TestCase):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
-        keep, readable = lcs.collect(self.config, state, report, state["synced_at"], extractor=extractor)
+        cfg = {**self.config, "cloud_grants": GRANT}  # explicit current private grant (Decision 2A)
+        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
         uploads, deletes = lcs.plan(keep, readable, state, report)
         if apply:
-            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path)
+            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
+                      route="private", grant=lcs.current_grant(cfg, "private"))
         return state, report
 
     def test_patient_document_skipped_whole_clean_included(self):
@@ -446,7 +449,7 @@ class SyncTests(unittest.TestCase):
         con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, phi_flags INTEGER, source_path TEXT)")
         con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
         for did, title, bucket, sp, text in docs:
-            con.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (did, title, bucket, 1, sp))
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (did, title, bucket, 0, sp))
             con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_0", did, 0, text))
         con.commit(); con.close()
         return root
@@ -900,9 +903,10 @@ class ConcurrencyTests(unittest.TestCase):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
-        keep, readable = lcs.collect(self.config, state, report, state["synced_at"])
+        cfg = {**self.config, "cloud_grants": GRANT}
+        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
         uploads, deletes = lcs.plan(keep, readable, state, report)
-        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers)
+        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
         return state, report
 
     def test_concurrency_limit_respected_and_all_keys_saved(self):
