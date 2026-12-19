@@ -67,8 +67,17 @@ SENSITIVE_PATTERNS = [
 ]
 
 
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): the health.wa.gov.au domain, bare "UMRN" word and IHI label
+# tripwires are retired; the shared core filter (_patient_identifier_hit) does the content check. HARDSTOPS_STRICT=1
+# brings them back.
+_CORE_FILTER_RETIRED_NAMES = frozenset({"wa_health_domain", "patient_umrn", "patient_ihi"})
+
+
 def check_sensitive(text: str):
+    strict = os.environ.get("HARDSTOPS_STRICT", "").strip() == "1"
     for name, rx in SENSITIVE_PATTERNS:
+        if not strict and name in _CORE_FILTER_RETIRED_NAMES:
+            continue
         if rx.search(text or ""):
             return name
     return _patient_identifier_hit(text)
@@ -86,6 +95,7 @@ def _patient_identifier_hit(text):
         res = _pf.check_patient_data(text or "", tier="paperclip_write")
         return "patient_identifier" if res.get("blocked") else None
     except Exception:
+        # Fail closed (owner, 19 Dec 2026): if the shared check itself errors, nothing goes to the cloud.
         return "patient_filter_unavailable"
 
 

@@ -14,13 +14,13 @@ REPO = {"full_name": "o/r"}
 
 
 def pr(**kw):
-    base = {"state": "open", "draft": False, "labels": [], "head": {"sha": SHA, "repo": REPO}, "base": {"repo": REPO}}
+    base = {"user": {"login": "BigSimmo"}, "body": "", "state": "open", "draft": False, "labels": [], "head": {"sha": SHA, "repo": REPO}, "base": {"repo": REPO}}
     base.update(kw)
     return base
 
 
-def comment(body, assoc="COLLABORATOR"):
-    return {"body": body, "author_association": assoc, "user": {"login": "x", "type": "User"}}
+def comment(body, assoc="COLLABORATOR", login="reviewer-bot"):
+    return {"body": body, "author_association": assoc, "user": {"login": login, "type": "User"}}
 
 
 GREEN = [{"name": "root-budget", "status": "completed", "conclusion": "success"}]
@@ -38,8 +38,8 @@ class Tests(unittest.TestCase):
         self.assertFalse(aam.sha_matches(None, SHA))
 
     def test_stale_or_untrusted_approval(self):
-        self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40)], SHA))
-        self.assertFalse(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA}", "NONE")], SHA))
+        self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40)], SHA, "BigSimmo"))
+        self.assertFalse(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA}", "NONE")], SHA, "BigSimmo"))
 
     def test_protected_paths(self):
         p = aam.protected_paths
@@ -67,6 +67,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(pr=pr(head={"sha": SHA, "repo": {"full_name": "fork/r"}})), "skip")
         # Approval for an older head no longer counts after a new push.
         self.assertEqual(d(pr=pr(head={"sha": "e" * 40, "repo": REPO})), "skip")
+
+    def test_author_cannot_approve_own_pr(self):
+        """F35 gate: made-up PR, author approves own head under every disguise; only an independent party merges."""
+        d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
+        own = lambda body: [comment(body, login="BigSimmo")]
+        approve = f"REVIEW: APPROVE {SHA}"
+        # Same login, no declarations: self-approval.
+        self.assertEqual(d(pr(), own(approve)), "skip")
+        # Same login, reviewer declared but PR declares no author agent.
+        self.assertEqual(d(pr(), own(approve + "\nREVIEWER: codex")), "skip")
+        # Same login, same agent name on both sides (case-insensitive).
+        self.assertEqual(d(pr(body="AUTHOR-AGENT: Codex"), own(approve + "\nREVIEWER: codex")), "skip")
+        # Same login, author declared but reviewer not.
+        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve)), "skip")
+        # Same login, two different agents: independent.
+        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve + "\nREVIEWER: claude")), "merge")
+        # Different login (second reviewer identity): independent without declarations.
+        self.assertEqual(d(pr(), [comment(approve, login="second-reviewer")]), "merge")
+        # Name on the next line is not a declaration.
+        self.assertEqual(d(pr(body="AUTHOR-AGENT:\ncodex"), own(approve + "\nREVIEWER: claude")), "skip")
+        # Author unknown: fail closed.
+        self.assertEqual(d(pr(user=None), [comment(approve)]), "skip")
+        # github-actions[bot] comments never count.
+        bot = {"body": approve, "author_association": "COLLABORATOR", "user": {"login": "github-actions[bot]", "type": "Bot"}}
+        self.assertEqual(d(pr(), [bot]), "skip")
 
 
 if __name__ == "__main__":

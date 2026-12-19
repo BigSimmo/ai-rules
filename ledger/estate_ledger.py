@@ -97,9 +97,12 @@ _RAW_SECRET_RE = re.compile(
     r"|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])"
     r"|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b"
     r"|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"
-    r"|\b[a-z][a-z0-9+.-]*://[^\s/<>\"'`]*:[^\s/<>\"'`]*@"
-    r"|@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b)"
+    r"|\b[a-z][a-z0-9+.-]*://[^\s/<>\"'`]*:[^\s/<>\"'`]*@)"
 )
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): a WA Health address is only screened here under
+# HARDSTOPS_STRICT=1 (the one-step undo); the shared core filter (secrets, card/bank, TFN/Medicare/passport, a UMRN/MRN
+# next to a name) runs on every entry.
+_WA_HEALTH_ADDRESS_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b")
 
 
 def now_awst_iso() -> str:
@@ -125,14 +128,15 @@ def _iter_strings(obj: Any) -> list[str]:
 
 
 def screen_entry_safety(entry: Any) -> list[str]:
-    """Fail-closed screen for raw secrets, WA Health addresses, and store_send-tier PHI."""
+    """Fail-closed screen for raw secrets and the shared core filter (WA Health addresses only under strict)."""
     errors: list[str] = []
     phi = patient_filter.check_object_patient_data(entry, tier="store_send")
     if phi.get("blocked"):
         reasons = ", ".join(phi.get("reasons") or ["phi_detected"])
         errors.append(f"Blocked store_send-tier patient data in ledger entry ({reasons})")
+    strict = patient_filter.core_filter_strict()
     for text in _iter_strings(entry):
-        if _RAW_SECRET_RE.search(text):
+        if _RAW_SECRET_RE.search(text) or (strict and _WA_HEALTH_ADDRESS_RE.search(text)):
             errors.append("Blocked secret, credential, token, or WA Health address pattern in ledger entry")
             break
     return errors

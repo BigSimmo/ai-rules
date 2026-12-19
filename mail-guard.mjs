@@ -5,7 +5,7 @@
 // Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
-import { checkObjectPatientData, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
+import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -352,10 +352,11 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
       return {
         reasons: [...reasons, ...phi.reasons],
         hard: true,
-        message:
-          'Mail guardrail (patient filter): a UMRN/MRN number is next to a likely patient name (' +
-          phi.reasons.join(', ') +
-          '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
+        message: hasCoreNonPatientReason(phi.reasons)
+          ? `Mail guardrail (core content filter): found ${describeFilterReasons(phi.reasons)} (${phi.reasons.join(', ')}). Remove it and send again.`
+          : 'Mail guardrail (patient filter): a UMRN/MRN number is next to a likely patient name (' +
+            phi.reasons.join(', ') +
+            '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
   }

@@ -6,6 +6,8 @@
 //   list                                                   anyone: pending requests
 //   approve-in-chat <id> --sha256 <request_sha256> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
 //                                                          the agent Josh is talking to, after his yes in that chat
+//   approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"
+//                                                          a DIFFERENT agent approves a risky (held) command; never your own request
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              not from an agent shell
 // request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records
@@ -14,7 +16,7 @@
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, approve, approveByAgent, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
   readRequestFile, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -37,7 +39,7 @@ switch (cmd) {
     const hold = autoHoldReason(rest[0]);
     if (autoApproveEnabled() && !hold) { print(`Admin request ${r.id} filed (request_sha256 ${r.requestSha256}). Auto mode is on: it runs within a minute while Josh is logged on. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
     if (autoApproveEnabled()) print(`Auto mode holds this one: it ${hold}.`);
-    print(`Admin request ${r.id} filed, request_sha256 ${r.requestSha256}. Ask Josh in this chat, showing the exact command (and the first 12 characters of that hash). On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --sha256 ${r.requestSha256} --quote "<his exact words>" --where "<this chat, time>"\nIf the request changed after it was filed, that is refused. It runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
+    print(`Admin request ${r.id} filed, request_sha256 ${r.requestSha256}. ${autoApproveEnabled() && hold ? `A different agent (not the one that filed it) can approve it: node scripts/admin-broker/admin.mjs approve-by-agent ${r.id} --sha256 ${r.requestSha256} --by <agent> --where "<Paperclip task or comment>". Or ask` : 'Ask'} Josh in this chat, showing the exact command (and the first 12 characters of that hash). On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --sha256 ${r.requestSha256} --quote "<his exact words>" --where "<this chat, time>"\nIf the request changed after it was filed, that is refused. It runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
     break;
   }
   case 'status': {
@@ -60,6 +62,12 @@ switch (cmd) {
   case 'approve-in-chat': {
     const r = approveInChat(rest[0], { requestSha256: flag('--sha256') ?? '', quote: flag('--quote') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
     print(r.ok ? `Approved ${rest[0]} on Josh's words; runs within a minute while he is logged on.` : `Not done: ${r.reason}`);
+    process.exit(r.ok ? 0 : 1);
+    break;
+  }
+  case 'approve-by-agent': {
+    const r = approveByAgent(rest[0], { requestSha256: flag('--sha256') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
+    print(r.ok ? `Approved ${rest[0]} by a second agent; runs within a minute while Josh is logged on.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
   }

@@ -176,6 +176,9 @@ _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].
 
 
 def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
+    # A secret held under a secret-named key ({"password": "..."}) is read as an assignment so the core filter sees it.
+    if isinstance(key, str) and _SECRET_KEY_RE.fullmatch(key):
+        return f'{key}={json.dumps(str(value), ensure_ascii=False)}'
     patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
@@ -359,6 +362,166 @@ def _find_proximity_spans(
     return matched
 
 
+# --- Core content filter (Josh, 19 Dec 2026 13:51 AWST, "Keep mask and mail rule") ---------------------------
+# One content filter, the same on every route that screens content. It flags only: (a) secrets (passwords, private
+# keys, bearer/provider tokens, JWTs, URL passwords); (b) bank account and card numbers; (c) tax file, Medicare and
+# passport numbers; (d) a UMRN/MRN next to a likely patient name (the paperclip_write name rule). 'store_send' is this
+# same filter unless HARDSTOPS_STRICT=1 (the older store_send patterns come back). Mirrors CORE_* in ./patient-filter.mjs.
+CORE_REASONS = {
+    'secret': 'secret',
+    'card': 'card_number',
+    'bank': 'bank_account',
+    'tfn': 'tax_file_number',
+    'medicare': 'medicare_number',
+    'passport': 'passport_number',
+}
+_CORE_NON_PATIENT_REASONS = frozenset(CORE_REASONS.values())
+
+
+def core_filter_strict(env: Any = None) -> bool:
+    import os
+    e = os.environ if env is None else env
+    return str(e.get('HARDSTOPS_STRICT', '') or '').strip() == '1'
+
+
+_A = re.ASCII
+_CORE_PLACEHOLDER_RE = re.compile(
+    r'(?:\[REDACTED(?::[^\]]+)?\]|\[[^\]]*removed\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%'
+    r'|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passwd|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)',
+    re.I,
+)
+_CORE_REFERENCE_VALUE_RE = re.compile(
+    r'^(?:(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env|secrets|vars|config|settings|self|this|ctx|context|req|request|args|options|opts|params)\b[.\[(]|[A-Za-z_$][\w$.]*\()'
+    r'|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_',
+    re.I | _A,
+)
+_CORE_PEM_RE = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?', _A)
+_CORE_PROVIDER_TOKEN_RE = re.compile(
+    r'(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
+    r'|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}'
+    r'|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}'
+    r'|pypi-[A-Za-z0-9_-]{30,}|ntn_[A-Za-z0-9_-]{20,}|pcp_[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])',
+    _A,
+)
+_CORE_JWT_RE = re.compile(r'(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])', _A)
+_CORE_BEARER_RE = re.compile(r'\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])', re.I | _A)
+_CORE_URL_PASSWORD_RE = re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
+_CORE_ASSIGN_RE = re.compile(
+    r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
+    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+    re.I | _A,
+)
+_CORE_CLI_SECRET_RE = re.compile(
+    r'--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
+    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+    re.I | _A,
+)
+_CORE_NOT_SECRET_NAME_RE = re.compile(r'(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$', re.I | _A)
+_CORE_CARD_RE = re.compile(
+    r'(?<![\w.-])(?:(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011)(?:[ -]?\d{4}){3}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.\d)', _A)
+_CORE_BSB_RE = re.compile(r'\bBSB\s*(?:no\.?|number|#)?\s*[:#-]?\s*\d{3}[- ]?\d{3}\b', re.I | _A)
+_CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|num(?:ber)?|#)\s*[:#-]?\s*\d(?:[ -]?\d){5,11}\b', re.I | _A)
+_CORE_IBAN_RE = re.compile(r'\bIBAN\s*[:#-]?\s*[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
+_CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?[:#-]?\s*\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
+_CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+_CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[A-Z]{1,2}\d{6,8}\b', re.I | _A)
+_SECRET_KEY_RE = re.compile(
+    r'(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer)',
+    re.I | _A,
+)
+
+
+def _unquote(raw: str) -> str:
+    if len(raw) >= 2 and ((raw[0] == raw[-1] == '"') or (raw[0] == raw[-1] == "'")):
+        return raw[1:-1]
+    return raw
+
+
+# A secret-store reference ("op://Vault/Item/field", "HermesSecrets/EDGE_HUB_KEY": a path ending in an UPPER_SNAKE
+# name) says where a secret lives; it is not the secret.
+_CORE_STORE_REF_RE = re.compile(r'op://.+|[A-Za-z][\w.-]*(?:/[A-Za-z][\w.-]*)*/[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+', _A)
+
+
+def _is_secret_value(val: str, min_len: int) -> bool:
+    return (
+        len(val) >= min_len
+        and not _CORE_PLACEHOLDER_RE.fullmatch(val)
+        and not _CORE_REFERENCE_VALUE_RE.search(val)
+        and not _CORE_STORE_REF_RE.fullmatch(val)
+    )
+
+
+def _luhn_ok(digits: str) -> bool:
+    total = 0
+    dbl = False
+    for ch in reversed(digits):
+        d = ord(ch) - 48
+        if dbl:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+        dbl = not dbl
+    return len(digits) >= 13 and total % 10 == 0
+
+
+def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list[tuple[int, int]]:
+    return [(m.start(), m.end()) for m in regex.finditer(text) if m.end() > m.start() and keep(m)]
+
+
+def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
+    """Spans of core (non-patient) content by reason. Patient names and numbers are handled by the tiers."""
+    out: dict[str, list[tuple[int, int]]] = {}
+    if not isinstance(text, str) or not text:
+        return out
+
+    def add(reason: str, spans: list[tuple[int, int]]) -> None:
+        if spans:
+            out.setdefault(reason, []).extend(spans)
+
+    add(CORE_REASONS['secret'], (
+        _match_spans(_CORE_PEM_RE, text)
+        + _match_spans(_CORE_PROVIDER_TOKEN_RE, text)
+        + _match_spans(_CORE_JWT_RE, text)
+        + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
+        + _match_spans(_CORE_URL_PASSWORD_RE, text, lambda m: _is_secret_value(m.group(1), 3))
+        + _match_spans(_CORE_ASSIGN_RE, text, lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
+    ))
+    add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
+    add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
+    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text))
+    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text))
+    add(CORE_REASONS['passport'], _match_spans(_CORE_PASSPORT_RE, text))
+    return out
+
+
+def describe_filter_reasons(reasons: list[str] | tuple[str, ...] = ()) -> str:
+    """Plain words for a list of filter reasons, for refusal messages (mirrors describeFilterReasons)."""
+    words = {
+        'secret': 'a secret (password, key or token)',
+        'card_number': 'a card number',
+        'bank_account': 'a bank account number',
+        'tax_file_number': 'a tax file number',
+        'medicare_number': 'a Medicare number',
+        'passport_number': 'a passport number',
+    }
+    parts: list[str] = []
+    patient = False
+    for r in reasons:
+        if r in words:
+            parts.append(words[r])
+        else:
+            patient = True
+    if patient:
+        parts.insert(0, 'a UMRN/MRN number next to a likely patient name')
+    return ', '.join(dict.fromkeys(parts)) or 'protected details'
+
+
+def has_core_non_patient_reason(reasons: list[str] | tuple[str, ...] = ()) -> bool:
+    return any(r in _CORE_NON_PATIENT_REASONS for r in reasons)
+
+
 # --- paperclip_write tier ---------------------------------------------------------------------------------
 # Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
 # but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
@@ -517,12 +680,44 @@ def _map_view_spans(spans: list[tuple[int, int]], index_map: list[int] | None, o
 
 
 # Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
-_PP_LOWER_WORD = r"[a-z][a-z'’-]{1,24}"
+_PP_LOWER_WORD = r"[a-z][a-z\u00df-\u00ff'’-]{1,24}"
+# Later words may carry Latin accents or a capital ("patient: jane García"), so the label rule matches what the
+# older store_send patterns caught (josh, 19 Dec 2026 core filter). The first word stays lower-case.
+_PP_LATER_WORD = r"[a-zA-Z\u00c0-\u00ff][a-z\u00df-\u00ff'’-]{1,24}"
 # The hyphen in the software term is not a record label separator. Keep scanning the remaining text.
 _PAPERCLIP_LOWER_LABEL_RE = re.compile(
     r'\b(?!client-side rendering(?:[ \t]|\Z))(?:' + '|'.join(_ci_phrase(l) for l in ('Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'))
-    + r')\s*[:#-]+[ \t]*(' + _PP_LOWER_WORD + r'(?:[ \t]+' + _PP_LOWER_WORD + r'){1,2})(?![A-Za-z])'
+    + r')\s*[:#-]+[ \t]*(' + _PP_LOWER_WORD + r'(?:[ \t]+' + _PP_LATER_WORD + r'){1,2})(?![A-Za-z\u00c0-\u00ff])'
 )
+
+
+# A labelled UMRN/MRN/URN directly after two name-like words ("jane citizen umrn a1234567", "J. Citizen UMRN A1234567",
+# "jane citizen | mrn: 1234567" from an object's sibling fields) is a name next to a hospital number whatever the case,
+# so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
+# the pair must open the text or follow a separator.
+_NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}"
+_NB_SP = '[ \t\u00a0\u2000-\u200a\u202f\u3000]'
+_NAME_BEFORE_LABEL_RE = re.compile(
+    r'[\n|,;:(\[]' + _NB_SP + r'*(?:([A-Za-z])\.' + _NB_SP + r'*(' + _NB_WORD + r')|(' + _NB_WORD + r')' + _NB_SP + r'+(' + _NB_WORD + r'))' + _NB_SP + r'*[,;|:(/."\'>-]*' + _NB_SP + r'*\Z'
+)
+
+
+def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for st, en in labelled_spans:
+        # The pair must open the text or follow a separator, so "word word UMRN 1234567" mid-sentence is not a name.
+        frm = max(0, st - 60)
+        m = _NAME_BEFORE_LABEL_RE.search(('\n' if frm == 0 else '\x01') + text[frm:st])
+        if not m:
+            continue
+        words = [m.group(2)] if m.group(1) else [m.group(3), m.group(4)]
+        # Two words count as a name when both start in the same case ("jane citizen", "Jane Citizen"); a mixed pair such
+        # as "Ticket mentions" is ordinary prose.
+        if not m.group(1) and m.group(3)[0].isupper() != m.group(4)[0].isupper():
+            continue
+        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?:u?mrn|urn|dob)', w, re.I) for w in words):
+            out.append((st, en))
+    return out
 
 
 def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
@@ -593,7 +788,10 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
-    if normalized_tier == PAPERCLIP_WRITE_TIER:
+    # Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
+    legacy_store_send = normalized_tier == 'store_send' and core_filter_strict()
+    core_tier = normalized_tier != 'read'
+    if normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send):
         # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
         # everything the read tier blocks, so it never allows what the read tier would refuse.
         prox: list[tuple[int, int]] = []
@@ -601,10 +799,16 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             umrn_spans = _find_spans(c['umrn_re'], view_text) + _find_spans(c['labelled_umrn_re'], view_text)
             if not umrn_spans:
                 continue
+            # Next to a broad (unlabelled) name guess, a bare id that starts with a lower-case hex letter (a-f) is
+            # skipped: a short commit or object id such as "d6628497" near two capitalised words is not a UMRN. Next to
+            # a labelled patient name any id still counts (josh, 19 Dec 2026 core filter).
+            broad_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]] not in 'abcdef']
+            broad_umrns += _find_spans(c['labelled_umrn_re'], view_text)
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
-            extra_names = _paperclip_name_spans(view_text, None) + _paperclip_lower_label_spans(view_text)
-            view_prox += _find_proximity_spans(umrn_spans, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _labelled_umrn_after_name_spans(view_text, _find_spans(c['labelled_umrn_re'], view_text))
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
             reasons.append(_PAPERCLIP_REASON)
@@ -638,7 +842,12 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
                     reasons.append('read_umrn_and_name')
                     spans.extend(prox)
 
-    if normalized_tier == 'store_send':
+    if core_tier:
+        for reason, found in find_core_spans(text).items():
+            reasons.append(reason)
+            spans.extend(found)
+
+    if legacy_store_send:
         for pat in c['patterns']:
             if pat['keyword_re'] is not None and not pat['keyword_re'].search(text):
                 continue
@@ -858,6 +1067,17 @@ def check_object_patient_data(
 # matched name and number are replaced; hosts that can only allow or deny refuse. Mirrors redactObjectPatientData in
 # patient-filter.mjs.
 PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER
+# The core filter by name: the same verdict every route gets (Josh, 19 Dec 2026 13:51 AWST).
+CORE_FILTER_TIER = PAPERCLIP_WRITE_TIER
+
+
+def check_core_content(text: str) -> dict[str, Any]:
+    return check_patient_data(text, tier=CORE_FILTER_TIER)
+
+
+def check_object_core_content(value: Any) -> dict[str, Any]:
+    return check_object_patient_data(value, tier=CORE_FILTER_TIER)
+
 PATIENT_MASK = '[patient details removed]'
 _IDENTIFIER_KEY_RE = re.compile(r'^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$', re.I)
 _NAME_KEY_RE = re.compile(r'^(?:(?:patient|person|client|full|given|first|last|family|sur)[-_ ]?name|name|patient|surname)$', re.I)
@@ -902,6 +1122,9 @@ def redact_object_patient_data(
     first = check_object_patient_data(value, tier=tier, spec=spec)
     if not first['blocked']:
         return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
+    # Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
+    if has_core_non_patient_reason(first['reasons']):
+        return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement)[0])
