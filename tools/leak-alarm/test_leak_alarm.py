@@ -154,7 +154,10 @@ class ScrubTests(unittest.TestCase):
         target.write_bytes(b'x ' + FAKE.encode())
         self.age(target)
         link = self.dir / 'link.log'
-        os.symlink(target, link)
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f'cannot create symlinks here (Windows needs privilege/Developer Mode): {e}')
         for argv in (['--scrub', '--apply'], ['--scrub', '--apply', '--path', str(link)]):
             code, out, _ = run_main(argv, self.keys, [self.dir])
             self.assertIn(f'skipped (symlink): {link}', out)
