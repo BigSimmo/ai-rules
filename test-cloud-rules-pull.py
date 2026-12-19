@@ -75,8 +75,8 @@ class PullTests(unittest.TestCase):
         STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}', 'creator': {'login': 'github-actions[bot]'}}]}
         return sha
 
-    def run_sh(self, *args):
-        env = dict(os.environ, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
+    def run_sh(self, *args, **extra):
+        env = dict(os.environ, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
                    CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
                    CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
         return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=env)
@@ -137,6 +137,33 @@ class PullTests(unittest.TestCase):
         self.assertEqual(self.run_sh('--status').returncode, 1)
         self.run_sh('--resume'); self.run_sh()
         self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+
+    def test_broken_canary_change_rolls_itself_back(self):
+        health = {'CLOUD_RULES_HEALTH_CMD': '! grep -q BROKEN "$CLOUD_RULES_TARGET_DIR/core.md"'}
+        v1 = self.publish(); self.assertEqual(self.run_sh(**health).returncode, 0)
+        (self.work / 'core.md').write_text('core v2 BROKEN\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
+        r = self.run_sh(**health); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('rolled back', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        rc = self.receipt(); self.assertEqual((rc['status'], rc['commit']), ('rolled-back', v1))
+        self.assertIn('health check failed', rc['last_error'])
+        STUB.clear()  # the known-bad manifest is skipped without API calls or a reinstall
+        r = self.run_sh(**health); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'rolled-back')
+        self.assertEqual(self.run_sh('--status').returncode, 1)
+        (self.work / 'core.md').write_text('core v3 fixed\n'); git(self.work, 'commit', '-qam', 'v3'); v3 = self.publish()
+        r = self.run_sh(**health); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v3 fixed\n')
+        self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v3))
+
+    def test_health_check_timeout_rolls_back(self):
+        self.publish(); self.run_sh()
+        (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_CMD='sleep 5', CLOUD_RULES_HEALTH_TIMEOUT='1')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'rolled-back')
 
     def refused(self, why):
         before = sorted(p.name for p in self.target.rglob('*') if p.is_file()) if self.target.exists() else []
