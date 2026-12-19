@@ -140,3 +140,19 @@ test('HARDSTOPS_STRICT=1 still restores the older store_send screen (one-step un
   }
   assert.equal(pf.checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, false);
 });
+
+// Owner's locked decision, 19 Dec 2026 20:10 AWST: mask and pass inside; block only when patient details leave for an
+// outside memory service.
+test('internal call with a made-up UMRN and name passes masked; the same text to an outside memory service is blocked', () => {
+  const text = 'Review note for Jane Citizen UMRN A1234567 (made-up test data)';
+  const internal = claudeHook('mcp__made_up_server__save_note', { text });
+  assert.equal(internal.decision, 'allow');
+  assert.equal(internal.masked, true);
+  for (const tool of ['mcp__supermemory__add_memory', 'mcp__claude_ai_Supermemory__add_memory']) {
+    assert.equal(claudeHook(tool, { content: text }).decision, 'deny', tool);
+  }
+  // A secret on an internal route is masked and passed too (not refused).
+  const secret = claudeHook('mcp__made_up_server__save_note', { text: 'password=' + 'Hunter2'.repeat(3) });
+  assert.equal(secret.decision, 'allow');
+  assert.equal(secret.masked, true);
+});
