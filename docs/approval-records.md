@@ -1,6 +1,6 @@
 # F210 phase 1: one signed approval record for every agent (JOSA-965)
 
-Josh approves once in Claude chat, by typed words or a card tap. The Claude thread issues one Ed25519-signed record
+This page describes the phase 1 implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy and use an authorised verifier where available. Phase 1 records decisions from Claude chat. The Claude thread issues one Ed25519-signed record
 (`approval_record.py`); every agent verifies it with the public key and acts only inside its scope. Josh never repeats
 it or pastes it into another agent's chat. No keys or hosts are stored in this repo.
 
