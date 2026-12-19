@@ -65,6 +65,35 @@ test('ai-rules masks patient details and preserves routine comments', () => {
   }
 });
 
+test('the canonical filter runs in a Worker without Node filesystem imports', () => {
+  const script = `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { registerHooks } from 'node:module';
+    const filter = new URL('./patient-filter.mjs', import.meta.url);
+    const spec = JSON.parse(readFileSync(new URL('./sensitive-patterns.json', filter), 'utf8')).patient_filter;
+    const cases = JSON.parse(readFileSync(new URL('./fixtures/safety-gate-cases.json', filter), 'utf8'));
+    registerHooks({ resolve(specifier, context, next) {
+      assert.ok(context.parentURL !== filter.href || !specifier.startsWith('node:'), 'Worker filter imported a Node builtin');
+      return next(specifier, context);
+    } });
+    globalThis.process = undefined;
+    const { checkObjectCoreContent, redactObjectPatientData } = await import(filter);
+    for (const fixture of cases) {
+      const payload = fixture.payload ?? { body: fixture.text };
+      const result = checkObjectCoreContent(payload, { spec });
+      assert.equal(result.degraded, false, fixture.id);
+      assert.equal(result.blocked, fixture.external === 'block', fixture.id);
+      const masked = redactObjectPatientData(payload, { spec, maskCore: true });
+      assert.equal(masked.blocked ? 'block' : masked.changed ? 'mask' : 'pass', fixture.internal, fixture.id);
+      assert.equal(checkObjectCoreContent(masked.value, { spec }).blocked, false, fixture.id);
+    }
+    assert.throws(() => checkObjectCoreContent('synthetic routine note'), /bundled policy/);
+    assert.throws(() => checkObjectCoreContent('synthetic routine note', { spec: {} }), /bundled policy/);
+  `;
+  run(process.execPath, ['--input-type=module', '--eval', script]);
+});
+
 test('gateway cloud-mail egress applies the same masking verdicts', async () => {
   const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
   const screened = cases.map(fixture => {
