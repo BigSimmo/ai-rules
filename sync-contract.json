@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 18,
+  "expected_block_count": 17,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -16,11 +16,6 @@
       "name": "josh-rules-core",
       "source": "core.md",
       "target": ".gemini/GEMINI.md"
-    },
-    {
-      "name": "josh-rules-core",
-      "source": "core.md",
-      "target": ".copilot/copilot-instructions.md"
     },
     {
       "name": "josh-rules-core",

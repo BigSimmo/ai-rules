@@ -26,7 +26,7 @@ def compose_core_section(core_bytes, read_hard_lines):
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
     rows=value['blocks']
-    if value['version'] != 1 or value['expected_block_count'] != 18 or len(rows)!=18:
+    if value['version'] != 1 or value['expected_block_count'] != 17 or len(rows)!=17:
         raise ValueError('invalid delivery contract count/version')
     if len({(r['target'],r['name']) for r in rows})!=len(rows):
         raise ValueError('duplicate delivery mapping')
