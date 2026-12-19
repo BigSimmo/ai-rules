@@ -57,7 +57,7 @@ Rules that keep one file loadable everywhere:
 | Dot (ChatGPT) | upload (`agents-extra: chatgpt-dot`) | ChatGPT Skills |
 
 Codex reads both `~/.agents/skills` and `~/.codex/skills`, so it can see the
-shared `remember` and its own `remember-codex` override together. Disable one
+shared `remember`, a single source for every host. Disable one copy
 in `~/.codex/config.toml` (`[[skills.config]]` with `enabled = false`, which
 `check-skill-budget.py` already honours) after checking the live config.
 

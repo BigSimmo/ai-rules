@@ -28,7 +28,7 @@ class Gate(unittest.TestCase):
 
     def test_ungated_files_pass_without_tag_after_r39_narrowing(self):
         # D8 / R39 (8 Dec 2026): non-core rules, skills, contracts, and tooling merge on green.
-        for path in ('working-rules.md', 'skills/remember-codex/SKILL.md', 'sync-contract.json',
+        for path in ('working-rules.md', 'skills/remember/SKILL.md', 'sync-contract.json',
                      'skills-contract.json', 'sync.sh', 'audit-permissions.py', 'rule_ledger.py'):
             with self.subTest(path=path):
                 self.assertEqual(gate.verdict([path], 'feat/x', ''), [])

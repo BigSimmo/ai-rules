@@ -1,0 +1,249 @@
+"""Offline tests for scripts/memory_retire.py (fake HTTP, no network)."""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import memory_retire as mr  # noqa: E402
+
+NOW = datetime(2026, 12, 19, 8, 0, tzinfo=timezone.utc)
+
+
+def mem(i, text, day):
+    return {'id': i, 'content': text, 'createdAt': f'2026-12-{day:02d}T00:00:00Z', 'containerTags': ['josh_preferences']}
+
+
+class FakeHttp:
+    def __init__(self, memories, fail_forget_ids=(), fail_list=False):
+        self.memories = list(memories)
+        self.calls = []
+        self.fail_forget_ids = set(fail_forget_ids)
+        self.fail_list = fail_list
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if path == mr.LIST_PATH and method == 'POST':
+            if self.fail_list:
+                return 500, {}
+            return 200, {'memories': self.memories, 'pagination': {'totalPages': 1}}
+        if method == mr.FORGET_METHOD and path.startswith(mr.FORGET_PATH_PREFIX):
+            mid = path[len(mr.FORGET_PATH_PREFIX):]
+            if mid in self.fail_forget_ids:
+                return 503, {}
+            self.memories = [m for m in self.memories if m['id'] != mid]
+            return 200, {}
+        return 404, {}
+
+    def writes(self):
+        return [c for c in self.calls if c[0] != 'POST' or c[1] != mr.LIST_PATH]
+
+
+SUP_MAP = [{
+    'id': 'x',
+    'stale_markers': ['deploys stay his'],
+    'current_markers': ['agents can merge any pr'],
+    'source': 'test 2026-12-19',
+}]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._rv = mr.ROUTES_VERIFIED
+        mr.ROUTES_VERIFIED = True
+        self.addCleanup(setattr, mr, 'ROUTES_VERIFIED', self._rv)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.plan = os.path.join(self.tmp.name, 'plan.json')
+        self.log = os.path.join(self.tmp.name, 'log.jsonl')
+        self.map = os.path.join(self.tmp.name, 'map.json')
+        with open(self.map, 'w') as f:
+            json.dump({'entries': SUP_MAP}, f)
+
+    def run_cli(self, http, *args):
+        argv = ['--map', self.map, '--log', self.log, *args]
+        return mr.main(argv, http=http, now=NOW)
+
+    def dry(self, http, *extra):
+        return self.run_cli(http, '--out', self.plan, *extra)
+
+
+class TestDuplicates(Base):
+    def test_exact_dups_keep_newest_after_normalising(self):
+        http = FakeHttp([
+            mem('a', 'Prefer  plain Australian English!', 1),
+            mem('b', 'prefer plain australian english', 5),
+            mem('c', 'PREFER, plain Australian English.', 3),
+            mem('d', 'something different', 2),
+        ])
+        self.assertEqual(self.dry(http), 0)
+        plan = json.load(open(self.plan))
+        ids = {s['id'] for s in plan['selections']}
+        self.assertEqual(ids, {'a', 'c'})
+        self.assertTrue(all(s['kept_id'] == 'b' and s['reason'] == 'exact_duplicate' for s in plan['selections']))
+
+    def test_near_duplicates_not_selected(self):
+        http = FakeHttp([mem('a', 'use tabs', 1), mem('b', 'use tabs always', 2)])
+        self.dry(http)
+        self.assertEqual(json.load(open(self.plan))['selections'], [])
+
+
+class TestReplaced(Base):
+    def test_replaced_only_with_newer_current(self):
+        http = FakeHttp([
+            mem('old', 'Deploys stay his.', 1),
+            mem('new', 'Agents can merge any PR and deploy.', 5),
+            mem('other', 'unrelated note', 2),
+        ])
+        self.dry(http)
+        sel = json.load(open(self.plan))['selections']
+        self.assertEqual([(s['id'], s['kept_id'], s['reason']) for s in sel], [('old', 'new', 'replaced_decision')])
+
+    def test_stale_without_newer_current_kept(self):
+        http = FakeHttp([mem('old', 'deploys stay his', 9), mem('new', 'agents can merge any pr', 2)])
+        self.dry(http)
+        self.assertEqual(json.load(open(self.plan))['selections'], [])
+
+    def test_stale_without_any_current_kept(self):
+        http = FakeHttp([mem('old', 'deploys stay his', 1)])
+        self.dry(http)
+        self.assertEqual(json.load(open(self.plan))['selections'], [])
+
+    def test_memory_matching_both_never_selected(self):
+        http = FakeHttp([
+            mem('both', 'deploys stay his but agents can merge any pr', 1),
+            mem('new', 'agents can merge any pr', 5),
+        ])
+        self.dry(http)
+        self.assertEqual(json.load(open(self.plan))['selections'], [])
+
+    def test_no_map_entries_selects_nothing(self):
+        with open(self.map, 'w') as f:
+            json.dump({'entries': []}, f)
+        http = FakeHttp([mem('old', 'deploys stay his', 1), mem('new', 'agents can merge any pr', 5)])
+        self.dry(http)
+        self.assertEqual(json.load(open(self.plan))['selections'], [])
+
+
+class TestDryRunAndApply(Base):
+    def setUp(self):
+        super().setUp()
+        self.data = [mem('a', 'dup note', 1), mem('b', 'dup note', 2), mem('k', 'keep me', 3)]
+
+    def test_dry_run_default_zero_writes(self):
+        http = FakeHttp(self.data)
+        self.assertEqual(self.dry(http), 0)
+        self.assertEqual(http.writes(), [])
+        self.assertFalse(os.path.exists(self.log))
+        self.assertEqual(json.load(open(self.plan))['namespace'], 'josh_preferences')
+
+    def test_apply_requires_plan(self):
+        http = FakeHttp(self.data)
+        self.assertNotEqual(self.run_cli(http, '--apply'), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_apply_forgets_only_plan_ids_and_logs_hash_not_text(self):
+        self.dry(FakeHttp(self.data))
+        http = FakeHttp(self.data)
+        self.assertEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual([c[1] for c in http.writes()], [mr.FORGET_PATH_PREFIX + 'a'])
+        lines = [json.loads(l) for l in open(self.log)]
+        self.assertEqual(len(lines), 1)
+        rec = lines[0]
+        self.assertEqual({'id', 'namespace', 'reason', 'kept_id', 'timestamp', 'sha256'} <= set(rec), True)
+        self.assertEqual(rec['sha256'], hashlib.sha256(b'dup note').hexdigest())
+        self.assertNotIn('dup note', open(self.log).read())
+        self.assertNotIn('content', rec)
+        self.assertNotIn('text', rec)
+
+    def test_apply_refuses_old_plan(self):
+        self.dry(FakeHttp(self.data))
+        plan = json.load(open(self.plan))
+        plan['created_at'] = (NOW - timedelta(hours=25)).isoformat()
+        json.dump(plan, open(self.plan, 'w'))
+        http = FakeHttp(self.data)
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_apply_refuses_namespace_mismatch(self):
+        self.dry(FakeHttp(self.data))
+        http = FakeHttp(self.data)
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan, '--namespace', 'other_ns'), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_apply_refuses_changed_text(self):
+        self.dry(FakeHttp(self.data))
+        changed = [mem('a', 'edited since the dry run', 1), mem('b', 'dup note', 2)]
+        http = FakeHttp(changed)
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_max_cap_dry_and_apply(self):
+        many = [mem(f'd{i}', 'same', 1 + i % 20) for i in range(10)]
+        self.dry(FakeHttp(many), '--max', '3')
+        self.assertEqual(len(json.load(open(self.plan))['selections']), 3)
+        self.dry(FakeHttp(many), '--max', '9')
+        http = FakeHttp(many)
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan, '--max', '2'), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_fail_closed_on_forget_error(self):
+        data = [mem('a', 'x y', 1), mem('b', 'x y', 2), mem('c', 'x y', 3)]
+        self.dry(FakeHttp(data))
+        http = FakeHttp(data, fail_forget_ids={'b'})
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        forgets = [c[1] for c in http.writes()]
+        self.assertEqual(len(forgets), 2)  # stops at the first failure
+        self.assertEqual(len(open(self.log).read().splitlines()), 1)
+
+    def test_fail_closed_on_list_error(self):
+        http = FakeHttp(self.data, fail_list=True)
+        self.assertNotEqual(self.dry(http), 0)
+        self.assertFalse(os.path.exists(self.plan))
+        self.assertEqual(http.writes(), [])
+
+
+
+class TestReviewGuards(Base):
+    def _plan(self, http):
+        self.assertEqual(self.dry(http), 0)
+        return json.load(open(self.plan))
+
+    def test_apply_refused_until_routes_verified(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        self._plan(http)
+        mr.ROUTES_VERIFIED = False
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_hand_edited_plan_cannot_forget_other_notes(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2), mem('z', 'keep me', 3)])
+        plan = self._plan(http)
+        plan['selections'].append({'id': 'z', 'reason': 'exact_duplicate', 'kept_id': 'b',
+                                   'rule': 'exact_duplicate', 'sha256': mr.sha256('keep me'), 'text': 'keep me'})
+        json.dump(plan, open(self.plan, 'w'))
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_kept_id_also_forgotten_refused(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        plan = self._plan(http)
+        plan['selections'].append({'id': 'b', 'reason': 'exact_duplicate', 'kept_id': 'a',
+                                   'rule': 'exact_duplicate', 'sha256': mr.sha256('same'), 'text': 'same'})
+        json.dump(plan, open(self.plan, 'w'))
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_items_from_other_namespace_refused(self):
+        other = dict(mem('b', 'same', 2), containerTags=['hermes'])
+        http = FakeHttp([mem('a', 'same', 1), other])
+        self.assertNotEqual(self.dry(http), 0)
+        untagged = {'id': 'c', 'content': 'same', 'createdAt': '2026-12-03T00:00:00Z'}
+        self.assertNotEqual(self.dry(FakeHttp([mem('a', 'same', 1), untagged])), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

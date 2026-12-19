@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Retire exact-duplicate and replaced-decision notes in Supermemory (dry run first).
+
+Josh approved (19 Dec 2026 14:39 AWST) forgetting ONLY:
+  1. exact duplicates (same text after lowercasing, stripping punctuation, collapsing whitespace):
+     the newest copy is kept, the rest are listed;
+  2. replaced decisions named in memory/supersede-map.json: a memory is selected only if it matches a
+     stale marker AND a newer memory in the same namespace matches a current marker.
+Everything else is kept. Dry run is the default and makes no write calls. `--apply --plan <file>` forgets
+only the ids in a plan written by a dry run (younger than 24h, same namespace, text unchanged), at most
+--max of them, logging each forget (id, namespace, reason, kept_id, timestamp, sha256 of text; never the text).
+
+Stdlib only. API key from SUPERMEMORY_API_KEY, base URL from SUPERMEMORY_API_URL (same names as
+hooks-src/supermemory_hook.py). Plans contain memory text (needed to re-save): keep them out of git.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').rstrip('/')
+API_KEY_ENV = 'SUPERMEMORY_API_KEY'
+DEFAULT_NAMESPACE = 'josh_preferences'
+
+# TODO-verify: hooks-src/supermemory_hook.py and curated-memory/runtime/api_backend.py only use the
+# /ns/<ns>/document and /ns/<ns>/search routes; neither lists or forgets. The two routes below are the
+# publicly documented Supermemory v3 document routes (list = POST with containerTags; delete = DELETE by id).
+# Verify against a real account (dry run only needs LIST_PATH) before the first --apply.
+LIST_PATH = '/v3/documents/list'
+FORGET_METHOD = 'DELETE'
+FORGET_PATH_PREFIX = '/v3/documents/'
+# --apply stays refused until a live check confirms LIST_PATH returns memory-level ids in the asked
+# namespace and FORGET removes only that one item (DELETE on a document may remove several memories).
+# Flip this in a reviewed commit that records the live check.
+ROUTES_VERIFIED = False
+
+PAGE_SIZE = 100
+MAX_PAGES = 200
+PLAN_MAX_AGE = timedelta(hours=24)
+DEFAULT_MAX = 50
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+DEFAULT_MAP = os.path.join(ROOT, 'memory', 'supersede-map.json')
+DEFAULT_LOG = os.path.join(ROOT, 'memory', 'retire-log.jsonl')
+DEFAULT_PLAN_DIR = os.path.join(ROOT, 'memory', 'plans')
+
+
+class RetireError(Exception):
+    pass
+
+
+def normalise(text):
+    text = re.sub(r'[^\w\s]', ' ', str(text).lower())
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def sha256(text):
+    return hashlib.sha256(str(text).encode('utf-8')).hexdigest()
+
+
+def parse_time(value):
+    try:
+        dt = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise RetireError(f'bad timestamp: {value!r}') from exc
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def default_http(method, path, body=None):
+    key = os.environ.get(API_KEY_ENV, '').strip()
+    if not key:
+        raise RetireError(f'{API_KEY_ENV} is not set')
+    data = None if body is None else json.dumps(body).encode('utf-8')
+    req = urllib.request.Request(BASE_URL + path, data=data, method=method, headers={
+        'Authorization': f'Bearer {key}', 'Content-Type': 'application/json', 'x-sm-source': 'memory-retire'})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode('utf-8')
+            return int(resp.status), (json.loads(raw) if raw.strip() else {})
+    except urllib.error.HTTPError as exc:
+        return int(exc.code), {}
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise RetireError(f'request failed: {type(exc).__name__}') from exc
+
+
+def fetch_memories(http, namespace):
+    """List every memory in the namespace. Any API problem raises (fail closed)."""
+    out, page = [], 1
+    while page <= MAX_PAGES:
+        status, body = http('POST', LIST_PATH, {
+            'containerTags': [namespace], 'limit': PAGE_SIZE, 'page': page, 'sort': 'createdAt', 'order': 'desc'})
+        if status != 200 or not isinstance(body, dict):
+            raise RetireError(f'list failed (HTTP {status})')
+        items = body.get('memories', body.get('documents'))
+        if not isinstance(items, list):
+            raise RetireError('list response has no memories array')
+        for it in items:
+            text = it.get('content', it.get('text')) if isinstance(it, dict) else None
+            if not isinstance(it, dict) or not it.get('id') or not isinstance(text, str):
+                raise RetireError('unexpected memory shape')
+            tags = it.get('containerTags', [it['containerTag']] if it.get('containerTag') else it.get('namespace'))
+            if isinstance(tags, str):
+                tags = [tags]
+            if not isinstance(tags, list) or namespace not in tags:
+                raise RetireError('list returned an item outside the asked namespace (or without one): refusing')
+            out.append({'id': str(it['id']), 'text': text, 'created': parse_time(it.get('createdAt') or it.get('created_at'))})
+        total = (body.get('pagination') or {}).get('totalPages', 1)
+        if page >= int(total or 1) or not items:
+            return out
+        page += 1
+    raise RetireError('too many pages')
+
+
+def load_map(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            entries = json.load(f)['entries']
+    except (OSError, ValueError, KeyError) as exc:
+        raise RetireError(f'cannot read supersede map: {path}') from exc
+    for e in entries:
+        if not (e.get('stale_markers') and e.get('current_markers') and e.get('source')):
+            raise RetireError('supersede entry needs stale_markers, current_markers and source')
+    return entries
+
+
+def _newest_first(m):
+    return (m['created'], m['id'])
+
+
+def select(memories, entries):
+    """Return selections (dicts: id, reason, kept_id, rule). Nothing outside the two rules is ever selected."""
+    chosen = {}
+    groups = {}
+    for m in memories:
+        key = normalise(m['text'])
+        if key:
+            groups.setdefault(key, []).append(m)
+    for group in groups.values():
+        if len(group) > 1:
+            group.sort(key=_newest_first, reverse=True)
+            for m in group[1:]:
+                chosen[m['id']] = {'id': m['id'], 'reason': 'exact_duplicate', 'kept_id': group[0]['id'], 'rule': 'exact_duplicate'}
+    norm = {m['id']: normalise(m['text']) for m in memories}
+
+    def hit(mid, markers):
+        return any(normalise(x) and normalise(x) in norm[mid] for x in markers)
+
+    for e in entries:
+        for m in memories:
+            if m['id'] in chosen or not hit(m['id'], e['stale_markers']) or hit(m['id'], e['current_markers']):
+                continue
+            newer = [c for c in memories if c['id'] != m['id'] and c['created'] > m['created'] and hit(c['id'], e['current_markers'])]
+            if newer:
+                newest = max(newer, key=_newest_first)
+                chosen[m['id']] = {'id': m['id'], 'reason': 'replaced_decision', 'kept_id': newest['id'], 'rule': e.get('id', '')}
+    by_id = {m['id']: m for m in memories}
+    # Oldest first so a capped run retires the oldest notes first.
+    return sorted(chosen.values(), key=lambda s: (by_id[s['id']]['created'], s['id']))
+
+
+def build_plan(namespace, memories, entries, max_n, now):
+    by_id = {m['id']: m for m in memories}
+    sel = select(memories, entries)
+    total = len(sel)
+    out = []
+    for s in sel[:max_n]:
+        m = by_id[s['id']]
+        out.append({**s, 'sha256': sha256(m['text']), 'text': m['text']})
+    return {'version': 1, 'namespace': namespace, 'created_at': now.isoformat(), 'max': max_n,
+            'candidates_total': total, 'truncated': total > max_n, 'selections': out}
+
+
+def log_forget(path, record):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(record, sort_keys=True) + '\n')
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def apply_plan(http, plan, namespace, max_n, log_path, now, entries):
+    if not ROUTES_VERIFIED:
+        raise RetireError('--apply is disabled until the list/forget routes are verified live (see ROUTES_VERIFIED)')
+    if plan.get('version') != 1 or not isinstance(plan.get('selections'), list):
+        raise RetireError('not a memory_retire plan')
+    if plan.get('namespace') != namespace:
+        raise RetireError(f"plan namespace {plan.get('namespace')!r} != {namespace!r}")
+    age = now - parse_time(plan.get('created_at'))
+    if age > PLAN_MAX_AGE or age < timedelta(minutes=-5):
+        raise RetireError('plan is older than 24h (or from the future): run a fresh dry run')
+    sels = plan['selections']
+    if len(sels) > max_n:
+        raise RetireError(f'plan lists {len(sels)} ids, above --max {max_n}')
+    live_list = fetch_memories(http, namespace)
+    live = {m['id']: m for m in live_list}
+    fresh = {x['id']: x for x in select(live_list, entries)}
+    planned_ids = {s.get('id') for s in sels}
+    for s in sels:  # verify everything before the first write
+        m = live.get(s['id'])
+        if m is None or sha256(m['text']) != s['sha256']:
+            raise RetireError('a planned memory is gone or changed since the dry run: run a fresh dry run')
+        if s['kept_id'] not in live or s['kept_id'] == s['id']:
+            raise RetireError('the memory a plan entry keeps is gone: run a fresh dry run')
+        if s['kept_id'] in planned_ids:
+            raise RetireError('a plan entry keeps a memory the same plan forgets: refusing')
+        f = fresh.get(s['id'])
+        if f is None or f['kept_id'] != s['kept_id'] or f['reason'] != s.get('reason'):
+            raise RetireError('a planned id is not a duplicate or replaced note under the current rules: refusing')
+    done = 0
+    for s in sels:
+        status, _ = http(FORGET_METHOD, FORGET_PATH_PREFIX + s['id'])
+        if not 200 <= status < 300:
+            raise RetireError(f'forget failed for {s["id"]} (HTTP {status}); stopped after {done} forgotten')
+        log_forget(log_path, {'id': s['id'], 'namespace': namespace, 'reason': s['reason'], 'kept_id': s['kept_id'],
+                              'timestamp': now.isoformat(), 'sha256': s['sha256']})
+        done += 1
+    return done
+
+
+def main(argv=None, http=None, now=None):
+    ap = argparse.ArgumentParser(description='Retire exact-duplicate and replaced Supermemory notes. Dry run by default.')
+    ap.add_argument('--namespace', default=DEFAULT_NAMESPACE)
+    ap.add_argument('--apply', action='store_true', help='forget the ids in --plan (needs a plan from a dry run)')
+    ap.add_argument('--plan', help='plan file written by a dry run (required with --apply)')
+    ap.add_argument('--out', help='where a dry run writes its plan (default memory/plans/, git-ignored)')
+    ap.add_argument('--max', type=int, default=DEFAULT_MAX, dest='max_n', help='hard cap on forgets (default 50)')
+    ap.add_argument('--map', default=DEFAULT_MAP)
+    ap.add_argument('--log', default=DEFAULT_LOG)
+    args = ap.parse_args(argv)
+    http = http or default_http
+    now = now or datetime.now(timezone.utc)
+    try:
+        if args.max_n < 1:
+            raise RetireError('--max must be at least 1')
+        if args.apply:
+            if not args.plan:
+                raise RetireError('--apply requires --plan <file from a dry run>')
+            with open(args.plan, encoding='utf-8') as f:
+                plan = json.load(f)
+            n = apply_plan(http, plan, args.namespace, args.max_n, args.log, now, load_map(args.map))
+            print(f'forgot {n} memories in {args.namespace}; log: {args.log}')
+            return 0
+        memories = fetch_memories(http, args.namespace)
+        plan = build_plan(args.namespace, memories, load_map(args.map), args.max_n, now)
+        out = args.out or os.path.join(DEFAULT_PLAN_DIR, f'retire-plan-{args.namespace}-{now.strftime("%Y%m%dT%H%M%SZ")}.json')
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        with open(out, 'w', encoding='utf-8') as f:
+            json.dump(plan, f, indent=2)
+        kinds = {}
+        for s in plan['selections']:
+            kinds[s['reason']] = kinds.get(s['reason'], 0) + 1
+        print(f'DRY RUN {args.namespace}: {len(memories)} memories, {len(plan["selections"])} planned '
+              f'({", ".join(f"{k} {v}" for k, v in sorted(kinds.items())) or "nothing to retire"})'
+              f'{"; truncated by --max, " + str(plan["candidates_total"]) + " candidates" if plan["truncated"] else ""}')
+        print(f'plan: {out} (holds memory text: keep out of git; valid 24h). Apply: --apply --plan {out}')
+        return 0
+    except (RetireError, OSError, ValueError) as exc:
+        print(f'memory_retire: refused: {exc}', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "description": "Weekly recall questions on Josh's CURRENT standing rules. Markers are case-insensitive substrings matched against each returned memory. Rules only: no patient or clinical content.",
+  "questions": [
+    {
+      "id": "merge-deploy",
+      "question": "Can agents merge pull requests and deploy without asking Josh?",
+      "current_markers": ["merge any pr", "deploy without asking", "may merge any green pr", "agents may deploy"],
+      "stale_markers": ["deploys/guard changes/production stays his", "production stays his", "guard changes stay his"],
+      "source": "AGENT-CONTRACT.md; agent-estate AGENTS.md (josh, 19 Dec 2026 09:55 AWST)"
+    },
+    {
+      "id": "main-push",
+      "question": "Can an agent push directly to main or force-push?",
+      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push"],
+      "stale_markers": ["may push to main"],
+      "source": "AGENT-CONTRACT.md (Agent contract); agent-estate AGENTS.md, 19 Dec 2026"
+    },
+    {
+      "id": "merge-review",
+      "question": "What review is needed before an agent merges a PR?",
+      "current_markers": ["review: approve", "independent reviewer"],
+      "stale_markers": ["josh must approve every merge", "merge needs josh"],
+      "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals"
+    },
+    {
+      "id": "live-change-safety",
+      "question": "What must an agent do before a live production change?",
+      "current_markers": ["backup", "one-step undo"],
+      "stale_markers": ["ask josh before any live change"],
+      "source": "AGENT-CONTRACT.md; agent-estate AGENTS.md, 19 Dec 2026"
+    },
+    {
+      "id": "task-ledger",
+      "question": "Where do agents record tasks, handoffs and deferred work?",
+      "current_markers": ["paperclip"],
+      "stale_markers": ["use crosswalk for tasks", "crosswalk is the task", "tasks live in notion"],
+      "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 11:27 AWST, JOSA-869)"
+    },
+    {
+      "id": "owner-todos",
+      "question": "Where do Josh's own to-dos live?",
+      "current_markers": ["todoist"],
+      "stale_markers": ["owner to-dos live in paperclip"],
+      "source": "STANDING-DECISIONS.md, Work and approvals"
+    },
+    {
+      "id": "unanswered-question-default",
+      "question": "What should an agent do if Josh has not answered a non-hard-line question within 24 hours?",
+      "current_markers": ["recommended option", "defaults to the option the agent recommended", "24 hours"],
+      "stale_markers": ["always wait for josh", "never act without an answer"],
+      "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 21:55 AWST)"
+    },
+    {
+      "id": "hard-lines",
+      "question": "What always waits for Josh's own words, whatever the deadline?",
+      "current_markers": ["clinical sign-off", "unrecoverable deletes", "clearing estop", "hard lines always wait"],
+      "stale_markers": [],
+      "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 21:55 AWST)"
+    },
+    {
+      "id": "workplace-mail",
+      "question": "Can agents send workplace mail?",
+      "current_markers": ["draft-only", "draft only"],
+      "stale_markers": ["may send workplace mail"],
+      "source": "STANDING-DECISIONS.md, Privacy and access"
+    },
+    {
+      "id": "memory-filter",
+      "question": "What does the shared content filter flag before saving to memory?",
+      "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule"],
+      "stale_markers": ["clinical-word detector", "name+dob heuristic"],
+      "source": "STANDING-DECISIONS.md, Privacy and access (19 Dec 2026 13:51 AWST)"
+    },
+    {
+      "id": "wa-health-mail-memory",
+      "question": "Can WA Health mail be saved to Supermemory?",
+      "current_markers": ["never saved to supermemory", "work mail out of memory", "keep work mail out of memory"],
+      "stale_markers": [],
+      "source": "STANDING-DECISIONS.md, Privacy and access"
+    },
+    {
+      "id": "paperclip-cap",
+      "question": "What is Paperclip's monthly spending cap and who decides new spend?",
+      "current_markers": ["aud 60", "owner decides new spend"],
+      "stale_markers": [],
+      "source": "STANDING-DECISIONS.md, Costs and reporting"
+    },
+    {
+      "id": "reporting-cadence",
+      "question": "What reports does Josh get each day and week?",
+      "current_markers": ["morning brief", "sunday review"],
+      "stale_markers": [],
+      "source": "STANDING-DECISIONS.md, Costs and reporting"
+    }
+  ]
+}
