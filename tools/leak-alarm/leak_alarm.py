@@ -64,11 +64,26 @@ def windows_env_keys():
     return found
 
 
+def is_link_dir(path):
+    """True for a symlinked directory or a Windows junction/reparse point (never walked)."""
+    if os.path.islink(path):
+        return True
+    isj = getattr(os.path, 'isjunction', None)
+    if isj and isj(path):
+        return True
+    try:
+        attrs = getattr(os.lstat(path), 'st_file_attributes', 0)
+    except OSError:
+        return False
+    return bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def changed_files(roots, since, on_symlink=None):
     for root in roots:
         if not root.is_dir():
             continue
-        for dirpath, _, files in os.walk(root, followlinks=False):
+        for dirpath, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [d for d in dirs if not is_link_dir(os.path.join(dirpath, d))]
             for f in files:
                 p = Path(dirpath) / f
                 if p.suffix.lower() not in TEXT_SUFFIXES:

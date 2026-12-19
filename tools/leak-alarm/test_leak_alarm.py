@@ -174,5 +174,19 @@ class ScrubTests(unittest.TestCase):
         self.assertEqual(self.t.read_bytes(), self.body)
 
 
+class JunctionTests(unittest.TestCase):
+    def test_junction_dir_not_walked(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'junc').mkdir()
+            (root / 'junc' / 'inner.jsonl').write_text('x')
+            (root / 'real').mkdir()
+            (root / 'real' / 'keep.jsonl').write_text('x')
+            fake_isj = lambda p: os.path.basename(p) == 'junc'
+            with mock.patch.object(la.os.path, 'isjunction', fake_isj, create=True):
+                names = sorted(p.name for p in la.changed_files([root], 0))
+            self.assertEqual(names, ['keep.jsonl'])
+
+
 if __name__ == '__main__':
     unittest.main()
