@@ -32,7 +32,6 @@ const routes = {
     await importFrom(root, 'test/mock-cf-workers.mjs');
     return (await importFrom(root, 'src/security.ts')).checkObjectStoreSendPatientData;
   },
-  gateway: async () => (await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts')).checkObjectStoreSendPatientData,
 };
 
 for (const [route, loadCheck] of Object.entries(routes)) {
@@ -64,6 +63,20 @@ test('ai-rules masks patient details and preserves routine comments', () => {
   for (const fixture of cases) {
     checkInternal(fixture, redactObjectPatientData(fixture.payload ?? { body: fixture.text }, { maskCore: true }));
   }
+});
+
+test('gateway cloud-mail egress applies the same masking verdicts', async () => {
+  const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
+  const screened = cases.map(fixture => {
+    const payload = fixture.payload ?? { body: fixture.text };
+    const value = maskCloudMailValue(payload);
+    return { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value };
+  });
+  assert.deepEqual(
+    Object.fromEntries(cases.map(({ id }, i) => [id, screened[i].changed ? 'mask' : 'pass'])),
+    Object.fromEntries(cases.map(({ id, internal }) => [id, internal])),
+  );
+  cases.forEach((fixture, i) => checkInternal(fixture, screened[i]));
 });
 
 async function listen(server, t) {
