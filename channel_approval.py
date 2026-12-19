@@ -185,9 +185,32 @@ class RecordStore:
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    @property
+    def _dpath(self) -> str:
+        return self.path + ".delivered"
+
+    def delivered(self, rec_id: str) -> set[str]:
+        """Sinks that already hold this record (receipts are append-only: one line per rec_id|sink)."""
+        if not os.path.exists(self._dpath):
+            return set()
+        with open(self._dpath, encoding="utf-8") as fh:
+            return {x.strip().split("|", 1)[1] for x in fh if x.startswith(rec_id + "|")}
+
+    def mark_delivered(self, rec_id: str, sink: str) -> None:
+        with open(self._dpath, "a", encoding="utf-8") as fh:
+            fh.write(f"{rec_id}|{sink}\n")
+
+
+class DeliveryFailed(Exception):
+    """One or more sinks did not take the record. The signed record is kept; retry delivers only the missing sinks."""
+
+    def __init__(self, record: dict, failed: dict[str, str]):
+        super().__init__(f"delivery failed for {sorted(failed)}")
+        self.record, self.failed = record, failed
+
 
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
-                  signer, store: RecordStore, sinks: list[Callable[[dict], None]],
+                  signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
                   now: Optional[dt.datetime] = None) -> dict[str, Any]:
     """The one call an agent makes when the owner replies. Returns the signed record (new or the existing one).
@@ -199,8 +222,10 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
     now = now or dt.datetime.now(dt.timezone.utc)
     rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
+    named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
+        _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         return existing
     sent = ar._t(ev.sent_at, "sent_at")
     ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
@@ -215,9 +240,22 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
     store.add(rec)
-    for sink in sinks:
-        sink(rec)
+    _deliver(rec, named, store)
     return rec
+
+
+def _deliver(rec: dict, named: dict[str, Callable[[dict], None]], store: RecordStore) -> None:
+    done, failed = store.delivered(rec["id"]), {}
+    for name, sink in named.items():
+        if name in done:
+            continue
+        try:
+            sink(rec)
+            store.mark_delivered(rec["id"], name)
+        except Exception as e:  # noqa: BLE001 - keep delivering to the other sinks
+            failed[name] = type(e).__name__
+    if failed:
+        raise DeliveryFailed(rec, failed)
 
 
 # ---- X2: plain yes applies a bundle; hub signs it, auto-undo stays, a failed apply retries without asking again ----

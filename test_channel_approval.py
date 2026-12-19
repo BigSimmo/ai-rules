@@ -53,6 +53,26 @@ class Phase2(unittest.TestCase):
         self.assertEqual(again["id"], rec["id"]); self.assertEqual(len(self.store._all()), 1)
         print("[PROOF] check=1 telegram words -> 1 record (words,time AWST,channel,scope,expiry); openclaw-cloud acted")
 
+    def test_delivery_retry_is_per_sink_and_keeps_same_record(self):
+        a, b, calls = [], [], {"b": 0}
+        def flaky(r):
+            calls["b"] += 1
+            if calls["b"] == 1:
+                raise OSError("down")
+            b.append(r)
+        sinks = {"paperclip": a.append, "hub": flaky}
+        with self.assertRaises(ca.DeliveryFailed) as cx:
+            ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                             store=self.store, sinks=sinks, now=NOW)
+        first = cx.exception.record
+        again = ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                                 store=self.store, sinks=sinks, now=NOW)
+        self.assertEqual(again, first); self.assertEqual(len(a), 1); self.assertEqual(len(b), 1)
+        self.assertEqual(len(self.store._all()), 1)
+        ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                         store=self.store, sinks=sinks, now=NOW)
+        self.assertEqual((len(a), len(b)), (1, 1))   # no redelivery once both hold it
+
     def test2_non_allowlisted_or_forwarded_refused(self):
         for label, e, code in [
             ("stranger", ev(sender_id=STRANGER, chat_id=STRANGER), "sender-not-allowlisted"),
