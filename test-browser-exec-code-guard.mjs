@@ -5,10 +5,11 @@ const cc = code => ({ tool_name: 'mcp__browser-use__browser_exec', tool_input: {
 const deny = [
   ["concat", "h='health'+'.wa.gov.au'\nnew_tab('https://'+h)"],
   ["join list", "new_tab('https://' + ''.join(['my.1pass', 'word.com']))"],
-  ["chr()", "new_tab('https://' + chr(109)+chr(121)+'.gov.au')"],
+  // Government origins are no longer refused (19 Dec 2026 guard strip), so these use 1Password.
+  ["chr()", "new_tab('https://' + chr(109)+chr(121)+'.1password.com')"],
   ["hex escapes", "new_tab('https://\\x63ommbank.com.au')"],
   ["base64", "import base64\nnew_tab(base64.b64decode('aHR0cHM6Ly9uZXRiYW5rLmNvbW1iYW5rLmNvbS5hdQ==').decode())"],
-  ["bytes.fromhex", "new_tab(bytes.fromhex('68747470733a2f2f6d792e676f762e6175').decode())"],
+  ["bytes.fromhex", "new_tab(bytes.fromhex('68747470733a2f2f6d792e3170617373776f72642e636f6d').decode())"],
   ["unquoted names", "h = health + .wa. + gov.au; new_tab(https:// + h)"],
   ["reversed", "new_tab('ua.vog.aw.htlaeh//:sptth'[::-1])"],
   ["auth.json read", "print(open(r'C:/Users/joshs/.config/browser-harness/auth.json').read())"],

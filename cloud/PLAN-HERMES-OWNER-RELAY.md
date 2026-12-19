@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 > **Superseded 14 Dec 2026** by `cloud/PLAN-HERMES-NO-PASTE.md` (Hermes declined this route on 13 Dec; PC-signed proofs replaced it).
 
 # Hermes Cloud: Josh approves in the chat he is using (no Telegram) — 13 Dec 2026
@@ -11,7 +13,7 @@ This replaces the abandoned AUTOKEEP / bound-signer routes (PR 309 left draft; J
 ## Why Hermes refused the last attempt, and what changes
 
 Hermes Cloud blocked JOSA-441 on 12 Dec 22:15 AWST: the change "would remove authenticated owner approval
-and automatic rollback for guard edits". This plan keeps an authenticated owner approval. It only moves it
+and automatic rollback for guard edits.” Historical proposal. Use the [Agent contract](../AGENT-CONTRACT.md#rules) for current PR and guard authority. This plan proposed moving approval collection
 from Telegram to Paperclip:
 
 | | Telegram today | This plan |

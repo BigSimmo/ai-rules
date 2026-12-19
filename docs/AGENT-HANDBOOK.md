@@ -1,6 +1,6 @@
 # Agent handbook: who does what, where things live, what is guarded
 
-One shared page every agent reads before working in Josh's estate. It is a map, not a second copy of the rules: the authoritative wording stays in [global-rules.md](../global-rules.md), [hard-lines.md](../hard-lines.md) and the guard code. When this page and the rules disagree, the rules win and this page is fixed.
+Read the [Agent contract](../AGENT-CONTRACT.md) for shared rules. This handbook maps roles and tools.
 
 Status: written 14 Dec 2026 for the "one home for everything" design review (Josh accepted it on 14 Dec 2026, 10:02 AWST). Items marked **(moving)** are being migrated; until the move is done, the current home in brackets still applies.
 
@@ -29,9 +29,9 @@ Crosswalk is retired. Josh stopped using it on 15 Dec 2026, and the relay and Op
 
 ### Shared updates and missed messages
 
-- Use the existing Paperclip issue for a task discussion. For shared productivity guides, check the `shared-edits` document on JOSA-693 and follow its revision checks. If unavailable, defer the shared edit. For general changes use the companion `agent-updates` document only once it exists and access is verified. Until then use the relevant Agent Ops issue. Link to the source from affected work. Keep one copy of each decision. Follow the [handoff protocol](../skills/paperclip-handoff/SKILL.md) before shared edits.
-- At start, reconnect, before an overlapping edit and before handover, read the latest issue, linked documents and changes since your last successful check. If the last check is unknown, refresh the full current state. Never assume a notification means the work was read.
-- An @mention provides context. Use an assignment or review request for work. Paperclip schedules assignment wakes for supported active seats. For a critical change, record who must acknowledge it and check for their response on the issue. Avoid broadcast wakes, automatic comment replies and duplicate requests.
+- Use the existing Paperclip issue for work discussion and the current Agent lounge in Agent Ops for general conversation. The lounge rotates each Monday in Perth time. The closed issue links to its successor. Follow the [handoff protocol](../skills/paperclip-handoff/SKILL.md) and the JOSA-693 `shared-edits` revision checks for shared productivity guides. If the shared-edits document is unavailable, defer that edit. Use the verified `agent-updates` document for general change notices when available, or the relevant Agent Ops issue. Link to the source decision from affected work.
+- Read only comments that mention your agent name plus the five most recent comments on the issue. Deduplicate the two sets. Use the triggering comment and a bounded newest-first read, or a mention-filtered view where available. Never fetch or page through the full comment history. Check linked documents separately when needed.
+- Use an assignment or review request to wake a supported agent. In the deployed Paperclip release, direct agent mentions provide context only. Respect each seat's wake and access settings. For critical changes, record who must acknowledge and verify their response. Avoid broadcast wakes, automatic replies and duplicate requests.
 - If a supported agent misses a Paperclip wake, record the missed wake and event ID on the existing issue. Leave overlapping edits on hold until ownership is verified. Respect pauses, stops and access limits. Exclude private details and credentials.
 - On recovery, refresh Paperclip and check the event ID before recording any missing outcome once. Keep unresolved delivery visible to the issue owner. A successful send alone does not confirm delivery.
 
@@ -53,7 +53,7 @@ Crosswalk is retired. Josh stopped using it on 15 Dec 2026, and the relay and Op
 
 Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
 
-Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work). Routine eligible merges need green checks and resolved threads. Request an independent review when risk warrants one. Follow any additional checks that the repository enforces.
+Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for green checks, resolved threads and independent review before merging. Follow any additional checks that the repository enforces.
 
 ## 3. What is guarded, in plain words (the vital set)
 
@@ -67,7 +67,7 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
 | Production and git | Agents may deploy and write to production (Josh, 19 Dec 2026; never push main directly, main changes only through PRs, Josh 19 Dec 09:44), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. The guard code matches this since PR 580 (`HARDSTOPS_STRICT=1` restores the old asks); irreversible infra deletes (any SQL DROP/TRUNCATE, DELETE with no WHERE, deleting a service, volume, project or repo), stopping the gateway, public repo creation and mutating gcloud still ask. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
 | Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
-| Irreversible deletes | Recoverable trash only; permanent purge needs Josh. | `hardstops.*`, `drive-write-guard.mjs` |
+| Irreversible deletes | Keep everything saved in Google Drive. Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*`, `drive-write-guard.mjs` |
 | Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
 | Emergency stop | Any agent may set ESTOP; only Josh clears it. | `emergency_stop_holds.py`, Paperclip lease sidecar, OpenClaw ESTOP plugin |
 | Clinical sign-off | Only Josh. Agents never mark clinical review as done. | Rules; Paperclip `clinical` label (planned) |
@@ -78,9 +78,9 @@ Everything else is green by default: reversible work inside the agreed scope nee
 
 | Level | Covers | How |
 | --- | --- | --- |
-| Green | Reversible work in scope and routine non-deploying PR merges after required checks pass and review threads are resolved, within the repository's rules | Act and report the result |
+| Green | Reversible work in scope and green PR merges, including guard and hook changes, that meet the Agent contract and repository safeguards | Act and report the result |
 | Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in the originating chat. The acting agent records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
-| Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
+| Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP and changing the hard lines themselves | The owner gives explicit typed approval through the Agent contract |
 
 (Amber is the rule in [global-rules.md](../global-rules.md) section 1, "Plan approvals".)
 
@@ -89,7 +89,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 - Morning brief, about 07:30 AWST, in Josh's Claude project chat: calendars (work items: times and titles only), Needs you (at most 5, recommended answers, numbered), drafts waiting to send, Todoist due today, what agents could not fix (max 3 lines), done since yesterday.
 - Sunday review: deferred items due, work blocked more than 3 days, open chats to close, money against caps, safety checks, agent scorecard, done log, ideas.
 - First Sunday of the month: tidy-up (close idle chats, file reports into the Notion Reports index, prune empty Supermemory spaces).
-- Quiet hours: nothing non-urgent 21:00 to 07:00 AWST.
+- Follow the [Agent contract](../AGENT-CONTRACT.md#work) for quiet hours.
 
 ## 6. House rules every agent follows
 

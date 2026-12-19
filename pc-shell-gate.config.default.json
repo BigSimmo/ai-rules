@@ -1,3 +1,4 @@
 {
-  "relayAgents": ["claude", "codex"]
+  "relayAgents": ["claude", "codex"],
+  "cards": "none"
 }

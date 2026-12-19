@@ -28,9 +28,9 @@ def run_hook(payload, hook_path=HOOK, event="PreToolUse", extra_args=None, env=N
     return json.loads(p.stdout.decode()), p.returncode
 
 
-def mcp(server, tool, args=None):
+def mcp(server, tool, args=None, conversation="test-mcp-regression-isolated"):
     return {
-        "conversationId": "test-mcp-regression-isolated",
+        "conversationId": conversation,
         "toolCall": {
             "name": "call_mcp_tool",
             "args": {"ServerName": server, "ToolName": tool, "Arguments": args or {}},
@@ -223,15 +223,17 @@ def main():
     )
     assert gemini_env_ask.get("decision") == "deny" and rc_env_ask == 2, f"gemini env never asks: {gemini_env_ask} rc={rc_env_ask}"
 
+    # Draft E (JOSA-783): a session that touched work mail without per-turn IDs stays held, so the
+    # forget dedup checks below use their own conversation instead of the shared one above.
     # #10: Forget-memory dedup when shared-guard-adapter.mjs owns the prompt.
     dedup_allow, rc_dedup = run_hook(
-        mcp("supermemory", "forget_memory", {"id": "1"}),
+        mcp("supermemory", "forget_memory", {"id": "1"}, conversation="test-mcp-forget-dedup"),
         hook_path=SRC_HOOK,
         extra_args=["--skip-forget-ask"],
     )
     assert dedup_allow.get("decision") == "allow" and rc_dedup == 0, f"dedup allow failed: {dedup_allow}"
     dedup_phi, _ = run_hook(
-        mcp("supermemory", "forget_memory", {"id": "1", "reason": "Patient: Jane Citizen UMRN: A1234567"}),
+        mcp("supermemory", "forget_memory", {"id": "1", "reason": "Patient: Jane Citizen UMRN: A1234567"}, conversation="test-mcp-forget-dedup"),
         hook_path=SRC_HOOK,
         extra_args=["--skip-forget-ask"],
     )

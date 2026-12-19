@@ -1,7 +1,7 @@
 {
   "id": "josh-estop-guard",
   "name": "Josh ESTOP guard",
-  "description": "Blocks agent tool calls on the OpenClaw gateway while Josh's global emergency stop (ESTOP) is active, and risky commands on Josh's PC from runs he did not start.",
+  "description": "Blocks agent tool calls on the OpenClaw gateway while Josh's global emergency stop (ESTOP) is active, and node calls that would release the ESTOP or read a secret on Josh's PC.",
   "categories": ["other"],
   "activation": { "onStartup": true },
   "configSchema": {

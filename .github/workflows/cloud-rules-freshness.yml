@@ -23,11 +23,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      # The skill ledger reads nested SKILL.md metadata with PyYAML; without it the
+      # skills index renders empty version/owner columns and drifts from the checked-in file.
+      - name: Install PyYAML (pinned as in requirements-guards.txt)
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.3"
       - name: Freshness and consistency checks
         run: python -B scripts/cloud-rules-check.py
       - name: Cloud pull tests (stubbed API, local remote)
         run: |
           python -B test-cloud-rules-pull.py
+          python -B test-rules-fleet-check.py
           python -B test-public-rules.py
           python -B test-freshness-paths.py
       - name: Publish manifest status for cloud hosts

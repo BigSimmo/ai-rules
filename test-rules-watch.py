@@ -234,7 +234,7 @@ class RulesWatch(unittest.TestCase):
 
     def alignment_fix(self):
         # Real alignment CLI, sync.sh, watcher and delivery. Stub only the unrelated
-        # estate probes/writers and feature deployer; their live paths must never run.
+        # estate probes/writers; all feature deployer inputs in this repo are fixtures.
         result_dir = self.tmp / 'alignment'
         bootstrap = '''
 import json, runpy, shutil, subprocess, sys
@@ -268,6 +268,51 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertTrue((result_dir / 'alignment-latest.json').is_file(), result.stdout + result.stderr)
         receipt = json.loads((result_dir / 'alignment-latest.json').read_text(encoding='utf-8'))
         return result, {row['area']: row for row in receipt['areas']}
+
+    def test_full_sync_and_alignment_preserve_unknown_gemini_hook(self):
+        feature = 'features/supermemory-hook/feature.json'
+        source = 'hooks-src/supermemory_hook.py'
+        for rel in (feature, source):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / feature, self.repo / feature)
+        (self.repo / source).write_bytes(b'# canonical fixture hook\n')
+        shutil.copyfile(ROOT / 'shared-feature-deploy.py', self.repo / 'fixture-feature-deploy.py')
+        (self.repo / 'shared-feature-deploy.py').write_text('''\
+import runpy, sys
+from pathlib import Path
+sys.argv.extend(['--backup-root', 'fixture-backups', '--guards-file', 'fixture-guards.json',
+                 '--claims-dir', 'fixture-claims'])
+runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_name='__main__')
+''', encoding='utf-8')
+        # Other shared features are unrelated; empty synthetic manifests keep the check local.
+        for name in ('prompt-perfector', 'paperclip-router'):
+            path = self.repo / 'features' / name / 'feature.json'
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({'name': name}), encoding='utf-8')
+        self.git('add', 'features', 'hooks-src', 'shared-feature-deploy.py', 'fixture-feature-deploy.py')
+        self.git('commit', '-qm', 'Add fixture hook deployment')
+        self.publish_fixture_tip()
+        gemini = self.home / '.gemini/config/hooks/supermemory_hook.py'
+        gemini.parent.mkdir(parents=True)
+        unknown = b'# independent local fixture edit\r\n'
+        gemini.write_bytes(unknown)
+        grok = self.home / '.grok/hooks/supermemory_hook.py'
+
+        for flags in (('--check',), ()):
+            with self.subTest(flags=flags):
+                result = subprocess.run(['bash', str(self.repo / 'sync.sh'), *flags], cwd=self.repo,
+                                        env=self.env, capture_output=True, text=True)
+                self.assertEqual(gemini.read_bytes(), unknown, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('owner review required', result.stdout + result.stderr)
+                self.assertFalse(grok.exists(), 'Gemini conflict must block feature writes')
+        gemini.write_bytes(unknown)
+        result, areas = self.alignment_fix()
+        self.assertEqual(gemini.read_bytes(), unknown, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(areas['rules_sync']['state'], 'red')
+        self.assertIn('owner review required', areas['rules_sync']['line'])
+        self.assertFalse(grok.exists())
 
     def test_alignment_fix_stale_source_blocks_delivery_and_proposals(self):
         self.git('switch', '-q', '--detach', 'HEAD~1')

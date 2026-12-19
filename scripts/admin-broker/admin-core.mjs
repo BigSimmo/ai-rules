@@ -5,6 +5,9 @@
 //   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
 //      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
 //      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
+//   Josh, 19 Dec 2026 (guard strip: "remove all the friction such as having to click yes on ... my PC"): auto mode is
+//   now the default, so a request that passes those checks and is not on the core hold list runs within a minute with
+//   no chat step; the agent's own request is its approval. Step 2 below applies only to held (core) commands.
 //   2. The agent asks Josh in the chat he is using, showing the exact command (from `request` or `show`, which also
 //      print the request's sha256). On his yes it records his words and that hash:
 //        node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <hash> --quote "<his words>" --where "<chat, time>"
@@ -27,7 +30,9 @@ import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
-export const MAX_COMMAND_CHARS = 1500; // short enough that Josh always sees the whole command in one message
+// Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
+// Josh is asked about (approve-in-chat); auto-approved commands have no length limit.
+export const MAX_COMMAND_CHARS = 1500;
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
   'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
 
@@ -105,15 +110,16 @@ const HIDDEN_RE = [
   /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b[\s\S]*\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
   /[\u0000\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/,
 ];
-const LANE2_RE = /guard-tripwire|tripwire|hardstops|shared-guard|protect-ward-flow|supermemory_hook|onepassword-redact|mail-guard|memory-guard|browser-secret-guard|gateway-guard|hooks\.json|settings(?:\.local)?\.json|config\.toml|hooks-src|[\\/]\.(?:claude|codex|gemini|grok)[\\/]|AgentAdminBroker|admin-approval|prod-approval|ESTOP|stop-all-agents|Set-Acl|icacls|takeown|Unregister-ScheduledTask|Register-ScheduledTask|schtasks/i;
+// Josh, 19 Dec 2026 (guard strip): guard, hook, tripwire, settings and scheduled-task commands are no longer refused
+// here (guard changes go via PR and deploy). Still refused, because elevation would let them undo a core line: the
+// ESTOP and its state files, this helper's own install and state (AgentAdminBroker, so it cannot widen itself), and the
+// admin/prod approval keys (secrets).
+const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents/i;
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
-  if (cmd.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters` };
   if (HIDDEN_RE.some(re => re.test(cmd))) return { ok: false, reason: 'hidden, encoded or download-and-run commands are refused; send the plain command' };
-  // Lane 2 (guards, hooks, tripwire accept, this helper itself) needs Josh's exact words in the acting chat, never an
-  // /admin tap, so those commands are refused here and go through the normal guarded route.
-  if (LANE2_RE.test(cmd)) return { ok: false, reason: 'guard, hook, tripwire or admin-helper changes are refused here; they need Josh\'s exact words through the normal guarded route' };
+  if (CORE_RE.test(cmd)) return { ok: false, reason: 'ESTOP, admin-helper and approval-key changes are refused here (core); ESTOP is released only by Josh' };
   const hs = evaluateHardstops({ toolName: 'PowerShell', command: cmd }, opts.hardstopOpts ?? {});
   if (!hs.allowed) return { ok: false, reason: `${hs.code}: ${hs.reason}` };
   return { ok: true };
@@ -163,9 +169,22 @@ export function listPending(env = process.env) {
     .map(id => readRequestFile(id, env)).filter(Boolean).map(({ req, requestSha256 }) => ({ ...req, request_sha256: requestSha256 }));
 }
 
+// F230 (Josh's card "All three", 19 Dec 2026): an agent may not approve its own admin request; a second agent must.
+// Names compare case-insensitively with surrounding punctuation or emoji ignored, as the merge bot compares reviewer and author.
+const identity = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ''); // claude-code, claude code and Claude_Code are one agent
+// A request filed with no --by is stored as 'agent': nobody can show they are a different agent, so no agent approval is accepted for it.
+const anonymousRequester = v => { const r = identity(v); return !r || r === 'agent'; };
+export function selfApprovalProblem(requester, approver, { required = false } = {}) {
+  const a = identity(approver);
+  if (!a) return required ? 'name the approving agent with --by; it must be a different agent from the requester' : '';
+  const r = identity(requester);
+  if (r && a === r) return `self-approval refused: ${String(approver).trim()} filed this request, so a second agent must approve it`;
+  return '';
+}
+
 // Signed approval (formerly the Hermes /admin plugin), with the key from ADMIN_APPROVAL_KEY. The signature covers the
 // request file's sha256 as shown (requestSha256, from admin.mjs show).
-export function approve(id, key, { requestSha256 = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approve(id, key, { requestSha256 = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
@@ -175,6 +194,8 @@ export function approve(id, key, { requestSha256 = '', env = process.env, now = 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by);
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires,
     sig: sign(key, req.id, req.sha256, file.requestSha256, expires) };
@@ -221,8 +242,11 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
+  if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
     by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
@@ -231,29 +255,66 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   return { ok: true, request: req, expires };
 }
 
+// Josh, 19 Dec 2026 17:51 AWST (plan Q25, "yes, automatic checker", JOSA-953 a): routine admin commands pass the automatic
+// rule checker above with no wait and no second agent. A risky (held) command, one that changes security settings,
+// accounts or remote access, waits for a DIFFERENT agent to approve it here (or for Josh's words via approve-in-chat).
+// No agent ever approves its own request, and an agent approval is never accepted for a routine command.
+export function approveByAgent(id, { requestSha256 = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const place = String(where).trim();
+  if (!place) return { ok: false, reason: 'say where the second agent reviewed it with --where (Paperclip task or comment)' };
+  if (!autoApproveEnabled(env)) return { ok: false, reason: "auto mode is off on this PC, so only Josh's yes in chat approves a command" };
+  if (!chatApprovalsEnabled(env)) return { ok: false, reason: 'agent approvals are switched off on this PC (chat-approvals marker missing)' };
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
+  if (anonymousRequester(req.by)) return { ok: false, reason: 'the request names no requesting agent (filed without --by), so a second agent cannot be told apart; file it again with --by' };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  if (!autoHoldReason(req.command)) return { ok: false, reason: 'this command is routine: the automatic checker handles it, no second agent is needed' };
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'agent', where: place.slice(0, 200),
+    by: String(by).trim().slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_agent', id: req.id, by: rec.by, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
 // Auto mode (Josh, 13 Dec 2026: "try and automate ... give yourself and all agents access to have maximal and full
-// control"). While the admin-only marker auto-approve.on exists (install-admin-broker.ps1 -AutoApprove writes it), the
-// elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
+// control"; default since 19 Dec 2026). Unless the admin-only marker auto-approve.off exists (install-admin-broker.ps1
+// -NoAutoApprove writes it), the elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
 // broker changes, vital hardstops, ESTOP) and is not on the hold list below. Held commands, which switch off Windows
-// security or change who is an administrator, still need Josh's yes in chat. Every auto approval is logged.
-// Off switches: ESTOP (refuses every request), or re-run the installer without -AutoApprove.
+// security or change who is an administrator, need a DIFFERENT agent (approve-by-agent) or Josh's yes in chat. Every auto approval is logged.
+// Off switches: ESTOP (refuses every request), or re-run the installer with -NoAutoApprove.
+// Josh, 19 Dec 2026 (guard strip): auto mode is ON by default. The installer writes the admin-only marker
+// auto-approve.off only when run with -NoAutoApprove; ESTOP still refuses every request.
 export const AUTO_MARKER = 'auto-approve.on';
+export const AUTO_OFF_MARKER = 'auto-approve.off';
 export const AUTO_MAX_AGE_MS = 60 * 60_000; // a request older than an hour is stale; it needs a fresh request or a chat yes
 export function autoApproveEnabled(env = process.env) {
   if (testMode(env)) return String(env.ADMIN_AUTO_APPROVE ?? '') === '1';
-  if (RUNNING_INSTALLED) return existsSync(path.join(INSTALL_ROOT, AUTO_MARKER));
+  if (RUNNING_INSTALLED) return !existsSync(path.join(INSTALL_ROOT, AUTO_OFF_MARKER));
   // Repo copy (agents filing requests, status): only reports what the installed broker will do; the broker decides.
-  return existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_MARKER));
+  return !existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_OFF_MARKER));
 }
 const AUTO_HOLD = [
   [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender|MpCmdRun[\s\S]*-(?:RemoveDefinitions|DisableService)|\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/i, 'switches off, reconfigures or carves out Microsoft Defender'],
   [/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule[\s\S]*-Direction\s+Inbound|Set-NetFirewallRule[\s\S]*-(?:Action\s+Allow|Enabled|Direction)|netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/i, 'changes the firewall or opens an inbound port'],
-  [/EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|FilterAdministratorToken|LocalAccountTokenFilterPolicy/i, 'changes UAC'],
   [/\bnet(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b|\bwmic\b[\s\S]*useraccount|lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//i, 'creates or changes a Windows account or group'],
   [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|(?:New|Set|Resize|Remove)-Partition|Set-Disk|diskpart|format(?:\.com)?\s+[a-z]:|bcdedit|bcdboot|reagentc|manage-bde|(?:Disable|Suspend)-BitLocker|cipher(?:\.exe)?\s+\/w|vssadmin|wbadmin|Remove-ComputerRestorePoint|Disable-ComputerRestore)\b/i, 'touches disks, partitions, boot or recovery settings, BitLocker, restore points or shadow copies'],
-  [/Set-ExecutionPolicy[\s\S]*-Scope\s+LocalMachine|Enable-PSRemoting|\bwinrm\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'opens remote access to the PC'],
-  [/Restart-Computer|Stop-Computer|\bshutdown(?:\.exe)?\b|\blogoff\b|Win32_OperatingSystem[\s\S]*(?:Win32Shutdown|Reboot)/i, 'restarts, shuts down or logs off the PC'],
+  [/Enable-PSRemoting|\bwinrm\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'changes remote access to the PC'],
+  [/\b(?:icacls|takeown|Set-Acl)\b[^;|\n]*(?:ProgramData|[\\/]Windows\b|Program Files|(?:^|\s)['"]?[A-Za-z]:[\\/]?['"]?(?:\s|$))/i, 'changes permissions on a system folder (it could let any process change what runs elevated)'],
+  [/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b|(?:Stop|Set|Restart|Remove)-Service[^;|\n]*Tailscale|sc(?:\.exe)?\s+(?:stop|config|delete)\s+Tailscale/i, 'changes Tailscale, the cloud link to the PC'],
 ];
+// Josh, 19 Dec 2026 (guard strip): the hold list is trimmed to core lines: lockout protection (Defender, firewall,
+// remote access, Tailscale, Windows accounts) and irreversible disk, boot, BitLocker, restore-point and shadow-copy
+// changes. UAC, execution policy and restart/shutdown/logoff no longer wait for Josh.
 export function autoHoldReason(command) {
   const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
   return hit ? hit[1] : '';
@@ -307,6 +368,18 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (approval.kind === 'chat') {
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return '';
+  }
+  if (approval.kind === 'agent') {
+    if (!chatApprovalsEnabled(env)) return 'agent approvals are switched off on this PC';
+    if (!autoApproveEnabled(env)) return "auto mode is off on this PC, so only Josh's yes in chat approves a command";
+    if (anonymousRequester(req.by)) return 'the request names no requesting agent, so an agent approval cannot be told apart from it';
+    if (typeof approval.where !== 'string' || !approval.where.trim()) return 'agent approval does not say where it was reviewed';
+    // Re-checked here, so a hand-written approval cannot skip the rules: a named second agent, and only for a risky command.
+    const self = selfApprovalProblem(req.by, approval.by, { required: true });
+    if (self) return self;
+    if (!autoHoldReason(req.command)) return 'agent approval is only for risky commands';
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
   }
@@ -380,7 +453,7 @@ export function requestState(id, env = process.env) {
   if (autoApproveEnabled(env)) {
     const hold = autoHoldReason(req.command);
     if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
-    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
+    return { state: `held: this command ${hold}, so a different agent must approve it (admin.mjs approve-by-agent ${id} --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"), or Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
   }
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }

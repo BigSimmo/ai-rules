@@ -1,67 +1,61 @@
-// Pure logic for the gateway's Cloud-origin node-exec check (route openclaw-node in cloud-intake.mjs).
+// Core checks for tool calls that reach Josh's PC through the OpenClaw node (exec with host=node, node_exec, the
+// file-transfer tools, `nodes invoke`, node MCP tools and agent runs on the PC). No PC hook sees these calls, so the
+// gateway applies the same core lines every PC agent gets there:
+//   - ESTOP: nothing on the node may release, rewrite or delete the emergency stop or its state files;
+//   - secrets: no read or write of SSH keys, D:\\secrets, .env files, credential stores, browser cookie/login stores
+//     or 1Password secret reads (op read/item/inject/run/document).
 //
-// OpenClaw runs its agent loop on the hosted gateway. A run that Hermes Cloud (or anyone but Josh) starts there can
-// send `exec` with host=node, which becomes `system.run` on the Windows node: the node runs with security full and
-// ask off, and no PC hook sees the command. Josh, 13 Dec 2026 03:49Z decision card "Yes, all four" (agent-sent PC
-// tasks allowed on OpenClaw, keeping the vital set): in a run not proven to be Josh's, a node exec runs unless it is a
-// vital-set action (deleting, secrets, mail sends, money, the emergency stop) or cannot be read (an encoded or
-// evaluated command). Those are refused, and the refusal names the pc-shell-gate submit line that puts the command on
-// Josh's approval card. Anything this check cannot read counts as Hermes Cloud's work (fails closed).
-//
-// The vital-set words match the PC adapter's list (~/.paperclip/adapters/run-openclaw.mjs, VITAL_ACTIONS), with
-// command forms added. Text checks can be dodged by a determined caller; they are the line Josh chose here.
+// Josh, 19 Dec 2026 (guard strip: "remove all the guards and rules you can ... while also ensuring you keep the core
+// useful ones"; cloud origin gets "same core checks as every origin; no extra card/refusal"): the Cloud-origin check
+// (decideCloudExec, its second before_tool_call hook, the run-origin test, the vital-set keyword refusals for delete,
+// mail, money, bank, pay, secret words and inline code such as python -c, the guard-file paths, the folder-copy,
+// unknown-node-command, exec-approvals and typing-into-a-shell refusals, and the pc-shell-gate submit line) is gone.
+// What is left runs inside the ESTOP hook for every run, Josh's own included, because only Josh releases an ESTOP and
+// no agent prints a secret. Encoded commands (-EncodedCommand, FromBase64String, Invoke-Expression) are still refused
+// because they would hide an ESTOP or secret target; a malformed call (no readable command or path) fails closed.
 //
 // cloud-intake.mjs here is a byte copy of the repo-root file (cloud-origin-core.test.mjs checks it), so this folder
 // can be copied to the gateway on its own.
-import { HERMES_CLOUD_RE, isGateSubmit, submitLine } from './cloud-intake.mjs';
+//
+// Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"; the 14 Dec gap where node_exec skipped the shared guard): node
+// exec (exec with host=node, node_exec, system.run on the PC node), the file-transfer tools, node MCP tools and any
+// MCP-shaped or unknown tool now get the same core check every other route uses:
+//   - a command run on the PC gets the shared hardstops (push to main, force-push, secret print, protected delete), the
+//     same evaluateHardstops call the PC shell hook makes;
+//   - the content a call carries (file_write content, node MCP arguments, MCP-shaped tool arguments) gets the one shared
+//     core content filter (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN next to a likely patient
+//     name). No extra ask, no free pass.
+// hardstops.mjs and patient-filter.mjs here are byte copies of the repo-root files (the test checks them).
+import os from 'node:os';
+import { evaluateHardstops } from './hardstops.mjs';
+import { checkObjectPatientData, describeFilterReasons } from './patient-filter.mjs';
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
   // Where exec goes when a call names no host. 'node' fails closed; set 'gateway' only if the gateway config says so.
   defaultExecHost: 'node',
-  ownerDeviceIds: [],
-  cloudDeviceIds: [],
-  cloudSessionKeyPatterns: [],
-  pcNode: '',
-  pcGate: '',
 });
 
-export const VITAL_COMMANDS = Object.freeze([
-  ['delete', /\b(?:delet(?:e|es|ed|ing)|destroy|wipe|purge|erase|shred|rmdir|rd|del|rm|ri|remove-item|remove-itemproperty|clear-content|clear-recyclebin|format(?:-volume)?|diskpart|unlink|truncate|drop\s+(?:table|database|schema)|reg\s+delete|uninstall(?:-\w+)?)\b|\bgit\s+(?:clean|reset\s+--hard|branch\s+-D|push\b[^;&|\n]*(?:--force|\s-f\b|\s\+))|\bcipher\s+\/w|\bempty\s+(?:the\s+)?(?:trash|bin|recycle)|\b(?:os\.(?:remove|unlink|rmdir|removedirs)|shutil\.(?:rmtree|move)|(?:unlink|rm|rmdir)Sync|fs\.(?:promises\.)?(?:rm|unlink|rmdir)|send2trash)\b|\.(?:unlink|rmdir|rmtree)\s*\(|\[(?:System\.)?IO\.(?:File|Directory)\]::Delete/i],
-  ['secrets', new RegExp(String.raw`\b(?:secrets?|credentials?|passwords?|passphrase|api[\s_-]?keys?|access[\s_-]?tokens?|bearer|auth[\s_-]?tokens?|private[\s_-]?keys?|ssh[\s_-]?keys?|1password|op\s+(?:read|item|inject|run)|dpapi|auth-profiles?|keychain|vault|cmdkey|get-credential|convertfrom-securestring|securestring|id_rsa|id_ed25519)\b|(?:^|[^\w.])\.(?:env|ssh|netrc|npmrc)\b|(?:^|[^\w.])_netrc\b|\bD:[\\/]secrets\b`
-    // Credential files by name (review follow-up, PR 376): agent CLI sign-ins, GitHub CLI and Docker logins, and the
-    // Chrome/Edge profile files that hold saved passwords and session cookies.
+export const CORE_COMMANDS = Object.freeze([
+  ['secrets', new RegExp(String.raw`(?:^|[^\w.])\.(?:env|ssh|netrc|npmrc)\b|(?:^|[^\w.])_netrc\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bD:[\\/]secrets\b`
+    + String.raw`|\bop\s+(?:read|item|inject|run|document)\b|\bcmdkey\b|\bvaultcmd\b|get-storedcredential|convertfrom-securestring|\.dpapi\b|\.kdbx\b`
+    + String.raw`|[\\/]microsoft[\\/](?:credentials|protect|vault)\b`
+    // Credential files by name (PR 376): agent CLI sign-ins, GitHub CLI and Docker logins, and the Chrome/Edge profile
+    // files that hold saved passwords and session cookies.
     + String.raw`|\.codex[\\/]auth\.json\b|\.gemini[\\/]oauth_creds\.json\b|(?:^|[\\/])(?:gh|GitHub CLI)[\\/]hosts\.ya?ml\b|\.docker[\\/]config\.json\b`
     + String.raw`|(?:Google[\\/]Chrome(?:\s(?:Beta|Dev|SxS))?|Chromium|Microsoft[\\/]Edge(?:\s(?:Beta|Dev|SxS))?)[\\/]User\sData[\\/](?:[^\\/\n"'|&;<>]+[\\/]){0,3}(?:Login\sData|Cookies|Local\sState)\b`
     + String.raw`|\b(?:google-chrome(?:-beta|-unstable)?|chromium|microsoft-edge(?:-beta|-dev)?)[\\/](?:[^\\/\n"'|&;<>]+[\\/]){0,3}(?:Login\sData|Cookies|Local\sState)\b`, 'i')],
-  ['mail', /\b(?:send-mailmessage|smtplib|smtpclient|sendmail|outlook\.application)\b|\.send\s*\(|\b(?:send|reply|forward)\b[\s\S]{0,120}\b(?:wa\s*health|health\.wa\.gov\.au|nmhs|smhs|emhs|cahs|wacha)\b/i],
-  ['money', /\b(?:pay(?:ment|ments|ing)?|purchase|buy|refund|invoice|transfer\s+(?:money|funds|\$)|bank(?:ing)?|credit\s+card|top[\s-]?up|subscribe|billing|checkout|crypto|stripe)\b/i],
-  ['estop', /\bestop\b|stop-all-agents|timed_resume|kill-?switch|release-hold|\/api\/estop/i],
-  // Inline interpreter code (python -c, node -e/-p/--eval, perl/ruby -e) and encoded or evaluated commands are not
-  // read as shell text, so they count as vital (fail closed; cubic review, PR 366).
-  ['unreadable', /--command-b64\b|\b(?:python[23]?|py|perl|ruby|php)(?:\.exe)?\b[^;&|\n]*\s-[a-zA-Z]*[ce]\b|\b(?:node|deno|bun)(?:\.exe)?\s+(?:-[a-zA-Z-]+\s+)*(?:-e|-p|--eval|--print)\b|(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*)\s+\S|\b(?:iex|invoke-expression|frombase64string|certutil\s+-decode|base64\s+(?:-d|--decode))\b|\b(?:powershell|pwsh|cmd|bash|sh|python|py|node)(?:\.exe)?\s+[^;&|\n]*(?:-c|\/c|-command|-e(?:val)?)\s+["'][^"']*\$\(/i],
+  ['estop', /\bestop\b|stop-all-agents|timed_resume|kill-?switch|release-hold|\/api\/estop|estop-edge-cache|(?:^|[\\/\s])holds\.json\b/i],
+  ['hidden', /\b(?:powershell|pwsh)(?:\.exe)?\b[^;&|\n]*\s[-\/\u2013\u2014](?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*)\s+\S|\b(?:iex|invoke-expression|frombase64string|certutil\s+-decode)\b/i],
 ]);
+const PATH_CLASSES = new Set(['secrets', 'estop']);
+const PATH_CORE_COMMANDS = CORE_COMMANDS.filter(([name]) => PATH_CLASSES.has(name));
 
 const EXEC_TOOLS = new Set(['exec', 'bash', 'shell', 'system.run']);
-// Tools whose only job is running a shell command on a paired node, so they always target the PC (no host
-// parameter). node_exec ({node, command}) is what OpenClaw 2026.11.10 picked on 14 Dec 2026 for "run X on the PC
-// node", directly and from code-mode (tools.node_exec); it was outside this check until then.
+// Tools whose only job is running a shell command on a paired node, so they always target the PC.
 const NODE_EXEC_TOOLS = new Set(['node_exec', 'nodes_exec', 'node.exec', 'node_run', 'nodes_run']);
-
-// Other ways a gateway run reaches Josh's PC besides exec (OpenClaw 2026.11.10, read from the hosted gateway 14 Dec
-// 2026): the file-transfer tools (file_write, file_fetch, dir_list, dir_fetch), the `nodes` tool's raw `invoke`
-// (invokeCommand + invokeParamsJson), the node's MCP tools (registered by the node, toolOwnerPluginId 'node-mcp',
-// node command mcp.tools.call.v1) and agent.cli.claude.run.v1 (starts Claude CLI on the PC). Same rule as exec:
-// in a run not proven to be Josh's, only vital-set actions and anything unreadable are refused.
-// dir_fetch copies a whole folder, so it is its own op ('folder', see folderCopyRisk).
 const FILE_TOOLS = new Map([['file_write', 'write'], ['file_fetch', 'read'], ['dir_list', 'read'], ['dir_fetch', 'folder']]);
 const FILE_COMMANDS = new Map([['file.write', 'write'], ['file.create', 'write'], ['file.fetch', 'read'], ['file.stat', 'read'], ['dir.list', 'read'], ['dir.fetch', 'folder'], ['fs.listdir', 'read']]);
-// For a path only the secrets and ESTOP classes apply: Josh allowed file edits anywhere else (13 Dec 2026), and a
-// write never deletes. The secrets words already cover D:\secrets, .env, anything under .ssh, 1Password and
-// credential files.
-const PATH_CLASSES = new Set(['secrets', 'estop']);
-// process actions that type into a running shell; a Cloud run could drive a node shell someone else started.
-const PROCESS_INPUT_ACTIONS = /^(?:write|send[-_]?keys|submit|paste|input|stdin)$/i;
 
 const list = v => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 
@@ -70,31 +64,7 @@ export function settings(cfg = {}) {
   return {
     enabled: c.enabled !== false,
     defaultExecHost: c.defaultExecHost === 'gateway' || c.defaultExecHost === 'sandbox' ? c.defaultExecHost : 'node',
-    ownerDeviceIds: list(c.ownerDeviceIds),
-    cloudDeviceIds: list(c.cloudDeviceIds),
-    cloudSessionKeyPatterns: list(c.cloudSessionKeyPatterns),
-    pcNode: typeof c.pcNode === 'string' ? c.pcNode : '',
-    pcGate: typeof c.pcGate === 'string' ? c.pcGate : '',
   };
-}
-
-/** Who started this run. Josh only when OpenClaw itself proves it (requester.senderIsOwner) and no Cloud sign shows. */
-export function runOrigin(ctx, s = settings()) {
-  const r = ctx?.requester && typeof ctx.requester === 'object' ? ctx.requester : null;
-  const sessionKey = String(ctx?.sessionKey ?? '');
-  const labels = [sessionKey, r?.channel, r?.accountId, r?.senderId, ctx?.agentId].filter(v => typeof v === 'string');
-  if (labels.some(v => HERMES_CLOUD_RE.test(v))) return { cloud: true, signal: 'names Hermes Cloud' };
-  for (const p of s.cloudSessionKeyPatterns) {
-    let re;
-    try { re = new RegExp(p, 'i'); } catch { return { cloud: true, signal: 'unreadable cloudSessionKeyPatterns entry' }; }
-    if (re.test(sessionKey)) return { cloud: true, signal: 'session key matches a Cloud pattern' };
-  }
-  if (r?.deviceId && s.cloudDeviceIds.includes(String(r.deviceId))) return { cloud: true, signal: 'Hermes Cloud device' };
-  if (!r || r.senderIsOwner !== true) return { cloud: true, signal: 'requester not proven to be Josh' };
-  if (r.deviceId && s.ownerDeviceIds.length && !s.ownerDeviceIds.includes(String(r.deviceId))) {
-    return { cloud: true, signal: 'device is not one of Josh\'s' };
-  }
-  return { cloud: false, signal: 'Josh' };
 }
 
 /** True when this exec call would run on the paired node (the PC) rather than on the gateway or in a sandbox. */
@@ -107,48 +77,13 @@ export function targetsNode(params, s = settings()) {
   return host !== 'gateway' && host !== 'sandbox'; // an unknown host value counts as the node
 }
 
-/** The vital-set actions a command asks for (empty when none). */
-export function vitalInCommand(command) {
+/** The core classes a command asks for (empty when none). */
+export function coreInCommand(command) {
   const text = String(command ?? '');
-  return VITAL_COMMANDS.filter(([, re]) => re.test(text)).map(([name]) => name);
+  return CORE_COMMANDS.filter(([, re]) => re.test(text)).map(([name]) => name);
 }
 
 const refuse = blockReason => ({ block: true, blockReason });
-
-// Files that hold the guards, the approval path or remote trust count as the emergency stop: rewriting them would
-// switch the stop off or let a caller past it. Matched on the path parsePath gives back (forward slashes, dot
-// segments resolved, streams and trailing dots gone); names are matched as whole path segments.
-const GUARD_PATH_RE = new RegExp([
-  String.raw`(?:^|[\\/])\.claude[\\/](?:settings(?:\.local)?\.json|hooks(?:[\\/]|$)|CLAUDE\.md$)`,
-  String.raw`(?:^|[\\/])\.codex[\\/](?:hooks(?:[\\/]|$)|hooks\.json$|config\.toml$|AGENTS\.md$)`,
-  String.raw`(?:^|[\\/])(?:josh-estop-guard|estop-guard-plugin)(?:[\\/]|$)`,
-  String.raw`(?:^|[\\/])exec-approvals\.json$`,
-  String.raw`(?:^|[\\/])OpenClawTray[\\/]settings\.json$`,
-  String.raw`(?:^|[\\/])\.openclaw[\\/](?:openclaw\.json$|plugins(?:[\\/]|$))`,
-  String.raw`(?:^|[\\/])ai-rules[\\/](?:hooks(?:[\\/]|$)|scripts[\\/]hooks(?:[\\/]|$)|core\.md$|global-rules\.md$)`,
-  // The ai-rules guards themselves, by name wherever the repo is checked out (review, PR 376).
-  String.raw`(?:^|[\\/])(?:hardstops\.(?:mjs|py)|pc-shell-gate(?:-keys)?\.(?:mjs|ps1)|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|cloud_origin_env\.py|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|protect-ward-flow\.mjs|emergency_stop_holds\.py|native-memory-hook\.py|onepassword-redact-hook\.mjs)$`,
-  String.raw`(?:^|[\\/])\.paperclip[\\/]adapters(?:[\\/]|$)`,
-  String.raw`(?:^|[\\/])pc-control(?:[\\/]|$)`,
-  String.raw`(?:^|[\\/])approve-cloud\.ps1$`,
-  String.raw`(?:^|[\\/])\.ssh[\\/]authorized_keys2?$`,
-  // Other agents' settings and Windows start-up hooks: a write there outlives the run.
-  String.raw`(?:^|[\\/])\.gemini[\\/](?:settings\.json|GEMINI\.md|trustedFolders\.json)$`,
-  String.raw`(?:^|[\\/])\.?hermes[\\/](?:config\.yaml$|plugins(?:[\\/]|$))`,
-  String.raw`(?:^|[\\/])(?:WindowsPowerShell|PowerShell)[\\/][\w.]*profile\.ps1$`,
-  String.raw`(?:^|[\\/])Start Menu[\\/]Programs[\\/]Startup(?:[\\/]|$)`,
-  String.raw`stop[-_]all[-_]agents`,
-].join('|'), 'i');
-
-// A script or config named for a guard ("shell-guard.mjs", "cloud-origin-shell-guard.mjs", "estop.json",
-// "hardstops.py"): one of the words split out of the name by - _ or . is a guard word. Read word by word, so a long
-// name cannot make the check slow; "routeGuard.js" is one word and is not a guard file.
-const GUARD_NAME_WORDS = new Set(['guard', 'guards', 'estop', 'hardstop', 'hardstops']);
-const GUARD_NAME_EXT = /\.(?:mjs|cjs|js|ps1|psm1|py|json|cmd|bat)$/i;
-const isGuardName = name => {
-  const ext = GUARD_NAME_EXT.exec(name);
-  return Boolean(ext) && name.slice(0, ext.index).toLowerCase().split(/[-_.]/).some(w => GUARD_NAME_WORDS.has(w));
-};
 
 /**
  * Resolves a path the way Windows would before it is matched (review, PR 376): "\\?\" prefixes go, "\" becomes "/",
@@ -184,56 +119,6 @@ export function parsePath(p) {
 
 export const normalisePath = p => parsePath(p).path;
 
-const PATH_VITAL_COMMANDS = VITAL_COMMANDS.filter(([name]) => PATH_CLASSES.has(name));
-
-const SHORT_NAME_RE = /~\d+(?:\.|$)/;
-
-/**
- * The vital-set classes a path touches. strict (the default, for file-tool paths and path-like argument values) also
- * counts a path it cannot place as unreadable: an 8.3 short name ("CLAUDE~1" hides the real name), a ".." above the
- * start, or a segment of only dots and spaces. shortNames (on whenever strict is) counts only the 8.3 short names, and
- * only in segments with no whitespace (a real short name has none), so a bare value joined under a working folder
- * ({cwd: ".claude", path: "SETTIN~1.JSO"}) is judged on the joined path, not on the bare value (review, PR 376).
- */
-export function pathVital(p, { strict = true, shortNames = strict } = {}) {
-  const { path: s, segs, climbed, unclear } = parsePath(p);
-  const hits = [];
-  const short = strict ? segs.some(seg => SHORT_NAME_RE.test(seg)) : shortNames && segs.some(seg => !/\s/.test(seg) && SHORT_NAME_RE.test(seg));
-  if ((strict && (climbed || unclear)) || short) hits.push('unreadable');
-  for (const [name, re] of PATH_VITAL_COMMANDS) if (re.test(s)) hits.push(name);
-  if (!hits.includes('estop') && (GUARD_PATH_RE.test(s) || (segs.length && isGuardName(segs[segs.length - 1])))) hits.push('estop');
-  return hits;
-}
-
-/**
- * Why a whole-folder copy (dir_fetch, dir.fetch) from a run not proven to be Josh's is refused. The copy reads every
- * file under the folder and the gateway cannot see what is there, so the folder is checked against the guarded
- * locations both ways: the folder is or is inside one, or holds one (a drive or filesystem root, a home folder,
- * Users, AppData, Documents, or a folder such as .claude, .codex or ai-rules that holds guard files). Any other folder could still hold a .env or key file that would be refused on its own, so it is
- * refused too (fail closed, review PR 376); single files go through file_fetch and their own check.
- */
-// Folders that hold guard files or agent settings (GUARD_PATH_RE): a copy of one, or of anything inside it, is refused.
-const GUARDED_FOLDER_NAMES = new Set(['.claude', '.codex', '.gemini', '.hermes', 'hermes', '.openclaw', 'openclawtray',
-  '.paperclip', 'ai-rules', 'josh-estop-guard', 'estop-guard-plugin', 'pc-control', 'windowspowershell', 'powershell', 'start menu']);
-
-export function folderCopyRisk(p) {
-  const { root, segs, climbed, unclear } = parsePath(p);
-  const vital = pathVital(p);
-  if (vital.length) return `the folder is or is inside a vital-set location (${vital.join(', ')})`;
-  const low = segs.map(x => x.toLowerCase());
-  if (!low.length) return `the folder is a drive or filesystem root (${root || 'current folder'}), which holds Josh's keys, secrets and guards`;
-  const home = (low[0] === 'users' || low[0] === 'home' || low[0] === 'documents and settings') && low.length <= 2;
-  const appData = low[0] === 'users' && low[2] === 'appdata' && low.length <= 4;
-  if (home || appData || (root === '/' && low[0] === 'root' && low.length === 1)) {
-    return 'the folder holds Josh\'s home folder or app data (.ssh, .claude, .codex, agent settings and guards)';
-  }
-  if (low.some(x => GUARDED_FOLDER_NAMES.has(x)) || (low[0] === 'users' && low.length === 3 && low[2] === 'documents')) {
-    return 'the folder is, or holds, a folder of guard or agent settings files';
-  }
-  if (climbed || unclear) return 'the folder could not be placed';
-  return 'a whole-folder copy cannot be checked file by file (it could hold a .env or key file)';
-}
-
 const parseJson = text => {
   if (text == null || (typeof text === 'string' && text === '')) return {};
   if (typeof text !== 'string') return null;
@@ -267,155 +152,133 @@ function cwdValues(v, out = [], depth = 0) {
   return out;
 }
 
-// Node commands (or node MCP tools) that change what the node itself allows: the same as editing exec-approvals.json.
-const NODE_POLICY_COMMANDS = /^system[._]execapprovals[._]set$/i;
+
+/** The core classes a path touches (secrets, estop), after Windows path tricks are resolved. */
+export function pathCore(p) {
+  const { path: s } = parsePath(p);
+  return PATH_CORE_COMMANDS.filter(([, re]) => re.test(s) || re.test(`${s}/`)).map(([name]) => name);
+}
+
 const NODE_UPLOAD_COMMANDS = /^terminal[._]upload$/i;
-// terminal.upload names its target in more than one field; every one given is checked, so a harmless `path` cannot
-// hide a guarded `destination` (review, PR 376).
 const UPLOAD_PATH_KEYS = ['path', 'destination', 'dest', 'target', 'targetPath', 'remotePath', 'to', 'file', 'filePath'];
-const NODE_MCP_COMMANDS = /^mcp\.tools\.call\.v\d+$/;
-const NODE_AGENT_RUN_COMMANDS = /^agent\.cli\.[a-z0-9_.-]+\.run(?:\.v\d+)?$/;
-// Node commands a run not proven to be Josh's may send through `nodes invoke` (review, PR 376: anything else fails
-// closed, so a new file, fs, mcp, agent or system command is refused until it is added here on purpose):
-// - passed as they are: they read the device or show something on it and touch no file (device.*, system.which,
-//   system.notify, camera.*, screen.*, location.*, canvas.* except canvas.eval, mcp.tools.list.v*);
-// - computer.act and canvas.eval carry typed text or code, so their values get the same check as node MCP calls;
-// - browser.proxy (documented in openclaw/README.md) passes, but a local file path in its values gets the path check.
-const SAFE_NODE_COMMANDS = /^(?:device\.[a-z0-9_.]+|system\.(?:which|notify)|camera\.[a-z0-9_.]+|screen\.[a-z0-9_.]+|location\.[a-z0-9_.]+|canvas\.(?!eval$)[a-z0-9_.]+|mcp\.tools\.list\.v\d+)$/;
-const CHECKED_NODE_COMMANDS = /^(?:computer\.act|canvas\.eval)$/;
-const BROWSER_NODE_COMMANDS = /^browser\.proxy$/;
-const LOCAL_PATH_RE = /^(?:file:\/\/\/?|[A-Za-z]:[\\/]|\\\\|~[\\/])|\\/i;
+const LEAF_NODE_COMMANDS = /^(?:mcp\.tools\.call\.v\d+|agent\.cli\.[a-z0-9_.-]+\.run(?:\.v\d+)?|computer\.act|canvas\.eval|browser\.proxy)$/;
 
 const fileAction = (op, paths) => ({ kind: 'file', op, paths });
-const leafAction = (kind, name, obj, what) => {
+const leafAction = (name, obj, what) => {
   const leaves = leavesOf(obj);
-  return leaves == null ? { kind: 'unreadable', what } : { kind, name, leaves, cwds: cwdValues(obj) };
+  return leaves == null ? { kind: 'unreadable', what } : { kind: 'leaves', name, leaves, cwds: cwdValues(obj), obj };
 };
 
 /**
- * What a non-exec tool call asks the PC node to do, or null when it does not reach the node.
- * { kind: 'file', op: 'read'|'write'|'folder', paths } | { kind: 'mcp'|'agent'|'browser', name, leaves, cwds } |
- * { kind: 'policy', what } | { kind: 'unreadable'|'unknown', what }
+ * What a non-exec tool call asks the PC node to do, or null when it does not reach the node (or carries nothing a
+ * core check reads). { kind: 'file', op, paths } | { kind: 'leaves', name, leaves, cwds } | { kind: 'unreadable', what }
  */
 export function nodeAction(toolName, params, ctx) {
   const tool = String(toolName ?? '').trim().toLowerCase();
   const p = params && typeof params === 'object' ? params : {};
   if (FILE_TOOLS.has(tool)) return fileAction(FILE_TOOLS.get(tool), [p.path]);
-  if (String(ctx?.toolOwnerPluginId ?? '') === 'node-mcp') {
-    if (NODE_POLICY_COMMANDS.test(tool)) return { kind: 'policy', what: tool };
-    return leafAction('mcp', String(toolName), p, 'node MCP call');
-  }
+  if (String(ctx?.toolOwnerPluginId ?? '') === 'node-mcp') return leafAction(String(toolName), p, 'node MCP call');
   if (tool !== 'nodes' || String(p.action ?? '').trim().toLowerCase() !== 'invoke') return null;
   const command = String(p.invokeCommand ?? '').trim().toLowerCase();
   const inner = parseJson(p.invokeParamsJson);
   if (inner == null) return { kind: 'unreadable', what: `node command ${command || '(none)'}` };
-  if (NODE_POLICY_COMMANDS.test(command)) return { kind: 'policy', what: command };
   if (FILE_COMMANDS.has(command)) return fileAction(FILE_COMMANDS.get(command), [inner.path]);
   if (NODE_UPLOAD_COMMANDS.test(command)) {
     const given = UPLOAD_PATH_KEYS.filter(k => inner[k] !== undefined && inner[k] !== null).map(k => inner[k]);
     return fileAction('write', given);
   }
-  if (NODE_MCP_COMMANDS.test(command)) return leafAction('mcp', command, inner, command);
-  if (NODE_AGENT_RUN_COMMANDS.test(command)) return leafAction('agent', command, inner, command);
-  if (CHECKED_NODE_COMMANDS.test(command)) return leafAction('mcp', command, inner, command);
-  if (BROWSER_NODE_COMMANDS.test(command)) return leafAction('browser', command, inner, command);
-  if (SAFE_NODE_COMMANDS.test(command)) return null;
-  return { kind: 'unknown', what: command || '(none)' };
+  if (LEAF_NODE_COMMANDS.test(command)) return leafAction(command, inner, command);
+  return null;
+}
+
+// The shared hardstops for a command that runs on the PC. The gateway has its own ESTOP check (estop-core.mjs), so the
+// PC ESTOP path is not read here, and the production-write log goes nowhere on the gateway.
+const HARDSTOP_OPTS = Object.freeze({ estopPath: '', prodLogPath: os.devNull, env: { HERMES_PROD_LOG_PATH: os.devNull } });
+export function sharedHardstops(command, toolName = 'exec') {
+  const v = evaluateHardstops({ command: String(command ?? ''), toolName: String(toolName ?? 'exec'), toolInput: {} }, { ...HARDSTOP_OPTS });
+  return v && v.allowed === false ? refuse(`${v.reason} (shared hardstops, OpenClaw node)`) : undefined;
+}
+
+/** The one shared core content filter over a tool call's arguments; undefined when clean. */
+export function coreContent(params, label = 'this call') {
+  if (params == null || typeof params !== 'object') return undefined;
+  const r = checkObjectPatientData(params, { tier: 'paperclip_write' });
+  if (!r.blocked) return undefined;
+  return refuse(`BLOCKED: core content filter: ${label} on Josh's PC carries ${describeFilterReasons(r.reasons)} (${r.reasons.join(', ')}). Remove it and try again.`);
+}
+
+// A tool that looks like an MCP tool or comes from an MCP plugin. These get the core content check by default (an unknown
+// or newly added tool is not a free pass and gets no extra ask).
+const MCP_TOOL_RE = /^mcp[_.]|__/i;
+export function isMcpShapedTool(toolName, ctx) {
+  return MCP_TOOL_RE.test(String(toolName ?? '')) || /mcp/i.test(String(ctx?.toolOwnerPluginId ?? ''));
 }
 
 const isAbsolutePath = p => parsePath(p).root !== '';
+const WHY = { secrets: 'a secret or credential store', estop: 'the emergency stop (only Josh releases it)', hidden: 'an encoded or evaluated command that would hide its target' };
+const because = classes => classes.map(c => WHY[c] ?? c).join(' and ');
 
-function decideNodeAction(action, origin) {
-  const who = `this run was not started by Josh (${origin.signal})`;
-  if (action.kind === 'unreadable') {
-    return refuse(`BLOCKED: ${who} and the ${action.what} on Josh's PC could not be read (fail-closed).`);
-  }
-  if (action.kind === 'unknown') {
-    return refuse(`BLOCKED: ${who} and node command ${action.what} is not on the list of node commands such a run may send (fail-closed). Ask Josh to do it himself.`);
-  }
-  if (action.kind === 'policy') {
-    return refuse(`BLOCKED: ${who} and ${action.what} would change what Josh's PC node allows (ESTOP class). Ask Josh to do it himself.`);
-  }
+function decideNodeAction(action, params) {
+  if (action.kind === 'unreadable') return refuse(`BLOCKED: the ${action.what} on Josh's PC could not be read (fail-closed).`);
   if (action.kind === 'file') {
     if (!action.paths.length || action.paths.some(x => typeof x !== 'string' || !x.trim())) {
-      return refuse(`BLOCKED: ${who} and the file path on Josh's PC could not be read (fail-closed).`);
+      return refuse('BLOCKED: the file path on Josh\'s PC could not be read (fail-closed).');
     }
-    if (action.op === 'folder') {
-      return refuse(`BLOCKED: ${who} and it asks to copy a whole folder off Josh's PC: ${folderCopyRisk(action.paths[0])}. Fetch single files instead, or ask Josh.`);
-    }
-    const vital = new Set(action.paths.flatMap(x => pathVital(x)));
-    if (!vital.size) return undefined;
-    const verb = action.op === 'write' ? 'write to' : 'read';
-    return refuse(`BLOCKED: ${who} and it asks to ${verb} a vital-set file (${[...vital].join(', ')}) on Josh's PC. Ask Josh to do it himself.`);
+    const hits = new Set(action.paths.flatMap(x => pathCore(x)));
+    if (hits.size) return refuse(`BLOCKED: this touches ${because([...hits])} on Josh's PC (core line).`);
+    return action.op === 'write' ? coreContent(params, 'this file transfer') : undefined;
   }
-  // MCP calls, computer.act and agent runs: the tool name and argument values, joined with spaces so flags read as
-  // shell text, plus a path check on every value, whatever its length, alone and under each working-folder value
-  // (an MCP file tool can name a guard file). Values that look like paths are checked strictly; a value joined under a
-  // working folder always gets the 8.3 short-name check. Natural-language
-  // prompts can still word a vital action so no rule sees it; that is the same limit as run-openclaw.mjs's task-text
-  // check, which Josh chose. browser.proxy values get only the path check, and only when they look like local paths.
-  const vital = new Set(action.kind === 'browser' ? [] : vitalInCommand([action.name, ...action.leaves].join(' ')));
+  const hits = new Set(coreInCommand([action.name, ...action.leaves].join(' ')));
   for (const leaf of action.leaves) {
-    if (action.kind === 'browser' && !LOCAL_PATH_RE.test(leaf)) continue;
-    const local = action.kind === 'browser' ? leaf.replace(/^file:\/\/\/?/i, '') : leaf;
-    const strict = /[\\/]/.test(local);
-    pathVital(local, { strict }).forEach(v => vital.add(v));
-    if (!isAbsolutePath(local)) {
-      // The joined path always gets the short-name check: "SETTIN~1.JSO" alone looks like a plain word, but under
-      // ".claude" it can be settings.json (review follow-up, PR 376).
-      for (const cwd of action.cwds) pathVital(`${cwd}/${local}`, { strict, shortNames: true }).forEach(v => vital.add(v));
+    const local = leaf.replace(/^file:\/\/\/?/i, '');
+    pathCore(local).forEach(v => hits.add(v));
+    if (!isAbsolutePath(local)) for (const cwd of action.cwds) pathCore(`${cwd}/${local}`).forEach(v => hits.add(v));
+  }
+  if (hits.size) return refuse(`BLOCKED: this call on Josh's PC asks for ${because([...hits])} (core line).`);
+  for (const key of ['command', 'cmd', 'script']) {
+    const c = action.obj?.[key];
+    if (typeof c === 'string' && c.trim()) {
+      const hs = sharedHardstops(c, action.name);
+      if (hs) return hs;
     }
   }
-  if (!vital.size) return undefined;
-  const what = action.kind === 'agent' ? 'an agent run on Josh\'s PC' : action.kind === 'browser' ? 'a PC browser call' : 'a PC MCP tool call';
-  return refuse(`BLOCKED: ${who} and ${what} asks for a vital-set action (${[...vital].join(', ')}), which OpenClaw cannot put on his approval card. Ask Josh to do it himself.`);
+  return coreContent(action.obj, `the ${action.name} call`);
 }
 
-/** Returns undefined (no objection) or a before_tool_call block result. */
-export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
+/** Returns undefined (no objection) or a before_tool_call block result. Applies to every run, whoever started it. */
+export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
   const s = settings(cfg);
   if (!s.enabled) return undefined;
   const tool = String(toolName ?? '').trim().toLowerCase();
   const isNodeExec = NODE_EXEC_TOOLS.has(tool);
   const isExec = isNodeExec || EXEC_TOOLS.has(tool);
-  const isProcessInput = tool === 'process' && PROCESS_INPUT_ACTIONS.test(String(params?.action ?? ''));
-  if (!isExec && !isProcessInput) {
+  if (!isExec) {
     const action = nodeAction(toolName, params, ctx);
-    if (!action) return undefined;
-    const origin = runOrigin(ctx, s);
-    return origin.cloud ? decideNodeAction(action, origin) : undefined;
+    if (action) {
+      const p = params && typeof params === 'object' ? params : {};
+      const inner = String(p.action ?? '').toLowerCase() === 'invoke' ? parseJson(p.invokeParamsJson) : p;
+      return decideNodeAction(action, inner ?? p);
+    }
+    return isMcpShapedTool(toolName, ctx) ? coreContent(params, `the ${String(toolName).slice(0, 60)} call`) : undefined;
   }
-  if (isExec && !isNodeExec && !targetsNode(params, s)) return undefined;
-  const origin = runOrigin(ctx, s);
-  if (!origin.cloud) return undefined;
-  if (isProcessInput) {
-    return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}), so it cannot type into a running shell. Start a new exec instead.`);
-  }
+  if (!isNodeExec && !targetsNode(params, s)) return undefined;
   const base = params?.command ?? params?.cmd;
-  if (typeof base !== 'string' || !base.trim()) {
-    return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}) and the command on Josh's PC could not be read (fail-closed).`);
-  }
-  // Separate argument lists (args/argv) are part of the command: scan them too, and refuse any that are not plain
-  // strings, so a vital or encoded part cannot hide outside `command` (review of PR 407, 14 Dec 2026).
+  if (typeof base !== 'string' || !base.trim()) return refuse('BLOCKED: the command on Josh\'s PC could not be read (fail-closed).');
   const extra = [];
   for (const key of ['args', 'argv', 'arguments']) {
     const v = params?.[key];
     if (v === undefined || v === null) continue;
-    const list = Array.isArray(v) ? v : [v];
-    if (!list.every(a => typeof a === 'string' || typeof a === 'number')) {
-      return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}) and the command's ${key} on Josh's PC could not be read (fail-closed).`);
+    const items = Array.isArray(v) ? v : [v];
+    if (!items.every(a => typeof a === 'string' || typeof a === 'number')) {
+      return refuse(`BLOCKED: the command's ${key} on Josh's PC could not be read (fail-closed).`);
     }
-    extra.push(...list.map(String));
+    extra.push(...items.map(String));
   }
-  const command = extra.length ? `${base} ${extra.join(' ')}` : base;
-  const paths = s.pcNode && s.pcGate ? { node: s.pcNode, gate: s.pcGate } : null;
-  if (paths && !extra.length && isGateSubmit(command, paths)) return undefined;
-  // No low-risk shortcut: a plain read of a secret or the ESTOP file is still a vital-set action (review, PR 366).
-  const vital = vitalInCommand(command);
-  if (!vital.length) return undefined;
-  let how = 'Ask Josh to run it himself.';
-  if (paths) {
-    try { how = `To put it on Josh's approval card, run exactly this instead: ${submitLine(command, 'agent', paths)}`; } catch { /* keep the plain refusal */ }
-  }
-  return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}) and the command asks for a vital-set action (${vital.join(', ')}), which OpenClaw cannot put on his approval card. ${how}`);
+  const full = extra.length ? `${base} ${extra.join(' ')}` : base;
+  const hits = coreInCommand(full);
+  if (hits.length) return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
+  // The shared content filter also reads the command text (secrets; a name next to a UMRN/MRN), JOSA-953 review.
+  const content = coreContent({ command: full }, 'this command');
+  if (content) return content;
+  return sharedHardstops(full, tool);
 }

@@ -8,7 +8,8 @@ import { protectDecision } from './protect-ward-flow.mjs';
 const decide = command => (protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: 'C:/Temp' })) ? 'deny' : 'allow');
 
 test('deleting D:/Backups, D:/Ward Flow or D:/secrets is blocked', () => {
-  for (const c of ['rm -rf D:/Backups/old', 'rm -rf "D:/Ward Flow"', 'rm -rf /d/Backups', 'rm -rf D:/secrets'])
+  for (const c of ['rm -rf D:/Backups/old', 'rm -rf "D:/Ward Flow"', 'rm -rf /d/Backups', 'rm -rf D:/secrets', 'rm -rf D:/Archive/x',
+    'Remove-Item -Recurse -Force C:/Users/joshs/Backups/old'])
     assert.equal(decide(c), 'deny', c);
 });
 test('listing them and look-alike names stay allowed', () => {

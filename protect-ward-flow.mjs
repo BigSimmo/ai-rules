@@ -86,7 +86,7 @@ const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$
 const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
-const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
+const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
 // page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
@@ -119,7 +119,7 @@ function stripProse(text, shell) {
   return text;
 }
 // Reversible, version-controlled changes that read like deletions.
-const REVERSIBLE = [[/git\s+worktree\s+(remove|prune)(?![^;&|\n]*(\s-f\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
+const REVERSIBLE = [[/git\s+worktree\s+(remove|prune)(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
 // syntax error there, which made the advertised override unusable from the PowerShell tool.
 const OVERRIDE = /^\s*(CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/;
@@ -128,6 +128,12 @@ const WORKTREE_REASON = 'BLOCKED: this command deletes or moves a whole git work
 const PROTECTED_REASON = 'BLOCKED: this command deletes or moves a protected root: Josh\'s Backups, D:/secrets, D:/Backups, D:/Archive, a Claude memory folder, BasicMemory, the rule master (ai-rules, global-rules.md), or a local-only folder with no git copy (D:/Ward Flow, D:/Ward-Flow-Mockups, D:/CarePlanHandoff). These have no remote copy to restore from.';
 const BRANCH_REASON = 'BLOCKED: this deletes a branch whose commits exist on no other branch or remote (or the hook could not confirm that they do). Unpushed commits deleted with the branch are unrecoverable in practice. Push the branch first, or for a remote branch run `git fetch` and make sure its commits are on another branch.';
 const DISCARD_REASON = 'BLOCKED: this git command would throw away uncommitted work (git clean with files to remove, reset --hard with local changes, or a whole-folder checkout/restore over modified files), or the hook could not check. Commit, stash or back up the changes first. Restoring a single named file is allowed.';
+// Josh, 19 Dec 2026 (guard strip: "remove all the guards and rules you can ... while also ensuring you keep the core
+// useful ones"): the worktree, branch-delete and discard-work checks, the guard-file and tripwire asks, the Edge Hub
+// offline pause and the production-window switch refusal are off by default. HARDSTOPS_STRICT=1 (the one-step undo)
+// turns every one of them back on. ESTOP, protected roots (Backups, ai-rules incl .git, D:/secrets, memory, D:/Archive,
+// Ward Flow) and Ward/PsychSift isolation are core and never depend on this switch.
+const STRICT = () => process.env.HARDSTOPS_STRICT === '1';
 const OVERRIDE_NOTE = ' Ask the user before deleting any of this, and say exactly what would be lost. If they explicitly approve, re-run the command prefixed with CLAUDE_ALLOW_PROTECTED_DELETE=1 (in PowerShell: $env:CLAUDE_ALLOW_PROTECTED_DELETE=1; ) — never by editing or disabling this hook. THE OVERRIDE MUST BE THE VERY FIRST TOKEN OF THE COMMAND: the check is anchored, so a leading "cd ...;" defeats it and the refusal repeats. Use an absolute path instead of cd-ing first. If this is inert test or example text rather than a real deletion, save it in a test file and run that file instead of passing it inline; do not use the override for that.';
 
 const lines = text => text.split(/\r?\n/);
@@ -895,7 +901,8 @@ export function classifyToolRisk(rawOrPayload) {
       || /\b(?:bu-session|colab\s+run|gcloud\s+run\s+jobs\s+execute|gcloud\s+billing)/i.test(command)) {
     actionClass = 'spend';
   } else if (STRUCTURED_DESTRUCTIVE.test(toolName)
-      || (command && (anyLine(command, DESTRUCTIVE) || /\b(?:git\s+push|cf\s+deploy|wrangler\s+deploy|railway\s+up)\b/i.test(command)))) {
+      || (command && (anyLine(command, DESTRUCTIVE) || (STRICT() && /\b(?:git\s+push|cf\s+deploy|wrangler\s+deploy|railway\s+up)\b/i.test(command))))) {
+    // 19 Dec 2026 guard strip: git push, cf/wrangler deploy and railway up count as "delete" only under HARDSTOPS_STRICT=1.
     actionClass = 'delete';
   }
   return { actionClass, isUnattended };
@@ -910,8 +917,11 @@ function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionCla
   }
   if (!exists) {
     if (process.env.ESTOP_EDGE_REQUIRED === '1') {
-      warn('WARNING: Edge Hub ESTOP cache missing while ESTOP_EDGE_REQUIRED=1; ordinary work continues, unattended send/spend/delete is paused.');
-      if (isUnattended || ['send', 'spend', 'delete'].includes(actionClass)) {
+      // 19 Dec 2026 guard strip: alert only, unless HARDSTOPS_STRICT=1.
+      warn(STRICT()
+        ? 'WARNING: Edge Hub ESTOP cache missing while ESTOP_EDGE_REQUIRED=1; ordinary work continues, unattended send/spend/delete is paused.'
+        : 'WARNING: Edge Hub ESTOP cache missing while ESTOP_EDGE_REQUIRED=1; work continues (alert only). The local ESTOP is still enforced.');
+      if (STRICT() && (isUnattended || ['send', 'spend', 'delete'].includes(actionClass))) {
         return 'BLOCKED: Edge Hub ESTOP unreachable (cache missing); unattended send/spend/delete paused until connectivity returns or Josh overrides.';
       }
     }
@@ -949,8 +959,12 @@ function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionCla
   const staleMs = now - lastOkMs;
   if (staleMs >= ESTOP_OFFLINE_PAUSE_MS) {
     const mins = Math.max(5, Math.floor(staleMs / 60_000));
-    warn(`WARNING: Edge Hub ESTOP unreachable for ${mins}m; ordinary work continues, unattended send/spend/delete is paused.`);
-    if (isUnattended || ['send', 'spend', 'delete'].includes(actionClass)) {
+    // 19 Dec 2026 guard strip: an offline Edge Hub is an alert only, unless HARDSTOPS_STRICT=1. A cached active ESTOP
+    // (above), a corrupt cache and the local ESTOP file still block.
+    warn(STRICT()
+      ? `WARNING: Edge Hub ESTOP unreachable for ${mins}m; ordinary work continues, unattended send/spend/delete is paused.`
+      : `WARNING: Edge Hub ESTOP unreachable for ${mins}m; work continues (alert only). The local ESTOP is still enforced.`);
+    if (STRICT() && (isUnattended || ['send', 'spend', 'delete'].includes(actionClass))) {
       return `BLOCKED: Edge Hub ESTOP unreachable for >=5 min (${mins}m); unattended send/spend/delete paused until connectivity returns or Josh overrides.`;
     }
   }
@@ -1128,7 +1142,9 @@ export function estopDecision(rawOrPayload, opts = {}) {
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
   // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
-  for (const text of texts) {
+  // 19 Dec 2026 guard strip: the production-window switch refusal applies only under HARDSTOPS_STRICT=1.
+  const prodStrict = STRICT();
+  for (const text of prodStrict ? texts : []) {
     const strippedText = text.replace(/["'\\]/g, '');
     if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(strippedText)) continue;
     const nested = [...text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)]
@@ -1148,7 +1164,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
-      if (PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
+      if (prodStrict && PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
         return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
       }
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
@@ -1308,6 +1324,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
 
     // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
     // that throw away uncommitted work.
+    // Kept on 19 Dec 2026 (guard strip): losing unpushed or uncommitted work is an irreversible delete (core 7).
     if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
     let scan = commandText;
@@ -1929,7 +1946,8 @@ export function shellStatementWriteTargets(command, shell, depth = 0) {
   }
   return [...targets];
 }
-// Accepting a change, re-baselining or pausing the tripwire is Josh's decision (lane B review, 21 Nov 2026).
+// Accepting a change, re-baselining or pausing the tripwire was Josh's decision (lane B review, 21 Nov 2026). Since the
+// 19 Dec 2026 guard strip agents may run -Accept, -Init and -PauseHours (deploy runs -Accept); HARDSTOPS_STRICT=1 restores it.
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
@@ -1956,7 +1974,7 @@ export function guardShellDecision(command, shell, cwd) {
   let effectiveCwd = cwd;
   let provenRedirectCwd = flat ? cwd : null;
   for (const stmt of body) {
-    if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
+    if (STRICT() && TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
     const shellCwd = effectiveCwd;
     let stmtCwd = shellCwd;
     const redirects = [];
@@ -2024,9 +2042,57 @@ export function guardShellDecision(command, shell, cwd) {
 }
 const GUARD_REASON = target => `GUARD FILE: this changes ${target}, which is on Josh's approved guard list (agent-estate/tripwire/guards.json). Guard files change only with Josh's yes in this conversation and a snapshot first. Do not retry it another way (shell, script, copy, git) and do not edit the hook or the list to get past this.`;
 const BACKUPS_WRITE_REASON = target => `BACKUPS: this overwrites the existing file ${target} inside Backups. Backups keep the only copy of past work, so overwriting needs Josh's yes. Write a new file beside it instead, or ask.`;
-/** Stage 1.7 ask-gate. Returns { reason } when the call changes a guard file or overwrites a file in
- *  Backups, else null. The host decides what to do: Claude Code asks Josh; Codex denies. */
+const WA_PERMISSIONS_RE = /(?:^|\/)healthwa\/+PERMISSIONS\.md$/i;
+const WA_PERMISSIONS_REASON = target => `WA HEALTH PERMISSIONS: this changes ${target}, the record of the WA Health mail permissions (draft-only). It changes only with Josh's yes in this conversation.`;
+
+/** Stage 1.7 ask-gate. Returns { reason } when the call needs Josh's yes, else null. The host decides what to do:
+ *  Claude Code asks Josh; Codex denies.
+ *  Josh, 19 Dec 2026 (guard strip): guard files are no longer an ask by default. Guard changes reach main through
+ *  reviewed PRs and live copies are updated by deploy (which runs guard-tripwire.ps1 -Accept). Still asked by default:
+ *  overwriting an existing file in Backups (a protected root, core 7) and the WA Health permission record
+ *  healthwa/PERMISSIONS.md (it records the WA Health draft-only line, core 4). HARDSTOPS_STRICT=1 restores the full
+ *  guard-file ask. */
 export function guardFileDecision(raw) {
+  return STRICT() ? strictGuardFileDecision(raw) : coreGuardFileDecision(raw);
+}
+
+function coreGuardFileDecision(raw) {
+  let payload; try { payload = JSON.parse(raw); } catch { return null; }
+  if (!payload || typeof payload !== 'object') return null;
+  const tool = String(payload.tool_name ?? payload.toolName ?? '').replace(/^functions\./, '');
+  const input = payload.tool_input ?? payload.toolInput;
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : null;
+  const fileTool = tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool;
+  if (FILE_TOOLS.test(fileTool) && input && typeof input === 'object') {
+    const target = input.TargetFile ?? input.target_file ?? input.Path ?? input.file_path ?? input.notebook_path ?? input.path ?? input.file;
+    if (typeof target !== 'string') return null;
+    const abs = absolutePath(target, cwd) ?? target;
+    const real = realPathFor(abs);
+    if ([target, abs, real].some(v => v && WA_PERMISSIONS_RE.test(String(v).replaceAll('\\', '/')))) return { reason: WA_PERMISSIONS_REASON(abs) };
+    if (/^(?:write|write_file|write_to_file)$/i.test(fileTool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
+    return null;
+  }
+  if (tool === 'apply_patch') {
+    const text = typeof input === 'string' ? input : jqText(input?.command ?? input?.input ?? input?.patch ?? '');
+    for (const m of text.matchAll(/^\s*\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$/gm)) {
+      if (WA_PERMISSIONS_RE.test(m[1].replaceAll('\\', '/'))) return { reason: WA_PERMISSIONS_REASON(m[1]) };
+    }
+    return null;
+  }
+  if ((EXECUTION_TOOL.test(tool) || DESKTOP_PROCESS_INPUT.test(tool)) && input && typeof input === 'object') {
+    const { command } = executionCommandInput(input, {processInput: DESKTOP_PROCESS_INPUT.test(tool)});
+    const shell = inspectionShellKind(tool, input);
+    const prepared = prepareCommandForInspection(String(command ?? ''), false, shell);
+    const text = `${prepared.stripped}\n${prepared.executable}`;
+    const named = `${text}\n${deobfuscateShell(text, shell)}`.replaceAll('\\', '/');
+    if (!/healthwa\/+PERMISSIONS\.md/i.test(named)) return null;
+    const hit = guardShellDecision(text, shell, input.workdir ?? input.cwd ?? cwd);
+    if (hit) return { reason: WA_PERMISSIONS_REASON(hit) };
+  }
+  return null;
+}
+
+function strictGuardFileDecision(raw) {
   let payload; try { payload = JSON.parse(raw); } catch { return null; }
   if (!payload || typeof payload !== 'object') return null;
   const tool = String(payload.tool_name ?? payload.toolName ?? '').replace(/^functions\./, '');
@@ -2464,6 +2530,8 @@ function pathspecDiscards(dir, specs) {
 
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
+  // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
+  // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
   let i = 0, dir = cwd;
   gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {

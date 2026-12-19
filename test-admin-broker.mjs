@@ -24,7 +24,8 @@ const exec = c => { ran.push(c); return { code: 0, stdout: 'done', stderr: '' };
 // the file as it is now, the way an agent copies it from show.
 const shaOf = (id, e = env) => m.readRequestFile(id, e)?.requestSha256 ?? '';
 const apv = (id, key, o = {}) => m.approve(id, key, { requestSha256: shaOf(id, o.env ?? env), ...o });
-const aic = (id, o = {}) => m.approveInChat(id, { requestSha256: shaOf(id, o.env ?? env), ...o });
+// F230: the approving agent must be named and differ from the requester; helpers default to a second agent.
+const aic = (id, o = {}) => m.approveInChat(id, { requestSha256: shaOf(id, o.env ?? env), by: 'second-agent', ...o });
 
 t('plain admin command is accepted and filed', () => {
   const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'printer stuck', by: 'codex', env });
@@ -49,12 +50,27 @@ t('agents are refused the admin key file by hardstops', () => {
   assert.equal(r.allowed, false);
   assert.equal(r.code, 'PROD_KEY_BLOCKED');
 });
-t('guard, hook, tripwire and helper changes are refused (Lane 2 needs exact words)', () => {
-  for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
-    'Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs', 'icacls C:\\ProgramData /grant Everyone:F',
-    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP']) {
-    assert.equal(m.createRequest(c, { env }).ok, false, c);
+// Josh, 19 Dec 2026 (guard strip): guard, hook and tripwire commands are no longer refused; the helper itself, ESTOP and
+// the approval keys still are, and broad permission changes on system folders are held for Josh.
+t('helper, ESTOP and approval-key changes are refused; guard, hook and tripwire commands are filed', () => {
+  const env2 = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-1') };
+  for (const c of ['Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs',
+    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP', 'powershell -File C:\\x\\stop-all-agents.ps1 -Release', 'Get-Content C:\\x\\admin-approval.key']) {
+    assert.equal(m.createRequest(c, { env: env2 }).ok, false, c);
   }
+  for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
+    'Register-ScheduledTask -TaskName made-up -Action $a', 'icacls C:\\ProgramData /grant Everyone:F']) {
+    assert.equal(m.createRequest(c, { env: env2 }).ok, true, c);
+  }
+  assert.ok(m.autoHoldReason('icacls C:\\ProgramData /grant Everyone:F'), 'system-folder permission changes are held for Josh');
+});
+t('long commands are filed; only a chat approval (Josh reads it) keeps the length limit', () => {
+  const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1', HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-2') };
+  const r = m.createRequest('Write-Output ' + 'a'.repeat(m.MAX_COMMAND_CHARS + 10), { env: e2 });
+  assert.ok(r.ok, r.reason);
+  const a = m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', by: 'second-agent', env: e2 });
+  assert.equal(a.ok, false);
+  assert.match(a.reason, /longer than/);
 });
 t('key and state paths cannot be moved outside tests', () => {
   const live = { HERMES_ADMIN_KEY_FILE: 'C:/elsewhere/k.txt', HERMES_ADMIN_BROKER_DIR: 'C:/elsewhere', LOCALAPPDATA: 'C:/Users/j/AppData/Local', ProgramData: 'C:/ProgramData' };
@@ -231,7 +247,7 @@ t('chat approval: his words in chat run the command once (no Telegram)', () => {
   assert.ok(r.ok, r.reason);
   assert.equal(aic(r.id, { quote: '', where: 'Claude app 20:00', env: e2 }).ok, false);
   assert.equal(aic(r.id, { quote: 'yes run it', where: '', env: e2 }).ok, false);
-  assert.ok(aic(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'claude', env: e2 }).ok);
+  assert.ok(aic(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'codex', env: e2 }).ok);
   const before = ran.length;
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, true);
@@ -295,17 +311,21 @@ t('auto mode: a queue of requests all run, one per broker run, none stranded', (
   }
   assert.equal(done.size, 18);
 });
-t('auto mode holds security-lowering, account, disk, remote-access and restart commands', () => {
+t('auto mode holds core commands: Defender, firewall, accounts, disks, remote access and Tailscale', () => {
   const ea = autoEnv();
+  // Josh, 19 Dec 2026 (guard strip): UAC, execution policy and restart/shutdown are no longer held.
+  for (const c of ['Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
+    'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -r -t 0', 'Set-ExecutionPolicy RemoteSigned -Scope LocalMachine']) {
+    assert.equal(m.autoHoldReason(c), '', c);
+  }
   for (const c of ['Set-MpPreference -DisableRealtimeMonitoring $true', 'Set-NetFirewallProfile -All -Enabled False',
     'netsh advfirewall set allprofiles state off', 'net localgroup administrators dot-agent /add', 'New-LocalUser x',
-    'Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
-    'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'Restart-Computer -Force',
-    'shutdown /r /t 0', 'Stop-Service WinDefend', 'sc.exe config WinDefend start= disabled', 'Set-Service -Name MpsSvc -StartupType Disabled',
+    'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'tailscale down', 'Stop-Service Tailscale',
+    'notepad C:\\ProgramData\\ssh\\sshd_config', 'vssadmin delete shadows /all', 'Stop-Service WinDefend', 'sc.exe config WinDefend start= disabled', 'Set-Service -Name MpsSvc -StartupType Disabled',
     'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" /v DisableAntiSpyware /t REG_DWORD /d 1',
     'netsh firewall set opmode disable', 'Disable-NetFirewallRule -All', 'New-LocalGroup x', 'Disable-LocalUser joshs', 'Rename-LocalUser a b',
     'net.exe user x /add', 'New-Partition -DiskNumber 1 -UseMaximumSize', 'Resize-Partition -DriveLetter C -Size 10GB',
-    'Set-Service TermService -StartupType Automatic', 'shutdown.exe -r -t 0']) {
+    'Set-Service TermService -StartupType Automatic']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = m.createRequest(c, { env: ea });
     if (!r.ok) continue; // refused outright by the vital hardstops is fine too
@@ -316,7 +336,8 @@ t('auto mode holds security-lowering, account, disk, remote-access and restart c
 });
 t('auto mode: a forged auto approval for a held command is refused; off switch and ESTOP win', () => {
   const ea = autoEnv();
-  const r = m.createRequest('Restart-Computer', { env: ea });
+  const r = m.createRequest('New-LocalUser made-up', { env: ea });
+  assert.ok(r.ok, r.reason);
   writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
     JSON.stringify({ id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' }));
   const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
@@ -335,7 +356,15 @@ t('auto mode: a forged auto approval for a held command is refused; off switch a
   assert.equal(st, undefined); // ESTOP: checkCommand fails, so it is never auto-approved
   assert.equal(existsSync(path.join(ea3.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r3.id}.json`)), false);
 });
-t('auto mode still refuses guard changes and hidden commands at filing', () => {
+t('auto mode is on by default outside tests; the admin-only off marker switches it off', () => {
+  const pd = path.join(tmp, 'pd-auto');
+  mkdirSync(path.join(pd, 'AgentAdminBroker'), { recursive: true });
+  const live = { ProgramData: pd };
+  assert.equal(m.autoApproveEnabled(live), true);
+  writeFileSync(path.join(pd, 'AgentAdminBroker', m.AUTO_OFF_MARKER), 'off');
+  assert.equal(m.autoApproveEnabled(live), false);
+});
+t('auto mode still refuses helper changes and hidden commands at filing', () => {
   const ea = autoEnv();
   assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: ea }).ok, false);
   assert.equal(m.createRequest('iex (gc a.ps1)', { env: ea }).ok, false);
@@ -365,14 +394,14 @@ t('card-tap quote (Josh, 14 Dec 2026) is accepted by approve-in-chat; an empty q
   const shown = m.readRequestFile(r.id, e).requestSha256;
   const quote = `[card card_abc123 2026-12-14 22:30 AWST] Run Restart-Service -Name Spooler (hash ${shown.slice(0, 12)})? -> Approve`;
   assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote: ' ', where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, false);
-  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote, where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, true);
+  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote, where: 'Claude app card, 2026-12-14 22:30 AWST', by: 'second-agent', env: e }).ok, true);
 });
 t('(a) request rewritten after show: approve-in-chat with the shown sha256 is refused', () => {
   const e = bindEnv();
   const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
   const shown = m.readRequestFile(r.id, e).requestSha256; // what admin.mjs show printed beside the command
   swap(e, r.id, 'Stop-Computer -Force');
-  const y = m.approveInChat(r.id, { requestSha256: shown, quote: 'yes', where: 'chat', env: e });
+  const y = m.approveInChat(r.id, { requestSha256: shown, quote: 'yes', where: 'chat', by: 'second-agent', env: e });
   assert.equal(y.ok, false);
   assert.match(y.reason, /changed since it was shown/);
   assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
@@ -479,7 +508,7 @@ t('(d) normal flow through the CLI: request, show, approve-in-chat --sha256, run
   assert.equal(shown.command, 'Restart-Service -Name Themes');
   assert.match(shown.request_sha256, /^[a-f0-9]{64}$/);
   assert.ok(filed.stdout.includes(shown.request_sha256));
-  const ok = admin('approve-in-chat', id, '--sha256', shown.request_sha256.toUpperCase(), '--quote', 'yes run it', '--where', 'Claude app, test');
+  const ok = admin('approve-in-chat', id, '--sha256', shown.request_sha256.toUpperCase(), '--quote', 'yes run it', '--where', 'Claude app, test', '--by', 'second-agent');
   assert.equal(ok.status, 0, ok.stdout);
   const appr = JSON.parse(readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${id}.json`), 'utf8'));
   assert.equal(appr.request_sha256, shown.request_sha256);
@@ -549,5 +578,105 @@ t('requests\\ is create-only for Josh\'s account; approvals\\ and denials\\ unch
 t('bad ids are rejected', () => {
   assert.equal(m.readRequest('../../x', env), null);
   assert.equal(existsSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', '..')), true);
+});
+console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);
+
+t('F230: an agent cannot approve its own request in chat; a second agent can', () => {
+  const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-f230-a'), ADMIN_CHAT_APPROVALS: '1' };
+  mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true });
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'Claude-Code', env: e });
+  assert.ok(r.ok, r.reason);
+  const base = { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', env: e };
+  for (const by of ['Claude-Code', 'claude-code', '  CLAUDE-CODE ', '\u{1F4BB} claude-code']) {
+    const x = m.approveInChat(r.id, { ...base, by });
+    assert.equal(x.ok, false, by);
+    assert.match(x.reason, /self-approval/);
+  }
+  const none = m.approveInChat(r.id, { ...base });
+  assert.equal(none.ok, false);
+  assert.match(none.reason, /different agent/);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', r.id + '.json')), false);
+  assert.equal(m.approveInChat(r.id, { ...base, by: 'codex' }).ok, true);
+});
+t('F230: the signed approval also refuses the requester naming itself', () => {
+  const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-f230-b') };
+  mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true });
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'hermes', env: e });
+  assert.ok(r.ok, r.reason);
+  const x = m.approve(r.id, KEY, { requestSha256: r.requestSha256, by: 'Hermes', env: e });
+  assert.equal(x.ok, false);
+  assert.match(x.reason, /self-approval/);
+  assert.equal(m.approve(r.id, KEY, { requestSha256: r.requestSha256, by: 'claude', env: e }).ok, true);
+});
+
+// Josh, 19 Dec 2026 17:51 AWST (plan Q25 "yes, automatic checker", JOSA-953 a): routine commands pass the automatic checker with no
+// wait; only risky ones (security settings, accounts, remote access) wait for a DIFFERENT agent; nobody approves their own request.
+const RISKY = 'Set-NetFirewallProfile -Profile Public -Enabled False';
+const tieredEnv = tag => { const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `broker-tier-${tag}`), ADMIN_AUTO_APPROVE: '1', ADMIN_CHAT_APPROVALS: '1' }; mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true }); return e; };
+t('tier: a routine command passes the automatic checker with no wait and no second agent', () => {
+  const e = tieredEnv('routine');
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'codex', env: e });
+  assert.ok(r.ok, r.reason);
+  assert.equal(m.autoHoldReason('Restart-Service -Name Spooler'), '');
+  const out = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, true);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e }).ok, false); // already ran
+});
+t('tier: a routine command is refused an agent approval (the checker handles it)', () => {
+  const e = tieredEnv('routine2');
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'codex', env: e });
+  const x = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e });
+  assert.equal(x.ok, false);
+  assert.match(x.reason, /routine/);
+});
+t('tier: a risky command waits, and runs only after a different agent approves it', () => {
+  const e = tieredEnv('risky');
+  const r = m.createRequest(RISKY, { by: 'codex', env: e });
+  assert.ok(r.ok, r.reason);
+  assert.ok(m.autoHoldReason(RISKY));
+  assert.deepEqual(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).filter(o => o.id === r.id), []); // waits: nothing runs
+  assert.match(m.requestState(r.id, e).state, /different agent/);
+  const ok = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude-code', where: 'Paperclip JOSA-953', env: e });
+  assert.equal(ok.ok, true, ok.reason);
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, true);
+});
+t('tier: self-approval of a risky command is refused, in the helper and in the broker', () => {
+  const e = tieredEnv('self');
+  const r = m.createRequest(RISKY, { by: 'Codex', env: e });
+  for (const by of ['codex', ' CODEX ', '\u{1F4BB} codex', '']) {
+    const x = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by, where: 'JOSA-953', env: e });
+    assert.equal(x.ok, false, JSON.stringify(by));
+  }
+  // A hand-written agent approval naming the requester is refused again when the broker runs.
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'agent', by: 'codex', where: 'x' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
+  const out = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /self-approval/);
+});
+t('tier: a risky command no second agent has approved is refused (never auto-approved)', () => {
+  const e = tieredEnv('none');
+  const r = m.createRequest(RISKY, { by: 'codex', env: e });
+  for (let i = 0; i < 2; i++) assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).some(o => o.id === r.id && o.ran), false);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
+  // A forged auto approval for a risky command is refused too.
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, false);
+});
+t('tier review: no --by on the request, auto mode off, no where, look-alike names and long TTL', () => {
+  const e = tieredEnv('review');
+  const anon = m.createRequest(RISKY, { env: e });
+  assert.equal(m.approveByAgent(anon.id, { requestSha256: anon.requestSha256, by: 'claude', where: 'JOSA-953', env: e }).ok, false);
+  const r = m.createRequest(RISKY + ' ', { by: 'claude-code', env: e });
+  for (const by of ['claude code', 'claudecode', 'Claude_Code']) assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by, where: 'x', env: e }).ok, false, by);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'codex', where: ' ', env: e }).ok, false);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'codex', where: 'x', env: { ...e, ADMIN_AUTO_APPROVE: '0' } }).ok, false);
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'agent', by: 'codex' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec)); // no where
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, false);
+  const long = m.createRequest(RISKY + '  ', { by: 'a1', env: e });
+  const ok = m.approveByAgent(long.id, { requestSha256: long.requestSha256, by: 'b2', where: 'x', env: e, ttlMs: 1e12 });
+  assert.ok(ok.ok && ok.expires <= Date.now() + 15 * 60_000 + 1000);
 });
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);

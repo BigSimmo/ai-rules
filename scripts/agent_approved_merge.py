@@ -23,6 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
 APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
+# Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
+# reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
+# F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
+AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
+REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -86,14 +91,31 @@ def sha_matches(approved: str | None, head: str) -> bool:
     return bool(approved) and len(approved) >= 7 and bool(head) and head.lower().startswith(approved.lower())
 
 
-def approved_for_head(comments: list[dict], head: str, author: str | None = None) -> bool:
+def declared_agent(text: str, regex: re.Pattern) -> str | None:
+    m = regex.search((text or "").replace("\r", ""))
+    return m.group(1).lower() if m else None
+
+
+def approved_for_head(comments: list[dict], head: str, author: str | None,
+                      author_agent: str | None = None) -> bool:
+    """True only for a trusted `REVIEW: APPROVE <head>` from a different party than the PR author.
+
+    Different login: accepted. Same login (the shared agent account): accepted only when the PR declares its
+    author agent, the comment declares a REVIEWER, and the two names differ. Anything else is self-approval.
+    """
     for c in comments:
         if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
             continue
-        if (c.get("user") or {}).get("type") == "Bot" and (c.get("user") or {}).get("login") == "github-actions[bot]":
+        user = c.get("user") or {}
+        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
             continue
-        if sha_matches(parse_approval(c.get("body", "")), head):
-            return True
+        if not sha_matches(parse_approval(c.get("body", "")), head):
+            continue
+        if author and (user.get("login") or "").lower() == author.lower():
+            reviewer = declared_agent(c.get("body", ""), REVIEWER_RE)
+            if not author_agent or not reviewer or reviewer == author_agent.lower():
+                continue
+        return True
     return False
 
 
@@ -120,8 +142,11 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR is from a fork"
     if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
         return "skip", f"label {HOLD_LABEL} present"
-    if not approved_for_head(comments, head):
-        return "skip", "no REVIEW: APPROVE for the current head sha"
+    if not (pr.get("user") or {}).get("login"):
+        return "skip", "PR author unknown; cannot prove the reviewer is independent"
+    if not approved_for_head(comments, head, (pr.get("user") or {}).get("login"),
+                             declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+        return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow

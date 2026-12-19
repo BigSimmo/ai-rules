@@ -70,7 +70,8 @@ class SupermemoryHookIsolationTests(unittest.TestCase):
 
         with patch.object(HOOK, 'api_post', side_effect=fake_api_post):
             ctx_shared, total_shared = HOOK._build_session_context_block(
-                'k', 'codex_continuity', 'repo_antigravity_personal', 'ai-rules', 'antigravity'
+                'k', 'codex_continuity', 'repo_antigravity_personal', 'ai-rules', 'antigravity',
+                blocked=lambda: False,
             )
             self.assertIn('namespace="codex_continuity,repo_antigravity_personal"', ctx_shared)
             self.assertIn('pref item', ctx_shared)
@@ -81,7 +82,8 @@ class SupermemoryHookIsolationTests(unittest.TestCase):
 
             calls.clear()
             ctx_iso, total_iso = HOOK._build_session_context_block(
-                'k', 'wardflow_design', 'wardflow_design', 'Ward-Flow', 'grok-cli'
+                'k', 'wardflow_design', 'wardflow_design', 'Ward-Flow', 'grok-cli',
+                blocked=lambda: False,
             )
             self.assertIn('namespace="wardflow_design"', ctx_iso)
             self.assertNotIn('repo_antigravity_personal', ctx_iso)
@@ -91,6 +93,15 @@ class SupermemoryHookIsolationTests(unittest.TestCase):
                 {p for p, _ in calls},
                 {'/ns/wardflow_design/profile', '/ns/josh_preferences/profile'},
             )
+
+    def test_blocked_session_skips_all_profile_requests(self):
+        with patch.object(HOOK, 'api_post') as post:
+            result = HOOK._build_session_context_block(
+                'k', 'codex_continuity', 'repo_antigravity_personal', 'ai-rules', 'antigravity',
+                blocked=lambda: True,
+            )
+        post.assert_not_called()
+        self.assertEqual(result, (None, 0))
 
     def test_database_repo_isolation_maps_to_psychsift_engineering(self):
         self.assertEqual(
