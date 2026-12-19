@@ -24,6 +24,17 @@ AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "c
 MAX_TTL = dt.timedelta(hours=24)
 SKEW = dt.timedelta(minutes=5)
 ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20}\b(release|clear|lift)\b", re.I)
+# Owner-only switches: clearing an ESTOP and resuming a paused agent are never relayable, whatever the wording or field.
+OWNER_ONLY_RE = re.compile(
+    r"\be[\s_-]?stop\b|emergency[\s_-]*stop|kill[\s_-]*switch|stop[\s_-]*all[\s_-]*agents|agent[\s_-]*pause"
+    r"|\bun-?pause\b|\bresume\b.{0,30}\bagent|\bagent\b.{0,30}\bresume\b", re.I)
+
+
+def owner_only(*texts: Any) -> bool:
+    """True if any text touches an owner-only switch (ESTOP, kill switch, per-agent pause/resume)."""
+    return any(OWNER_ONLY_RE.search(str(t or "")) for t in texts)
+
+
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
 CARD_ID_RE = re.compile(r"^[\w.:-]{3,128}$")
 
@@ -51,7 +62,8 @@ def _t(value: Any, what: str) -> dt.datetime:
 
 def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: str, expires_at: str,
           targets: list[str], steps: list[str], risk: str = "low", words: str = "",
-          card: Optional[dict] = None, key_id: str = "k1", issued_at: Optional[str] = None) -> dict[str, Any]:
+          card: Optional[dict] = None, key_id: str = "k1", issued_at: Optional[str] = None,
+          extra: Optional[dict] = None) -> dict[str, Any]:
     rec: dict[str, Any] = {"v": VERSION, "id": rec_id, "kind": kind, "claude_msg_id": claude_msg_id,
                            "said_at": said_at, "issued_at": issued_at or dt.datetime.now(dt.timezone.utc).isoformat(),
                            "expires_at": expires_at, "scope": {"targets": sorted(targets), "steps": sorted(steps)},
@@ -62,6 +74,10 @@ def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: s
         rec["card"] = card
     else:
         raise Refused("bad-kind")
+    for k, v in (extra or {}).items():  # phase 2: channel, chat, msg_ref, taken_by (all inside the signature)
+        if k in rec or k == "sig":
+            raise Refused("bad-extra", k)
+        rec[k] = v
     rec["sig"] = base64.b64encode(private_key.sign(canonical(rec))).decode()
     return rec
 
@@ -69,7 +85,9 @@ def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: s
 def _shape(rec: dict[str, Any]) -> None:
     if not isinstance(rec, dict) or rec.get("v") != VERSION:
         raise Refused("bad-version")
-    for f in ("id", "kind", "claude_msg_id", "said_at", "expires_at", "scope", "risk", "key_id", "sig"):
+    if not (rec.get("claude_msg_id") or rec.get("msg_ref")):
+        raise Refused("missing-field", "claude_msg_id|msg_ref")
+    for f in ("id", "kind", "said_at", "expires_at", "scope", "risk", "key_id", "sig"):
         if not rec.get(f):
             raise Refused("missing-field", f)
     sc = rec["scope"]
@@ -114,7 +132,9 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     if exp - said > MAX_TTL:
         raise Refused("ttl-too-long")
     text = rec.get("words") or json.dumps(rec.get("card"), ensure_ascii=False)
-    if ESTOP_RE.search(text) or ESTOP_RE.search(" ".join(rec["scope"]["steps"])) or request.get("step") == "estop-release":
+    if (ESTOP_RE.search(text) or owner_only(text, " ".join(rec["scope"]["steps"]), " ".join(rec["scope"]["targets"]),
+                                             request.get("target"), request.get("step"), request.get("question"))
+            or request.get("step") == "estop-release"):
         raise Refused("estop-josh-only")
     hard = request.get("hard_line")
     if hard is not None and hard not in HARD_LINES:
@@ -128,7 +148,7 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     if acted is not None and (rec["id"], request["target"], request["step"]) in acted:
         raise Refused("already-used")
     return {"ok": True, "agent": agent, "record_id": rec["id"], "kind": rec["kind"],
-            "target": request["target"], "step": request["step"], "claude_msg_id": rec["claude_msg_id"]}
+            "target": request["target"], "step": request["step"], "claude_msg_id": rec.get("claude_msg_id") or rec.get("msg_ref")}
 
 
 def load_public_keys(obj: dict[str, str]) -> dict[str, Any]:
@@ -196,7 +216,7 @@ def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callab
             if key not in faults:
                 faults[key] = open_task(
                     f"F210 fault: {lg.agent} refused a valid approval record ({r['code']})",
-                    f"Record {rec['id']} (msg {rec['claude_msg_id']}) is valid for {req.get('target')}/{req.get('step')} "
+                    f"Record {rec['id']} (msg {rec.get('claude_msg_id') or rec.get('msg_ref')}) is valid for {req.get('target')}/{req.get('step')} "
                     f"but {lg.agent} refused it with '{r['code']}'. Fix the agent's guard; do not re-ask the owner.")
     return status
 

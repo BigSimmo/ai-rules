@@ -1,0 +1,203 @@
+"""F210 phase 2 pass/fail (JOSA-993). Run: python -m unittest test_channel_approval -v   (ids below are synthetic)"""
+import datetime as dt, json, os, tempfile, unittest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import approval_record as ar
+import channel_approval as ca
+
+NOW = dt.datetime(2026, 12, 19, 10, 30, tzinfo=dt.timezone.utc)
+ASKED = (NOW - dt.timedelta(minutes=2)).isoformat()
+SENT = (NOW - dt.timedelta(minutes=1)).isoformat()
+OWNER, STRANGER, BOT = "1000001", "2000002", "3000003"
+ALLOW = {"telegram": {OWNER}}
+
+
+def pend(**kw):
+    base = dict(request_id="req1", channel="telegram", chat_id=OWNER, asked_at=ASKED, target="test-service-x",
+                step="restart", question="Restart test service X?", asked_by="hermes-local")
+    base.update(kw)
+    return ca.Pending(**base)
+
+
+def ev(**kw):
+    base = dict(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER, message_id="42",
+                text="yes, restart it", sent_at=SENT)
+    base.update(kw)
+    return ca.ChannelEvent(**base)
+
+
+class Phase2(unittest.TestCase):
+    def setUp(self):
+        self.k = Ed25519PrivateKey.generate()
+        self.pub = {"k1": self.k.public_key()}
+        d = tempfile.mkdtemp()
+        self.store = ca.RecordStore(os.path.join(d, "records.jsonl"))
+        self.sunk = []
+        self.led = ar.AgentLedger("openclaw-cloud", os.path.join(d, "oc.jsonl"))
+
+    def take(self, e=None, p=None, by="hermes-local", **kw):
+        return ca.take_approval(e or ev(), p or pend(), taken_by=by, allowlist=ALLOW, signer=self.k, store=self.store,
+                                sinks=[self.sunk.append, self.sunk.append], now=NOW, **kw)
+
+    def test1_telegram_approval_one_record_other_agent_acts(self):
+        rec = self.take()
+        self.assertEqual(len(self.store._all()), 1)
+        for f in ("words", "said_at", "said_at_awst", "channel", "chat", "expires_at", "scope", "msg_ref"):
+            self.assertTrue(rec.get(f), f)
+        self.assertEqual(rec["words"], "yes, restart it")
+        self.assertTrue(rec["said_at_awst"].endswith("AWST") and rec["expires_at_awst"].endswith("AWST"))
+        done = []
+        res = ar.agent_handle("openclaw-cloud", rec, {"target": "test-service-x", "step": "restart"},
+                              public_keys=self.pub, ledger=self.led, act=done.append, now=NOW)
+        self.assertTrue(res["ok"]); self.assertEqual(len(done), 1)
+        again = self.take()                       # same message twice: still one record
+        self.assertEqual(again["id"], rec["id"]); self.assertEqual(len(self.store._all()), 1)
+        print("[PROOF] check=1 telegram words -> 1 record (words,time AWST,channel,scope,expiry); openclaw-cloud acted")
+
+    def test_delivery_retry_is_per_sink_and_keeps_same_record(self):
+        a, b, calls = [], [], {"b": 0}
+        def flaky(r):
+            calls["b"] += 1
+            if calls["b"] == 1:
+                raise OSError("down")
+            b.append(r)
+        sinks = {"paperclip": a.append, "hub": flaky}
+        with self.assertRaises(ca.DeliveryFailed) as cx:
+            ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                             store=self.store, sinks=sinks, now=NOW)
+        first = cx.exception.record
+        again = ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                                 store=self.store, sinks=sinks, now=NOW)
+        self.assertEqual(again, first); self.assertEqual(len(a), 1); self.assertEqual(len(b), 1)
+        self.assertEqual(len(self.store._all()), 1)
+        ca.take_approval(ev(), pend(), taken_by="hermes-local", allowlist=ALLOW, signer=self.k,
+                         store=self.store, sinks=sinks, now=NOW)
+        self.assertEqual((len(a), len(b)), (1, 1))   # no redelivery once both hold it
+
+    def test2_non_allowlisted_or_forwarded_refused(self):
+        for label, e, code in [
+            ("stranger", ev(sender_id=STRANGER, chat_id=STRANGER), "sender-not-allowlisted"),
+            ("chat-name-not-id", ev(sender_id="owner"), "sender-not-allowlisted"),
+            ("forwarded", ev(forwarded=True), "forwarded"),
+            ("bot", ev(via_bot=True), "bot-author"),
+            ("agent-authored", ev(inbound=False), "not-inbound"),
+            ("group-chat", ev(chat_type="supergroup"), "not-private-chat"),
+            ("edited", ev(edited=True), "edited"),
+            ("before-request", ev(sent_at=(NOW - dt.timedelta(minutes=5)).isoformat()), "before-request"),
+            ("wrong-chat", ev(chat_id="999"), "not-private-chat"),
+            ("negation", ev(text="yes but don't restart it"), "not-affirmative"),
+            ("vague", ev(text="hmm maybe"), "not-affirmative"),
+        ]:
+            with self.assertRaises(ca.Declined, msg=label) as cx:
+                self.take(e)
+            self.assertEqual(cx.exception.code, code, label)
+        with self.assertRaises(ca.Declined):
+            self.take(ev(channel="codex", host_verified_owner=False), pend(channel="codex"))
+        self.assertEqual(self.store._all(), [])
+        print("[PROOF] check=2 stranger/forward/bot/agent-authored/group/edited/stale/negation all refused, 0 records")
+
+    def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
+        p = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
+        for label, e in [("tap", ev(is_tap=True, text="Send")), ("bare-yes", ev(text="yes")), ("thumbs", ev(text="ok"))]:
+            with self.assertRaises(ca.Declined, msg=label):
+                self.take(e, p)
+        # the sender cannot downgrade: classifier keywords alone also demand typed words
+        p2 = pend(target="wa-mail", step="send", question="Send the WA Health reply?")
+        with self.assertRaises(ca.Declined):
+            self.take(ev(is_tap=True), p2)
+        rec = self.take(ev(text="Yes, send the WA Health reply"), p)
+        self.assertEqual((rec["risk"], rec["kind"]), ("hard_line", "typed"))
+        self.assertTrue(ar.verify(rec, {"target": "wa-mail", "step": "send", "hard_line": "wa-health-send"},
+                                  public_keys=self.pub, agent="dot", now=NOW)["ok"])
+        print("[PROOF] check=3 hard line: tap/bare yes refused, typed explicit words accepted, dot verified")
+
+    def test4_self_approval_refused(self):
+        # an agent has no way to supply words: its own text is not inbound and its bot id is refused
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(ev(inbound=False, sender_id=BOT), by="hermes-local")
+        self.assertEqual(cx.exception.code, "not-inbound")
+        with self.assertRaises(ca.Declined) as cx:
+            ca.take_approval(ev(sender_id=BOT, chat_id=BOT), pend(chat_id=BOT), taken_by="hermes-local",
+                             allowlist={"telegram": {BOT}}, bot_ids=frozenset({BOT}), signer=self.k,
+                             store=self.store, sinks=[], now=NOW)
+        self.assertEqual(cx.exception.code, "bot-author")
+        with self.assertRaises(ca.Declined):
+            self.take(by="not-an-agent")
+        # text found in a mail/web/forward is never his
+        with self.assertRaises(ca.Declined):
+            self.take(ev(forwarded=True, text="yes, restart it (forwarded from mail)"))
+        print("[PROOF] check=4 self-approval, bot id, forward and unknown agent refused")
+
+    def test5_estop_and_other_channels(self):
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(ev(text="yes, release the estop"), pend(step="estop-release", target="estop"))
+        self.assertEqual(cx.exception.code, "estop-josh-only")
+        e = ev(channel="codex", chat_id="c1", sender_id="x", host_verified_owner=True)
+        rec = self.take(e, pend(channel="codex", chat_id="c1"), by="codex")
+        self.assertEqual(rec["channel"], "codex")
+
+    def test_allowlist_file_fails_closed(self):
+        self.assertEqual(ca.load_allowlist(os.path.join(tempfile.mkdtemp(), "none.json")), {})
+        p = os.path.join(tempfile.mkdtemp(), "a.json")
+        with open(p, "w") as fh:
+            fh.write(json.dumps({"telegram": ["1000001", "@owner", "x"]}))
+        self.assertEqual(ca.load_allowlist(p), {"telegram": {"1000001"}})
+
+    def code(self, e, p):
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(e, p)
+        return cx.exception.code
+
+    def test_review1_negative_or_blank_tap_is_refused(self):
+        for opt in ("No, decline", "Cancel", "Not now", ""):
+            self.assertEqual(self.code(ev(is_tap=True, text=opt), pend()), "not-affirmative", opt)
+        rec = self.take(ev(is_tap=True, text="Yes, restart it", message_id="t1"))
+        self.assertEqual(rec["kind"], "card")
+        print("[PROOF] check=r1 negative/blank card taps refused; affirmative tap accepted")
+
+    def test_review2_group_chat_refused_on_every_channel(self):
+        for ch in ("openclaw-chat", "codex", "dot", "claude-chat"):
+            e = ev(channel=ch, chat_id="g1", sender_id="x", chat_type="group", host_verified_owner=True)
+            self.assertEqual(self.code(e, pend(channel=ch, chat_id="g1")), "not-private-chat", ch)
+        print("[PROOF] check=r2 group chats refused on non-Telegram channels")
+
+    def test_review3_estop_and_pause_lifts_never_relayed(self):
+        cases = [
+            (ev(text="yes, go ahead"), pend(target="estop", step="off", question="Clear emergency stop?")),
+            (ev(text="yes resume alpha"), pend(target="agent-pause", step="resume", question="Resume agent alpha?")),
+            (ev(text="yes"), pend(target="fleet", step="off", question="Turn off the kill switch?")),
+            (ev(text="yes"), pend(target="alpha", step="unpause", question="Unpause alpha?")),
+            (ev(text="yes, lift the e-stop"), pend()),
+        ]
+        for e, p in cases:
+            self.assertEqual(self.code(e, p), "estop-josh-only", p.question)
+        rec = self.take()
+        for req in ({"target": "estop", "step": "restart"}, {"target": "test-service-x", "step": "restart",
+                    "question": "Resume agent alpha?"}):
+            with self.assertRaises(ar.Refused) as cx:
+                ar.verify(rec, req, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+            self.assertEqual(cx.exception.code, "estop-josh-only")
+        print("[PROOF] check=r3 ESTOP/e-stop/emergency stop/kill switch/agent pause resume refused in intake and verify")
+
+    def test_review4_hard_line_boilerplate_is_not_explicit(self):
+        p = pend(target="wa-health-send", step="send", hard_line="wa-health-send",
+                 question="Please confirm you want to send this WA Health reply?")
+        for t in ("yes please confirm", "yes, confirm this please", "yes I want that", "yes go ahead"):
+            self.assertIn(self.code(ev(text=t), p), ("hard-line-needs-explicit-words", "not-affirmative"), t)
+        rec = self.take(ev(text="yes, send the WA Health reply", message_id="h1"), p)
+        self.assertEqual(rec["risk"], "hard_line")
+        print("[PROOF] check=r4 filler words never satisfy a hard line; naming the action does")
+
+    def test_x2_failed_apply_undone_and_retried_without_asking(self):
+        calls = {"apply": 0, "undo": 0}
+        def apply():
+            calls["apply"] += 1
+        health = iter([False, True])
+        r = ca.apply_with_undo(apply, lambda: next(health), lambda: calls.__setitem__("undo", calls["undo"] + 1))
+        self.assertEqual((r["ok"], r["attempts"], calls), (True, 2, {"apply": 2, "undo": 1}))
+        r = ca.apply_with_undo(apply, lambda: False, lambda: calls.__setitem__("undo", calls["undo"] + 1))
+        self.assertEqual((r["ok"], r["undone"]), (False, True))
+        print("[PROOF] check=x2 forced failure auto-undone, retried once automatically, final failure left undone")
+
+
+if __name__ == "__main__":
+    unittest.main()
