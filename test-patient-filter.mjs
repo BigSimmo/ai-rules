@@ -286,6 +286,17 @@ check('core filter: split objects get the core verdict by default', () => {
   assert.equal(checkObjectPatientData({ patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } }, { tier: 'store_send' }).blocked, true);
   assert.equal(checkObjectPatientData({ title: 'WA Health Handover SOP' }, { tier: 'store_send' }).blocked, false);
   assert.deepEqual(checkObjectPatientData({ password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
+  // A bracket placeholder followed by punctuation and then more characters is not a placeholder: the secret after it is checked.
+  for (const t of ['token=[REDACTED].' + 'Ab12Cd34Ef9x', '--password [REDACTED]:' + 'Hunter2-Example', 'password is [REDACTED].' + 'Hunter2-Example', 'password="Hunter2-Ex\rample!"']) {
+    assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, true, JSON.stringify(t));
+  }
+  for (const t of ['token=[REDACTED] ok', 'token=[REDACTED].']) assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, false, t);
+  // A value under a secret-named key is still scanned raw, so a token, card or ID after a newline is caught.
+  for (const o of [{ authorization: 'line1\nBearer ' + 'abcdefghijklmnopqr' }, { pin: 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123' }, { user_pin: 'card\n4111 1111 1111 1111' }]) {
+    assert.equal(checkObjectPatientData(o, { tier: 'store_send' }).blocked, true, JSON.stringify(o));
+  }
+  // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
+  assert.deepEqual(checkObjectPatientData({ my_app_prod_db_admin_password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });
 
 // Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
@@ -468,6 +479,81 @@ check('technical wording preserves neighbouring protected pairs in every tier', 
   }
 });
 
+check('core secret filter catches prose credentials (password is, PIN, passcode, Authorization Bearer) and avoids false positives', () => {
+  const mustBlock = [
+    ['prose password is', 'pass' + 'word is ' + 'Hun' + 'ter2abc'],
+    ['prose password is colon', 'Your pass' + 'word is: ' + 'Xy7!' + 'kQ9z'],
+    ['prose password is quoted', 'The pass' + 'word is "' + 'mysecret' + 'phrase"'],
+    ['prose passphrase is', 'Your pass' + 'phrase is: ' + 'correct-' + 'horse-99'],
+    ['passcode colon digits', 'Pass' + 'code: ' + '482' + '193'],
+    ['passcode is digits', 'Your pass' + 'code is ' + '482' + '193.'],
+    ['passcode colon mixed', 'Pass' + 'code: ' + 'Xy7!' + 'kQ9z'],
+    ['pin colon 4 digits', 'P' + 'IN: ' + '48' + '21'],
+    ['pin is 4 digits', 'Your P' + 'IN is ' + '48' + '21'],
+    ['pin code colon', 'P' + 'IN code: ' + '482' + '193'],
+    ['pin hash digits', 'P' + 'IN #' + '48' + '21'],
+    ['auth bearer long', 'Authori' + 'zation: Bear' + 'er ' + 'm7KpQ2vX9' + 'rL4wN8zB3cF'],
+    ['auth bearer short', 'Authori' + 'zation: Bear' + 'er ' + 'Ab12Cd' + '34Ef'],
+    ['auth bearer quoted token', 'Authori' + 'zation: Bear' + 'er "' + 'm7KpQ2vX9' + 'rL4wN8zB3cF"'],
+    ['auth bearer json header', '{"Authori' + 'zation": "Bear' + 'er ' + 'Ab12Cd' + '34Ef"}'],
+    ['bracket prefix bypass token', 'to' + 'ken=[x]' + 'Ab12Cd' + '34Ef'],
+    ['bracket prefix bypass prose', 'pass' + 'word is [REDACTED]' + 'Ab12Cd' + '34Ef'],
+    ['object pin key', { pin: '48' + '21' }],
+    ['object prefixed pin key', { user_pin: '48' + '21' }],
+    ['object passcode key', { passcode: '482' + '193' }],
+    ['object prefixed passcode key', { login_passcode: '482' + '193' }],
+    ['object auth header key', { Authorization: 'Bear' + 'er ' + 'Ab12Cd' + '34Ef' }],
+  ];
+  for (const [label, sample] of mustBlock) {
+    const res = typeof sample === 'string'
+      ? checkPatientData(sample, { tier: 'paperclip_write' })
+      : checkObjectPatientData(sample, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+    const payload = typeof sample === 'string' ? { body: sample } : sample;
+    if (typeof sample === 'string') {
+      const masked = redactObjectPatientData(payload, { maskCore: true });
+      assert.equal(masked.blocked, false, `maskCore should mask ${label}`);
+      assert.equal(masked.changed, true, `maskCore should change ${label}`);
+      assert.equal(checkObjectPatientData(masked.value, { tier: 'paperclip_write' }).blocked, false, `masked ${label} must re-screen clean`);
+    }
+  }
+
+  const mustPass = [
+    'password reset done',
+    'your password was changed',
+    'PIN code sent to your phone',
+    'The password is required for login.',
+    'The password is (optional).',
+    'The password is (required)',
+    'password is x\u00a0yz1234',
+    'Your password is incorrect.',
+    'Your password is expired.',
+    'The password is encrypted in transit.',
+    'The password is case-sensitive.',
+    'The password is 12-character minimum.',
+    'The password is [REDACTED]',
+    'Your password is: [REDACTED]',
+    'Your password is: [patient details removed]',
+    'Passcode: [REDACTED]',
+    'PIN: [REDACTED]',
+    'PIN: required',
+    'PIN: 12',
+    'PIN code is sent to your phone',
+    'Authorization: Bearer <token>',
+    'Authorization: Bearer [REDACTED]',
+    'Authorization: Bearer $API_TOKEN',
+    'Authorization: Bearer your-token-here',
+    'Authorization: Bearer process.env.API_TOKEN',
+  ];
+  for (const sample of mustPass) {
+    const res = checkPatientData(sample, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, false, `must pass: ${sample} (reasons=${res.reasons})`);
+  }
+  assert.equal(checkObjectPatientData({ pin: 12 }, { tier: 'paperclip_write' }).blocked, false, 'short numeric pin key must pass');
+  assert.equal(checkObjectPatientData({ authorization: 'required' }, { tier: 'paperclip_write' }).blocked, false, 'non-bearer authorization key must pass');
+});
+
 // B3 (19 Dec 2026): slow-regex (ReDoS) inputs. Each pattern below once took seconds to hours on 100 KB of text, which
 // rolled back the hub. Every call must stay fast. The bound is 200 ms, or 25 times an ordinary 100 KB text on a slow
 // machine, whichever is larger; the old code took 7 s to well over a minute on these inputs, so a regression still fails.
@@ -503,6 +589,15 @@ check('technical wording preserves neighbouring protected pairs in every tier', 
     'many names next to many ids': rep('Avery Example A1234567 '),
     'many PEM BEGIN lines, no END': rep('-----BEGIN PRIVATE KEY-----\n'),
     'zero-width joins': ID + rep('A\u200bb '),
+    'repeated "password is "': rep('password is '),
+    'password is + 100k spaces': 'password is' + ' '.repeat(K),
+    'repeated "Passcode: "': rep('Passcode: '),
+    'Passcode + 100k spaces': 'Passcode' + ' '.repeat(K) + '!',
+    'repeated "PIN: "': rep('PIN: '),
+    'PIN + 100k spaces': 'PIN' + ' '.repeat(K) + '!',
+    'repeated "Authorization: Bearer \\n"': rep('Authorization: Bearer \n'),
+    'Authorization: Bearer + 100k spaces': 'Authorization: Bearer' + ' '.repeat(K) + '!',
+    'prose benign sentences 100 KB': rep('password reset done; your password was changed; PIN code sent to your phone. '),
   };
   for (const label of ['UMRN', 'MRN', 'URN', 'BSB', 'TFN', 'tax file no', 'medicare', 'passport', 'account no', 'IBAN', 'IHI', 'NDIS', 'DVA', 'MHA order', 'DOB']) {
     for (const ws of [' ', '\t', '\n']) adversarial[`"${label}" then ${JSON.stringify(ws)} x 100k`] = `x ${label}${ws.repeat(K)}!`;
@@ -538,6 +633,11 @@ check('technical wording preserves neighbouring protected pairs in every tier', 
     assert.equal(strict(() => checkPatientData(`DOB${' '.repeat(K)}01/02/1990 admitted to ward`, { tier: 'store_send' }).blocked), true);
     assert.equal(checkCoreContent(rep('a-b-')).blocked, false);
     assert.equal(checkCoreContent('UMRN' + ' '.repeat(K) + '!').blocked, false);
+    assert.equal(checkCoreContent(rep('password is ')).blocked, false);
+    assert.equal(checkCoreContent('password is' + ' '.repeat(K)).blocked, false);
+    assert.equal(checkCoreContent(rep('Passcode: ')).blocked, false);
+    assert.equal(checkCoreContent(rep('PIN: ')).blocked, false);
+    assert.equal(checkCoreContent(rep('Authorization: Bearer \n')).blocked, false);
   });
 
   check('a 1 MB object with many fields finishes in under 2 s (B3)', () => {

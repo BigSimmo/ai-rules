@@ -22,6 +22,24 @@ export const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate
 const EXPECTS = new Set(['must_block', 'must_pass', 'bare_id']);
 const CONTENT_KINDS = ['patient', 'secret'];
 const CLASSES = new Set(['internal', 'egress']);
+// Cases a downstream repo has not adopted yet. Each entry names the route, the fixture, the repo that owes the change and
+// the follow-up. A pending case must still FAIL on that route: once the repo adopts it, the gate fails until the entry is
+// removed, so this list cannot go stale. Nothing here loosens a case or a route; ai-rules itself has no pending entry.
+export const EXPECTED_PENDING = [
+  ...['prose-password-is', 'prose-password-is-colon', 'prose-passcode', 'prose-pin', 'auth-bearer-header'].map(id => ({
+    route: 'agent-estate secrets', id, repo: 'agent-estate', followUp: 'JOSA-1138: port the prose secret forms and Authorization Bearer header to vm/services/paperclip-phi.mjs checkSecrets',
+  })),
+  { route: 'gateway cloud mail', id: 'prose-password-is-colon', repo: 'josh-mcp-gateway', followUp: 'JOSA-1138: mask the "password is: value" prose form in src/security.ts maskCloudMailValue' },
+];
+const pendingFor = (route, id) => EXPECTED_PENDING.find(entry => entry.route === route && entry.id === id);
+test('every pending entry names a real route, fixture, repo and follow-up', () => {
+  for (const entry of EXPECTED_PENDING) {
+    assert.ok(cases.some(c => c.id === entry.id), `${entry.route}: pending fixture ${entry.id} does not exist`);
+    assert.ok(entry.route in { ...blockRoutes, ...MASK_ROUTE_CLASSES }, `${entry.id}: pending route ${entry.route} does not exist`);
+    assert.ok(entry.repo && entry.followUp, `${entry.id}: pending entry needs a repo and a follow-up`);
+    assert.notEqual(entry.route, 'ai-rules core', 'ai-rules cases are never pending');
+  }
+});
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 function sourceRoot(variable) {
@@ -95,6 +113,10 @@ for (const [route, { class: routeClass, kinds, load }] of Object.entries(blockRo
       const result = await check(fixture.payload ?? fixture.text);
       assert.equal(typeof result?.blocked, 'boolean', `${fixture.id}: malformed guard result`);
       const problem = judge(fixture, routeClass, result.blocked ? 'block' : 'pass');
+      if (pendingFor(route, fixture.id)) {
+        if (!problem) mismatches.push(`${fixture.id}: now passes on ${route}; remove it from EXPECTED_PENDING`);
+        continue;
+      }
       if (problem) mismatches.push(problem);
     }
     assert.deepEqual(mismatches, []);
@@ -175,7 +197,12 @@ test('gateway cloud-mail egress gives the shared verdicts', async () => {
   for (const fixture of cases.filter(c => MASK_ROUTE_CLASSES['gateway cloud mail'].kinds.includes(c.kind))) {
     const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
-    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
+    const verdict = { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value };
+    if (pendingFor('gateway cloud mail', fixture.id)) {
+      assert.throws(() => checkMasked('gateway cloud mail', fixture, verdict), `${fixture.id}: now passes on gateway cloud mail; remove it from EXPECTED_PENDING`);
+      continue;
+    }
+    checkMasked('gateway cloud mail', fixture, verdict);
   }
 });
 
