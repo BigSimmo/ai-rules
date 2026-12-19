@@ -18,9 +18,9 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const winPath = path.join(dir, 'PROD_OPEN.json');
   const base = { ...process.env, HERMES_PROD_OPEN_PATH: winPath };
-  for (const k of [...AGENT_KEYS, 'HERMES_APPROVAL_HMAC_KEY', 'JOSH_TELEGRAM_ID']) delete base[k];
+  for (const k of [...AGENT_KEYS, 'HERMES_APPROVAL_HMAC_KEY', 'JOSH_APPROVER_ID']) delete base[k];
   const cli = (args, extraEnv = {}, { keys = true } = {}) => spawnSync(process.execPath, [path.join(here, 'scripts', 'prod.mjs'), ...args, '--path', winPath], {
-    env: { ...base, ...(keys ? { HERMES_APPROVAL_HMAC_KEY: KEY, JOSH_TELEGRAM_ID: TG } : {}), ...extraEnv }, encoding: 'utf8',
+    env: { ...base, ...(keys ? { HERMES_APPROVAL_HMAC_KEY: KEY, JOSH_APPROVER_ID: TG } : {}), ...extraEnv }, encoding: 'utf8',
   });
   return { dir, winPath, cli };
 }
@@ -35,7 +35,7 @@ test('prod.mjs open / status / close round trip (default scope all)', t => {
   assert.deepEqual(win.scopes, ['all']);
   assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 24 * 3_600_000);
   for (const scope of ['supabase', 'railway', 'cloudflare']) {
-    assert.equal(checkProdWriteWindow({ scope, windowPath: f.winPath, logPath: null, secretKey: KEY, joshTelegramId: TG }).allowed, true, scope);
+    assert.equal(checkProdWriteWindow({ scope, windowPath: f.winPath, logPath: null, secretKey: KEY, joshApproverId: TG }).allowed, true, scope);
   }
   const st = f.cli(['status']);
   assert.equal(st.status, 0);
@@ -94,7 +94,7 @@ test('prod.mjs open with named scopes, default 2h, and over-24h refused', t => {
   const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
   assert.deepEqual([...win.scopes].sort(), ['railway', 'supabase']);
   assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 2 * 3_600_000);
-  assert.equal(checkProdWriteWindow({ scope: 'cloudflare', windowPath: f.winPath, logPath: null, secretKey: KEY, joshTelegramId: TG }).allowed, false);
+  assert.equal(checkProdWriteWindow({ scope: 'cloudflare', windowPath: f.winPath, logPath: null, secretKey: KEY, joshApproverId: TG }).allowed, false);
   const g = fixture(t);
   const over = g.cli(['open', '--for', '25h']);
   assert.notEqual(over.status, 0);
@@ -123,7 +123,7 @@ test('prod.mjs open refuses without the key or owner id, and never prints the ke
   const noKeys = f.cli(['open', '--for', '1h'], {}, { keys: false });
   assert.notEqual(noKeys.status, 0);
   assert.match(noKeys.stderr, /HERMES_APPROVAL_HMAC_KEY/);
-  const noId = f.cli(['open', '--for', '1h'], { JOSH_TELEGRAM_ID: '' });
+  const noId = f.cli(['open', '--for', '1h'], { JOSH_APPROVER_ID: '' });
   assert.notEqual(noId.status, 0);
   assert.equal(existsSync(f.winPath), false);
   const open = f.cli(['open', '--for', '1h']);
@@ -153,8 +153,8 @@ test('prod.mjs approve-in-chat: an agent opens a signed window of at most 2h wit
   assert.equal(win.approved_quote, 'Yes, switch production on');
   assert.equal(verifyChatApprovalBinding(win), true);
   assert.equal(verifyChatApprovalBinding({ ...win, approved_quote: 'something else' }), false, 'edited words break the signed binding');
-  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: key, joshTelegramId: TG }).allowed, true);
-  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: 'other-key', joshTelegramId: TG }).allowed, false, 'signature bound to the key file');
+  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: key, joshApproverId: TG }).allowed, true);
+  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: 'other-key', joshApproverId: TG }).allowed, false, 'signature bound to the key file');
   const st = f.cli(['status'], { HERMES_PROD_KEY_FILE: keyFile }, { keys: false });
   assert.match(st.stdout, /signature valid; opened on Josh's chat approval/, 'status verifies with the key file');
   assert.match(readFileSync(path.join(f.dir, 'hermes', 'prod-chat-approvals.jsonl'), 'utf8'), /"approval_sha256":"[0-9a-f]{64}","quote":"Yes, switch production on"/);

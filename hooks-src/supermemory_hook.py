@@ -2929,7 +2929,6 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)supabase/migrations/.*\.sql$', re.I),
     re.compile(r'^hooks-src/', re.I),
     re.compile(r'^hooks-samples/', re.I),  # Josh, 12 Dec 2026: mirrors shared-guard-adapter.mjs OPTION_1A_OWNER_GATE_PATTERNS
-    re.compile(r'^plugins/hermes/prod-switch/', re.I),  # Josh, 12 Dec 2026: Telegram /prod sender check and key handling
     re.compile(r'(?:^|/)scripts/(?:prod|estop)\.mjs$', re.I),
     re.compile(r'(?:^|/)[^/]*guard[^/]*\.(?:mjs|py)$', re.I),
     re.compile(r'^\.github/workflows/', re.I),
@@ -3269,7 +3268,7 @@ def _prod_window_denial(op: dict, label: str, inner_args: dict) -> dict | None:
             },
             {
                 'secret_key': env.get('HERMES_APPROVAL_HMAC_KEY') or None,
-                'josh_telegram_id': env.get('JOSH_TELEGRAM_ID') or None,
+                'josh_approver_id': env.get('JOSH_APPROVER_ID') or None,
                 'env': env,
             },
         )

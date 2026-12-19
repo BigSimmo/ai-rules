@@ -2,7 +2,7 @@
 """Deterministic generator for mcp/fn-ledger.json from mcp/manifest.json.
 
 Produces the flat, machine-readable function/tool capability ledger published
-to Crosswalk and Edge Hub (L1.1). Zero secrets; deterministic output.
+to Edge Hub (L1.1; Crosswalk publishing retired 2026-12-19). Zero secrets; deterministic output.
 
 Usage:
   python mcp/generate-fn-ledger.py          # write mcp/fn-ledger.json

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tomllib
@@ -296,6 +297,19 @@ def check_runtime_configs(home_dir: Path) -> tuple[list[dict[str, Any]], list[st
     return results, errors
 
 
+STRICT_WARNING = (
+    "HARDSTOPS_STRICT=1 is set: the retired pre-19-Dec owner gate (prod window, per-migration OK, guard-edit approval, "
+    "Option 1A changed-file merge check) is switched back on. Josh, 19 Dec 2026: agents merge any green, independently "
+    "reviewed PR and deploy with backup + undo + verify. Unset HARDSTOPS_STRICT unless this is a deliberate, temporary undo."
+)
+
+
+def check_strict_env(env: dict[str, str] | None = None) -> list[str]:
+    """The old owner gate must never come back silently: flag HARDSTOPS_STRICT=1 in the audited environment."""
+    source = os.environ if env is None else env
+    return [STRICT_WARNING] if str(source.get("HARDSTOPS_STRICT", "")).strip() == "1" else []
+
+
 def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, matrix_only: bool = False) -> dict[str, Any]:
     matrix_summary, matrix_errors = validate_matrix(matrix_path)
     entries_by_id = matrix_summary["entries_by_id"] if matrix_summary else None
@@ -308,7 +322,8 @@ def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, m
         perm_summary, perm_errors = check_permissions_md(permissions_md_path, entries_by_id)
         config_results, config_errors = check_runtime_configs(home_dir)
 
-    all_errors = [*matrix_errors, *perm_errors, *config_errors]
+    strict_errors = check_strict_env()
+    all_errors = [*matrix_errors, *perm_errors, *config_errors, *strict_errors]
     return {
         "status": "ok" if not all_errors else "failed",
         "matrix_path": str(matrix_path),
@@ -316,6 +331,7 @@ def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, m
         "matrix_valid": not matrix_errors,
         "permissions_md": perm_summary,
         "runtime_configs": config_results,
+        "hardstops_strict": bool(strict_errors),
         "errors": all_errors,
     }
 
@@ -335,6 +351,8 @@ def format_text_report(report: dict[str, Any]) -> str:
     for cfg in report["runtime_configs"]:
         state = "OK" if cfg["parseable"] else f"FAIL ({cfg['error_type']})"
         lines.append(f"- Runtime config {cfg['runtime']} ({cfg['path']}): {state}")
+    if report.get("hardstops_strict"):
+        lines.append("WARNING: HARDSTOPS_STRICT=1 is set (retired owner gate is back on).")
     if report["errors"]:
         lines.append("Errors:")
         lines.extend(f"  * {err}" for err in report["errors"])

@@ -126,9 +126,9 @@ skills, and Claude Code can edit skill files. Those stay local until promoted:
    `scripts/generate-skills-index.py`, and open a PR. CI runs the gate.
 4. **Merge:** keep the independent skill review in step 2. Once required checks
    pass and all review threads are resolved, follow the repository's merge rules.
-   For a skill that changes a guard or hard line, get Josh's exact approval
-   under [Lane 2](../RULES-ROLLOUT.md#three-lane-approval-model). Hermes Cloud
-   skill activation follows its separate second-agent approval route.
+   A skill that changes a guard follows [Lane 2](../RULES-ROLLOUT.md#three-lane-approval-model):
+   the same independent `REVIEW: APPROVE <sha>`; weakening a hard line is not allowed.
+   Hermes Cloud skill activation needs no Josh step.
 5. **Verify:** after `sync.sh` delivers it, run it once on a test task in at
    least one agent and set `last-verified`.
 

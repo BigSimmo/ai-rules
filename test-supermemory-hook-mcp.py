@@ -260,7 +260,7 @@ def main():
     os.environ["HERMES_PROD_LOG_PATH"] = str(_prod_tmp / "prod-writes.jsonl")
     os.environ["HERMES_ESTOP_PATH"] = str(_prod_tmp / "ESTOP")
     os.environ["HERMES_APPROVAL_HMAC_KEY"] = "synthetic-hook-test-key-not-real"
-    os.environ["JOSH_TELEGRAM_ID"] = "999000111"
+    os.environ["JOSH_APPROVER_ID"] = "999000111"
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
 
@@ -319,7 +319,7 @@ def main():
     # Josh, 10 Dec 2026 (batch 3): production MCP writes respect the signed prod-open window (existing hardstops check); billing always asks.
     sys.path.insert(0, str(pathlib.Path(SRC_HOOK).resolve().parent.parent))
     import hardstops as _hs
-    _KEY, _TG = os.environ["HERMES_APPROVAL_HMAC_KEY"], os.environ["JOSH_TELEGRAM_ID"]
+    _KEY, _TG = os.environ["HERMES_APPROVAL_HMAC_KEY"], os.environ["JOSH_APPROVER_ID"]
     _win = pathlib.Path(os.environ["HERMES_PROD_OPEN_PATH"])
 
     def _decide(payload):
@@ -360,12 +360,12 @@ def main():
     # Open, in-scope window: ask (as before); out-of-scope window: still denied.
     def _open(scopes, nonce):
         approval = _hs.sign_approval({
-            "channel": "telegram_josh", "sender_id": _TG, "scope": "prod_open",
+            "channel": "josh_chat", "sender_id": _TG, "scope": "prod_open",
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "nonce": nonce,
             "prod_scopes": scopes, "max_duration_ms": 5 * 60_000,
         }, _KEY)
         res = _hs.open_prod_window(window_path=str(_win), duration_ms=5 * 60_000, scopes=scopes, approval=approval,
-                                   secret_key=_KEY, josh_telegram_id=_TG, env={})
+                                   secret_key=_KEY, josh_approver_id=_TG, env={})
         assert res["ok"], res
     _open(["supabase", "railway", "cloudflare"], "n-all")
     for label, payload in closed_writes:

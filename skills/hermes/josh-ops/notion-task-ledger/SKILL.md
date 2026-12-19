@@ -46,7 +46,7 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 - `Blocker` holds the exact unmet gate or permission, or is empty when there is none.
 - `Next action` holds the smallest next step.
 - `Owner` holds who performs that next step.
-- `Source reference` holds one stable key: a Paperclip/Crosswalk task id, `estate:<id>`, or `conv:<conversation id>` for a task born in a chat with no external ticket.
+- `Source reference` holds one stable key: a Paperclip task id (`JOSA-n`), `estate:<id>`, or `conv:<conversation id>` for a task born in a chat with no external ticket.
 - `Source task link` holds the URL of the originating task or ticket when one exists.
 - `Evidence` holds older checkpoint receipts, each with its own timestamp (path, link, or receipt id — never pasted logs).
 - `Current verified receipt` holds the latest verified receipt for the task's current state.

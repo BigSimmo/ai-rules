@@ -114,7 +114,7 @@ t('non-deploying repo name allow is overridden by gated files', () => {
   assert.equal(merge('notes').decision, 'ask');
 });
 t('every required gated path is gated', () => {
-  for (const f of ['hooks-src/a.py', 'hooks-samples/a.json', 'hardstops.py', 'mail-guard.mjs', 'x/some-guard.py', 'guard-tripwire.ps1', 'protect-ward-flow.mjs', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', 'CODEOWNERS', '.github/CODEOWNERS', '.github/workflows/ci.yml', 'supabase/migrations/1_x.sql', 'plugins/hermes/prod-switch/__init__.py', 'plugins/hermes/prod-switch/plugin.yaml', 'scripts/prod.mjs', 'scripts/estop.mjs']) assert.ok(m.isGithubOption1aGatedPath(f), f);
+  for (const f of ['hooks-src/a.py', 'hooks-samples/a.json', 'hardstops.py', 'mail-guard.mjs', 'x/some-guard.py', 'guard-tripwire.ps1', 'protect-ward-flow.mjs', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', 'CODEOWNERS', '.github/CODEOWNERS', '.github/workflows/ci.yml', 'supabase/migrations/1_x.sql', 'scripts/prod.mjs', 'scripts/estop.mjs']) assert.ok(m.isGithubOption1aGatedPath(f), f);
   assert.ok(!m.isGithubOption1aGatedPath('global-rules.md'));
 });
 t('fail closed when gh fails (ai-rules asks)', () => {

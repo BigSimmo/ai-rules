@@ -199,8 +199,7 @@ async function main() {
       // that mailbox is where clinical drafts belong, and sending to or from it stays hard-blocked above.
       const mcpBase = (toolName.split("__").at(-1) ?? "").toLowerCase();
       const isReadOnlyMcpAction =
-        /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase.replace(/^[a-z0-9]+[-_](?=(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)(?:[-_]|$))/, "")) ||
-        (/crosswalk/i.test(toolName) && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
+        /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase.replace(/^[a-z0-9]+[-_](?=(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)(?:[-_]|$))/, "")); // The Crosswalk mail-read allow-rule was removed 19 Dec 2026: Crosswalk is retired.
       // A plain HTTP GET through any wrapper (Paperclip call_api, a Composio proxy) is a read, unless it carries code to run.
       const isHttpGet = cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET" &&
         cmdInput?.code == null && cmdInput?.script == null;

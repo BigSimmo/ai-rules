@@ -9,14 +9,14 @@ Josh does **one** step: reconnect in ChatGPT and paste a pairing code. Agents do
 - Dot's ChatGPT plugin (Paperclip Dot, `https://paperclip-mcp.joshsimpson.me/mcp/runner`) asks Paperclip only for the `paperclip:agent` scope.
 - Paperclip issues a refresh token only when `offline_access` is granted. Without one, the 4-hour access token expires and ChatGPT shows "Authentication update required". Confirmed 14 Dec 2026: grant scopes `["paperclip:agent"]`, access-only token.
 - Fix: `/opt/paperclip/patches/ensure-dot-agent-refresh-patch.mjs` on the Paperclip VM (marker `PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1`) gives Dot's agent grant a refresh token. It applies at every Paperclip start (ExecStartPre). Check that it's installed before assuming a reconnect is needed.
-- Reconnecting requires a **pairing code** on the "Connect ChatGPT to Paperclip" page (`paperclip.joshsimpson.me/dot-connect/...`). The code is single-use, lasts 15 minutes, and must be made under Josh's own Paperclip account. It goes on that page, never in Dot's chat.
+- Reconnecting requires a **pairing code** on the "Connect ChatGPT to Paperclip" page (`paperclip-mcp.joshsimpson.me/dot-connect/...`). The code is single-use, lasts 15 minutes, and must be made under Josh's own Paperclip account. It goes on that page, never in Dot's chat.
 
 ## Agent steps
 
 1. **Confirm it's really signed out.** Read-only, on the VM. SSH through IAP with `gcloud compute ssh paperclip-cloud --project gen-lang-client-0689052844 --zone australia-southeast1-a --tunnel-through-iap`. To pass a multi-line script from Git Bash, base64 it and run `echo <b64> | base64 -d | bash`. Run:
    - `sudo journalctl -u paperclip --since -6h -o cat | grep '"url":"/mcp/runner'`. If there's no `POST /mcp/runner/oauth/token 200` since the last expiry, it's signed out.
    - Note: `grep -c` with zero matches exits 1, which makes plink fail. Append `; true`.
-2. **Make the pairing code just before Josh is ready.** In the built-in browser, which is signed in to `paperclip.joshsimpson.me` as Josh, run on any Paperclip page:
+2. **Make the pairing code just before Josh is ready.** In the built-in browser, which is signed in to `paperclip-mcp.joshsimpson.me` as Josh, run on any Paperclip page:
    ```js
    const u='/api/companies/9ce3e1b6-321c-44a2-9d62-f9a2956dbf01/agents/9237e699-fa45-4fe1-97db-5ca0d5aec812/dot-binding';
    const cur=(await fetch(u).then(r=>r.json())).binding;

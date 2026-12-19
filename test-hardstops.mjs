@@ -26,7 +26,7 @@ import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-
 const evaluateHardstops = (request, opts = {}) => evaluateHardstopsDefault(request, { strict: true, ...opts });
 
 const SECRET = 'synthetic-test-hmac-key-not-real';
-const JOSH_TG = '999000111';
+const JOSH_ID = '999000111';
 const BASE_NOW = Date.parse('2026-12-08T01:00:00Z');
 
 function makeTmpDir() {
@@ -36,7 +36,7 @@ function makeTmpDir() {
 test('Vital fence blocks push to main, force-push, protected delete, secret print, ESTOP, and WA Health send', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'git push origin main' }, opts).code, 'PUSH_MAIN_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'git push --all origin' }, opts).code, 'PUSH_MAIN_BLOCKED');
@@ -111,17 +111,17 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
 
 test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong channel/sender, untrusted)', () => {
   const direct = signApproval({
-    channel: 'telegram_josh',
-    sender_id: JOSH_TG,
+    channel: 'josh_chat',
+    sender_id: JOSH_ID,
     scope: 'prod_open',
     timestamp: '2026-12-08T01:00:00Z',
     nonce: 'n1',
   }, SECRET);
-  assert.equal(verifyApproval(direct, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'prod_open', now: BASE_NOW }).ok, true);
+  assert.equal(verifyApproval(direct, { secretKey: SECRET, joshApproverId: JOSH_ID, requiredScope: 'prod_open', now: BASE_NOW }).ok, true);
 
   const relayed = signApproval({
-    channel: 'telegram_josh',
-    sender_id: JOSH_TG,
+    channel: 'josh_chat',
+    sender_id: JOSH_ID,
     scope: 'wa_health_send',
     timestamp: '2026-12-08T01:00:00Z',
     nonce: 'n2',
@@ -129,13 +129,13 @@ test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong cha
     verbatim_quote: 'Josh approved sending draft 123',
     source: 'telegram_dm',
   }, SECRET);
-  assert.equal(verifyApproval(relayed, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'wa_health_send', now: BASE_NOW }).ok, true);
+  assert.equal(verifyApproval(relayed, { secretKey: SECRET, joshApproverId: JOSH_ID, requiredScope: 'wa_health_send', now: BASE_NOW }).ok, true);
 
   // Unsigned / tampered / wrong channel / untrusted
-  assert.equal(verifyApproval({ ...direct, signature: '' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
-  assert.equal(verifyApproval({ ...direct, channel: 'email' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
-  assert.equal(verifyApproval({ ...direct, sender_id: '12345' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
-  assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, signature: '' }, { secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, channel: 'email' }, { secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, sender_id: '12345' }, { secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW }).ok, false);
 });
 
 test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but the vital fence still applies', () => {
@@ -147,7 +147,7 @@ test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but th
       hostId: 'cloud-other',
       installedHosts: [],
       secretKey: SECRET,
-      joshTelegramId: JOSH_TG,
+      joshApproverId: JOSH_ID,
       now: BASE_NOW,
     };
 
@@ -166,7 +166,7 @@ test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but th
 test('R102 untrusted-content taint refuses vital actions from mail/web/board/untrusted memory', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     const res = evaluateHardstops({
       action: 'prod_deploy',
       scope: 'railway',
@@ -191,7 +191,7 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
       prodWindowPath: windowPath,
       prodLogPath: logPath,
       secretKey: SECRET,
-      joshTelegramId: JOSH_TG,
+      joshApproverId: JOSH_ID,
       env: cleanEnv,
       now: BASE_NOW,
     };
@@ -201,8 +201,8 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
 
     // (e) Agent-issued prod open -> refused
     const openApproval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-1',
@@ -210,12 +210,12 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
       max_duration_ms: 5 * 60_000,
     }, SECRET);
     assert.equal(
-      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
       'AGENT_PROD_OPEN_DENIED',
     );
 
     // (b) Josh opens 5m window for railway -> in-scope allowed, out-of-scope refused
-    const opened = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW });
+    const opened = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: cleanEnv, now: BASE_NOW });
     assert.equal(opened.ok, true);
     assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway', actor: 'codex', summary: 'redeploy service' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'cloudflare', actor: 'codex' }, opts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
@@ -231,8 +231,8 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
       dbTarget: 'psychsift-prod',
     }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
     const migOk = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'db_migration',
       timestamp: '2026-12-08T01:01:00Z',
       nonce: 'mig-1',
@@ -264,7 +264,7 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
 test('Sensitive vital actions fail closed without signed Josh approval and pass when explicitly authorized', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     const sensitiveActions = ['guard_edit', 'prod_open', 'prod_close', 'estop_release', 'approval_grant'];
 
     // Every action in VITAL_ACTIONS (except rule_edit, relaxed under Amendment 12 for trusted callers)
@@ -282,8 +282,8 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
       assert.equal(evaluateHardstops({ action }, opts).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
 
       const wrongScope = signApproval({
-        channel: 'telegram_josh',
-        sender_id: JOSH_TG,
+        channel: 'josh_chat',
+        sender_id: JOSH_ID,
         scope: 'other_scope',
         timestamp: '2026-12-08T01:00:00Z',
         nonce: `bad-${action}`,
@@ -294,8 +294,8 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
       );
 
       const goodApproval = signApproval({
-        channel: 'telegram_josh',
-        sender_id: JOSH_TG,
+        channel: 'josh_chat',
+        sender_id: JOSH_ID,
         scope: action,
         timestamp: '2026-12-08T01:00:00Z',
         nonce: `ok-${action}`,
@@ -317,11 +317,11 @@ test('prod window `all` scope: any scope allowed, narrower approvals cannot open
     const windowPath = path.join(dir, 'PROD_OPEN.json');
     const logPath = path.join(dir, 'prod-writes.jsonl');
     const day = 24 * 3_600_000;
-    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
     const mk = (nonce, scopes, ms = day) => signApproval({
-      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce, prod_scopes: scopes, max_duration_ms: ms,
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce, prod_scopes: scopes, max_duration_ms: ms,
     }, SECRET);
-    const open = (approval, scopes, durationMs = day, wp = windowPath) => openProdWindow({ windowPath: wp, durationMs, scopes, approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW });
+    const open = (approval, scopes, durationMs = day, wp = windowPath) => openProdWindow({ windowPath: wp, durationMs, scopes, approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW });
 
     // An approval naming only railway cannot open `all` (or its `*` alias).
     assert.equal(open(mk('a-1', ['railway']), ['all']).code, 'PROD_OPEN_APPROVAL_INVALID');
@@ -342,7 +342,7 @@ test('prod window `all` scope: any scope allowed, narrower approvals cannot open
     const sha = '2'.repeat(64);
     const mig = { action: 'db_migration', scope: 'supabase', migrationId: 'm-1', sqlSha256: sha, dbTarget: 'psychsift-prod' };
     assert.equal(evaluateHardstops(mig, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
-    const migOk = signApproval({ channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-all', migration_id: 'm-1', sql_sha256: sha, db_target: 'psychsift-prod' }, SECRET);
+    const migOk = signApproval({ channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-all', migration_id: 'm-1', sql_sha256: sha, db_target: 'psychsift-prod' }, SECRET);
     assert.equal(evaluateHardstops({ ...mig, migrationApproval: migOk }, opts).allowed, true);
 
     // An expired `all` window refuses everything.
@@ -368,8 +368,8 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
     const badLogPath = path.join(blockingFile, 'prod-writes.jsonl');
     const cleanEnv = {};
     const openApproval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-log-fail',
@@ -377,7 +377,7 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
       max_duration_ms: 5 * 60_000,
     }, SECRET);
     assert.equal(
-      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW }).ok,
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: cleanEnv, now: BASE_NOW }).ok,
       true,
     );
     const res = evaluateHardstops({
@@ -390,7 +390,7 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
       prodWindowPath: windowPath,
       prodLogPath: badLogPath,
       secretKey: SECRET,
-      joshTelegramId: JOSH_TG,
+      joshApproverId: JOSH_ID,
       env: cleanEnv,
       now: BASE_NOW,
     });
@@ -403,14 +403,14 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
 
 test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => {
   const approval = signApproval({
-    channel: 'telegram_josh',
-    sender_id: JOSH_TG,
+    channel: 'josh_chat',
+    sender_id: JOSH_ID,
     scope: 'guard_edit',
     timestamp: '2026-12-08T01:00:00Z',
     nonce: 'exp-1',
     expires_at: '2026-12-08T01:30:00Z',
   }, SECRET);
-  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'guard_edit' };
+  const opts = { secretKey: SECRET, joshApproverId: JOSH_ID, requiredScope: 'guard_edit' };
   assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW }).ok, true);
   assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_expired');
   // Stripping the expiry, or pushing it into the future, must break the signature.
@@ -425,10 +425,10 @@ test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => 
 test('WA Health remains draft-only even with a correctly bound R52 receipt', () => {
   const shaA = 'a'.repeat(64);
   const shaB = 'b'.repeat(64);
-  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+  const opts = { secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
   const approval = signApproval({
-    channel: 'telegram_josh',
-    sender_id: JOSH_TG,
+    channel: 'josh_chat',
+    sender_id: JOSH_ID,
     scope: 'wa_health_send',
     timestamp: '2026-12-08T01:00:00Z',
     nonce: 'r52-1',
@@ -452,7 +452,7 @@ test('WA Health remains draft-only even with a correctly bound R52 receipt', () 
   assert.equal(send('draft-222', shaA, { draft_id: 'draft-222', sha256: shaA, approval: { ...approval, draft_id: 'draft-222' } }).code, 'WA_HEALTH_SEND_BLOCKED');
   // Approval with no bound draft/hash is not enough.
   const unbound = signApproval({
-    channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'wa_health_send', timestamp: '2026-12-08T01:00:00Z', nonce: 'r52-2',
+    channel: 'josh_chat', sender_id: JOSH_ID, scope: 'wa_health_send', timestamp: '2026-12-08T01:00:00Z', nonce: 'r52-2',
   }, SECRET);
   assert.equal(send('draft-111', shaA, { draft_id: 'draft-111', sha256: shaA, approval: unbound }).code, 'WA_HEALTH_SEND_BLOCKED');
   // Request without a draft id or hash fails closed.
@@ -464,15 +464,15 @@ test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed 
   try {
     const windowPath = path.join(dir, 'PROD_OPEN.json');
     const approval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'bind-1',
       prod_scopes: ['railway'],
       max_duration_ms: 5 * 60_000,
     }, SECRET);
-    const base = { windowPath, approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const base = { windowPath, approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
     // Other target, wider duration, or extra target are all refused.
     assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
     assert.equal(openProdWindow({ ...base, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
@@ -488,14 +488,14 @@ test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed 
     );
     // An approval with no bound targets or duration cannot open a window.
     const unbound = signApproval({
-      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
     }, SECRET);
     assert.equal(openProdWindow({ ...base, approval: unbound, durationMs: 60_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
     // Exactly what Josh approved (or less) still opens with a fresh approval nonce.
     assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
     const secondApproval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'bind-1b',
@@ -592,26 +592,26 @@ test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sh
       prodWindowPath: windowPath,
       prodLogPath: logPath,
       secretKey: SECRET,
-      joshTelegramId: JOSH_TG,
+      joshApproverId: JOSH_ID,
       env: {},
       now: BASE_NOW,
     };
     const openApproval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-mig-bind',
       prod_scopes: ['railway'],
       max_duration_ms: 10 * 60_000,
     }, SECRET);
-    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW }).ok, true);
 
     const shaA = 'a'.repeat(64);
     const shaB = 'b'.repeat(64);
     const migApproval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'db_migration',
       timestamp: '2026-12-08T01:01:00Z',
       nonce: 'mig-bind-1',
@@ -676,7 +676,7 @@ test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sh
 
     // Unbound approval (lacks migration_id/sql_sha256/db_target) MUST fail closed.
     const unbound = signApproval({
-      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-unbound',
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-unbound',
     }, SECRET);
     assert.equal(evaluateHardstops({
       action: 'db_migration',
@@ -715,7 +715,7 @@ test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sh
 test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS and bare Env: listings', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     for (const cmd of [
       'Write-Output $env:OPENAI_API_KEY',
       'Write-Output "$env:GITHUB_TOKEN"',
@@ -758,7 +758,7 @@ test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS an
 test('Codex P1 (PR #226): Outlook default WA Health mailbox (omitted store & Exchange DN) is blocked without R52 receipt', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     for (const req of [
       { toolName: 'mcp__outlook_local__outlook_send', toolInput: { to: 'colleague@example.com', body: 'test' } },
       { toolName: 'mcp__outlook-local__outlook_send', toolInput: { to: 'colleague@example.com', subject: 'hi', body: 'test' } },
@@ -787,15 +787,15 @@ test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or 
   try {
     const windowPath = path.join(dir, 'PROD_OPEN.json');
     const approval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'single-use-open-1',
       prod_scopes: ['railway'],
       max_duration_ms: 5 * 60_000,
     }, SECRET);
-    const base = { windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {} };
+    const base = { windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {} };
 
     // First use opens cleanly.
     assert.equal(openProdWindow({ ...base, now: BASE_NOW }).ok, true);
@@ -804,7 +804,7 @@ test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or 
     // Explicit close followed by replay is refused and leaves window closed.
     assert.equal(closeProdWindow({ windowPath, env: {} }).ok, true);
     assert.equal(openProdWindow({ ...base, now: BASE_NOW + 2000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
-    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW + 2000 }).code, 'PROD_WINDOW_CLOSED');
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW + 2000 }).code, 'PROD_WINDOW_CLOSED');
     // Replay 30 days later is also refused.
     const thirtyDaysLater = BASE_NOW + 30 * 24 * 3_600_000;
     assert.equal(openProdWindow({ ...base, now: thirtyDaysLater }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
@@ -826,11 +826,11 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
     const estopPath = path.join(dir, 'ESTOP');
     const windowPath = path.join(dir, 'PROD_OPEN.json');
     const logPath = path.join(dir, 'prod-writes.jsonl');
-    const opts = { estopPath, prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const opts = { estopPath, prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
 
     const r52Approval = signApproval({
-      channel: 'telegram_josh',
-      sender_id: JOSH_TG,
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
       scope: 'wa_health_send',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'r52-conflict-1',
@@ -908,12 +908,12 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
 
     // Same conflict check on db_migration metadata vs toolInput.
     const openApproval = signApproval({
-      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z',
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-mig-conflict', prod_scopes: ['railway'], max_duration_ms: 10 * 60_000,
     }, SECRET);
-    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW }).ok, true);
     const migApproval = signApproval({
-      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z',
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z',
       nonce: 'mig-conflict-1', migration_id: 'add-index', sql_sha256: shaA, db_target: 'psychsift-prod',
     }, SECRET);
     assert.equal(evaluateHardstops({
@@ -1221,7 +1221,7 @@ const SIGNING_KEY_ALLOWED = ['git status', 'Get-ChildItem *', 'ls *.md', 'cat *.
 test('signing keys are refused in any folder, case, split name or wildcard (#313 review)', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     for (const req of SIGNING_KEY_BLOCKED) {
       assert.equal(evaluateHardstops({ toolName: 'PowerShell', ...req }, opts).code, 'PROD_KEY_BLOCKED', JSON.stringify(req));
     }
@@ -1235,7 +1235,7 @@ test('signing keys are refused in any folder, case, split name or wildcard (#313
 test('batch A: push-main refspec token, ai-rules folder-only delete, printenv names, gh auth token', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     const blockPush = ['git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:refs/heads/master', 'git push origin +main', 'git push origin main:main', 'git push -u origin "main"', 'git push --all', 'git push --mirror', 'git push --branches origin', 'git push origin refs/heads/*'];
     const allowPush = ['git push origin feature/main-menu', 'git push -u origin fix/master-data', 'git push origin HEAD:refs/heads/domain-main', 'git push origin claude/maintenance'];
     const blockDelete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k', 'rm -rf C:/Users/joshs/ai-rules/../ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\..\\ai-rules'];
@@ -1254,7 +1254,7 @@ test('batch A: push-main refspec token, ai-rules folder-only delete, printenv na
 test('SIGNING_KEY_NORM_RE requires a separator (blocks separated paths, allows concatenated WinCred namespaces)', () => {
   const dir = makeTmpDir();
   try {
-    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
     const h = ['her', 'mes'].join('');
     const s = ['sec', 'rets'].join('');
     const H = ['Her', 'mes'].join('');
@@ -1284,7 +1284,7 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
   const dir = makeTmpDir();
   try {
     const logPath = path.join(dir, 'prod-writes.jsonl');
-    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: path.join(dir, 'NO_WINDOW.json'), prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: path.join(dir, 'NO_WINDOW.json'), prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
     const ev = (request, extra = {}) => evaluateHardstopsDefault(request, { ...opts, ...extra });
 
     // Now allowed without any window, signed approval or receipt.

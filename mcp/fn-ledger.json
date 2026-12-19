@@ -1,9 +1,8 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-18",
-  "manifest_sha256": "7c664f4874da2e5f953d2efc428d4f7a9bf2dc955f7177a9201851b692ad6e49",
+  "manifest_sha256": "2714f4efe24b489d76e4ee59c5b0fcf7923c780dbafa928c25a13a082119d349",
   "publish_targets": [
-    "crosswalk",
     "edge-hub"
   ],
   "keep_list_q258": [
@@ -14,7 +13,7 @@
     "colab-mcp"
   ],
   "client_count": 10,
-  "tool_count": 46,
+  "tool_count": 45,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -24,7 +23,6 @@
       "core_tools": [
         "clinical-rag",
         "colab-headless",
-        "crosswalk",
         "edge-hub",
         "estate-heal",
         "gh-cli",
@@ -83,7 +81,6 @@
       "core_tools": [
         "clinical-rag",
         "colab-headless",
-        "crosswalk",
         "edge-hub",
         "estate-heal",
         "gh-cli",
@@ -143,7 +140,6 @@
       "core_tools": [
         "clinical-rag",
         "colab-headless",
-        "crosswalk",
         "edge-hub",
         "estate-heal",
         "gh-cli",
@@ -243,10 +239,9 @@
     "dot": {
       "display_name": "Dot (OpenAI Vendor Cloud + own-account PC door)",
       "host_type": "vendor-cloud",
-      "write_method": "dot-pc-door-and-crosswalk",
+      "write_method": "dot-pc-door-and-paperclip",
       "core_tools": [
         "clinical-rag",
-        "crosswalk",
         "josh-gateway",
         "notion",
         "paperclip",
@@ -276,7 +271,7 @@
       "supermemory_writer_target": "mcp:supermemory (explicit namespace)",
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
-        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT; S25 Crosswalk fallback kept",
+        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT",
         "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data; gateway stores route answered 13 Dec 2026 (6 stores, owner connector)",
         "paperclip": "openai_dot adapter (L1.11)",
         "chrome-devtools-mcp": "pc-local-only (via dot-pc-door as dot-agent if needed)",
@@ -291,7 +286,6 @@
       "core_tools": [
         "clinical-rag",
         "colab-headless",
-        "crosswalk",
         "edge-hub",
         "estate-heal",
         "gh-cli",
@@ -356,7 +350,6 @@
         "colab-mcp",
         "composio",
         "context7",
-        "crosswalk",
         "deepwiki",
         "hermes",
         "hugging_face",
@@ -398,7 +391,6 @@
       "write_method": "dispatch-cloud-ops",
       "core_tools": [
         "clinical-rag",
-        "crosswalk",
         "edge-hub",
         "gh-cli",
         "hermes",
@@ -459,7 +451,6 @@
       "core_tools": [
         "clinical-rag",
         "colab-headless",
-        "crosswalk",
         "edge-hub",
         "estate-heal",
         "gh-cli",
@@ -523,7 +514,6 @@
       "write_method": "wait-l2-12",
       "core_tools": [
         "clinical-rag",
-        "crosswalk",
         "edge-hub",
         "notion",
         "paperclip",
@@ -745,27 +735,6 @@
         "hermes_cloud",
         "hermes_local",
         "openclaw"
-      ],
-      "off_clients": []
-    },
-    "crosswalk": {
-      "t_ref": "T4",
-      "category": "coordination",
-      "default_tier": "core",
-      "keep_list_q258": false,
-      "host_binding": "cloud",
-      "core_clients": [
-        "antigravity",
-        "claude_code",
-        "codex",
-        "dot",
-        "gemini_cli",
-        "hermes_cloud",
-        "hermes_local",
-        "openclaw"
-      ],
-      "on_demand_clients": [
-        "grok"
       ],
       "off_clients": []
     },

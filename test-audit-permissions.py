@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -67,13 +68,30 @@ def write_valid_home(home: Path, permissions_md_text: str = VALID_PERMISSIONS_MD
 
 
 class AuditPermissionsTests(TestCase):
-    def run_auditor(self, *extra_args: str) -> subprocess.CompletedProcess[str]:
+    def run_auditor(self, *extra_args: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in os.environ.items() if k != "HARDSTOPS_STRICT"}
+        env.update(env_extra or {})
         return subprocess.run(
             [sys.executable, "-B", str(AUDITOR), *extra_args],
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=env,
         )
+
+    def test_hardstops_strict_is_flagged_so_the_old_gate_cannot_return_silently(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            perm_md = write_valid_home(home)
+            args = ("--matrix", str(REAL_MATRIX), "--home", str(home), "--permissions-md", str(perm_md), "--json", "--check")
+            off = self.run_auditor(*args)
+            self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+            self.assertFalse(json.loads(off.stdout)["hardstops_strict"])
+            on = self.run_auditor(*args, env_extra={"HARDSTOPS_STRICT": "1"})
+            self.assertEqual(on.returncode, 1, on.stdout + on.stderr)
+            report = json.loads(on.stdout)
+            self.assertTrue(report["hardstops_strict"])
+            self.assertTrue(any("HARDSTOPS_STRICT=1" in e for e in report["errors"]))
 
     def test_valid_matrix_and_configs_pass(self) -> None:
         with TemporaryDirectory() as tmp:

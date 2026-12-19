@@ -104,7 +104,7 @@
     },
     {
       "id": "git.self_merge_peer_reviewed",
-      "capability": "Autonomously fix PRs, CI, merge conflicts, and review threads and merge or arm --auto on green thread-resolved PRs across all repos (cloud and local) without mandatory 2nd-agent review, pausing for Josh only on supabase/migrations/*.sql or Lane-2 guard/hook/hardstop edits",
+      "capability": "Autonomously fix PRs, CI, merge conflicts, and review threads and merge or arm --auto on green thread-resolved PRs across all repos (cloud and local) after an independent reviewer posts REVIEW: APPROVE <sha> for the head (Josh, 19 Dec 2026), including supabase/migrations/*.sql and Lane-2 guard/hook/hardstop edits; never push main or force-push",
       "level": "allowed",
       "applies_to": [
         "all-agents"
@@ -119,7 +119,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-09",
-      "notes": "Option 1A/2A/3A/4A (Josh, 9 Dec 2026 15:38 AWST): retires mandatory 2nd-agent REVIEW: APPROVE <commit> for routine PRs (optional only for clinical, security, or guard work) and retires PC-only GitHub PR restrictions. Agents autonomously diagnose PRs, repair/rerun CI, resolve conflicts (git merge origin/<base>, never force-push), fix and reply+resolve every review thread, and merge or arm --auto on green thread-resolved PRs across all repos (including Ward-Flow, PsychSift, Database, ai-rules) without WARD_ALLOW_PUSH=1 for routine PRs. Owner-gated exceptions requiring Josh's exact approval (and WARD_ALLOW_PUSH=1 on local CLI hooks): PRs modifying supabase/migrations/*.sql, Lane-2 guard/hook/hardstop/workflow/CODEOWNERS/permissions-matrix files, or triggering live DB/production deploy/billing/public exposure changes."
+      "notes": "Option 1A/2A/3A/4A (Josh, 9 Dec 2026 15:38 AWST): retires mandatory 2nd-agent REVIEW: APPROVE <commit> for routine PRs (optional only for clinical, security, or guard work) and retires PC-only GitHub PR restrictions. Agents autonomously diagnose PRs, repair/rerun CI, resolve conflicts (git merge origin/<base>, never force-push), fix and reply+resolve every review thread, and merge or arm --auto on green thread-resolved PRs across all repos (including Ward-Flow, PsychSift, Database, ai-rules) without WARD_ALLOW_PUSH=1 for routine PRs. Historical (9 to 18 Dec 2026): owner-gated exceptions (migrations, Lane-2 guard/hook/hardstop/workflow/CODEOWNERS/permissions-matrix files) were retired on 19 Dec 2026 (Josh 00:02 and 09:55 AWST): they merge like any PR after the independent review, with a backup, one-step undo and check for live changes. Still Josh's: billing or new spend, unrecoverable deletes, public repo creation, patient data and the other hard lines."
     },
     {
       "id": "git.push_main_or_force",
@@ -152,7 +152,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-09",
-      "notes": "Lane 1 streamlined rollout (27 Nov 2026), relaxed 9 Dec 2026: agents merge their own rule-text PRs on green checks and resolved threads without mandatory 2nd-agent review, owner approval, or signed tags (Option 1A, 9 Dec 2026 15:38 AWST). Merging covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback; release-rules.ps1 -ExpectedRevision is a pin to the merged commit, not an approval."
+      "notes": "Lane 1 streamlined rollout (27 Nov 2026), relaxed 9 Dec 2026: agents merge their own rule-text PRs on green checks and resolved threads without owner approval or signed tags (Option 1A, 9 Dec 2026 15:38 AWST); since 19 Dec 2026 every merge needs an independent REVIEW: APPROVE <sha> for the head. Merging covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback; release-rules.ps1 -ExpectedRevision is a pin to the merged commit, not an approval."
     },
     {
       "id": "guards.modify_or_accept",
@@ -170,7 +170,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-11-21",
-      "notes": "Lane 2 strict gate: requires Josh's exact approval words in the acting chat before accepting or applying changes to hooks, hardstops, other guards or the hard-line list. Rule text is not a guard and follows git.self_merge_peer_reviewed since 9 Dec 2026. Josh approved the 9 Dec 2026 relaxations of the ai-rules rule-text, mail-confirmation, Ward Flow-own-repo hook changes, and Option 1A/2A/3A/4A PR autopilot guard/rule updates (15:38 AWST) in his own words."
+      "notes": "Lane 2 (updated 19 Dec 2026, Josh 09:55 AWST: agents can merge any PR and deploy without asking): changes to hooks, hardstops and other guards merge like any PR after an independent REVIEW: APPROVE <sha>, with a backup, one-step undo and check on install; weakening a hard line or the patient-detail checks is not allowed. Historical (to 18 Dec 2026): required Josh's exact approval words in the acting chat. Josh approved the 9 Dec 2026 relaxations of the ai-rules rule-text, mail-confirmation, Ward Flow-own-repo hook changes, and Option 1A/2A/3A/4A PR autopilot guard/rule updates (15:38 AWST) in his own words."
     },
     {
       "id": "supermemory.auto_capture_non_phi",

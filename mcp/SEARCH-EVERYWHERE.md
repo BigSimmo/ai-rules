@@ -28,8 +28,8 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 | 3 | OneDrive (personal) | Synced on the PC; Composio `one_drive_*` (read-only recall only) | Yes, read-only, via the Windows Search index of the synced folder | Yes, read-only, filtered, only if the Composio OneDrive link is confirmed to be the personal account |
 | 4 | OneDrive (Department of Health) | Synced on the PC only | Yes, read-only, titles and snippets only | **Never** |
 | 5 | Zotero library | Local MCP `127.0.0.1:8744`; cloud gateway `zotero_search` | Yes | Yes |
-| 6 | Crosswalk notes (Supermemory is row 12) | Crosswalk MCP | Yes | Yes, filtered |
-| 7 | Crosswalk posts, tables (no tasks; tasks are in Paperclip) | Crosswalk MCP (`mcp.crosswalk.to`) | Yes | Yes, filtered |
+| 6 | ~~Crosswalk notes~~ retired 15 Dec 2026 (notes are Supermemory, row 12) | none | No | No |
+| 7 | ~~Crosswalk posts, tables~~ retired 15 Dec 2026 (tasks are in Paperclip, row 8) | none | No | No |
 | 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
 | 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
 | 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin is not in the mail archive index, so it isn't searched) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
@@ -91,7 +91,7 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 - **Mail** on the local door goes through the Outlook archive index by mailbox key (`mail_personal`, `mail_wa_health`), because a live Outlook search needs a 30-second session start. A personal-mail search never asks the `wa_health` key. Curtin is not in the index.
 - **Drive** searches the `ai`, `library` and `root` scopes in parallel; the slow `emails` scope is skipped.
 - **DoH OneDrive** is not in Windows Search, so it is matched by file name only, with an empty snippet.
-- **Crosswalk** (`notes`, `crosswalk`) uses the hub's Codex Crosswalk key (Josh, 12 Dec 2026), with `peek: true` so nothing is marked seen.
+- **Crosswalk** (`notes`, `crosswalk`) is retired; both sources answer `unavailable` and nothing calls `mcp.crosswalk.to`.
 - **Supermemory** is its own source, `supermemory`. Agents keep their own Supermemory keys; search uses a separate key Josh enters with `set-supermemory-key.ps1` (Windows Credential Manager, never shown or logged). Until it is set, the source reports "key not set". It searches each memory space Josh named (josh_preferences, codex_continuity, psychsift_engineering, wardflow_design, caring_contacts_engineering, communication_engineering, hermes) side by side, because a search that names no space found nothing on 12 Dec 2026.
 - **Results** take turns between sources so one busy source cannot fill the list. Each client's config URL carries `?client=<name>` so the audit line can say who searched (never what).
 - **Cloud door** lives in the cloud gateway repo (`cloudflare-edge-hub` PR 10, not deployed until Josh says yes); it mirrors `exclusions.json`. It reaches personal mail, WA Health mail, Paperclip and the public Clinical RAG library today. Notion, Drive, personal OneDrive, Zotero, Crosswalk and the mail archive index report `unavailable` because the gateway has no search route for them yet; adding one is a separate change.

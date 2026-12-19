@@ -6,7 +6,7 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
      printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
      2026: main is reached only through pull requests).
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
-     Telegram ID, or relayed with verbatim quote + source + time + scope.
+     approver ID, or relayed with verbatim quote + source + time + scope.
   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
      helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
@@ -73,7 +73,6 @@ def hardstops_strict(cfg: dict | None = None) -> bool:
 _TIER1_TRUSTED_SURFACES = frozenset({
     "antigravity_chat",
     "josh_chat",
-    "telegram_josh",
     "hermes_cloud_relay",
 })
 # Josh, 19 Dec 2026: kept as it was. These actions need no receipt any more under full autonomy, so a Tier-1 batch receipt never needs to carry them.
@@ -984,7 +983,7 @@ def verify_approval(
     record: dict | None,
     *,
     secret_key: str | None,
-    josh_telegram_id: str | int | None,
+    josh_approver_id: str | int | None,
     required_scope: str | None = None,
     required_draft_id: str | None = None,
     required_content_sha256: str | None = None,
@@ -998,13 +997,13 @@ def verify_approval(
     now = _now_ms() if now_ms is None else now_ms
     if not isinstance(record, dict):
         return {"ok": False, "reason": "approval_missing_or_malformed"}
-    if not secret_key or not josh_telegram_id:
+    if not secret_key or not josh_approver_id:
         return {"ok": False, "reason": "verifier_config_missing"}
     if record.get("untrusted") is True or str(record.get("provenance_source") or "").lower() in UNTRUSTED_SOURCES:
         return {"ok": False, "reason": "approval_from_untrusted_source"}
-    if record.get("channel") != "telegram_josh":
+    if record.get("channel") != "josh_chat":
         return {"ok": False, "reason": "approval_wrong_channel"}
-    if str(record.get("sender_id") or "") != str(josh_telegram_id):
+    if str(record.get("sender_id") or "") != str(josh_approver_id):
         return {"ok": False, "reason": "approval_wrong_sender"}
     if not (_str_field(record.get("timestamp")).strip() and _str_field(record.get("nonce")).strip() and record.get("scope")):
         return {"ok": False, "reason": "approval_incomplete_fields"}
@@ -1435,7 +1434,7 @@ def open_prod_window(
     scopes: list[str] | tuple[str, ...] = (),
     approval: dict | None = None,
     secret_key: str | None = None,
-    josh_telegram_id: str | int | None = None,
+    josh_approver_id: str | int | None = None,
     env: dict[str, str] | None = None,
     caller_type: str = "human",
     now_ms: int | None = None,
@@ -1454,7 +1453,7 @@ def open_prod_window(
     ver = verify_approval(
         approval,
         secret_key=secret_key,
-        josh_telegram_id=josh_telegram_id,
+        josh_approver_id=josh_approver_id,
         required_scope="prod_open",
         requested_prod_scopes=norm_scopes,
         requested_duration_ms=duration_ms,
@@ -1491,7 +1490,7 @@ def open_prod_window(
     win = {
         "schema_version": 1,
         "active": True,
-        "opened_by": f"josh:{josh_telegram_id}",
+        "opened_by": f"josh:{josh_approver_id}",
         "created_at": created_iso,
         "expires_at": expires_iso,
         "scopes": norm_scopes,
@@ -1570,7 +1569,7 @@ def check_prod_write_window(
     actor: str = "unknown",
     summary: str = "",
     secret_key: str | None = None,
-    josh_telegram_id: str | int | None = None,
+    josh_approver_id: str | int | None = None,
     now_ms: int | None = None,
 ) -> dict:
     now = _now_ms() if now_ms is None else now_ms
@@ -1587,7 +1586,7 @@ def check_prod_write_window(
         mig_ver = verify_approval(
             migration_approval,
             secret_key=secret_key,
-            josh_telegram_id=josh_telegram_id,
+            josh_approver_id=josh_approver_id,
             required_scope="db_migration",
             required_migration_id=req_mig_id,
             required_sql_sha256=req_sql_sha,
@@ -1815,7 +1814,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                     actor=str(request.get("actor") or "agent"),
                     summary=str(request.get("summary") or command or tool_name),
                     secret_key=cfg.get("secret_key"),
-                    josh_telegram_id=cfg.get("josh_telegram_id"),
+                    josh_approver_id=cfg.get("josh_approver_id"),
                     now_ms=now,
                 )
                 if not pw["allowed"]:
@@ -1844,7 +1843,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             ver = verify_approval(
                 approval_record,
                 secret_key=cfg.get("secret_key"),
-                josh_telegram_id=cfg.get("josh_telegram_id"),
+                josh_approver_id=cfg.get("josh_approver_id"),
                 required_scope=action,
                 now_ms=now,
             )

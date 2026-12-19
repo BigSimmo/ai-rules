@@ -1,7 +1,7 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
 Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 49 cases,
-made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
+made-up data). Lane 2 (it adds permissions and an approval gate), so it needed Josh's own merge when written (historical; since 19 Dec 2026 agents merge Lane 2 after independent review).
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
 outputs that also gives me full control to close or open programs etc. so I see memory and CPU also",
