@@ -1324,8 +1324,8 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
 
     // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
     // that throw away uncommitted work.
-    // 19 Dec 2026 guard strip: worktree, branch and discard checks apply only under HARDSTOPS_STRICT=1.
-    if (STRICT() && structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // Kept on 19 Dec 2026 (guard strip): losing unpushed or uncommitted work is an irreversible delete (core 7).
+    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
     let scan = commandText;
     if (!structured) {
@@ -1350,7 +1350,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     }
     if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
-    if (STRICT() && anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
@@ -2382,7 +2382,6 @@ function targetDecision(candidate, cwd) {
   // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
   if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
   if (realP && realP !== p && (TARGET_ONLY.test(realP) || PROTECTED.test(realP))) return PROTECTED_REASON;
-  if (!STRICT()) return null; // 19 Dec 2026 guard strip: whole-checkout deletes are refused only under HARDSTOPS_STRICT=1
   if (isCheckoutRoot(candidate, cwd)) return WORKTREE_REASON;
   if (realP && realP !== p && isCheckoutRoot(realP, cwd)) return WORKTREE_REASON;
   return null;
@@ -2532,9 +2531,7 @@ function pathspecDiscards(dir, specs) {
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
-  // checkout/restore are refused only under HARDSTOPS_STRICT=1 (work is recoverable). Protected roots, main pushes and
-  // force-pushes are refused elsewhere whatever the switch.
-  if (!STRICT()) return null;
+  // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
   let i = 0, dir = cwd;
   gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {

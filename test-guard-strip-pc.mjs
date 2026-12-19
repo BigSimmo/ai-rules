@@ -48,7 +48,7 @@ test('the WA Health permission record and Backups overwrites stay asked by defau
   assert.equal(withStrict(undefined, () => guardFileDecision(shell(`cat "${perm}"`))), null, 'reading it is fine');
 });
 
-test('protected-root deletes stay refused in both modes; worktree, branch and discard checks are strict-only', () => {
+test('protected-root deletes stay refused in both modes; worktree, branch and discard checks also stay on (they lose unpushed work)', () => {
   for (const c of ['rm -rf D:/Backups/old', 'rm -rf D:/secrets', 'rm -rf D:/Archive/x', 'rm -rf "D:/Ward Flow"',
     'Remove-Item -Recurse -Force C:/Users/joshs/Backups/old', 'rm -rf /d/secrets/a.txt']) {
     const r = both(() => del(c));
@@ -57,11 +57,11 @@ test('protected-root deletes stay refused in both modes; worktree, branch and di
   }
   for (const c of ['git worktree remove --force D:/Worktrees/made-up', 'git worktree move D:/Worktrees/a D:/Worktrees/b', 'rm -rf D:/Worktrees/made-up-repo']) {
     const r = both(() => del(c));
-    assert.equal(r.dflt, 'allow', c);
+    assert.equal(r.dflt, 'deny', c);
     assert.equal(r.strict, 'deny', `strict: ${c}`);
   }
   const ws = JSON.stringify({ tool_name: 'mcp__ccd__discard_kept_worktree', tool_input: { discard_changes: true } });
-  assert.equal(withStrict(undefined, () => protectDecision(ws)), null);
+  assert.ok(withStrict(undefined, () => protectDecision(ws)));
   assert.ok(withStrict('1', () => protectDecision(ws)));
 });
 

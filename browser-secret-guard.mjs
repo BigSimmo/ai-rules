@@ -1,6 +1,6 @@
 // Shared browser, sensitive-origin, and 1Password guard (Phase 2 Bucket B8, updated 30 Nov 2026).
 // Blocks:
-//   1. (Removed 19 Dec 2026, guard strip) the port 9222 remote-debugging ban; HARDSTOPS_STRICT=1 restores it.
+//   1. Chrome/Edge remote debugging attachment on port 9222 (kept 19 Dec 2026: it exposes Josh's signed-in browser, core 5)
 //   2. Reads/copies/access of personal Chrome or Edge User Data profiles (Google\Chrome\User Data, Microsoft\Edge\User Data)
 //   3. 1Password CLI secret extraction in agent shells (op read, op item get, op document get, op inject, op run)
 //   4. Browser/URL/MCP calls targeting sensitive origins (1Password web, banks; WA Health, government and webmail dropped 19 Dec 2026)
@@ -114,7 +114,7 @@ function loadGuardConfig() {
 }
 
 const CONFIG = loadGuardConfig();
-// The one-step undo (same switch as hardstops.mjs): restores the 9222 ban and the always-ask on every 1Password MCP call.
+// The one-step undo (same switch as hardstops.mjs): restores the always-ask on every 1Password MCP call.
 const strictGuard = () => String(process.env.HARDSTOPS_STRICT ?? '').trim() === '1';
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
@@ -461,7 +461,7 @@ function checkShellCommand(command) {
     for (const stmt of splitStatementsOutsideQuotes(variant)) {
       const readOnlyInspect = isPureReadOnlyInspect(stmt);
 
-      if (strictGuard() && CONFIG.cdp.test(stmt) && !readOnlyInspect) {
+      if (CONFIG.cdp.test(stmt) && !readOnlyInspect) {
         return {
           decision: 'deny',
           category: 'cdp',
@@ -768,7 +768,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
   )));
 
   if (isBrowserOrUrlCall) {
-    const hitsProtectedEndpoint = strictGuard() && [...walkStrings(ctx.input)].some(([key, value]) => {
+    const hitsProtectedEndpoint = [...walkStrings(ctx.input)].some(([key, value]) => {
       if (CONFIG.cdp.test(value)) return true;
       if (!URL_ARG_KEY_RE.test(key)) return false;
       try { return new URL(value).port === '9222'; } catch { return false; }
@@ -809,7 +809,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
         while ((m = re.exec(value)) !== null) {
           const host = m[1] ?? '';
           const port = m[2] ?? '';
-          if (port === '9222' && strictGuard()) {
+          if (port === '9222') {
             return { decision: 'deny', category: 'cdp', reason: 'BLOCKED: URL access to the protected remote-debugging port is forbidden.' };
           }
           if (isSensitiveHost(host)) {
