@@ -466,4 +466,99 @@ check('technical wording preserves neighbouring protected pairs in every tier', 
   }
 });
 
+check('core secret filter catches prose credentials (password is, PIN, passcode, Authorization Bearer) and avoids false positives', () => {
+  const mustBlock = [
+    ['prose password is', 'pass' + 'word is ' + 'Hun' + 'ter2abc'],
+    ['prose password is colon', 'Your pass' + 'word is: ' + 'Xy7!' + 'kQ9z'],
+    ['prose password is quoted', 'The pass' + 'word is "' + 'mysecret' + 'phrase"'],
+    ['prose passphrase is', 'Your pass' + 'phrase is: ' + 'correct-' + 'horse-99'],
+    ['passcode colon digits', 'Pass' + 'code: ' + '482' + '193'],
+    ['passcode is digits', 'Your pass' + 'code is ' + '482' + '193.'],
+    ['passcode colon mixed', 'Pass' + 'code: ' + 'Xy7!' + 'kQ9z'],
+    ['pin colon 4 digits', 'P' + 'IN: ' + '48' + '21'],
+    ['pin is 4 digits', 'Your P' + 'IN is ' + '48' + '21'],
+    ['pin code colon', 'P' + 'IN code: ' + '482' + '193'],
+    ['pin hash digits', 'P' + 'IN #' + '48' + '21'],
+    ['auth bearer long', 'Authori' + 'zation: Bear' + 'er ' + 'm7KpQ2vX9' + 'rL4wN8zB3cF'],
+    ['auth bearer short', 'Authori' + 'zation: Bear' + 'er ' + 'Ab12Cd' + '34Ef'],
+    ['auth bearer quoted token', 'Authori' + 'zation: Bear' + 'er "' + 'm7KpQ2vX9' + 'rL4wN8zB3cF"'],
+    ['auth bearer json header', '{"Authori' + 'zation": "Bear' + 'er ' + 'Ab12Cd' + '34Ef"}'],
+    ['bracket prefix bypass token', 'to' + 'ken=[x]' + 'Ab12Cd' + '34Ef'],
+    ['bracket prefix bypass prose', 'pass' + 'word is [REDACTED]' + 'Ab12Cd' + '34Ef'],
+    ['object pin key', { pin: '48' + '21' }],
+    ['object prefixed pin key', { user_pin: '48' + '21' }],
+    ['object passcode key', { passcode: '482' + '193' }],
+    ['object prefixed passcode key', { login_passcode: '482' + '193' }],
+    ['object auth header key', { Authorization: 'Bear' + 'er ' + 'Ab12Cd' + '34Ef' }],
+  ];
+  for (const [label, sample] of mustBlock) {
+    const res = typeof sample === 'string'
+      ? checkPatientData(sample, { tier: 'paperclip_write' })
+      : checkObjectPatientData(sample, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+    const payload = typeof sample === 'string' ? { body: sample } : sample;
+    if (typeof sample === 'string') {
+      const masked = redactObjectPatientData(payload, { maskCore: true });
+      assert.equal(masked.blocked, false, `maskCore should mask ${label}`);
+      assert.equal(masked.changed, true, `maskCore should change ${label}`);
+      assert.equal(checkObjectPatientData(masked.value, { tier: 'paperclip_write' }).blocked, false, `masked ${label} must re-screen clean`);
+    }
+  }
+
+  const mustPass = [
+    'password reset done',
+    'your password was changed',
+    'PIN code sent to your phone',
+    'The password is required for login.',
+    'The password is (optional).',
+    'The password is (required)',
+    'password is x\u00a0yz1234',
+    'Your password is incorrect.',
+    'Your password is expired.',
+    'The password is encrypted in transit.',
+    'The password is case-sensitive.',
+    'The password is 12-character minimum.',
+    'The password is [REDACTED]',
+    'Your password is: [REDACTED]',
+    'Your password is: [patient details removed]',
+    'Passcode: [REDACTED]',
+    'PIN: [REDACTED]',
+    'PIN: required',
+    'PIN: 12',
+    'PIN code is sent to your phone',
+    'Authorization: Bearer <token>',
+    'Authorization: Bearer [REDACTED]',
+    'Authorization: Bearer $API_TOKEN',
+    'Authorization: Bearer your-token-here',
+    'Authorization: Bearer process.env.API_TOKEN',
+  ];
+  for (const sample of mustPass) {
+    const res = checkPatientData(sample, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, false, `must pass: ${sample} (reasons=${res.reasons})`);
+  }
+  assert.equal(checkObjectPatientData({ pin: 12 }, { tier: 'paperclip_write' }).blocked, false, 'short numeric pin key must pass');
+  assert.equal(checkObjectPatientData({ authorization: 'required' }, { tier: 'paperclip_write' }).blocked, false, 'non-bearer authorization key must pass');
+});
+
+check('core secret filter stays linear on 100 KB adversarial inputs', () => {
+  const inputs = [
+    'a-'.repeat(50_000),
+    'password is '.repeat(8_500),
+    'password is' + ' '.repeat(100_000),
+    'Passcode: '.repeat(10_000),
+    'PIN: '.repeat(20_000),
+    'Authorization: Bearer \n'.repeat(4_500),
+    'password reset done; your password was changed; PIN code sent to your phone. '.repeat(1_350),
+  ];
+  for (const input of inputs) {
+    assert.ok(input.length >= 100_000, `expected >= 100 KB input, got ${input.length}`);
+    const t0 = performance.now();
+    const res = checkPatientData(input, { tier: 'paperclip_write' });
+    const elapsedMs = performance.now() - t0;
+    assert.equal(res.blocked, false, `adversarial input unexpectedly blocked: ${res.reasons}`);
+    assert.ok(elapsedMs < 500, `100 KB core secret scan took ${elapsedMs.toFixed(1)}ms (expected < 500ms)`);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
