@@ -15,6 +15,10 @@ test('a command on its own line still reaches the boundary check', () => {
   assert.equal(needsBoundaryCheck(payload(`echo hi\r\n${['gh', 'pr', 'merge', '5'].join(' ')}`)), true);
   assert.equal(needsBoundaryCheck(payload(`echo hi\t${['gh', 'repo', 'view'].join(' ')}`)), true);
   assert.equal(needsBoundaryCheck(payload(`echo hi; ${write}`)), true);
+  assert.equal(needsBoundaryCheck(payload(`echo hi\f${['gh', 'repo', 'view'].join(' ')}`)), true);
+  // An escaped backslash before a word must not hide it (bash strips the backslash and runs it).
+  assert.equal(needsBoundaryCheck(payload(`\\${'railway'} up`)), true);
+  assert.equal(needsBoundaryCheck(payload(`git \\${'remote'} add o u`)), true);
   assert.equal(needsBoundaryCheck(payload('ls -la\ncat notes.txt')), false);
 });
 

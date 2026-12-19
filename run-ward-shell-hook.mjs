@@ -281,8 +281,12 @@ const direct = process.argv[1] && /run-ward-shell-hook\.mjs$/i.test(process.argv
 // Read those escapes as spaces first: otherwise "\\ngh" hides gh from the \\b word boundary and a
 // gh command on its own line skipped the boundary check below.
 export function needsBoundaryCheck(raw) {
-  const text = String(raw ?? "").replace(/\\[nrt]/g, " ");
-  return /push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(text);
+  const source = String(raw ?? "");
+  // Read escapes in pairs so an escaped backslash (\\\\) is never mistaken for \\n; test both the raw
+  // text and the converted text, so this can only add checks, never skip one the old test ran.
+  const text = source.replace(/\\(.)/gs, (m, c) => ("nrtbf".includes(c) ? " " : m));
+  const words = /push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i;
+  return words.test(source) || words.test(text);
 }
 
 export async function runGuarded(run, target = process.argv[2]) {
