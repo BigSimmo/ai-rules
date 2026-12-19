@@ -950,7 +950,11 @@ def load_state(session_id: str, state_dir: pathlib.Path | None = None, client: s
     # roll back an accepted upload even if it replaces the ordinary JSON.
     receipt = p.with_suffix('.accepted.flag')
     if receipt.is_file():
-        data['lastCapturedStep'] = max(int(data.get('lastCapturedStep', -1)), int(receipt.read_text()))
+        try:
+            accepted = int(receipt.read_text(encoding='utf-8-sig').strip())
+        except (OSError, ValueError):
+            accepted = -1  # unreadable receipt: keep the ordinary checkpoint, never crash the hook
+        data['lastCapturedStep'] = max(int(data.get('lastCapturedStep', -1)), accepted)
     return data
 
 
@@ -2240,7 +2244,7 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail|gmail[-_])',
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail)',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
