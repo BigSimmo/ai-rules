@@ -7,7 +7,7 @@
 #   cloud-rules-pull.sh --check    verify and report what would change; install nothing
 #   cloud-rules-pull.sh --status   print receipt age and lag; exit 0 fresh, 1 stale, 2 no receipt
 #   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates
-#   cloud-rules-pull.sh --resume   remove the hold left by --undo
+#   cloud-rules-pull.sh --resume   remove the hold left by --undo and forget rolled-back manifests
 #
 # Config (environment, or a file at $CLOUD_RULES_CONF, default /etc/ai-rules-cloud/pull.conf, sourced as shell):
 #   CLOUD_RULES_HOST         label written to the receipt (default: hostname)
@@ -19,6 +19,11 @@
 #   CLOUD_RULES_REPO         owner/name (default BigSimmo/ai-rules)
 #   CLOUD_RULES_REMOTE       git URL (default https://github.com/$CLOUD_RULES_REPO)
 #   CLOUD_RULES_API          API base (default https://api.github.com)
+#   CLOUD_RULES_HEALTH_CMD   optional canary check run (bash -c) after each install, with CLOUD_RULES_TARGET_DIR,
+#                            CLOUD_RULES_COMMIT and CLOUD_RULES_MANIFEST set. Non-zero exit or timeout = automatic
+#                            roll-back: the backup is restored, the manifest is remembered as bad and never
+#                            reinstalled, and the next different manifest on main installs normally.
+#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120)
 #   GITHUB_TOKEN             optional
 # Nothing is installed unless ALL hold: the fetched commit is the tip of main according to the GitHub API,
 # it arrived through a merged pull request or carries a verified signature, and the manifest hash computed
@@ -41,7 +46,7 @@ RECEIPT="$STATE/receipt.json"
 MODE=pull
 case "${1:-}" in
   "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
@@ -76,7 +81,7 @@ sys.exit(1 if stale else 0)
 PY
   exit $?
 fi
-if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD"; log "hold removed; next run installs main"; exit 0; fi
+if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD" "$STATE/bad-manifests"; log "hold removed; next run installs main"; exit 0; fi
 
 exec 9>"$STATE/lock"
 if [ -z "${CLOUD_RULES_LOCKED:-}" ] && command -v flock >/dev/null; then
@@ -159,7 +164,7 @@ print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_a
 # 1. The staged tree's manifest script is run below. Run it before any API check only when it is
 #    byte-identical to the one at the last verified commit; otherwise verify the commit first.
 TRUSTED_TOOL=0
-if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; } && [ -n "$PREVCOMMIT" ] \
+if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = rolled-back ]; } && [ -n "$PREVCOMMIT" ] \
    && git -C "$CLONE" diff --quiet "$PREVCOMMIT" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
   TRUSTED_TOOL=1
 fi
@@ -167,6 +172,10 @@ fi
 STAGE="$(mktemp -d "$STATE/stage.XXXXXX")"; trap 'rm -rf "$STAGE"' EXIT
 git -C "$CLONE" archive "$SHA" | tar -x -C "$STAGE" || fail "cannot export $SHA"
 LOCAL_MANIFEST="$(py "$STAGE/scripts/cloud-rules-manifest.py" --root "$STAGE" --hash)" || fail "manifest could not be computed (file missing at $SHA)"
+if [ "$MODE" = pull ] && [ -f "$STATE/bad-manifests" ] && grep -qx "$LOCAL_MANIFEST" "$STATE/bad-manifests"; then
+  write_receipt rolled-back "" "" "" "main $SHA carries manifest ${LOCAL_MANIFEST:0:12}, which failed its health check; waiting for a fixed change"
+  log "manifest ${LOCAL_MANIFEST:0:12} at $SHA was rolled back earlier; not reinstalling (no API calls)"; exit 1
+fi
 # ---------------------------------------------------------------- compare with receipt, install
 dest_for() { # repo path -> destination
   local d=""; [ -n "$TARGETS" ] && [ -f "$TARGETS" ] && d="$(awk -v p="$1" '$1==p{print $2}' "$TARGETS" | tail -1)"
@@ -235,6 +244,17 @@ done < "$PLAN"
 while IFS=$'\t' read -r rel dest new had; do
   [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$new" ] || { CLOUD_RULES_ROLLBACK=1 "$0" --undo >/dev/null 2>&1; fail "post-install hash mismatch at $dest (rolled back)"; }
 done < "$PLAN"
+# canary health check: a failing change rolls itself back
+if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
+  if ! CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
+       timeout "${CLOUD_RULES_HEALTH_TIMEOUT:-120}" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
+    CLOUD_RULES_ROLLBACK=1 "$0" --undo >/dev/null 2>&1
+    echo "$LOCAL_MANIFEST" >> "$STATE/bad-manifests"
+    why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(tail -c 300 "$STAGE/health.log" | tr '\n"\\' '   ')"
+    write_receipt rolled-back "" "" "" "$why"
+    log "$why; rolled back to the previous rules"; exit 1
+  fi
+fi
 py - "$PLAN" > "$STAGE/files.json" <<'PY'
 import json, sys
 print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))

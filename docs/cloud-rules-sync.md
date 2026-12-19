@@ -39,13 +39,17 @@ If any check fails it installs nothing and records `refused` with the reason in 
 
 Files installed (`INSTALL_SET` in `scripts/cloud-rules-manifest.py`): `core.md`, `hard-lines.md`, `working-rules.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`, `public/shared-working-rules.md`, `public/shared-context-and-memory.md`. Default destination `$CLOUD_RULES_TARGET_DIR/<repo path>` (`/opt/ai-rules`). Override single files with a `CLOUD_RULES_TARGETS` file of `<repo path> <absolute destination>` lines. Whole-file install only; managed blocks inside a host's own files (for example Hermes `SOUL.md`) stay with that host's own apply flow.
 
-Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
+Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold and forget rolled-back manifests). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
 
 ### Receipt and staleness
 
-`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
 
 Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
+
+### Canary health check and automatic roll-back
+
+Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
 
 ## systemd
 
