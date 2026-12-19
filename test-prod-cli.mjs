@@ -6,7 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { checkProdWriteWindow, verifyChatApprovalBinding } from './hardstops.mjs';
+import { canonicalV2 } from './scripts/admin-broker/owner-record.mjs';
+import { main as prodMain } from './scripts/prod.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KEY = 'synthetic-cli-test-key-not-real';
@@ -185,4 +188,104 @@ test('prod.mjs approve-in-chat: an agent opens a signed window of at most 2h wit
   assert.match(off.stderr, /switched chat approvals for production off/);
   // The owner-only switch still refuses agents.
   assert.equal(f.cli(['on'], { CLAUDECODE: '1' }).status, 3);
+});
+
+// JOSA-1147 (plan F2): approve-in-chat --record takes a signed v2 owner record instead of an unsigned typed quote.
+const fxPath = path.join(here, 'scripts', 'admin-broker', 'fixtures', 'owner-record-prod-python.json');
+const mkKey = () => { const { publicKey, privateKey } = generateKeyPairSync('ed25519'); return { privateKey, raw: publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') }; };
+const NOW = Date.parse('2026-12-19T10:05:00+00:00');
+const resign = (rec, privateKey) => { const r = { ...rec }; delete r.sig; r.sig = sign(null, canonicalV2(r), privateKey).toString('base64'); return r; };
+
+function recFixture(t, { pub = {} } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'prod-rec-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const winPath = path.join(dir, 'PROD_OPEN.json');
+  const keysPath = path.join(dir, 'pubkeys.json');
+  writeFileSync(keysPath, JSON.stringify(pub));
+  const env = { CLAUDECODE: '1', LOCALAPPDATA: dir, HERMES_PROD_KEY_FILE: path.join(dir, 'secrets', 'prod-approval.key'), OWNER_APPROVAL_PUBKEYS_PATH: keysPath };
+  const run = (args, e = {}, now = NOW) => {
+    let out = '', errs = '';
+    const code = prodMain(['approve-in-chat', ...args, '--path', winPath], { now, env: { ...env, ...e }, log: m => { out += `${m}\n`; }, err: m => { errs += `${m}\n`; } });
+    return { code, out, errs };
+  };
+  const nothingWritten = () => !existsSync(winPath) && !existsSync(path.join(dir, 'hermes'));
+  return { dir, winPath, env, run, nothingWritten };
+}
+const lifetime = f => { const w = JSON.parse(readFileSync(f.winPath, 'utf8')); return Date.parse(w.expires_at) - Date.parse(w.created_at); };
+
+test('approve-in-chat --record: Python-made prod record opens production for min(--for, record expiry, 2h)', t => {
+  const fx = JSON.parse(readFileSync(fxPath, 'utf8'));
+  const f = recFixture(t, { pub: fx.public_keys });
+  const ok = f.run(['--record', JSON.stringify(fx.typed)], {}, fx.now_ms);
+  assert.equal(ok.code, 0, ok.errs);
+  assert.match(ok.out, /Production is ON \(all systems\)/);
+  assert.equal(lifetime(f), 45 * 60_000, 'record expires in 45 minutes, shorter than the 2h default');
+  const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.match(win.approved_quote, /rec-prod-typed-1/);
+  assert.equal(verifyChatApprovalBinding(win), true);
+  assert.match(f.run(['--record', JSON.stringify(fx.typed)], {}, fx.now_ms).errs, /already on|already opened/);
+  // A record from a file path; --for shorter than the record wins; the record's services are enough for a service scope.
+  rmSync(f.winPath);
+  const file = path.join(f.dir, 'rec.json');
+  writeFileSync(file, JSON.stringify(fx.services));
+  assert.equal(f.run(['--record', file, '--scope', 'railway,supabase', '--for', '30m'], {}, fx.now_ms).code, 0);
+  assert.equal(lifetime(f), 30 * 60_000);
+  rmSync(f.winPath);
+  rmSync(path.join(f.dir, 'hermes'), { recursive: true });
+  assert.equal(f.run(['--record', file, '--scope', 'railway,supabase'], {}, fx.now_ms).code, 0);
+  assert.equal(lifetime(f), 2 * 3_600_000, 'capped at 2h though the record lasts 2h55m');
+  // Services outside the record, and "all" without a prod target, are refused.
+  const g = recFixture(t, { pub: fx.public_keys });
+  assert.equal(g.run(['--record', file, '--scope', 'cloudflare'], {}, fx.now_ms).code, 3);
+  assert.equal(g.run(['--record', file], {}, fx.now_ms).code, 3);
+  assert.ok(g.nothingWritten());
+  // A card is allowed for a low-risk switch when the question matches.
+  assert.equal(g.run(['--record', JSON.stringify(fx.card)], {}, fx.now_ms).code, 0);
+  assert.equal(lifetime(g), 60 * 60_000);
+});
+
+test('approve-in-chat --record: refused with exit 3 and nothing written', t => {
+  const owner = mkKey(), stranger = mkKey();
+  const f = recFixture(t, { pub: { 'owner-key': owner.raw } });
+  const base = { v: 1, id: 'rec-r', kind: 'typed', claude_msg_id: 'msg-r', said_at: new Date(NOW - 60_000).toISOString(), issued_at: new Date(NOW - 30_000).toISOString(),
+    expires_at: new Date(NOW + 3_600_000).toISOString(), scope: { targets: ['prod'], steps: ['prod-on'] }, risk: 'low', key_id: 'owner-key',
+    words: 'yes, switch production on', taken_by: 'fixture-owner-channel' };
+  const card = { id: 'card-1', question: 'Switch production on?', option: 'Yes' };
+  const cases = {
+    expired: resign({ ...base, said_at: new Date(NOW - 7_200_000).toISOString(), expires_at: new Date(NOW - 60_000).toISOString() }, owner.privateKey),
+    'wrong scope target': resign({ ...base, scope: { targets: ['staging'], steps: ['prod-on'] } }, owner.privateKey),
+    'wrong scope step': resign({ ...base, scope: { targets: ['prod'], steps: ['admin-run'] } }, owner.privateKey),
+    'wrong key': resign(base, stranger.privateKey),
+    'unknown key id': resign({ ...base, key_id: 'other-key' }, owner.privateKey),
+    tampered: { ...resign(base, owner.privateKey), words: 'yes, switch production on, and everything else' },
+    'owner-only': resign({ ...base, words: 'please release the estop' }, owner.privateKey),
+    'card for hard line': resign({ ...base, kind: 'card', risk: 'hard_line', words: undefined, card }, owner.privateKey),
+    'negative card option': resign({ ...base, kind: 'card', words: undefined, card: { ...card, option: 'No, do not' } }, owner.privateKey),
+    'card wrong question': resign({ ...base, kind: 'card', words: undefined, card: { ...card, question: 'Something else?' } }, owner.privateKey),
+    'self-signed taken_by': resign({ ...base, taken_by: 'CLAUDECODE' }, owner.privateKey),
+    'self-signed key_id': resign({ ...base, key_id: 'claude-code' }, owner.privateKey),
+  };
+  for (const [name, rec] of Object.entries(cases)) {
+    if (rec.words === undefined) delete rec.words;
+    const keys = name === 'self-signed key_id' ? { 'claude-code': owner.raw } : { 'owner-key': owner.raw };
+    writeFileSync(f.env.OWNER_APPROVAL_PUBKEYS_PATH, JSON.stringify(keys));
+    const r = f.run(['--record', JSON.stringify(rec)]);
+    assert.equal(r.code, 3, `${name}: ${r.errs}`);
+    assert.ok(f.nothingWritten(), name);
+  }
+  // Sanity: the unmodified record is accepted, so each refusal above is down to its one change.
+  writeFileSync(f.env.OWNER_APPROVAL_PUBKEYS_PATH, JSON.stringify({ 'owner-key': owner.raw }));
+  assert.equal(f.run(['--record', JSON.stringify(resign(base, owner.privateKey))]).code, 0);
+});
+
+test('approve-in-chat --record: no key file, bad input, and mixing with --quote are refused', t => {
+  const owner = mkKey();
+  const f = recFixture(t, { pub: { 'owner-key': owner.raw } });
+  const good = resign({ v: 1, id: 'rec-m', kind: 'typed', claude_msg_id: 'm', said_at: new Date(NOW - 60_000).toISOString(), expires_at: new Date(NOW + 600_000).toISOString(),
+    scope: { targets: ['prod'], steps: ['prod-on'] }, risk: 'low', key_id: 'owner-key', words: 'yes' }, owner.privateKey);
+  assert.equal(f.run(['--record', JSON.stringify(good)], { OWNER_APPROVAL_PUBKEYS_PATH: '' }).code, 3);
+  assert.equal(f.run(['--record', '{not json']).code, 3);
+  assert.equal(f.run(['--record', path.join(f.dir, 'missing.json')]).code, 3);
+  assert.equal(f.run(['--record', JSON.stringify(good), '--quote', 'yes', '--where', 'chat']).code, 2);
+  assert.ok(f.nothingWritten());
 });

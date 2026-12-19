@@ -1,0 +1,83 @@
+{
+  "_note": "TEST ONLY. Generated at build time by approval_record.py with a throwaway key; the private key was discarded.",
+  "public_keys": {
+    "test-key-1": "3WbaVgBkh6FEYelteUept6r3Uq0CdW1LkUY5oEeEaV8="
+  },
+  "request": {
+    "target": "prod",
+    "step": "prod-on",
+    "question": "Switch production on?"
+  },
+  "now_ms": 1797674400000,
+  "typed": {
+    "v": 1,
+    "id": "rec-prod-typed-1",
+    "kind": "typed",
+    "claude_msg_id": "msg-prod-fixture",
+    "said_at": "2026-12-19T10:00:00+00:00",
+    "issued_at": "2026-12-19T10:00:30+00:00",
+    "expires_at": "2026-12-19T10:45:00+00:00",
+    "scope": {
+      "targets": [
+        "prod"
+      ],
+      "steps": [
+        "prod-on"
+      ]
+    },
+    "risk": "low",
+    "key_id": "test-key-1",
+    "words": "yes, switch production on — café ü 😀",
+    "taken_by": "fixture-owner-channel",
+    "sig": "jRSIXkffhxQPlukL6VjyyDTd/VvBL+UotdZenjxIeKrvdhCShjHUlS4nn/xz/ddiRbqDvPmZAyw7b7ryRCvgDw=="
+  },
+  "services": {
+    "v": 1,
+    "id": "rec-prod-svc-1",
+    "kind": "typed",
+    "claude_msg_id": "msg-prod-fixture",
+    "said_at": "2026-12-19T10:00:00+00:00",
+    "issued_at": "2026-12-19T10:00:30+00:00",
+    "expires_at": "2026-12-19T13:00:00+00:00",
+    "scope": {
+      "targets": [
+        "railway",
+        "supabase"
+      ],
+      "steps": [
+        "prod-on"
+      ]
+    },
+    "risk": "low",
+    "key_id": "test-key-1",
+    "words": "yes, railway and supabase only",
+    "taken_by": "fixture-owner-channel",
+    "sig": "rqTnom4p1txdOjn3MzvtxmWiBAOdi0BAFVffif2wqSYkyoOKF8U3a5GPL29DEdTmpeJykoP5mclA5bbfOhN1Aw=="
+  },
+  "card": {
+    "v": 1,
+    "id": "rec-prod-card-1",
+    "kind": "card",
+    "claude_msg_id": "msg-prod-fixture",
+    "said_at": "2026-12-19T10:00:00+00:00",
+    "issued_at": "2026-12-19T10:00:30+00:00",
+    "expires_at": "2026-12-19T11:00:00+00:00",
+    "scope": {
+      "targets": [
+        "prod"
+      ],
+      "steps": [
+        "prod-on"
+      ]
+    },
+    "risk": "low",
+    "key_id": "test-key-1",
+    "card": {
+      "id": "card-prod-1",
+      "question": "Switch production on?",
+      "option": "Yes, switch it on"
+    },
+    "taken_by": "fixture-owner-channel",
+    "sig": "XFZlrepZQyGrOFaPA4Uu4DRRgaffijXbcX/Dvm1buCp+tRcw2GUsYddGjqHvL4wMYhVnMfcewC9MQdOPnIKKAA=="
+  }
+}

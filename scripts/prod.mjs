@@ -17,6 +17,10 @@
 // which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
 // the key, which is never printed) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
 // creating %LOCALAPPDATA%\hermes\prod-chat-approvals.off.
+// Signed path (JOSA-1147, plan F2): `approve-in-chat --record <path|json>` takes a signed v2 owner approval record instead of --quote. Its scope
+// targets must include "prod" (or each service in --scope) and its steps "prod-on"; the window lasts min(--for, record expiry, 2h). Keys come only
+// from the file named by OWNER_APPROVAL_PUBKEYS_PATH. Expired, wrong-scope, wrong-key, tampered, owner-only, card-for-hard-line, negative-card and
+// self-signed records are refused (exit 3) and nothing is written. The --quote route above is unchanged.
 // Agents cannot run `on` or `open` (Josh, 13 Dec 2026: they may run `off`/`close` to end a window early): this script refuses when an agent marker is set, and the
 // guards deny the command. `status` only reads the window file and is safe for anyone. Path:
 // HERMES_PROD_OPEN_PATH, else %LOCALAPPDATA%\hermes\PROD_OPEN.json; override per call with --path.
@@ -29,9 +33,48 @@ import {
 } from '../hardstops.mjs';
 import { fmtAwstIso } from '../protect-ward-flow.mjs';
 import { parseDuration } from './estop.mjs';
+import { loadOwnerPublicKeys, verifyOwnerApprovalV2 } from './admin-broker/owner-record.mjs';
 
 const DEFAULT_OPEN_MS = 2 * 3_600_000;
 const APPROVAL_VALID_MS = 5 * 60_000;
+const RECORD_VERIFIER = 'claude-cli'; // a label the verifier knows; who is running this is checked separately (self-signing)
+const RECORD_QUESTION = 'Switch production on?'; // a card record must carry exactly this question
+const identity = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// JOSA-1147 (plan F2): a signed v2 owner record (scripts/admin-broker/owner-record.mjs) in place of an agent-typed quote.
+// Returns { ok: true, record, quote, where } or { ok: false, reason }. Nothing is written here.
+function checkProdRecord(raw, scopes, { env, now }) {
+  let record;
+  try {
+    const text = String(raw).trim();
+    record = JSON.parse(text.startsWith('{') ? text : readFileSync(text, 'utf8').replace(/^\uFEFF/, ''));
+  } catch { return { ok: false, reason: 'BLOCKED: --record is neither JSON nor a readable file of JSON.' }; }
+  if (!env.OWNER_APPROVAL_PUBKEYS_PATH) return { ok: false, reason: 'BLOCKED: no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file.' };
+  const publicKeys = loadOwnerPublicKeys({ env });
+  // The record's targets must include "prod", or (for a named service scope) each service. "all" needs "prod".
+  const lowered = scopes.map(s => s.toLowerCase());
+  const named = lowered.filter(s => s !== 'all' && s !== '*');
+  const wantAll = lowered.length === 0 || named.length !== lowered.length;
+  const targetSets = [['prod'], ...(wantAll ? [] : [named])];
+  let last = null;
+  for (const targets of targetSets) {
+    const results = targets.map(target => verifyOwnerApprovalV2(record, { target, step: 'prod-on', question: RECORD_QUESTION }, { publicKeys, agent: RECORD_VERIFIER, now }));
+    last = results.find(r => !r.ok) ?? null;
+    if (!last) break;
+  }
+  if (last) return { ok: false, reason: `BLOCKED: owner approval record refused: ${last.reason}` };
+  const me = identity(detectAgentCaller(env) ?? 'agent');
+  if (me && me !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === me)) {
+    return { ok: false, reason: 'BLOCKED: self-approval refused: the record was taken or signed by the agent running this command.' };
+  }
+  const said = record.kind === 'typed' ? String(record.words) : `${record.card.question} -> ${record.card.option}`;
+  return {
+    ok: true,
+    record,
+    quote: `[signed record ${String(record.id).slice(0, 64)}] ${said}`.slice(0, 2000),
+    where: `signed owner record, ${String(record.claude_msg_id || record.msg_ref).slice(0, 80)}, key ${String(record.key_id).slice(0, 60)}`.slice(0, 300),
+  };
+}
 
 function parseArgs(argv) {
   const out = { cmd: argv[0], flags: {} };
@@ -40,7 +83,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
     const eq = a.indexOf('=');
     const key = (eq > 0 ? a.slice(2, eq) : a.slice(2));
-    if (!['for', 'scope', 'path', 'quote', 'where'].includes(key)) throw new Error(`unknown option: --${key}`);
+    if (!['for', 'scope', 'path', 'quote', 'where', 'record'].includes(key)) throw new Error(`unknown option: --${key}`);
     const val = eq > 0 ? a.slice(eq + 1) : argv[++i];
     if (val === undefined || val === '') throw new Error(`--${key} needs a value`);
     out.flags[key] = val;
@@ -93,7 +136,16 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       }
       const scopes = String(args.flags.scope ?? 'all').split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
       const by = detectAgentCaller(env) ?? 'agent';
-      const res = openProdWindowFromChat({ windowPath, durationMs, scopes, quote: args.flags.quote, where: args.flags.where, by, env, now });
+      let quote = args.flags.quote, where = args.flags.where;
+      if (args.flags.record !== undefined) {
+        if (quote !== undefined || where !== undefined) { err('use --record on its own, without --quote or --where'); return 2; }
+        const chk = checkProdRecord(args.flags.record, scopes, { env, now });
+        if (!chk.ok) { err(chk.reason); return 3; }
+        // min(--for, record expiry, 2h): openProdWindowFromChat caps at 2h; the record's own expiry is the other bound.
+        durationMs = Math.min(durationMs, Date.parse(String(chk.record.expires_at).trim().replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) - now);
+        ({ quote, where } = chk);
+      }
+      const res = openProdWindowFromChat({ windowPath, durationMs, scopes, quote, where, by, env, now });
       if (!res.ok) { err(res.reason); return 2; }
       const allOn = res.window.scopes.includes('all');
       log(`${allOn ? 'Production is ON (all systems)' : `Production is ON for: ${res.window.scopes.join(', ')}`} until ${fmtAwstIso(Date.parse(res.window.expires_at))}, on Josh's chat approval ("${res.window.approved_quote}", ${res.window.approved_where}).`);
@@ -128,7 +180,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       return 0;
     }
     default:
-      err('usage:\n  node scripts/prod.mjs on                (all production, 2 hours)\n  node scripts/prod.mjs on --for 24h      (all production, 24 hours, the maximum)\n  node scripts/prod.mjs off\n  node scripts/prod.mjs status\n  node scripts/prod.mjs approve-in-chat --quote "<Josh\'s words>" --where "<chat, time>"   (agents, after Josh says yes in chat; at most 2h)\nadvanced: on --scope supabase,railway,cloudflare (only those services); open/close are aliases of on/off; --path FILE');
+      err('usage:\n  node scripts/prod.mjs on                (all production, 2 hours)\n  node scripts/prod.mjs on --for 24h      (all production, 24 hours, the maximum)\n  node scripts/prod.mjs off\n  node scripts/prod.mjs status\n  node scripts/prod.mjs approve-in-chat --quote "<Josh\'s words>" --where "<chat, time>"   (agents, after Josh says yes in chat; at most 2h)\n  node scripts/prod.mjs approve-in-chat --record <file|json>   (agents; a signed owner record scoped to "prod"/"prod-on"; keys from OWNER_APPROVAL_PUBKEYS_PATH)\nadvanced: on --scope supabase,railway,cloudflare (only those services); open/close are aliases of on/off; --path FILE');
       return 2;
   }
 }
