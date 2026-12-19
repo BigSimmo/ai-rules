@@ -406,11 +406,67 @@ _CORE_PROVIDER_TOKEN_RE = re.compile(
 _CORE_JWT_RE = re.compile(r'(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])', _A)
 _CORE_BEARER_RE = re.compile(r'\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])', re.I | _A)
 _CORE_URL_PASSWORD_RE = re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
-_CORE_ASSIGN_RE = re.compile(
-    r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
-    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+# Secret assignments such as `db_password = ...` or `API-KEY: ...`. This is an exact, linear-time rewrite of the
+# regex \b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:KEYWORD))["']?\s*[:=]\s*(VALUE), whose repeated name prefix backtracked
+# quadratically on long identifier runs. The tail after the keyword is the same regex as before. A keyword is always
+# followed by a quote, whitespace, ':' or '=', so it must end where the run of name characters [A-Za-z0-9_-] ends.
+# Each such run is checked once: the tail at the run's end, the keyword suffixes before it, and then the leftmost
+# start (with a word boundary) from which whole name segments lead to a keyword. Twin of coreAssignMatches in
+# patient-filter.mjs; test-patient-filter-assign-linear.py checks it against the original regex (spans and groups).
+_CORE_ASSIGN_KEYWORDS = (
+    r'api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
+    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key'
+)
+_CORE_ASSIGN_HIT_RE = re.compile(r'(?:' + _CORE_ASSIGN_KEYWORDS + r')(?=["\'\s:=])', re.I | _A)
+_CORE_ASSIGN_KEYWORD_RE = re.compile(r'(?:' + _CORE_ASSIGN_KEYWORDS + r')', re.I | _A)
+_CORE_ASSIGN_KEYWORD_MAX = 17  # 'secret_access_key', the longest keyword
+_CORE_ASSIGN_TAIL_RE = re.compile(
+    r'["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
     re.I | _A,
 )
+_ASCII_LETTERS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz')
+_ASCII_ALNUM = _ASCII_LETTERS | frozenset('0123456789')
+_ASCII_WORD = _ASCII_ALNUM | {'_'}
+_ASCII_NAME = _ASCII_WORD | {'-'}
+
+
+def _core_assign_matches(text: str) -> list[tuple[int, int, str, str]]:
+    """Same matches, in the same order, as the original regex's finditer: (start, end, name, value)."""
+    out: list[tuple[int, int, str, str]] = []
+    pos = 0
+    while True:
+        hit = _CORE_ASSIGN_HIT_RE.search(text, pos)
+        if hit is None:
+            return out
+        # The hit ends where its run of name characters ends; nothing in a run is examined twice.
+        end = hit.end()
+        run_start = hit.start()
+        while run_start > pos and text[run_start - 1] in _ASCII_NAME:
+            run_start -= 1
+        pos = end
+        tail = _CORE_ASSIGN_TAIL_RE.match(text, end)
+        if tail is None:
+            continue
+        # reach[i - run_start]: whole [A-Za-z][A-Za-z0-9]*[_-] segments lead from i to a keyword that ends the run.
+        reach = bytearray(end - run_start + 1)
+        for p in range(max(run_start, end - _CORE_ASSIGN_KEYWORD_MAX), end):
+            if _CORE_ASSIGN_KEYWORD_RE.fullmatch(text, p, end):
+                reach[p - run_start] = 1
+        sep = end
+        for i in range(end - 1, run_start - 1, -1):
+            c = text[i]
+            if c not in _ASCII_ALNUM:
+                sep = i
+            elif not reach[i - run_start] and c in _ASCII_LETTERS and sep < end and reach[sep + 1 - run_start]:
+                reach[i - run_start] = 1
+        start = next((i for i in range(run_start, end)
+                      if reach[i - run_start] and (i == 0 or text[i - 1] not in _ASCII_WORD)), -1)
+        if start < 0:
+            continue
+        out.append((start, tail.end(), text[start:end], tail.group(1)))
+        pos = tail.end()
+
+
 _CORE_CLI_SECRET_RE = re.compile(
     r'--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
     r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
@@ -485,7 +541,8 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
         + _match_spans(_CORE_URL_PASSWORD_RE, text, lambda m: _is_secret_value(m.group(1), 3))
-        + _match_spans(_CORE_ASSIGN_RE, text, lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + [(a, b) for a, b, name, value in _core_assign_matches(text)
+           if not _CORE_NOT_SECRET_NAME_RE.search(name) and _is_secret_value(_unquote(value), 8)]
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
