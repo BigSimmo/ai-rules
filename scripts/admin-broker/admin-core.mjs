@@ -29,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
 import { buildRecord, emitAudit } from './admin-audit.mjs';
-import { loadOwnerPublicKeys, verifyOwnerApprovalV2 } from './owner-record.mjs';
+import { loadOwnerPublicKeys, v2Time, verifyOwnerApprovalV2 } from './owner-record.mjs';
 export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
@@ -274,6 +274,8 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
   if (!r.ok) return `owner approval record refused: ${r.reason}`;
   // Self-approval: a record taken by, or signed under a key named for, the requesting agent is the agent's own.
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) return self;
   const requester = identity(req.by);
   if (requester && requester !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === requester)) {
     return 'self-approval refused: the record was taken or signed by the requesting agent';
@@ -296,7 +298,7 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   if (!check.ok) return { ok: false, reason: check.reason };
   const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
   if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
-  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), Date.parse(String(record.expires_at).replace(' ', 'T')));
+  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), v2Time(record.expires_at, 'expires_at'));
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
     by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
