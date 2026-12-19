@@ -216,7 +216,8 @@ def load_allow(path: Path = ALLOW_PATH) -> dict[tuple[str, str], str]:
     for e in data.get("allow", []):
         if not e.get("reason"):
             raise ValueError("screen-allow.json entry without a reason")
-        out[(e["path"], e["sha256"])] = ",".join(sorted(e["findings"]))
+        # "~" stands for ":" so this file does not trip the secret screen it feeds (e.g. secret~aws_access_key).
+        out[(e["path"], e["sha256"])] = ",".join(sorted(f.replace("~", ":") for f in e["findings"]))
     return out
 
 

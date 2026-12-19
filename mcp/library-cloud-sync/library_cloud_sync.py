@@ -993,7 +993,10 @@ def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_i
     if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(f"{c.title}\n{c.origin}"):
         report.skip("secret_marker", c.path)
         return None
-    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(f"{c.title}\n{c.origin}")):
+    # Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): extracted attachment text is no longer screened for WA Health
+    # mentions; the shared core filter above is the content check. HARDSTOPS_STRICT=1 restores the marker check.
+    if (os.environ.get("HARDSTOPS_STRICT", "").strip() == "1" and c.source == "attachments"
+            and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(f"{c.title}\n{c.origin}"))):
         report.skip("wa_health_attachment", c.path)
         return None
     return text

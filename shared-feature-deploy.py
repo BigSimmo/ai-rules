@@ -61,7 +61,26 @@ def _validate_rel(rel: str) -> None:
         raise ValueError(f"Unsafe relative path: {rel!r}")
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
+class ProtectedCopyConflict(ValueError):
+    pass
+
+
+def _protected_copy_message(rel: str) -> str:
+    return f"{rel}: existing hook differs or is not a regular file; owner review required (not overwritten)"
+
+
+def _protected_copy_bytes(path: Path) -> bytes | None:
+    _safe_path(path)
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise ProtectedCopyConflict(str(path))
+    return path.read_bytes()
+
+
+def _atomic_write_bytes(path: Path, data: bytes, *, create_only: bool = False) -> None:
     _safe_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".sfd-", dir=str(path.parent))
@@ -70,10 +89,15 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
+        if create_only:
+            _safe_path(path)
+            # Publish the complete file only if the name is still free. A late
+            # local edit wins; never fall back to the replacing write.
+            os.link(tmp_name, path)
+        else:
+            os.replace(tmp_name, path)
+    finally:
         Path(tmp_name).unlink(missing_ok=True)
-        raise
 
 
 def _read_json(path: Path, default: Any = None) -> Any:
@@ -416,6 +440,8 @@ def _validate_manifest(manifest: dict[str, Any], repo_root: Path) -> None:
     for ef in manifest.get("extra_files", []):
         _validate_rel(ef["source"])
         _validate_rel(ef["target"])
+        if not isinstance(ef.get("create_only", False), bool):
+            raise ValueError("extra_files create_only must be boolean")
         src = repo_root / ef["source"]
         _safe_path(src)
         if not src.is_file() or not src.read_bytes().strip():
@@ -699,7 +725,16 @@ def plan_apply(
         target = home / ef["target"]
         _safe_path(target)
         data = src.read_bytes()
-        if not target.is_file() or target.read_bytes() != data:
+        if ef.get("create_only"):
+            try:
+                current = _protected_copy_bytes(target)
+            except ProtectedCopyConflict:
+                raise ProtectedCopyConflict(_protected_copy_message(ef["target"])) from None
+            if current is None:
+                writes[target] = data
+            elif current != data:
+                raise ProtectedCopyConflict(_protected_copy_message(ef["target"]))
+        elif not target.is_file() or target.read_bytes() != data:
             writes[target] = data
 
     if hp and manifest.get("hermes_profiles"):
@@ -931,6 +966,15 @@ def check_feature(manifest: dict[str, Any], repo_root: Path, home: Path) -> tupl
     for ef in manifest.get("extra_files", []):
         src = repo_root / ef["source"]
         target = home / ef["target"]
+        if ef.get("create_only"):
+            try:
+                current = _protected_copy_bytes(target)
+                ok = current == src.read_bytes()
+                detail = "" if ok else "missing" if current is None else _protected_copy_message(ef["target"])
+            except ProtectedCopyConflict:
+                ok, detail = False, _protected_copy_message(ef["target"])
+            add(f"extra:{ef['target']}", ok, detail)
+            continue
         ok = target.is_file() and target.read_bytes() == src.read_bytes()
         add(f"extra:{ef['target']}", ok, "" if ok else "missing or differs")
 
@@ -1040,6 +1084,13 @@ def main(argv: list[str] | None = None) -> int:
     guarded_set = _load_guarded_paths(Path(args.guards_file))
 
     if args.uninstall:
+        if any(ef.get("create_only") for ef in manifest.get("extra_files", [])):
+            error = "Feature has a protected copy; uninstall requires owner review"
+            if args.json:
+                print(json.dumps({"mode": "uninstall", "feature": feature_name, "error": error}))
+            else:
+                print(error, file=sys.stderr)
+            return 1
         writes, delete_files, delete_dirs = plan_uninstall(manifest, repo_root, home)
         for p, _ in writes:
             _safe_path(p)
@@ -1088,9 +1139,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(f'Tripwire -Accept cmd: powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "{joined}" -ApprovedBy "Josh"')
         return 0
 
-    writes, _, conflicts = plan_apply(
-        manifest, repo_root, home, node_exe=args.node_exe, force_overwrite=args.force_overwrite
-    )
+    try:
+        writes, _, conflicts = plan_apply(
+            manifest, repo_root, home, node_exe=args.node_exe, force_overwrite=args.force_overwrite
+        )
+    except ProtectedCopyConflict as exc:
+        if args.json:
+            print(json.dumps({"feature": feature_name, "mode": "apply" if args.apply else "dry-run",
+                              "conflicts": [str(exc)]}, indent=2))
+        else:
+            print(f"UPDATE FAILED    {exc}", file=sys.stderr)
+        return 1
     if conflicts:
         msg = {"feature": feature_name, "mode": "apply" if args.apply else "dry-run", "conflicts": conflicts}
         if args.json:
@@ -1102,6 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     write_paths = [p for p, _ in writes]
+    create_only = {home / ef["target"]: ef["target"] for ef in manifest.get("extra_files", []) if ef.get("create_only")}
     guarded_hits = [p for p in write_paths if _norm_win(p).lower() in guarded_set]
 
     if not args.apply:
@@ -1122,14 +1182,28 @@ def main(argv: list[str] | None = None) -> int:
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = Path(args.backup_root) / f"shared-feature-{feature_name}-{stamp}"
-    backed_up = _backup_existing(write_paths, home, repo_root, backup_dir)
+    backed_up = _backup_existing([p for p in write_paths if p not in create_only], home, repo_root, backup_dir)
 
     claim_path = None
     if guarded_hits:
         claim_path = _write_live_claim(Path(args.claims_dir), feature_name, feature_version, guarded_hits)
 
     for p, data in writes:
-        _atomic_write_bytes(p, data)
+        if p in create_only:
+            try:
+                _atomic_write_bytes(p, data, create_only=True)
+            except (OSError, ValueError) as exc:
+                if isinstance(exc, FileExistsError):
+                    detail = f"{create_only[p]} appeared during install; owner review required (not overwritten)"
+                else:
+                    detail = f"create-only install failed for {create_only[p]}: {exc}"
+                if args.json:
+                    print(json.dumps({"feature": feature_name, "mode": "apply", "error": detail}, indent=2))
+                else:
+                    print(f"UPDATE FAILED    {detail}", file=sys.stderr)
+                return 1
+        else:
+            _atomic_write_bytes(p, data)
 
     accept_cmd = None
     if guarded_hits:

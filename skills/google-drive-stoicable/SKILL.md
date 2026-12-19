@@ -10,7 +10,7 @@ metadata:
 
 # Google Drive (`josh@stoicable.com`) — Unified Saving & Routing
 
-Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised non-WA email attachments, and clean setup backups. Never write agent outputs, working files, or backups to OneDrive. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
+Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised non-WA email attachments, and clean setup backups. Follow the [Agent contract](../../AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
 
 ## 1. Canonical Folder Map (`C:\Users\joshs\Tools\drive-store\folders.json`)
 
@@ -77,7 +77,7 @@ Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agen
 ## 5. Colab 30 TB Exception & Hard Safety Rules
 
 1. **Colab 30 TB exception:** Save finished notebooks (`Colab-Notebooks`) and public/synthetic exports (`Research-Exports`) to `josh@stoicable.com` (`colab_headless_mcp.py` falls back to `drive-store put --category notebooks` when `gdrive` is absent from PATH). Keep bulky training datasets, GGUF models, and native Colab VM `drive.mount()` on `examinedlearning@gmail.com`'s 30 TB Drive (`Colab Notebooks`, `1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`, `AGY_ACCOUNT=examinedlearning@gmail.com`).
-2. **No OneDrive writes:** Never save agent outputs, working files, or backups to OneDrive or invoke Composio `one_drive_*` tools (`openclaw-supermemory`'s `OneDrive` container is read-only recall only).
-3. **No destructive delete or public sharing:** Never run `empty-trash` or call `share --type anyone` / `GOOGLEDRIVE_CREATE_PERMISSION` with `anyone` unless Josh explicitly asks.
+2. **Save to Google Drive.** OneDrive is available for reading and use within the relevant access boundaries.
+3. **Keep every file saved in Google Drive.** Never delete, trash or empty the trash. Public sharing still requires explicit approval.
 4. **Email, clinical & project boundaries:** Never route WA Health mail through `Emails` or `AI-Agent-Storage`. Keep `PsychSift`, `Ward-Flow-Synthetic` (synthetic-only), and `Caring-Contacts` strictly separate. Never save secrets, `.env`, keys, tokens, raw DB dumps, or browser profiles.
 5. **Auto-mirror clean setup ZIPs:** Save clean, secret-free AI setup/migration ZIPs to `AI System Setup & Backups` (`1ZFWENdYhvWJ-Zx75xGqHua0_AbGCco8p`) via `save-ai-backup-to-drive` / `drive-store put --category backups`.

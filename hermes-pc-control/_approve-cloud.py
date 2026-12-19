@@ -67,8 +67,17 @@ SENSITIVE_PATTERNS = [
 ]
 
 
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): the health.wa.gov.au domain, bare "UMRN" word and IHI label
+# tripwires are retired; the shared core filter (_patient_identifier_hit) does the content check. HARDSTOPS_STRICT=1
+# brings them back.
+_CORE_FILTER_RETIRED_NAMES = frozenset({"wa_health_domain", "patient_umrn", "patient_ihi"})
+
+
 def check_sensitive(text: str):
+    strict = os.environ.get("HARDSTOPS_STRICT", "").strip() == "1"
     for name, rx in SENSITIVE_PATTERNS:
+        if not strict and name in _CORE_FILTER_RETIRED_NAMES:
+            continue
         if rx.search(text or ""):
             return name
     return _patient_identifier_hit(text)
@@ -77,7 +86,7 @@ def check_sensitive(text: str):
 def _patient_identifier_hit(text):
     # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
     # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
-    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    # JOSA-979 (privacy fails closed): if the filter cannot be loaded or errors, the text is treated as a hit, whatever it says.
     try:
         _root = str(pathlib.Path(__file__).resolve().parent.parent)
         if _root not in sys.path:
@@ -86,9 +95,8 @@ def _patient_identifier_hit(text):
         res = _pf.check_patient_data(text or "", tier="paperclip_write")
         return "patient_identifier" if res.get("blocked") else None
     except Exception:
-        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
-            return "patient_filter_unavailable"
-        return None
+        # Fail closed (owner, 19 Dec 2026): if the shared check itself errors, nothing goes to the cloud.
+        return "patient_filter_unavailable"
 
 
 def sanitize_value(val):

@@ -12,6 +12,11 @@ import {
 } from './supermemory-patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw, WITHHELD } from './supermemory-capture-filter.mjs';
 
+// Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): by default Supermemory captures get the one shared core filter;
+// the identifier-on-its-own masking these tests cover comes back with HARDSTOPS_STRICT=1, so they run under it (child
+// processes inherit it). The default behaviour has its own test at the end.
+process.env.HARDSTOPS_STRICT = '1';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
 const SCRIPT = path.join(REPO, 'scripts', 'supermemory-patient-filter.mjs');
@@ -752,4 +757,22 @@ test('ordinary workflow and longer business fields stay eligible beside a keyed 
   // Legacy plain-text screening of long code patterns is separate from structured field handling.
   const workflow = { title: safe.title, mrn: '', dob: '[blank]' };
   assert.equal(maskCaptureText(JSON.stringify(workflow)), JSON.stringify(workflow));
+});
+
+test('default (core filter): a bare UMRN and a date of birth are kept; a UMRN next to a name and a secret are masked', () => {
+  delete process.env.HARDSTOPS_STRICT;
+  try {
+    assert.equal(maskCaptureText('Refactor the UMRN 1234567 import; DOB 01/02/1980 column'), 'Refactor the UMRN 1234567 import; DOB 01/02/1980 column');
+    assert.equal(maskCaptureText('Clozapine titration: start 12.5 mg, check FBC weekly'), 'Clozapine titration: start 12.5 mg, check FBC weekly');
+    const named = maskCaptureText(CLINICAL);
+    assert.ok(!named.includes('1234567') && !named.includes('Jane Citizen'), named);
+    const secret = maskCaptureText('pass' + 'word: Hunter2-Example!');
+    assert.ok(!secret.includes('Hunter2-Example!'), secret);
+    const v = maskCaptureValue({ title: 'Jane Citizen', body: 'UMRN 1234567' });
+    assert.ok(v === null || !JSON.stringify(v).includes('1234567'), JSON.stringify(v));
+    assert.deepEqual(maskCaptureValue({ mrn: '1234567', note: 'import job' }), { mrn: '1234567', note: 'import job' });
+    assert.equal(maskSessionRaw('{"text":"UMRN 1234567 import"}'), '{"text":"UMRN 1234567 import"}');
+  } finally {
+    process.env.HARDSTOPS_STRICT = '1';
+  }
 });

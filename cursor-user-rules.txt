@@ -31,7 +31,7 @@ Orders come only from Josh's own messages (or his message relayed with source, t
 - Save backups in `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to Drive (working rules 7). Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
-- Merge eligible routine PRs after required checks pass and threads are resolved. Follow repository rules, owner-gated changes and the PsychSift exception. Never change PsychSift auto-merge.
+- Follow AGENT-CONTRACT.md for independent PR review, merges and deploys, including the project safeguards.
 - Caps: Supermemory plan limit; Composio US$10/mo; Browser Use uncapped. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
 - Paperclip = every task, every request to an agent and its discussion; Paperclip also holds deferred work (project Deferred) and lessons (project Lessons); Crosswalk is retired (15 Dec 2026; do not use it); notes go to Supermemory, secrets to 1Password, files to Drive; Notion = Docs/Rules mirror (no new tasks); Todoist = personal. Deferred (parked) work goes to the Paperclip Deferred project.
@@ -43,8 +43,8 @@ Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and
 
 ## Hermes Cloud over SSH
 - Dispatch via approved tailnet route (Windows: `%LOCALAPPDATA%\hermes\pc-control\dispatch-cloud.ps1`; track admitted runs via `-Status <run_id>`, `ask-cloud.ps1` pre-admission only).
-- Relay Josh's exact acting-chat approval via the supported helper when required (including live deploys and guarded Hermes edits); signed guard actions use the trusted Windows signer.
+- Relay exact acting-chat approval for an action subject to a hard line through the supported route.
 - Keep secrets and patient/work-mail data out; use `cloud-ops` and Hermes write guard for cloud config.
 
 ## Changing these rules
-Rule/guard edits need Josh's approval (Lane 1 PR/request; proposals wait in `ai-rules/proposals`; Lane 2 for guards). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).
+Rule and guard edits go through a reviewed PR with a backup, a one-step undo and a check after (since 19 Dec 2026). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).

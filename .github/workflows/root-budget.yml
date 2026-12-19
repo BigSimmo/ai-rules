@@ -44,6 +44,10 @@ jobs:
         run: python test-inspect-archive-receipt.py
       - name: Archive shortcut boundaries
         run: node --test test-codex-archive-trigger.mjs
+      - name: Owner approval records and any-chat intake (JOSA-965, JOSA-993)
+        run: |
+          python -m pip install --disable-pip-version-check "cryptography>=42"
+          python -B -W error::ResourceWarning -m unittest -q test_approval_record test_channel_approval
       - name: OpenClaw alert command and recovery
         working-directory: openclaw
         run: python -B -m unittest -q test_alerts test_health test_tray_alerts test_workflows
@@ -125,12 +129,16 @@ jobs:
           node --test test-full-autonomy-guards.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
+          node --test test-agent-pause.mjs
+          python -B -m unittest test_agent_pause
       - name: Autonomy loosening and admin broker (12 Dec 2026)
         run: |
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-mail-guard.mjs
           node test-admin-broker.mjs
+          node scripts/admin-broker/test-admin-audit.mjs
+          node scripts/admin-broker/test-owner-record.mjs
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
@@ -171,6 +179,8 @@ jobs:
         run: node --test test-shared-guard-adapter.mjs
       - name: Supermemory plugin patient filter tests
         run: node --test scripts/test-supermemory-patient-filter.mjs
+      - name: Privacy tripwire reports locations only (JOSA-1100)
+        run: node --test scripts/test-privacy-tripwire.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
         shell: bash
         run: |
@@ -178,6 +188,8 @@ jobs:
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-admin-broker.mjs
+          node scripts/admin-broker/test-admin-audit.mjs
+          node scripts/admin-broker/test-owner-record.mjs
       - name: Admin helper create-only requests folder (real NTFS rights, 14 Dec 2026)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/admin-broker/test-admin-broker-acl.ps1
       - name: Spend hold, subagent cap and sibling-module fixtures

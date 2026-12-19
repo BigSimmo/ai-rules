@@ -7,7 +7,7 @@
 #   cloud-rules-pull.sh --check    verify and report what would change; install nothing
 #   cloud-rules-pull.sh --status   print receipt age and lag; exit 0 fresh, 1 stale, 2 no receipt
 #   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates
-#   cloud-rules-pull.sh --resume   remove the hold left by --undo
+#   cloud-rules-pull.sh --resume   remove the hold left by --undo and forget rolled-back manifests
 #
 # Config (environment, or a file at $CLOUD_RULES_CONF, default /etc/ai-rules-cloud/pull.conf, sourced as shell):
 #   CLOUD_RULES_HOST         label written to the receipt (default: hostname)
@@ -19,6 +19,19 @@
 #   CLOUD_RULES_REPO         owner/name (default BigSimmo/ai-rules)
 #   CLOUD_RULES_REMOTE       git URL (default https://github.com/$CLOUD_RULES_REPO)
 #   CLOUD_RULES_API          API base (default https://api.github.com)
+#   CLOUD_RULES_HEALTH_CMD   optional canary check run (bash -c) after each install, with CLOUD_RULES_TARGET_DIR,
+#                            CLOUD_RULES_COMMIT and CLOUD_RULES_MANIFEST set. Non-zero exit or timeout = automatic
+#                            roll-back: the backup is restored, the manifest is remembered as bad and never
+#                            reinstalled, and the next different manifest on main installs normally.
+#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120)
+#   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating)
+#   CLOUD_RULES_CANARY_STATUS_URL  https URL returning the canary host's receipt JSON (required when RING=main)
+#   CLOUD_RULES_CANARY_TOKEN_FILE  optional file holding a bearer token for that URL; sent through curl's stdin
+#                            config, never on the command line. A token containing a quote, backslash or
+#                            newline is refused.
+#   CLOUD_RULES_CANARY_ALLOW_HTTP  set to 1 to allow a plain http canary URL (tests only)
+#                            The canary receipt's checked_utc must be within CLOUD_RULES_MAX_AGE_HOURS.
+#   CLOUD_RULES_SOAK_MINUTES minutes the canary must hold the same manifest before RING=main installs (default 30)
 #   GITHUB_TOKEN             optional
 # Nothing is installed unless ALL hold: the fetched commit is the tip of main according to the GitHub API,
 # it arrived through a merged pull request or carries a verified signature, and the manifest hash computed
@@ -36,16 +49,20 @@ TARGET_DIR="${CLOUD_RULES_TARGET_DIR:-/opt/ai-rules}"
 TARGETS="${CLOUD_RULES_TARGETS:-}"
 HOST="${CLOUD_RULES_HOST:-$(hostname)}"
 MAX_AGE_H="${CLOUD_RULES_MAX_AGE_HOURS:-2}"
+RING="${CLOUD_RULES_RING:-}"
+CANARY_URL="${CLOUD_RULES_CANARY_STATUS_URL:-}"
+SOAK_MIN="${CLOUD_RULES_SOAK_MINUTES:-30}"
 CLONE="$STATE/clone"
 RECEIPT="$STATE/receipt.json"
 MODE=pull
 case "${1:-}" in
   "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
 log() { echo "cloud-rules-pull: $*" >&2; }
+case "$RING" in ""|canary|main) ;; *) log "invalid CLOUD_RULES_RING (expected canary or main)"; exit 64 ;; esac
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 api() { # GET path -> stdout JSON
   local auth=(); [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
@@ -76,7 +93,7 @@ sys.exit(1 if stale else 0)
 PY
   exit $?
 fi
-if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD"; log "hold removed; next run installs main"; exit 0; fi
+if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD" "$STATE/bad-manifests"; log "hold removed; next run installs main"; exit 0; fi
 
 exec 9>"$STATE/lock"
 if [ -z "${CLOUD_RULES_LOCKED:-}" ] && command -v flock >/dev/null; then
@@ -93,6 +110,12 @@ r = dict(prev)
 r.update(schema=1, host=host, status=status, commit=commit or prev.get('commit', ''),
          manifest_sha256=manifest or prev.get('manifest_sha256', ''), checked_utc=ts,
          hold=os.path.exists(os.path.join(os.path.dirname(path), 'HOLD')))
+if status in ('installed', 'verified-unchanged'):
+    r['verified_utc'] = ts
+    r['verified_commit'] = commit or prev.get('verified_commit', '')
+    r.pop('main_seen', None)
+if status == 'verified-unchanged':
+    r['status'] = status = 'unchanged'
 if status == 'installed':
     r['installed_utc'] = ts
     r['files'] = json.load(open(files))
@@ -127,31 +150,50 @@ git -C "$CLONE" remote set-url origin "$REMOTE"
 git -C "$CLONE" fetch -q --force origin main || { write_receipt fetch-failed "" "" "" "fetch failed"; log "fetch failed"; exit 1; }
 SHA="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
 
-# 1. commit is the tip of main according to GitHub (not just what $REMOTE said)
-API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
-[ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
-git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
+PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVCOMMIT="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVVC="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verified_commit",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVVERIFIED="$(py -c 'import json,sys,time,calendar
+v = json.load(open(sys.argv[1])).get("verified_utc") or json.load(open(sys.argv[1])).get("installed_utc", "1970-01-01T00:00:00Z")
+print(int((time.time() - calendar.timegm(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))) / 3600))' "$RECEIPT" 2>/dev/null || echo 999999)"
+REVERIFY_H="${CLOUD_RULES_REVERIFY_HOURS:-24}"
 
-# 2. merged via pull request, or signature verified by GitHub
-VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"
-PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
+verify_commit() { # API steps: tip of main, merged PR or signature (no-op when already done)
+  [ -n "${VERIFICATION:-}" ] && return 0
+  # 3. commit is the tip of main according to GitHub (not just what $REMOTE said)
+  API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
+  [ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
+  git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
+
+  # 4. merged via pull request, or signature verified by GitHub
+  PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
 print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_at") and p["base"]["ref"]=="main"))')" || fail "cannot read associated pull requests"
-if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
-VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
+  VERIF=n/a
+  if [ -z "$PRS" ]; then VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"; fi
+  if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
+  VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
+}
 
-# 3. manifest hash: recompute from fetched bytes, compare with the Actions-published status
+# 1. The staged tree's manifest script is run below. Run it before any API check only when it is
+#    byte-identical to the one at the last verified commit; otherwise verify the commit first.
+#    Only `verified_commit` (written on installed / verified-unchanged) is trusted: `commit` also records
+#    refused and waiting commits. An old receipt without it falls back to `commit` only when it was installed/unchanged.
+TRUSTED_TOOL=0
+VC="$PREVVC"
+if [ -z "$VC" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; }; then VC="$PREVCOMMIT"; fi
+if [ -n "$VC" ] && git -C "$CLONE" diff --quiet "$VC" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
+  TRUSTED_TOOL=1
+fi
+[ "$TRUSTED_TOOL" = 1 ] || verify_commit
 STAGE="$(mktemp -d "$STATE/stage.XXXXXX")"; trap 'rm -rf "$STAGE"' EXIT
 git -C "$CLONE" archive "$SHA" | tar -x -C "$STAGE" || fail "cannot export $SHA"
 LOCAL_MANIFEST="$(py "$STAGE/scripts/cloud-rules-manifest.py" --root "$STAGE" --hash)" || fail "manifest could not be computed (file missing at $SHA)"
-PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
-for s in json.load(sys.stdin).get("statuses",[]):
-    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
-[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
-[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
-
+if [ "$MODE" = pull ] && [ -f "$STATE/bad-manifests" ] && grep -qx "$LOCAL_MANIFEST" "$STATE/bad-manifests"; then
+  write_receipt rolled-back "" "" "" "main $SHA carries manifest ${LOCAL_MANIFEST:0:12}, which failed its health check; waiting for a fixed change"
+  log "manifest ${LOCAL_MANIFEST:0:12} at $SHA was rolled back earlier; not reinstalling (no API calls)"; exit 1
+fi
 # ---------------------------------------------------------------- compare with receipt, install
-PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
-PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
 dest_for() { # repo path -> destination
   local d=""; [ -n "$TARGETS" ] && [ -f "$TARGETS" ] && d="$(awk -v p="$1" '$1==p{print $2}' "$TARGETS" | tail -1)"
   echo "${d:-$TARGET_DIR/$1}"
@@ -161,6 +203,7 @@ py - "$STAGE" <<'PY' > "$STAGE/files.list"
 import json, sys, subprocess
 print('\n'.join(f['path'] for f in json.loads(subprocess.check_output([sys.executable, '-I', sys.argv[1] + '/scripts/cloud-rules-manifest.py', '--root', sys.argv[1]]))['files']))
 PY
+[ -s "$STAGE/files.list" ] || fail "could not list the rule files at $SHA"
 changed=0
 while read -r rel; do
   dest="$(dest_for "$rel")"; new="$(sha256sum "$STAGE/$rel" | cut -d' ' -f1)"
@@ -169,15 +212,130 @@ while read -r rel; do
   printf '%s\t%s\t%s\t%s\n' "$rel" "$dest" "$new" "$([ -f "$dest" ] && echo 1 || echo 0)" >> "$PLAN"
 done < "$STAGE/files.list"
 
-if [ -f "$STATE/HOLD" ]; then write_receipt held "$SHA" "$LOCAL_MANIFEST"; log "HOLD present (after --undo): not installing $SHA; run --resume"; exit 0; fi
-if [ "$MODE" = check ]; then
-  log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'would install' || echo 'nothing to change')"
-  awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2; exit 0
-fi
-if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && [ "$PREVSTATUS" = installed -o "$PREVSTATUS" = unchanged ]; then
-  write_receipt unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
+# 2. quota-free path: the installed files already equal this tree's files and the last verified manifest,
+#    so nothing would be installed and no GitHub API call is needed (the unauthenticated limit is 60/hour per
+#    IP, shared with other jobs on the host). A drifted or new file, or a last full verification older than
+#    CLOUD_RULES_REVERIFY_HOURS (default 24), falls through to full verification.
+if [ "$MODE" = pull ] && [ ! -f "$STATE/HOLD" ] && [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] \
+   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
+  write_receipt unchanged "" "$LOCAL_MANIFEST"
+  py - "$RECEIPT" "$SHA" <<'PY'
+import json, sys, os
+r = json.load(open(sys.argv[1])); r['main_seen'] = sys.argv[2]
+tmp = sys.argv[1] + '.tmp'; json.dump(r, open(tmp, 'w'), indent=2); open(tmp, 'a').write('\n'); os.replace(tmp, sys.argv[1])
+PY
+  log "up to date: main $SHA carries the same rules as verified ${PREVCOMMIT:0:12} (no API calls)"; exit 0
 fi
 
+verify_commit
+
+# 5. the locally computed manifest must match the Actions-published status
+#    The list endpoint (newest first) is used because only it reports who created each status; the combined
+#    /status endpoint omits creator. The newest status from the Actions bot decides; others are ignored.
+PUBLISHED="$(api "commits/$SHA/statuses?per_page=100" | py -c 'import json,sys
+for s in json.load(sys.stdin):
+    if s.get("context")=="cloud-rules/manifest" and (s.get("creator") or {}).get("login")=="github-actions[bot]":
+        if s.get("state")=="success": print(s["description"].split()[-1])
+        break')" || fail "cannot read commit statuses"
+[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
+[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
+
+if [ -f "$STATE/HOLD" ]; then write_receipt held "$SHA" "$LOCAL_MANIFEST"; log "HOLD present (after --undo): not installing $SHA; run --resume"; exit 0; fi
+canary_gate() { # returns 0 when the canary allows an install; otherwise waits (or, in --check, reports) and exits
+  canary_wait() { # strip control characters and cap the length before the reason is logged or stored
+    local why; why="$(printf '%s' "$1" | tr -d '\000-\037\177' | cut -c1-200)"
+    if [ "$MODE" = check ]; then log "would wait for canary: $why"; exit 0; fi
+    write_receipt waiting-canary "" "" "" "$why"; log "waiting-canary: $why"; exit 0
+  }
+  [ -n "$CANARY_URL" ] || canary_wait "CLOUD_RULES_CANARY_STATUS_URL is not set"
+  PROTO='=https'; [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] && PROTO='=http,https'
+  CURL_CFG=(); _CANARY_TOK=''  # shell-local, never exported
+  if [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ]; then
+    [ -r "$CLOUD_RULES_CANARY_TOKEN_FILE" ] || canary_wait "canary token file is not readable"
+    _CANARY_TOK="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"  # command substitution strips trailing newlines
+    case "$_CANARY_TOK" in
+      ""|*\"*|*\\*|*$'\n'*|*$'\r'*) canary_wait "canary token is empty or contains a quote, backslash or newline" ;;
+    esac
+    CURL_CFG=(-K -)
+  fi
+  # the token goes to curl on stdin as a config line, so it never appears in argv or logs
+  { [ -n "${_CANARY_TOK:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$_CANARY_TOK" || :; } \
+    | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
+    || { unset _CANARY_TOK; canary_wait "canary status URL unreachable or failed"; }
+  unset _CANARY_TOK
+  CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" "$MAX_AGE_H" <<'PY'
+import datetime, json, math, sys
+path, want, soak_raw, max_age_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+try:
+    soak = float(soak_raw)
+    if not math.isfinite(soak) or soak < 0:
+        raise ValueError
+except ValueError:
+    print(f"invalid CLOUD_RULES_SOAK_MINUTES: {soak_raw!r}"); sys.exit(0)
+try:
+    max_age = float(max_age_raw)
+    if not math.isfinite(max_age) or max_age <= 0:
+        raise ValueError
+except ValueError:
+    print(f"invalid CLOUD_RULES_MAX_AGE_HOURS: {max_age_raw!r}"); sys.exit(0)
+try:
+    with open(path, encoding='utf-8') as f:
+        r = json.load(f)
+    if not isinstance(r, dict):
+        raise ValueError
+except Exception:
+    print("canary receipt is not a valid JSON object"); sys.exit(0)
+status = r.get('status')
+if status not in ('installed', 'unchanged'):
+    print(f"canary status is {status!r} (need installed or unchanged)"); sys.exit(0)
+if r.get('hold') is not False:
+    print("canary is on hold" if r.get('hold') is True else f"canary hold is {r.get('hold')!r} (need false)"); sys.exit(0)
+chk_raw = r.get('checked_utc')
+try:
+    if not isinstance(chk_raw, str):
+        raise ValueError
+    chk = datetime.datetime.fromisoformat(chk_raw.replace('Z', '+00:00'))
+    if chk.tzinfo is None:
+        raise ValueError
+    chk_age_h = (datetime.datetime.now(datetime.timezone.utc) - chk.astimezone(datetime.timezone.utc)).total_seconds() / 3600.0
+except ValueError:
+    print(f"canary checked_utc is missing or invalid: {chk_raw!r}"); sys.exit(0)
+if chk_age_h > max_age or chk_age_h < -0.2:
+    print(f"canary checked_utc is {chk_age_h:.1f}h old (limit {max_age:g}h)"); sys.exit(0)
+got = r.get('manifest_sha256')
+if got != want:
+    print(f"canary manifest is {str(got)[:12] if got else 'missing'}, waiting for {want[:12]}"); sys.exit(0)
+ins_raw = r.get('installed_utc')
+try:
+    if not isinstance(ins_raw, str):
+        raise ValueError
+    ins = datetime.datetime.fromisoformat(ins_raw.replace('Z', '+00:00'))
+    if ins.tzinfo is None:
+        raise ValueError
+    ins = ins.astimezone(datetime.timezone.utc)
+except ValueError:
+    print(f"canary installed_utc is invalid: {ins_raw!r}"); sys.exit(0)
+age_min = (datetime.datetime.now(datetime.timezone.utc) - ins).total_seconds() / 60.0
+if age_min < soak:
+    print(f"canary installed {age_min:.1f}m ago, needs {soak:g}m soak"); sys.exit(0)
+PY
+)" || canary_wait "canary receipt check failed"
+  [ -z "$CANARY_ERR" ] || canary_wait "$CANARY_ERR"
+}
+WOULD_INSTALL=1
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then WOULD_INSTALL=0; fi
+if [ "$MODE" = check ]; then
+  log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'files differ' || echo 'nothing to change')"
+  awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2
+  if [ "$RING" = main ] && [ "$WOULD_INSTALL" = 1 ]; then canary_gate; fi
+  [ "$WOULD_INSTALL" = 1 ] && log "would install"
+  exit 0
+fi
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then
+  write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
+fi
+
+if [ "$RING" = main ]; then canary_gate; fi
 BK="$STATE/backups/$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK/files"; : > "$BK/map.tsv"
 while IFS=$'\t' read -r rel dest new had; do
   if [ "$had" = 1 ]; then
@@ -194,6 +352,17 @@ done < "$PLAN"
 while IFS=$'\t' read -r rel dest new had; do
   [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$new" ] || { CLOUD_RULES_ROLLBACK=1 "$0" --undo >/dev/null 2>&1; fail "post-install hash mismatch at $dest (rolled back)"; }
 done < "$PLAN"
+# canary health check: a failing change rolls itself back
+if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
+  if ! CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
+       timeout "${CLOUD_RULES_HEALTH_TIMEOUT:-120}" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
+    CLOUD_RULES_ROLLBACK=1 "$0" --undo >/dev/null 2>&1
+    echo "$LOCAL_MANIFEST" >> "$STATE/bad-manifests"
+    why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(tail -c 300 "$STAGE/health.log" | tr '\n"\\' '   ')"
+    write_receipt rolled-back "" "" "" "$why"
+    log "$why; rolled back to the previous rules"; exit 1
+  fi
+fi
 py - "$PLAN" > "$STAGE/files.json" <<'PY'
 import json, sys
 print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))

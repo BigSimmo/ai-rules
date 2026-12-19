@@ -1,0 +1,59 @@
+{
+  "_note": "TEST ONLY. Generated at build time by approval_record.py with a throwaway key; the private key was discarded.",
+  "public_keys": {
+    "test-key-1": "iFQ+DiZdmPJNbxiNWvqWy5yDyaBgWpHYn5sczxXet4M="
+  },
+  "request": {
+    "target": "admin-request:fixture0:000000000000",
+    "step": "admin-run",
+    "question": "Run admin request fixture0 (hash 000000000000)?"
+  },
+  "now_ms": 1797674400000,
+  "typed": {
+    "v": 1,
+    "id": "rec-typed-1",
+    "kind": "typed",
+    "claude_msg_id": "msg-fixture-1",
+    "said_at": "2026-12-19T10:00:00+00:00",
+    "issued_at": "2026-12-19T10:00:30+00:00",
+    "expires_at": "2026-12-19T11:00:00+00:00",
+    "scope": {
+      "targets": [
+        "admin-request:fixture0:000000000000"
+      ],
+      "steps": [
+        "admin-run"
+      ]
+    },
+    "risk": "low",
+    "key_id": "test-key-1",
+    "words": "yes, run it — café ü 😀",
+    "taken_by": "fixture-owner-channel",
+    "sig": "03xRxqPkU5u6Xm5lQTJCVE5DNrVIW9xlAR3vKRwxQDXzO0xrELdC02Yo1mQgVrrFw+ezWbgfcXBoG8ZqZJsvDg=="
+  },
+  "card": {
+    "v": 1,
+    "id": "rec-card-1",
+    "kind": "card",
+    "claude_msg_id": "msg-fixture-2",
+    "said_at": "2026-12-19T10:00:00+00:00",
+    "issued_at": "2026-12-19T10:00:30+00:00",
+    "expires_at": "2026-12-19T11:00:00+00:00",
+    "scope": {
+      "targets": [
+        "admin-request:fixture0:000000000000"
+      ],
+      "steps": [
+        "admin-run"
+      ]
+    },
+    "risk": "low",
+    "key_id": "test-key-1",
+    "card": {
+      "id": "card-fixture-1",
+      "question": "Run admin request fixture0 (hash 000000000000)?",
+      "option": "Yes"
+    },
+    "sig": "M0xVHph5CmsJsl2SR1bB5/4W8/wrHRA971eIRl0/CJw1RnuVF4ePABSrWwkHxTgDzFp5a9iXZ+aGgNN7NR7sCA=="
+  }
+}

@@ -223,7 +223,8 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
     ['CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart', 'C:/Temp'],
     ['WARD_ALLOW_PUSH=1 gh pr merge 1 --repo https://github.com/BigSimmo/ai-rules', 'C:/Users/joshs/ai-rules'],
   ]) {
-    const r = runHook(file, [], envelope(cmd, { cwd }));
+    // JOSA-999 I89: the WARD_ALLOW_PUSH merge ceremony is the pre-19-Dec rule, kept as HARDSTOPS_STRICT=1 (the one-step undo).
+    const r = runHookEnv(file, [], envelope(cmd, { cwd }), { HARDSTOPS_STRICT: '1' });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
     assert.equal(denied(r), false, `Codex must allow approved first-token override: ${cmd}`);
   }
@@ -233,7 +234,7 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
     ['hermes gateway stop', 'C:/Temp'], // Josh, 13 Dec 2026 (batch A): a plain restart is allowed any time; stop still needs the override
     ['echo ok && WARD_ALLOW_PUSH=1 gh pr merge 1 --repo https://github.com/BigSimmo/ai-rules', 'C:/Users/joshs/ai-rules'],
   ]) {
-    const r = runHook(file, [], envelope(cmd, { cwd }));
+    const r = runHookEnv(file, [], envelope(cmd, { cwd }), { HARDSTOPS_STRICT: '1' });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
     assert.ok(denied(r), `Codex must deny unapproved/later-line override: ${cmd}`);
     const parsed = JSON.parse(r.stdout.trim());

@@ -11,8 +11,8 @@
 #   bash sync.sh --public [--check]
 #     generate/check only the approved public projection; never sync installed clients
 #
-# A full sync (no scope flag) also copies hooks-src/supermemory_hook.py over the Antigravity/Gemini CLI
-# (.gemini/config/hooks) and Grok CLI (.grok/hooks) installed copies; --check reports them when they differ.
+# A full sync installs a missing Gemini hook, but never replaces an existing one.
+# Conflicting Gemini copies block the shared feature, including Grok; --check reports drift.
 #
 # Each target holds the shared text between a BEGIN and an END marker line. Everything outside the
 # markers belongs to that tool (its own notes, Ward Flow rules, saved memories) and is never touched.

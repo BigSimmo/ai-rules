@@ -1,4 +1,4 @@
-# Guard-test failures at baseline (failures 1-4 of 7) - NOT fixed, needs Josh's yes
+# Guard-test failures at baseline (failures 1-4 of 7) (historical diagnosis)
 
 `protect-ward-flow.mjs` and `ward-host-hooks.mjs` are on the approved guard list (`agent-estate/tripwire/guards.json`). The live
 PreToolUse hook refused even a read-only shell command that named `protect-ward-flow.mjs` ("Guard files change only with Josh's
@@ -17,7 +17,7 @@ Baseline (`node test-agent-setup-e2e.mjs --offline --quick`, worktree at `main` 
 - Since the 17 Nov 2026 narrowing the guard protects *named protected roots*, whole worktrees/checkouts, unpushed branches and
   uncommitted-work discards. Cases 1-2 target `D:/Worktrees/a` (a path *inside* the worktrees folder, not a checkout) and the
   `rm` sits in `echo "..." | bash` text: allowed by design unless the text is treated as executable. These two tests were written
-  before the narrowing and may simply be stale expectations rather than guard regressions - needs Josh/guard owner to say which.
+  before the narrowing and may simply be stale expectations rather than guard regressions - verify the intended behaviour against the [Agent contract](../../AGENT-CONTRACT.md#rules) and current guard expectations.
 - Case 3 (`git apply <<EOF ... deleted file mode ...` against `ai-rules/global-rules.md`): `DESTRUCTIVE` has the
   `^\s*deleted file mode\s` pattern, but the `HEREDOC_DATA=false` shortcut (22 Nov) and `git -C <path> apply` scoping decide whether
   `PROTECTED` (`global-rules.md`) is reached; the deny did not fire. This one *is* a likely real gap (rule master is protected).

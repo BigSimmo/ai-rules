@@ -125,10 +125,15 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(r.included, {"library": 1})
 
     def test_wa_health_attachment_skipped_but_library_doc_kept(self):
+        # Josh, 19 Dec 2026 13:51 AWST: attachment text is no longer screened for WA Health mentions (the shared core
+        # filter is the content check); HARDSTOPS_STRICT=1 restores the marker check.
         text = "From someone@health.wa.gov.au. " + CLEAN
         self.write("memo.md", text, self.att)
         self.write("policy.md", text, self.lib)
         _, r = self.run_sync()
+        self.assertIsNone(r.skipped.get("wa_health_attachment"))
+        with mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"}):
+            _, r = self.run_sync()
         self.assertEqual(r.skipped.get("wa_health_attachment"), 1)
         self.assertEqual(r.included, {"library": 1})
 
@@ -136,7 +141,8 @@ class SyncTests(unittest.TestCase):
         self.write("keys.md", "token ghp_" + "a" * 36 + "\n" + CLEAN)
         self.write("archive.pst", CLEAN)
         _, r = self.run_sync()
-        self.assertEqual(r.skipped.get("secret_marker"), 1)
+        # The shared core filter now flags the token first (patient_filter_*); the secret marker check stays behind it.
+        self.assertEqual(sum(v for k, v in r.skipped.items() if k == "secret_marker" or k.startswith("patient_filter_")), 1)
         self.assertEqual(r.skipped.get("excluded_file_type"), 1)
 
     def test_scans_and_short_files_skipped(self):
@@ -299,7 +305,8 @@ class SyncTests(unittest.TestCase):
 
     def test_wa_health_service_names_count_as_markers(self):
         self.write("memo.md", "Fiona Stanley Hospital outpatient clinic memo. " + CLEAN, self.att)
-        _, r = self.run_sync()
+        with mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"}):
+            _, r = self.run_sync()
         self.assertEqual(r.skipped.get("wa_health_attachment"), 1)
 
     def test_shipped_config_keeps_attachments_off(self):

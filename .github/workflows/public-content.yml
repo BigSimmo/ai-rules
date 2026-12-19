@@ -1,0 +1,20 @@
+name: Public content
+# B2 F52 (JOSA-1012): ai-rules is public; private host names must not spread into more files.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  private-hosts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test the checker with made-up hosts
+        run: python3 -B scripts/test_check_public_hosts.py
+      - name: No new private host names
+        run: python3 -B scripts/check_public_hosts.py
