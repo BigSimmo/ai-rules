@@ -93,6 +93,11 @@ r = dict(prev)
 r.update(schema=1, host=host, status=status, commit=commit or prev.get('commit', ''),
          manifest_sha256=manifest or prev.get('manifest_sha256', ''), checked_utc=ts,
          hold=os.path.exists(os.path.join(os.path.dirname(path), 'HOLD')))
+if status in ('installed', 'verified-unchanged'):
+    r['verified_utc'] = ts
+    r.pop('main_seen', None)
+if status == 'verified-unchanged':
+    r['status'] = status = 'unchanged'
 if status == 'installed':
     r['installed_utc'] = ts
     r['files'] = json.load(open(files))
@@ -127,31 +132,42 @@ git -C "$CLONE" remote set-url origin "$REMOTE"
 git -C "$CLONE" fetch -q --force origin main || { write_receipt fetch-failed "" "" "" "fetch failed"; log "fetch failed"; exit 1; }
 SHA="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
 
-# 1. commit is the tip of main according to GitHub (not just what $REMOTE said)
-API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
-[ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
-git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
+PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVCOMMIT="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVVERIFIED="$(py -c 'import json,sys,time,calendar
+v = json.load(open(sys.argv[1])).get("verified_utc") or json.load(open(sys.argv[1])).get("installed_utc", "1970-01-01T00:00:00Z")
+print(int((time.time() - calendar.timegm(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))) / 3600))' "$RECEIPT" 2>/dev/null || echo 999999)"
+REVERIFY_H="${CLOUD_RULES_REVERIFY_HOURS:-24}"
 
-# 2. merged via pull request, or signature verified by GitHub
-VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"
-PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
+verify_commit() { # API steps: tip of main, merged PR or signature (no-op when already done)
+  [ -n "${VERIFICATION:-}" ] && return 0
+  # 3. commit is the tip of main according to GitHub (not just what $REMOTE said)
+  API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
+  [ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
+  git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
+
+  # 4. merged via pull request, or signature verified by GitHub
+  PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
 print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_at") and p["base"]["ref"]=="main"))')" || fail "cannot read associated pull requests"
-if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
-VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
+  VERIF=n/a
+  if [ -z "$PRS" ]; then VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"; fi
+  if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
+  VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
+}
 
-# 3. manifest hash: recompute from fetched bytes, compare with the Actions-published status
+# 1. The staged tree's manifest script is run below. Run it before any API check only when it is
+#    byte-identical to the one at the last verified commit; otherwise verify the commit first.
+TRUSTED_TOOL=0
+if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; } && [ -n "$PREVCOMMIT" ] \
+   && git -C "$CLONE" diff --quiet "$PREVCOMMIT" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
+  TRUSTED_TOOL=1
+fi
+[ "$TRUSTED_TOOL" = 1 ] || verify_commit
 STAGE="$(mktemp -d "$STATE/stage.XXXXXX")"; trap 'rm -rf "$STAGE"' EXIT
 git -C "$CLONE" archive "$SHA" | tar -x -C "$STAGE" || fail "cannot export $SHA"
 LOCAL_MANIFEST="$(py "$STAGE/scripts/cloud-rules-manifest.py" --root "$STAGE" --hash)" || fail "manifest could not be computed (file missing at $SHA)"
-PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
-for s in json.load(sys.stdin).get("statuses",[]):
-    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
-[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
-[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
-
 # ---------------------------------------------------------------- compare with receipt, install
-PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
-PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
 dest_for() { # repo path -> destination
   local d=""; [ -n "$TARGETS" ] && [ -f "$TARGETS" ] && d="$(awk -v p="$1" '$1==p{print $2}' "$TARGETS" | tail -1)"
   echo "${d:-$TARGET_DIR/$1}"
@@ -161,6 +177,7 @@ py - "$STAGE" <<'PY' > "$STAGE/files.list"
 import json, sys, subprocess
 print('\n'.join(f['path'] for f in json.loads(subprocess.check_output([sys.executable, '-I', sys.argv[1] + '/scripts/cloud-rules-manifest.py', '--root', sys.argv[1]]))['files']))
 PY
+[ -s "$STAGE/files.list" ] || fail "could not list the rule files at $SHA"
 changed=0
 while read -r rel; do
   dest="$(dest_for "$rel")"; new="$(sha256sum "$STAGE/$rel" | cut -d' ' -f1)"
@@ -169,13 +186,37 @@ while read -r rel; do
   printf '%s\t%s\t%s\t%s\n' "$rel" "$dest" "$new" "$([ -f "$dest" ] && echo 1 || echo 0)" >> "$PLAN"
 done < "$STAGE/files.list"
 
+# 2. quota-free path: the installed files already equal this tree's files and the last verified manifest,
+#    so nothing would be installed and no GitHub API call is needed (the unauthenticated limit is 60/hour per
+#    IP, shared with other jobs on the host). A drifted or new file, or a last full verification older than
+#    CLOUD_RULES_REVERIFY_HOURS (default 24), falls through to full verification.
+if [ "$MODE" = pull ] && [ ! -f "$STATE/HOLD" ] && [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] \
+   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
+  write_receipt unchanged "" "$LOCAL_MANIFEST"
+  py - "$RECEIPT" "$SHA" <<'PY'
+import json, sys, os
+r = json.load(open(sys.argv[1])); r['main_seen'] = sys.argv[2]
+tmp = sys.argv[1] + '.tmp'; json.dump(r, open(tmp, 'w'), indent=2); open(tmp, 'a').write('\n'); os.replace(tmp, sys.argv[1])
+PY
+  log "up to date: main $SHA carries the same rules as verified ${PREVCOMMIT:0:12} (no API calls)"; exit 0
+fi
+
+verify_commit
+
+# 5. the locally computed manifest must match the Actions-published status
+PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
+for s in json.load(sys.stdin).get("statuses",[]):
+    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
+[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
+[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
+
 if [ -f "$STATE/HOLD" ]; then write_receipt held "$SHA" "$LOCAL_MANIFEST"; log "HOLD present (after --undo): not installing $SHA; run --resume"; exit 0; fi
 if [ "$MODE" = check ]; then
   log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'would install' || echo 'nothing to change')"
   awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2; exit 0
 fi
 if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && [ "$PREVSTATUS" = installed -o "$PREVSTATUS" = unchanged ]; then
-  write_receipt unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
+  write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
 fi
 
 BK="$STATE/backups/$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK/files"; : > "$BK/map.tsv"

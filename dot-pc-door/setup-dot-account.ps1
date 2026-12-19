@@ -74,6 +74,7 @@ $SidSystem = 'S-1-5-18'
 $SidAdmins = 'S-1-5-32-544'
 $SidUsers  = 'S-1-5-32-545'
 $AutoProtectPattern = '(?i)clinic|patient|wa ?health|health ?wa|outlook|mail.?archive'
+$SecretFilePatterns = @('*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx', '*.ppk', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', '*.opvault', '.env', '.env.*')
 $SecretNamePattern  = '(?i)^\.ssh$|^\.gnupg$|^\.aws$|^\.azure$|^\.kube$|^\.docker$|^\.config$|^\.claude|^\.codex$|^\.gemini$|^\.grok$|^\.hermes|^\.wrangler$|^\.cloudflared$|^\.openclaw|^\.agentvault|1password|keepass|bitwarden|secret|password|credential|private.?key|vault'
 # Profile items Dot never gets, whatever else is granted (explicit Deny beats any later grant).
 $ProfileNeverNames = @('AppData', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex',
@@ -208,7 +209,9 @@ function Find-ProfileNever([string[]]$Everyday) {
     foreach ($e in $Everyday) {
         Get-ChildItem -LiteralPath $e -Directory -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match $SecretNamePattern -or $_.Name -match $AutoProtectPattern } | ForEach-Object { $found.Add($_.FullName) }
-        Get-ChildItem -LiteralPath $e -File -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue -Include '*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx', '*.ppk', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', '*.opvault', '.env', '.env.*' |
+        # Filter by name here: Windows PowerShell 5.1 ignores -Include with -LiteralPath, which denied every file.
+        Get-ChildItem -LiteralPath $e -File -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue |
+            Where-Object { $n = $_.Name; @($SecretFilePatterns | Where-Object { $n -like $_ }).Count -gt 0 } |
             ForEach-Object { $found.Add($_.FullName) }
     }
     return ($found | Select-Object -Unique)
