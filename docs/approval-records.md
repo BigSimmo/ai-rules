@@ -1,6 +1,6 @@
 # F210 phase 1: one signed approval record for every agent (JOSA-965)
 
-Josh approves once in Claude chat, by typed words or a card tap. The Claude thread issues one Ed25519-signed record
+This page describes the implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy and use an authorised verifier where available. Phase 1 records decisions from Claude chat; phase 2 (below) takes them from any chat he is using. The Claude thread issues one Ed25519-signed record
 (`approval_record.py`); every agent verifies it with the public key and acts only inside its scope. Josh never repeats
 it or pastes it into another agent's chat. No keys or hosts are stored in this repo.
 
@@ -32,7 +32,7 @@ the repo; other channels: the host's verified-owner flag); the message is inboun
 not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is an affirmative
 without a negation. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the
 action: taps and a bare yes are refused. An agent never supplies words, so it cannot approve its own request; mail, web,
-forwards and other bots are never his words. Clearing an emergency stop is refused.
+forwards and other bots are never his words. Clearing an emergency stop or resuming a paused agent is refused, in any field, after Unicode and punctuation normalisation.
 
 `apply_with_undo` is the Hermes Cloud plain-yes path: apply, health check, auto-undo on failure, one automatic retry, no new ask.
 

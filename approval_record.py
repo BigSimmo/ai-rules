@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from typing import Any, Callable, Optional
 
 VERSION = 1
@@ -25,14 +26,30 @@ MAX_TTL = dt.timedelta(hours=24)
 SKEW = dt.timedelta(minutes=5)
 ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20}\b(release|clear|lift)\b", re.I)
 # Owner-only switches: clearing an ESTOP and resuming a paused agent are never relayable, whatever the wording or field.
+# Matched on normalised text (see _norm): NFKC, casefolded, format/zero-width chars dropped, every non-alphanumeric
+# run collapsed to one space. Any "resume" or "unpause" is refused for relay: a paused agent is resumed by him only.
 OWNER_ONLY_RE = re.compile(
-    r"\be[\s_-]?stop\b|emergency[\s_-]*stop|kill[\s_-]*switch|stop[\s_-]*all[\s_-]*agents|agent[\s_-]*pause"
-    r"|\bun-?pause\b|\bresume\b.{0,30}\bagent|\bagent\b.{0,30}\bresume\b", re.I)
+    r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus"
+    r"|\bresum(e|es|ed|ing)\b")
+# Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
+OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
+                    "resume")
 
 
-def owner_only(*texts: Any) -> bool:
-    """True if any text touches an owner-only switch (ESTOP, kill switch, per-agent pause/resume)."""
-    return any(OWNER_ONLY_RE.search(str(t or "")) for t in texts)
+def _norm(text: Any) -> str:
+    t = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    t = "".join(ch for ch in t if unicodedata.category(ch) != "Cf")
+    return " ".join(re.sub(r"[^0-9a-z]+", " ", t).split())
+
+
+def owner_only(*texts: Any, idents: tuple = ()) -> bool:
+    """True if any text or identifier touches an owner-only switch (ESTOP, kill switch, agent pause/resume)."""
+    if any(OWNER_ONLY_RE.search(_norm(t)) for t in (*texts, *idents)):
+        return True
+    return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
+
+
+CARD_NO_RE = re.compile(r"\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b")
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -132,9 +149,10 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     if exp - said > MAX_TTL:
         raise Refused("ttl-too-long")
     text = rec.get("words") or json.dumps(rec.get("card"), ensure_ascii=False)
-    if (ESTOP_RE.search(text) or owner_only(text, " ".join(rec["scope"]["steps"]), " ".join(rec["scope"]["targets"]),
-                                             request.get("target"), request.get("step"), request.get("question"))
-            or request.get("step") == "estop-release"):
+    if (ESTOP_RE.search(text) or request.get("step") == "estop-release"
+            or owner_only(text, request.get("question"),
+                          idents=(*rec["scope"]["steps"], *rec["scope"]["targets"], request.get("target"),
+                                  request.get("step")))):
         raise Refused("estop-josh-only")
     hard = request.get("hard_line")
     if hard is not None and hard not in HARD_LINES:
@@ -143,6 +161,8 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-typed-words")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
+    if rec["kind"] == "card" and (not _norm(rec["card"].get("option")) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):
+        raise Refused("card-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")
     if acted is not None and (rec["id"], request["target"], request["step"]) in acted:

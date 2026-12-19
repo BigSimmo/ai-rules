@@ -178,6 +178,36 @@ class Phase2(unittest.TestCase):
             self.assertEqual(cx.exception.code, "estop-josh-only")
         print("[PROOF] check=r3 ESTOP/e-stop/emergency stop/kill switch/agent pause resume refused in intake and verify")
 
+    def test_review3b_owner_only_variants_after_normalisation(self):
+        variants = [
+            pend(question="Clear the e_stop?"), pend(question="Clear the E.STOP?"),
+            pend(question="Lift the \uff45\uff53\uff54\uff4f\uff50?"), pend(question="Lift es\u200btop?"),
+            pend(question="Lift the e\u2014stop"), pend(question="Let the agents resume?"),
+            pend(question="Resume alpha?"), pend(question="Kill_switch off?"), pend(target="Agent_Pause"),
+            pend(step="estop_release"), pend(step="EStopRelease"), pend(target="emergency-stop"),
+        ]
+        for p in variants:
+            self.assertEqual(self.code(ev(text="yes"), p), "estop-josh-only", f"{p.target}/{p.step}/{p.question}")
+        t = NOW.isoformat()
+        rec = ar.issue(self.k, rec_id="v-1", kind="typed", claude_msg_id="m-1", said_at=SENT, issued_at=t,
+                       expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["svc"],
+                       steps=["estop_release"], risk="low", key_id="k1", words="yes")
+        with self.assertRaises(ar.Refused) as cx:
+            ar.verify(rec, {"target": "svc", "step": "estop_release"}, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+        self.assertEqual(cx.exception.code, "estop-josh-only")
+        self.take(ev(text="yes, restart it", message_id="ok1"), pend(question="Please stop and restart service X?"))
+        print("[PROOF] check=r3b separator/fullwidth/zero-width/plural/fused owner-only variants refused; ordinary 'please stop' accepted")
+
+    def test_verify_refuses_negative_card_option(self):
+        t = NOW.isoformat()
+        rec = ar.issue(self.k, rec_id="c-1", kind="card", claude_msg_id="m-1", said_at=SENT, issued_at=t,
+                       expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["svc"], steps=["restart"],
+                       risk="low", key_id="k1", card={"id": "tap-1", "question": "Restart svc?", "option": "No, decline"})
+        with self.assertRaises(ar.Refused) as cx:
+            ar.verify(rec, {"target": "svc", "step": "restart", "question": "Restart svc?"}, public_keys=self.pub,
+                      agent="openclaw-cloud", now=NOW)
+        self.assertEqual(cx.exception.code, "card-not-affirmative")
+
     def test_review4_hard_line_boilerplate_is_not_explicit(self):
         p = pend(target="wa-health-send", step="send", hard_line="wa-health-send",
                  question="Please confirm you want to send this WA Health reply?")

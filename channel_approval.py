@@ -170,7 +170,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("before-request", "message predates the request")
     if sent > now + ar.SKEW:
         raise Declined("bad-time", "sent in the future")
-    if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.target, pending.step, pending.question)
+    if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
         raise Declined("estop-josh-only")
     hard = hard_line_of(pending)
