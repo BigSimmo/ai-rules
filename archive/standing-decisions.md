@@ -1,6 +1,6 @@
 # Superseded standing decisions
 
-Historical index. [The original dated wording](https://github.com/BigSimmo/ai-rules/blob/0d6995d1/docs/STANDING-DECISIONS.md) is retained in Git. Use the [current standing decisions](../docs/STANDING-DECISIONS.md) and [Agent contract](../AGENT-CONTRACT.md) for work in progress.
+Historical index. The original dated wording is retained in Git at `0d6995d1:docs/STANDING-DECISIONS.md`. Use the [current standing decisions](../docs/STANDING-DECISIONS.md) and [Agent contract](../AGENT-CONTRACT.md) for work in progress.
 
 | Period (AWST) | Historical decision | Current disposition |
 | --- | --- | --- |
