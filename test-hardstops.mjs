@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  AGENT_ENV_MARKERS,
   SENSITIVE_APPROVAL_ACTIONS,
   VITAL_ACTIONS,
   checkEstop,
@@ -20,6 +21,12 @@ import {
   verifyApproval,
 } from './hardstops.mjs';
 import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
+
+// JOSA-999 I89: production-window rules deny any caller carrying an agent marker. Running these fixtures from an
+// agent session leaked its own markers in, so scrub them: results must not depend on who runs the suite.
+for (const key of AGENT_ENV_MARKERS) delete process.env[key];
+// The verifier lets the host's prod-approval.key file override the test key; point it at a path that does not exist.
+process.env.HERMES_PROD_KEY_FILE = path.join(os.tmpdir(), 'josa-999-no-such-prod-approval.key');
 
 // Josh, 19 Dec 2026 (full autonomy): the tests below this wrapper exercise the pre-19-Dec checks, which stay available as
 // HARDSTOPS_STRICT=1 (the one-step undo). The full-autonomy defaults are tested at the end of this file with evaluateHardstopsDefault.

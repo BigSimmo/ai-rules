@@ -2074,6 +2074,15 @@ export function isIrreversibleInfraDelete(target, innerArgs = {}) {
   return Boolean(sql) && (IRREVERSIBLE_SQL_RE.test(sql) || IRREVERSIBLE_SQL_RE.test(bare));
 }
 
+// Core content filter reasons that are not patient data (patient-filter.mjs CORE_REASONS); kept here so this module needs no
+// static import of the filter (main() injects checkObjectPatientData).
+const CORE_FILTER_NON_PATIENT = new Set(['secret', 'card_number', 'bank_account', 'tax_file_number', 'medicare_number', 'passport_number']);
+function describeCoreReasons(reasons) {
+  const words = { secret: 'a secret (password, key or token)', card_number: 'a card number', bank_account: 'a bank account number',
+    tax_file_number: 'a tax file number', medicare_number: 'a Medicare number', passport_number: 'a passport number' };
+  return [...new Set(reasons.map(r => words[r]).filter(Boolean))].join(', ') || 'protected details';
+}
+
 function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
   const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
   const { toolName, innerArgs, rawLower, server } = parsedMcp;
@@ -2104,12 +2113,26 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   // Josh, 11 Dec 2026: one patient rule for every write (a UMRN/MRN number near a likely patient name). These hosts can
   // only allow or deny, so they refuse and tell the agent to mask the details; Claude Code masks them itself.
   const denyIfStoreSendPhi = (label, tier = 'paperclip_write') => {
-    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
+    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs'); only direct unit calls omit it.
     if (typeof checkObjectPatientData !== 'function') return null;
-    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
+    // JOSA-979 (privacy fails closed): a filter that throws refuses the write with a clear reason instead of letting it through unchecked.
+    let phi;
+    try {
+      phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
+    } catch (err) {
+      return {
+        decision: 'deny',
+        hard: true,
+        reason: `BLOCKED: Patient filter (${label}) could not run (${err?.name || 'Error'}), so this write is refused (privacy checks fail closed). Retry once the filter is available.`,
+      };
+    }
     if (!phi.blocked) return null;
-    const reasonText = `BLOCKED: Patient filter (${label}): a UMRN/MRN number is next to a likely patient name (${phi.reasons.join(', ')}). `
-      + 'Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.';
+    // Josh, 19 Dec 2026 13:51 AWST: the one core content filter (secrets, card/bank, TFN/Medicare/passport, UMRN next to a name).
+    const coreOnly = phi.reasons.every(r => CORE_FILTER_NON_PATIENT.has(r));
+    const reasonText = coreOnly
+      ? `BLOCKED: Core content filter (${label}): found ${describeCoreReasons(phi.reasons)} (${phi.reasons.join(', ')}). Remove it and send it again.`
+      : `BLOCKED: Patient filter (${label}): a UMRN/MRN number is next to a likely patient name (${phi.reasons.join(', ')}). `
+        + 'Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.';
     return {
       decision: 'deny',
       hard: true,
@@ -2364,10 +2387,10 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   // Josh, 10 Dec 2026: writes to unrecognised tool servers stay open here, as before (this adapter never asked on them); the patient
   // filter now runs on them. The Python hook, which used to ask on every such write, keeps an ask on destructive or costly verbs.
-  if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw))) {
-    const phiDeny = denyIfStoreSendPhi('MCP write');
-    if (phiDeny) return phiDeny;
-  }
+  // Josh, 19 Dec 2026 13:51 AWST: a newly added or unknown tool gets the core content check by default, reads included
+  // (no free pass and no extra ask). Mirror: the unrecognised-server path of _classify_non_sm_mcp in supermemory_hook.py.
+  const phiDeny = denyIfStoreSendPhi(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw) ? 'MCP call' : 'MCP write');
+  if (phiDeny) return phiDeny;
 
   return null;
 }

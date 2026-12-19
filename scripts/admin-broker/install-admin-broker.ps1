@@ -9,7 +9,7 @@
 #   off marker (auto-approve.off). -AutoApprove is still accepted and changes nothing. ESTOP still refuses everything.
 #
 # What it does:
-#  1. Copies the helper code (admin-core.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
+#  1. Copies the helper code (admin-core.mjs, admin-audit.mjs, owner-record.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
 #     C:\ProgramData\AgentAdminBroker, writable only by Administrators and SYSTEM. The elevated task runs that copy, so an
 #     agent editing the ai-rules repo or a user-writable node install cannot change what runs elevated.
 #  2. Writes a fresh random key (never printed) on every run, only as the broker's own copy in
@@ -82,6 +82,8 @@ Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $install 'node.exe') -Fo
 Copy-Item -LiteralPath (Join-Path $repo 'hardstops.mjs') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\run-broker.cmd') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-core.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-audit.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\owner-record.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Set-AdminOnlyWrite $install $true
 

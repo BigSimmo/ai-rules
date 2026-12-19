@@ -5,6 +5,7 @@ import { createRemoteChecker, decide, startupMessage, DEFAULT_READ_ONLY_TOOLS } 
 import { decideCoreNode, settings as nodeSettings } from './cloud-origin-core.mjs';
 
 const DEFAULT_FILES = ['/data/.openclaw/ESTOP', '/data/.openclaw/state/stop-all-agents.json'];
+const DEFAULT_PAUSE_DIR = '/data/.openclaw/agent-pauses';
 
 export default definePluginEntry({
   id: 'josh-estop-guard',
@@ -13,6 +14,7 @@ export default definePluginEntry({
   register(api) {
     const cfg = api.pluginConfig ?? api.config ?? {};
     const files = Array.isArray(cfg.estopFiles) && cfg.estopFiles.length ? cfg.estopFiles : DEFAULT_FILES;
+    const pauseDir = typeof cfg.agentPauseDir === 'string' && cfg.agentPauseDir ? cfg.agentPauseDir : DEFAULT_PAUSE_DIR;
     const readOnlyTools = Array.isArray(cfg.readOnlyTools) ? cfg.readOnlyTools : DEFAULT_READ_ONLY_TOOLS;
     const remoteCheck = cfg.remoteUrl
       ? createRemoteChecker({
@@ -35,7 +37,7 @@ export default definePluginEntry({
       'before_tool_call',
       async (event, ctx) => {
         try {
-          const stop = await decide({ toolName: event?.toolName, files, remoteCheck, readOnlyTools });
+          const stop = await decide({ toolName: event?.toolName, files, remoteCheck, readOnlyTools, agentId: ctx?.agentId ?? ctx?.agent?.id, pauseDir });
           if (stop) return stop;
           const r = decideCoreNode({ toolName: event?.toolName, params: event?.params, ctx, cfg });
           // One log line per refusal, so a block can be proved from the gateway log (14 Dec 2026).

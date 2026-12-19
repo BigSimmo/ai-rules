@@ -66,9 +66,9 @@ check('another request cannot be renamed over it', refused(() => renameSync(path
 check('the request is unchanged', m.readRequest(a.id, env)?.command === 'Restart-Service -Name Spooler');
 const shownA = m.readRequestFile(a.id, env).requestSha256;
 check('approve-in-chat without --sha256 is refused', m.approveInChat(a.id, { quote: 'yes', where: 'acl test', env }).ok === false);
-const y1 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes', where: 'acl test', env });
+const y1 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes', where: 'acl test', by: 'second-agent', env });
 check('approve-in-chat still writes the approval', y1.ok === true);
-const y2 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes again', where: 'acl test', env });
+const y2 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes again', where: 'acl test', by: 'second-agent', env });
 check('approve-in-chat can still rewrite its approval (approvals\\ unchanged)', y2.ok === true);
 // Moved in from elsewhere: NTFS keeps the file's own ACL, so it can be rewritten after show and after approval.
 const outside = path.join(process.argv[3], 'outside');
@@ -84,7 +84,7 @@ const shownM = m.readRequestFile('deadbeef', env).requestSha256;
 check('a moved-in request can still be rewritten (why the hash binding is needed)', rewrite('deadbeef', { command: 'Stop-Computer', sha256: m.sha256('Stop-Computer') }));
 check('approve-in-chat refuses the moved-in request rewritten after show', m.approveInChat('deadbeef', { requestSha256: shownM, quote: 'yes', where: 'acl test', env }).ok === false);
 moveIn('feedface', 'Get-Service -Name Spooler');
-const okM = m.approveInChat('feedface', { requestSha256: m.readRequestFile('feedface', env).requestSha256, quote: 'yes', where: 'acl test', env });
+const okM = m.approveInChat('feedface', { requestSha256: m.readRequestFile('feedface', env).requestSha256, quote: 'yes', where: 'acl test', by: 'second-agent', env });
 check('approve-in-chat takes a moved-in request with its shown sha256', okM.ok === true);
 rewrite('feedface', { reason: 'swapped after approval' });
 const ranCmds = [];

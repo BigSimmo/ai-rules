@@ -1,0 +1,13 @@
+# Keystone files (W1, josh's card 19 Dec 2026 13:50 AWST): changes need josh's review.
+# Enforced only once the ruleset turns on require_code_owner_review.
+/hardstops.mjs @BigSimmo
+/hardstops.py @BigSimmo
+/scripts/estop.mjs @BigSimmo
+/openclaw/estop-guard-plugin/estop-core.mjs @BigSimmo
+/approval_provenance.py @BigSimmo
+/hermes-pc-control/owner_approval.py @BigSimmo
+/.github/CODEOWNERS @BigSimmo
+/.github/workflows/root-budget.yml @BigSimmo
+/.github/workflows/offline-regressions.yml @BigSimmo
+/.github/workflows/agent-approved-merge.yml @BigSimmo
+/scripts/agent_approved_merge.py @BigSimmo

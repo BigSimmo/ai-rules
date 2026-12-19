@@ -78,7 +78,7 @@ test('SDK import failure reports a fixed reason before gateway connection', asyn
 
 test('retrieval request rejection stays unknown and preserves independent health', async () => {
   const fixture = await isolatedCollector();
-  for (const failedReply of [false, true]) {
+  for (const [failedReply, cfgKey] of [[false, 'containerTag'], [true, 'namespace'], [false, 'namespace']]) {
     const sdk = `export class GatewayClient {
       constructor(options) { this.options = options; }
       start() { this.options.onHelloOk(); }
@@ -86,7 +86,7 @@ test('retrieval request rejection stays unknown and preserves independent health
       async request(method) {
         if (method === 'health') return { ok: true };
         if (method === 'config.get') return { config: { plugins: { entries: {
-          'openclaw-supermemory': { config: { containerTag: 'openclaw_josh' } }
+          'openclaw-supermemory': { config: { ${cfgKey}: 'openclaw_josh' } }
         } } } };
         if (method === 'tools.invoke') {
           if (${failedReply}) return { ok: false };

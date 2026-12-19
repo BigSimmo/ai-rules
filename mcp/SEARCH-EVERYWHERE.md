@@ -1,6 +1,6 @@
 # Search everywhere: one search connector for all agents
 
-- **Status:** 12 Dec 2026. The local door is built and live on Josh's PC (PR 315). The cloud door is built in `cloudflare-edge-hub` PR 10 and stays off until Josh merges it and it is deployed. The design below is the full plan; "Build notes" says what each door reaches today.
+- **Status:** 12 Dec 2026. The local door is built and live on Josh's PC (PR 315). The cloud door is built in `cloudflare-edge-hub` PR 10 and stays off until the PR is merged through normal review and the deployment is verified. The design below is the full plan; "Build notes" says what each door reaches today.
 - **Asked for by:** Josh, 12 Dec 2026 ("a search connector also that pulls across everywhere"; then "add Google Drive ... as well as OneDrive").
 - **Owner lane:** L1 (Access & Shared Tools). Recorded in `mcp/manifest.json` as T34, with `mcp/fn-ledger.json` regenerated.
 

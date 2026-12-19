@@ -28,6 +28,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
+import { buildRecord, emitAudit } from './admin-audit.mjs';
+import { loadOwnerPublicKeys, verifyOwnerApprovalV2 } from './owner-record.mjs';
+export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
 // Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
@@ -88,6 +91,10 @@ const dirs = env => {
   return d;
 };
 const ID_RE = /^[a-f0-9]{8}$/;
+// JOSA-1083: audit record once the outcome is known; never throws, never waits (see admin-audit.mjs).
+const audit = (d, env, req, approval, outcome) => {
+  try { emitAudit(buildRecord({ req, approval, outcome }), { env, installed: RUNNING_INSTALLED, installRoot: INSTALL_ROOT, localDir: path.join(d.base, 'audit') }); } catch {}
+};
 export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
 // The request hash: sha256 of the request file's exact bytes (no re-serialising), used by show, every approval and the
 // broker alike.
@@ -169,9 +176,22 @@ export function listPending(env = process.env) {
     .map(id => readRequestFile(id, env)).filter(Boolean).map(({ req, requestSha256 }) => ({ ...req, request_sha256: requestSha256 }));
 }
 
+// F230 (Josh's card "All three", 19 Dec 2026): an agent may not approve its own admin request; a second agent must.
+// Names compare case-insensitively with surrounding punctuation or emoji ignored, as the merge bot compares reviewer and author.
+const identity = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ''); // claude-code, claude code and Claude_Code are one agent
+// A request filed with no --by is stored as 'agent': nobody can show they are a different agent, so no agent approval is accepted for it.
+const anonymousRequester = v => { const r = identity(v); return !r || r === 'agent'; };
+export function selfApprovalProblem(requester, approver, { required = false } = {}) {
+  const a = identity(approver);
+  if (!a) return required ? 'name the approving agent with --by; it must be a different agent from the requester' : '';
+  const r = identity(requester);
+  if (r && a === r) return `self-approval refused: ${String(approver).trim()} filed this request, so a second agent must approve it`;
+  return '';
+}
+
 // Signed approval (formerly the Hermes /admin plugin), with the key from ADMIN_APPROVAL_KEY. The signature covers the
 // request file's sha256 as shown (requestSha256, from admin.mjs show).
-export function approve(id, key, { requestSha256 = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approve(id, key, { requestSha256 = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
@@ -181,6 +201,8 @@ export function approve(id, key, { requestSha256 = '', env = process.env, now = 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by);
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires,
     sig: sign(key, req.id, req.sha256, file.requestSha256, expires) };
@@ -214,6 +236,74 @@ export function chatApprovalsEnabled(env = process.env) {
   return existsSync(path.join(INSTALL_ROOT, CHAT_APPROVALS_MARKER));
 }
 
+// JOSA-1142 (plan F2): a typed quote is unsigned text that any agent could write, so it is no longer owner approval
+// for a request that is not routine. Routine is the broker's own list (docs/routine-approvals.md: reversible, outside
+// the hard lines); a command on the hold list (core lockout and irreversible changes) needs a signed v2 owner approval
+// record instead (approve-by-record / --record). Never loosened: the routine path keeps every other check.
+export function unsignedQuoteProblem(command) {
+  const hold = autoHoldReason(command);
+  return hold ? `an unsigned chat quote is not owner approval for a command that ${hold}; it needs a signed owner approval record (admin.mjs approve-by-record --record <path|json>, see docs/approval-records.md)` : '';
+}
+
+// The request a signed record must cover: its target names this request id and the first 12 hex of the request file
+// hash, so a record for one request can never approve another. A card must carry exactly this question.
+export const RECORD_STEP = 'admin-run';
+export function adminApprovalRequest(req, requestSha256) {
+  const short = String(requestSha256 ?? '').slice(0, 12);
+  return { target: `admin-request:${req.id}:${short}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${short})?` };
+}
+// Owner public keys: a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw public key}), never the repo.
+// The installed elevated copy ignores the environment (as for every other path above) and reads only an admin-only file
+// beside the install.
+export const OWNER_KEYS_FILE = 'owner-approval-pubkeys.json';
+export function ownerKeyPath(env = process.env) {
+  return RUNNING_INSTALLED ? path.join(INSTALL_ROOT, OWNER_KEYS_FILE) : (env.OWNER_APPROVAL_PUBKEYS_PATH || '');
+}
+// The broker is not one of the listed agents; owner_record only needs a known label for the verifier, and who approved
+// is checked separately (selfApprovalProblem, record taken_by / key_id).
+const RECORD_VERIFIER = 'claude-cli';
+// Returns '' when the signed record validly authorises this request, else the reason. `by` is the approving agent.
+export function recordProblem(record, req, requestSha256, by, { env = process.env, now = Date.now() } = {}) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return 'owner approval record is missing or not an object';
+  const request = adminApprovalRequest(req, requestSha256);
+  const hold = autoHoldReason(req.command);
+  if (hold && record.kind !== 'typed') return `a command that ${hold} needs Josh's typed words in the record, not a card (hard-line-needs-typed-words)`;
+  const keyPath = ownerKeyPath(env);
+  if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
+  const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
+  const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
+  if (!r.ok) return `owner approval record refused: ${r.reason}`;
+  // Self-approval: a record taken by, or signed under a key named for, the requesting agent is the agent's own.
+  const requester = identity(req.by);
+  if (requester && requester !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === requester)) {
+    return 'self-approval refused: the record was taken or signed by the requesting agent';
+  }
+  return '';
+}
+
+export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
+  if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
+  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), Date.parse(String(record.expires_at).replace(' ', 'T')));
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
+    by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_record', id: req.id, by: rec.by, record_id: String(record.id).slice(0, 64), expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
 export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const words = String(quote).trim();
   const place = String(where).trim();
@@ -227,8 +317,12 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
+  const unsigned = unsignedQuoteProblem(req.command);
+  if (unsigned) { log(d, { event: 'approve_refused', id: req.id, reason: 'unsigned-quote-non-routine' }); return { ok: false, reason: unsigned }; }
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
@@ -238,11 +332,42 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   return { ok: true, request: req, expires };
 }
 
+// Josh, 19 Dec 2026 17:51 AWST (plan Q25, "yes, automatic checker", JOSA-953 a): routine admin commands pass the automatic
+// rule checker above with no wait and no second agent. A risky (held) command, one that changes security settings,
+// accounts or remote access, waits for a DIFFERENT agent to approve it here (or for Josh's words via approve-in-chat).
+// No agent ever approves its own request, and an agent approval is never accepted for a routine command.
+export function approveByAgent(id, { requestSha256 = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const place = String(where).trim();
+  if (!place) return { ok: false, reason: 'say where the second agent reviewed it with --where (Paperclip task or comment)' };
+  if (!autoApproveEnabled(env)) return { ok: false, reason: "auto mode is off on this PC, so only Josh's yes in chat approves a command" };
+  if (!chatApprovalsEnabled(env)) return { ok: false, reason: 'agent approvals are switched off on this PC (chat-approvals marker missing)' };
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
+  if (anonymousRequester(req.by)) return { ok: false, reason: 'the request names no requesting agent (filed without --by), so a second agent cannot be told apart; file it again with --by' };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  if (!autoHoldReason(req.command)) return { ok: false, reason: 'this command is routine: the automatic checker handles it, no second agent is needed' };
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'agent', where: place.slice(0, 200),
+    by: String(by).trim().slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_agent', id: req.id, by: rec.by, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
 // Auto mode (Josh, 13 Dec 2026: "try and automate ... give yourself and all agents access to have maximal and full
 // control"; default since 19 Dec 2026). Unless the admin-only marker auto-approve.off exists (install-admin-broker.ps1
 // -NoAutoApprove writes it), the elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
 // broker changes, vital hardstops, ESTOP) and is not on the hold list below. Held commands, which switch off Windows
-// security or change who is an administrator, still need Josh's yes in chat. Every auto approval is logged.
+// security or change who is an administrator, need a DIFFERENT agent (approve-by-agent) or Josh's yes in chat. Every auto approval is logged.
 // Off switches: ESTOP (refuses every request), or re-run the installer with -NoAutoApprove.
 // Josh, 19 Dec 2026 (guard strip): auto mode is ON by default. The installer writes the admin-only marker
 // auto-approve.off only when run with -NoAutoApprove; ESTOP still refuses every request.
@@ -320,6 +445,26 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (approval.kind === 'chat') {
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
+    const unsigned = unsignedQuoteProblem(req.command);
+    if (unsigned) return unsigned;
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return '';
+  }
+  if (approval.kind === 'record') {
+    // Re-verified from the stored signed record at run time (signature, expiry, scope, owner-only, self-approval).
+    if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return recordProblem(approval.record, req, requestSha256, approval.by, { env, now });
+  }
+  if (approval.kind === 'agent') {
+    if (!chatApprovalsEnabled(env)) return 'agent approvals are switched off on this PC';
+    if (!autoApproveEnabled(env)) return "auto mode is off on this PC, so only Josh's yes in chat approves a command";
+    if (anonymousRequester(req.by)) return 'the request names no requesting agent, so an agent approval cannot be told apart from it';
+    if (typeof approval.where !== 'string' || !approval.where.trim()) return 'agent approval does not say where it was reviewed';
+    // Re-checked here, so a hand-written approval cannot skip the rules: a named second agent, and only for a risky command.
+    const self = selfApprovalProblem(req.by, approval.by, { required: true });
+    if (self) return self;
+    if (!autoHoldReason(req.command)) return 'agent approval is only for risky commands';
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
   }
@@ -363,6 +508,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
+      audit(d, env, req, approval, 'refused');
       out.push({ id, ran: false, reason: recheck.reason });
       continue;
     }
@@ -372,6 +518,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
       stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
     log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
+    audit(d, env, req, approval, r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
     out.push(result);
   }
   return out;
@@ -393,7 +540,7 @@ export function requestState(id, env = process.env) {
   if (autoApproveEnabled(env)) {
     const hold = autoHoldReason(req.command);
     if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
-    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
+    return { state: `held: this command ${hold}, so a different agent must approve it (admin.mjs approve-by-agent ${id} --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"), or Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
   }
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }
