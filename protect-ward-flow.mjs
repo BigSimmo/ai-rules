@@ -1161,7 +1161,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
     }
   }
   for (const text of texts) {
-    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text)) continue;
+    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text) && !/agent-pause|resume|holds\.json|stop-all-agents|timed_resume/i.test(text.replace(/["'\\]/g, ''))) continue;
     const textStmts = statements(text, shell);
     for (const stmt of textStmts) {
       const hasRedirect = />{1,2}/.test(stmt);
@@ -1170,7 +1170,10 @@ export function estopDecision(rawOrPayload, opts = {}) {
       if (prodStrict && PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
         return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
       }
-      if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt) || AGENT_PAUSE_TAMPER_RE.test(stmt)) {
+      // Inline shell quotes/backslashes can split a word (agent-'pauses', re'su'me); test the de-quoted form too.
+      const unquoted = stmt.replace(/["'\\]/g, '');
+      if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt) || AGENT_PAUSE_TAMPER_RE.test(stmt)
+        || ESTOP_FILE_DELETE_RE.test(unquoted) || AGENT_PAUSE_TAMPER_RE.test(unquoted)) {
         return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';
       }
     }

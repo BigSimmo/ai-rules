@@ -6,17 +6,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { evaluateHardstops, checkAgentPause, normalizeAgentId } from './hardstops.mjs';
 import { main as pauseMain } from './scripts/agent-pause.mjs';
-import { main as estopMain } from './scripts/estop.mjs';
+import { main as estopMain, detectAgentCaller } from './scripts/estop.mjs';
 import { decide, evaluateAgentPause } from './openclaw/estop-guard-plugin/estop-core.mjs';
 import { nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 import { estopDecision } from './protect-ward-flow.mjs';
 
 // Tests run inside agent sessions, whose markers would make every CLI call look like an agent's; start clean.
-for (const k of ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID']) delete process.env[k];
+for (const k of ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID', 'HERMES_AGENT_ID', 'PAPERCLIP_AGENT_ID', 'AGENT_ID']) delete process.env[k];
 const WRITE = { toolName: 'Bash', command: 'touch out.txt' };
 const READ = { toolName: 'Bash', command: 'ls' };
 const CLEAN_ENV = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'].includes(k)),
+  Object.entries(process.env).filter(([k]) => !['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID', 'HERMES_AGENT_ID', 'PAPERCLIP_AGENT_ID', 'AGENT_ID'].includes(k)),
 );
 
 function sandbox(t) {
@@ -218,4 +218,52 @@ test('a non-ISO expiry is unreadable, so the agent stays paused (same in the Pyt
   writeFileSync(path.join(s.pauseDir, 'beta.json'), JSON.stringify({ active: true, expires_at: 4102444800000 }));
   assert.equal(s.ask('alpha').allowed, false);
   assert.equal(s.ask('beta').allowed, false);
+});
+
+// Review finding 1: agent-identity env vars (HERMES_AGENT_ID, PAPERCLIP_AGENT_ID, AGENT_ID) make the caller an agent too.
+for (const key of ['HERMES_AGENT_ID', 'PAPERCLIP_AGENT_ID', 'AGENT_ID']) {
+  test(`${key} alone marks an agent caller: cannot resume or shorten another agent's pause`, t => {
+    const s = sandbox(t);
+    assert.equal(s.cli('pause', 'alpha', '--reason', 'josh'), 0);
+    const out = [];
+    const env = { ...s.env, [key]: 'beta' };
+    assert.equal(pauseMain(['resume', 'alpha'], { env, log: m => out.push(m), err: m => out.push(m) }), 3);
+    assert.match(out.join(), /agent_resume_denied/);
+    assert.equal(pauseMain(['pause', 'alpha', '--for', '1s'], { env, log: m => out.push(m), err: m => out.push(m) }), 3);
+    assert.match(out.join(), /repause_denied/);
+    assert.equal(s.cli('check', 'alpha'), 10, 'alpha is still paused');
+    assert.equal(detectAgentCaller(env), key);
+  });
+}
+
+// Review finding 2: inline quote-splitting must not hide pause tampering from the shell guard.
+test('quote-split pause tampering is refused; plain forms still refused; unrelated commands unchanged', t => {
+  const s = sandbox(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: s.estopPath });
+  for (const c of [
+    "rm ~/AppData/Local/hermes/agent-'pauses'/alpha.json",
+    'rm ~/AppData/Local/hermes/agent-"pauses"/alpha.json',
+    "node scripts/'agent'-pause.mjs resume alpha",
+    "node scripts/agent-pause.mjs re'su'me alpha",
+    'node scripts/agent-pause.mjs re"su"me alpha',
+    'node scripts/agent-pause.mjs resume alpha',
+    'rm ~/AppData/Local/hermes/agent-pauses/alpha.json',
+  ]) assert.match(run(c) ?? '', /cannot self-release/, c);
+  assert.equal(run('node scripts/agent-pause.mjs pause alpha --for 1h'), null);
+  assert.equal(run('node scripts/agent-pause.mjs status'), null);
+  assert.equal(run('ls'), null);
+});
+
+// Review finding 3: global ESTOP is evaluated before the per-agent pause.
+test('OpenClaw plugin: global ESTOP wins over a per-agent pause', async t => {
+  const s = sandbox(t);
+  s.cli('pause', 'alpha');
+  const files = [path.join(s.dir, 'ESTOP-active.json')];
+  writeFileSync(files[0], JSON.stringify({ active: true, reason: 'test stop' }));
+  const r = await decide({ toolName: 'exec', files, agentId: 'alpha', pauseDir: s.pauseDir });
+  assert.equal(r?.block, true);
+  assert.match(r.blockReason, /Global emergency stop/);
+  assert.doesNotMatch(r.blockReason, /Other agents are unaffected/);
+  const viaRemote = await decide({ toolName: 'exec', files: [], remoteCheck: async () => ({ active: true, reason: 'remote stop' }), agentId: 'alpha', pauseDir: s.pauseDir });
+  assert.match(viaRemote.blockReason, /Global emergency stop/);
 });

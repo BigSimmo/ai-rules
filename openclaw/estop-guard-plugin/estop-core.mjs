@@ -220,6 +220,17 @@ export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = {
 
 // Combined decision for one tool call. Returns null (allow) or a block result.
 export async function decide({ toolName, files, remoteCheck, readOnlyTools, now = Date.now(), fs, agentId, pauseDir }) {
+  const holds = files.map((f) => ({ src: f, ...evaluateFile(f, { now, fs }) }));
+  if (remoteCheck) holds.push({ src: 'remote', ...(await remoteCheck(now)) });
+  const hit = holds.find((h) => h.active);
+  if (hit && !isReadOnly(toolName, readOnlyTools)) {
+    return {
+      block: true,
+      blockReason: `BLOCKED: Global emergency stop (ESTOP) is active (${hit.reason}; source ${hit.src}). `
+        + 'All agent tool calls are paused until Josh releases the hold (/go in Telegram, or node scripts/estop.mjs release on the PC).',
+    };
+  }
+  // Global ESTOP is evaluated first (matches hardstops.mjs/.py and scripts/estop.mjs); the per-agent pause only applies when no global stop blocks.
   const pause = evaluateAgentPause({ agentId, pauseDir, now, fs });
   if (pause.active && !isReadOnly(toolName, readOnlyTools)) {
     return {
@@ -227,16 +238,7 @@ export async function decide({ toolName, files, remoteCheck, readOnlyTools, now 
       blockReason: `BLOCKED: ${pause.reason}. Other agents are unaffected; Josh resumes it with node scripts/agent-pause.mjs resume ${normalizeAgentId(agentId)}.`,
     };
   }
-  const holds = files.map((f) => ({ src: f, ...evaluateFile(f, { now, fs }) }));
-  if (remoteCheck) holds.push({ src: 'remote', ...(await remoteCheck(now)) });
-  const hit = holds.find((h) => h.active);
-  if (!hit) return null;
-  if (isReadOnly(toolName, readOnlyTools)) return null;
-  return {
-    block: true,
-    blockReason: `BLOCKED: Global emergency stop (ESTOP) is active (${hit.reason}; source ${hit.src}). `
-      + 'All agent tool calls are paused until Josh releases the hold (/go in Telegram, or node scripts/estop.mjs release on the PC).',
-  };
+  return null;
 }
 
 // Startup log line. Reports only that a remote is configured, never the URL (it may carry credentials).
