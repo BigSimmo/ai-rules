@@ -28,6 +28,17 @@ class RememberConsistency(unittest.TestCase):
         self.assertIn("Credit the cited source only when its content confirms the fact", text)
         self.assertIn("Flag conflicting links without repeating the save", text)
 
+    def test_document_read_distinguishes_extraction_from_search(self):
+        for entry in VARIANTS:
+            text = (ROOT / entry).read_text(encoding="utf-8")
+            self.assertIn("GET /ns/{namespace}/document/{id}?include=memories", text)
+            self.assertIn("instead for one read", text)
+            self.assertIn("only with `isLatest=true` and `isForgotten=false`", text)
+            self.assertIn("`memories=[]` means no linked facts returned", text)
+            self.assertIn("A missing field leaves that check unconfirmed", text)
+            self.assertIn("If the commissioned route already supports v5", text)
+            self.assertIn("This check does not prove searchability", text)
+
     def test_read_limit_survives_handover(self):
         text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
         self.assertIn("three same-source reads per save across tools, agents and later checks combined", text)
