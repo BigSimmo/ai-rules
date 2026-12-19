@@ -28,6 +28,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
+import { buildRecord, emitAudit } from './admin-audit.mjs';
+export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
 // Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
@@ -88,6 +90,10 @@ const dirs = env => {
   return d;
 };
 const ID_RE = /^[a-f0-9]{8}$/;
+// JOSA-1083: audit record once the outcome is known; never throws, never waits (see admin-audit.mjs).
+const audit = (d, env, req, approval, outcome) => {
+  try { emitAudit(buildRecord({ req, approval, outcome }), { env, installed: RUNNING_INSTALLED, installRoot: INSTALL_ROOT, localDir: path.join(d.base, 'audit') }); } catch {}
+};
 export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
 // The request hash: sha256 of the request file's exact bytes (no re-serialising), used by show, every approval and the
 // broker alike.
@@ -423,6 +429,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
+      audit(d, env, req, approval, 'refused');
       out.push({ id, ran: false, reason: recheck.reason });
       continue;
     }
@@ -432,6 +439,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
       stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
     log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
+    audit(d, env, req, approval, r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
     out.push(result);
   }
   return out;
