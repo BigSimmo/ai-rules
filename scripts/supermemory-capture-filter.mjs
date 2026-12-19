@@ -451,6 +451,33 @@ function maskJsonText(text, depth) {
 export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
   if (depth > 64) return WITHHELD;
+  const masked = maskText(text, depth);
+  // Finish the original name and identifier scan before suppressing a record.
+  // Nested strings are screened at their enclosing record boundary.
+  if (masked === WITHHELD || !mayHaveKey(text)) return masked;
+  const parsed = decodeRecord(text);
+  if (parsed !== undefined) {
+    if (!hasIdentifierKey(parsed)) return masked;
+    const out = decodeRecord(masked);
+    if (!alignedRecords(parsed, out)) return WITHHELD;
+    return JSON.stringify(screenRecords(parsed, out));
+  }
+  if (!text.includes('\n')) return masked;
+  const lines = text.split('\n');
+  const out = masked.split('\n');
+  for (const [start, end] of keyedBlocks(lines)) {
+    if (lines.length !== out.length) return WITHHELD;
+    out.fill(JSON.stringify(WITHHELD), start, end);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!hasIdentifierKey(lines[i])) continue;
+    if (lines.length !== out.length) return WITHHELD;
+    out[i] = JSON.stringify(WITHHELD);
+  }
+  return out.join('\n');
+}
+
+function maskText(text, depth) {
   text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth)))))));
   const named = redactObjectPatientData(text);
   let out = named.blocked ? MASK : named.changed ? named.value : text;
@@ -491,9 +518,9 @@ const isLineList = (value) =>
 function maskValue(value, key = '', depth = 0) {
   if (depth > 64) return WITHHELD;
   if (isIdKey(key)) return maskIdSubtree(value, depth);
-  if (typeof value === 'string') return maskCaptureText(value, depth);
+  if (typeof value === 'string') return maskText(value, depth);
   if (Array.isArray(value) && isLineList(value)) {
-    const masked = maskCaptureText(value.join(''), depth + 1);
+    const masked = depth >= 64 ? WITHHELD : maskText(value.join(''), depth + 1);
     return masked === WITHHELD ? [WITHHELD] : masked.split(/(?<=\n)/);
   }
   if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
@@ -508,10 +535,80 @@ function maskValue(value, key = '', depth = 0) {
   return value;
 }
 
+// An object needs an opening brace (possibly Unicode-escaped in a string).
+const mayHaveKey = text => (text.includes('{') || text.includes('\\u')) && /\d/.test(text);
+
+function decodeRecord(text, scalar = false) {
+  const s = text.trim();
+  if (!s) return undefined;
+  const end = s[0] === '{' ? '}' : s[0] === '[' ? ']' : s[0] === '"' ? '"' : '';
+  if (end ? !s.endsWith(end) : !scalar || !/^(?:-?\d|true$|false$|null$)/.test(s)) return undefined;
+  // Keep C's JSONL framing for lines with a BOM. Key detection still trims it.
+  try { return JSON.parse(scalar ? text : s); } catch { return undefined; }
+}
+
+// A pretty-printed object after a preamble can span several notebook lines.
+// Require standalone outer braces at column zero and a complete JSON parse.
+// An array can hold independent records, so don't infer a boundary around it.
+function keyedBlocks(lines, depth = 0) {
+  const ranges = [];
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const token = lines[i].trimEnd();
+    if (token === '{' || token === '\uFEFF{') start = i;
+    if (start < 0 || token !== '}') continue;
+    const block = lines.slice(start, i + 1).join('\n');
+    const doc = mayHaveKey(block) && decodeRecord(block);
+    if (doc && hasIdentifierKey(doc, depth + 1)) ranges.push([start, i + 1]);
+    start = -1;
+  }
+  return ranges;
+}
+
+// Match only a whole identifier key, never a business field containing one.
+function hasIdentifierKey(value, depth = 0) {
+  if (depth > 64) return true;
+  if (typeof value === 'string') {
+    if (!mayHaveKey(value)) return false;
+    const decoded = decodeRecord(value);
+    if (decoded !== undefined) return hasIdentifierKey(decoded, depth + 1);
+    if (!value.includes('\n')) return false;
+    const lines = value.split('\n');
+    return lines.some(line => hasIdentifierKey(line, depth + 1)) || keyedBlocks(lines, depth).length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => hasIdentifierKey(item, depth + 1)) ||
+      (isLineList(value) && hasIdentifierKey(value.join(''), depth + 1));
+  }
+  if (!value || typeof value !== 'object') return false;
+  return Object.entries(value).some(([key, item]) =>
+    /^[\s_]*[a-z]\d{7}[\s_]*$/i.test(key.replace(ZERO_WIDTH, '')) ||
+    (/^\s*[[{"]/.test(key) && hasIdentifierKey(key, depth + 1)) || hasIdentifierKey(item, depth + 1));
+}
+
+// A notebook list is joined and split into physical lines during masking.
+// Equal lengths alone do not prove that those lines still match input elements.
+function alignedRecords(rows, out) {
+  if (!Array.isArray(rows) || !Array.isArray(out) || rows.length !== out.length) return false;
+  if (!isLineList(rows)) return true;
+  return rows.every(row => row.length && !row.slice(0, -1).includes('\n')) &&
+    decodeRecord(rows.join('')) === undefined;
+}
+
+function screenRecords(rows, out) {
+  const records = out.map((record, i) => hasIdentifierKey(rows[i]) ? WITHHELD : record);
+  if (isLineList(rows)) {
+    for (const [start, end] of keyedBlocks(rows)) records.fill(WITHHELD, start, end);
+  }
+  return records;
+}
+
 /** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
 export function maskCaptureValue(value) {
   const out = maskValue(value);
-  return checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked ? null : out;
+  if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked) return null;
+  if (alignedRecords(value, out)) return screenRecords(value, out);
+  return hasIdentifierKey(value) ? null : out;
 }
 
 /**
@@ -522,15 +619,16 @@ export function maskCaptureValue(value) {
 export function maskSessionRaw(raw) {
   if (typeof raw !== 'string') return WITHHELD;
   if (!raw) return raw;
-  const parts = raw.split('\n').map((line) => {
+  const lines = raw.split('\n');
+  const parts = lines.map((line) => {
     if (!line.trim()) return { kind: 'blank', value: line };
-    try {
-      return { kind: 'json', value: JSON.parse(line) };
-    } catch {
-      return { kind: 'text', value: line };
-    }
+    const value = decodeRecord(line, true);
+    return value === undefined ? { kind: 'text', value: line } : { kind: 'json', value };
   });
   const masked = maskCaptureValue(parts.map((p) => (p.kind === 'blank' ? '' : p.value)));
   if (!Array.isArray(masked) || masked.length !== parts.length) return raw.endsWith('\n') ? `${WITHHELD}\n` : WITHHELD;
+  if (mayHaveKey(raw)) {
+    for (const [start, end] of keyedBlocks(lines)) masked.fill(WITHHELD, start, end);
+  }
   return parts.map((p, i) => (p.kind === 'blank' ? p.value : p.kind === 'json' ? JSON.stringify(masked[i]) : masked[i])).join('\n');
 }
