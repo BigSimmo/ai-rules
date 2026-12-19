@@ -6,12 +6,17 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkProdWriteWindow, verifyChatApprovalBinding } from './hardstops.mjs';
+import { AGENT_ENV_MARKERS, checkProdWriteWindow, verifyChatApprovalBinding } from './hardstops.mjs';
+
+// JOSA-999 I89: scrub the runner's own agent markers (the in-process checks read process.env).
+for (const key of AGENT_ENV_MARKERS) delete process.env[key];
+// The verifier lets the host's prod-approval.key file override the test key; point it at a path that does not exist.
+process.env.HERMES_PROD_KEY_FILE = path.join(os.tmpdir(), 'josa-999-no-such-prod-approval.key');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KEY = 'synthetic-cli-test-key-not-real';
 const TG = '999000111';
-const AGENT_KEYS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID'];
+const AGENT_KEYS = [...AGENT_ENV_MARKERS];
 
 function fixture(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'prod-cli-'));
