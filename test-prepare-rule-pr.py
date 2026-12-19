@@ -139,6 +139,7 @@ class PrepareRulePrTests(unittest.TestCase):
             "curated-supermemory-saving.md",
             "claude-core-import.md",
             "clinical-rag-agent-keys.md",
+            "core-facts.md",
             "codex-subagent-rule.md",
             "codex-subagent-allocation.md",
             "hermes-profile.md",

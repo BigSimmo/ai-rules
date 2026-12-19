@@ -53,7 +53,7 @@ class SessionReportTests(unittest.TestCase):
             (self.loaded / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.loaded / rel).write_text(f'text of {rel}\n')
         (self.loaded / 'public').mkdir(exist_ok=True)
-        for rel in ('curated-supermemory-saving.md', 'clinical-rag-agent-keys.md',
+        for rel in ('curated-supermemory-saving.md', 'clinical-rag-agent-keys.md', 'core-facts.md',
                     'public/shared-working-rules.md', 'public/shared-context-and-memory.md'):
             (self.loaded / rel).write_text(f'text of {rel}\n')
         self.write_receipt()
