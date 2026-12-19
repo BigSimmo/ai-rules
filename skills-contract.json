@@ -43,7 +43,9 @@
         ".grok/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md",
         "AppData/Local/hermes/profiles/joshmail/skills/remember/SKILL.md",
-        "AppData/Local/hermes/profiles/questions/skills/remember/SKILL.md"
+        "AppData/Local/hermes/profiles/questions/skills/remember/SKILL.md",
+        ".openclaw-windows-browser/skills/remember/SKILL.md",
+        ".codex/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
@@ -62,16 +64,7 @@
         "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121",
         "f4d7df894f31030d93b15fba950b2e201412466321a268c828e33cf6d7206ac0",
         "b2624bd50ff98559761683405721433b3896c487f1794fafb3c86c5a2da27869",
-        "72ad8f7ead3aa91974871db588c10f1a335aee3f93a000ee147f7be42c21f1aa"
-      ]
-    },
-    {
-      "name": "remember-openclaw",
-      "source": "skills/remember-hermes-openclaw/SKILL.md",
-      "targets": [
-        ".openclaw-windows-browser/skills/remember/SKILL.md"
-      ],
-      "known_previous_sha256": [
+        "72ad8f7ead3aa91974871db588c10f1a335aee3f93a000ee147f7be42c21f1aa",
         "2892d0de90ccb0ced4668b1082ab9fdbdbc45f2f358b36b72212845a8e468b90",
         "7f807b80e42ab0dd396c99f8f9f9b2efa6d3143a8220406d637d1a683658e18a",
         "a9dc79c59ed02d0105f862cf860095a744b2ef8c2e5b4493e1cd6c7cee62ea26",
@@ -79,21 +72,6 @@
         "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599",
         "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86",
         "6b2aa32bb9253349d8fafbc46284e42de16b1b82d974fd1ba1a79d6026bf1b30",
-        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e",
-        "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121",
-        "f4d7df894f31030d93b15fba950b2e201412466321a268c828e33cf6d7206ac0",
-        "b2624bd50ff98559761683405721433b3896c487f1794fafb3c86c5a2da27869",
-        "72ad8f7ead3aa91974871db588c10f1a335aee3f93a000ee147f7be42c21f1aa"
-      ]
-    },
-    {
-      "name": "remember-codex",
-      "source": "skills/remember-codex/SKILL.md",
-      "targets": [
-        ".codex/skills/remember/SKILL.md"
-      ],
-      "known_previous_sha256": [
-        "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
         "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9",
         "d9f4aec1f73ab9b97ac8fd29c88b121ac8e1c84a7e55159619a4491780234e5c",
         "58178de663e8c48d96feaebeb08ed99af0d365a649580194565d6abcdec79907",
@@ -101,18 +79,12 @@
         "82dbec6e4ffee2694b357e733025d2e2a3d55b0907dce832b434d6b2b46432c9",
         "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
         "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45",
-        "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70",
-        "1e5b3cd1cf2edd46976017d556c11601a430f194a46da4266a49ef0dd3ec780e",
-        "ecc2e8b7fa6074b54246f94b5e69393ba246de3a95b15e0f2f69398fe3288121",
-        "f4d7df894f31030d93b15fba950b2e201412466321a268c828e33cf6d7206ac0",
-        "b2624bd50ff98559761683405721433b3896c487f1794fafb3c86c5a2da27869",
-        "72ad8f7ead3aa91974871db588c10f1a335aee3f93a000ee147f7be42c21f1aa"
-      ],
-      "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
+        "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70"
+      ]
     },
     {
       "name": "remember-codex-openai-yaml",
-      "source": "skills/remember-codex/agents/openai.yaml",
+      "source": "skills/remember/agents/openai.yaml",
       "targets": [
         ".codex/skills/remember/agents/openai.yaml"
       ],

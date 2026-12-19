@@ -8,15 +8,40 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VARIANTS = ["skills/remember/SKILL.md", "skills/remember-codex/SKILL.md", "skills/remember-hermes-openclaw/SKILL.md"]
+SOURCE = "skills/remember/SKILL.md"
+VARIANTS = [SOURCE]
+REMOVED = ["skills/remember-codex/SKILL.md", "skills/remember-hermes-openclaw/SKILL.md"]
 
 
 class RememberConsistency(unittest.TestCase):
-    def test_shared_text_identical(self):
-        expected = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
-        self.assertIn("[hosts.md](references/hosts.md)", expected)
-        for variant in VARIANTS[1:]:
-            self.assertEqual((ROOT / variant).read_text(encoding="utf-8"), expected, variant)
+    def test_exactly_one_remember_source(self):
+        text = (ROOT / SOURCE).read_text(encoding="utf-8")
+        self.assertIn("[hosts.md](references/hosts.md)", text)
+        for gone in REMOVED:
+            self.assertFalse((ROOT / gone).exists(), gone)
+        found = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "skills").glob("remember*/SKILL.md"))
+        self.assertEqual(found, [SOURCE])
+        entries = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))["skills"]
+        mains = [e for e in entries if e["name"] in ("remember", "remember-codex", "remember-openclaw")]
+        self.assertEqual([e["name"] for e in mains], ["remember"])
+        self.assertEqual(mains[0]["source"], SOURCE)
+        for target in (".codex/skills/remember/SKILL.md", ".openclaw-windows-browser/skills/remember/SKILL.md"):
+            self.assertIn(target, mains[0]["targets"])
+        self.assertEqual(len(mains[0]["known_previous_sha256"]), len(set(mains[0]["known_previous_sha256"])))
+        for e in entries:
+            self.assertNotIn("remember-codex/", e["source"])
+            self.assertNotIn("remember-hermes-openclaw", e["source"])
+        self.assertTrue((ROOT / "skills/remember/agents/openai.yaml").is_file())
+
+    def test_one_filter_exclusions_and_supersede_step(self):
+        text = (ROOT / SOURCE).read_text(encoding="utf-8")
+        self.assertIn("Josh's one filter, 19 Dec 2026", text)
+        self.assertIn("bank and card numbers", text)
+        self.assertIn("TFN, Medicare and passport numbers", text)
+        self.assertIn("Non-patient clinical knowledge", text)
+        self.assertIn("Supersede, don't duplicate", text)
+        self.assertIn("`replaces: <short old wording>`", text)
+        self.assertIn("list the replaced memory ID in the receipt", text)
 
     def test_receipt_requires_source_linked_extracted_evidence(self):
         text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
@@ -75,12 +100,11 @@ class RememberConsistency(unittest.TestCase):
                                ("remember-batch-export-runner", "batch-export-runner.md")):
             item = next(s for s in entries if s["name"] == name)
             self.assertTrue(item.get("install_if_missing"))
-            for variant in VARIANTS:
-                entry = next(s for s in entries if s["source"] == variant)
-                self.assertTrue(entry["targets"])
-                for target in entry["targets"]:
-                    expected = Path(target).parent / "references" / filename
-                    self.assertIn(expected.as_posix(), item["targets"])
+            entry = next(s for s in entries if s["source"] == SOURCE)
+            self.assertTrue(entry["targets"])
+            for target in entry["targets"]:
+                expected = Path(target).parent / "references" / filename
+                self.assertIn(expected.as_posix(), item["targets"])
 
     def test_delegated_candidates_and_uncertain_writes_do_not_trigger_saves(self):
         text = (ROOT / VARIANTS[0]).read_text(encoding="utf-8")
@@ -124,7 +148,7 @@ class LayoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             script = ROOT / "scripts/report_remember_layout.py"
-            missing = Path(self.entries["remember-codex"]["targets"][0]).parent / "references/hosts.md"
+            missing = Path(".codex/skills/remember/SKILL.md").parent / "references/hosts.md"
             for name in self.layout.VARIANTS + self.layout.SUPPORT:
                 for target in self.entries[name]["targets"]:
                     path = home / target
@@ -139,7 +163,7 @@ class LayoutTest(unittest.TestCase):
                 gaps = [r for r in rows if r["installed"] == "missing"]
                 self.assertEqual(len(gaps), code)
                 if code:
-                    self.assertEqual(gaps[0]["variant"], "remember-codex")
+                    self.assertEqual(gaps[0]["variant"], "remember")
                     (home / missing).write_text("fixture", encoding="utf-8")
 
 

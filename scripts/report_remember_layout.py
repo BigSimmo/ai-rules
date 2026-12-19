@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = ("remember", "remember-codex", "remember-openclaw")
+VARIANTS = ("remember",)
 SUPPORT = ("remember-hosts", "remember-batch-export-runner")
 LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")
 
