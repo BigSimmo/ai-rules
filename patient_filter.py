@@ -405,7 +405,6 @@ _CORE_PROVIDER_TOKEN_RE = re.compile(
 )
 _CORE_JWT_RE = re.compile(r'(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])', _A)
 _CORE_BEARER_RE = re.compile(r'\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])', re.I | _A)
-_CORE_URL_PASSWORD_RE = re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
 # Secret assignments such as `db_password = ...` or `API-KEY: ...`. This is an exact, linear-time rewrite of the
 # regex \b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:KEYWORD))["']?\s*[:=]\s*(VALUE), whose repeated name prefix backtracked
 # quadratically on long identifier runs. The tail after the keyword is the same regex as before. A keyword is always
@@ -465,6 +464,39 @@ def _core_assign_matches(text: str) -> list[tuple[int, int, str, str]]:
             continue
         out.append((start, tail.end(), text[start:end], tail.group(1)))
         pos = tail.end()
+
+
+# Passwords in URLs (`scheme://user:password@host`). This is an exact, linear-time rewrite of the regex
+# \b[a-z][a-z0-9+.-]*://[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@ (re.I), whose scheme part rescanned a long run of scheme
+# characters from every start ('secret-' * 30000 took seconds). Scheme characters [A-Za-z0-9+.-] never include ':', so
+# every start in a run of them reaches the same '://' at the run's end; the part after it is the same regex as before,
+# anchored there. Each '://' is checked once: the leftmost start in its run (an ASCII letter after a word boundary),
+# then the tail. Twin of coreUrlPasswordMatches in patient-filter.mjs; test-patient-filter-url-dob-linear.py checks it
+# against the original regex (spans and group).
+_CORE_URL_PASSWORD_TAIL_RE = re.compile(r'://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
+_ASCII_SCHEME = _ASCII_ALNUM | {'+', '-', '.'}
+
+
+def _core_url_password_matches(text: str) -> list[tuple[int, int, str]]:
+    """Same matches, in the same order, as the original regex's finditer: (start, end, password)."""
+    out: list[tuple[int, int, str]] = []
+    pos = 0
+    q = text.find('://')
+    while q >= 0:
+        run_start = q
+        while run_start > pos and text[run_start - 1] in _ASCII_SCHEME:
+            run_start -= 1
+        start = next((i for i in range(run_start, q)
+                      if text[i] in _ASCII_LETTERS and (i == 0 or text[i - 1] not in _ASCII_WORD)), -1)
+        if start >= 0:
+            tail = _CORE_URL_PASSWORD_TAIL_RE.match(text, q)
+            if tail is not None:
+                out.append((start, tail.end(), tail.group(1)))
+                pos = tail.end()
+                q = text.find('://', pos)
+                continue
+        q = text.find('://', q + 1)
+    return out
 
 
 _CORE_CLI_SECRET_RE = re.compile(
@@ -540,7 +572,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_PROVIDER_TOKEN_RE, text)
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
-        + _match_spans(_CORE_URL_PASSWORD_RE, text, lambda m: _is_secret_value(m.group(1), 3))
+        + [(a, b) for a, b, password in _core_url_password_matches(text) if _is_secret_value(password, 3)]
         + [(a, b) for a, b, name, value in _core_assign_matches(text)
            if not _CORE_NOT_SECRET_NAME_RE.search(name) and _is_secret_value(_unquote(value), 8)]
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
@@ -616,11 +648,36 @@ _PAPERCLIP_NAME_PATTERNS = [
     re.compile(
         r'\b(?:' + '|'.join(_ci_phrase(l) for l in _PP_LABELS) + r')\b(?:\s*[:#-]+\s*|\s+)' + _PP_CAP_WORD
     ),
-    # d (DOB-adjacent). a capitalised word directly before DOB
-    re.compile(
-        r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
-    ),
+    # d (DOB-adjacent): _paperclip_dob_name_spans below.
 ]
+# d (DOB-adjacent). a capitalised word directly before DOB. This is an exact, linear-time rewrite of the regex
+# \b<_PP_CAP_WORD>(?:\s*[,(]\s*|\s+)(?:DOB|D\.O\.B\.?)(?![A-Za-z]), whose word part rescanned a long run of
+# [a-zA-Z'’-] from every capital in it ("Aa-" * 20000 took about 2.5 s). The word's characters never include
+# whitespace, ',' or '(', so every start in a run of them ends at the same place: the run's end. The start check
+# (head) and the part after the word (tail) are the same regex pieces as before. Each run is checked once. Twin of
+# paperclipDobNameSpans in patient-filter.mjs; test-patient-filter-url-dob-linear.py checks it against the original.
+_PAPERCLIP_DOB_HEAD_RE = re.compile(r'\b' + _PP_NOT_ID + r"[A-Z](?=[a-zA-Z'’-])")
+_PAPERCLIP_DOB_RUN_RE = re.compile(r"[a-zA-Z'’-]*")
+_PAPERCLIP_DOB_TAIL_RE = re.compile(r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])')
+
+
+def _paperclip_dob_name_spans(text: str) -> list[tuple[int, int]]:
+    """Same spans, in the same order, as _find_spans(original DOB-adjacent regex, text)."""
+    out: list[tuple[int, int]] = []
+    if not isinstance(text, str) or not text:
+        return out
+    pos = 0
+    while True:
+        head = _PAPERCLIP_DOB_HEAD_RE.search(text, pos)
+        if head is None:
+            return out
+        word_end = _PAPERCLIP_DOB_RUN_RE.match(text, head.start() + 1).end()
+        tail = _PAPERCLIP_DOB_TAIL_RE.match(text, word_end)
+        if tail is not None:
+            out.append((head.start(), tail.end()))
+            pos = tail.end()
+        else:
+            pos = word_end
 _PAPERCLIP_CAP_RUN_RE = re.compile(
     _PP_WORD + r'(?:(?:[ \t ]+|[ \t ]*,[ \t ]+)' + _PP_WORD + r')+'
 )
@@ -792,6 +849,7 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
     spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
     for rx in _PAPERCLIP_NAME_PATTERNS:
         spans.extend(_find_spans(rx, text))
+    spans.extend(_paperclip_dob_name_spans(text))
     for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
         words = _PAPERCLIP_WORD_RE.findall(m.group(0))
         if any(not _is_paperclip_stopword(w) for w in words):

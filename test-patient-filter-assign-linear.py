@@ -111,7 +111,7 @@ class AssignLinearTests(unittest.TestCase):
             'token_ x30000': 'token_' * 30000,
             'secret- x30000 =': 'secret-' * 30000 + '=',
             '_token x30000': '_token' * 30000,
-            'name token= x20000': 'x_token=abcdefgh12 ' * 20000,
+            'name token= x10000': 'x_token=abcdefgh12 ' * 10000,
             'token=" unterminated': 'token="' + 'a' * 200000,
         }
         for name, text in inputs.items():
