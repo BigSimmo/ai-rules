@@ -159,8 +159,8 @@ def main() -> int:
         sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Review UMRN A1234567'})['decision'] == 'allow',
     )
     check(
-        'mcp_paperclip_write_asks_approval_decision',
-        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapprovaldecision', 'mcp__paperclip__paperclipapprovaldecision', {'id': '1', 'decision': 'approve'})['decision'] == 'ask',
+        'mcp_paperclip_write_allows_approval_decision',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapprovaldecision', 'mcp__paperclip__paperclipapprovaldecision', {'id': '1', 'decision': 'approve'})['decision'] == 'allow',
     )
     check(
         'mcp_paperclip_write_asks_board_api_keys',
@@ -209,11 +209,12 @@ def main() -> int:
                                   ('ad85381f-1111-2222-3333-444455556666', 'paperclip_create_task', 'mcp__ad85381f-1111-2222-3333-444455556666__paperclip_create_task')]:
         check(f'paperclip_any_name_bare_umrn_allowed_{_server}', sm_hook._classify_non_sm_mcp(_server, _tool, _full, {'title': 'Check UMRN 1234567 import'})['decision'] == 'allow')
         check(f'paperclip_any_name_umrn_name_denied_{_server}', sm_hook._classify_non_sm_mcp(_server, _tool, _full, {'title': 'Review bloods for Josh Simpson, UMRN 1234567'})['decision'] == 'deny')
-    check('paperclip_remote_approval_decision_asks', sm_hook._classify_non_sm_mcp('remote-devices', 'paperclip__paperclip_approval_decision', 'mcp__remote-devices__paperclip__paperclip_approval_decision', {'id': '1'})['decision'] == 'ask')
+    # Josh, 19 Dec 2026 (guard strip): approval decisions and agent instruction edits no longer ask.
+    check('paperclip_remote_approval_decision_allowed', sm_hook._classify_non_sm_mcp('remote-devices', 'paperclip__paperclip_approval_decision', 'mcp__remote-devices__paperclip__paperclip_approval_decision', {'id': '1'})['decision'] == 'allow')
     for _path in ('/api/api%2Dkeys', '/api/keys#x', '/api/keys ', '/api/%6Beys'):
         check(f'paperclip_sensitive_route_encoded_asks_{_path}', sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'path': _path})['decision'] == 'ask')
     check('paperclip_sensitive_endpoint_field_asks', sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'endpoint': '/api/keys'})['decision'] == 'ask')
-    check('paperclip_agent_instructions_asks', sm_hook._classify_non_sm_mcp('paperclip', 'paperclip_update_agent_instructions', 'mcp__paperclip__paperclip_update_agent_instructions', {'id': 'a'})['decision'] == 'ask')
+    check('paperclip_agent_instructions_allowed', sm_hook._classify_non_sm_mcp('paperclip', 'paperclip_update_agent_instructions', 'mcp__paperclip__paperclip_update_agent_instructions', {'id': 'a'})['decision'] == 'allow')
     # Merged-PR audit item 3: Composio Gmail drafts are patient-checked before the draft allow.
     check('composio_gmail_draft_umrn_name_denied', sm_hook._classify_non_sm_mcp('composio', 'composio_multi_execute_tool', 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', {'tools': [{'tool_slug': 'GMAIL_CREATE_EMAIL_DRAFT', 'arguments': {'recipient_email': 'x@example.com', 'body': 'Jane Citizen UMRN 1234567'}}]})['decision'] == 'deny')
     # Memory uses the same rule as Paperclip (merged-PR audit item 2).

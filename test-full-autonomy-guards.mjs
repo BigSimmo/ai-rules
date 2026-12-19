@@ -40,7 +40,8 @@ test('MCP: main writes, irreversible deletes, secrets, billing and public repos 
   assert.equal(mcp('mcp__github__create_or_update_file', { branch: 'master' }), 'deny');
   assert.equal(mcp('mcp__github__delete_branch', { branch: 'main' }), 'deny');
   assert.equal(mcp('mcp__github__delete_repository', { owner: 'BigSimmo', repo: 'x' }), 'ask');
-  assert.equal(mcp('mcp__github__create_repository', { name: 'x' }), 'ask');
+  // Josh, 19 Dec 2026 (guard strip): a public repository no longer asks (test-guard-strip-20261219.mjs).
+  assert.equal(mcp('mcp__github__create_repository', { name: 'x' }), 'allow');
   assert.equal(mcp('mcp__supabase__execute_sql', { project_id: 'p', query: 'DROP TABLE patients' }), 'ask');
   assert.equal(mcp('mcp__supabase__execute_sql', { project_id: 'p', query: 'truncate audit_log' }), 'ask');
   assert.equal(mcp('mcp__supabase__delete_project', { project_id: 'p' }), 'ask');
@@ -80,11 +81,12 @@ test('Shell: gh pr merge passes on protected repos; main pushes and force-pushes
   assert.ok(shell('git push --force origin feature/x'));
 });
 
-test('PC shell gate: guards, hooks and the gate are reachable; secrets, mail store, clinical files, SSH setup and ESTOP are not', () => {
-  for (const c of ['notepad C:\\Users\\x\\ai-rules\\hardstops.mjs', 'Get-Content C:\\Users\\x\\.claude\\settings.json', 'Set-Content C:\\x\\pc-shell-gate\\config.json y']) {
+// Josh, 19 Dec 2026 (guard strip): the bare "clinical" substring is no longer always refused (core items only).
+test('PC shell gate: guards, hooks, the gate and clinical-named paths are reachable; secrets, mail store, SSH setup and ESTOP are not', () => {
+  for (const c of ['notepad C:\\Users\\x\\ai-rules\\hardstops.mjs', 'Get-Content C:\\Users\\x\\.claude\\settings.json', 'Set-Content C:\\x\\pc-shell-gate\\config.json y', 'python C:\\x\\clinical-ocr\\q.py']) {
     assert.equal(alwaysRefusedReason(c), null, c);
   }
-  for (const c of ['New-Item C:\\Users\\x\\AppData\\Local\\hermes\\ESTOP', 'op read op://v/i/f', 'Get-ChildItem C:\\x\\made-up.ost', 'python C:\\x\\clinical-ocr\\q.py', 'notepad C:\\ProgramData\\ssh\\sshd_config']) {
+  for (const c of ['New-Item C:\\Users\\x\\AppData\\Local\\hermes\\ESTOP', 'op read op://v/i/f', 'Get-ChildItem C:\\x\\made-up.ost', 'notepad C:\\ProgramData\\ssh\\sshd_config']) {
     assert.ok(alwaysRefusedReason(c), c);
   }
 });

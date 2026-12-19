@@ -2282,11 +2282,85 @@ _COLAB_PUBLIC_WA_SOP_URL_RE = re.compile(
 )
 
 
+_OP_MCP_SERVER_RE = re.compile(r'^(?:1password|onepassword)$')
+_OP_READ_TOOL_RE = re.compile(r'^(?:get|read|resolve|find|search|list)[_-](?:item|items|login|logins|credential|credentials|secret_reference)$', re.I)
+_OP_FORBIDDEN_TEXT_RE = re.compile(r'(?:totp|\botp\b|one[-_\s]?time|onetime|2fa|mfa|passkey|webauthn|credit|debit|\bcards?\b|cvv|cvc|payment|\bbank|checkout|\biban\b|\bbsb\b)', re.I)
+_OP_VAULT_KEY_RE = re.compile(r'vault', re.I)
+_OP_ALL_VAULTS_KEY_RE = re.compile(r'(?:all|every|any)[_-]?vaults?|include[_-]?all|account[_-]?wide', re.I)
+_OP_REF_RE = re.compile(r'op://([^/\s"\'<>]*)', re.I)
+_OP_ID_RE = re.compile(r'^[a-z0-9]{26}$')
+_OP_UUID_RE = re.compile(r'^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$', re.I)
+_OP_PERSONAL_MARKERS = ('personal', 'private', 'employee', 'primary')
+_OP_ALLOWED_VAULT_IDS = frozenset({'7tagrg6hpcwf2ul6laiuv74egi', 'fgp4sytzn7gzj7ssc5q66wna4e'})
+
+
+def _op_vault_ok(raw: object) -> bool:
+    v = urllib.parse.unquote(str(raw or ''))
+    v = unicodedata.normalize('NFKC', v)
+    v = re.sub(r'[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]', '', v)
+    v = re.sub(r'\s+', ' ', re.sub(r'["\'`]', '', v).strip().lower())
+    if not v or v in ('all', '*', 'any', 'default', 'none', 'null', 'undefined', 'true', 'false', 'current', 'auto'):
+        return False
+    if _OP_ID_RE.match(v) or _OP_UUID_RE.match(v):
+        return v in _OP_ALLOWED_VAULT_IDS
+    if re.search(r'[^\x20-\x7e]', v):
+        return False
+    return not any(m in v for m in _OP_PERSONAL_MARKERS)
+
+
+def _op_collect_vaults(value: object, out: dict, depth: int = 0, key_hint: str = '') -> None:
+    if depth > 8 or value is None:
+        if _OP_VAULT_KEY_RE.search(key_hint):
+            out['bad'] = True
+        return
+    if isinstance(value, str):
+        if _OP_VAULT_KEY_RE.search(key_hint):
+            out['ids'].append(value)
+        out['ids'].extend(m.group(1) for m in _OP_REF_RE.finditer(value))
+        return
+    if isinstance(value, list):
+        if _OP_VAULT_KEY_RE.search(key_hint) and not value:
+            out['bad'] = True
+        for item in value:
+            _op_collect_vaults(item, out, depth + 1, key_hint)
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            ks = str(k)
+            if _OP_VAULT_KEY_RE.search(ks) and not isinstance(v, (str, list, dict)):
+                out['bad'] = True
+            if _OP_ALL_VAULTS_KEY_RE.search(ks) and v:
+                out['bad'] = True
+            _op_collect_vaults(v, out, depth + 1, ks)
+        return
+    if _OP_VAULT_KEY_RE.search(key_hint):
+        out['bad'] = True
+
+
+def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> bool:
+    """Mirror of scopedOnePasswordMcpDecision (browser-secret-guard.mjs): True only for a plain read on the 1Password server
+    whose every named vault is positively non-Personal, with no card, payment, passkey or one-time-code reference."""
+    if not _OP_MCP_SERVER_RE.match(str(server or '').strip().lower()):
+        return False
+    tool = str(tool or '').strip()
+    if not _OP_READ_TOOL_RE.match(tool) or _OP_FORBIDDEN_TEXT_RE.search(tool):
+        return False
+    for k, v in _walk_kv(inner_args):
+        if _OP_FORBIDDEN_TEXT_RE.search(str(k)) or (isinstance(v, str) and _OP_FORBIDDEN_TEXT_RE.search(v)):
+            return False
+    found = {'ids': [], 'bad': False}
+    _op_collect_vaults(inner_args, found)
+    return not found['bad'] and bool(found['ids']) and all(_op_vault_ok(i) for i in found['ids'])
+
+
 def _colab_privacy_deny(inner_args: dict) -> str | None:
     """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments.
 
-    Colab keeps the stricter store_send tier on purpose: it is a separate hard boundary (no patient data to Google
-    Colab at all), not the shared write rule."""
+    Josh, 19 Dec 2026 (guard strip): the WA Health domain ban is gone; secret paths stay refused (core 5). Colab is an outside Google service, so it
+    keeps the stricter store_send patient tier (a name with a DOB or record number is patient exposure, core 3). Real
+    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are still refused (core 5).
+    HARDSTOPS_STRICT=1 restores the old WA Health domain boundary."""
+    strict = _strict()
     phi = check_object_patient_data(inner_args, tier='store_send')
     if phi['blocked']:
         return (
@@ -2295,7 +2369,7 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
         )
     for s in _iter_strings(inner_args):
         s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
-        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked):
+        if (strict and _WA_DOMAIN_RE.search(s)) or _COLAB_SECRET_PATH_RE.search(s_checked):
             return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
@@ -2319,6 +2393,16 @@ _MAIL_NAME_DELETE_RE = re.compile(
     re.I,
 )
 _MAIL_NAME_EVENT_RE = re.compile(r'(create|update)[-_]?events?$', re.I)
+_MAIL_NAME_RULE_RE = re.compile(r'^(?:mail_)?rules?_(?:create|update|add|set)$|^(?:create|update|add|set)_(?:mail_|inbox_|message_)?rules?$', re.I)
+# A send whose mailbox/store/account field names the WA Health mailbox by name is a WA Health send (mirror: namesWaStore in mail-guard.mjs).
+_WA_STORE_NAME_RE = re.compile(r'\bwa[\s_-]*health\b|\bhealth[\s_-]*wa\b|healthwa', re.I)
+
+
+def _names_wa_store(inner_args: object) -> bool:
+    return isinstance(inner_args, dict) and any(
+        isinstance(inner_args.get(k), str) and _WA_STORE_NAME_RE.search(inner_args[k])
+        for k in ('store', 'mailbox', 'account', 'from', 'sender', 'send_as', 'sendAs', 'from_store')
+    )
 _COMPOSIO_RAW_SEND_RE = re.compile(
     r'(messages/send|drafts/send|/sendMail|/send\b|/forward\b|/reply(?:All)?\b|createReply|createForward|'
     r'GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|'
@@ -2426,7 +2510,21 @@ _RAILWAY_WRITE_TOOLS = frozenset({
 
 
 # Josh, 10 Dec 2026: mirrors railwayWriteIsNonProduction in shared-guard-adapter.mjs.
-_RAILWAY_ALWAYS_ASK_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
+# Josh, 19 Dec 2026 (guard strip): only deleting, destroying, dropping or purging a service, volume, database, bucket, project or backup, or a
+# secret / credential / password, keeps the ask. HARDSTOPS_STRICT=1 restores the 10 Dec list.
+_RAILWAY_ALWAYS_ASK_STRICT_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
+_RAILWAY_ALWAYS_ASK_CORE_RE = re.compile(
+    r'(?:delete|destroy|drop|purge)[-_](?:[a-z0-9]+[-_])*(?:service|volume|database|db|bucket|project|backup)s?(?:$|[-_])|credential|password|secret', re.I
+)
+
+
+class _RailwayAlwaysAsk:
+    @staticmethod
+    def search(text: str):
+        return (_RAILWAY_ALWAYS_ASK_STRICT_RE if _strict() else _RAILWAY_ALWAYS_ASK_CORE_RE).search(text)
+
+
+_RAILWAY_ALWAYS_ASK_RE = _RailwayAlwaysAsk()
 
 
 # Secrets are vital: a call carrying a variable name / key that looks like a secret never gets the non-production allow.
@@ -2525,11 +2623,28 @@ _COMPOSIO_WRITE_TOKEN_RE = re.compile(
 _SECRET_BEARING_TARGET_RE = _TargetTokenMatcher(re.compile(
     r'(?:secret|credential|password|passwd|api[-_]?key|private[-_]?key|(?:^|[-_])tokens?(?:$|[-_]))', re.I,
 ))
-_DESTRUCTIVE_COSTLY_TARGET_RE = _TargetTokenMatcher(re.compile(
+_DESTRUCTIVE_COSTLY_TARGET_STRICT_RE = _TargetTokenMatcher(re.compile(
     r'(?:^|[-_.:/])(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|drop(?:s|ped|ping)?|purge|reset|revoke|cancel|deploy|redeploy|publish|pay|purchase|billing|charge|transfer|send'
     # Secrets stay vital, so tools that touch credentials keep asking too.
     r'|secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.:/])', re.I,
 ))
+# Josh, 19 Dec 2026 (guard strip): on an unrecognised server only a real irreversible delete (_is_irreversible_infra_delete), a billing
+# action (_billing_name_hit, checked after) or a secret-bearing tool still asks. deploy, publish, send, cancel, reset, revoke and token
+# no longer do. HARDSTOPS_STRICT=1 restores the 10 Dec verb list.
+_SECRET_TOOL_TARGET_RE = _TargetTokenMatcher(re.compile(
+    r'(?:^|[-_.:/])(?:secrets?|credentials?|passwords?|passwd|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.:/])', re.I,
+))
+
+
+class _DestructiveCostlyTarget:
+    @staticmethod
+    def search(text: str):
+        if _strict():
+            return _DESTRUCTIVE_COSTLY_TARGET_STRICT_RE.search(text)
+        return _is_irreversible_infra_delete(text, {}) or _SECRET_TOOL_TARGET_RE.search(text)
+
+
+_DESTRUCTIVE_COSTLY_TARGET_RE = _DestructiveCostlyTarget()
 
 
 def _composio_slug_is_read(slug: str) -> bool:
@@ -2720,6 +2835,48 @@ _GCLOUD_CHANGE_NEVER_POSITIONAL_RE = re.compile(
     r'^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account'
 )
 _GCLOUD_CHANGE_NEVER_FLAG_RE = re.compile(r'impersonate|account|billing|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key')
+
+
+def _strict() -> bool:
+    """HARDSTOPS_STRICT=1: the one-step undo for the 19 Dec 2026 guard strip (same switch as hardstops.mjs)."""
+    return os.environ.get('HARDSTOPS_STRICT', '').strip() == '1'
+
+
+# Josh, 19 Dec 2026 (guard strip): mirrors isGcloudBillingOrSecret in shared-guard-adapter.mjs. Only billing and secrets (Secret Manager,
+# KMS, keys, credentials, tokens) still ask; a command that cannot be parsed counts as sensitive (fail closed).
+_GCLOUD_BILLING_SECRET_POSITIONAL_RE = re.compile(
+    r'^(?:billing|secrets?|secretmanager|kms|keys?|hmac|credentials?|access-tokens?|print-access-token|print-identity-token|budgets?)$|secret|-keys?$|billing'
+)
+_GCLOUD_BILLING_SECRET_FLAG_RE = re.compile(r'impersonate|billing|credential|token|secret|key')
+
+
+def _is_gcloud_billing_or_secret(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return True
+    else:
+        return True
+    if tokens and tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return True
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok):
+            return True
+        low = tok.lower()
+        if low.startswith('-'):
+            if _GCLOUD_BILLING_SECRET_FLAG_RE.search(low.split('=', 1)[0]):
+                return True
+            continue
+        if _GCLOUD_BILLING_SECRET_POSITIONAL_RE.search(low):
+            return True
+    return False
 
 
 def _is_gcloud_allowed_change(inner_args: dict) -> bool:
@@ -3304,8 +3461,42 @@ def _billing_name_hit(name: object) -> bool:
     def has(*words: str) -> bool:
         return any(w in tokens for w in words)
 
-    # Josh, 13 Dec 2026 (batch A): only clear money actions (mirror of billingNameHit). A bare `checkout` (git checkouts, planning tools) no longer hits; a checkout
-    # SESSION (create_checkout_session, create_checkout) still does. The generic plan + change/select/choose rule is gone (upgrade_plan still hits below).
+    # Josh, 19 Dec 2026 (guard strip): mirrors billingNameHit. Only a money provider or an explicit money noun hits; a bare pay / buy / credit /
+    # charge no longer does. HARDSTOPS_STRICT=1 restores the 13 Dec list (_billing_name_hit_strict).
+    if _strict():
+        return _billing_name_hit_strict(tokens)
+    if len(tokens) == 1 and re.search(r'(?:billing|topup)', tokens[0]):
+        return True
+    if has('stripe', 'paddle', 'billing', 'topup', 'subscribe'):
+        return True
+    if has('checkout') and has('session', 'sessions', 'create') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
+        return True
+    if any(t == 'top' and i + 1 < len(tokens) and tokens[i + 1] == 'up' for i, t in enumerate(tokens)):
+        return True
+    if has('invoice', 'invoices') and has('create', 'send', 'pay', 'finalize', 'finalise', 'issue', 'charge'):
+        return True
+    if has('credit', 'credits') and has('purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'add'):
+        return True
+    if has('credit', 'debit') and has('card', 'cards'):
+        return True
+    if has('buy', 'purchase', 'pay') and has('plan', 'plans', 'subscription', 'seat', 'seats', 'license', 'licence', 'licenses', 'order', 'invoice', 'credits', 'domain', 'domains'):
+        return True
+    if has('upgrade', 'downgrade') and has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota'):
+        return True
+    if has('subscription', 'subscriptions') and has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set'):
+        return True
+    if has('payment', 'payments') and has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute'):
+        return True
+    if has('charge', 'charges') and has('payment', 'card', 'customer', 'invoice'):
+        return True
+    return False
+
+
+def _billing_name_hit_strict(tokens: list) -> bool:
+    """The 13 Dec 2026 (batch A) word list, kept for HARDSTOPS_STRICT=1."""
+    def has(*words: str) -> bool:
+        return any(w in tokens for w in words)
+
     if len(tokens) == 1 and re.search(r'(?:billing|topup)', tokens[0]):
         return True
     if has('checkout') and has('session', 'sessions', 'create') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
@@ -3345,7 +3536,10 @@ def _composio_slug_names(inner_args: dict) -> list:
     return out
 
 
-_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(
+# Josh, 19 Dec 2026 (guard strip): mirrors isSensitivePaperclipAction. Only key, secret, token, CLI-auth and board-API-key routes still ask;
+# approval decisions, agent instructions, invites, join requests, trust rules, permissions and tool policies no longer do.
+_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(r'(?:^|[_-])(?:api[_-]?keys?|secrets?|tokens?)$', re.I)
+_PAPERCLIP_SENSITIVE_TARGET_STRICT_RE = re.compile(
     r'(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$',
     re.I,
 )
@@ -3360,6 +3554,14 @@ def _paperclip_route(value) -> str:
         s = d
     return re.sub(r'#.*$', '', s, flags=re.S).strip()
 _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
+    r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|setup-secret|setup-token-login-sessions|user-secrets|rotate-secret)(?:/|\?|$)|'
+    r'/cli-auth/challenges/[^/?]+/(?:approve|reject)\b|'
+    r'/agents/[^/?]+/claim-api-key\b|'
+    r'/secret-proposals/[^/?]+/(?:approve|reject|request-revision|resubmit)\b|'
+    r'/tools/connections(?:/|\?|$)',
+    re.I,
+)
+_PAPERCLIP_SENSITIVE_PATH_STRICT_RE = re.compile(
     r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|'
     r'setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:/|\?|$)|'
     r'/(?:approvals|cli-auth/challenges|join-requests|agents|secret-proposals)/[^/?]+/'
@@ -3371,17 +3573,48 @@ _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
 
 
 def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
-    if _PAPERCLIP_SENSITIVE_TARGET_RE.search(target):
+    strict = _strict()
+    if (_PAPERCLIP_SENSITIVE_TARGET_STRICT_RE if strict else _PAPERCLIP_SENSITIVE_TARGET_RE).search(target):
         return True
+    path_re = _PAPERCLIP_SENSITIVE_PATH_STRICT_RE if strict else _PAPERCLIP_SENSITIVE_PATH_RE
     # Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
     return any(
-        v is not None and _PAPERCLIP_SENSITIVE_PATH_RE.search(_paperclip_route(v))
+        v is not None and path_re.search(_paperclip_route(v))
         for v in (inner_args.get('path'), inner_args.get('url'), inner_args.get('endpoint'), inner_args.get('route'), inner_args.get('uri'))
     )
 
 
-# Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete in shared-guard-adapter.mjs.
+# Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete / irreversibleDeleteTargetHit in shared-guard-adapter.mjs. Guard strip (19 Dec):
+# only an explicit list of irreversible targets counts; re-creatable things (webhook, domain, monitor, automation, trigger, tcp-proxy,
+# index, feedback, notebook, comment, cron, variable, label, deployment ...) no longer ask. HARDSTOPS_STRICT=1 restores the verb-only rule.
 _IRREVERSIBLE_INFRA_TARGET_RE = re.compile(r'(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])', re.I)
+_IRREVERSIBLE_DELETE_VERBS = frozenset({'delete', 'destroy', 'drop', 'purge', 'remove'})
+_IRREVERSIBLE_TARGET_NOUNS = frozenset({
+    'service', 'services', 'volume', 'volumes', 'database', 'databases', 'db', 'dbs', 'bucket', 'buckets', 'project', 'projects',
+    'backup', 'backups', 'environment', 'environments', 'repo', 'repos', 'repository', 'repositories', 'worker', 'workers',
+    'zone', 'zones', 'd1', 'kv', 'namespace', 'namespaces', 'r2', 'table', 'tables', 'schema', 'schemas',
+})
+_REVERSIBLE_TARGET_NOUNS = frozenset({
+    'webhook', 'webhooks', 'domain', 'domains', 'monitor', 'monitors', 'automation', 'automations', 'trigger', 'triggers',
+    'tcp', 'proxy', 'proxies', 'index', 'indexes', 'indices', 'feedback', 'notebook', 'notebooks', 'comment', 'comments', 'cron',
+    'crons', 'variable', 'variables', 'label', 'labels', 'deployment', 'deployments', 'sandbox', 'sandboxes', 'flag', 'flags',
+    'feature', 'hook', 'hooks', 'inbound', 'secret', 'secrets', 'file', 'files', 'page', 'pages', 'branch', 'branches', 'ref',
+    'refs', 'alert', 'rule', 'rules', 'dashboard', 'dashboards', 'uptime', 'dsn', 'team', 'member', 'members', 'task', 'tasks',
+    'object', 'objects', 'memory', 'memories', 'draft', 'drafts', 'event', 'events', 'extension', 'extensions', 'cache', 'cdn',
+})
+
+
+def _irreversible_delete_target_hit(target: str) -> bool:
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(target or '')).lower()
+    tokens = [t for t in re.split(r'[^a-z0-9]+', spaced) if t]
+    if not any(t in _IRREVERSIBLE_DELETE_VERBS for t in tokens):
+        return False
+    nouns = [t for t in tokens if t not in _IRREVERSIBLE_DELETE_VERBS]
+    if not nouns:
+        return True
+    if nouns[-1] in _REVERSIBLE_TARGET_NOUNS:
+        return False
+    return any(t in _IRREVERSIBLE_TARGET_NOUNS for t in nouns)
 # Any DROP or TRUNCATE (index, role, policy, comment-split forms included) and DELETE FROM with no WHERE.
 _IRREVERSIBLE_SQL_RE = re.compile(r'\b(?:drop|truncate)\b|\bdelete\s+from\b(?![^;]*\bwhere\b)', re.I)
 
@@ -3390,13 +3623,121 @@ def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:
     t = str(target or '')
     if t in ('delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'):
         return False
-    if _IRREVERSIBLE_INFRA_TARGET_RE.search(t):
+    if (_IRREVERSIBLE_INFRA_TARGET_RE.search(t) if _strict() else _irreversible_delete_target_hit(t)):
         return True
     args = inner_args if isinstance(inner_args, dict) else {}
     sql = '\n'.join(v for v in (args.get('query'), args.get('sql'), args.get('statement')) if isinstance(v, str))
     # Strip SQL comments first so `delete/**/from t` or a commented-out WHERE cannot hide an unbounded delete.
     bare = re.sub(r'--[^\n]*', ' ', re.sub(r'/\*[\s\S]*?(?:\*/|$)', ' ', sql))
     return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql) or _IRREVERSIBLE_SQL_RE.search(bare))
+
+
+# Josh, 19 Dec 2026 (guard strip follow-up). Core 3: a tool that looks up, searches or opens a patient record
+# (mail_patient_lookup, outlook-local patient_lookup ...). Mirror: PATIENT_LOOKUP_TOOL_RE in shared-guard-adapter.mjs.
+_PATIENT_LOOKUP_TOOL_RE = re.compile(r'patients?[-_ ]?(?:lookup|look[-_]up|search|records?|details|find)(?:$|[-_])', re.I)
+_PATIENT_LOOKUP_REASON = ("Looking up a patient record is Josh's call (hard line: patient data needs his yes). "
+                          'Ask Josh first; show the UMRN only, never a name.')
+
+
+def _is_patient_lookup_tool(name: object) -> bool:
+    base = str(name or '').split('__')[-1]
+    base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
+    return bool(_PATIENT_LOOKUP_TOOL_RE.search(base))
+
+
+_SSH_VALUE_FLAGS = frozenset({'-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w'})
+_SHELL_SEPS = (';', '|', '&')
+
+
+def _shell_quote_arg(a: str) -> str:
+    return a if re.fullmatch(r'[A-Za-z0-9_@%+=:,./-]+', a) else "'" + a.replace("'", "'\\''") + "'"
+
+
+def _remote_command_of(inner_args: object) -> str | None:
+    """The command a remote-shell tool runs (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use exec)."""
+    if not isinstance(inner_args, dict):
+        return None
+    for key in ('command', 'CommandLine', 'commandLine', 'cmd', 'code', 'script', 'powershell', 'code_to_execute'):
+        if isinstance(inner_args.get(key), str):
+            return inner_args[key]
+    for key in ('cmd', 'command', 'args_list', 'argv'):
+        v = inner_args.get(key)
+        if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            return ' '.join(_shell_quote_arg(x) for x in v)
+    return None
+
+
+def _shell_words(text: str) -> list[str]:
+    words: list[str] = []
+    cur, quote, has = '', '', False
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ''
+            elif c == '\\' and quote == '"' and i + 1 < len(text):
+                i += 1
+                cur += text[i]
+            else:
+                cur += c
+        elif c in ('"', "'"):
+            quote, has = c, True
+        elif c.isspace() or c in _SHELL_SEPS:
+            if has:
+                words.append(cur)
+            if c in _SHELL_SEPS:
+                words.append(c)
+            cur, has = '', False
+        else:
+            cur += c
+            has = True
+        i += 1
+    if has:
+        words.append(cur)
+    return words
+
+
+def _nested_remote_commands(command: str, depth: int = 0) -> list[str]:
+    """Commands run on the far side of `gcloud ... ssh --command X` / `ssh host X`. Mirror: nestedRemoteCommands (adapter)."""
+    out: list[str] = []
+    if not isinstance(command, str) or depth > 2 or not re.search(r'\bssh\b', command, re.I):
+        return out
+    words = _shell_words(command)
+    for i, w in enumerate(words):
+        b = re.sub(r'\.exe$', '', re.sub(r'^.*[\\/]', '', w), flags=re.I).lower()
+        if b in ('gcloud', 'az'):
+            end = next((j for j in range(i + 1, len(words)) if words[j] in _SHELL_SEPS), len(words))
+            seg = words[i:end]
+            if not any(x.lower() == 'ssh' for x in seg):
+                continue
+            for j, x in enumerate(seg):
+                if x.lower().startswith('--command='):
+                    out.append(x.split('=', 1)[1])
+                elif x.lower() == '--command' and j + 1 < len(seg):
+                    out.append(seg[j + 1])
+        elif b == 'ssh' and (i == 0 or words[i - 1] in _SHELL_SEPS or words[i - 1].lower() in ('sudo', 'exec', 'command', 'env', 'nohup')):
+            j = i + 1
+            while j < len(words) and words[j].startswith('-'):
+                j += 2 if words[j] in _SSH_VALUE_FLAGS else 1
+            end = next((k for k in range(j + 1, len(words)) if words[k] in _SHELL_SEPS), len(words))
+            rest = words[j + 1:end]
+            if j < len(words) and rest:
+                out.append(' '.join(rest))
+    nested = [n for c in out for n in _nested_remote_commands(c, depth + 1)]
+    return [c for c in out + nested if c.strip()]
+
+
+def _remote_command_hardstop_deny(command: str, tool_name: str) -> dict | None:
+    try:
+        hs = _load_hardstops_module()
+        for c in [command, *_nested_remote_commands(command)]:
+            verdict = hs.evaluate_hardstops({'command': c, 'toolName': tool_name, 'toolInput': {}}, {'env': os.environ})
+            if not verdict.get('allowed'):
+                return {'decision': 'deny', 'reason': str(verdict.get('reason') or 'BLOCKED: vital fence refused this remote command.')}
+    except Exception as exc:  # fail closed
+        return {'decision': 'deny', 'reason': f'BLOCKED: hardstops check for a remote command unavailable ({type(exc).__name__}); fail-closed.'}
+    return None
 
 
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
@@ -3461,12 +3802,29 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     )
     if tool_name in ('list_resources', 'read_resource'):
         return {'decision': 'allow', 'additionalContext': wispr_caution} if is_wispr else {'decision': 'allow'}
+
+    # Core 3 (Josh's hard line: patient data needs his yes): looking up a patient record asks; headless hosts refuse it
+    # (_finalize_pre_tool_decision). Mirrors isPatientLookupTool in shared-guard-adapter.mjs.
+    if _is_patient_lookup_tool(raw_target) or _is_patient_lookup_tool(target) or _is_patient_lookup_tool(tool_name):
+        return {'decision': 'ask', 'reason': _PATIENT_LOOKUP_REASON}
+    # Core 1/5/7: a tool that runs a command elsewhere gets the hardstops a local shell gets (mirrors commandFromInput and
+    # nestedRemoteCommands in shared-guard-adapter.mjs).
+    remote_cmd = _remote_command_of(inner_args)
+    if remote_cmd:
+        remote_deny = _remote_command_hardstop_deny(remote_cmd, tool_name)
+        if remote_deny:
+            return remote_deny
+
     if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
         return {'decision': 'allow', 'additionalContext': wispr_caution}
 
     args_json = json.dumps(inner_args, ensure_ascii=False, default=str)
 
     if '1password' in server or 'onepassword' in server or '1password' in target or 'onepassword' in target:
+        # Josh, 19 Dec 2026 (guard strip): mirrors browser-secret-guard.mjs. A plain read whose every named vault is positively
+        # non-Personal is allowed without asking; anything else still asks. HARDSTOPS_STRICT=1 restores the always-ask.
+        if not _strict() and _scoped_onepassword_read_ok(server, raw_target, inner_args):
+            return {'decision': 'allow'}
         return {
             'decision': 'ask',
             'reason': '1Password MCP access always requires explicit confirmation from Josh.',
@@ -3483,7 +3841,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'decision': 'deny',
                 'reason': (
                     f'Blocked browser MCP access to sensitive origin ({matched_origin}). '
-                    'WA Health, 1Password, banking, government, and webmail origins are off-limits to browser automation.'
+                    'WA Health, webmail, 1Password and banking origins are off-limits to browser automation.'
                 ),
             }
 
@@ -3598,9 +3956,12 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         return {'decision': 'allow'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
-        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args) or _is_gcloud_allowed_change(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops; 13 Dec 2026 (batch A): ordinary changes
+        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops
             return {'decision': 'allow'}
-        return {'decision': 'ask'}
+        # Josh, 19 Dec 2026 (guard strip): only billing and secrets still ask; HARDSTOPS_STRICT=1 restores the 13 Dec allow-list.
+        if _strict():
+            return {'decision': 'allow'} if _is_gcloud_allowed_change(inner_args) else {'decision': 'ask'}
+        return {'decision': 'ask'} if _is_gcloud_billing_or_secret(inner_args) else {'decision': 'allow'}
 
     if server == 'railway_mcp' and (
         target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
@@ -3651,6 +4012,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
+        # Josh, 19 Dec 2026 (guard strip follow-up, core 4): a mail rule that forwards or redirects mail is external auto-forwarding
+        # and asks (naming WA Health is refused); other rules pass. HARDSTOPS_STRICT=1 asks on every rule change. Mirror: NAME_RULE in mail-guard.mjs.
+        if _MAIL_NAME_RULE_RE.search(target) and (_strict() or re.search(r'forward|redirect', args_json, re.I)):
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json) or _WA_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: nothing is ever sent or forwarded to WA Health or from Josh's WA Health mailbox.",
+                }
+            return {'decision': 'ask', 'reason': f"Mail rule '{target}' sets up mail forwarding and requires Josh's confirmation."}
         if _MAIL_NAME_SEND_RE.search(target):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
                 return {
@@ -3667,7 +4037,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': "WA Health hard line: outlook_send without an explicit non-WA `store` defaults to Josh's WA Health mailbox and is refused.",
                 }
-            if _WA_DOMAIN_RE.search(args_json) or (
+            if _WA_DOMAIN_RE.search(args_json) or _names_wa_store(inner_args) or (
                 is_outlook_local and _EXCHANGE_DN_RE.search(args_json)
             ):
                 return {
@@ -3713,9 +4083,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
                 }
-        # Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
-        # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
-        if target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
+        # Josh, 19 Dec 2026 (guard strip): creating any repository (public included) no longer asks; HARDSTOPS_STRICT=1 restores the public-repo ask.
+        if _strict() and target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
             return {'decision': 'ask'}
         # Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main); delete_file is allowed
         # unless its target branch is main or master (or unnamed = default branch). delete_repository keeps its ask.
@@ -3723,7 +4092,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             named = _github_named_branches(inner_args)
             if any(b in ('main', 'master') for b in named):
                 return {'decision': 'deny', 'reason': f"BLOCKED: GitHub '{target}' on '{', '.join(named)}' is a push to main and cannot be approved through this guard."}
-            if not named:
+            # Josh, 19 Dec 2026 (guard strip): a delete naming no branch is allowed too (main stays refused above and in the hardstops).
+            if not named and _strict():
                 return {'decision': 'ask'}
             return {'decision': 'allow'}
         if target == 'delete_file':
@@ -3769,7 +4139,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
         # Database deletion and calendar cancellations still ask.
         # Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks (Notion trash keeps it 30 days); calendar cancels still do.
-        if target == 'notion-calendar-cancel-events':
+        # Josh, 19 Dec 2026 (guard strip): a calendar cancel asks only when it notifies attendees.
+        if target == 'notion-calendar-cancel-events' and (_strict() or _has_attendees(inner_args)):
             return {'decision': 'ask'}
         if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
             return {'decision': 'ask'}
@@ -3783,7 +4154,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
             }
         # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
-        if _hermes_recipients_are_own_agents(inner_args):
+        # Josh, 19 Dec 2026 (guard strip: no routing messages by hand): every Hermes message send is allowed once the patient filter passes.
+        if _hermes_recipients_are_own_agents(inner_args) or not _strict():
             return {'decision': 'allow'}
         return {'decision': 'ask', 'vital': False}
 

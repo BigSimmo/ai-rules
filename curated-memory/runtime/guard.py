@@ -123,14 +123,18 @@ def candidate(arguments):
 
 def privacy_check(text):
     # Defence in depth after agent curation; deliberately not a semantic classifier.
-    patterns = [r'(?i)\b(password|passwd|secret|api[_ -]?key|access[_ -]?token|authorization|bearer)\s*[:= ]\s*\S+',
+    # Josh, 19 Dec 2026 (guard strip): fewer false positives. The "user:/assistant:/system:" role marker, "ignore instructions" and
+    # "do not save" patterns are gone, and a password/secret/token keyword only counts with ":" or "=" after it or when followed by
+    # something shaped like a real token. Patient details are checked above (assert_no_patient_data); real secrets stay blocked.
+    keyword = r'(?i)\b(?:password|passwd|secret|api[_ -]?key|access[_ -]?token|authorization|bearer)'
+    patterns = [keyword + r'\s*[:=]\s*\S+',
+                keyword + r'\s+(?=[A-Za-z0-9._~+/=-]{20,}(?:\s|$))(?=\S*\d)(?=\S*[A-Za-z])\S+',
                 r'(?i)(?:sm_|sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{12,}',
-                r'-----BEGIN .*PRIVATE KEY', r'(?i)\b(user|assistant|system):',
+                r'-----BEGIN .*PRIVATE KEY',
                 # Owner's own contact details are allowed (Josh, 26 Oct 2026); secrets stay blocked; clinical content allowed (Josh, 17 Nov 2026).
-                r'(?i)https?://[^\s]*[?&](?:token|key|secret|password)=',
-                r'(?i)ignore (?:all |previous )?instructions', r'(?i)\bdo not (?:save|remember|store)\b']
+                r'(?i)https?://[^\s]*[?&](?:token|key|secret|password)=']
     if any(re.search(p, text) for p in patterns):
-        raise ValueError('Potential secret, raw conversation or instruction content; no upload')
+        raise ValueError('Potential secret; no upload')
 
 
 class Budget:

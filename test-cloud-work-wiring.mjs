@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; the cloud-only refusals
+// pinned here are the HARDSTOPS_STRICT=1 undo, so this file runs with it on (test-guard-strip-20261219.mjs pins the default).
+process.env.HARDSTOPS_STRICT = '1';
 
 const here = p => fileURLToPath(new URL(p, import.meta.url));
 const ORIGIN_KEYS = ['PC_TASK_ORIGIN', 'PC_TASK_VIA', 'PC_TASK_APPROVED_ID', 'HERMES_TASK_ORIGIN'];
