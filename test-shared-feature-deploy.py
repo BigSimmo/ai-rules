@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -269,14 +270,39 @@ class SharedFeatureDeployTests(unittest.TestCase):
         copies = [self.home / ".gemini/config/hooks/supermemory_hook.py", self.home / ".grok/hooks/supermemory_hook.py"]
         for c in copies:
             c.parent.mkdir(parents=True, exist_ok=True)
-            c.write_bytes(b"# old copy\n")
+        copies[1].write_bytes(b"# old copy\n")
         args = lambda *extra: ["--feature", "supermemory-hook", "--repo-root", str(self.repo), "--home", str(self.home),
                                "--backup-root", str(self.backup_root), "--guards-file", str(self.guards_file),
                                "--claims-dir", str(self.claims_dir), *extra]
         self.assertEqual(self.mod.main(args("--check")), 1)
-        self.assertEqual([c.read_bytes() for c in copies], [b"# old copy\n"] * 2, "--check must not change anything")
+        self.assertFalse(copies[0].exists(), "--check must not create the missing copy")
+        self.assertEqual(copies[1].read_bytes(), b"# old copy\n")
+        with mock.patch.object(self.mod.os, "link", side_effect=OSError("link unavailable")):
+            self.assertEqual(self.mod.main(args("--apply")), 1)
+        self.assertFalse(copies[0].exists(), "a failed no-clobber install must never fall back to replace")
+        self.assertEqual(copies[1].read_bytes(), b"# old copy\n")
+        link = os.link
+
+        def late_local_edit(src, dst):
+            self.assertEqual(dst, copies[0])
+            dst.write_bytes(b"# late local edit\r\n")
+            link(src, dst)
+
+        with mock.patch.object(self.mod.os, "link", side_effect=late_local_edit):
+            self.assertEqual(self.mod.main(args("--apply")), 1)
+        self.assertEqual(copies[0].read_bytes(), b"# late local edit\r\n")
+        self.assertEqual(copies[1].read_bytes(), b"# old copy\n")
+        self.assertEqual(list(copies[0].parent.glob(".sfd-*")), [])
+        self.assertEqual(self.mod.main(args("--apply", "--force-overwrite")), 1)
+        self.assertEqual(copies[0].read_bytes(), b"# late local edit\r\n")
+        self.assertNotEqual(self.mod.main(args("--uninstall")), 0)
+        self.assertEqual(copies[0].read_bytes(), b"# late local edit\r\n")
+        self.assertEqual(copies[1].read_bytes(), b"# old copy\n")
+        copies[0].unlink()
         self.assertEqual(self.mod.main(args("--apply")), 0)
         self.assertEqual([c.read_bytes() for c in copies], [canonical] * 2)
+        with mock.patch.object(self.mod, "_atomic_write_bytes", side_effect=AssertionError("unexpected write")):
+            self.assertEqual(self.mod.main(args("--apply")), 0)
         self.assertEqual(self.mod.main(args("--check")), 0)
         copies[1].write_bytes(b"# drifted\n")
         self.assertEqual(self.mod.main(args("--check")), 1)
