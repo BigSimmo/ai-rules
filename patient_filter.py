@@ -691,6 +691,30 @@ _PAPERCLIP_LOWER_LABEL_RE = re.compile(
 )
 
 
+# A labelled UMRN/MRN/URN directly after two name-like words ("jane citizen umrn a1234567", "J. Citizen UMRN A1234567",
+# "jane citizen | mrn: 1234567" from an object's sibling fields) is a name next to a hospital number whatever the case,
+# so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
+# the pair must open the text or follow a separator.
+_NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}"
+_NAME_BEFORE_LABEL_RE = re.compile(
+    r'[\n|,;:(\[][ \t]*(?:([A-Za-z])\.[ \t]*(' + _NB_WORD + r')|(' + _NB_WORD + r')[ \t]+(' + _NB_WORD + r'))[ \t]*[,;|:-]?[ \t]*$'
+)
+
+
+def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for st, en in labelled_spans:
+        # The pair must open the text or follow a separator, so "word word UMRN 1234567" mid-sentence is not a name.
+        frm = max(0, st - 60)
+        m = _NAME_BEFORE_LABEL_RE.search(('\n' if frm == 0 else '\x01') + text[frm:st])
+        if not m:
+            continue
+        words = [m.group(2)] if m.group(1) else [m.group(3), m.group(4)]
+        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?:u?mrn|urn|dob)', w, re.I) for w in words):
+            out.append((st, en))
+    return out
+
+
 def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
@@ -779,6 +803,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
             view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _labelled_umrn_after_name_spans(view_text, _find_spans(c['labelled_umrn_re'], view_text))
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
             reasons.append(_PAPERCLIP_REASON)

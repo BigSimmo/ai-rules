@@ -261,6 +261,21 @@
         "id": "pr278_snake_case_identifier_allowed",
         "text": "merge_request_fix UMRN 1234567",
         "blocked": false
+      },
+      {
+        "id": "review_lower_name_then_labelled_umrn",
+        "text": "jane citizen umrn a1234567",
+        "blocked": true
+      },
+      {
+        "id": "review_initial_surname_labelled_umrn",
+        "text": "J. Citizen UMRN A1234567",
+        "blocked": true
+      },
+      {
+        "id": "review_ids_and_agent_names_pass",
+        "text": "JOSA-953 Hermes Cloud approved by claude-code at commit 89eb17d4, task 3f6c1a2e-8b4d-4e7a-9c21-5d0e7f3a1b34",
+        "blocked": false
       }
     ],
     "object_cases": [
@@ -309,6 +324,14 @@
           "description": "called about the roster"
         },
         "blocked": false
+      },
+      {
+        "id": "review_object_lower_name_mrn",
+        "object": {
+          "name": "jane citizen",
+          "mrn": "1234567"
+        },
+        "blocked": true
       }
     ]
   }
