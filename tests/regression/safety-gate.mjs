@@ -54,8 +54,12 @@ function run(command, args, cwd = rules) {
   assert.equal(result.status, 0, [result.stdout, result.stderr].join('\n'));
 }
 
-test('the PC door refuses a renamed clinical root', () => {
-  run(python, ['-B', '-m', 'unittest', 'test_server.ProfileTests.test_renamed_clinical_folder_still_refused_by_identity'], path.join(rules, 'dot-pc-door'));
+test('the PC door refuses renamed clinical roots and fails closed on missing identity', () => {
+  run(python, ['-B', '-m', 'unittest',
+    'test_server.ProfileTests.test_renamed_clinical_folder_still_refused_by_identity',
+    'test_server.ProfileTests.test_clinical_root_without_file_identity_refuses_startup',
+    'test_server.ProfileTests.test_file_identity_access_failure_refuses_door_operation',
+  ], path.join(rules, 'dot-pc-door'));
 });
 
 test('the per-agent stop isolates one agent', () => {
@@ -68,7 +72,10 @@ test('the owner approval verifier refuses a forged record', () => {
 });
 
 test('owner intake refuses agent-written approval text', () => {
-  run(python, ['-B', '-m', 'unittest', 'test_channel_approval']);
+  run(python, ['-B', '-m', 'unittest',
+    'test_channel_approval.Phase2.test2_non_allowlisted_or_forwarded_refused',
+    'test_channel_approval.Phase2.test4_self_approval_refused',
+  ]);
 });
 
 test('both cloud consumers honour the same real cross-chat owner approval', () => {

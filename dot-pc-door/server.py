@@ -688,16 +688,22 @@ class Door:
     def _file_id(path: str) -> tuple[int, int] | None:
         try:
             st = os.stat(path)
-        except OSError:
+        except FileNotFoundError:
             return None
-        return (st.st_dev, st.st_ino) if st.st_ino else None
+        if not st.st_ino:
+            raise OSError("filesystem identity unavailable")
+        return st.st_dev, st.st_ino
 
     @classmethod
-    def _clinical_root_entry(cls, root: str) -> tuple[str, tuple[int, int] | None]:
+    def _clinical_root_entry(cls, root: str) -> tuple[str, tuple[int, int]]:
         real = os.path.realpath(str(root))
-        if not os.path.exists(real):
-            raise ValueError(f"clinical root does not exist (fix or remove it): {root}")
-        return os.path.normcase(real), cls._file_id(real)
+        try:
+            identity = cls._file_id(real)
+        except OSError as exc:
+            raise ValueError("cannot establish clinical root filesystem identity") from exc
+        if identity is None:
+            raise ValueError("cannot establish clinical root filesystem identity")
+        return os.path.normcase(real), identity
 
     def _under_clinical_root(self, path: str) -> bool:
         """True when `path`, once resolved, is a configured clinical root or inside one, by real path or by folder identity.
@@ -707,7 +713,7 @@ class Door:
             return False
         try:
             real = os.path.normcase(os.path.realpath(path))
-            ids = {fid for _, fid in self._clinical_roots if fid}
+            ids = {fid for _, fid in self._clinical_roots}
             for root, _ in self._clinical_roots:
                 if real == root or real.startswith(root.rstrip("\\/") + os.sep):
                     return True

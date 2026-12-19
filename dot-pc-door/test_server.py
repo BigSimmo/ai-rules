@@ -434,6 +434,31 @@ class ProfileTests(PcLocalBase):
         with self.assertRaises(ValueError):
             self.door(clinical_roots=[str(self.root / "missing-root")])
 
+    def test_clinical_root_without_file_identity_refuses_startup(self):
+        from unittest import mock
+        clin = self.root / "Consults"
+        clin.mkdir()
+        with mock.patch.object(server.Door, "_file_id", return_value=None):
+            with self.assertRaisesRegex(ValueError, "identity"):
+                self.door(clinical_roots=[str(clin)])
+
+    def test_file_identity_access_failure_refuses_door_operation(self):
+        from unittest import mock
+        clin = self.root / "Consults"
+        clin.mkdir()
+        door = self.door(clinical_roots=[str(clin)])
+        candidate = self.root / "other-folder"
+        candidate.mkdir()
+        stat = server.os.stat
+
+        def restricted_stat(path, *args, **kwargs):
+            if os.path.normcase(os.fspath(path)) == os.path.normcase(str(candidate)):
+                raise PermissionError("synthetic metadata access failure")
+            return stat(path, *args, **kwargs)
+
+        with mock.patch.object(server.os, "stat", side_effect=restricted_stat):
+            self.assertTrue(door._under_clinical_root(str(candidate / "new.txt")))
+
     def test_unwritable_audit_log_is_loud_and_shuts_the_door(self):
         import contextlib
         import io
