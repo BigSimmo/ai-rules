@@ -1487,8 +1487,8 @@
     "recorded_changes": [
       "source_master.sha256: c33138ee80e1 -> 47477c4a4ad4",
       "source_master.detail_sha256: 70aa3573e773 -> 5284afbfef95",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c33138ee80e1 -> 47477c4a4ad4",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 70aa3573e773 -> 5284afbfef95",
+      "tracked file global-rules.md: c33138ee80e1 -> 47477c4a4ad4",
+      "tracked file working-rules.md: 70aa3573e773 -> 5284afbfef95",
       "public_projection.reviewed_private_sections: {'core': '75 -> {'core': '75"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
