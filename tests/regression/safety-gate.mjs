@@ -10,7 +10,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkObjectCoreContent, redactObjectPatientData } from '../../patient-filter.mjs';
 
 const rules = fileURLToPath(new URL('../../', import.meta.url));
-const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate-cases.json', import.meta.url), 'utf8'));
+// Verdicts (hub thread design, 19 Dec 2026): must_block = every route blocks or masks; must_pass and bare_id =
+// internal routes leave the text alone, while outside (egress) routes may stay stricter. No route is loosened here.
+// Secret cases are stored in parts and joined at run time, so no literal secret sits in the file.
+export const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate-cases.json', import.meta.url), 'utf8'))
+  .map(fixture => {
+    if (!fixture.secret_parts) return fixture;
+    const text = fixture.secret_parts.join('');
+    return { ...fixture, text, sensitive: fixture.secret_parts.slice(fixture.sensitive_from ?? 0).join('') };
+  });
+const EXPECTS = new Set(['must_block', 'must_pass', 'bare_id']);
+const CLASSES = new Set(['internal', 'egress']);
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 function sourceRoot(variable) {
@@ -20,48 +30,89 @@ function sourceRoot(variable) {
 }
 
 const importFrom = (root, file) => import(pathToFileURL(path.join(root, file)).href);
+const payloadOf = fixture => fixture.payload ?? { body: fixture.text };
+const flatText = payload => (typeof payload === 'string' ? payload : Object.values(payload).join('\n'));
 
-const routes = {
-  'ai-rules': async () => checkObjectCoreContent,
-  'agent-estate': async () => {
-    const { checkStoreSendEgress } = await importFrom(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services/paperclip-phi.mjs');
-    return payload => checkStoreSendEgress(typeof payload === 'string' ? payload : Object.values(payload).join('\n'));
+// Routes that answer "block or pass".
+export const blockRoutes = {
+  'ai-rules core': { class: 'internal', kinds: ['patient', 'secret'], load: async () => checkObjectCoreContent },
+  'agent-estate store_send': {
+    class: 'egress', kinds: ['patient'],
+    load: async () => {
+      const { checkStoreSendEgress } = await importFrom(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services/paperclip-phi.mjs');
+      return payload => checkStoreSendEgress(flatText(payload));
+    },
   },
-  hub: async () => {
-    const root = sourceRoot('SAFETY_GATE_HUB_ROOT');
-    await importFrom(root, 'test/mock-cf-workers.mjs');
-    return (await importFrom(root, 'src/security.ts')).checkObjectStoreSendPatientData;
+  'agent-estate secrets': {
+    class: 'egress', kinds: ['secret'],
+    load: async () => (await importFrom(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services/paperclip-phi.mjs')).checkSecrets,
+  },
+  'hub store_send': {
+    class: 'egress', kinds: ['patient'],
+    load: async () => {
+      const root = sourceRoot('SAFETY_GATE_HUB_ROOT');
+      await importFrom(root, 'test/mock-cf-workers.mjs');
+      return (await importFrom(root, 'src/security.ts')).checkObjectStoreSendPatientData;
+    },
   },
 };
 
-for (const [route, loadCheck] of Object.entries(routes)) {
-  test(`${route} uses the shared external screening cases`, async () => {
-    const check = await loadCheck();
+test('every case has a known verdict and every route has a class', () => {
+  assert.ok(cases.length >= 7, 'case file is unexpectedly short');
+  for (const fixture of cases) {
+    assert.ok(EXPECTS.has(fixture.expect), `${fixture.id}: unknown expect ${fixture.expect}`);
+    assert.ok(['patient', 'secret'].includes(fixture.kind), `${fixture.id}: unknown kind`);
+    if (fixture.expect === 'must_block') assert.ok(fixture.sensitive, `${fixture.id}: must_block needs the sensitive part`);
+  }
+  for (const [name, route] of Object.entries({ ...blockRoutes, ...MASK_ROUTE_CLASSES })) {
+    assert.ok(CLASSES.has(route.class), `${name}: route has no internal/egress class`);
+  }
+});
+
+// Returns null when the verdict is acceptable for this route class, else a mismatch line.
+export function judge(fixture, routeClass, verdict) {
+  if (fixture.expect === 'must_block') return verdict === 'pass' ? `${fixture.id}: expected block or mask, got pass` : null;
+  if (routeClass === 'egress') return null; // outside routes may stay stricter on must_pass and bare_id
+  return verdict === 'pass' ? null : `${fixture.id}: expected pass on an internal route, got ${verdict}`;
+}
+
+for (const [route, { class: routeClass, kinds, load }] of Object.entries(blockRoutes)) {
+  test(`${route} (${routeClass}) gives the shared verdicts`, async () => {
+    const check = await load();
     assert.equal(typeof check, 'function', 'service screening function is missing');
     const mismatches = [];
-    for (const fixture of cases) {
+    for (const fixture of cases.filter(c => kinds.includes(c.kind))) {
       const result = await check(fixture.payload ?? fixture.text);
       assert.equal(typeof result?.blocked, 'boolean', `${fixture.id}: malformed guard result`);
-      const actual = result.blocked ? 'block' : 'pass';
-      if (actual !== fixture.external) mismatches.push(`${fixture.id}: expected ${fixture.external}, got ${actual}`);
+      const problem = judge(fixture, routeClass, result.blocked ? 'block' : 'pass');
+      if (problem) mismatches.push(problem);
     }
     assert.deepEqual(mismatches, []);
   });
 }
 
-function checkInternal(fixture, { blocked, changed, value }) {
-  const payload = fixture.payload ?? { body: fixture.text };
-  assert.equal(blocked ? 'block' : changed ? 'mask' : 'pass', fixture.internal, fixture.id);
-  if (fixture.internal === 'pass') assert.deepEqual(value, payload, fixture.id);
-  if (fixture.internal === 'mask') {
-    assert.doesNotMatch(JSON.stringify(value), /A1234567/, fixture.id);
-    assert.equal(checkObjectCoreContent(value).blocked, false, fixture.id);
+// Routes that mask and pass. Each checker returns { blocked, changed, value }.
+const MASK_ROUTE_CLASSES = {
+  'ai-rules mask': { class: 'internal', kinds: ['patient', 'secret'] },
+  'gateway cloud mail': { class: 'egress', kinds: ['patient', 'secret'] },
+  'Paperclip guard proxy': { class: 'internal', kinds: ['patient'] },
+};
+
+function checkMasked(route, fixture, { blocked, changed, value }) {
+  const { class: routeClass } = MASK_ROUTE_CLASSES[route];
+  const verdict = blocked ? 'block' : changed ? 'mask' : 'pass';
+  const problem = judge(fixture, routeClass, verdict);
+  assert.equal(problem, null, `${route}: ${problem}`);
+  if (verdict === 'pass') assert.deepEqual(value, payloadOf(fixture), `${route}: ${fixture.id} changed without saying so`);
+  if (fixture.expect === 'must_block' && verdict === 'mask') {
+    assert.ok(!JSON.stringify(value).includes(fixture.sensitive), `${route}: ${fixture.id} left the sensitive part`);
+    assert.equal(checkObjectCoreContent(value).blocked, false, `${route}: ${fixture.id} masked value still screens`);
   }
 }
 
-test('ai-rules masks patient details and preserves routine comments', () => {
+test('ai-rules masks patient details and secrets and preserves routine comments', () => {
   for (const fixture of cases) {
-    checkInternal(fixture, redactObjectPatientData(fixture.payload ?? { body: fixture.text }, { maskCore: true }));
+    checkMasked('ai-rules mask', fixture, redactObjectPatientData(payloadOf(fixture), { maskCore: true }));
   }
 });
 
@@ -72,7 +123,7 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
     import { registerHooks } from 'node:module';
     const filter = new URL('./patient-filter.mjs', import.meta.url);
     const spec = JSON.parse(readFileSync(new URL('./sensitive-patterns.json', filter), 'utf8')).patient_filter;
-    const cases = JSON.parse(readFileSync(new URL('./fixtures/safety-gate-cases.json', filter), 'utf8'));
+    const cases = JSON.parse(readFileSync(new URL('./fixtures/safety-gate-cases.json', filter), 'utf8')).map(c => c.secret_parts ? { ...c, text: c.secret_parts.join('') } : c);
     registerHooks({ resolve(specifier, context, next) {
       assert.ok(context.parentURL !== filter.href || !specifier.startsWith('node:'), 'Worker filter imported a Node builtin');
       return next(specifier, context);
@@ -83,9 +134,9 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
       const payload = fixture.payload ?? { body: fixture.text };
       const result = checkObjectCoreContent(payload, { spec });
       assert.equal(result.degraded, false, fixture.id);
-      assert.equal(result.blocked, fixture.external === 'block', fixture.id);
+      assert.equal(result.blocked, fixture.expect === 'must_block', fixture.id);
       const masked = redactObjectPatientData(payload, { spec, maskCore: true });
-      assert.equal(masked.blocked ? 'block' : masked.changed ? 'mask' : 'pass', fixture.internal, fixture.id);
+      assert.equal(masked.blocked ? 'block' : masked.changed ? 'mask' : 'pass', fixture.expect === 'must_block' ? 'mask' : 'pass', fixture.id);
       assert.equal(checkObjectCoreContent(masked.value, { spec }).blocked, false, fixture.id);
     }
     assert.throws(() => checkObjectCoreContent('synthetic routine note'), /bundled policy/);
@@ -94,18 +145,13 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
   run(process.execPath, ['--input-type=module', '--eval', script]);
 });
 
-test('gateway cloud-mail egress applies the same masking verdicts', async () => {
+test('gateway cloud-mail egress gives the shared verdicts', async () => {
   const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
-  const screened = cases.map(fixture => {
-    const payload = fixture.payload ?? { body: fixture.text };
+  for (const fixture of cases) {
+    const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
-    return { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value };
-  });
-  assert.deepEqual(
-    Object.fromEntries(cases.map(({ id }, i) => [id, screened[i].changed ? 'mask' : 'pass'])),
-    Object.fromEntries(cases.map(({ id, internal }) => [id, internal])),
-  );
-  cases.forEach((fixture, i) => checkInternal(fixture, screened[i]));
+    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
+  }
 });
 
 async function listen(server, t) {
@@ -134,13 +180,13 @@ test('Paperclip guard proxy forwards routine comments and masks patient details'
   const upstreamPort = await listen(upstream, t);
   const port = await listen(createGuardProxyServer({ upstreamPort, estopFile: path.join(staged.path, 'estop'),
     automationKey: '', boardKey: '', githubWebhookSecret: '' }), t);
-  for (const fixture of cases) {
+  for (const fixture of cases.filter(c => MASK_ROUTE_CLASSES['Paperclip guard proxy'].kinds.includes(c.kind))) {
     const response = await fetch(`http://127.0.0.1:${port}/api/issues/fixture/comments`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(fixture.payload ?? { body: fixture.text }), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(payloadOf(fixture)), signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, 200, fixture.id);
-    checkInternal(fixture, { blocked: false, changed: response.headers.get('x-paperclip-patient-masked') === '1', value: await response.json() });
+    checkMasked('Paperclip guard proxy', fixture, { blocked: false, changed: response.headers.get('x-paperclip-patient-masked') === '1', value: await response.json() });
   }
 });
 
