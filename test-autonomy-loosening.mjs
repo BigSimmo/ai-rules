@@ -4,6 +4,10 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
+
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'autonomy-'));
 const queue = path.join(tmp, 'run', 'needs-josh.jsonl');
 process.env.SHARED_GUARD_TEST = '1';

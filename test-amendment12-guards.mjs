@@ -8,6 +8,10 @@ import test from 'node:test';
 import { assessBoundary, isAiRulesGuardFile } from './ward-host-hooks.mjs';
 import { guardFileDecision, guardShellDecision, protectDecision } from './protect-ward-flow.mjs';
 
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
+
 const aiRulesId = d => (/ai-rules/i.test(d) ? { ward: false, known: true, repository: 'BigSimmo/ai-rules' } : { ward: false, known: false });
 const wardId = () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' });
 

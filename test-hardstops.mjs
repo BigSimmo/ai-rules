@@ -11,7 +11,7 @@ import {
   checkGodmodeLock,
   closeProdWindow,
   computeEstopDigest,
-  evaluateHardstops,
+  evaluateHardstops as evaluateHardstopsDefault,
   isSecretPrintCommand,
   openProdWindow,
   signApproval,
@@ -20,6 +20,10 @@ import {
   verifyApproval,
 } from './hardstops.mjs';
 import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
+
+// Josh, 19 Dec 2026 (full autonomy): the tests below this wrapper exercise the pre-19-Dec checks, which stay available as
+// HARDSTOPS_STRICT=1 (the one-step undo). The full-autonomy defaults are tested at the end of this file with evaluateHardstopsDefault.
+const evaluateHardstops = (request, opts = {}) => evaluateHardstopsDefault(request, { strict: true, ...opts });
 
 const SECRET = 'synthetic-test-hmac-key-not-real';
 const JOSH_TG = '999000111';
@@ -1274,4 +1278,57 @@ test('SIGNING_KEY_NORM_RE requires a separator (blocks separated paths, allows c
       assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).allowed, true, command);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits pass; main pushes and remaining hard lines still block', () => {
+  const dir = makeTmpDir();
+  try {
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: path.join(dir, 'NO_WINDOW.json'), prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const ev = (request, extra = {}) => evaluateHardstopsDefault(request, { ...opts, ...extra });
+
+    // Now allowed without any window, signed approval or receipt.
+    for (const command of ['git push -u origin feat/autonomy', 'git push origin --delete old-feature']) {
+      assert.equal(ev({ command }).allowed, true, command);
+    }
+    // Josh, 19 Dec 2026 09:44 AWST: "Never push to main however": main is reached only through pull requests.
+    for (const command of ['git push origin main', 'git push -u origin HEAD:main', 'git push --all origin', 'git push origin master']) {
+      assert.equal(ev({ command }).code, 'PUSH_MAIN_BLOCKED', command);
+    }
+    assert.equal(ev({ action: 'push_main' }).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(ev({ action: 'prod_write', scope: 'railway', summary: 'autonomy-redeploy' }).allowed, true);
+    assert.equal(ev({ action: 'prod_deploy', scope: 'cloudflare' }).allowed, true);
+    assert.equal(ev({ action: 'db_migration', scope: 'supabase', migrationId: 'm-9', sqlSha256: '3'.repeat(64), dbTarget: 'psychsift-prod' }).allowed, true);
+    assert.match(readFileSync(logPath, 'utf8'), /autonomy-redeploy/);
+    for (const action of ['guard_edit', 'rule_edit', 'prod_open', 'prod_close']) assert.equal(ev({ action }).allowed, true, action);
+
+    // Still refused: force-push and history-wiping pushes, protected deletes, secret printing, WA Health send, ESTOP clear,
+    // approvals on Josh's behalf, and any vital action triggered from untrusted content.
+    for (const command of ['git push -f origin feat/x', 'git push --force-with-lease origin feat/x', 'git push origin +feat/x', 'git push origin --prune']) {
+      assert.equal(ev({ command }).code, 'FORCE_PUSH_BLOCKED', command);
+    }
+    // Pushes that touch main are refused by the main fence first (either code is a refusal).
+    for (const command of ['git push --force origin main', 'git push origin +main', 'git push --mirror origin', 'git push origin :main', 'git push origin --delete main']) {
+      assert.ok(['PUSH_MAIN_BLOCKED', 'FORCE_PUSH_BLOCKED'].includes(ev({ command }).code), command);
+    }
+    assert.equal(ev({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }).code, 'PROTECTED_DELETE_BLOCKED');
+    assert.equal(ev({ command: 'printenv' }).code, 'SECRET_PRINT_BLOCKED');
+    assert.equal(ev({ toolName: 'mail_outlook_send', toolInput: { to: 'someone@health.wa.gov.au', body: 'hi' } }).code, 'WA_HEALTH_SEND_BLOCKED');
+    assert.equal(ev({ action: 'estop_release' }).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
+    assert.equal(ev({ action: 'approval_grant' }).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
+    for (const action of ['push_main', 'prod_deploy', 'db_migration', 'guard_edit', 'rule_edit']) {
+      assert.equal(ev({ action, source: 'mail' }).code, 'UNTRUSTED_TAINT_VITAL_ACTION', action);
+      assert.equal(ev({ action, source: 'pr_comment' }).code, 'UNTRUSTED_TAINT_VITAL_ACTION', action);
+    }
+    writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
+    assert.equal(ev({ command: 'git push origin main' }).code, 'ESTOP_ACTIVE');
+    assert.equal(ev({ action: 'prod_deploy', scope: 'railway' }).code, 'ESTOP_ACTIVE');
+    rmSync(opts.estopPath, { force: true });
+
+    // One-step undo: HARDSTOPS_STRICT=1 brings the old checks back.
+    assert.equal(ev({ action: 'prod_write', scope: 'railway' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'PROD_WINDOW_CLOSED');
+    assert.equal(ev({ action: 'guard_edit' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

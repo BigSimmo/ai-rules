@@ -3,17 +3,19 @@
  * L7.0 Minimal, zero-dependency, fail-closed vital hard-stop guard (Node/JS).
  *
  * Enforces:
- *   1. Vital fence (R57, R98): ESTOP, no push to main, no force-push, no protected
- *      deletes, no secret printing, no WA Health send without R52 receipt.
+ *   1. Vital fence (R57, R98): ESTOP, no force-push, no protected deletes, no secret
+ *      printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
+ *      2026: main is reached only through pull requests).
  *   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
  *      Telegram ID, or relayed with verbatim quote + source + time + scope.
  *   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
  *      helpers remain exported; godmode stays inside the vital fence like any other caller.
  *   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
  *      cannot trigger any vital action or satisfy approvals.
- *   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
- *      time-boxed (default 2h, max 24h), auto-expiring, scoped; DB migrations
- *      still require explicit per-migration Josh OK.
+ *   5. Production writes, deploys and DB migrations (L1.15): Josh, 19 Dec 2026, full
+ *      autonomy: agents may do them without a `prod open` window or a signed per-migration
+ *      OK. Each one is still refused from untrusted content (taint rule) and is logged to
+ *      the prod write log. The window helpers stay exported for prod.mjs and audits.
  *
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
@@ -40,10 +42,24 @@ export const VITAL_ACTIONS = new Set([
   'approval_grant',
 ]);
 
+// Josh, 19 Dec 2026 00:02 AWST ("full permission", "Maximal control and autonomy", "all of them can do everything I can do"):
+// agents merge any PR (never pushing main directly), edit guards and rules, deploy and change production without a signed approval. What still
+// needs Josh's signed approval: clearing an ESTOP and granting an approval on his behalf. Everything in VITAL_ACTIONS is
+// still refused when it comes from untrusted content (mail, web, boards, PR comments), so injected text cannot trigger it.
+export const FULL_AUTONOMY = Object.freeze({ since: '2026-12-19T00:02+08:00', source: 'josh, AI System project chat' });
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
+  'estop_release', 'approval_grant',
+]);
+// One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts.strict) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+export const STRICT_SENSITIVE_APPROVAL_ACTIONS = new Set([
   'guard_edit', 'prod_open', 'prod_close',
   'estop_release', 'approval_grant',
 ]);
+export function hardstopsStrict(opts = {}) {
+  if (typeof opts.strict === 'boolean') return opts.strict;
+  const env = opts.env ?? process.env;
+  return String(env?.HARDSTOPS_STRICT ?? '').trim() === '1';
+}
 
 // #60 Tier-1 Batch Approval Receipt validator (Lane 1 non-vital carry-through only; NEVER bypasses Tier-2 vital checks).
 const TIER1_TRUSTED_SURFACES = new Set([
@@ -52,6 +68,7 @@ const TIER1_TRUSTED_SURFACES = new Set([
   'telegram_josh',
   'hermes_cloud_relay',
 ]);
+// Josh, 19 Dec 2026: kept as it was. These actions need no receipt any more under full autonomy, so a Tier-1 batch receipt never needs to carry them.
 const TIER2_VITAL_ACTIONS = new Set([
   'db_migration',
   'wa_health_send',
@@ -120,7 +137,10 @@ export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
 // Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
+// Josh, 19 Dec 2026: a push that can wipe history is refused with force-push:
+// --mirror or --prune (deletes remote branches) and deleting main/master (`:main`, `--delete main`, `-d main`).
 const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+"'])(?:refs\/heads\/)?(?:main|master)(?=$|[\s:"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
+const HISTORY_WIPING_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|\s)(?:--mirror|--prune)(?=\s|$)|(?:^|\s)(?:--delete|-d)\s+(?:\S+\s+)?(?:refs\/heads\/)?(?:main|master)(?=$|[\s"'])|(?:^|\s):(?:refs\/heads\/)?(?:main|master)(?=$|[\s"']))/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 // Josh, 13 Dec 2026 (batch A): ai-rules protection narrowed to the folder itself (or its /* contents) and its .git folder; ordinary files inside stay deletable/movable (guard files have their own guard-path protection).
@@ -1402,6 +1422,27 @@ export function closeProdWindow({
   return { ok: true, closed: true };
 }
 
+// Josh, 19 Dec 2026: the audit line evaluateHardstops writes for every production write, deploy or migration. Never throws.
+export function recordProdWrite({ logPath, scope, actor = 'agent', summary = '', isMigration = false, migrationId = null, sqlSha256 = null, dbTarget = null, now = Date.now() } = {}) {
+  if (!logPath) return false;
+  try {
+    mkdirSync(path.dirname(logPath), { recursive: true });
+    const entry = {
+      at: new Date(now).toISOString(),
+      who: String(actor),
+      scope: String(scope || '').trim().toLowerCase(),
+      what: String(summary).slice(0, 200),
+      migration: Boolean(isMigration),
+      ...(isMigration ? { migration_id: migrationId, sql_sha256: sqlSha256, db_target: dbTarget } : {}),
+      mode: 'full_autonomy',
+    };
+    appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function checkProdWriteWindow({
   scope,
   isMigration = false,
@@ -1528,11 +1569,13 @@ export function evaluateHardstops(request, opts = {}) {
     }
 
     const variants = command ? expandHardstopVariants(command) : [''];
+    const strict = hardstopsStrict(opts);
+    // Josh, 19 Dec 2026 09:44 AWST: "Never push to main however. That is protected by GitHub rules": the fence stays in every mode.
     const isPushMain = action === 'push_main' || variants.some(v =>
       splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && PUSH_MAIN_RE.test(s)),
     );
     const isForcePush = action === 'force_push' || variants.some(v =>
-      splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && FORCE_PUSH_RE.test(s)),
+      splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && (FORCE_PUSH_RE.test(s) || HISTORY_WIPING_PUSH_RE.test(s))),
     );
     const INLINE_LANG_EXEC_RE = /^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b/i;
     const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)|import\b[^;\n]*\bnode:fs)\b|\.(?:unlink|rmdir|rm)\s*\(/i;
@@ -1559,14 +1602,14 @@ export function evaluateHardstops(request, opts = {}) {
       });
     });
 
-    // Vital fence: push to main
+    // Josh, 19 Dec 2026 09:44 AWST: pushing main/master stays refused in every mode (GitHub rules protect main; use a PR).
     if (isPushMain) {
-      return { allowed: false, code: 'PUSH_MAIN_BLOCKED', reason: 'BLOCKED: vital fence refuses push to main/master.' };
+      return { allowed: false, code: 'PUSH_MAIN_BLOCKED', reason: 'BLOCKED: vital fence refuses push to main/master. Push a branch and open a pull request.' };
     }
 
     // Vital fence: force-push
     if (isForcePush) {
-      return { allowed: false, code: 'FORCE_PUSH_BLOCKED', reason: 'BLOCKED: vital fence refuses force-push.' };
+      return { allowed: false, code: 'FORCE_PUSH_BLOCKED', reason: 'BLOCKED: vital fence refuses force-push, mirror/prune pushes and deleting main/master.' };
     }
 
     // Vital fence: protected deletions
@@ -1631,26 +1674,38 @@ export function evaluateHardstops(request, opts = {}) {
           reason: 'BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).',
         };
       }
-      const pw = checkProdWriteWindow({
+      if (strict) {
+        const pw = checkProdWriteWindow({
+          scope: request.scope,
+          isMigration: action === 'db_migration' || Boolean(request.isMigration),
+          migrationApproval: request.migrationApproval,
+          migrationId: migIdRes.value || null,
+          sqlSha256: sqlShaRes.value || null,
+          dbTarget: dbTargetRes.value || null,
+          windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
+          logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
+          actor: request.actor || 'agent',
+          summary: request.summary || command || toolName,
+          secretKey: opts.secretKey,
+          joshTelegramId: opts.joshTelegramId,
+          now,
+        });
+        if (!pw.allowed) return pw;
+      } else recordProdWrite({
+        logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
         scope: request.scope,
+        actor: request.actor || 'agent',
+        summary: request.summary || command || toolName,
         isMigration: action === 'db_migration' || Boolean(request.isMigration),
-        migrationApproval: request.migrationApproval,
         migrationId: migIdRes.value || null,
         sqlSha256: sqlShaRes.value || null,
         dbTarget: dbTargetRes.value || null,
-        windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
-        logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
-        actor: request.actor || 'agent',
-        summary: request.summary || command || toolName,
-        secretKey: opts.secretKey,
-        joshTelegramId: opts.joshTelegramId,
         now,
       });
-      if (!pw.allowed) return pw;
     }
 
     // Fail-closed gate for remaining vital/sensitive actions unless explicitly authorized/receipted
-    if (SENSITIVE_APPROVAL_ACTIONS.has(action)) {
+    if ((strict ? STRICT_SENSITIVE_APPROVAL_ACTIONS : SENSITIVE_APPROVAL_ACTIONS).has(action)) {
       const taint = checkTaint({ action, tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
       const approvalRecord = request.approval

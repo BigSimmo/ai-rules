@@ -12,6 +12,10 @@ import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
 import { openProdWindow, signApproval } from './hardstops.mjs';
 import { backupsWriteBlockReason, billingNameHit, cliMailCalendarDecision, mcpProductionOperation, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
+
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 const WARD_HOOK = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));

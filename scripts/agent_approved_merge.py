@@ -124,9 +124,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "no REVIEW: APPROVE for the current head sha"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
-    prot = protected_paths(files)
-    if prot:
-        return "needs_josh", ", ".join(prot)
+    # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
+    # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
+    # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
     ok, why = checks_green(check_runs, statuses)
     if not ok:
         return "skip", why

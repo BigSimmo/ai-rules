@@ -6,6 +6,10 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import {protectDecision} from './protect-ward-flow.mjs';
 import {assessBoundary} from './ward-host-hooks.mjs';
+
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
 const commandPayload = (command, tool='Bash') => ({tool_name:tool,cwd:'C:/synthetic/plain',tool_input:{command,cmd:command}});
 const deletion = 'rm -rf C:/Users/joshs/ai-rules/global-rules.md';
 const powershellDeletion = 'Remove-Item -LiteralPath C:/Users/joshs/ai-rules/global-rules.md';

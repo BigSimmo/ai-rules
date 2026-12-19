@@ -4,6 +4,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assessBoundary } from './ward-host-hooks.mjs';
+
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
 const cwd='C:/synthetic/ward';
 const primary={session_id:'33333333-3333-4333-8333-333333333333',
   turn_id:'44444444-4444-4444-8444-444444444444',hook_event_name:'PreToolUse',

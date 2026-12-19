@@ -13,6 +13,10 @@ import { protectDecision, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE 
 import { gatewayDecision } from './gateway-guard.mjs';
 import { assessBoundary } from './ward-host-hooks.mjs';
 
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
+
 const hook = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));
 const profileRules = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
 const guard = (command, cwd = 'C:/Temp', tool = 'Bash') => protectDecision(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd })) ? 'deny' : 'allow';

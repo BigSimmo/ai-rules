@@ -80,7 +80,9 @@ test('run is a shell call to the deletion, guard-file and publication guards', (
   if (process.platform === 'win32') assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: `${homedir().replaceAll('\\', '/')}/ai-rules/agentvault/agentvault-mcp.mjs`, content: 'x' } })), 'Write to the connector');
   const identity = () => ({ known: true, ward: true, dedicated: true });
   const b = command => assessBoundary({ tool_name: 'mcp__agentvault__run', tool_input: { command, shell: 'bash', env: { K: 'k' } }, cwd: 'C:/synthetic/ward' }, 'codex', { identity, repositoryIdentity: identity, environment: {} });
-  assert.ok(b('gh pr merge 7 --squash'), 'merge is a hard line through run too');
+  // Josh, 19 Dec 2026 09:55 AWST: merges are allowed everywhere; pushing main stays a hard line through run too.
+  assert.equal(b('gh pr merge 7 --squash'), null, 'merge allowed through run');
+  assert.ok(b('git push origin main'), 'push to main is a hard line through run too');
   assert.equal(b('git status'), null);
   // A different server called ..._run is not treated as agentvault's run (and gets no exemption either).
   assert.equal(protectDecision(raw('echo hello', 'bash', 'mcp__agentvault_x__run')), null);

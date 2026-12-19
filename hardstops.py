@@ -2,17 +2,19 @@
 """L7.0 Minimal, zero-dependency, fail-closed vital hard-stop guard (Python).
 
 Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
-  1. Vital fence (R57, R98): ESTOP, no push to main, no force-push, no protected
-     deletes, no secret printing, no WA Health send without R52 receipt.
+  1. Vital fence (R57, R98): ESTOP, no force-push, no protected deletes, no secret
+     printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
+     2026: main is reached only through pull requests).
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
      helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
      cannot trigger any vital action or satisfy approvals.
-  5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
-     time-boxed (default 2h, max 24h), auto-expiring, scoped; DB migrations
-     still require explicit per-migration Josh OK.
+  5. Production writes, deploys and DB migrations (L1.15): Josh, 19 Dec 2026, full
+     autonomy: agents may do them without a `prod open` window or a signed per-migration
+     OK. Each one is still refused from untrusted content (taint rule) and is logged to
+     the prod write log. The window helpers stay for prod.mjs and audits.
 """
 from __future__ import annotations
 
@@ -45,10 +47,28 @@ VITAL_ACTIONS = frozenset({
     "approval_grant",
 })
 
+# Josh, 19 Dec 2026 00:02 AWST ("full permission", "Maximal control and autonomy", "all of them can do everything I can do"):
+# agents merge any PR (never pushing main directly), edit guards and rules, deploy and change production without a signed approval. Still needing
+# Josh's signed approval: clearing an ESTOP and granting an approval on his behalf. Everything in VITAL_ACTIONS is still
+# refused when it comes from untrusted content (mail, web, boards, PR comments). Mirrors hardstops.mjs.
+FULL_AUTONOMY = {"since": "2026-12-19T00:02+08:00", "source": "josh, AI System project chat"}
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
+    "estop_release", "approval_grant",
+})
+# One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts["strict"]) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+STRICT_SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "guard_edit", "prod_open", "prod_close",
     "estop_release", "approval_grant",
 })
+
+
+def hardstops_strict(cfg: dict | None = None) -> bool:
+    cfg = cfg if isinstance(cfg, dict) else {}
+    if isinstance(cfg.get("strict"), bool):
+        return cfg["strict"]
+    env = cfg.get("env")
+    env = env if isinstance(env, dict) else os.environ
+    return str(env.get("HARDSTOPS_STRICT") or "").strip() == "1"
 
 _TIER1_TRUSTED_SURFACES = frozenset({
     "antigravity_chat",
@@ -56,6 +76,7 @@ _TIER1_TRUSTED_SURFACES = frozenset({
     "telegram_josh",
     "hermes_cloud_relay",
 })
+# Josh, 19 Dec 2026: kept as it was. These actions need no receipt any more under full autonomy, so a Tier-1 batch receipt never needs to carry them.
 _TIER2_VITAL_ACTIONS = frozenset({
     "db_migration",
     "wa_health_send",
@@ -141,6 +162,12 @@ PROD_WINDOW_MAX_MS = 24 * 3_600_000
 # Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
 _PUSH_MAIN_RE = re.compile(
     r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+\"'])(?:refs/heads/)?(?:main|master)(?=$|[\s:\"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
+    re.I,
+)
+# Josh, 19 Dec 2026: a push that can wipe history is refused with force-push:
+# --mirror or --prune (deletes remote branches) and deleting main/master (`:main`, `--delete main`, `-d main`).
+_HISTORY_WIPING_PUSH_RE = re.compile(
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|\s)(?:--mirror|--prune)(?=\s|$)|(?:^|\s)(?:--delete|-d)\s+(?:\S+\s+)?(?:refs/heads/)?(?:main|master)(?=$|[\s\"'])|(?:^|\s):(?:refs/heads/)?(?:main|master)(?=$|[\s\"']))",
     re.I,
 )
 _FORCE_PUSH_RE = re.compile(
@@ -1494,6 +1521,42 @@ def close_prod_window(
     return {"ok": True, "closed": True}
 
 
+def record_prod_write(
+    *,
+    log_path,
+    scope=None,
+    actor: str = "agent",
+    summary: str = "",
+    is_migration: bool = False,
+    migration_id=None,
+    sql_sha256=None,
+    db_target=None,
+    now_ms=None,
+) -> bool:
+    """Josh, 19 Dec 2026: the audit line evaluate_hardstops writes for every production write, deploy or migration. Never raises."""
+    if not log_path:
+        return False
+    try:
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        lp = pathlib.Path(log_path)
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "at": datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+            "who": str(actor),
+            "scope": str(scope or "").strip().lower(),
+            "what": str(summary)[:200],
+            "migration": bool(is_migration),
+            "mode": "full_autonomy",
+        }
+        if is_migration:
+            entry.update({"migration_id": migration_id, "sql_sha256": sql_sha256, "db_target": db_target})
+        with lp.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        return True
+    except Exception:
+        return False
+
+
 def check_prod_write_window(
     *,
     scope: str | None,
@@ -1610,13 +1673,15 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                 return taint
 
         variants = _expand_hardstop_variants(command) if command else [""]
+        strict = hardstops_strict(cfg)
+        # Josh, 19 Dec 2026 09:44 AWST: "Never push to main however. That is protected by GitHub rules": the fence stays in every mode.
         is_push_main = action == "push_main" or any(
             not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_PUSH_MAIN_RE.search(s))
             for v in variants
             for s in _split_shell_statements(_blank_search_pattern_text(v))
         )
         is_force_push = action == "force_push" or any(
-            not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s))
+            not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s) or _HISTORY_WIPING_PUSH_RE.search(s))
             for v in variants
             for s in _split_shell_statements(_blank_search_pattern_text(v))
         )
@@ -1642,10 +1707,11 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             for blanked in (_blank_search_pattern_text(v),)
         )
 
+        # Josh, 19 Dec 2026 09:44 AWST: pushing main/master stays refused in every mode (GitHub rules protect main; use a PR).
         if is_push_main:
-            return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master."}
+            return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master. Push a branch and open a pull request."}
         if is_force_push:
-            return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push."}
+            return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push, mirror/prune pushes and deleting main/master."}
         if is_protected_delete:
             return {"allowed": False, "code": "PROTECTED_DELETE_BLOCKED", "reason": "BLOCKED: vital fence refuses protected root deletion."}
         if is_secret_print_command(command) or is_raw_secret_leak or action == "print_secret":
@@ -1735,25 +1801,39 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                     "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
                     "reason": "BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).",
                 }
-            pw = check_prod_write_window(
-                scope=request.get("scope"),
-                is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
-                migration_approval=request.get("migrationApproval"),
-                migration_id=mig_id or None,
-                sql_sha256=sql_sha or None,
-                db_target=db_tgt or None,
-                window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
-                log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
-                actor=str(request.get("actor") or "agent"),
-                summary=str(request.get("summary") or command or tool_name),
-                secret_key=cfg.get("secret_key"),
-                josh_telegram_id=cfg.get("josh_telegram_id"),
-                now_ms=now,
-            )
-            if not pw["allowed"]:
-                return pw
+            # Josh, 19 Dec 2026: no prod open window or signed per-migration OK is needed any more. Log it (best effort) and allow.
+            if strict:
+                pw = check_prod_write_window(
+                    scope=request.get("scope"),
+                    is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
+                    migration_approval=request.get("migrationApproval"),
+                    migration_id=mig_id or None,
+                    sql_sha256=sql_sha or None,
+                    db_target=db_tgt or None,
+                    window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
+                    log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
+                    actor=str(request.get("actor") or "agent"),
+                    summary=str(request.get("summary") or command or tool_name),
+                    secret_key=cfg.get("secret_key"),
+                    josh_telegram_id=cfg.get("josh_telegram_id"),
+                    now_ms=now,
+                )
+                if not pw["allowed"]:
+                    return pw
+            else:
+                record_prod_write(
+                    log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
+                    scope=request.get("scope"),
+                    actor=str(request.get("actor") or "agent"),
+                    summary=str(request.get("summary") or command or tool_name),
+                    is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
+                    migration_id=mig_id or None,
+                    sql_sha256=sql_sha or None,
+                    db_target=db_tgt or None,
+                    now_ms=now,
+                )
 
-        if action in SENSITIVE_APPROVAL_ACTIONS:
+        if action in (STRICT_SENSITIVE_APPROVAL_ACTIONS if strict else SENSITIVE_APPROVAL_ACTIONS):
             taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
             if not taint["allowed"]:
                 return taint

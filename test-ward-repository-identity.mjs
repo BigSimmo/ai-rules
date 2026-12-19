@@ -2,6 +2,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {wardIdentityFromMetadata,assessBoundary} from './ward-host-hooks.mjs';
+
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
 const other='https://github.com/BigSimmo/ai-rules.git';
 const ward='https://github.com/BigSimmo/Ward-Flow.git';
 const fixture=(changes={})=>({fetch:[other],push:[other],top:'C:/synthetic/ai-rules',branch:'claude/ward-merged-branch-cleanup-hook',...changes});

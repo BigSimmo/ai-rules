@@ -57,12 +57,14 @@ test('always-refused targets are refused even before a card', () => {
     'netsh advfirewall set allprofiles state off',
     'tailscale down',
     'New-Item C:\\Users\\x\\AppData\\Local\\hermes\\ESTOP',
-    'Set-Content C:\\made-up\\pc-shell-gate\\config.json x',
     'scp -t C:\\tmp',
     'sftp-server.exe',
   ];
   for (const c of cases) assert.ok(alwaysRefusedReason(c), `should refuse: ${c}`);
-  for (const c of ['Get-Date', 'git -C D:\\Worktrees\\made-up status', 'Get-Process | Select-Object -First 3']) {
+  // Josh, 19 Dec 2026 09:55 AWST: guards, hooks, this gate and the production switch go to the normal card/shared-guard path now.
+  for (const c of ['Get-Date', 'git -C D:\\Worktrees\\made-up status', 'Get-Process | Select-Object -First 3',
+    'Set-Content C:\\made-up\\pc-shell-gate\\config.json x', 'notepad C:\\Users\\x\\ai-rules\\hardstops.mjs',
+    'Get-Content C:\\Users\\x\\.claude\\settings.json', 'node scripts\\prod.mjs status']) {
     assert.equal(alwaysRefusedReason(c), null, `should allow to card: ${c}`);
   }
 });
