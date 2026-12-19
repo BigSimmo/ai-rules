@@ -12,6 +12,10 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 - 19 Dec 2026 21:55 AWST, Josh ("go ahead and implement all of these now", efficiency item 19): a question that is not a hard line and has no answer from the owner within 24 hours defaults to the option the agent recommended. The agent acts on it, records the choice and its one-step undo on the task, and lists it in the next morning brief. Hard lines always wait for the owner's own words: clinical sign-off, sending workplace mail, patient data, secrets outside 1Password, billing or new spend beyond caps, unrecoverable deletes, and clearing ESTOP.
 - Routine pre-approvals, the escalation ladder and smart-default limits are summarised in [Routine pre-approvals](routine-approvals.md).
 
+## Repository safeguards
+
+- On 20 Dec 2026, Josh approved a permanent B2 exception for `openclaw-backups-enc`. Automated encrypted backups push directly, so requiring a pull request for each update would break the backup workflow. The gate records exceptions for the PR rule, CODEOWNERS and AGENTS.md. The existing scanner exception still applies.
+
 ## Privacy and access
 
 - Workplace mail is draft-only for sending. Keep patient information, credentials and work mail within their approved boundaries. A medical record number next to a likely patient name is refused or masked on store and send routes. Keep work mail out of memory.
