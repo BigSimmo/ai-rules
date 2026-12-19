@@ -124,8 +124,11 @@ test('removed: Paperclip approvals, instructions, invites, trust rules and permi
   assert.equal(mcp('mcp__paperclip__paperclipApiRequest', { method: 'GET', path: '/api/board-api-keys' }), 'ask');
 });
 
-test('removed: WA Health, webmail and gov pages and scoped 1Password reads are allowed', () => {
-  for (const url of ['https://ww2.health.wa.gov.au/x', 'https://mail.google.com/', 'https://outlook.office.com/mail', 'https://my.gov.au/']) {
+test('removed: gov pages and scoped 1Password reads are allowed (WA Health and webmail stay refused)', () => {
+  for (const url of ['https://ww2.health.wa.gov.au/x', 'https://mail.google.com/', 'https://outlook.office.com/mail']) {
+    assert.ok(browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url } }), url);
+  }
+  for (const url of ['https://my.gov.au/']) {
     assert.equal(browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url } }), null, url);
   }
   assert.ok(browserGuardDecision({ tool_name: 'Bash', tool_input: { command: 'chrome --remote-debugging-port=9222' } }), ':9222 stays refused (core 5)');

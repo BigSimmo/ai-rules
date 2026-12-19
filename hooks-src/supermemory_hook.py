@@ -3840,7 +3840,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'decision': 'deny',
                 'reason': (
                     f'Blocked browser MCP access to sensitive origin ({matched_origin}). '
-                    '1Password and banking origins are off-limits to browser automation.'
+                    'WA Health, webmail, 1Password and banking origins are off-limits to browser automation.'
                 ),
             }
 

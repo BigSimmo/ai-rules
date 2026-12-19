@@ -170,6 +170,12 @@
   },
   "sensitive_origins": {
     "exact_or_subdomain": [
+      "health.wa.gov.au",
+      "outlook.office.com",
+      "outlook.office365.com",
+      "outlook.live.com",
+      "mail.google.com",
+      "login.microsoftonline.com",
       "1password.com",
       "1password.ca",
       "1password.eu",

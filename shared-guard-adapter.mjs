@@ -1126,10 +1126,11 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome, creat
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
   }
-  // Josh, 19 Dec 2026 (guard strip): guard/rule files and healthwa/PERMISSIONS.md change through PRs and deploys; agents may edit them.
-  // HARDSTOPS_STRICT=1 restores the refusals below. Secrets, Backups, BasicMemory, Claude memory and ESTOP/state files stay refused.
+  // Josh, 19 Dec 2026 (guard strip): guard/rule files change through PRs and deploys; agents may edit them. HARDSTOPS_STRICT=1
+  // restores those refusals. healthwa/PERMISSIONS.md (the WA Health draft-only record, core 4), secrets, Backups, BasicMemory,
+  // Claude memory and ESTOP/state files stay refused.
   const strict = strictHardstops();
-  if (strict && /(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
+  if (/(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
     return `BLOCKED: ${abs} is the WA Health permissions record (PERMISSIONS.md), which cannot be modified without Josh's explicit approval.`;
   }
   const lexical = resolveTargetPath(target, cwd, { followLinks: false });
@@ -3685,7 +3686,8 @@ if (isDirect) {
             }
             // Josh, 19 Dec 2026 (guard strip): guard-file edits and tripwire -Accept/-Init/-PauseHours no longer ask or refuse here
             // (guard changes go through PRs; live copies are updated by deploy). HARDSTOPS_STRICT=1 restores the check.
-            const gf = strictHardstops() ? guardFileDecision(rawShaped) : null;
+            // guardFileDecision itself keeps the core check (healthwa/PERMISSIONS.md, the WA Health draft-only record) by default.
+            const gf = guardFileDecision(rawShaped);
             if (gf?.reason) {
               if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
                 denyReason = gf.reason.replace(

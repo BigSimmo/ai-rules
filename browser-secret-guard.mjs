@@ -3,7 +3,7 @@
 //   1. Chrome/Edge remote debugging attachment on port 9222 (kept 19 Dec 2026: it exposes Josh's signed-in browser, core 5)
 //   2. Reads/copies/access of personal Chrome or Edge User Data profiles (Google\Chrome\User Data, Microsoft\Edge\User Data)
 //   3. 1Password CLI secret extraction in agent shells (op read, op item get, op document get, op inject, op run)
-//   4. Browser/URL/MCP calls targeting sensitive origins (1Password web, banks; WA Health, government and webmail dropped 19 Dec 2026)
+//   4. Browser/URL/MCP calls targeting sensitive origins (WA Health, webmail, 1Password web, banks; government dropped 19 Dec 2026)
 //   5. 1Password MCP server tools: a read-only call whose every named vault is positively non-Personal is allowed on every
 //      host without asking (Josh, 19 Dec 2026 guard strip). Anything else asks where supported and is denied where the host
 //      cannot ask; a host that opts in with allowNonPersonalVaultMcp (Codex) gets a deny instead of an ask (see scopedOnePasswordMcpDecision).
@@ -25,10 +25,16 @@ const DEFAULT_SHELL_PATTERNS = {
     '(?:^|[\\s;&|(`"\'={])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
 
-// Josh, 19 Dec 2026 (guard strip): WA Health, webmail, Microsoft sign-in and government origins are no longer off-limits; 1Password
-// and bank / payment pages stay refused (core 5 and 6).
+// Josh, 19 Dec 2026 (guard strip): government origins are no longer off-limits; WA Health and webmail
+// (browser send would bypass the mail guard, core 4), 1Password and bank / payment pages stay refused (core 4, 5 and 6).
 const DEFAULT_SENSITIVE_ORIGINS = {
   exact_or_subdomain: [
+    'health.wa.gov.au',
+    'outlook.office.com',
+    'outlook.office365.com',
+    'outlook.live.com',
+    'mail.google.com',
+    'login.microsoftonline.com',
     '1password.com',
     '1password.ca',
     '1password.eu',
@@ -791,7 +797,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
         category: 'sensitive_origin',
         reason:
           `BLOCKED: browser/URL access to sensitive origin (${matchedOrigin}) is forbidden. ` +
-          '1Password and banking origins are off-limits to agent browser automation.',
+          'WA Health, webmail, 1Password and banking origins are off-limits to agent browser automation.',
       };
     }
   }

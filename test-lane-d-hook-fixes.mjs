@@ -341,7 +341,7 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
 
   // -EncodedCommand destructive & push-to-main & undecodable blocked; benign decoded allowed
   assert.equal(decide(`powershell -EncodedCommand ${psB64('Remove-Item -Recurse -Force D:\\secrets\\a.txt')}`, { tool: 'PowerShell' }), 'deny');
-  // 19 Dec 2026 guard strip: a whole git checkout is no longer protected by default; the local-only D:/Ward Flow root is.
+  // The local-only D:/Ward Flow root is a protected root (whole git checkouts are protected too).
   assert.equal(decide(`pwsh -ec ${psB64('rm -rf "D:/Ward Flow"')}`, { tool: 'PowerShell' }), 'deny');
   assert.equal(decide('powershell -enc $payloadVar', { tool: 'PowerShell' }), 'deny');
   assert.equal(decide(`powershell -e ${psB64('Write-Host "ok"')}`, { tool: 'PowerShell' }), 'allow');
