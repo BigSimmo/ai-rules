@@ -82,7 +82,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 | Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in the originating chat. The acting agent records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
 | Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
 
-(Amber is the rule in [global-rules.md](../global-rules.md) section 1, "Plan approvals".)
+For amber plans, the chat where Josh answers files the [routed approval record](routed-approvals.md) on the existing issue. The worker checks the record against the approved plan and honours the route’s native proof requirements. See [Plan approvals in the shared rules](../global-rules.md#1-requests-and-decisions).
 
 ## 5. Daily and weekly rhythm (what agents prepare)
 
