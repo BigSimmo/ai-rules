@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import library_cloud_sync as lcs  # noqa: E402
 
+GRANT = {"private": {"granted_on": "2026-12-01"}}
 CLEAN = "Lithium monitoring. Check serum levels 12 hours after the last dose. " * 10
 PATIENT = "Referral letter. Jane Citizen UMRN A1234567 was admitted to the ward. " + CLEAN
 
@@ -58,6 +59,12 @@ class SyncTests(unittest.TestCase):
         for d in (self.lib, self.att):
             d.mkdir()
         self.state_path = self.base / "state" / "state.json"
+        # Clinical sources read the PC-only owner-approved list; a missing list now stops the run, so give these tests an empty one.
+        approvals = self.base / "owner-approved-doc-ids.txt"
+        approvals.write_text("# one invented entry so the file has a valid line\nzz-unused\tjosh\t2026-12-19\tprivate\n", encoding="utf-8")
+        patcher = mock.patch.object(lcs, "DEFAULT_APPROVALS_FILE", approvals)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.config = {"sources": [
             {"source": "library", "root": str(self.lib)},
             {"source": "attachments", "root": str(self.att)},
@@ -72,14 +79,17 @@ class SyncTests(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return p
 
-    def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text):
+    def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text,
+                 allow_label_deletes=False):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
-        keep, readable = lcs.collect(self.config, state, report, state["synced_at"], extractor=extractor)
+        cfg = {**self.config, "cloud_grants": GRANT}  # explicit current private grant (Decision 2A)
+        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
         uploads, deletes = lcs.plan(keep, readable, state, report)
         if apply:
-            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path)
+            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
+                      route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
         return state, report
 
     def test_patient_document_skipped_whole_clean_included(self):
@@ -431,6 +441,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(state["items"]), 5)
         self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i else B1, 0, [CLEAN + str(i)]) for i in range(5)])
         client = FakeClient()
+        # B3 items already in the cloud are removed at once, past the 20% guard (as on main).
         state, r = self.run_sync(state=state, apply=True, client=client)
         self.assertEqual(len(client.deletes), 4)
         self.assertEqual(len(state["items"]), 1)
@@ -446,7 +457,7 @@ class SyncTests(unittest.TestCase):
         con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, phi_flags INTEGER, source_path TEXT)")
         con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
         for did, title, bucket, sp, text in docs:
-            con.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (did, title, bucket, 1, sp))
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (did, title, bucket, 0, sp))
             con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_0", did, 0, text))
         con.commit(); con.close()
         return root
@@ -900,9 +911,10 @@ class ConcurrencyTests(unittest.TestCase):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
-        keep, readable = lcs.collect(self.config, state, report, state["synced_at"])
+        cfg = {**self.config, "cloud_grants": GRANT}
+        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
         uploads, deletes = lcs.plan(keep, readable, state, report)
-        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers)
+        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
         return state, report
 
     def test_concurrency_limit_respected_and_all_keys_saved(self):

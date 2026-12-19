@@ -15,6 +15,11 @@ HARD LINES (fail closed; a doubt means the document stays on the PC):
   names the Drive folder, and each document goes only if its original file exists inside that folder (real path,
   after links and junctions); an unreachable folder stops the run. BUCKET_3 and secrets are still refused.
   ("redact", PR 380, is kept in code but unused after the 14 Dec spot-check.)
+- Decision 2A admission (19 Dec 2026): every upload goes through may_publish(record, route, grant), whatever the
+  folder rule or patient_match say. public route = one positively labelled tier-1 bucket and phi_flags integer 0;
+  private route = tier 1 or 2, phi_flags integer 0 and an explicit current grant (config "cloud_grants"). Tier 3, a
+  missing/ambiguous bucket, missing/null/non-integer/non-zero phi_flags and an unknown route are refused. The
+  route comes from the explicit config key "route" (resolve_route; the instance name is only a cross-check); apply() re-checks each candidate at the upload sink.
 - WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
 - Documents carrying secrets (keys, tokens, private keys) are skipped.
 - Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
@@ -100,7 +105,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-14.5"
+SCRIPT_VERSION = "2026-12-14.5"  # unchanged on purpose: bumping it re-screens and re-uploads every item (review A3)
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -129,6 +134,9 @@ class Candidate:
     md_sha: str = ""
     key: str = ""
     shown_origin: str = ""       # what the cloud copy shows as the original (a masked catalogue id); "" = origin
+    admission: dict[str, Any] | None = None   # privacy record may_publish() judges at upload time (None = refused)
+    meta: dict[str, str] = field(default_factory=dict)   # extra cloud metadata: the single `screening` field
+    refresh: bool = False        # unchanged content re-sent only to add metadata (--refresh-metadata)
 
 
 @dataclass
@@ -146,9 +154,24 @@ class Report:
     tokens_to_upload: int = 0
     missing_roots: list[str] = field(default_factory=list)
     refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
-    refused_origins: set[str] = field(default_factory=set)     # catalogue ids now refused by bucket or phi_flags
+    label_refused_keys: set[str] = field(default_factory=set)  # previously uploaded, now refused by bucket/phi_flags/folder rule
+    owner_holds: int = 0                                       # owner-approved items no longer listed: held, not deleted
+    label_deletes_held: int = 0                                # label-refused deletes NOT done (no --allow-label-deletes)
+    label_deletes_pending: int = 0                             # how many label-refused items a delete run would remove
+    approvals: dict[str, dict[str, str]] = field(default_factory=dict)  # doc_id -> {route: date} owner-approved exceptions
+    refused_origins: set[str] = field(default_factory=set)     # catalogue ids refused by B3 / missing or bad phi_flags / exclusion / folder: removed at once
+    guarded_origins: set[str] = field(default_factory=set)     # catalogue ids refused by missing/non-zero phi_flags, allowed_buckets or the folder rule: removed only under the 20% per-root guard
+    guarded_keys: set[str] = field(default_factory=set)
+    guarded_pending: int = 0                                   # how many guarded hard-refusal deletes a run would do
+    held_origins: set[str] = field(default_factory=set)        # catalogue ids refused only by the new tier tightening (B2 on public): held
+    warnings: list[str] = field(default_factory=list)
+    refreshed: int = 0                                         # unchanged items re-sent this run to add metadata
+    refresh_left: int = 0
+    deletes_suppressed: int = 0                                # deletes not done because the route is unknown or there is no current grant
     label_sources: list[str] = field(default_factory=list)     # where clinical privacy labels were read from
     redacted: int = 0                                          # documents sent with flagged spans masked
+    admissions: dict[str, dict[str, Any]] = field(default_factory=dict)  # catalogue id -> admission record
+    admission_refused: int = 0                                 # candidates stopped by may_publish at the upload sink
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -224,10 +247,142 @@ PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
 
 
 def _phi_zero(v: Any) -> bool:
+    """Lenient reader helper kept for its existing test; admission uses the strict integer check in may_publish."""
     try:
         return v is not None and not isinstance(v, bool) and str(v).strip() != "" and float(v) == 0.0
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+ROUTES = ("public", "private")
+_TIER = re.compile(r"^BUCKET_([123])(?:_|$)")
+
+
+def route_for_instance(instance: str) -> str | None:
+    """The route an AI Search instance serves. Anything not clearly public or private is None, which is refused."""
+    n = (instance or "").lower()
+    if "private" in n and "public" not in n:
+        return "private"
+    if "public" in n and "private" not in n:
+        return "public"
+    return None
+
+
+def resolve_route(config: dict[str, Any], instance: str) -> tuple[str | None, list[str]]:
+    """The route comes from an explicit config key: config["instances"][instance]["route"], else config["route"], each
+    "public" or "private". Absent or invalid means None (everything refused). The instance name is only a cross-check:
+    a name that points the other way refuses, and a name hint with no config key is a warning, never a route."""
+    warnings: list[str] = []
+    inst = (config.get("instances") or {}).get(instance) if isinstance(config.get("instances"), dict) else None
+    explicit = (inst or {}).get("route") if isinstance(inst, dict) else None
+    if explicit is None:
+        explicit = config.get("route")
+    hint = route_for_instance(instance)
+    if explicit not in ROUTES:
+        if hint:
+            warnings.append(f"instance name suggests {hint} but no explicit config route is set: route unknown, nothing sent")
+        return None, warnings
+    if hint and hint != explicit:
+        warnings.append(f"config route {explicit} contradicts the instance name ({hint}): route refused")
+        return None, warnings
+    return explicit, warnings
+
+
+def current_grant(config: dict[str, Any], route: str | None, today: dt.date | None = None) -> bool:
+    """True only for an explicit, dated, unexpired grant for this route in config["cloud_grants"][route]."""
+    g = (config.get("cloud_grants") or {}).get(route) if route in ROUTES else None
+    if not isinstance(g, dict):
+        return False
+    today = today or dt.date.today()
+    try:
+        if dt.date.fromisoformat(str(g.get("granted_on"))) > today:
+            return False
+        if g.get("expires_on") not in (None, "") and dt.date.fromisoformat(str(g["expires_on"])) < today:
+            return False
+    except ValueError:
+        return False
+    return True
+
+
+def may_publish(record: Any, route: Any, current_grant: Any, approvals: Any = None) -> tuple[bool, str]:
+    """The one admission rule every upload goes through (Decision 2A). Returns (allowed, reason).
+
+    Independent of folder membership and of patient_match (which only picks the text-level patient filter).
+    - catalogue record {"buckets": [...], "phi_flags": value or [values]}:
+        public  -> exactly one bucket label, tier 1, every phi_flags value an integer 0
+        private -> exactly one bucket label, tier 1 or 2, every phi_flags value an integer 0, and current_grant True
+      Tier 3, a missing/empty/ambiguous/unrecognised bucket, a missing/null/non-integer ("0", 0.0, True)/non-zero
+      phi_flags value, and any route other than public/private are refused.
+    - owner-approved exception (josh, 19 Dec 2026): a private-route tier 1/2 record whose phi_flags are integers with at least
+      one non-zero, and whose record["doc_id"] is listed for "private" with a date in `approvals` ({doc_id: {route: date}}),
+      is admitted with reason "owner_approved". Never public, never tier 3, never missing/null/non-integer phi_flags.
+    - folder record {"kind": "folder"}: documents with no tier labels; never public; private only with a current grant
+      (they must also have passed the patient filter, which runs before this).
+    """
+    if route not in ROUTES:
+        return False, "route_unknown"
+    if not isinstance(record, dict):
+        return False, "record_invalid"
+    if record.get("kind") == "folder":
+        if route != "private":
+            return False, "unlabelled_not_public"
+        return (True, "ok") if current_grant is True else (False, "no_current_grant")
+    b = record.get("buckets")
+    labels = {b.strip()} if isinstance(b, str) else {str(x).strip() for x in b if x is not None} if isinstance(b, (list, tuple, set, frozenset)) else set()
+    if len(labels) != 1 or "" in labels:
+        return False, "catalogue_bucket_not_allowed:" + ("ambiguous" if len(labels) > 1 and "" not in labels else "none")
+    (label,) = labels
+    m = _TIER.match(label.upper())
+    tier = int(m.group(1)) if m else None
+    if tier is None or tier == 3 or (route == "public" and tier != 1) or tier not in (1, 2):
+        return False, "catalogue_bucket_not_allowed:" + (f"BUCKET_{tier}" if tier else label[:40])
+    ph = record.get("phi_flags")
+    ph = list(ph) if isinstance(ph, (list, tuple, set, frozenset)) else [ph]
+    ints = bool(ph) and all(isinstance(v, int) and not isinstance(v, bool) for v in ph)
+    if not ints:
+        return False, "catalogue_phi_flags_not_zero_or_missing"
+    if any(v != 0 for v in ph):
+        did = record.get("doc_id")
+        dated = isinstance(approvals, dict) and isinstance(did, str) and did and \
+            isinstance(approvals.get(did), dict) and bool(approvals[did].get("private"))
+        if route != "private" or not dated:
+            return False, "catalogue_phi_flags_not_zero_or_missing"
+        if current_grant is not True:
+            return False, "no_current_grant"
+        return True, "owner_approved"
+    if route == "private" and current_grant is not True:
+        return False, "no_current_grant"
+    return True, "ok"
+
+
+SCREENING_FIELD = "screening"
+
+
+def encode_screening(record: Any) -> str:
+    """The ONE custom metadata field (AI Search allows 5 custom fields; title, source, origin, synced_at use 4) that carries
+    all admission data to the gateway, as colon-separated text:
+      clinical item  "c:<B1|B2>:<phi_flags>"            e.g. "c:B1:0"
+      owner-approved "c:<B1|B2>:<phi_flags>:owner"      e.g. "c:B1:3:owner"
+      folder item    "f:pf"   (non-clinical folder source, passed the patient filter; private route only)
+    Empty string = unlabelled (the gateway treats the item as legacy)."""
+    if isinstance(record, dict) and record.get("kind") == "folder":
+        return "f:pf"
+    if not isinstance(record, dict):
+        return ""
+    labels = [str(x) for x in (record.get("buckets") or [])]
+    m = _TIER.match(labels[0].upper()) if len(labels) == 1 else None
+    ph = [v for v in (record.get("phi_flags") or []) if isinstance(v, int) and not isinstance(v, bool)]
+    if not m or not ph:
+        return ""
+    out = f"c:B{m.group(1)}:{max(ph, key=abs)}"
+    return out + ":owner" if record.get("owner_approved") is True else out
+
+
+def admission_metadata(record: Any) -> dict[str, str]:
+    """Custom metadata uploaded with an item so the gateway can decide at serve time: the single `screening` field
+    (see encode_screening). Empty for anything unlabelled."""
+    enc = encode_screening(record)
+    return {SCREENING_FIELD: enc} if enc else {}
 
 
 def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str | None):
@@ -370,6 +525,69 @@ def load_excluded_doc_ids(src: dict[str, Any]) -> set[str]:
     return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
 
 
+FREE_MONTHLY_TOKENS = 5_000_000
+PERTH = dt.timezone(dt.timedelta(hours=8))  # Australia/Perth has no daylight saving; avoids needing tzdata on Windows
+
+
+def perth_month(now: dt.datetime | None = None) -> str:
+    return (now or dt.datetime.now(dt.timezone.utc)).astimezone(PERTH).strftime("%Y-%m")
+
+
+def month_tokens_used(state: dict[str, Any], now: dt.datetime | None = None) -> int:
+    v = state.get("tokens_by_month", {}).get(perth_month(now), 0)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
+DEFAULT_APPROVALS_FILE = DEFAULT_STATE_DIR / "owner-approved-doc-ids.txt"
+
+
+def load_owner_approvals(src: dict[str, Any] | None = None, today: dt.date | None = None) -> dict[str, dict[str, str]]:
+    """Owner-approved exceptions for the PRIVATE cloud copy, from a PC-only file (no ids in the repo).
+
+    One line per document: `<doc_id>\t<approved_by>\t<date>\t<route>`. Lines starting with # and blank lines are notes. Every
+    other line must parse: four TAB-separated non-empty fields, an ISO date that is not in the future, and route exactly
+    `private` (nothing is ever approved for the public route). A line that does not parse STOPS the run (FailClosed), as does a
+    file with no valid entry (the hand-typed file is likely to carry a typo, and treating it as "no exceptions" would delete the
+    approved documents). A missing or unreadable file also stops the run. Only the source setting
+    `"owner_approvals_optional": true` allows a missing or empty file (no exceptions); it never excuses a malformed line.
+    Returns {doc_id: {route: date}}.
+    """
+    f = (src or {}).get("owner_approved_doc_ids_file") or str(DEFAULT_APPROVALS_FILE)
+    optional = (src or {}).get("owner_approvals_optional") is True
+    try:
+        lines = _io(Path(os.path.expandvars(str(f)))).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        if optional:
+            return {}
+        raise FailClosed("Owner-approved exception list can't be read (owner_approved_doc_ids_file); the run stops so the approved "
+                         "documents are not deleted. Create the file, or set owner_approvals_optional: true on the clinical source")
+    today = today or dt.date.today()
+    out: dict[str, dict[str, str]] = {}
+    for n, ln in enumerate(lines, 1):
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        parts = [x.strip() for x in ln.split("\t")]
+        problem = None
+        if len(parts) != 4 or not all(parts):
+            problem = "needs four TAB-separated fields: doc_id, approved_by, date, route"
+        elif parts[3] != "private":
+            problem = "route must be exactly 'private'"
+        else:
+            try:
+                if dt.date.fromisoformat(parts[2]) > today:
+                    problem = "date is in the future"
+            except ValueError:
+                problem = "date is not an ISO date (YYYY-MM-DD)"
+        if problem:
+            raise FailClosed(f"Owner-approved exception list line {n} is not valid ({problem}); the run stops so approved documents "
+                             "are not deleted. Fix the file (the line text is not shown)")
+        out.setdefault(parts[0], {})["private"] = parts[2]
+    if not out and not optional:
+        raise FailClosed("Owner-approved exception list has no valid entry; the run stops so approved documents are not deleted. "
+                         "Fix the file, or set owner_approvals_optional: true on the clinical source if there are none")
+    return out
+
+
 def _load_path_map(root: Path, spec: dict[str, Any]) -> dict[str, str]:
     """doc_id -> path from a JSON catalogue (e.g. drive_catalog_cache.json). Accepts a list of records, a dict keyed
     by doc_id, or a dict holding the list under "records_key". Field names default to doc_id/id and rel_path/path."""
@@ -467,12 +685,13 @@ def source_folder_check(root: Path, src: dict[str, Any], con: Any, dcols: list[s
     return check
 
 
-def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
+def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False):
     """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
 
     This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
     Privacy labels (bucket, phi_flags) come from rag_store_labels. A document is sent only if it has at least one
-    bucket, every bucket is allowed and none is BUCKET_3, and (when required) it has phi_flags and all are 0.
+    bucket and phi_flags, and may_publish() (Decision 2A tier rule, the same for patient_match "off" as for any
+    other mode) admits it for this route; the config's allowed_buckets and the Drive folder rule are further limits.
     Fails closed (stops the run) if the layout is not what this reader expects, naming only column names.
     """
     import sqlite3
@@ -493,27 +712,28 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
         p_doc = _pick(pcols, ["doc_id", "document_id"])
         p_text = _pick(pcols, ["parent_section_text", "text"])
         p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
-        need_phi = src.get("require_phi_flags_zero", True)
         if not (d_id and p_doc and p_text):
             raise FailClosed(
                 "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
                 + " | parent_sections columns: " + ", ".join(pcols))
         labels, used = rag_store_labels(root, src, con, dcols, d_id)
-        if src.get("patient_match") == "off":
-            pass  # labels are read only to refuse BUCKET_3; Josh's folder is the gate
-        elif not any(b - {""} for b, _ in labels.values()):
-            raise FailClosed("No privacy bucket found for any clinical document (looked in: "
+        # Fail closed whatever patient_match says: with no bucket labels, or no phi_flags values, anywhere, every
+        # clinical row is refused (the run stops, nothing is sent or deleted) and the count says how many.
+        n_docs = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        if not any(b - {""} for b, _ in labels.values()):
+            raise FailClosed(f"No privacy bucket found for any clinical document: all {n_docs} rows refused (looked in: "
                              + (", ".join(used) or "nothing") + ")")
-        if need_phi and src.get("patient_match") != "off" and not any(ph for _, ph in labels.values()):
-            raise FailClosed("No phi_flags found for any clinical document (looked in: "
-                             + (", ".join(used) or "nothing") + "). Set require_phi_flags_zero false only on josh's word.")
+        if not any(ph for _, ph in labels.values()):
+            raise FailClosed(f"No phi_flags found for any clinical document: all {n_docs} rows refused (looked in: "
+                             + (", ".join(used) or "nothing") + ")")
         report.label_sources = used
         meta: dict[str, str] = {}
         for did, title in con.execute(f"SELECT {d_id}, {d_title or d_id} FROM documents"):
             meta[str(did)] = str(title or did)
         in_folder = source_folder_check(root, src, con, dcols, d_id, report)
-        no_filters = src.get("patient_match") == "off"
         excluded_ids = load_excluded_doc_ids(src)
+        approvals = load_owner_approvals(src)
+        report.approvals = approvals
 
         def allowed_doc(did: str) -> bool:
             if did in excluded_ids:
@@ -521,26 +741,38 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
                 report.refused_origins.add(did)
                 return False
             if in_folder is not None and not in_folder(did):
-                report.refused_origins.add(did)
+                report.guarded_origins.add(did)
                 return False
             buckets, phis = labels.get(did, (set(), []))
-            if no_filters:  # Josh's rule: folder decides. Only an explicit BUCKET_3 label is still refused.
-                if any(b.upper().startswith("BUCKET_3") for b in buckets):
-                    report.skip("catalogue_bucket_not_allowed:BUCKET_3", Path(did))
-                    report.refused_origins.add(did)
-                    return False
-                return True
-            bad = [b for b in buckets if not b or b.upper().startswith("BUCKET_3")
-                   or not any(fnmatch.fnmatch(b, a) for a in allowed)]
-            if not buckets or bad:
-                shown = (bad[0] if bad else "")[:40] or "none"
-                report.skip(f"catalogue_bucket_not_allowed:{shown}", Path(did))
-                report.refused_origins.add(did)
+            record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
+            def check(rte: Any, gr: bool) -> tuple[bool, str]:
+                ok_, why_ = may_publish(record, rte, gr, approvals)
+                if ok_:  # the config's allowed_buckets can only narrow what may_publish admits (also in the hard check, A4)
+                    bad = [x for x in buckets if not any(fnmatch.fnmatch(x, a) for a in allowed)]
+                    if bad:
+                        return False, f"catalogue_bucket_not_allowed:{bad[0][:40]}"
+                return ok_, why_
+
+            ok, why = check(route, grant)
+            # Label rules that do not depend on the grant (B3, missing/bad phi_flags, allowed_buckets, ...) are judged as if the
+            # grant were current, so an unknown route or a missing grant cannot hide them (A1) and never turns a normal item into a delete (A2).
+            hard_ok, hard_why = check(route if route in ROUTES else "private", True)
+            if ok and why == "owner_approved":
+                record["owner_approved"] = True
+            if not ok:
+                if not hard_ok:
+                    why = hard_why
+                report.skip(why, Path(did))
+                if why in ("route_unknown", "no_current_grant"):  # a missing grant holds uploads; it deletes nothing
+                    pass
+                elif why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                    report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
+                elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3"):
+                    report.refused_origins.add(did)  # explicit B3: removed at once, never held back by a guard
+                else:
+                    report.guarded_origins.add(did)  # missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
-            if need_phi and (not phis or not all(_phi_zero(v) for v in phis)):
-                report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
-                report.refused_origins.add(did)
-                return False
+            report.admissions[did] = record
             return True
 
         # Decide every document first, so a refused one is recorded even if it has no sections left.
@@ -806,10 +1038,13 @@ def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
 
 def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synced_at: str,
             only_source: str | None = None, limit: int | None = None,
-            extractor: Callable[[Path], str] = extract_text) -> tuple[list[Candidate], set[str]]:
+            extractor: Callable[[Path], str] = extract_text,
+            route: str | None = None, refresh_metadata: int = 0) -> tuple[list[Candidate], set[str]]:
     """Returns candidates to keep in the cloud copy, and the set of root ids that were readable this run."""
     items = state.setdefault("items", {})
+    grant = current_grant(config, route)
     fingerprint = screen_fingerprint()
+    report.refresh_left = max(0, int(refresh_metadata or 0))
     state["screen_fingerprint"] = fingerprint  # informational; trust is decided per item below
     by_origin = {(v.get("root_id"), v.get("origin")): k for k, v in items.items()}
     keep: list[Candidate] = []
@@ -834,7 +1069,13 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         prev_keys = [k for k, v in items.items() if v.get("root_id") == rid and (v.get("origin") == origin
                      or str(v.get("origin", "")).startswith(origin + "#p"))]
         fp = f"{fingerprint}:{mode}"
-        if prev_keys and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
+        want = admission_metadata(report.admissions.get(origin))
+        stale = bool(prev_keys) and any(items[k].get("meta", {}) != want for k in prev_keys)
+        refresh_this = False
+        if prev_keys and stale and report.refresh_left > 0 and all(items[k].get("src_sha") == src_sha for k in prev_keys):
+            report.refresh_left -= 1  # --refresh-metadata: re-send this unchanged item (once) to add its metadata
+            refresh_this = True
+        if prev_keys and not refresh_this and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
             for k in prev_keys:  # unchanged and screened under the same rules: keep as is
                 c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
                 c0.key, c0.md_sha = k, items[k].get("md_sha", "")
@@ -851,13 +1092,15 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         for i, piece in enumerate(pieces, 1):
             o = origin if len(pieces) == 1 else f"{origin}#p{i}"
             t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
-            c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid, admission=report.admissions.get(origin))
+            c.meta = admission_metadata(c.admission)
             if base.shown_origin:
                 c.shown_origin = base.shown_origin if len(pieces) == 1 else f"{base.shown_origin}#p{i}"
             md = build_markdown(c, piece, synced_at)
             c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, o, t, rid)
             c._fp, c._src_sha = fp, src_sha  # type: ignore[attr-defined]
+            c.refresh = refresh_this
             keep.append(c)
         report.include(name)
 
@@ -884,7 +1127,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         # location so every path below it, and each document's origin, is measured from the same place.
         configured, root = root, root.resolve()
         if kind == "rag_store":
-            for did, title, text in rag_store_documents(root, src, report):
+            for did, title, text in rag_store_documents(root, src, report, route, grant):
                 if limit is not None and len(keep) >= limit:
                     break
                 report.seen += 1
@@ -893,8 +1136,14 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             # Re-bucketed or flagged documents come out first, never held back by the delete guard.
             for k, v in items.items():
                 o = str(v.get("origin", ""))
-                if v.get("root_id") == rid and (o in report.refused_origins or o.split("#p")[0] in report.refused_origins):
+                if v.get("root_id") != rid:
+                    continue
+                if o in report.refused_origins or o.split("#p")[0] in report.refused_origins:
                     report.refused_keys.add(k)
+                elif o in report.guarded_origins or o.split("#p")[0] in report.guarded_origins:
+                    report.guarded_keys.add(k)
+                elif o in report.held_origins or o.split("#p")[0] in report.held_origins:
+                    report.label_refused_keys.add(k)
             continue
         if kind == "folder":
             if _segment_excluded(configured) or _segment_excluded(root):
@@ -932,7 +1181,12 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             # Unchanged since the last run AND the screening rules are the same: reuse the previous decision.
             prev_key = by_origin.get((rid, origin))
             prev = items.get(prev_key) if prev_key else None
-            if prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+            refresh_this = False
+            if (prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size
+                    and prev.get("meta", {}) != admission_metadata({"kind": "folder"}) and report.refresh_left > 0):
+                report.refresh_left -= 1  # --refresh-metadata: re-send this unchanged document once to add its label
+                refresh_this = True
+            if prev and not refresh_this and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
                 c.key, c.md_sha = prev_key, prev.get("md_sha", "")
                 keep.append(c)
                 report.include(name)
@@ -961,6 +1215,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 report.skip("markdown_too_large", path)
                 continue
             c.markdown = md
+            c.admission = {"kind": "folder"}
+            c.meta = admission_metadata(c.admission)
+            c.refresh = refresh_this
             c.md_sha = hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, origin, c.title, rid)
             c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
@@ -1108,21 +1365,47 @@ class CfClient:
 
 # --------------------------------------------------------------------------------------------- plan + apply
 
-def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], report: Report) -> tuple[list[Candidate], list[str]]:
+def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], report: Report,
+         max_tokens: int | None = None) -> tuple[list[Candidate], list[str]]:
     items = state.setdefault("items", {})
     keep_keys = {c.key for c in keep}
-    uploads = [c for c in keep if c.markdown and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    # Only a changed text means upload again. A missing metadata field on an item already in the cloud is NOT a change (the
+    # gateway reads such items as legacy); --refresh-metadata N re-sends at most N of them per run, within --max-tokens.
+    uploads = [c for c in keep if c.markdown and not c.refresh and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    spent = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN)
+    for c in keep:
+        if c.markdown and c.refresh:
+            cost = int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
+            if max_tokens is not None and spent + cost > max_tokens:
+                continue  # over budget: stays as it is, picked up by a later run
+            spent += cost
+            uploads.append(c)
+            report.refreshed += 1
     report.unchanged = len(keep) - len(uploads)
     # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
     deletes = [k for k, v in items.items() if k not in keep_keys and v.get("root_id") in readable]
     report.to_upload, report.to_delete = len(uploads), len(deletes)
+    report.label_deletes_pending = sum(1 for k in deletes if k in report.label_refused_keys and k not in report.refused_keys)
+    report.guarded_pending = sum(1 for k in deletes if k in report.guarded_keys)
     report.tokens_to_upload = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN) + 1 if uploads else 0
     return uploads, deletes
 
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
-          max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1) -> None:
+          max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1,
+          route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
+          monthly_cap: int = FREE_MONTHLY_TOKENS, now: dt.datetime | None = None) -> None:
     items = state.setdefault("items", {})
+    # Last gate before anything leaves the PC: every upload must pass may_publish for this route (fails closed).
+    admitted = []
+    for c in uploads:
+        if may_publish(c.admission, route, grant, report.approvals)[0]:
+            admitted.append(c)
+        else:
+            report.admission_refused += 1
+    uploads = admitted
+    report.to_upload = len(uploads)
+    report.tokens_to_upload = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN) + 1 if uploads else 0
 
     def delete_key(k: str) -> None:
         try:
@@ -1135,25 +1418,55 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             report.upload_errors += 1
         save_state(state_path, state)
 
-    # Content that screening now refuses comes out first, before any guard or cap can stop the run.
-    for k in [k for k in deletes if k in report.refused_keys]:
+    approved_origins = {d for d, r in report.admissions.items() if isinstance(r, dict) and r.get("owner_approved") is True}
+
+    def is_approved(k: str) -> bool:
+        return str(items.get(k, {}).get("origin", "")).split("#p")[0] in approved_origins
+
+    # Content that screening refuses, explicit B3 and josh's exclusions come out first, before any guard or cap can stop the run.
+    # An owner-approved item is never removed on label grounds.
+    for k in [k for k in deletes if k in report.refused_keys and not is_approved(k)]:
         delete_key(k)
     deletes = [k for k in deletes if k not in report.refused_keys]
+    # Other hard label refusals (missing/non-zero phi_flags, allowed_buckets, out-of-folder) are deleted too, but only after the
+    # 20% per-root guard and the endpoint/token checks below, so a partial label loss cannot mass-delete.
+    guarded = [k for k in deletes if k in report.guarded_keys and not is_approved(k)]
+    # An item that went up under an owner approval (stored screening ends ":owner") and is no longer listed is HELD, not
+    # deleted, so an edit to the list cannot silently remove it; --allow-label-deletes releases it.
+    if not allow_label_deletes:
+        stale = {k for k in guarded if str(items.get(k, {}).get("meta", {}).get("screening", "")).endswith(":owner")}
+        report.owner_holds = len(stale)
+        guarded = [k for k in guarded if k not in stale]
+        deletes = [k for k in deletes if k not in stale]
+    deletes = [k for k in deletes if k not in report.guarded_keys]
+    # With an unknown route or no current grant nothing else is deleted: absent from the upload list is not "refused" (A2).
+    if route not in ROUTES or (route == "private" and not grant):
+        report.deletes_suppressed = len(deletes)
+        report.to_delete = len(guarded)
+        deletes = []
+    # Items refused only by the new tier tightening (B2 on the public route) are held unless --allow-label-deletes is given.
+    label_keys = {k for k in deletes if k in report.label_refused_keys}
+    protected = {k for k in label_keys if str(items.get(k, {}).get("origin", "")).split("#p")[0] in approved_origins}
+    held = (label_keys if not allow_label_deletes else protected)
+    report.label_deletes_held = len(held)
+    deletes = [k for k in deletes if k not in held]
     if not allow_mass_delete:
         per_root: dict[str, int] = {}
-        for k in deletes:
-            if k in report.refused_keys:
-                continue
+        for k in deletes + guarded:
             per_root[items[k].get("root_id", "")] = per_root.get(items[k].get("root_id", ""), 0) + 1
         for rid, n in per_root.items():
             total = sum(1 for v in items.values() if v.get("root_id") == rid)
             # Small folders get the guard too: wiping every item of a folder always needs --allow-mass-delete.
             if n > MASS_DELETE_FRACTION * total and (n > 2 or n == total):
                 raise FailClosed(f"Would delete {n} of {total} cloud items from one folder (>20%); rerun with --allow-mass-delete if intended")
-    if uploads and not client.public_endpoint_off():
+    if (uploads or guarded) and not client.public_endpoint_off():
         raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
+    month_used = month_tokens_used(state, now)
+    if uploads and month_used + report.tokens_to_upload > monthly_cap:
+        raise FailClosed(f"Upload (about {report.tokens_to_upload:,} tokens) plus {month_used:,} already used this month (Perth) is over "
+                         f"--monthly-token-cap {monthly_cap:,}; nothing sent")
     state_lock = threading.Lock()  # guards items, report counters and every state write
     workers = max(1, min(int(workers), MAX_WORKERS))
 
@@ -1164,25 +1477,32 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 old_id = items.get(c.key, {}).get("item_id") or ""
             if known and not old_id:
                 old_id = client.find_id(c.key)
-            if old_id:
+            if old_id and not c.refresh:
                 client.delete(old_id)
             # Forget the old copy before uploading: if the upload fails, the next run uploads again.
-            with state_lock:
-                items.pop(c.key, None)
+            # (A metadata refresh uploads first and removes the old copy afterwards, so a failure never leaves a gap.)
+            if not c.refresh:
+                with state_lock:
+                    items.pop(c.key, None)
             p = Path(tmp) / c.key
             p.write_text(c.markdown, encoding="utf-8")
             item_id = client.upload(p, {
                 "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
+                **c.meta,
             })
             p.unlink(missing_ok=True)
+            if c.refresh and old_id and item_id and item_id != old_id:
+                client.delete(old_id)  # the new copy is up; now the old one goes (same id = replaced in place, keep it)
             # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
             with state_lock:
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
-                    "src_sha": getattr(c, "_src_sha", ""),
+                    "src_sha": getattr(c, "_src_sha", ""), "meta": dict(c.meta),
                 }
                 report.uploaded += 1
+                by_month = state.setdefault("tokens_by_month", {})
+                by_month[perth_month(now)] = month_tokens_used(state, now) + int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
                 save_state(state_path, state)
             if not item_id:
                 try:
@@ -1206,7 +1526,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 for fut in [pool.submit(upload_one, c, tmp) for c in uploads]:
                     fut.result()
-        for k in deletes:
+        for k in guarded + deletes:
             delete_key(k)
     save_state(state_path, state)
 
@@ -1256,6 +1576,15 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "unchanged": report.unchanged,
         "to_upload": report.to_upload,
         "to_delete": report.to_delete,
+        "label_refused_deletes_would_remove": report.label_deletes_pending,
+        "hard_label_deletes_guarded": report.guarded_pending,
+        "label_refused_deletes_held": report.label_deletes_held,
+        "owner_approved_deletes_held": report.owner_holds,
+        "deletes_suppressed_no_route_or_grant": report.deletes_suppressed,
+        "metadata_refreshed": report.refreshed,
+        "warnings": report.warnings,
+        "owner_approved_exceptions_loaded": sum(1 for v in report.approvals.values() if "private" in v),
+        "refused_at_upload_gate": report.admission_refused,
         "uploaded": report.uploaded,
         "deleted": report.deleted,
         "errors": report.upload_errors,
@@ -1272,8 +1601,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
-    ap.add_argument("--max-tokens", type=int, default=20_000_000, help="cost cap for one run (default 20M, about US$11 beyond the free 5M)")
+    ap.add_argument("--max-tokens", type=int, default=FREE_MONTHLY_TOKENS, help="cost cap for one run (default 5M = the free monthly allowance; raise it only with josh's spend approval)")
+    ap.add_argument("--monthly-token-cap", type=int, default=FREE_MONTHLY_TOKENS,
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance)")
     ap.add_argument("--allow-mass-delete", action="store_true")
+    ap.add_argument("--allow-label-deletes", action="store_true",
+                    help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
+    ap.add_argument("--refresh-metadata", type=int, default=0, metavar="N",
+                    help="re-send at most N unchanged items per run to add their cloud metadata (upload first, then delete the old copy; default 0 = none)")
     ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"parallel uploads (default {DEFAULT_WORKERS}, max {MAX_WORKERS})")
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
@@ -1297,13 +1632,18 @@ def main(argv: list[str] | None = None) -> int:
         state = load_state(state_path)
         state["synced_at"] = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
         report = Report()
-        keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit)
-        uploads, deletes = plan(keep, readable, state, report)
+        route, route_warnings = resolve_route(config, args.instance)
+        report.warnings.extend(route_warnings)
+        keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit, route=route,
+                                 refresh_metadata=args.refresh_metadata)
+        uploads, deletes = plan(keep, readable, state, report, args.max_tokens)
         if args.source or args.limit:
             deletes = []  # partial runs never delete
             report.to_delete = 0
         if args.apply:
-            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers)
+            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
+                  route=route, grant=current_grant(config, route),
+                  allow_label_deletes=args.allow_label_deletes, monthly_cap=args.monthly_token_cap)
         local = write_local_report(args.state_dir, report)
         out = summary(report, args.apply)
         out["ok"] = report.upload_errors == 0
