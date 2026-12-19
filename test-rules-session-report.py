@@ -1,0 +1,173 @@
+"""Offline tests for scripts/rules-session-report.sh: local http.server stub, fake curl wrapper that logs argv."""
+import http.server
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SH = ROOT / 'scripts' / 'rules-session-report.sh'
+MANIFEST = ROOT / 'scripts' / 'cloud-rules-manifest.py'
+TOKEN = 'tok-SECRET-0123456789abcdef'
+COMMIT = 'a' * 40
+REQUESTS = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', 0))
+        raw = self.rfile.read(n)
+        REQUESTS.append({'path': self.path, 'auth': self.headers.get('Authorization'),
+                         'ctype': self.headers.get('Content-Type'), 'body': raw})
+        if self.headers.get('Authorization') != f'Bearer {TOKEN}':
+            self.send_response(401); self.end_headers(); return
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
+        self.wfile.write(b'{"ok":true,"agent":"ai-rules"}')
+
+    def log_message(self, *a):
+        pass
+
+
+class SessionReportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        REQUESTS.clear()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state = self.tmp / 'state'; self.state.mkdir()
+        self.loaded = self.tmp / 'loaded'
+        for rel in ('core.md', 'hard-lines.md', 'working-rules.md'):
+            (self.loaded / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.loaded / rel).write_text(f'text of {rel}\n')
+        (self.loaded / 'public').mkdir(exist_ok=True)
+        for rel in ('curated-supermemory-saving.md', 'clinical-rag-agent-keys.md',
+                    'public/shared-working-rules.md', 'public/shared-context-and-memory.md'):
+            (self.loaded / rel).write_text(f'text of {rel}\n')
+        self.write_receipt()
+        self.tokfile = self.tmp / 'token'; self.tokfile.write_text(TOKEN + '\n')
+        self.url = f'http://127.0.0.1:{self.server.server_port}/api/checkin'
+        self.argv_log = self.tmp / 'curl-argv.log'
+        self.bin = self.tmp / 'bin'; self.bin.mkdir()
+        real = shutil.which('curl')
+        wrapper = self.bin / 'curl'
+        wrapper.write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$@" >> "{self.argv_log}"\nexec "{real}" "$@"\n')
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_receipt(self, **over):
+        r = {'schema': 1, 'host': 'testhost', 'status': 'installed', 'commit': COMMIT,
+             'manifest_sha256': 'f' * 64, 'checked_utc': '2026-12-19T00:00:00Z', 'hold': False}
+        r.update(over)
+        (self.state / 'receipt.json').write_text(json.dumps(r))
+
+    def run_sh(self, **extra):
+        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
+                   RULES_REPORT_URL=self.url, RULES_REPORT_TOKEN_FILE=str(self.tokfile),
+                   RULES_REPORT_HOST='test-host', RULES_REPORT_ALLOW_HTTP='1',
+                   CLOUD_RULES_STATE=str(self.state), RULES_LOADED_DIR=str(self.loaded))
+        env.update(extra)
+        return subprocess.run(['bash', str(SH)], capture_output=True, text=True, env=env)
+
+    def test_posts_exact_body_and_header(self):
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(REQUESTS), 1)
+        q = REQUESTS[0]
+        self.assertEqual(q['path'], '/api/checkin')
+        self.assertEqual(q['auth'], f'Bearer {TOKEN}')
+        self.assertEqual(q['ctype'], 'application/json')
+        body = json.loads(q['body'])
+        want = subprocess.run(['python3', str(MANIFEST), '--root', str(self.loaded), '--hash'],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(set(body), {'agent', 'kind', 'host', 'source', 'manifest_sha256', 'commit',
+                                     'reported_utc', 'status', 'hold'})
+        self.assertEqual(body['manifest_sha256'], want)
+        self.assertNotEqual(want, 'f' * 64)  # the loaded dir's hash, not the receipt's
+        self.assertEqual((body['agent'], body['kind'], body['source']), ('ai-rules', 'source', 'session'))
+        self.assertEqual((body['host'], body['commit'], body['status'], body['hold']), ('test-host', COMMIT, 'installed', False))
+        self.assertRegex(body['reported_utc'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+
+    def test_hold_and_status_come_from_receipt(self):
+        self.write_receipt(status='undone', hold=True)
+        self.assertEqual(self.run_sh().returncode, 0)
+        body = json.loads(REQUESTS[0]['body'])
+        self.assertEqual((body['status'], body['hold']), ('undone', True))
+
+    def test_wrong_token_gives_exit_1(self):
+        self.tokfile.write_text('wrong-token\n')
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(REQUESTS), 1)
+        self.assertNotIn('wrong-token', r.stdout + r.stderr)
+
+    def test_bad_token_characters_make_no_request(self):
+        for bad in ('ab"cd', 'ab\\cd', 'ab\rcd', 'ab\ncd'):
+            with self.subTest(bad=bad):
+                self.tokfile.write_bytes(bad.encode())
+                r = self.run_sh()
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual(REQUESTS, [])
+                self.assertFalse(self.argv_log.exists())
+
+    def test_empty_token_makes_no_request(self):
+        self.tokfile.write_text('\n')
+        self.assertEqual(self.run_sh().returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_missing_receipt_exit_2(self):
+        (self.state / 'receipt.json').unlink()
+        r = self.run_sh()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('receipt', r.stderr)
+        self.assertEqual(REQUESTS, [])
+
+    def test_unreadable_receipt_exit_2(self):
+        (self.state / 'receipt.json').write_text('not json')
+        self.assertEqual(self.run_sh().returncode, 2)
+        self.assertEqual(REQUESTS, [])
+
+    def test_bad_host_and_missing_inputs_make_no_request(self):
+        self.assertEqual(self.run_sh(RULES_REPORT_HOST='Bad_Host').returncode, 1)
+        self.assertEqual(self.run_sh(RULES_REPORT_URL='').returncode, 1)
+        self.assertEqual(self.run_sh(RULES_REPORT_TOKEN_FILE=str(self.tmp / 'nope')).returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_http_refused_without_allow_flag(self):
+        r = self.run_sh(RULES_REPORT_ALLOW_HTTP='')
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_manifest_matches_script_for_loaded_dir(self):
+        (self.loaded / 'core.md').write_text('changed\n')
+        self.assertEqual(self.run_sh().returncode, 0)
+        want = subprocess.run(['python3', str(MANIFEST), '--root', str(self.loaded), '--hash'],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(json.loads(REQUESTS[0]['body'])['manifest_sha256'], want)
+
+    def test_token_never_in_output_or_argv(self):
+        for tok_ok in (True, False):
+            self.tokfile.write_text((TOKEN if tok_ok else TOKEN + 'x') + '\n')
+            r = self.run_sh()
+            self.assertNotIn(TOKEN, r.stdout + r.stderr)
+        self.assertTrue(self.argv_log.exists(), 'curl wrapper was not used')
+        self.assertNotIn(TOKEN, self.argv_log.read_text())
+        self.assertIn('-K', self.argv_log.read_text().split())
+
+
+if __name__ == '__main__':
+    unittest.main()
