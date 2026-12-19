@@ -41,7 +41,7 @@ class RulesWatch(unittest.TestCase):
             {'target': target, 'name': CORE, 'source': 'core.md'},
             {'target': target, 'name': ALLOCATION, 'source': 'allocation.md'},
         ]
-        rows.extend({'target': f'client-{i}.md', 'name': CORE, 'source': 'core.md'} for i in range(16))
+        rows.extend({'target': f'client-{i}.md', 'name': CORE, 'source': 'core.md'} for i in range(22))
         (self.repo / 'sync-contract.json').write_text(
             json.dumps({'version': 1, 'expected_block_count': len(rows), 'blocks': rows}), encoding='utf-8'
         )
@@ -140,7 +140,7 @@ class RulesWatch(unittest.TestCase):
         result = self.watch()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(self.state.read_text())['result'], 'green')
-        self.assertIn('18/18 copies current', self.watch('--stamps').stdout)
+        self.assertIn('24/24 copies current', self.watch('--stamps').stdout)
 
     def test_watch_captures_conflict_and_preserves_installed_draft(self):
         draft = 'Synthetic pending instruction.'

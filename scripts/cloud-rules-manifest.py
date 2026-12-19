@@ -23,6 +23,7 @@ INSTALL_SET = [
     'working-rules.md',
     'curated-supermemory-saving.md',
     'clinical-rag-agent-keys.md',
+    'core-facts.md',
     'public/shared-working-rules.md',
     'public/shared-context-and-memory.md',
 ]
