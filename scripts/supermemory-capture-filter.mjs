@@ -17,13 +17,48 @@
 // every six-plus-digit run and every date in it masked, whatever the layout (groupby, set_index, Series, polars).
 // Anything that still looks like an identifier afterwards is withheld.
 // Over-masking is accepted here; these captures are coding-session memory, never clinical records.
+//
+// Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Supermemory captures get the one shared core filter like every
+// other route. By default only what it flags is masked (secrets, card/bank numbers, TFN/Medicare/passport numbers, a
+// UMRN/MRN next to a likely patient name); a bare UMRN, a date of birth and clinical wording are kept. All of the
+// identifier-on-its-own masking described above comes back with HARDSTOPS_STRICT=1 (the one-step undo).
 import {
+  checkPatientData,
+  coreFilterStrict,
   loadPatientSpec,
   redactPatientData,
   redactObjectPatientData,
   checkObjectPatientData,
+  CORE_FILTER_TIER,
   PATIENT_MASK,
 } from '../patient-filter.mjs';
+
+// --- Default (core filter) path -----------------------------------------------------------------------------------
+function coreMaskText(text) {
+  if (typeof text !== 'string' || !text) return text;
+  const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK }).text;
+  return checkPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? WITHHELD : out;
+}
+function coreMaskValue(value, depth = 0) {
+  if (depth > 64) return WITHHELD;
+  if (typeof value === 'string') return coreMaskText(value);
+  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1);
+    return out;
+  }
+  return value;
+}
+function coreCaptureValue(value) {
+  let out = coreMaskValue(value);
+  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked) return out;
+  // A name and a number in different fields: the shared masking step clears them, or the capture is withheld.
+  const masked = redactObjectPatientData(out);
+  if (masked.blocked) return null;
+  out = masked.value;
+  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? null : out;
+}
 
 export const MASK = PATIENT_MASK;
 export const WITHHELD = '[REDACTED:patient_filter_withheld]';
@@ -450,6 +485,7 @@ function maskJsonText(text, depth) {
 /** Mask one piece of capture text. Never returns text that still holds a known identifier. */
 export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
+  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text);
   if (depth > 64) return WITHHELD;
   const masked = maskText(text, depth);
   // Finish the original name and identifier scan before suppressing a record.
@@ -605,6 +641,7 @@ function screenRecords(rows, out) {
 
 /** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
 export function maskCaptureValue(value) {
+  if (!coreFilterStrict()) return coreCaptureValue(value);
   const out = maskValue(value);
   if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked) return null;
   if (alignedRecords(value, out)) return screenRecords(value, out);
@@ -627,7 +664,7 @@ export function maskSessionRaw(raw) {
   });
   const masked = maskCaptureValue(parts.map((p) => (p.kind === 'blank' ? '' : p.value)));
   if (!Array.isArray(masked) || masked.length !== parts.length) return raw.endsWith('\n') ? `${WITHHELD}\n` : WITHHELD;
-  if (mayHaveKey(raw)) {
+  if (coreFilterStrict() && mayHaveKey(raw)) {
     for (const [start, end] of keyedBlocks(lines)) masked.fill(WITHHELD, start, end);
   }
   return parts.map((p, i) => (p.kind === 'blank' ? p.value : p.kind === 'json' ? JSON.stringify(masked[i]) : masked[i])).join('\n');

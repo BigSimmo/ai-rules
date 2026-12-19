@@ -48,6 +48,17 @@ _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _RETIRED_PATTERN_NAMES = frozenset({"wa_health_label", "patient_medicare"})
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): cloud dispatch uses the one shared core filter. The
+# health.wa.gov.au domain, bare "UMRN" word and IHI label tripwires are retired; secrets stay, and the shared filter
+# (_patient_identifier_hit) flags secrets, card/bank, TFN/Medicare/passport numbers and a UMRN next to a name.
+# HARDSTOPS_STRICT=1 brings the three tripwires back.
+_CORE_FILTER_RETIRED_NAMES = frozenset({"wa_health_domain", "patient_umrn", "patient_ihi"})
+
+
+def _retired_names() -> frozenset[str]:
+    if os.environ.get("HARDSTOPS_STRICT", "").strip() == "1":
+        return _RETIRED_PATTERN_NAMES
+    return _RETIRED_PATTERN_NAMES | _CORE_FILTER_RETIRED_NAMES
 
 _SHARED_CORE_RE = re.compile(
     r"^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$",
@@ -159,7 +170,8 @@ def extract_shared_core_sha256(text: str) -> dict[str, Any]:
 
 def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list[tuple[str, re.Pattern[str]]]:
     """Load SENSITIVE_PATTERNS from _dispatch-cloud-api.py and merge with fallback."""
-    patterns = list(_FALLBACK_SENSITIVE_PATTERNS)
+    retired = _retired_names()
+    patterns = [p for p in _FALLBACK_SENSITIVE_PATTERNS if p[0] not in retired]
     seen = {(name, rx.pattern, rx.flags) for name, rx in patterns}
     # Josh, 13 Dec 2026 (batch A): labels retired here stay retired even if an older PC copy still lists them.
     if api_py_path.is_file():
@@ -173,7 +185,7 @@ def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list
                     for item in upstream:
                         if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], re.Pattern):
                             sig = (item[0], item[1].pattern, item[1].flags)
-                            if item[0] in _RETIRED_PATTERN_NAMES:
+                            if item[0] in retired:
                                 continue
                             if sig not in seen:
                                 patterns.append(item)
@@ -208,9 +220,8 @@ def _patient_identifier_hit(text):
         res = _pf.check_patient_data(text or "", tier="paperclip_write")
         return "patient_identifier" if res.get("blocked") else None
     except Exception:
-        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
-            return "patient_filter_unavailable"
-        return None
+        # Fail closed (owner, 19 Dec 2026): if the shared check itself errors, nothing goes to the cloud.
+        return "patient_filter_unavailable"
 
 
 def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> str | None:

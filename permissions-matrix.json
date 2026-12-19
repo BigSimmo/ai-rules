@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-12-19T12:00:00+08:00",
+  "updated_awst": "2026-12-19T13:51:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -202,11 +202,12 @@
       "enforced_by": [
         "global-rules.md#hard-lines",
         "curated-supermemory-saving.md",
-        "AppData/Local/hermes/healthwa/PERMISSIONS.md"
+        "AppData/Local/hermes/healthwa/PERMISSIONS.md",
+        "patient-filter.mjs / patient_filter.py (shared core content filter)"
       ],
       "approved_by": "Josh",
       "approved_date": "2026-10-18",
-      "notes": "Hard line: patient/WA Health data stays strictly offline on Josh's Windows PC and out of shared memory."
+      "notes": "Hard line: patient/WA Health data stays strictly offline on Josh's Windows PC and out of shared memory. Josh, 19 Dec 2026 13:51 AWST (\"Keep mask and mail rule\"): the guard is the one shared core content filter used on every route (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name); WA Health mail is never saved to Supermemory. Clinical-word, name+DOB, WA Health mention, Colab, notification, Drive and extracted-text screens are removed (HARDSTOPS_STRICT=1 restores them)."
     },
     {
       "id": "spending.standing_allowances",
@@ -277,7 +278,7 @@
       "enforced_by": [
         "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8752)",
         "pc-monitor/programs.json allow-list",
-        "patient-filter.mjs (store/send tier)",
+        "patient-filter.mjs (shared core content filter)",
         "hardstops.mjs (ESTOP)",
         "pc-monitor off flag (/pcmonoff)"
       ],

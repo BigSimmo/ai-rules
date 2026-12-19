@@ -925,8 +925,11 @@ try {
       });
       assert.equal(r.status, 2, `${host}: UMRN+name memory write must hard-deny exit 2, got ${r.status}: ${r.stdout}`);
       assert.match(r.stdout, /"decision":"deny"/, `${host}: UMRN+name must emit deny decision, not ask`);
+      // Josh, 19 Dec 2026 13:51 AWST: the core filter flags a Medicare number; a bare UMRN or IHI on its own passes.
       r = run(host, { tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient Medicare 2123 45678 1 for follow-up' } });
-      assert.equal(r.status, 0, `${host}: an identifier on its own is allowed under the shared rule: ${r.stdout}`);
+      assert.equal(r.status, 2, `${host}: a Medicare number is refused by the core filter: ${r.stdout}`);
+      r = run(host, { tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient UMRN A1234567 for follow-up' } });
+      assert.equal(r.status, 0, `${host}: a bare UMRN on its own is allowed under the shared rule: ${r.stdout}`);
 
       r = run(host, {
         tool_name: 'mcp__supermemory__add_memory',

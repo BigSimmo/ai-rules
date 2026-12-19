@@ -22,6 +22,14 @@ function check(name, fn) {
   fn();
   passed += 1;
 }
+// Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): 'store_send' is now the one core filter. The older store_send
+// patterns (clinical words, name+DOB, bare labelled UMRN, IHI/NDIS/DVA/MHA) come back only with HARDSTOPS_STRICT=1, the
+// one-step undo, so the legacy fixtures below run under it.
+delete process.env.HARDSTOPS_STRICT;
+function strict(fn) {
+  process.env.HARDSTOPS_STRICT = '1';
+  try { return fn(); } finally { delete process.env.HARDSTOPS_STRICT; }
+}
 
 check('spec loads v2.0.0 with s1a_calibrated=true and degraded=false', () => {
   const spec = loadPatientSpec();
@@ -42,7 +50,7 @@ check('fail-closed fallback activates on missing spec file', () => {
     'Patient Name: Smith clozapine chart',
     'DOB: 14/05/1982 clozapine inpatient ward',
   ]) {
-    const sRes = checkPatientData(sample, { tier: 'store_send', spec: fb });
+    const sRes = strict(() => checkPatientData(sample, { tier: 'store_send', spec: fb }));
 
 check('unlabelled Patient <Given> <Surname> next to an identifier blocks in read tier', () => {
   const cases = [
@@ -85,7 +93,7 @@ for (const c of fixtures.read_tier.must_pass) {
 }
 
 for (const c of fixtures.store_send_tier.must_block) {
-  check(`store_send_tier must_block: ${c.id}`, () => {
+  check(`store_send_tier must_block (HARDSTOPS_STRICT=1): ${c.id}`, () => strict(() => {
     const res = c.object
       ? checkObjectPatientData(c.object, { tier: 'store_send' })
       : checkPatientData(c.text, { tier: 'store_send' });
@@ -94,7 +102,7 @@ for (const c of fixtures.store_send_tier.must_block) {
     if (c.expect_reason) {
       assert.ok(res.reasons.includes(c.expect_reason), `${c.id}: reasons=${res.reasons}`);
     }
-  });
+  }));
 }
 
 for (const c of fixtures.store_send_tier.must_pass) {
@@ -103,11 +111,47 @@ for (const c of fixtures.store_send_tier.must_pass) {
       ? checkObjectPatientData(c.object, { tier: 'store_send' })
       : checkPatientData(c.text, { tier: 'store_send' });
     assert.equal(res.blocked, false, `${c.id} unexpectedly blocked: ${res.reasons}`);
+    const old = strict(() => (c.object
+      ? checkObjectPatientData(c.object, { tier: 'store_send' })
+      : checkPatientData(c.text, { tier: 'store_send' })));
+    assert.equal(old.blocked, false, `${c.id} unexpectedly blocked under HARDSTOPS_STRICT=1: ${old.reasons}`);
   });
 }
 
+// The core filter (default store_send): only secrets, card/bank numbers, TFN/Medicare/passport and a UMRN next to a name.
+check('core filter: store_send flags core items and lets clinical text, bare UMRN and name+DOB through', () => {
+  for (const [text, reason] of [
+    ['Medicare 2950 12345 1', 'medicare_number'],
+    ['TFN 123 456 782', 'tax_file_number'],
+    ['Passport number PA1234567', 'passport_number'],
+    ['Card 4111 1111 1111 1111', 'card_number'],
+    ['BSB 062-000 account no 12345678', 'bank_account'],
+    ['John Smith UMRN 1234567', 'paperclip_umrn_and_name'],
+  ]) {
+    const r = checkPatientData(text, { tier: 'store_send' });
+    assert.equal(r.blocked, true, text);
+    assert.ok(r.reasons.includes(reason), `${text}: ${r.reasons}`);
+  }
+  for (const text of [
+    'UMRN 1234567',
+    'Clozapine titration: start 12.5 mg, check FBC weekly',
+    'Patient: Jane Citizen DOB: 14/05/1982 clozapine',
+    'IHI 8003 6012 3456 7890',
+    'WA Health Mental Health Act 2014 Form 1A guideline',
+    'Commit d6628497 by Service Store Access App owner',
+    'patient: jane Garc\u00eda, see notes',
+  ]) assert.equal(checkPatientData(text, { tier: 'store_send' }).blocked, false, text);
+  // A lower-case hex id next to an unlabelled name guess is not a UMRN; next to a labelled name it still counts.
+  assert.equal(checkPatientData('patient: jane Garc\u00eda, A9182736', { tier: 'store_send' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen d5872133', { tier: 'store_send' }).blocked, true);
+  // A secret-store reference under a secret-named key is not a secret; the secret itself is.
+  assert.equal(checkObjectPatientData({ secret: 'HermesSecrets/EDGE_HUB_KEY' }, { tier: 'store_send' }).blocked, false);
+  assert.equal(checkObjectPatientData({ password: 'op://Agent API Keys/item/credential' }, { tier: 'store_send' }).blocked, false);
+  assert.equal(checkObjectPatientData({ password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).blocked, true);
+});
+
 check('redactPatientData redacts store_send spans and leaves non-patient WA Health SOP intact', () => {
-  const red = redactPatientData('Review UMRN: A1234567 and Medicare 2950 12345 1 today.', {
+  const red = redactPatientData('Review Jane Citizen UMRN: A1234567 and Medicare 2950 12345 1 today.', {
     tier: 'store_send',
     replacement: '[PHI_REDACTED]',
   });
@@ -183,16 +227,19 @@ check('paperclip-router routes non-patient WA Health SOP prompt and skips patien
 });
 
 check('precompact-capsule sanitizeText uses patient-filter redaction without blanket WA Health block', () => {
-  const s1 = sanitizeText('Fix UMRN: A1234567 and NDIS participant number: 430123456');
+  const s1 = sanitizeText('Fix Jane Citizen UMRN: A1234567 and Medicare 2950 12345 1');
   assert.ok(!s1.includes('A1234567'));
-  assert.ok(!s1.includes('430123456'));
+  assert.ok(!s1.includes('2950 12345 1'));
+  // A bare UMRN is left alone by the core filter (19 Dec 2026); HARDSTOPS_STRICT=1 masks it again.
+  assert.ok(sanitizeText('Fix UMRN: A1234567').includes('A1234567'));
+  assert.ok(!strict(() => sanitizeText('Fix UMRN: A1234567 and NDIS participant number: 430123456')).includes('430123456'));
   assert.ok(s1.includes('[PHI_REDACTED]'));
 
   const s2 = sanitizeText('WA Health SOP at guidelines@health.wa.gov.au');
   assert.ok(s2.includes('WA Health SOP'));
 });
 
-check('Codex P1 #2: single-field and split nested clinical objects preserve key labels', () => {
+check('Codex P1 #2: single-field and split nested clinical objects preserve key labels (HARDSTOPS_STRICT=1)', () => strict(() => {
   const singleUmrn = checkObjectPatientData({ umrn: 'A1234567' }, { tier: 'store_send' });
   assert.equal(singleUmrn.blocked, true, 'single-field { umrn } must block in store_send');
   assert.ok(singleUmrn.reasons.includes('labelled_umrn_mrn'), `reasons=${singleUmrn.reasons}`);
@@ -229,6 +276,14 @@ check('Codex P1 #2: single-field and split nested clinical objects preserve key 
   });
   // Josh, 11 Dec 2026: a bare UMRN on its own is allowed in memory (one shared rule: only a UMRN/MRN next to a name is refused).
   assert.equal(memSingleUmrn, null, 'memoryDecision allows a bare nested umrn');
+}));
+
+check('core filter: split objects get the core verdict by default', () => {
+  assert.equal(checkObjectPatientData({ umrn: 'A1234567' }, { tier: 'store_send' }).blocked, false);
+  assert.equal(checkObjectPatientData({ patient: { name: 'Jane Citizen' }, meta: { dob: '01/02/1980' } }, { tier: 'store_send' }).blocked, false);
+  assert.equal(checkObjectPatientData({ patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } }, { tier: 'store_send' }).blocked, true);
+  assert.equal(checkObjectPatientData({ title: 'WA Health Handover SOP' }, { tier: 'store_send' }).blocked, false);
+  assert.deepEqual(checkObjectPatientData({ password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });
 
 // Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
@@ -279,7 +334,8 @@ check('read tier masks an unlabelled name next to a UMRN (owner rule 10 Dec 2026
 });
 
 check('paperclip_write tier leaves store_send behaviour unchanged', () => {
-  assert.equal(checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, true);
+  assert.equal(strict(() => checkPatientData('UMRN 1234567', { tier: 'store_send' })).blocked, true);
+  assert.equal(checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, false);
   assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'read' }).blocked, true);
   assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'paperclip_write' }).blocked, true);
   assert.equal(checkPatientData('Patient: Jane Citizen DOB: 14/05/1982 clozapine', { tier: 'paperclip_write' }).blocked, false);
@@ -287,7 +343,7 @@ check('paperclip_write tier leaves store_send behaviour unchanged', () => {
   assert.equal(checkPatientData('Jane Citizen UMRN 1234567', { tier: 'paperclip_write', spec: fb }).blocked, true);
 });
 
-check('structured checks add clinical labels only for explicit patient fields', () => {
+check('structured checks add clinical labels only for explicit patient fields (HARDSTOPS_STRICT=1)', () => strict(() => {
   for (const key of ['name', 'client', 'pt']) {
     assert.equal(checkObjectPatientData({ [key]: 'Example Product', notes: 'diagnosis discussion' }).blocked, false, key);
   }
@@ -299,7 +355,7 @@ check('structured checks add clinical labels only for explicit patient fields', 
     { 'patient.name': 'Jane Citizen', notes: 'diagnosis discussion' },
     { given_name: 'Jane', notes: 'diagnosis discussion' },
   ]) assert.equal(checkObjectPatientData(patient).blocked, true);
-});
+}));
 
 check('an explicit synthetic source path is scoped to local fixture checks', () => {
   const text = 'Patient: Jane Citizen | UMRN: A1234567';

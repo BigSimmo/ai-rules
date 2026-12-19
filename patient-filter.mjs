@@ -123,6 +123,8 @@ const PATIENT_SCOPED_NAME_RE = /^(?:full[_. ]?)?name$/i;
 const SYNTHETIC_FIXTURE_PATH = String.raw`(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)`;
 
 function formatClinicalLeaf(keyPath, key, value) {
+  // A secret held under a secret-named key ({ password: "..." }) is read as an assignment so the core filter sees it.
+  if (typeof key === 'string' && SECRET_KEY_RE.test(key)) return `${key}=${JSON.stringify(String(value))}`;
   const patientScope = keyPath.slice(0, -1).some(part => /^(?:patients?|client|pt)$/i.test(part));
   if (patientScope && PATIENT_SCOPED_NAME_RE.test(key)) return `patient name: ${value}`;
   if (!EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
@@ -267,6 +269,130 @@ function findProximitySpans(spansA, spansB, maxDist) {
   return matched;
 }
 
+// --- Core content filter (Josh, 19 Dec 2026 13:51 AWST, "Keep mask and mail rule") ---------------------------
+// One content filter, the same on every route that screens content (shell, MCP tools, Paperclip, Colab, notifications,
+// Drive, Supermemory, extracted text, Hermes, cloud workers). It flags only:
+//   (a) secrets: passwords, private keys, bearer and provider tokens, JWTs, passwords inside URLs;
+//   (b) bank account and card numbers;
+//   (c) government ID numbers: tax file number (TFN), Medicare number, passport number;
+//   (d) a UMRN/MRN number next to a likely patient name (the paperclip_write name rule below; a bare number passes).
+// Clinical wording, WA Health mentions and name+DOB heuristics are no longer screened. The 'store_send' tier is this same
+// filter unless HARDSTOPS_STRICT=1, which brings back the older store_send patterns (the one-step undo).
+// Mirrors _core_* in ./patient_filter.py; tests/regression/core-filter-parity.mjs checks both.
+export const CORE_REASONS = Object.freeze({
+  secret: 'secret',
+  card: 'card_number',
+  bank: 'bank_account',
+  tfn: 'tax_file_number',
+  medicare: 'medicare_number',
+  passport: 'passport_number',
+});
+const CORE_NON_PATIENT_REASONS = new Set(Object.values(CORE_REASONS));
+
+export function coreFilterStrict(env = (typeof process !== 'undefined' ? process.env : {})) {
+  return String(env?.HARDSTOPS_STRICT ?? '').trim() === '1';
+}
+
+const CORE_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|\[[^\]]*removed\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passwd|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)$/i;
+// A value that names where the secret comes from (process.env.X, secrets.X, os.environ["X"], getSecret(...)) is not a secret.
+const CORE_REFERENCE_VALUE_RE = /^(?:(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env|secrets|vars|config|settings|self|this|ctx|context|req|request|args|options|opts|params)\b[.[(]|[A-Za-z_$][\w$.]*\()|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_/i;
+const CORE_PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?/g;
+const CORE_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,}|ntn_[A-Za-z0-9_-]{20,}|pcp_[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g;
+const CORE_JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
+const CORE_BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])/gi;
+const CORE_URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/gi;
+const CORE_ASSIGN_RE = /\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;"'`<>]+)/gi;
+const CORE_CLI_SECRET_RE = /--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;"'`<>]+)/gi;
+// Cursor and page tokens are not secrets.
+const CORE_NOT_SECRET_NAME_RE = /(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$/i;
+const CORE_CARD_RE = /(?<![\w.-])(?:(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011)(?:[ -]?\d{4}){3}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.\d)/g;
+const CORE_BSB_RE = /\bBSB\s*(?:no\.?|number|#)?\s*[:#-]?\s*\d{3}[- ]?\d{3}\b/gi;
+const CORE_ACCOUNT_RE = /\b(?:bank\s+)?(?:account|acct|a\/c)\s*(?:no\.?|num(?:ber)?|#)\s*[:#-]?\s*\d(?:[ -]?\d){5,11}\b/gi;
+const CORE_IBAN_RE = /\bIBAN\s*[:#-]?\s*[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/gi;
+const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?[:#-]?\s*\d{3}[ -]?\d{3}[ -]?\d{2,3}\b/gi;
+const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
+const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[A-Z]{1,2}\d{6,8}\b/gi;
+
+function unquote(raw) {
+  return (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
+}
+
+// A secret-store reference ("op://Vault/Item/field", "HermesSecrets/EDGE_HUB_KEY": a path ending in an UPPER_SNAKE
+// name) says where a secret lives; it is not the secret.
+const CORE_STORE_REF_RE = /^(?:op:\/\/.+|[A-Za-z][\w.-]*(?:\/[A-Za-z][\w.-]*)*\/[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)$/;
+function isSecretValue(val, minLen) {
+  return val.length >= minLen && !CORE_PLACEHOLDER_RE.test(val) && !CORE_REFERENCE_VALUE_RE.test(val) && !CORE_STORE_REF_RE.test(val);
+}
+
+function luhnOk(digits) {
+  let sum = 0;
+  let dbl = false;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    let d = digits.charCodeAt(i) - 48;
+    if (dbl) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+    dbl = !dbl;
+  }
+  return digits.length >= 13 && sum % 10 === 0;
+}
+
+function matchAllSpans(re, text, keep = () => true) {
+  const out = [];
+  re.lastIndex = 0;
+  for (const m of text.matchAll(re)) if (keep(m)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
+/** Spans of core (non-patient) content: { reason: [[start, end], ...] }. Patient names and numbers are handled by the tiers. */
+export function findCoreSpans(text) {
+  const out = {};
+  if (typeof text !== 'string' || !text) return out;
+  const add = (reason, spans) => { if (spans.length) (out[reason] ??= []).push(...spans); };
+  add(CORE_REASONS.secret, [
+    ...matchAllSpans(CORE_PEM_RE, text),
+    ...matchAllSpans(CORE_PROVIDER_TOKEN_RE, text),
+    ...matchAllSpans(CORE_JWT_RE, text),
+    ...matchAllSpans(CORE_BEARER_RE, text, m => isSecretValue(m[1], 16)),
+    ...matchAllSpans(CORE_URL_PASSWORD_RE, text, m => isSecretValue(m[1], 3)),
+    ...matchAllSpans(CORE_ASSIGN_RE, text, m => !CORE_NOT_SECRET_NAME_RE.test(m[1]) && isSecretValue(unquote(m[2]), 8)),
+    ...matchAllSpans(CORE_CLI_SECRET_RE, text, m => { const v = unquote(m[1]); return !v.startsWith('-') && isSecretValue(v, 6); }),
+  ]);
+  add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => luhnOk(m[0].replace(/\D/g, ''))));
+  add(CORE_REASONS.bank, [...matchAllSpans(CORE_BSB_RE, text), ...matchAllSpans(CORE_ACCOUNT_RE, text), ...matchAllSpans(CORE_IBAN_RE, text)]);
+  add(CORE_REASONS.tfn, matchAllSpans(CORE_TFN_RE, text));
+  add(CORE_REASONS.medicare, matchAllSpans(CORE_MEDICARE_RE, text));
+  add(CORE_REASONS.passport, matchAllSpans(CORE_PASSPORT_RE, text));
+  return out;
+}
+
+// Object keys whose string value is itself a secret ({ password: "..." }, { api_key: "..." }).
+const SECRET_KEY_RE = /^(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer)$/i;
+
+/** Plain words for a list of filter reasons, for refusal messages. */
+export function describeFilterReasons(reasons = []) {
+  const words = {
+    secret: 'a secret (password, key or token)',
+    card_number: 'a card number',
+    bank_account: 'a bank account number',
+    tax_file_number: 'a tax file number',
+    medicare_number: 'a Medicare number',
+    passport_number: 'a passport number',
+  };
+  const parts = [];
+  let patient = false;
+  for (const r of reasons) {
+    if (words[r]) parts.push(words[r]);
+    else patient = true;
+  }
+  if (patient) parts.unshift('a UMRN/MRN number next to a likely patient name');
+  return [...new Set(parts)].join(', ') || 'protected details';
+}
+
+/** True when any reason is a core non-patient reason (a secret, card, bank or ID number). */
+export function hasCoreNonPatientReason(reasons = []) {
+  return reasons.some(r => CORE_NON_PATIENT_REASONS.has(r));
+}
+
 // --- paperclip_write tier -------------------------------------------------------------------------------
 // Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
 // but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
@@ -401,10 +527,13 @@ function mapViewSpans(spans, map, originalLength) {
 }
 
 // Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
-const PP_LOWER_WORD = "[a-z][a-z'’-]{1,24}";
+const PP_LOWER_WORD = "[a-z][a-z\u00df-\u00ff'’-]{1,24}";
+// Later words may carry Latin accents or a capital ("patient: jane García"), so the label rule matches what the
+// older store_send patterns caught (josh, 19 Dec 2026 core filter). The first word stays lower-case.
+const PP_LATER_WORD = "[a-zA-Z\u00c0-\u00ff][a-z\u00df-\u00ff'’-]{1,24}";
 // The hyphen in the software term is not a record label separator. Keep scanning the remaining text.
 const PAPERCLIP_LOWER_LABEL_RE = new RegExp(
-  `\\b(?!client-side rendering(?:[ \\t]|$))(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LOWER_WORD}){1,2})(?![A-Za-z])`,
+  `\\b(?!client-side rendering(?:[ \\t]|$))(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LATER_WORD}){1,2})(?![A-Za-z\\u00c0-\\u00ff])`,
   'g',
 );
 function paperclipLowerLabelSpans(text) {
@@ -449,6 +578,29 @@ function paperclipNameSpans(text) {
   return spans;
 }
 
+// A labelled UMRN/MRN/URN directly after two name-like words ("jane citizen umrn a1234567", "J. Citizen UMRN A1234567",
+// "jane citizen | mrn: 1234567" from an object's sibling fields) is a name next to a hospital number whatever the case,
+// so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
+// the pair must open the text or follow a separator.
+const NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}";
+const NB_SP = '[ \\t\\u00a0\\u2000-\\u200a\\u202f\\u3000]';
+const NAME_BEFORE_LABEL_RE = new RegExp(`[\\n|,;:(\\[]${NB_SP}*(?:([A-Za-z])\\.${NB_SP}*(${NB_WORD})|(${NB_WORD})${NB_SP}+(${NB_WORD}))${NB_SP}*[,;|:(/."'>-]*${NB_SP}*$`);
+function labelledUmrnAfterNameSpans(text, labelledSpans) {
+  const out = [];
+  for (const [st, en] of labelledSpans) {
+    // The pair must open the text or follow a separator, so "word word UMRN 1234567" mid-sentence is not a name.
+    const from = Math.max(0, st - 60);
+    const m = NAME_BEFORE_LABEL_RE.exec((from === 0 ? '\n' : '\u0001') + text.slice(from, st));
+    if (!m) continue;
+    const words = m[1] ? [m[2]] : [m[3], m[4]];
+    // Two words count as a name when both start in the same case ("jane citizen", "Jane Citizen"); a mixed pair such
+    // as "Ticket mentions" is ordinary prose.
+    if (!m[1] && /[A-Z]/.test(m[3][0]) !== /[A-Z]/.test(m[4][0])) continue;
+    if (words.every((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) out.push([st, en]);
+  }
+  return out;
+}
+
 const READ_LABEL_WORDS = new Set(
   [...PP_TITLES, ...PP_LABELS.flatMap((l) => l.split(' ')), 'Fwd', 'Fw', 'From', 'To', 'Attn'].map((w) => w.toLowerCase()),
 );
@@ -489,7 +641,10 @@ function evaluateText(text, tier, spec) {
     };
   }
 
-  if (normalizedTier === PAPERCLIP_WRITE_TIER) {
+  // Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
+  const legacyStoreSend = normalizedTier === 'store_send' && coreFilterStrict();
+  const coreTier = normalizedTier !== 'read';
+  if (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend)) {
     // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
     // everything the read tier blocks, so it never allows what the read tier would refuse.
     const prox = [];
@@ -500,10 +655,19 @@ function evaluateText(text, tier, spec) {
         ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
       ];
       if (!umrnSpans.length) continue;
+      // Next to a broad (unlabelled) name guess, a bare id that starts with a lower-case hex letter (a-f) is skipped:
+      // a short commit or object id such as "d6628497" near two capitalised words is not a UMRN. Next to a labelled
+      // patient name any id still counts (josh, 19 Dec 2026 core filter).
+      const broadUmrns = [
+        ...findSpans(c.umrnRe, vt).filter(([st]) => !/[a-f]/.test(vt[st])),
+        ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
+      ];
       const readNames = findSpans(c.patientNameRe, vt);
       prox.push(...mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
-        ...findProximitySpans(umrnSpans, [...paperclipNameSpans(vt), ...paperclipLowerLabelSpans(vt)], PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(broadUmrns, paperclipNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(umrnSpans, paperclipLowerLabelSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...labelledUmrnAfterNameSpans(vt, c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
       ], view.map, text.length));
     }
     if (prox.length) {
@@ -512,6 +676,7 @@ function evaluateText(text, tier, spec) {
     }
   }
 
+  // store_send keeps inheriting the read-tier name+UMRN check in both modes, so the shared filter never allows what main blocked.
   const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
   if (runRead) {
     const umrnSpans = [
@@ -547,7 +712,14 @@ function evaluateText(text, tier, spec) {
     }
   }
 
-  if (normalizedTier === 'store_send') {
+  if (coreTier) {
+    for (const [reason, found] of Object.entries(findCoreSpans(text))) {
+      reasons.push(reason);
+      spans.push(...found);
+    }
+  }
+
+  if (legacyStoreSend) {
     for (const pat of c.patterns) {
       if (pat.keywordRe && !pat.keywordRe.test(text)) continue;
       const found = findSpans(pat.re, text);
@@ -751,6 +923,14 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec, sourc
 // tool call (Claude Code `updatedInput`), only the matched name and number are replaced and the rest of the write
 // goes through; hosts that can only allow or deny refuse instead. Mirrors redact_object_patient_data in patient_filter.py.
 export const PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER;
+// The core filter by name: the same verdict every route gets (Josh, 19 Dec 2026 13:51 AWST).
+export const CORE_FILTER_TIER = PAPERCLIP_WRITE_TIER;
+export function checkCoreContent(text) {
+  return checkPatientData(text, { tier: CORE_FILTER_TIER });
+}
+export function checkObjectCoreContent(value) {
+  return checkObjectPatientData(value, { tier: CORE_FILTER_TIER });
+}
 export const PATIENT_MASK = '[patient details removed]';
 const IDENTIFIER_KEY_RE = /^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$/i;
 // Fields that hold a person's name outright (`patient_name`, `name`, `full_name`, `patient`).
@@ -790,6 +970,8 @@ function maskIdentifiers(text, c, replacement) {
 export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK } = {}) {
   const first = checkObjectPatientData(value, { tier, spec });
   if (!first.blocked) return { value, changed: false, blocked: false, reasons: [] };
+  // Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
+  if (hasCoreNonPatientReason(first.reasons)) return { value, changed: false, blocked: true, reasons: first.reasons };
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   // Pass 1: mask the matched name and number inside each text field.

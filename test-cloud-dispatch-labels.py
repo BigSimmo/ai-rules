@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import re
 import sys
@@ -53,6 +54,7 @@ class CloudDispatchLabelTests(unittest.TestCase):
         for case in CASES["cases"]:
             self.assertEqual(cdl.first_blocking(case["text"], pats), case["expect"], msg=case["text"])
 
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # older rule; the default is the core filter (19 Dec 2026)
     def test_every_fallback_pattern_still_blocks_plain_hits(self) -> None:
         samples = {
             "paperclip_token": "use pcp_abc", "bearer_literal": "Bearer abcdef123456",
@@ -66,10 +68,13 @@ class CloudDispatchLabelTests(unittest.TestCase):
             self.assertIn(name, samples, msg=f"add a sample for {name}")
             self.assertEqual(scf.check_sensitive(samples[name], ROOT / "missing.py"), name)
 
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # older rule; the default is the core filter (19 Dec 2026)
     def test_sync_check_allows_exclusion_rule(self) -> None:
         self.assertIsNone(scf.check_sensitive("No patient content, UMRN lists or secrets in any report.", ROOT / "missing.py"))
         self.assertEqual(scf.check_sensitive("The UMRN list is draft-only.", ROOT / "missing.py"), "patient_umrn")
 
+    # Josh, 13 Dec 2026 (batch A): kept as the HARDSTOPS_STRICT=1 undo.
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # older rule; the default is the core filter (19 Dec 2026)
     # Josh, 13 Dec 2026 (batch A): bare WA Health / Medicare mentions go to cloud agents; the domain, UMRN and IHI rules stay.
     def test_bare_wa_health_and_medicare_labels_no_longer_block(self) -> None:
         for text in ("WA Health mail is draft-only.", "Summarise WA Health roster changes.", "Medicare rebate item numbers for review."):
@@ -79,12 +84,22 @@ class CloudDispatchLabelTests(unittest.TestCase):
         self.assertEqual(scf.check_sensitive("see jo@health.wa.gov.au", ROOT / "missing.py"), "wa_health_domain")
         self.assertEqual(scf.check_sensitive("UMRN 1234567", ROOT / "missing.py"), "patient_umrn")
 
+    # Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): by default the WA Health domain, UMRN and IHI
+    # label rules no longer block cloud dispatch; the secret rules still do.
+    def test_core_filter_default_drops_domain_umrn_ihi_rules(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HARDSTOPS_STRICT", None)
+            for text in ("see jo@health.wa.gov.au", "UMRN 1234567", "IHI number 8003", "The UMRN list is draft-only."):
+                self.assertIsNone(scf.check_sensitive(text, ROOT / "missing.py"), msg=text)
+            self.assertEqual(scf.check_sensitive("use pcp_abc", ROOT / "missing.py"), "paperclip_token")
+
     def test_upstream_duplicate_pattern_gets_same_treatment(self) -> None:
         upstream = scf._FALLBACK_SENSITIVE_PATTERNS + [("patient_umrn", re.compile(r"umrn", re.I))]
         with mock.patch.object(scf, "load_sensitive_patterns", return_value=upstream):
             self.assertIsNone(scf.check_sensitive("Exclude UMRN lists."))
             self.assertEqual(scf.check_sensitive("UMRN roster"), "patient_umrn")
 
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # older rule; the default is the core filter (19 Dec 2026)
     def test_missing_module_stays_strict(self) -> None:
         with mock.patch.object(scf, "_label_context_module", return_value=None):
             self.assertEqual(scf.check_sensitive("Exclude UMRN lists.", ROOT / "missing.py"), "patient_umrn")
