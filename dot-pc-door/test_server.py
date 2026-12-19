@@ -415,7 +415,8 @@ class ProfileTests(PcLocalBase):
         clin.mkdir()
         (clin / "a.txt").write_text("x", encoding="utf-8")
         d2 = self.door(clinical_roots=[str(clin)], owner_run_command=True)
-        self.assertTrue(d2.secret_command(f'type "{clin}\\a.txt"'))
+        if not POSIX:
+            self.assertTrue(d2.secret_command(f'type "{clin}\\a.txt"'))
         self.assertTrue(d2.secret_command(f"type '{clin}/a.txt'"))
         self.assertTrue(d2.secret_command(f"type {clin}/a.txt"))
         self.assertFalse(d2.secret_command(f'type "{self.root}/plain file.txt"'))
