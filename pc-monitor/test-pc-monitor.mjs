@@ -526,7 +526,7 @@ test('HTTP stateless MCP 2026-07-28: no session needed, an obsolete session id i
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const rpc = (msg, headers = {}) => fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { ...auth, ...headers }, body: JSON.stringify(msg) });
   try {
-    assert.equal(PROTOCOL_VERSIONS[0], '2026-07-28');
+    assert.equal(PROTOCOL_VERSIONS[0], '2025-11-25');
     const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2026-07-28' } });
     assert.equal(init.status, 200);
     assert.equal((await init.json()).result.protocolVersion, '2026-07-28');

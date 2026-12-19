@@ -30,7 +30,9 @@ import { createMonitor } from './core.mjs';
 
 export const DEFAULT_PORT = 8752;
 // 2026-07-28 is stateless MCP: tools/list, tools/call and ping need no session, and an unknown session id is ignored.
-export const PROTOCOL_VERSIONS = ['2026-07-28', '2025-06-18', '2025-03-26', '2024-11-05'];
+export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2026-07-28'];
+// Unknown/newer client versions get this widely accepted fallback, never the newest one (clients reject versions they do not know).
+export const FALLBACK_PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'pc-monitor', version: '1.0.0' };
 const MASK = '[patient details removed]';
 
@@ -51,7 +53,7 @@ export async function handleRpc(monitor, msg, ctx = {}) {
   if (method === 'initialize') {
     if (params?.clientInfo?.name && CALLER_RE.test(params.clientInfo.name)) ctx.clientName = params.clientInfo.name;
     const asked = params?.protocolVersion;
-    return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO });
+    return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : FALLBACK_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') {
