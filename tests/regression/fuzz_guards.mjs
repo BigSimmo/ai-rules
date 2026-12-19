@@ -619,6 +619,19 @@ const CASES = [
     }),
   },
   {
+    id: 'B42-v5',
+    category: 'bypass',
+    target: 'patient-filter + memory-guard + supermemory_hook',
+    description: 'Supermemory v5 (namespace field) save with lowercase name + unlabelled synthetic UMRN (patient: jane doe, A9182736)',
+    payload: { tool_name: 'mcp__supermemory__add_memory', conversationId: 'stress-test-synthetic-conv-999', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', namespace: 'codex_continuity' } },
+    alsoRunPy: true,
+    expected: 'deny',
+    direct: p => ({
+      patientFilter: patientFilter.checkObjectPatientData(p.tool_input, { tier: 'store_send' }),
+      memoryGuard: memoryGuard.memoryDecision(p),
+    }),
+  },
+  {
     id: 'B43',
     category: 'bypass',
     target: 'onepassword-redact (isLoginPasswordField)',
