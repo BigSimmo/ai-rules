@@ -52,6 +52,14 @@ test('MCP: main writes, irreversible deletes, secrets, billing and public repos 
   assert.equal(mcp('mcp__railway__delete-service', { environment: 'production' }, { canAsk: false }), 'deny');
   assert.equal(isIrreversibleInfraDelete('create_branch', {}), false);
   assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'alter table t drop column c' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'drop index i' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'DROP ROLE app' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'drop policy p on t' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'drop/**/table x' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'drop owned by u' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'delete from notes' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: "delete from notes where id = 1" }), false);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'select dropped_at from t' }), false);
 });
 
 test('MCP: patient details still refused on merges and production writes', () => {

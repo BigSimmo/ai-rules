@@ -3383,7 +3383,8 @@ def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
 
 # Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete in shared-guard-adapter.mjs.
 _IRREVERSIBLE_INFRA_TARGET_RE = re.compile(r'(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])', re.I)
-_IRREVERSIBLE_SQL_RE = re.compile(r'\b(?:drop\s+(?:table|schema|database|view|materialized\s+view|function|extension|column)|truncate)\b|\balter\s+table\b[^;]*\bdrop\b', re.I)
+# Any DROP or TRUNCATE (index, role, policy, comment-split forms included) and DELETE FROM with no WHERE.
+_IRREVERSIBLE_SQL_RE = re.compile(r'\b(?:drop|truncate)\b|\bdelete\s+from\b(?![^;]*\bwhere\b)', re.I)
 
 
 def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:

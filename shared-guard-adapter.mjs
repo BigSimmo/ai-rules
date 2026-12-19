@@ -2022,7 +2022,8 @@ export function strictHardstops(env = process.env) {
 // Deletes that cannot be undone stay Josh's even under full autonomy: deleting a service, project, database, volume, bucket,
 // worker or zone, and SQL that drops or truncates. Ordinary row writes, deploys and migrations without DROP/TRUNCATE pass.
 const IRREVERSIBLE_INFRA_TARGET_RE = /(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])/i;
-const IRREVERSIBLE_SQL_RE = /\b(?:drop\s+(?:table|schema|database|view|materialized\s+view|function|extension|column)|truncate)\b|\balter\s+table\b[^;]*\bdrop\b/i;
+// Any DROP or TRUNCATE (index, role, policy, comment-split forms included) and DELETE FROM with no WHERE.
+const IRREVERSIBLE_SQL_RE = /\b(?:drop|truncate)\b|\bdelete\s+from\b(?![^;]*\bwhere\b)/i;
 export function isIrreversibleInfraDelete(target, innerArgs = {}) {
   const t = String(target || '');
   if (['delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'].includes(t)) return false;
