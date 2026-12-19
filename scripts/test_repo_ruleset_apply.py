@@ -189,6 +189,13 @@ class RulesetApplyTests(unittest.TestCase):
         for good in ["ai-rules", "agent_estate", "repo.v2"]:
             self.assertTrue(R._valid_repo(good), good)
 
+    def test_dot_and_flag_like_repo_names_refused(self):
+        # "." / ".." are path traversal; a leading "-" would be read as a gh/CLI flag (e.g. "--dry-run").
+        for bad in [".", "..", "-x", "--dry-run", "-"]:
+            self.assertFalse(R._valid_repo(bad), bad)
+        for good in ["agent-estate", "ai-rules", "a.b_c-d"]:
+            self.assertTrue(R._valid_repo(good), good)
+
     def test_default_backup_dir_outside_checkout(self):
         repo_root = Path(R.__file__).resolve().parent.parent
         self.assertFalse(Path(R.DEFAULT_BACKUP_DIR).resolve().is_relative_to(repo_root))
