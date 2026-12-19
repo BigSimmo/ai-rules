@@ -1,8 +1,15 @@
+import os
 import pathlib
 import tempfile
 import unittest
 
 import hardstops
+
+# JOSA-999 I89: scrub the runner's own agent markers so prod-window cases do not depend on who runs the suite.
+for _marker in hardstops.AGENT_ENV_MARKERS:
+    os.environ.pop(_marker, None)
+# The verifier lets the host's prod-approval.key file override the test key; point it at a path that does not exist.
+os.environ["HERMES_PROD_KEY_FILE"] = os.path.join(tempfile.gettempdir(), "josa-999-no-such-prod-approval.key")
 
 SECRET = "synthetic-test-hmac-key-not-real"
 JOSH_ID = "999000111"

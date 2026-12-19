@@ -85,7 +85,7 @@ t('key and state paths cannot be moved outside tests', () => {
 const installRoot = path.join(tmp, 'AgentAdminBroker');
 mkdirSync(path.join(installRoot, 'scripts', 'admin-broker'), { recursive: true });
 copyFileSync(path.join(here, 'hardstops.mjs'), path.join(installRoot, 'hardstops.mjs'));
-for (const f of ['admin-core.mjs', 'admin-audit.mjs', 'admin.mjs']) copyFileSync(path.join(here, 'scripts', 'admin-broker', f), path.join(installRoot, 'scripts', 'admin-broker', f));
+for (const f of ['admin-core.mjs', 'admin-audit.mjs', 'owner-record.mjs', 'admin.mjs']) copyFileSync(path.join(here, 'scripts', 'admin-broker', f), path.join(installRoot, 'scripts', 'admin-broker', f));
 copyFileSync(path.join(here, 'scripts', 'admin-broker', 'run-broker.cmd'), path.join(installRoot, 'run-broker.cmd'));
 const inst = await import(pathToFileURL(path.join(installRoot, 'scripts', 'admin-broker', 'admin-core.mjs')).href);
 t('installed copy ignores ProgramData, LOCALAPPDATA and test overrides (#313 finding 3)', () => {
