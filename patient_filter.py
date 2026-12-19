@@ -696,8 +696,9 @@ _PAPERCLIP_LOWER_LABEL_RE = re.compile(
 # so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
 # the pair must open the text or follow a separator.
 _NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}"
+_NB_SP = '[ \t\u00a0\u2000-\u200a\u202f\u3000]'
 _NAME_BEFORE_LABEL_RE = re.compile(
-    r'[\n|,;:(\[][ \t]*(?:([A-Za-z])\.[ \t]*(' + _NB_WORD + r')|(' + _NB_WORD + r')[ \t]+(' + _NB_WORD + r'))[ \t]*[,;|:-]?[ \t]*$'
+    r'[\n|,;:(\[]' + _NB_SP + r'*(?:([A-Za-z])\.' + _NB_SP + r'*(' + _NB_WORD + r')|(' + _NB_WORD + r')' + _NB_SP + r'+(' + _NB_WORD + r'))' + _NB_SP + r'*[,;|:(/."\'>-]*' + _NB_SP + r'*\Z'
 )
 
 

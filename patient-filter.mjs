@@ -583,7 +583,8 @@ function paperclipNameSpans(text) {
 // so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
 // the pair must open the text or follow a separator.
 const NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}";
-const NAME_BEFORE_LABEL_RE = new RegExp(`[\\n|,;:(\\[][ \\t]*(?:([A-Za-z])\\.[ \\t]*(${NB_WORD})|(${NB_WORD})[ \\t]+(${NB_WORD}))[ \\t]*[,;|:-]?[ \\t]*$`);
+const NB_SP = '[ \\t\\u00a0\\u2000-\\u200a\\u202f\\u3000]';
+const NAME_BEFORE_LABEL_RE = new RegExp(`[\\n|,;:(\\[]${NB_SP}*(?:([A-Za-z])\\.${NB_SP}*(${NB_WORD})|(${NB_WORD})${NB_SP}+(${NB_WORD}))${NB_SP}*[,;|:(/."'>-]*${NB_SP}*$`);
 function labelledUmrnAfterNameSpans(text, labelledSpans) {
   const out = [];
   for (const [st, en] of labelledSpans) {

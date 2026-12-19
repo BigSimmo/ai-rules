@@ -220,9 +220,8 @@ def _patient_identifier_hit(text):
         res = _pf.check_patient_data(text or "", tier="paperclip_write")
         return "patient_identifier" if res.get("blocked") else None
     except Exception:
-        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
-            return "patient_filter_unavailable"
-        return None
+        # Fail closed (owner, 19 Dec 2026): if the shared check itself errors, nothing goes to the cloud.
+        return "patient_filter_unavailable"
 
 
 def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> str | None:

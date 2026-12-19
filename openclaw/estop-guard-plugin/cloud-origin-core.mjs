@@ -277,5 +277,8 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
   const full = extra.length ? `${base} ${extra.join(' ')}` : base;
   const hits = coreInCommand(full);
   if (hits.length) return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
+  // The shared content filter also reads the command text (secrets; a name next to a UMRN/MRN), JOSA-953 review.
+  const content = coreContent({ command: full }, 'this command');
+  if (content) return content;
   return sharedHardstops(full, tool);
 }

@@ -578,6 +578,29 @@ function paperclipNameSpans(text) {
   return spans;
 }
 
+// A labelled UMRN/MRN/URN directly after two name-like words ("jane citizen umrn a1234567", "J. Citizen UMRN A1234567",
+// "jane citizen | mrn: 1234567" from an object's sibling fields) is a name next to a hospital number whatever the case,
+// so it stays blocked on the Paperclip and store_send routes (review fix, JOSA-953 c). Stoplisted words never count, and
+// the pair must open the text or follow a separator.
+const NB_WORD = "[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’-]{1,24}";
+const NB_SP = '[ \\t\\u00a0\\u2000-\\u200a\\u202f\\u3000]';
+const NAME_BEFORE_LABEL_RE = new RegExp(`[\\n|,;:(\\[]${NB_SP}*(?:([A-Za-z])\\.${NB_SP}*(${NB_WORD})|(${NB_WORD})${NB_SP}+(${NB_WORD}))${NB_SP}*[,;|:(/."'>-]*${NB_SP}*$`);
+function labelledUmrnAfterNameSpans(text, labelledSpans) {
+  const out = [];
+  for (const [st, en] of labelledSpans) {
+    // The pair must open the text or follow a separator, so "word word UMRN 1234567" mid-sentence is not a name.
+    const from = Math.max(0, st - 60);
+    const m = NAME_BEFORE_LABEL_RE.exec((from === 0 ? '\n' : '\u0001') + text.slice(from, st));
+    if (!m) continue;
+    const words = m[1] ? [m[2]] : [m[3], m[4]];
+    // Two words count as a name when both start in the same case ("jane citizen", "Jane Citizen"); a mixed pair such
+    // as "Ticket mentions" is ordinary prose.
+    if (!m[1] && /[A-Z]/.test(m[3][0]) !== /[A-Z]/.test(m[4][0])) continue;
+    if (words.every((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) out.push([st, en]);
+  }
+  return out;
+}
+
 const READ_LABEL_WORDS = new Set(
   [...PP_TITLES, ...PP_LABELS.flatMap((l) => l.split(' ')), 'Fwd', 'Fw', 'From', 'To', 'Attn'].map((w) => w.toLowerCase()),
 );
@@ -642,7 +665,9 @@ function evaluateText(text, tier, spec) {
       const readNames = findSpans(c.patientNameRe, vt);
       prox.push(...mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
-        ...findProximitySpans(broadUmrns, [...paperclipNameSpans(vt), ...paperclipLowerLabelSpans(vt)], PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(broadUmrns, paperclipNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(umrnSpans, paperclipLowerLabelSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...labelledUmrnAfterNameSpans(vt, c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
       ], view.map, text.length));
     }
     if (prox.length) {
@@ -651,7 +676,8 @@ function evaluateText(text, tier, spec) {
     }
   }
 
-  const runRead = normalizedTier === 'read' || (legacyStoreSend && c.inheritsReadTier);
+  // store_send keeps inheriting the read-tier name+UMRN check in both modes, so the shared filter never allows what main blocked.
+  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
