@@ -162,6 +162,45 @@ class PullTests(unittest.TestCase):
     def test_refuses_when_not_tip_of_main(self):
         self.publish(tip='f' * 40); self.refused('not the tip of main')
 
+    # ---- J1 (JOSA-1018): canary health check and automatic roll-back
+    HEALTH = 'echo run >> "$CLOUD_RULES_STATE/health.log"; ! grep -q BROKEN "$CLOUD_RULES_TARGET_DIR/core.md"'
+
+    def run_health(self, *args):
+        env = dict(os.environ, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
+                   CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
+                   CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost', CLOUD_RULES_HEALTH_CMD=self.HEALTH)
+        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=env)
+
+    def commit_core(self, text):
+        (self.work / 'core.md').write_text(text); git(self.work, 'commit', '-qam', text.strip()); return self.publish()
+
+    def test_healthy_change_stays_installed(self):
+        self.publish(); self.assertEqual(self.run_health().returncode, 0)
+        self.commit_core('core v2\n'); r = self.run_health(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n'); self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_broken_change_rolls_itself_back_and_is_not_retried(self):
+        self.publish(); self.run_health()
+        good = self.receipt()['commit']
+        bad = self.commit_core('core BROKEN\n')
+        r = self.run_health(); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')  # restored
+        rc = self.receipt(); self.assertEqual((rc['status'], rc['bad_commit'], rc['commit']), ('rolled-back', bad, good))
+        self.assertIn(bad, (self.state / 'bad-commits').read_text().split())
+        self.assertFalse((self.state / 'HOLD').exists())  # keeps pulling later commits, no manual resume
+        runs = (self.state / 'health.log').read_text().count('run')
+        r = self.run_health(); self.assertEqual(r.returncode, 1)  # same commit is not installed again
+        self.assertEqual((self.state / 'health.log').read_text().count('run'), runs)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.run_health('--status').returncode, 1)  # reported as stale/rolled back
+        self.commit_core('core v3\n'); r = self.run_health(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v3\n'); self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_broken_first_install_is_removed(self):
+        self.publish(); self.commit_core('core BROKEN\n')
+        self.assertEqual(self.run_health().returncode, 1)
+        self.assertFalse((self.target / 'core.md').exists()); self.assertEqual(self.receipt()['status'], 'rolled-back')
+
     def test_status_without_receipt_is_stale(self):
         self.assertEqual(self.run_sh('--status').returncode, 2)
 

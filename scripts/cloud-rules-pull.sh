@@ -16,6 +16,10 @@
 #   CLOUD_RULES_TARGETS      optional file of "<repo path> <absolute destination>" lines overriding the default
 #                            destination for single files (blank lines and # comments ignored)
 #   CLOUD_RULES_MAX_AGE_HOURS  --status reports stale beyond this receipt age (default 2)
+#   CLOUD_RULES_HEALTH_CMD   optional canary check run (bash -c) after an install; exit 0 = healthy. On failure the files are
+#                            restored from the backup, the commit is listed in $STATE/bad-commits (never retried) and the
+#                            receipt says rolled-back. Later commits still install. Sees CLOUD_RULES_{STATE,TARGET_DIR,HOST,COMMIT}.
+#   CLOUD_RULES_HEALTH_TIMEOUT  seconds allowed for the health check (default 120; a timeout counts as failure)
 #   CLOUD_RULES_REPO         owner/name (default BigSimmo/ai-rules)
 #   CLOUD_RULES_REMOTE       git URL (default https://github.com/$CLOUD_RULES_REPO)
 #   CLOUD_RULES_API          API base (default https://api.github.com)
@@ -36,12 +40,14 @@ TARGET_DIR="${CLOUD_RULES_TARGET_DIR:-/opt/ai-rules}"
 TARGETS="${CLOUD_RULES_TARGETS:-}"
 HOST="${CLOUD_RULES_HOST:-$(hostname)}"
 MAX_AGE_H="${CLOUD_RULES_MAX_AGE_HOURS:-2}"
+HEALTH_CMD="${CLOUD_RULES_HEALTH_CMD:-}"
+HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
 CLONE="$STATE/clone"
 RECEIPT="$STATE/receipt.json"
 MODE=pull
 case "${1:-}" in
   "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
@@ -90,7 +96,10 @@ import json, sys, os
 path, status, commit, manifest, files, host, ts, extra = sys.argv[1:9]
 prev = json.load(open(path)) if os.path.exists(path) else {}
 r = dict(prev)
-r.update(schema=1, host=host, status=status, commit=commit or prev.get('commit', ''),
+rb = status == 'rolled-back'  # a rolled-back commit is recorded as bad_commit; commit stays the one still installed
+if rb:
+    r['bad_commit'] = commit
+r.update(schema=1, host=host, status=status, commit=prev.get('commit', '') if rb else commit or prev.get('commit', ''),
          manifest_sha256=manifest or prev.get('manifest_sha256', ''), checked_utc=ts,
          hold=os.path.exists(os.path.join(os.path.dirname(path), 'HOLD')))
 if status in ('installed', 'verified-unchanged'):
@@ -103,6 +112,8 @@ if status == 'installed':
     r['files'] = json.load(open(files))
     r['backup'] = json.loads(extra).get('backup')
     r['verification'] = json.loads(extra).get('verification')
+    r['health'] = json.loads(extra).get('health')
+    r.pop('bad_commit', None)
 r.setdefault('installed_utc', ts if status == 'installed' else '1970-01-01T00:00:00Z')
 if status not in ('installed', 'unchanged'):
     r['last_error'] = extra
@@ -126,11 +137,16 @@ if [ "$MODE" = undo ]; then
 fi
 
 # ---------------------------------------------------------------- fetch main
+BAD="$STATE/bad-commits"
 fail() { log "REFUSED: $*"; write_receipt refused "${SHA:-}" "${LOCAL_MANIFEST:-}" "" "$*"; exit 1; }
 if [ ! -d "$CLONE/.git" ]; then git clone -q --no-checkout --filter=blob:none "$REMOTE" "$CLONE" 2>/dev/null || git clone -q --no-checkout "$REMOTE" "$CLONE" || { write_receipt fetch-failed "" "" "" "clone failed"; log "clone failed"; exit 1; }; fi
 git -C "$CLONE" remote set-url origin "$REMOTE"
 git -C "$CLONE" fetch -q --force origin main || { write_receipt fetch-failed "" "" "" "fetch failed"; log "fetch failed"; exit 1; }
 SHA="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
+if [ "$MODE" = pull ] && [ -f "$BAD" ] && grep -qx "$SHA" "$BAD"; then
+  write_receipt rolled-back "$SHA" "" "" "commit failed the health check earlier; waiting for a newer commit"
+  log "main $SHA failed the health check earlier and was rolled back: not installing it again"; exit 1
+fi
 
 PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
 PREVCOMMIT="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$RECEIPT" 2>/dev/null || true)"
@@ -239,7 +255,20 @@ py - "$PLAN" > "$STAGE/files.json" <<'PY'
 import json, sys
 print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))
 PY
+# canary health check: a failure restores the backup, marks this commit bad and keeps later commits flowing
+HEALTH=none
+if [ -n "$HEALTH_CMD" ]; then
+  tmo=(); command -v timeout >/dev/null && tmo=(timeout "$HEALTH_TIMEOUT")
+  if CLOUD_RULES_STATE="$STATE" CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_HOST="$HOST" CLOUD_RULES_COMMIT="$SHA" \
+       "${tmo[@]}" bash -c "$HEALTH_CMD" >&2; then HEALTH=ok
+  else
+    CLOUD_RULES_ROLLBACK=1 "$0" --undo >/dev/null 2>&1
+    echo "$SHA" >> "$BAD"
+    write_receipt rolled-back "$SHA" "" "" "health check failed after installing $SHA; restored $BK"
+    log "HEALTH CHECK FAILED for $SHA: rolled back to the previous files; $SHA will not be retried"; exit 1
+  fi
+fi
 # keep the 20 newest backups
 ls -1d "$STATE"/backups/*/ 2>/dev/null | sort | head -n -20 | xargs -r rm -rf
-write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$BK\",\"verification\":$VERIFICATION}"
+write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$BK\",\"verification\":$VERIFICATION,\"health\":\"$HEALTH\"}"
 log "installed $SHA (manifest ${LOCAL_MANIFEST:0:12}); undo: $0 --undo"

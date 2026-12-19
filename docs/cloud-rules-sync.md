@@ -43,7 +43,9 @@ Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `
 
 ### Receipt and staleness
 
-`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state), `health` (`ok` or `none`), `bad_commit` (set while `rolled-back`) and `last_error`.
+
+**Canary health check and roll-back (JOSA-1018 J1).** Set `CLOUD_RULES_HEALTH_CMD` (for example a command that checks the agent loads the new rules) and the pull runs it after every install, with `CLOUD_RULES_HEALTH_TIMEOUT` seconds allowed (default 120). If it fails or times out the files are restored from that install's backup, the commit goes in `$STATE/bad-commits` and is never retried, and the receipt says `rolled-back` (reported STALE by `--status`). No hold is set: the next commit on `main` installs by itself. The command sees `CLOUD_RULES_STATE`, `CLOUD_RULES_TARGET_DIR`, `CLOUD_RULES_HOST` and `CLOUD_RULES_COMMIT`.
 
 Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
 
