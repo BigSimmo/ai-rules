@@ -24,7 +24,8 @@ const exec = c => { ran.push(c); return { code: 0, stdout: 'done', stderr: '' };
 // the file as it is now, the way an agent copies it from show.
 const shaOf = (id, e = env) => m.readRequestFile(id, e)?.requestSha256 ?? '';
 const apv = (id, key, o = {}) => m.approve(id, key, { requestSha256: shaOf(id, o.env ?? env), ...o });
-const aic = (id, o = {}) => m.approveInChat(id, { requestSha256: shaOf(id, o.env ?? env), ...o });
+// F230: the approving agent must be named and differ from the requester; helpers default to a second agent.
+const aic = (id, o = {}) => m.approveInChat(id, { requestSha256: shaOf(id, o.env ?? env), by: 'second-agent', ...o });
 
 t('plain admin command is accepted and filed', () => {
   const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'printer stuck', by: 'codex', env });
@@ -67,7 +68,7 @@ t('long commands are filed; only a chat approval (Josh reads it) keeps the lengt
   const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1', HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-2') };
   const r = m.createRequest('Write-Output ' + 'a'.repeat(m.MAX_COMMAND_CHARS + 10), { env: e2 });
   assert.ok(r.ok, r.reason);
-  const a = m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', env: e2 });
+  const a = m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', by: 'second-agent', env: e2 });
   assert.equal(a.ok, false);
   assert.match(a.reason, /longer than/);
 });
@@ -246,7 +247,7 @@ t('chat approval: his words in chat run the command once (no Telegram)', () => {
   assert.ok(r.ok, r.reason);
   assert.equal(aic(r.id, { quote: '', where: 'Claude app 20:00', env: e2 }).ok, false);
   assert.equal(aic(r.id, { quote: 'yes run it', where: '', env: e2 }).ok, false);
-  assert.ok(aic(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'claude', env: e2 }).ok);
+  assert.ok(aic(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'codex', env: e2 }).ok);
   const before = ran.length;
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, true);
@@ -393,14 +394,14 @@ t('card-tap quote (Josh, 14 Dec 2026) is accepted by approve-in-chat; an empty q
   const shown = m.readRequestFile(r.id, e).requestSha256;
   const quote = `[card card_abc123 2026-12-14 22:30 AWST] Run Restart-Service -Name Spooler (hash ${shown.slice(0, 12)})? -> Approve`;
   assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote: ' ', where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, false);
-  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote, where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, true);
+  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote, where: 'Claude app card, 2026-12-14 22:30 AWST', by: 'second-agent', env: e }).ok, true);
 });
 t('(a) request rewritten after show: approve-in-chat with the shown sha256 is refused', () => {
   const e = bindEnv();
   const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
   const shown = m.readRequestFile(r.id, e).requestSha256; // what admin.mjs show printed beside the command
   swap(e, r.id, 'Stop-Computer -Force');
-  const y = m.approveInChat(r.id, { requestSha256: shown, quote: 'yes', where: 'chat', env: e });
+  const y = m.approveInChat(r.id, { requestSha256: shown, quote: 'yes', where: 'chat', by: 'second-agent', env: e });
   assert.equal(y.ok, false);
   assert.match(y.reason, /changed since it was shown/);
   assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
@@ -507,7 +508,7 @@ t('(d) normal flow through the CLI: request, show, approve-in-chat --sha256, run
   assert.equal(shown.command, 'Restart-Service -Name Themes');
   assert.match(shown.request_sha256, /^[a-f0-9]{64}$/);
   assert.ok(filed.stdout.includes(shown.request_sha256));
-  const ok = admin('approve-in-chat', id, '--sha256', shown.request_sha256.toUpperCase(), '--quote', 'yes run it', '--where', 'Claude app, test');
+  const ok = admin('approve-in-chat', id, '--sha256', shown.request_sha256.toUpperCase(), '--quote', 'yes run it', '--where', 'Claude app, test', '--by', 'second-agent');
   assert.equal(ok.status, 0, ok.stdout);
   const appr = JSON.parse(readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${id}.json`), 'utf8'));
   assert.equal(appr.request_sha256, shown.request_sha256);
@@ -579,3 +580,31 @@ t('bad ids are rejected', () => {
   assert.equal(existsSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', '..')), true);
 });
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);
+
+t('F230: an agent cannot approve its own request in chat; a second agent can', () => {
+  const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-f230-a'), ADMIN_CHAT_APPROVALS: '1' };
+  mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true });
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'Claude-Code', env: e });
+  assert.ok(r.ok, r.reason);
+  const base = { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', env: e };
+  for (const by of ['Claude-Code', 'claude-code', '  CLAUDE-CODE ', '\u{1F4BB} claude-code']) {
+    const x = m.approveInChat(r.id, { ...base, by });
+    assert.equal(x.ok, false, by);
+    assert.match(x.reason, /self-approval/);
+  }
+  const none = m.approveInChat(r.id, { ...base });
+  assert.equal(none.ok, false);
+  assert.match(none.reason, /different agent/);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', r.id + '.json')), false);
+  assert.equal(m.approveInChat(r.id, { ...base, by: 'codex' }).ok, true);
+});
+t('F230: the signed approval also refuses the requester naming itself', () => {
+  const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-f230-b') };
+  mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true });
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'hermes', env: e });
+  assert.ok(r.ok, r.reason);
+  const x = m.approve(r.id, KEY, { requestSha256: r.requestSha256, by: 'Hermes', env: e });
+  assert.equal(x.ok, false);
+  assert.match(x.reason, /self-approval/);
+  assert.equal(m.approve(r.id, KEY, { requestSha256: r.requestSha256, by: 'claude', env: e }).ok, true);
+});

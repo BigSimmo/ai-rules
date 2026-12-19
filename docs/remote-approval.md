@@ -40,9 +40,9 @@ unchanged.
    which prints the id and `request_sha256` (the sha256 of the request file's exact bytes; `admin.mjs show <id>`
    prints the command and the same hash from one read). It shows Josh the exact command in the chat he is using
    (with the first 12 characters of the hash) and asks for his yes. On his yes it records his words and that hash:
-   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>"`
+   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>" --by <approving agent>`
    (Josh, 12 Dec 2026: no Telegram confirmations for any agent). Josh does nothing extra; if the request changed after
-   it was shown, approve-in-chat refuses and the agent shows it to him again. The broker accepts chat approvals while the admin-only
+   it was shown, approve-in-chat refuses and the agent shows it to him again. The approving agent must be a different agent from the one that filed the request (F230); the same name is refused as self-approval. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026. The

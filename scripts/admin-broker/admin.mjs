@@ -66,7 +66,7 @@ switch (cmd) {
   case 'approve':
   case 'deny': {
     if (isAgentEnv()) { print('REFUSED: only the Hermes /admin command can approve or deny.'); process.exit(2); }
-    const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY, { requestSha256: flag('--sha256') ?? '' }) : deny(rest[0]);
+    const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY, { requestSha256: flag('--sha256') ?? '', by: flag('--by') ?? '' }) : deny(rest[0]);
     print(r.ok ? `${cmd === 'approve' ? 'Approved' : 'Denied'} ${rest[0]}${cmd === 'approve' ? ' (runs within a minute)' : ''}.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
