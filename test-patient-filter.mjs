@@ -286,6 +286,8 @@ check('core filter: split objects get the core verdict by default', () => {
   assert.equal(checkObjectPatientData({ patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } }, { tier: 'store_send' }).blocked, true);
   assert.equal(checkObjectPatientData({ title: 'WA Health Handover SOP' }, { tier: 'store_send' }).blocked, false);
   assert.deepEqual(checkObjectPatientData({ password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
+  // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
+  assert.deepEqual(checkObjectPatientData({ my_app_prod_db_admin_password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });
 
 // Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.

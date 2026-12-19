@@ -566,7 +566,7 @@ export function findCoreSpans(text) {
 }
 
 // Object keys whose string value is itself a secret ({ password: "..." }, { api_key: "..." }).
-const SECRET_KEY_RE = /^(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)$/i;
+const SECRET_KEY_RE = /^(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)$/i;
 
 /** Plain words for a list of filter reasons, for refusal messages. */
 export function describeFilterReasons(reasons = []) {

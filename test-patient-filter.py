@@ -139,6 +139,8 @@ def main() -> int:
     check('core_split_name_dob_passes', pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'meta': {'dob': '01/02/1980'}}, tier='store_send')['blocked'] is False)
     check('core_split_name_umrn_blocks', pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'ref': {'umrn': 'A1234567'}}, tier='store_send')['blocked'] is True)
     check('core_secret_key_blocks', pf.check_object_patient_data({'password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
+    # Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
+    check('core_secret_long_key_blocks', pf.check_object_patient_data({'my_app_prod_db_admin_password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
     for _t, _r in (('Medicare 2950 12345 1', 'medicare_number'), ('TFN 123 456 782', 'tax_file_number'), ('Passport number PA1234567', 'passport_number'),
                    ('Card 4111 1111 1111 1111', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):
         check(f'core_flags_{_r}', _r in pf.check_patient_data(_t, tier='store_send')['reasons'], _t)
