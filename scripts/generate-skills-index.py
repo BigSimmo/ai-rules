@@ -157,10 +157,6 @@ def main(argv: list[str] | None = None) -> int:
         current = INDEX_PATH.read_text(encoding="utf-8").replace("\r\n", "\n")
         if current != rendered:
             print("DRIFT: skills/INDEX.md differs from generated output; run scripts/generate-skills-index.py", file=sys.stderr)
-            import difflib
-            diff = list(difflib.unified_diff(current.splitlines(), rendered.splitlines(), "skills/INDEX.md", "generated", lineterm="", n=0))
-            for line in [l for l in diff if l.startswith('+') and not l.startswith('+++')][:3] + [l for l in diff if l.startswith('-') and not l.startswith('---')][:3]:
-                print(line[:400], file=sys.stderr)
             return 1
         print(f"OK: skills/INDEX.md is up to date ({len(rendered)} bytes)")
         return 0
