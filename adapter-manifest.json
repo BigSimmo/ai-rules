@@ -5,7 +5,7 @@
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
     "sha256": "01fbcaac088889edf2c00b3711724396376065688d78aa710d1b4d9c9e623d49",
-    "core_sha256": "7d2cdbe9036f5821a1a770330a16f6a86bb353f1a19e1630b268ee4ecb7ee0d5",
+    "core_sha256": "f5db7dc9d6f6f91f97e91f988710b4384b01085a9c2200b3562da9526c54769e",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "1206d38809225f943e4e9459799571f5ac28f45c7e449065983c165287534b54",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "7d2cdbe9036f5821a1a770330a16f6a86bb353f1a19e1630b268ee4ecb7ee0d5"
+      "sha256": "f5db7dc9d6f6f91f97e91f988710b4384b01085a9c2200b3562da9526c54769e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -1482,8 +1482,8 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-19T19:28:33Z",
-    "reviewed": "Task reliability rules rebased on main; reviewed by Claude, PR 602",
+    "utc": "2026-12-19T19:31:11Z",
+    "reviewed": "Claude re-recorded rule-file hashes after merging current main into PR 602; rule wording unchanged and public projection text unchanged.",
     "recorded_changes": [
       "source_master.sha256: b0c4fb51afa5 -> 01fbcaac0888",
       "source_master.detail_sha256: 206fb7182244 -> 1206d3880922",
