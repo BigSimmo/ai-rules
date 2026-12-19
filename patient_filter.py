@@ -777,14 +777,14 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             broad_umrns += _find_spans(c['labelled_umrn_re'], view_text)
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
-            extra_names = _paperclip_name_spans(view_text, None) + _paperclip_lower_label_spans(view_text)
-            view_prox += _find_proximity_spans(broad_umrns, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
             reasons.append(_PAPERCLIP_REASON)
             spans.extend(prox)
 
-    run_read = normalized_tier == 'read' or (legacy_store_send and c['inherits_read_tier'])
+    run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:
         umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
         if umrn_spans:

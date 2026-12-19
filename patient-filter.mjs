@@ -642,7 +642,8 @@ function evaluateText(text, tier, spec) {
       const readNames = findSpans(c.patientNameRe, vt);
       prox.push(...mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
-        ...findProximitySpans(broadUmrns, [...paperclipNameSpans(vt), ...paperclipLowerLabelSpans(vt)], PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(broadUmrns, paperclipNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(umrnSpans, paperclipLowerLabelSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
       ], view.map, text.length));
     }
     if (prox.length) {
@@ -651,7 +652,8 @@ function evaluateText(text, tier, spec) {
     }
   }
 
-  const runRead = normalizedTier === 'read' || (legacyStoreSend && c.inheritsReadTier);
+  // store_send keeps inheriting the read-tier name+UMRN check in both modes, so the shared filter never allows what main blocked.
+  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
