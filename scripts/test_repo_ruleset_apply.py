@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,6 +106,37 @@ class RulesetApplyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertIn("no backup", self.run_with(fake, R.undo, "demo-old", d))
         self.assertEqual(fake.calls, [])
+
+    def test_apply_twice_then_undo_restores_original_existing(self):
+        fake = FakeGh({"demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            self.assertEqual(json.loads((Path(d) / "demo-old.json").read_text()), OLD)
+            self.assertIn("restored 7", self.run_with(fake, R.undo, "demo-old", d))
+        self.assertEqual(fake.rulesets["demo-old"][0], OLD)
+
+    def test_apply_twice_then_undo_deletes_created(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            self.assertIn("deleted", self.run_with(fake, R.undo, "demo-new", d))
+        self.assertEqual(fake.rulesets["demo-new"], [])
+
+    def test_bad_repo_names_rejected(self):
+        fake = FakeGh({})
+        with tempfile.TemporaryDirectory() as d:
+            for bad in ("../x", "a/b", "a\\b", "..", ""):
+                self.assertIn("invalid repo name", self.run_with(fake, R.apply, bad, False, d))
+                self.assertIn("invalid repo name", self.run_with(fake, R.undo, bad, d))
+        self.assertEqual(fake.calls, [])
+
+    def test_backup_dir_missing_value_is_usage_error(self):
+        p = subprocess.run([sys.executable, str(Path(R.__file__)), "x", "--backup-dir"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("usage", p.stderr.lower())
+        self.assertNotIn("Traceback", p.stderr)
 
     def test_list_failure_reported_without_writes(self):
         fake = mock.Mock(return_value=(1, "boom"))

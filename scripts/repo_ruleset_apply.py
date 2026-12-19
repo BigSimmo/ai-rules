@@ -4,7 +4,7 @@
 Usage: python scripts/repo_ruleset_apply.py REPO [REPO ...] [--dry-run] [--backup-dir DIR]
        python scripts/repo_ruleset_apply.py --undo REPO [REPO ...] [--backup-dir DIR]
 Before any write the prior state is saved as DIR/REPO.json (default Backups/claude-work/josa-1012): the old ruleset body
-when one existed, or {"created_id": N} when this run created it. --undo reads that file: it PUTs the old body back, or
+when one existed (the first backup is kept; later applies never overwrite it), or {"created_id": N} when this run created it. --undo reads that file: it PUTs the old body back, or
 deletes the created ruleset. --dry-run writes nothing (no backup, no API write).
 Shared profile = what repo_gate_test.py checks: PR required, code-owner review, stale reviews dismissed, no
 deletion or non-fast-forward, no bypass actors, GitGuardian required.
@@ -42,13 +42,23 @@ def gh(*args: str, body: dict | None = None) -> tuple[int, str]:
     return p.returncode, p.stdout + p.stderr
 
 
+def _valid_repo(repo: str) -> bool:
+    return bool(repo) and repo != ".." and "/" not in repo and "\\" not in repo and ".." not in repo
+
+
 def _save(backup_dir: str, repo: str, data: dict) -> None:
+    """Write the pre-apply backup once; never overwrite an existing one so --undo restores the true original."""
     d = Path(backup_dir)
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{repo}.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+    f = d / f"{repo}.json"
+    if f.exists():
+        return
+    f.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def apply(repo: str, dry: bool, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
+    if not _valid_repo(repo):
+        return f"{repo!r}: invalid repo name"
     rc, out = gh(f"repos/{OWNER}/{repo}/rulesets")
     if rc:
         return f"{repo}: cannot list rulesets ({out.strip()[:80]})"
@@ -70,6 +80,8 @@ def apply(repo: str, dry: bool, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
 
 
 def undo(repo: str, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
+    if not _valid_repo(repo):
+        return f"{repo!r}: invalid repo name"
     f = Path(backup_dir) / f"{repo}.json"
     if not f.is_file():
         return f"{repo}: no backup at {f}"
@@ -86,6 +98,10 @@ if __name__ == "__main__":
     bdir = DEFAULT_BACKUP_DIR
     if "--backup-dir" in argv:
         k = argv.index("--backup-dir")
+        if k + 1 >= len(argv) or argv[k + 1].startswith("--"):
+            print("usage: repo_ruleset_apply.py REPO [REPO ...] [--dry-run] [--undo] [--backup-dir DIR] (--backup-dir needs a value)",
+                  file=sys.stderr)
+            sys.exit(2)
         bdir = argv[k + 1]
         del argv[k:k + 2]
     repos = [a for a in argv if not a.startswith("--")]
