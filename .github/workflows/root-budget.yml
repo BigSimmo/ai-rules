@@ -178,6 +178,8 @@ jobs:
         run: node --test test-shared-guard-adapter.mjs
       - name: Supermemory plugin patient filter tests
         run: node --test scripts/test-supermemory-patient-filter.mjs
+      - name: Canonical filter stays linear and unchanged (ReDoS differential)
+        run: node --test tests/regression/patient-filter-redos.mjs
       - name: Privacy tripwire reports locations only (JOSA-1100)
         run: node --test scripts/test-privacy-tripwire.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
