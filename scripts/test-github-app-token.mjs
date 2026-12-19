@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createVerify } from "node:crypto";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeJwt, getToken, main, parseCredentialInput, credentialAnswers } from "./github-app-token.mjs";
@@ -44,6 +44,14 @@ test("mints once, then serves the cache until 10 min before expiry", async () =>
   assert.equal(calls.length, 1, "cached");
   await getToken({ ...deps, nowMs: Date.parse("2029-12-31T23:55:00Z") });
   assert.equal(calls.length, 2, "refreshed inside the margin");
+  await getToken({ ...deps, cfg: { ...c, installationId: "1" } });
+  assert.equal(calls.length, 3, "cache is keyed to app + installation");
+});
+
+test("unwritable cache still returns the token", async () => {
+  const base = cfg(); writeFileSync(join(base.cacheFile, "..", "..", "blocker"), "x");
+  const c = { ...base, cacheFile: join(base.cacheFile, "..", "..", "blocker", "token.json") };
+  assert.equal((await getToken({ cfg: c, fetchImpl: fakeFetch([]), readKey: () => pem })).token, "ghs_test");
 });
 
 test("HTTP failure throws without leaking anything", async () => {

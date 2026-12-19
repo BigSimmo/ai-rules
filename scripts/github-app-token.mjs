@@ -7,6 +7,7 @@
 //   node github-app-token.mjs check              mint a token and print the app slug + token expiry (never the token)
 //
 // git:  git config --global credential.https://github.com.helper "!node <path>/github-app-token.mjs credential"
+//       (on Windows use forward slashes in <path>: git runs "!" helpers through sh, e.g. C:/Users/x/ai-rules/scripts/...)
 // gh:   GH_TOKEN="$(node <path>/github-app-token.mjs token)" gh ...
 //
 // Config (env): GITHUB_APP_ID (default 6295516), GITHUB_APP_INSTALLATION_ID (default 194763546),
@@ -14,7 +15,7 @@
 // ~/.cache/github-app-agents/token.json). The private key comes from 1Password (Agent API Keys, "GitHub App – agents")
 // and must never be printed, committed or passed through chat.
 import { createSign } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -44,26 +45,35 @@ export function config(env = process.env) {
     installationId: env.GITHUB_APP_INSTALLATION_ID || DEFAULTS.installationId,
     keyFile: env.GITHUB_APP_KEY_FILE || DEFAULTS.keyFile,
     cacheFile: env.GITHUB_APP_CACHE || DEFAULTS.cacheFile,
-    api: env.GITHUB_API_URL || DEFAULTS.api,
+    // Only an https API URL may receive the JWT.
+    api: /^https:\/\//.test(env.GITHUB_API_URL || "") ? env.GITHUB_API_URL : DEFAULTS.api,
   };
 }
 
-function readCache(file, nowMs) {
+const cacheKey = (cfg) => `${cfg.api}|${cfg.appId}|${cfg.installationId}`;
+
+function readCache(cfg, nowMs) {
   try {
-    const c = JSON.parse(readFileSync(file, "utf8"));
-    if (c && typeof c.token === "string" && Date.parse(c.expires_at) - nowMs > REFRESH_MARGIN_MS) return c;
+    const c = JSON.parse(readFileSync(cfg.cacheFile, "utf8"));
+    if (c && c.key === cacheKey(cfg) && typeof c.token === "string"
+        && Date.parse(c.expires_at) - nowMs > REFRESH_MARGIN_MS) return c;
   } catch { /* missing or corrupt cache: mint a new token */ }
   return null;
 }
 
 function writeCache(file, data) {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
-  try { chmodSync(file, 0o600); } catch { /* Windows: profile ACLs apply */ }
+  // A cache failure (read-only dir, full disk) must never cost a freshly minted token; temp file + rename is atomic.
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+    try { chmodSync(tmp, 0o600); } catch { /* Windows: profile ACLs apply */ }
+    renameSync(tmp, file);
+  } catch { /* run uncached */ }
 }
 
 export async function getToken({ cfg = config(), fetchImpl = globalThis.fetch, nowMs = Date.now(), readKey } = {}) {
-  const cached = readCache(cfg.cacheFile, nowMs);
+  const cached = readCache(cfg, nowMs);
   if (cached) return cached;
   const pem = (readKey || ((f) => readFileSync(f, "utf8")))(cfg.keyFile);
   const jwt = makeJwt(cfg.appId, pem, Math.floor(nowMs / 1000));
@@ -76,7 +86,7 @@ export async function getToken({ cfg = config(), fetchImpl = globalThis.fetch, n
   const j = await res.json();
   if (typeof j.token !== "string" || !j.expires_at) throw new Error("GitHub returned no token");
   const out = { token: j.token, expires_at: j.expires_at };
-  writeCache(cfg.cacheFile, out);
+  writeCache(cfg.cacheFile, { ...out, key: cacheKey(cfg) });
   return out;
 }
 
