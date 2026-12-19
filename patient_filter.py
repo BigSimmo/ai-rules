@@ -5,6 +5,7 @@ if the JSON file is missing or corrupt. Semantics match ./patient-filter.mjs.
 """
 from __future__ import annotations
 
+import bisect
 import copy
 import json
 import pathlib
@@ -29,9 +30,9 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
+        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
         'umrn_flags': 'i',
-        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b',
+        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?[A-Z]?\d{6,8}\b',
         'labelled_umrn_flags': 'i',
         'patient_name_regex': (
             r"(?:\b(?:[Pp]atient|PATIENT|[Pp]t|PT)\s+[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|"
@@ -53,13 +54,13 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
         'patterns': [
             {
                 'id': 'labelled_umrn_mrn',
-                'regex': r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b',
+                'regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b',
                 'flags': 'i',
             },
             {
                 'id': 'medicare_number',
                 'regex': (
-                    r'\b(?:medicare(?:\s*(?:no\.?|num|number|#|id|card))?\s*[:#-]?\s*)?'
+                    r'\b(?:medicare(?:\s*(?:no\.?|num|number|#|id|card))?\s*(?:[:#-]\s*)?)?'
                     r'[2-6]\d{3}[\s-]?\d{5}[\s-]?\d(?:[\s/-]?\d)?\b'
                 ),
                 'flags': 'i',
@@ -67,24 +68,24 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
             },
             {
                 'id': 'ihi_number',
-                'regex': r'\b(?:IHI\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?800360(?:[\s-]?\d{4}){2}[\s-]?\d{2}\b',
+                'regex': r'\b(?:IHI\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?800360(?:[\s-]?\d{4}){2}[\s-]?\d{2}\b',
                 'flags': 'i',
             },
             {
                 'id': 'ndis_id',
-                'regex': r'\bNDIS\s*(?:participant\s*)?(?:no\.?|number|id|#)?\s*[:#-]?\s*\d{9}\b',
+                'regex': r'\bNDIS\s*(?:participant\s*)?(?:(?:no\.?|number|id|#)\s*)?(?:[:#-]\s*)?\d{9}\b',
                 'flags': 'i',
             },
             {
                 'id': 'dva_id',
-                'regex': r'\bDVA\s*(?:(?:file|card)\s*)?(?:no\.?|number|id|#)?\s*[:#-]?\s*[A-Z]{1,2}\d{5,8}[A-Z]?\b',
+                'regex': r'\bDVA\s*(?:(?:file|card)\s*)?(?:(?:no\.?|number|id|#)\s*)?(?:[:#-]\s*)?[A-Z]{1,2}\d{5,8}[A-Z]?\b',
                 'flags': 'i',
             },
             {
                 'id': 'mha_patient_id',
                 'regex': (
                     r'\b(?:MHA\s*(?:order\s+ref|order\s+no\.?|order\s+number|id|no\.?|number|order|ref)'
-                    r'\s*[:#-]?\s*[A-Z0-9-]{4,14}|Form\s+(?:1[A-D]|2|3[A-D]|4[A-B]|5[A-B]|6[A-D]|'
+                    r'\s*(?:[:#-]\s*)?[A-Z0-9-]{4,14}|Form\s+(?:1[A-D]|2|3[A-D]|4[A-B]|5[A-B]|6[A-D]|'
                     r'7[A-D]|8[A-B]|9|10[A-B]|11[A-B])\b[^\n]{0,80}\b(?:UMRN|DOB|patient\s*name|surname)\b)'
                 ),
                 'flags': 'i',
@@ -103,7 +104,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                 ),
                 'a_flags': '',
                 'b_regex': (
-                    r'\b(?:DOB|D\.O\.B\.?|date\s+of\s+birth)\s*[:#-]?\s*'
+                    r'\b(?:DOB|D\.O\.B\.?|date\s+of\s+birth)\s*(?:[:#-]\s*)?'
                     r'(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2}|'
                     r'\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{2,4})\b'
                 ),
@@ -133,7 +134,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
             {
                 'id': 'dob_plus_clinical_detail',
                 'a_regex': (
-                    r'\b(?:DOB|D\.O\.B\.?|date\s+of\s+birth)\s*[:#-]?\s*'
+                    r'\b(?:DOB|D\.O\.B\.?|date\s+of\s+birth)\s*(?:[:#-]\s*)?'
                     r'(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2}|'
                     r'\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{2,4})\b'
                 ),
@@ -155,8 +156,8 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                 ),
                 'a_flags': '',
                 'b_regex': (
-                    r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))'
-                    r'|\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b'
+                    r'\b(?:UMRN|MRN|URN)?\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))'
+                    r'|\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?[A-Z]?\d{6,8}\b'
                 ),
                 'b_flags': 'i',
                 'proximity_chars': 240,
@@ -351,15 +352,36 @@ def _find_proximity_spans(
     spans_b: list[tuple[int, int]],
     max_dist: int,
 ) -> list[tuple[int, int]]:
-    matched: list[tuple[int, int]] = []
-    if not spans_a or not spans_b:
-        return matched
-    for a in spans_a:
-        for b in spans_b:
-            if _span_distance(a, b) <= max_dist:
-                matched.append(a)
-                matched.append(b)
-    return matched
+    # Every span of A or B that has a partner in the other list within max_dist, each listed once. Callers only test for
+    # any span and merge the spans for redaction, so listing a span once per partner added nothing. Sorting the partners
+    # and keeping a running maximum of their ends answers each span in log time (B3 ReDoS fix, JOSA-1166: the old
+    # pair-by-pair loop was quadratic in the number of spans).
+    if not spans_a or not spans_b or not max_dist >= 0:
+        return []
+    return _spans_with_partner(spans_a, spans_b, max_dist) + _spans_with_partner(spans_b, spans_a, max_dist)
+
+
+def _spans_with_partner(
+    spans: list[tuple[int, int]],
+    others: list[tuple[int, int]],
+    max_dist: int,
+) -> list[tuple[int, int]]:
+    ordered = sorted(others, key=lambda o: o[0])
+    starts = [o[0] for o in ordered]
+    max_end: list[int] = []
+    mx = None
+    for o in ordered:
+        if mx is None or o[1] > mx:
+            mx = o[1]
+        max_end.append(mx)
+    out: list[tuple[int, int]] = []
+    for a in spans:
+        # The gap between a and b is at most max_dist exactly when b starts by a[1] + max_dist and ends at or after
+        # a[0] - max_dist.
+        hi = bisect.bisect_right(starts, a[1] + max_dist)
+        if hi > 0 and max_end[hi - 1] >= a[0] - max_dist:
+            out.append(a)
+    return out
 
 
 # --- Core content filter (Josh, 19 Dec 2026 13:51 AWST, "Keep mask and mail rule") ---------------------------
@@ -395,7 +417,11 @@ _CORE_REFERENCE_VALUE_RE = re.compile(
     r'|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_',
     re.I | _A,
 )
-_CORE_PEM_RE = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?', _A)
+# A private key block. _pem_spans below gives the same matches as
+# r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?', but finds the next
+# END line once instead of searching to the end of the text again after every BEGIN line (B3 ReDoS fix, JOSA-1166).
+_CORE_PEM_BEGIN_RE = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----', _A)
+_CORE_PEM_END_RE = re.compile(r'-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----', _A)
 _CORE_PROVIDER_TOKEN_RE = re.compile(
     r'(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
     r'|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}'
@@ -405,11 +431,23 @@ _CORE_PROVIDER_TOKEN_RE = re.compile(
 )
 _CORE_JWT_RE = re.compile(r'(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])', _A)
 _CORE_BEARER_RE = re.compile(r'\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])', re.I | _A)
-_CORE_URL_PASSWORD_RE = re.compile(r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
-_CORE_ASSIGN_RE = re.compile(
-    r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
-    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+# A password inside a URL ("scheme://user:password@host"). The scheme is found by looking back from "://" (B3 ReDoS fix:
+# the old single pattern re-read a long run of scheme characters from every start). _url_password_matches below gives
+# the same matches as r'\b[a-z][a-z0-9+.-]*://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@' with re.I | re.A.
+_CORE_URL_PASSWORD_TAIL_RE = re.compile(r'://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@', re.I | _A)
+# "name = value" where the name ends in a secret word (api_key, password, token...). The name is read as one run of name
+# characters and checked once (B3 ReDoS fix: the old single pattern re-read long "a-b-c-..." runs from every start).
+# _assign_matches below gives the same matches as the old pattern:
+# r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:<secret word>))["\']?\s*[:=]\s*(<value>)' with re.I | re.A.
+_CORE_ASSIGN_WORD_RE = re.compile(
+    r'(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
+    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key)',
     re.I | _A,
+)
+_CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
+_CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
+_CORE_ASSIGN_TAIL_RE = re.compile(
+    r'["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)', re.I | _A,
 )
 _CORE_CLI_SECRET_RE = re.compile(
     r'--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
@@ -419,12 +457,12 @@ _CORE_CLI_SECRET_RE = re.compile(
 _CORE_NOT_SECRET_NAME_RE = re.compile(r'(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$', re.I | _A)
 _CORE_CARD_RE = re.compile(
     r'(?<![\w.-])(?:(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011)(?:[ -]?\d{4}){3}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.\d)', _A)
-_CORE_BSB_RE = re.compile(r'\bBSB\s*(?:no\.?|number|#)?\s*[:#-]?\s*\d{3}[- ]?\d{3}\b', re.I | _A)
-_CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|num(?:ber)?|#)\s*[:#-]?\s*\d(?:[ -]?\d){5,11}\b', re.I | _A)
-_CORE_IBAN_RE = re.compile(r'\bIBAN\s*[:#-]?\s*[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
-_CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?[:#-]?\s*\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
-_CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
-_CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[A-Z]{1,2}\d{6,8}\b', re.I | _A)
+_CORE_BSB_RE = re.compile(r'\bBSB\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?\d{3}[- ]?\d{3}\b', re.I | _A)
+_CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|num(?:ber)?|#)\s*(?:[:#-]\s*)?\d(?:[ -]?\d){5,11}\b', re.I | _A)
+_CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
+_CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
+_CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+_CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer)',
     re.I | _A,
@@ -469,6 +507,136 @@ def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list
     return [(m.start(), m.end()) for m in regex.finditer(text) if m.end() > m.start() and keep(m)]
 
 
+class _Hit:
+    """A match found by code instead of one regex: start, end, and the groups the callers read."""
+
+    __slots__ = ('_start', '_end', '_groups')
+
+    def __init__(self, start: int, end: int, *groups: str) -> None:
+        self._start, self._end, self._groups = start, end, groups
+
+    def start(self) -> int:
+        return self._start
+
+    def end(self) -> int:
+        return self._end
+
+    def group(self, n: int = 0) -> str:
+        return self._groups[n - 1] if n else ''
+
+
+def _is_ascii_letter(ch: str) -> bool:
+    return 'A' <= ch <= 'Z' or 'a' <= ch <= 'z'
+
+
+def _is_ascii_word(ch: str) -> bool:
+    # \w under re.ASCII.
+    return _is_ascii_letter(ch) or '0' <= ch <= '9' or ch == '_'
+
+
+def _ascii_boundary_before(text: str, i: int) -> bool:
+    # \b before a letter at i under re.ASCII.
+    return i == 0 or not _is_ascii_word(text[i - 1])
+
+
+def _pem_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    pos = 0
+    searched_from = -1
+    next_end: tuple[int, int] | None = None  # (index, length) of the first END line at or after searched_from
+    while True:
+        m = _CORE_PEM_BEGIN_RE.search(text, pos)
+        if m is None:
+            return out
+        body_start = m.end()
+        if searched_from < 0 or body_start < searched_from or (next_end is not None and next_end[0] < body_start):
+            e = _CORE_PEM_END_RE.search(text, body_start)
+            next_end = (e.start(), e.end() - e.start()) if e else None
+            searched_from = body_start
+        end = next_end[0] + next_end[1] if next_end else body_start
+        out.append((m.start(), end))
+        pos = end
+
+
+def _url_password_matches(text: str) -> list[_Hit]:
+    # For each "://user:password@" tail, the scheme starts at the first letter of the scheme-character run before "://"
+    # that has a word boundary before it.
+    out: list[_Hit] = []
+    floor = 0
+    pos = 0
+    while True:
+        m = _CORE_URL_PASSWORD_TAIL_RE.search(text, pos)
+        if m is None:
+            return out
+        k = m.start()
+        r = k
+        while r > floor and (_is_ascii_letter(text[r - 1]) or '0' <= text[r - 1] <= '9' or text[r - 1] in '+.-'):
+            r -= 1
+        p = -1
+        for i in range(r, k):
+            if _is_ascii_letter(text[i]) and _ascii_boundary_before(text, i):
+                p = i
+                break
+        if p < 0:
+            pos = k + 1
+            continue
+        end = m.end()
+        out.append(_Hit(p, end, m.group(1)))
+        floor = end
+        pos = end
+
+
+def _assign_matches(text: str) -> list[_Hit]:
+    # The name must end at the end of its run of name characters (only a quote, space, ":" or "=" may follow it), so each
+    # run is checked once: the secret word must end the run, and the name starts at the first letter with a word boundary
+    # before it from which "letter, letters-or-digits, _ or -" segments lead up to the secret word.
+    out: list[_Hit] = []
+    pos = 0
+    while True:
+        run = _CORE_ASSIGN_NAME_RUN_RE.search(text, pos)
+        if run is None:
+            return out
+        r, e = run.start(), run.end()
+        pos = e
+        word_starts = [
+            q for q in range(max(r, e - _CORE_ASSIGN_WORD_MAX), e)
+            if _CORE_ASSIGN_WORD_RE.fullmatch(text, q, e)
+        ]
+        if not word_starts:
+            continue
+        tail = _CORE_ASSIGN_TAIL_RE.match(text, e)
+        if tail is None:
+            continue
+        # For each word start q, segments can run back to just after the last "_" or "-" (before q - 1) that is not
+        # followed by a letter.
+        reach = []
+        for q in word_starts:
+            sep_before = q > r and text[q - 1] in '_-'
+            last_bad = r - 1
+            if sep_before:
+                for i in range(q - 2, r - 1, -1):
+                    if text[i] in '_-' and not _is_ascii_letter(text[i + 1]):
+                        last_bad = i
+                        break
+            reach.append((q, sep_before, last_bad))
+        p = -1
+        for i in range(r, e):
+            if not _is_ascii_letter(text[i]) or not _ascii_boundary_before(text, i):
+                continue
+            if any(i == q or (i < q and sep_before and i > last_bad) for q, sep_before, last_bad in reach):
+                p = i
+                break
+        if p < 0:
+            continue
+        end = e + tail.end() - tail.start()
+        out.append(_Hit(p, end, text[p:e], tail.group(1)))
+        pos = end
+
+
+def _hit_spans(hits: list[_Hit], keep=lambda m: True) -> list[tuple[int, int]]:
+    return [(h.start(), h.end()) for h in hits if h.end() > h.start() and keep(h)]
+
+
 def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     """Spans of core (non-patient) content by reason. Patient names and numbers are handled by the tiers."""
     out: dict[str, list[tuple[int, int]]] = {}
@@ -480,12 +648,12 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
             out.setdefault(reason, []).extend(spans)
 
     add(CORE_REASONS['secret'], (
-        _match_spans(_CORE_PEM_RE, text)
+        _pem_spans(text)
         + _match_spans(_CORE_PROVIDER_TOKEN_RE, text)
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
-        + _match_spans(_CORE_URL_PASSWORD_RE, text, lambda m: _is_secret_value(m.group(1), 3))
-        + _match_spans(_CORE_ASSIGN_RE, text, lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + _hit_spans(_url_password_matches(text), lambda m: _is_secret_value(m.group(1), 3))
+        + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
@@ -559,11 +727,47 @@ _PAPERCLIP_NAME_PATTERNS = [
     re.compile(
         r'\b(?:' + '|'.join(_ci_phrase(l) for l in _PP_LABELS) + r')\b(?:\s*[:#-]+\s*|\s+)' + _PP_CAP_WORD
     ),
-    # d (DOB-adjacent). a capitalised word directly before DOB
-    re.compile(
-        r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
-    ),
+    # d (DOB-adjacent). a capitalised word directly before DOB: see _cap_word_before_dob_spans below.
 ]
+# d (DOB-adjacent), read without re-scanning (B3 ReDoS fix, JOSA-1166). Same matches as the old pattern
+# r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:DOB|D\.O\.B\.?)(?![A-Za-z])', which re-read a long run such as
+# "Ab'Ab'Ab'..." from every capital. The word must run to the end of its run of word characters (only a space, comma or
+# bracket may follow it), so the DOB after the run is checked once and the word starts at the first capital in the run
+# that has a word boundary before it and is not an identifier label.
+_PP_WORD_CHAR_RUN_RE = re.compile(r"[a-zA-Z'\u2019-]+")
+_PP_NOT_ID_RE = re.compile(_PP_NOT_ID)
+_PP_DOB_TAIL_RE = re.compile(r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])')
+_UNICODE_WORD_RE = re.compile(r'\w')
+
+
+def _cap_word_before_dob_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while True:
+        run = _PP_WORD_CHAR_RUN_RE.search(text, pos)
+        if run is None:
+            return spans
+        r, e = run.start(), run.end()
+        pos = e
+        if e - r < 2:
+            continue
+        tail = _PP_DOB_TAIL_RE.match(text, e)
+        if tail is None:
+            continue
+        p = -1
+        for i in range(r, e - 1):
+            if not ('A' <= text[i] <= 'Z'):
+                continue
+            if i > 0 and _UNICODE_WORD_RE.match(text, i - 1):  # no \b before it
+                continue
+            if _PP_NOT_ID_RE.match(text, i) is None:
+                continue
+            p = i
+            break
+        if p < 0:
+            continue
+        spans.append((p, tail.end()))
+        pos = tail.end()
 _PAPERCLIP_CAP_RUN_RE = re.compile(
     _PP_WORD + r'(?:(?:[ \t ]+|[ \t ]*,[ \t ]+)' + _PP_WORD + r')+'
 )
@@ -735,6 +939,7 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
     spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
     for rx in _PAPERCLIP_NAME_PATTERNS:
         spans.extend(_find_spans(rx, text))
+    spans.extend(_cap_word_before_dob_spans(text))
     for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
         words = _PAPERCLIP_WORD_RE.findall(m.group(0))
         if any(not _is_paperclip_stopword(w) for w in words):
