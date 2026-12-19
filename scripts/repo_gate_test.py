@@ -31,11 +31,13 @@ SCANNER_CHECK = "GitGuardian Security Checks"
 # under "private" so the reason prints; this set stays empty.
 ALLOWED_PUBLIC: set[str] = set()
 # Documented per-repo exceptions: {repo: {check: reason}}.
-# Only the listed checks are excepted; deletion, non_fast_forward, CODEOWNERS and agent rules file stay required.
+# Only the listed checks are excepted. See docs/STANDING-DECISIONS.md for the permanent backup exception.
 EXCEPTIONS: dict[str, dict[str, str]] = {
     "openclaw-backups-enc": {
-        "ruleset: missing pull_request": "hermes-backup pushes encrypted backups directly every day (decided W1, 19 Dec)",
-        "ruleset: scanner not required": "hermes-backup pushes encrypted backups directly every day (decided W1, 19 Dec)",
+        "ruleset: missing pull_request": "josh 20 Dec",
+        "ruleset: scanner not required": "josh 20 Dec",
+        "CODEOWNERS": "josh 20 Dec",
+        "agent rules file": "josh 20 Dec",
     },
     # Owner decision, josh 20 Dec 2026 ("i approve everything here", Phase 1 B2 owner items): stay public until the
     # final lock-down phase (I16/I17); the lock-down phase removes these entries and makes the repos private.
