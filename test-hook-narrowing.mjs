@@ -200,13 +200,15 @@ test('Ward Flow: reads, feature pushes and PR creation pass; main, force and mer
       ['gh api -X POST repos/BigSimmo/Ward-Flow/actions/runs/123/rerun-failed-jobs', 'allow'],
       ['gh run rerun 123 -R BigSimmo/Ward-Flow --failed', 'allow'],
       ['gh issue create -R BigSimmo/Ward-Flow', 'deny'],
+      ['gh api -X POST repos/BigSimmo/Ward-Flow/pulls/5/requested_reviewers -f "reviewers[]=someone"', 'deny'],
+      ['gh api -X POST repos/BigSimmo/Ward-Flow/issues -f title=x', 'deny'],
       ['supabase db push', 'deny'], ['railway up', 'deny'], ['supabase db push --project-ref zakzoemeedfepxcstsou', 'deny'],
     ]) assert.equal(boundary(command, host), want, `${host}: ${command}`);
     assert.equal(assessBoundary({ tool_name: 'mcp__supabase__execute_sql', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }, cwd: 'C:/Temp' }, host, { identity: () => ({ ward: false }) }) ? 'deny' : 'allow', 'deny', `${host}: Supabase MCP on the Ward project`);
   }
 });
 
-test('non-Ward provider reads stay available while API writes and Railway variables are refused', () => {
+test('non-Ward gh api reads and writes stay available (JOSA-999 I90); other-host API, merge and Railway variables are refused', () => {
   const identity = () => ({ ward: false, known: true, repository: 'example/project' });
   const check = command => assessBoundary({
     tool_name: 'PowerShell', tool_input: { command }, cwd: 'C:/synthetic/project',
@@ -216,8 +218,6 @@ test('non-Ward provider reads stay available while API writes and Railway variab
     'gh api repos/example/project --method=GET --jq ".name"',
     'gh api --hostname github.com repos/example/project',
     'railway status --json', 'railway logs --service web --lines 20',
-  ]) assert.equal(check(command), null, command);
-  for (const command of [
     'gh api -f title=test repos/example/project/issues',
     'gh api -Ftitle=test repos/example/project/issues',
     'gh api repos/example/project/issues --field=title=test',
@@ -227,7 +227,9 @@ test('non-Ward provider reads stay available while API writes and Railway variab
     'gh api repos/example/project/issues --method PATCH',
     'gh api repos/example/project/issues --method=DELETE',
     'gh api graphql -f "query=mutation { example }"',
-    'gh api graphql?query=mutation',
+    'gh api -X POST repos/BigSimmo/agent-estate/pulls/5/requested_reviewers -f "reviewers[]=someone"',
+  ]) assert.equal(check(command), null, command);
+  for (const command of [
     'gh api --hostname=enterprise.example.test repos/example/project',
     'gh --hostname enterprise.example.test api repos/example/project',
     'gh api repos/example/project/pulls/42/merge -X PUT',

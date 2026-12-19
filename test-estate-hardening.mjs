@@ -9,8 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { browserGuardDecision } from './browser-secret-guard.mjs';
 import { checkObjectPatientData } from './patient-filter.mjs';
 import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
-import { openProdWindow, signApproval } from './hardstops.mjs';
+import { AGENT_ENV_MARKERS, openProdWindow, signApproval } from './hardstops.mjs';
 import { backupsWriteBlockReason, billingNameHit, cliMailCalendarDecision, mcpProductionOperation, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
+
+// JOSA-999 I89: scrub the runner's own agent markers (see test-hardstops.mjs) so prod-window cases do not depend on the caller.
+for (const key of AGENT_ENV_MARKERS) delete process.env[key];
+// The verifier lets the host's prod-approval.key file override the test key; point it at a path that does not exist.
+process.env.HERMES_PROD_KEY_FILE = join(tmpdir(), 'josa-999-no-such-prod-approval.key');
 
 // Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
 // (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
