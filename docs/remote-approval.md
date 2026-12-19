@@ -45,6 +45,8 @@ unchanged.
    it was shown, approve-in-chat refuses and the agent shows it to him again. The approving agent must be a different agent from the one that filed the request (F230); the same name is refused as self-approval. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
+
+   Tiers (Josh, 19 Dec 2026 17:51 AWST, plan Q25 "yes, automatic checker"): a routine command passes the automatic rule checker with no wait and no second agent. A risky command (security settings, accounts, remote access) waits until a *different* agent runs `admin.mjs approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"`, or until Josh's words arrive through approve-in-chat. Nobody approves their own request; the broker re-checks this when it runs. The auto-approve helper stays uninstalled.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026. The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
    only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an
