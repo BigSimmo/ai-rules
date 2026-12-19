@@ -172,7 +172,10 @@ class KeyfileTests(unittest.TestCase):
         outside = Path(self._d.name) / 'outside'
         outside.mkdir()
         (outside / 'secret.pem').write_text('x')
-        os.symlink(outside, self.root / 'link', target_is_directory=True)
+        try:
+            os.symlink(outside, self.root / 'link', target_is_directory=True)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f'cannot create symlinks here (Windows needs privilege/Developer Mode): {e}')
         self.touch('real.pem')
         code, out, _, _ = run_main(['--root', str(self.root)])
         self.assertEqual(self.names(out), ['real.pem'])
