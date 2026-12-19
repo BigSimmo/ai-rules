@@ -1,0 +1,29 @@
+name: Public PR check
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  public-pr-content:
+    name: public-pr-content
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only the base commit is materialized or used for executable code and policy.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+          lfs: false
+      - name: Check proposed file paths and content
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: python3 -IB scripts/public_pr_check.py "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"

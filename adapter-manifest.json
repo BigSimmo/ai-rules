@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "bfa3146c0c38aeb950796a224db250d5bda8223b557e4dc954cf1f596c29eddb",
+    "sha256": "7997636f61b51bb02cb8dbb46a7ac4e352f3cf251e13dad67384512c7da01bf6",
     "core_sha256": "d465df2cbeeb5b7f6b69569cd0f442f4206696f271a06b665faa46d7eabec4bd",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "83c24aa6eb74b2d5dc30ed5120775585c6e4bff572640619e9be0b3722d90da5",
+    "detail_sha256": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "bfa3146c0c38aeb950796a224db250d5bda8223b557e4dc954cf1f596c29eddb"
+      "sha256": "7997636f61b51bb02cb8dbb46a7ac4e352f3cf251e13dad67384512c7da01bf6"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "83c24aa6eb74b2d5dc30ed5120775585c6e4bff572640619e9be0b3722d90da5"
+      "sha256": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -592,7 +592,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "f4e9155f1b113d6e96afb27ac9693c55d7139e30a7776f19ae7c1a7e6fc3cee5"
+      "sha256": "34bb19ed3123884751be639f940b2b0135785aa804700b74085f9d7b6220e883"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1165,7 +1165,7 @@
     "approved_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
     "reviewed_private_sections_sha256": {
       "core": "81b52c1027c795cac4e6a4b27ec39b32fa5ae855537c0d11c8daf8780b83d890",
-      "detail": "0196b1148f33cfc94f2d2d32e4cd048c9cf903e365bfef697f6e4c2ccdc9c937"
+      "detail": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1482,14 +1482,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-19T19:42:42Z",
-    "reviewed": "Reviewer fix (PR 618 REVIEW): outage rule no longer contradicts Blocked-is-not-stopped; names Cloudflare Edge Hub monitor; merged origin/main",
+    "utc": "2026-12-19T19:49:08Z",
+    "reviewed": "PR 618 Paperclip outage rule; independent review ad4592 wording, alarm claim softened",
     "recorded_changes": [
-      "source_master.sha256: a4092f7e01c4 -> bfa3146c0c38",
-      "source_master.detail_sha256: 0196b1148f33 -> 83c24aa6eb74",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: a4092f7e01c4 -> bfa3146c0c38",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 0196b1148f33 -> 83c24aa6eb74",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: c034c47d1c84 -> f4e9155f1b11"
+      "source_master.sha256: e32acdb65cf1 -> 7997636f61b5",
+      "source_master.detail_sha256: 8165699b44e2 -> 3688a4233c2e",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: e32acdb65cf1 -> 7997636f61b5",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 8165699b44e2 -> 3688a4233c2e",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: c034c47d1c84 -> 34bb19ed3123",
+      "public_projection.reviewed_private_sections: {'core': '81 -> {'core': '81"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
