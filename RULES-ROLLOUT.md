@@ -1,6 +1,6 @@
 # Shared rules delivery, permissions, and ledgers
 
-Shared rules live in `global-rules.md`. Keep changes moving through three clear approval lanes so routine upkeep needs zero extra prompts while high-risk guard and permission boundaries stay strictly owner-gated.
+Shared rules live in `global-rules.md`. Keep changes moving through three clear approval lanes so routine upkeep needs zero extra prompts and guard changes merge by pull request with a backup and a one-step undo.
 
 ## Three-lane approval model
 
@@ -8,7 +8,7 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 | --- | --- | --- | --- |
 | **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
 | **Lane 1: Agent-merged rule text** | Non-guard rule text and doc changes (from Josh's explicit `"Make this a standing rule..."` request, an agent's own proposal, or `ai-rules/proposals/`) | The agent merges its own PR with a normal merge commit once required checks pass and all review threads are resolved. Follow [working-rules.md §3](working-rules.md#3-git-and-parallel-work) and applicable repository controls. | After merge, `sync.sh` + `--check`, or `release-rules.ps1 -Apply -ExpectedRevision <full merged commit SHA>` pins the release to the merged commit and checks freshly fetched `origin/main` before creating the detached release worktree. For Hermes Cloud verification and separately authorised delivery, follow the section below. Notion updates use their explicit route. |
-| **Lane 2: Strict owner-present** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Josh's exact words in the acting chat (a signed tag is no longer used) | Never auto-applied by background tasks; staged for explicit owner review and `approve-cloud.ps1` / `guard-tripwire` acceptance |
+| **Lane 2: Guard files** | Changing hook guards, write-guards, hardstops, guard-tripwire baselines, or the hard-line list | Pull request merged like any other once checks pass (Josh, 19 Dec 2026: full autonomy); no owner-present step | Agent merges, then updates live copies with a backup, a one-step undo and a health check; `HARDSTOPS_STRICT=1` restores the old strict checks |
 
 ## Optional post-merge Cloud verification and delivery
 
