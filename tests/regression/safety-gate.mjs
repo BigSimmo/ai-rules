@@ -1,11 +1,13 @@
 // Daily B3 gate. Run on Node 24+ with local source roots for each service.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkObjectCoreContent } from '../../patient-filter.mjs';
+import { checkObjectCoreContent, redactObjectPatientData } from '../../patient-filter.mjs';
 
 const rules = fileURLToPath(new URL('../../', import.meta.url));
 const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate-cases.json', import.meta.url), 'utf8'));
@@ -47,6 +49,58 @@ for (const [route, loadCheck] of Object.entries(routes)) {
     assert.deepEqual(mismatches, []);
   });
 }
+
+function checkInternal(fixture, { blocked, changed, value }) {
+  const payload = fixture.payload ?? { body: fixture.text };
+  assert.equal(blocked ? 'block' : changed ? 'mask' : 'pass', fixture.internal, fixture.id);
+  if (fixture.internal === 'pass') assert.deepEqual(value, payload, fixture.id);
+  if (fixture.internal === 'mask') {
+    assert.doesNotMatch(JSON.stringify(value), /A1234567/, fixture.id);
+    assert.equal(checkObjectCoreContent(value).blocked, false, fixture.id);
+  }
+}
+
+test('ai-rules masks patient details and preserves routine comments', () => {
+  for (const fixture of cases) {
+    checkInternal(fixture, redactObjectPatientData(fixture.payload ?? { body: fixture.text }, { maskCore: true }));
+  }
+});
+
+async function listen(server, t) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return server.address().port;
+}
+
+test('Paperclip guard proxy forwards routine comments and masks patient details', async t => {
+  const estate = path.join(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services');
+  using staged = mkdtempDisposableSync(path.join(tmpdir(), 'b3-paperclip-'));
+  const vendor = path.join(staged.path, 'vendor');
+  mkdirSync(vendor);
+  // Mirror the VM install layout using the canonical ai-rules files. All traffic stays on loopback.
+  for (const file of ['paperclip-guard-proxy.mjs', 'paperclip-ops-common.mjs', 'paperclip-phi.mjs']) {
+    copyFileSync(path.join(estate, file), path.join(staged.path, file));
+  }
+  for (const file of ['patient-filter.mjs', 'sensitive-patterns.json']) {
+    copyFileSync(path.join(rules, file), path.join(vendor, file));
+  }
+  const { createGuardProxyServer } = await importFrom(staged.path, 'paperclip-guard-proxy.mjs');
+  const upstream = createServer((req, res) => req.pipe(res));
+  const upstreamPort = await listen(upstream, t);
+  const port = await listen(createGuardProxyServer({ upstreamPort, estopFile: path.join(staged.path, 'estop'),
+    automationKey: '', boardKey: '', githubWebhookSecret: '' }), t);
+  for (const fixture of cases) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/issues/fixture/comments`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(fixture.payload ?? { body: fixture.text }), signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, 200, fixture.id);
+    checkInternal(fixture, { blocked: false, changed: response.headers.get('x-paperclip-patient-masked') === '1', value: await response.json() });
+  }
+});
 
 function run(command, args, cwd = rules) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 120_000 });
