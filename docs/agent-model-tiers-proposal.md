@@ -16,6 +16,8 @@ Preserve the user's interactive model selection. Prefer a single task-scoped or 
 
 Select the tier before launch. Where the runner cannot select a model per job, use its existing approved route and record the routing gap. Keep read-only tool permissions independent of model choice. An infrastructure fallback handles availability. Any retry at a different tier still has to meet the task's risk, data and spending constraints.
 
+Work modes such as `ask`, `planning` and `review` describe how a task runs. Select the model tier from the task's risk and scope. A read-only review of consequential changes still uses the required reviewer and capability tier. When a wrapper derives a default from work mode, pass a supported task-scoped override for consequential work.
+
 ## Measuring the result
 
 For a later cost review, compare a complete pre-change week with a comparable week and group by runner and workload. Count eligible runs and capture the actual model, effort, input, output and cache usage, failed or repeated work, and provider charges where available. Use aggregates and preserve the distinction between token or quota savings and a reduction in billed spend. Report an estimate only where the workload and cost are attributable.
