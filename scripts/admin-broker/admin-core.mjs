@@ -169,9 +169,20 @@ export function listPending(env = process.env) {
     .map(id => readRequestFile(id, env)).filter(Boolean).map(({ req, requestSha256 }) => ({ ...req, request_sha256: requestSha256 }));
 }
 
+// F230 (Josh's card "All three", 19 Dec 2026): an agent may not approve its own admin request; a second agent must.
+// Names compare case-insensitively with surrounding punctuation or emoji ignored, as the merge bot compares reviewer and author.
+const identity = v => String(v ?? '').trim().toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+export function selfApprovalProblem(requester, approver, { required = false } = {}) {
+  const a = identity(approver);
+  if (!a) return required ? 'name the approving agent with --by; it must be a different agent from the requester' : '';
+  const r = identity(requester);
+  if (r && a === r) return `self-approval refused: ${String(approver).trim()} filed this request, so a second agent must approve it`;
+  return '';
+}
+
 // Signed approval (formerly the Hermes /admin plugin), with the key from ADMIN_APPROVAL_KEY. The signature covers the
 // request file's sha256 as shown (requestSha256, from admin.mjs show).
-export function approve(id, key, { requestSha256 = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approve(id, key, { requestSha256 = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
@@ -181,6 +192,8 @@ export function approve(id, key, { requestSha256 = '', env = process.env, now = 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by);
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires,
     sig: sign(key, req.id, req.sha256, file.requestSha256, expires) };
@@ -227,6 +240,8 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const bad = hashProblem(requestSha256, file.requestSha256);
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };

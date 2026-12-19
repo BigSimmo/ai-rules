@@ -17,7 +17,7 @@ Use when Josh asks to queue work overnight. Check if `kanban.dispatch_in_gateway
 - Use the existing Paperclip board and dispatcher (Notion is docs-only). No second queue, and no Crosswalk or Notion task list.
 - `/pause` is the brake. A pause needs an automatic expiry; check the timed resume exists.
 - Order tasks sensibly, use fresh limits, stop at the spend ceiling, and never spend beyond included subscriptions.
-- Hold anything touching a hard line for the morning: merging, pushing to `main`, force-pushing, deploying, live databases, deleting, spending. Josh's approval of a task never widens these.
+- Follow the [Agent contract](../../../../AGENT-CONTRACT.md#rules) and hold any action awaiting a hard-line decision.
 - Edits only on a feature branch or worktree. Never delete unpushed work.
 - Stop starting tasks at the stop time. Save progress on anything running. The cancel command releases only this batch.
 - Quota used up or PC offline: block and say so. No paid fallback.

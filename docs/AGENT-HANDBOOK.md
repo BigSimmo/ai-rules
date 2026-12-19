@@ -1,6 +1,6 @@
 # Agent handbook: who does what, where things live, what is guarded
 
-One shared page every agent reads before working in Josh's estate. It is a map, not a second copy of the rules: the authoritative wording stays in [global-rules.md](../global-rules.md), [hard-lines.md](../hard-lines.md) and the guard code. When this page and the rules disagree, the rules win and this page is fixed.
+Read the [Agent contract](../AGENT-CONTRACT.md) for shared rules. This handbook maps roles and tools.
 
 Status: written 14 Dec 2026 for the "one home for everything" design review (Josh accepted it on 14 Dec 2026, 10:02 AWST). Items marked **(moving)** are being migrated; until the move is done, the current home in brackets still applies.
 

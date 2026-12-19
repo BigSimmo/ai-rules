@@ -1,5 +1,7 @@
 # Hooks — current state (17 Nov 2026 narrowing; updated to 12 Dec 2026)
 
+The [Agent contract](AGENT-CONTRACT.md#rules) governs review and authority. This page describes hook behaviour.
+
 What the shared hooks block now, and nothing else (proved by `node test-hook-narrowing.mjs`, `node test-overhaul-guards.mjs` and `node test-agent-setup-e2e.mjs`):
 - **Every repo, pushes:** a real push that targets main/master or forces (`--force`, `--force-with-lease`, `--force-if-includes`, `+ref`), including one wrapped in `bash -c "…"`, `pwsh -Command` or `$(…)`. Feature-branch pushes and `gh pr create/edit/ready` pass everywhere, Ward Flow included.
 - **Protected repos (Ward Flow, Database, PsychSift, ai-rules):** since 19 Dec 2026 (Josh, 00:02 and 09:55 AWST) `gh pr merge` (including `--auto`) passes for any PR, guard, hook, migration and Lane 2 files included, once it has the independent `REVIEW: APPROVE <sha>`; pushing `main` and force-pushes stay refused. *Historical (9 Dec to 18 Dec 2026, Option 1A):* PRs touching migrations or Lane 2 guard files needed Josh's own words via `WARD_ALLOW_PUSH=1`. That check only returns if `HARDSTOPS_STRICT=1` is set, and `audit-permissions.py --check` fails while it is set. Other `gh` calls that are not reads (`gh api`, `gh issue create`, `gh repo edit` …) keep the provider boundary. Supabase/Railway calls (CLI and MCP) on Ward Flow or the Ward Supabase project stay blocked unless a trusted Codex grant admits them.
