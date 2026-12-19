@@ -185,6 +185,9 @@ class Phase2(unittest.TestCase):
             pend(question="Lift the e\u2014stop"), pend(question="Let the agents resume?"),
             pend(question="Resume alpha?"), pend(question="Kill_switch off?"), pend(target="Agent_Pause"),
             pend(step="estop_release"), pend(step="EStopRelease"), pend(target="emergency-stop"),
+            pend(question="Re-enable agent alpha?"), pend(question="Reenable the agents?"),
+            pend(question="Unfreeze agents?"), pend(question="Reactivate agent beta?"),
+            pend(question="Turn agents back on?"), pend(question="Lift the e\u0301stop?"), pend(step="re_enable"),
         ]
         for p in variants:
             self.assertEqual(self.code(ev(text="yes"), p), "estop-josh-only", f"{p.target}/{p.step}/{p.question}")
@@ -207,6 +210,17 @@ class Phase2(unittest.TestCase):
             ar.verify(rec, {"target": "svc", "step": "restart", "question": "Restart svc?"}, public_keys=self.pub,
                       agent="openclaw-cloud", now=NOW)
         self.assertEqual(cx.exception.code, "card-not-affirmative")
+        for opt in ("Show me more", "Ask Codex", "Yes, restart"):
+            rec = ar.issue(self.k, rec_id="c-" + opt[:3], kind="card", claude_msg_id="m-1", said_at=SENT,
+                           issued_at=t, expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["svc"],
+                           steps=["restart"], risk="low", key_id="k1",
+                           card={"id": "tap-1", "question": "Restart svc?", "option": opt})
+            req = {"target": "svc", "step": "restart", "question": "Restart svc?"}
+            if opt.startswith("Yes"):
+                self.assertTrue(ar.verify(rec, req, public_keys=self.pub, agent="openclaw-cloud", now=NOW))
+            else:
+                with self.assertRaises(ar.Refused):
+                    ar.verify(rec, req, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
 
     def test_review4_hard_line_boilerplate_is_not_explicit(self):
         p = pend(target="wa-health-send", step="send", hard_line="wa-health-send",

@@ -30,15 +30,17 @@ ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20
 # run collapsed to one space. Any "resume" or "unpause" is refused for relay: a paused agent is resumed by him only.
 OWNER_ONLY_RE = re.compile(
     r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus"
-    r"|\bresum(e|es|ed|ing)\b")
+    r"|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b")
 # Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
 OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
-                    "resume")
+                    "resume", "reenabl", "unfreez", "reactivat")
+# Known limit: look-alike letters from other scripts and digit swaps are not mapped. The owner-only lift is also
+# enforced by the stop and pause mechanisms themselves, which accept a lift only from the owner, never from a record.
 
 
 def _norm(text: Any) -> str:
-    t = unicodedata.normalize("NFKC", str(text or "")).casefold()
-    t = "".join(ch for ch in t if unicodedata.category(ch) != "Cf")
+    t = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", str(text or ""))).casefold()
+    t = "".join(ch for ch in t if unicodedata.category(ch) not in ("Cf", "Mn", "Me"))
     return " ".join(re.sub(r"[^0-9a-z]+", " ", t).split())
 
 
@@ -49,6 +51,7 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
 
 
+CARD_YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b")
 CARD_NO_RE = re.compile(r"\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b")
 
 
@@ -161,7 +164,7 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-typed-words")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
-    if rec["kind"] == "card" and (not _norm(rec["card"].get("option")) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):
+    if rec["kind"] == "card" and (not CARD_YES_RE.match(_norm(rec["card"].get("option"))) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):
         raise Refused("card-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")
