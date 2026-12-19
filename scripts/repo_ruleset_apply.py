@@ -47,7 +47,8 @@ def gh(*args: str, body: dict | None = None) -> tuple[int, str]:
 
 def _valid_repo(repo: str) -> bool:
     # Allowlist (GitHub repo-name characters); also blocks drive-relative names like "C:x" on Windows.
-    return bool(re.fullmatch(r"[A-Za-z0-9._-]+", repo or "")) and ".." not in repo
+    # First char must be alphanumeric: refuses "." and ".." (path traversal) and dash-leading names that gh would read as flags.
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", repo or "")) and ".." not in repo
 
 
 def _save(backup_dir: str, repo: str, data: dict) -> None:
