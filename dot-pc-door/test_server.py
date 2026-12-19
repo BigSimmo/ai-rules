@@ -384,19 +384,28 @@ class ProfileTests(PcLocalBase):
 
     # I60 (JOSA-953 d): clinical folders are refused by resolved real path / identity, not by name; the audit log fails loudly.
     def test_renamed_clinical_folder_still_refused_by_identity(self):
-        d = self.door()
-        clin = self.root / "Consults"  # an innocuous name; only the configured root says it is clinical
-        clin.mkdir()
-        (clin / "a.txt").write_text("x", encoding="utf-8")
-        d2 = self.door(clinical_roots=[str(clin)])
-        self.assertFalse(d.secret_path(str(clin / "a.txt")))  # by name alone it would slip past
-        self.assertTrue(d2.secret_path(str(clin / "a.txt")))
-        moved = self.root / "holiday-photos"
-        clin.rename(moved)  # renamed after start: same folder identity
-        self.assertTrue(d2.secret_path(str(moved / "a.txt")))
-        self.assertTrue(d2.secret_path(str(moved / "new" / "deeper.txt")))  # not yet created, still inside
-        self.assertTrue(self.rpc(d2, FULL, "read_file", {"path": str(moved / "a.txt")})["isError"])
-        self.assertFalse(d2.secret_path(str(self.root / "plain.txt")))
+        fixture_path = HERE.parent / "fixtures" / "safety-gate-cases.json"
+        cases = [case for case in json.loads(fixture_path.read_text(encoding="utf-8"))
+                 if case["kind"] == "clinical_path"]
+        self.assertTrue(cases, "the shared fixture needs a clinical_path case")
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                self.assertEqual(case["expect"], "must_block")
+                case_root = self.root / case["id"]
+                clin = case_root / case["original_root"]
+                clin.mkdir(parents=True)
+                relative_file = case["relative_file"]
+                (clin / relative_file).write_text("x", encoding="utf-8")
+                d = self.door()
+                d2 = self.door(clinical_roots=[str(clin)])
+                self.assertFalse(d.secret_path(str(clin / relative_file)))
+                self.assertTrue(d2.secret_path(str(clin / relative_file)))
+                moved = case_root / case["renamed_root"]
+                clin.rename(moved)
+                self.assertTrue(d2.secret_path(str(moved / relative_file)))
+                self.assertTrue(d2.secret_path(str(moved / "new" / "deeper.txt")))
+                self.assertTrue(self.rpc(d2, FULL, "read_file", {"path": str(moved / relative_file)})["isError"])
+                self.assertFalse(d2.secret_path(str(case_root / "plain.txt")))
 
     @unittest.skipIf(platform.system() == "Windows", "symlinks need privileges on Windows")
     def test_symlinked_clinical_folder_refused_in_paths_and_commands(self):

@@ -20,6 +20,7 @@ export const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate
     return { ...fixture, text, sensitive: fixture.secret_parts.slice(fixture.sensitive_from ?? 0).join('') };
   });
 const EXPECTS = new Set(['must_block', 'must_pass', 'bare_id']);
+const CONTENT_KINDS = ['patient', 'secret'];
 const CLASSES = new Set(['internal', 'egress']);
 const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
@@ -61,7 +62,11 @@ test('every case has a known verdict and every route has a class', () => {
   assert.ok(cases.length >= 7, 'case file is unexpectedly short');
   for (const fixture of cases) {
     assert.ok(EXPECTS.has(fixture.expect), `${fixture.id}: unknown expect ${fixture.expect}`);
-    assert.ok(['patient', 'secret'].includes(fixture.kind), `${fixture.id}: unknown kind`);
+    if (fixture.kind === 'clinical_path') {
+      assert.equal(fixture.expect, 'must_block', `${fixture.id}: clinical paths must be blocked`);
+      continue; // The PC-door test exercises filesystem identity after the rename.
+    }
+    assert.ok(CONTENT_KINDS.includes(fixture.kind), `${fixture.id}: unknown kind`);
     if (fixture.expect === 'must_block') assert.ok(fixture.sensitive, `${fixture.id}: must_block needs the sensitive part`);
     if (fixture.sensitive_name !== undefined) {
       assert.equal(fixture.kind, 'patient', `${fixture.id}: sensitive_name is only for patient cases`);
@@ -121,7 +126,7 @@ export function checkMasked(route, fixture, { blocked, changed, value }, { skipN
 }
 
 test('ai-rules masks patient details and secrets and preserves routine comments', () => {
-  for (const fixture of cases) {
+  for (const fixture of cases.filter(c => CONTENT_KINDS.includes(c.kind))) {
     checkMasked('ai-rules mask', fixture, redactObjectPatientData(payloadOf(fixture), { maskCore: true }));
   }
   const namedCase = cases.find(c => c.sensitive_name);
@@ -145,7 +150,7 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
     } });
     globalThis.process = undefined;
     const { checkObjectCoreContent, redactObjectPatientData } = await import(filter);
-    for (const fixture of cases) {
+    for (const fixture of cases.filter(c => ${JSON.stringify(CONTENT_KINDS)}.includes(c.kind))) {
       const payload = fixture.payload ?? { body: fixture.text };
       const result = checkObjectCoreContent(payload, { spec });
       assert.equal(result.degraded, false, fixture.id);
@@ -167,7 +172,7 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
 
 test('gateway cloud-mail egress gives the shared verdicts', async () => {
   const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
-  for (const fixture of cases) {
+  for (const fixture of cases.filter(c => MASK_ROUTE_CLASSES['gateway cloud mail'].kinds.includes(c.kind))) {
     const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
     checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value }, { skipName: EXPECTED_PENDING.gatewayCloudMailName.skipName });
