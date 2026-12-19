@@ -1,4 +1,5 @@
 {
+  "estate_inventory": "https://github.com/BigSimmo/agent-estate/tree/review-base/registry",
   "schema_version": 2,
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",

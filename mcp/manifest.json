@@ -1,4 +1,5 @@
 {
+  "estate_inventory": "https://github.com/BigSimmo/agent-estate/tree/review-base/registry",
   "schema_version": "1.0.0",
   "audit_date": "2026-12-18",
   "owner_lane": "L1",
