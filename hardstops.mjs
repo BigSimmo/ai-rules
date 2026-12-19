@@ -20,7 +20,7 @@
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -672,6 +672,52 @@ export function defaultHermesDir(env = process.env) {
 
 export function defaultEstopPath(env = process.env) {
   return env?.HERMES_ESTOP_PATH || path.join(defaultHermesDir(env), 'ESTOP');
+}
+
+// Josh, 19 Dec 2026 (JOSA-979): per-agent pause. One file per agent in agent-pauses/; a paused agent is stopped and every other agent
+// carries on. Kill-switch direction, so it fails closed for THAT agent only: a present-but-unreadable or corrupt file counts as paused.
+// A missing file or an agent with no identity is "not paused" (the global ESTOP still covers everyone). Mirrored in hardstops.py.
+export function defaultAgentPauseDir(env = process.env) {
+  return env?.HERMES_AGENT_PAUSE_DIR || path.join(defaultHermesDir(env), 'agent-pauses');
+}
+
+export function normalizeAgentId(raw) {
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
+}
+
+export function resolveAgentId(env = process.env, request = {}) {
+  for (const v of [request?.agentId, request?.agent_id, env?.HERMES_AGENT_ID, env?.PAPERCLIP_AGENT_ID, env?.AGENT_ID]) {
+    const id = normalizeAgentId(v);
+    if (id) return id;
+  }
+  return '';
+}
+
+export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), now = Date.now() } = {}) {
+  const id = normalizeAgentId(agentId);
+  if (!id) return { blocked: false, reason: 'agent_pause_no_identity' };
+  const file = path.join(pauseDir, `${id}.json`);
+  try {
+    lstatSync(file);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { blocked: false, reason: 'agent_pause_clear' };
+    return { blocked: true, reason: `BLOCKED: agent ${id} pause state unreadable (fail-closed for this agent).` };
+  }
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '').trim());
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.active !== 'boolean') {
+      return { blocked: true, reason: `BLOCKED: agent ${id} pause file malformed (fail-closed for this agent).` };
+    }
+    if (data.active === false) return { blocked: false, reason: 'agent_pause_inactive' };
+    if (data.expires_at != null) {
+      const exp = Date.parse(String(data.expires_at));
+      if (!Number.isFinite(exp)) return { blocked: true, reason: `BLOCKED: agent ${id} pause expiry unreadable (fail-closed for this agent).` };
+      if (now >= exp) return { blocked: false, reason: 'agent_pause_expired' };
+    }
+    return { blocked: true, reason: `BLOCKED: agent ${id} is paused (${String(data.reason || 'paused').slice(0, 120)}). Other agents are unaffected; Josh resumes it with: node scripts/agent-pause.mjs resume ${id}` };
+  } catch {
+    return { blocked: true, reason: `BLOCKED: agent ${id} pause file corrupt or unreadable (fail-closed for this agent).` };
+  }
 }
 
 export function defaultProdWindowPath(env = process.env) {
@@ -1555,6 +1601,17 @@ export function evaluateHardstops(request, opts = {}) {
       estopCorruptAlert(estop.reason, opts.estopAlertPath ?? path.join(path.dirname(String(estopFile)), 'estop-alerts.log'));
       const readOnlyCall = !request.action && estopReadOnlyCall({ toolName: request.toolName ?? request.tool_name, command: request.command });
       if (!readOnlyCall) return { allowed: false, code: 'ESTOP_ACTIVE', reason: estop.reason };
+    }
+
+    // JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
+    const pause = checkAgentPause({
+      agentId: opts.agentId ?? resolveAgentId(opts.env ?? process.env, request),
+      pauseDir: opts.agentPauseDir ?? defaultAgentPauseDir(opts.env),
+      now,
+    });
+    if (pause.blocked) {
+      const readOnlyCall = !request.action && estopReadOnlyCall({ toolName: request.toolName ?? request.tool_name, command: request.command });
+      if (!readOnlyCall) return { allowed: false, code: 'AGENT_PAUSED', reason: pause.reason };
     }
 
     const command = String(request.command ?? '');

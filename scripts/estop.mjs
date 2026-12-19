@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 import {
   ESTOP_MAX_HOLD_MS, computeEstopDigest, estopStateCandidates, estopStatus, fmtAwstIso, parseEstopContent, parseEstopTime,
 } from '../protect-ward-flow.mjs';
+import { checkAgentPause, defaultAgentPauseDir } from '../hardstops.mjs';
 
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 export const AGENT_ENV_MARKERS = [
@@ -50,7 +51,7 @@ function parseArgs(argv) {
     const eq = a.indexOf('=');
     const key = (eq > 0 ? a.slice(2, eq) : a.slice(2));
     if (key === 'json' && eq < 0) { out.flags.json = true; continue; }
-    if (!['for', 'until', 'reason', 'path'].includes(key)) throw new Error(`unknown option: --${key}`);
+    if (!['for', 'until', 'reason', 'path', 'agent'].includes(key)) throw new Error(`unknown option: --${key}`);
     const val = eq > 0 ? a.slice(eq + 1) : argv[++i];
     if (val === undefined || val === '') throw new Error(`--${key} needs a value`);
     out.flags[key] = val;
@@ -172,6 +173,16 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       // For callers that are not hooked agents (Paperclip's work hand-out, OpenClaw, schedulers): same expiry logic as the hooks.
       // Exit 0 = no active stop (a lapsed or expired stop counts as none), 10 = stopped, 3 = corrupt or tampered (also a stop).
       const st = estopStatus({ estopPath, now });
+      // JOSA-979: --agent <name> also reports that one agent's pause (exit 10 paused, 3 unreadable). Without --agent nothing changes.
+      if (!st.blocked && args.flags.agent) {
+        const pause = checkAgentPause({ agentId: args.flags.agent, pauseDir: defaultAgentPauseDir(env), now });
+        if (pause.blocked) {
+          const unreadable = /unreadable|malformed|corrupt/.test(pause.reason);
+          if (args.flags.json) log(JSON.stringify({ blocked: true, corrupt: unreadable, reason: pause.reason }));
+          else log(pause.reason);
+          return unreadable ? 3 : 10;
+        }
+      }
       if (args.flags.json) log(JSON.stringify({ blocked: st.blocked, corrupt: Boolean(st.corrupt), reason: st.reason || null }));
       else log(st.blocked ? st.reason : `No active emergency stop (${estopPath}).`);
       return !st.blocked ? 0 : st.corrupt ? 3 : 10;

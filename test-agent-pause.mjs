@@ -1,0 +1,162 @@
+// JOSA-979: per-agent pause + privacy-fails-closed / convenience-fails-open. Run: node --test test-agent-pause.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { evaluateHardstops, checkAgentPause, normalizeAgentId } from './hardstops.mjs';
+import { main as pauseMain } from './scripts/agent-pause.mjs';
+import { main as estopMain } from './scripts/estop.mjs';
+import { decide, evaluateAgentPause } from './openclaw/estop-guard-plugin/estop-core.mjs';
+import { nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
+import { estopDecision } from './protect-ward-flow.mjs';
+
+const WRITE = { toolName: 'Bash', command: 'touch out.txt' };
+const READ = { toolName: 'Bash', command: 'ls' };
+const CLEAN_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'].includes(k)),
+);
+
+function sandbox(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'agent-pause-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pauseDir = path.join(dir, 'agent-pauses');
+  const estopPath = path.join(dir, 'ESTOP'); // never created: global stop stays clear
+  const env = { ...CLEAN_ENV, HERMES_AGENT_PAUSE_DIR: pauseDir, HERMES_ESTOP_PATH: estopPath };
+  const out = [];
+  const cli = (...argv) => pauseMain(argv, { env, log: m => out.push(m), err: m => out.push(m) });
+  const ask = (agent, request = WRITE) => evaluateHardstops(request, { env: { ...env, HERMES_AGENT_ID: agent }, estopPath, agentPauseDir: pauseDir });
+  return { dir, pauseDir, estopPath, env, out, cli, ask };
+}
+
+// (a) pausing agent X stops X only; others keep running; resume restores X.
+test('pausing one agent stops that agent only; resume restores it', t => {
+  const s = sandbox(t);
+  assert.equal(s.ask('alpha').allowed, true);
+  assert.equal(s.ask('beta').allowed, true);
+  assert.equal(s.cli('pause', 'alpha', '--reason', 'testing'), 0);
+  const a = s.ask('alpha');
+  assert.equal(a.allowed, false);
+  assert.equal(a.code, 'AGENT_PAUSED');
+  assert.match(a.reason, /alpha is paused \(testing\)/);
+  assert.equal(s.ask('beta').allowed, true, 'another agent keeps running');
+  assert.equal(s.ask('gamma').allowed, true, 'an unrelated agent keeps running');
+  assert.equal(s.ask('alpha', READ).allowed, true, 'a paused agent can still do clearly read-only checks (as under ESTOP)');
+  assert.equal(s.cli('resume', 'alpha'), 0);
+  assert.equal(s.ask('alpha').allowed, true, 'resume restores the agent');
+});
+
+test('agent id is case/format-insensitive and an agent with no identity is not paused individually', t => {
+  const s = sandbox(t);
+  s.cli('pause', 'Claude Code');
+  assert.equal(normalizeAgentId('Claude Code'), 'claude-code');
+  assert.equal(s.ask('CLAUDE code').allowed, false);
+  assert.equal(evaluateHardstops(WRITE, { env: { ...s.env }, estopPath: s.estopPath, agentPauseDir: s.pauseDir }).allowed, true);
+});
+
+test('a path-shaped agent name cannot reach a different file', t => {
+  const s = sandbox(t);
+  s.cli('pause', 'victim');
+  assert.equal(normalizeAgentId('../victim'), 'victim'); // collapses to a plain name, never a path
+  assert.equal(checkAgentPause({ agentId: '../../etc/passwd', pauseDir: s.pauseDir }).blocked, false);
+});
+
+test('a corrupt pause file fails closed for that agent only', t => {
+  const s = sandbox(t);
+  mkdirSync(s.pauseDir, { recursive: true });
+  writeFileSync(path.join(s.pauseDir, 'alpha.json'), '{not json');
+  writeFileSync(path.join(s.pauseDir, 'beta.json'), JSON.stringify({ active: 'yes' }));
+  assert.equal(s.ask('alpha').allowed, false);
+  assert.match(s.ask('alpha').reason, /corrupt/);
+  assert.equal(s.ask('beta').allowed, false, 'wrong-typed record is malformed, so paused');
+  assert.equal(s.ask('gamma').allowed, true);
+});
+
+test('timed pause lapses; active:false counts as resumed', t => {
+  const s = sandbox(t);
+  mkdirSync(s.pauseDir, { recursive: true });
+  writeFileSync(path.join(s.pauseDir, 'alpha.json'), JSON.stringify({ active: true, reason: 'x', expires_at: '2026-01-01T00:00:00Z' }));
+  writeFileSync(path.join(s.pauseDir, 'beta.json'), JSON.stringify({ active: false }));
+  writeFileSync(path.join(s.pauseDir, 'gamma.json'), JSON.stringify({ active: true, reason: 'x', expires_at: 'soon' }));
+  assert.equal(s.ask('alpha').allowed, true, 'expired');
+  assert.equal(s.ask('beta').allowed, true, 'released');
+  assert.equal(s.ask('gamma').allowed, false, 'unreadable expiry fails closed');
+});
+
+test('an agent caller cannot resume; check exits 0 running / 10 paused', t => {
+  const s = sandbox(t);
+  s.cli('pause', 'alpha');
+  const out = [];
+  const code = pauseMain(['resume', 'alpha'], { env: { ...s.env, CLAUDECODE: '1' }, log: m => out.push(m), err: m => out.push(m) });
+  assert.equal(code, 3);
+  assert.match(out.join(), /agent_resume_denied/);
+  assert.equal(s.cli('check', 'alpha'), 10);
+  assert.equal(s.cli('check', 'beta'), 0);
+  assert.equal(s.cli('resume', 'alpha'), 0);
+  assert.equal(s.cli('check', 'alpha'), 0);
+});
+
+test('estop.mjs check --agent reports the pause and leaves other agents clear', t => {
+  const s = sandbox(t);
+  s.cli('pause', 'alpha');
+  const run = agent => estopMain(['check', '--agent', agent, '--path', s.estopPath], { env: s.env, log() {}, err() {} });
+  assert.equal(run('alpha'), 10);
+  assert.equal(run('beta'), 0);
+});
+
+test('the shell guard refuses an agent resuming or editing pause files', t => {
+  const s = sandbox(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: s.estopPath });
+  for (const c of ['node scripts/agent-pause.mjs resume alpha', 'cd repo && node ./scripts/agent-pause.mjs resume alpha', 'rm ~/AppData/Local/hermes/agent-pauses/alpha.json']) {
+    assert.match(run(c) ?? '', /cannot self-release/, c);
+  }
+  assert.equal(run('node scripts/agent-pause.mjs pause alpha --reason x'), null, 'any agent may pause');
+  assert.equal(run('node scripts/agent-pause.mjs status'), null);
+  assert.equal(run('grep resume scripts/agent-pause.mjs'), null);
+});
+
+test('OpenClaw plugin honours the same per-agent pause', async t => {
+  const s = sandbox(t);
+  s.cli('pause', 'alpha');
+  const call = agentId => decide({ toolName: 'exec', files: [], agentId, pauseDir: s.pauseDir });
+  const blocked = await call('alpha');
+  assert.equal(blocked?.block, true);
+  assert.match(blocked.blockReason, /alpha is paused/);
+  assert.equal(await call('beta'), null);
+  assert.equal(await decide({ toolName: 'read', files: [], agentId: 'alpha', pauseDir: s.pauseDir }), null, 'read-only still allowed');
+  assert.equal(evaluateAgentPause({ agentId: 'alpha', pauseDir: path.join(s.dir, 'nope') }).active, false);
+  s.cli('resume', 'alpha');
+  assert.equal(await call('alpha'), null);
+});
+
+// (b) a forced privacy-check error blocks.
+test('privacy check that throws refuses the write', () => {
+  const call = checkObjectPatientData => nonSupermemoryMcpDecision(
+    { tool_name: 'mcp__notion__API-post-page', tool_input: { title: 'note', body: 'hello' } }, '', { canAsk: true, checkObjectPatientData },
+  );
+  const thrown = call(() => { throw new Error('filter crashed'); });
+  assert.equal(thrown?.decision, 'deny');
+  assert.match(thrown.reason, /could not run.*fail closed/s);
+  assert.notEqual(call(() => ({ blocked: false, reasons: [] }))?.decision, 'deny', 'a working filter that finds nothing still lets the write through');
+});
+
+// (c) a forced convenience-check error does not block.
+test('a failing ESTOP alert write (nice-to-have) never changes the decision', t => {
+  const s = sandbox(t);
+  mkdirSync(s.pauseDir, { recursive: true });
+  const badAlertPath = path.join(s.dir, 'alerts-is-a-dir');
+  mkdirSync(badAlertPath); // appending to a directory throws
+  writeFileSync(s.estopPath, '{corrupt'); // corrupt ESTOP -> alert attempted
+  const req = READ;
+  const readOnly = evaluateHardstops(req, { env: s.env, estopPath: s.estopPath, estopAlertPath: badAlertPath, agentPauseDir: s.pauseDir });
+  assert.equal(readOnly.allowed, true, 'alert failure must not turn a read-only call into a block');
+  const write = evaluateHardstops(WRITE, { env: s.env, estopPath: s.estopPath, estopAlertPath: badAlertPath, agentPauseDir: s.pauseDir });
+  assert.equal(write.code, 'ESTOP_ACTIVE', 'the real safety block still holds');
+  assert.equal(existsSync(badAlertPath), true);
+});
+
+test('a missing pause dir (nice-to-have state) does not block anyone', t => {
+  const s = sandbox(t);
+  assert.equal(existsSync(s.pauseDir), false);
+  assert.equal(s.ask('alpha').allowed, true);
+});

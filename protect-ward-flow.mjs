@@ -664,6 +664,8 @@ function prodSwitchRefusal(text, stmts, shell) {
   }
   return false;
 }
+// JOSA-979: an agent may pause (any agent can set a stop) but never resume a paused agent or touch the pause files; only Josh clears them.
+const AGENT_PAUSE_TAMPER_RE = /(?:^|[\s"'\/\\])agent-pause(?:\.mjs)?\b[^;&|\n]*\s+resume(?=$|\s)|[\/\\]agent-pauses[\/\\]/i;
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
 const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
@@ -1158,7 +1160,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
     }
   }
   for (const text of texts) {
-    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|[*?\[][^\s]*\.mjs/i.test(text)) continue;
+    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text)) continue;
     const textStmts = statements(text, shell);
     for (const stmt of textStmts) {
       const hasRedirect = />{1,2}/.test(stmt);
@@ -1167,7 +1169,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       if (prodStrict && PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
         return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
       }
-      if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
+      if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt) || AGENT_PAUSE_TAMPER_RE.test(stmt)) {
         return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';
       }
     }

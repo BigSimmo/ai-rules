@@ -77,7 +77,7 @@ def check_sensitive(text: str):
 def _patient_identifier_hit(text):
     # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
     # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
-    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    # JOSA-979 (privacy fails closed): if the filter cannot be loaded or errors, the text is treated as a hit, whatever it says.
     try:
         _root = str(pathlib.Path(__file__).resolve().parent.parent)
         if _root not in sys.path:
@@ -86,9 +86,7 @@ def _patient_identifier_hit(text):
         res = _pf.check_patient_data(text or "", tier="paperclip_write")
         return "patient_identifier" if res.get("blocked") else None
     except Exception:
-        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
-            return "patient_filter_unavailable"
-        return None
+        return "patient_filter_unavailable"
 
 
 def sanitize_value(val):

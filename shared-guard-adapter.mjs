@@ -2104,9 +2104,19 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   // Josh, 11 Dec 2026: one patient rule for every write (a UMRN/MRN number near a likely patient name). These hosts can
   // only allow or deny, so they refuse and tell the agent to mask the details; Claude Code masks them itself.
   const denyIfStoreSendPhi = (label, tier = 'paperclip_write') => {
-    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
+    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs'); only direct unit calls omit it.
     if (typeof checkObjectPatientData !== 'function') return null;
-    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
+    // JOSA-979 (privacy fails closed): a filter that throws refuses the write with a clear reason instead of letting it through unchecked.
+    let phi;
+    try {
+      phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
+    } catch (err) {
+      return {
+        decision: 'deny',
+        hard: true,
+        reason: `BLOCKED: Patient filter (${label}) could not run (${String(err?.message ?? err).slice(0, 120)}), so this write is refused (privacy checks fail closed). Retry once the filter is available.`,
+      };
+    }
     if (!phi.blocked) return null;
     const reasonText = `BLOCKED: Patient filter (${label}): a UMRN/MRN number is next to a likely patient name (${phi.reasons.join(', ')}). `
       + 'Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.';

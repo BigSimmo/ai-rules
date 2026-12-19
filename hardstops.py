@@ -864,6 +864,59 @@ def default_estop_path(env: dict[str, str] | None = None) -> pathlib.Path:
     return pathlib.Path(src["HERMES_ESTOP_PATH"]) if src.get("HERMES_ESTOP_PATH") else default_hermes_dir(src) / "ESTOP"
 
 
+# Josh, 19 Dec 2026 (JOSA-979): per-agent pause. Mirror of checkAgentPause in hardstops.mjs. Fails closed for the one agent whose file is
+# unreadable or corrupt; a missing file, or an agent with no identity, is "not paused" (the global ESTOP still covers everyone).
+def default_agent_pause_dir(env: dict[str, str] | None = None) -> pathlib.Path:
+    src = os.environ if env is None else env
+    return pathlib.Path(src["HERMES_AGENT_PAUSE_DIR"]) if src.get("HERMES_AGENT_PAUSE_DIR") else default_hermes_dir(src) / "agent-pauses"
+
+
+def normalize_agent_id(raw) -> str:
+    s = re.sub(r"[^a-z0-9._-]+", "-", str(raw if raw is not None else "").strip().lower())
+    return re.sub(r"^[.-]+|[.-]+$", "", s)[:64]
+
+
+def resolve_agent_id(env: dict[str, str] | None = None, request: dict | None = None) -> str:
+    src = os.environ if env is None else env
+    req = request if isinstance(request, dict) else {}
+    for v in (req.get("agentId"), req.get("agent_id"), src.get("HERMES_AGENT_ID"), src.get("PAPERCLIP_AGENT_ID"), src.get("AGENT_ID")):
+        agent = normalize_agent_id(v)
+        if agent:
+            return agent
+    return ""
+
+
+def check_agent_pause(agent_id=None, pause_dir=None, now_ms: int | None = None) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    agent = normalize_agent_id(agent_id)
+    if not agent:
+        return {"blocked": False, "reason": "agent_pause_no_identity"}
+    base = pathlib.Path(pause_dir) if pause_dir is not None else default_agent_pause_dir()
+    f = base / f"{agent}.json"
+    try:
+        os.lstat(f)
+    except (FileNotFoundError, NotADirectoryError):
+        return {"blocked": False, "reason": "agent_pause_clear"}
+    except OSError:
+        return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause state unreadable (fail-closed for this agent)."}
+    try:
+        data = json.loads(f.read_text(encoding="utf-8-sig").strip())
+        if not isinstance(data, dict) or not isinstance(data.get("active"), bool):
+            return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause file malformed (fail-closed for this agent)."}
+        if data["active"] is False:
+            return {"blocked": False, "reason": "agent_pause_inactive"}
+        if data.get("expires_at") is not None:
+            exp = _parse_estop_timestamp_ms(data.get("expires_at"))
+            if exp is None:
+                return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause expiry unreadable (fail-closed for this agent)."}
+            if now >= exp:
+                return {"blocked": False, "reason": "agent_pause_expired"}
+        why = str(data.get("reason") or "paused")[:120]
+        return {"blocked": True, "reason": f"BLOCKED: agent {agent} is paused ({why}). Other agents are unaffected; Josh resumes it with: node scripts/agent-pause.mjs resume {agent}"}
+    except Exception:
+        return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause file corrupt or unreadable (fail-closed for this agent)."}
+
+
 def default_prod_window_path(env: dict[str, str] | None = None) -> pathlib.Path:
     src = os.environ if env is None else env
     return pathlib.Path(src["HERMES_PROD_OPEN_PATH"]) if src.get("HERMES_PROD_OPEN_PATH") else default_hermes_dir(src) / "PROD_OPEN.json"
@@ -1661,6 +1714,16 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             estop_corrupt_alert(estop["reason"], cfg.get("estop_alert_path") or pathlib.Path(estop_file).parent / "estop-alerts.log")
             if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
                 return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
+
+        # JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
+        pause = check_agent_pause(
+            cfg.get("agent_id") or resolve_agent_id(cfg.get("env"), request),
+            cfg.get("agent_pause_dir") or default_agent_pause_dir(cfg.get("env")),
+            now_ms=now,
+        )
+        if pause["blocked"]:
+            if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
+                return {"allowed": False, "code": "AGENT_PAUSED", "reason": pause["reason"]}
 
         command = str(request.get("command") or "")
         tool_name = str(request.get("toolName") or request.get("tool_name") or "")

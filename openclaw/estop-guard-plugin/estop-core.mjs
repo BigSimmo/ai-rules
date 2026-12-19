@@ -185,8 +185,48 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
   };
 }
 
+// JOSA-979: per-agent pause. Mirrors checkAgentPause in hardstops.mjs (kept standalone: this plugin imports nothing from ai-rules).
+// One file per agent in pauseDir. Missing file or no agent identity -> not paused; a present file that is unreadable, corrupt or has an
+// unreadable expiry -> paused (fail closed for that one agent). Other agents are never affected.
+export function normalizeAgentId(raw) {
+  return String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 64);
+}
+export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = { readFileSync, statSync: lstatSync } }) {
+  const id = normalizeAgentId(agentId);
+  if (!id || !pauseDir) return { active: false, reason: 'no agent identity' };
+  const file = `${String(pauseDir).replace(/[\\/]+$/, '')}/${id}.json`;
+  try {
+    fs.statSync(file);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return { active: false, reason: 'agent not paused' };
+    return { active: true, reason: `agent ${id} pause state unreadable (fail-closed for this agent)` };
+  }
+  try {
+    const rec = JSON.parse(String(fs.readFileSync(file, 'utf8')).replace(/^\uFEFF/, '').trim());
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec) || typeof rec.active !== 'boolean') {
+      return { active: true, reason: `agent ${id} pause file malformed (fail-closed for this agent)` };
+    }
+    if (rec.active === false) return { active: false, reason: 'agent pause released' };
+    if (rec.expires_at != null) {
+      const exp = Date.parse(String(rec.expires_at));
+      if (!Number.isFinite(exp)) return { active: true, reason: `agent ${id} pause expiry unreadable (fail-closed for this agent)` };
+      if (now >= exp) return { active: false, reason: 'agent pause expired' };
+    }
+    return { active: true, reason: `agent ${id} is paused (${String(rec.reason ?? 'paused').slice(0, 120)})` };
+  } catch {
+    return { active: true, reason: `agent ${id} pause file corrupt (fail-closed for this agent)` };
+  }
+}
+
 // Combined decision for one tool call. Returns null (allow) or a block result.
-export async function decide({ toolName, files, remoteCheck, readOnlyTools, now = Date.now(), fs }) {
+export async function decide({ toolName, files, remoteCheck, readOnlyTools, now = Date.now(), fs, agentId, pauseDir }) {
+  const pause = evaluateAgentPause({ agentId, pauseDir, now, fs });
+  if (pause.active && !isReadOnly(toolName, readOnlyTools)) {
+    return {
+      block: true,
+      blockReason: `BLOCKED: ${pause.reason}. Other agents are unaffected; Josh resumes it with node scripts/agent-pause.mjs resume ${normalizeAgentId(agentId)}.`,
+    };
+  }
   const holds = files.map((f) => ({ src: f, ...evaluateFile(f, { now, fs }) }));
   if (remoteCheck) holds.push({ src: 'remote', ...(await remoteCheck(now)) });
   const hit = holds.find((h) => h.active);
