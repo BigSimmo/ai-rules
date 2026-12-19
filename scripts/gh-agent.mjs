@@ -15,8 +15,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** Returns a refusal reason for a raw `gh api` write, or null when the call may run. */
 export function refuseApiWrite(args) {
-  const sub = args.findIndex((a) => !a.startsWith("-"));
-  if (sub < 0 || args[sub] !== "api") return null;
+  // Any "api" token counts, so a global flag with a value (gh -R o/r api ...) cannot hide the subcommand.
+  // Conservative: a typed command that merely contains the word "api" plus -f/-X is refused too.
+  const sub = args.indexOf("api");
+  if (sub < 0) return null;
   const rest = args.slice(sub + 1);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];

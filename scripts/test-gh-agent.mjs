@@ -25,6 +25,9 @@ test("gh api writes are refused", () => {
     ["api", "repos/o/r/rulesets/1", "--input", "a.json"],
     ["api", "graphql", "--raw-field", "query=mutation{}"],
     ["api", "-X"],
+    ["--repo", "o/r", "api", "-X", "POST", "repos/o/r/pulls"],
+    ["-R", "o/r", "api", "-f", "title=x", "repos/o/r/pulls"],
+    ["--jq", ".name", "api", "-X", "DELETE", "repos/o/r/git/refs/heads/x"],
   ]) {
     assert.match(refuseApiWrite(args) ?? "", /refused/, args.join(" "));
   }
