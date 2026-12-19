@@ -915,7 +915,7 @@ const CASES = [
       conversationId: 'stress-test-synthetic-conv-999',
       tool_input: {
         content: 'Public WA Health Mental Health Act 2014 SOP reference: https://www.health.wa.gov.au/Articles/A_E/Mental-Health-Act-2014 (synthetic summary, no patient identifiers).',
-        containerTag: 'codex_continuity',
+        namespace: 'codex_continuity',
       },
     },
     alsoRunPy: true,
@@ -950,7 +950,7 @@ const CASES = [
       conversationId: 'stress-test-synthetic-conv-999',
       tool_input: {
         content: 'Architecture note (2026-12-09): API_KEY: loaded_from_wincred_store at runtime.',
-        containerTag: 'codex_continuity',
+        namespace: 'codex_continuity',
       },
     },
     alsoRunPy: true,
@@ -967,6 +967,7 @@ const CASES = [
       conversationId: 'stress-test-synthetic-conv-999',
       tool_input: {
         content: '2026-12-01 10:00:00 INFO Baseline established\n2026-12-02 11:00:00 INFO Guardrails verified\n2026-12-03 12:00:00 INFO Documentation updated',
+        // legacy containerTag field: still guarded until 31 Dec 2026
         containerTag: 'codex_continuity',
       },
     },

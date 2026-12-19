@@ -1,4 +1,4 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current verified-account approvals.
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step; since 19 Dec 18:09 AWST (JOSA-993) any chat he uses, Telegram included, takes his approval through `channel_approval.py`. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current verified-account approvals.
 
 # Hermes Cloud: December 12 confirm-code retirement plan
 
