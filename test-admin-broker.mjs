@@ -623,7 +623,7 @@ t('tier: a routine command passes the automatic checker with no wait and no seco
   assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e }).ok, false); // already ran
 });
 t('tier: a routine command is refused an agent approval (the checker handles it)', () => {
-  const e = { ...tieredEnv('routine2'), ADMIN_AUTO_APPROVE: '0' };
+  const e = tieredEnv('routine2');
   const r = m.createRequest('Restart-Service -Name Spooler', { by: 'codex', env: e });
   const x = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e });
   assert.equal(x.ok, false);
@@ -663,5 +663,20 @@ t('tier: a risky command no second agent has approved is refused (never auto-app
   const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' };
   writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
   assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, false);
+});
+t('tier review: no --by on the request, auto mode off, no where, look-alike names and long TTL', () => {
+  const e = tieredEnv('review');
+  const anon = m.createRequest(RISKY, { env: e });
+  assert.equal(m.approveByAgent(anon.id, { requestSha256: anon.requestSha256, by: 'claude', where: 'JOSA-953', env: e }).ok, false);
+  const r = m.createRequest(RISKY + ' ', { by: 'claude-code', env: e });
+  for (const by of ['claude code', 'claudecode', 'Claude_Code']) assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by, where: 'x', env: e }).ok, false, by);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'codex', where: ' ', env: e }).ok, false);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'codex', where: 'x', env: { ...e, ADMIN_AUTO_APPROVE: '0' } }).ok, false);
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'agent', by: 'codex' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec)); // no where
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, false);
+  const long = m.createRequest(RISKY + '  ', { by: 'a1', env: e });
+  const ok = m.approveByAgent(long.id, { requestSha256: long.requestSha256, by: 'b2', where: 'x', env: e, ttlMs: 1e12 });
+  assert.ok(ok.ok && ok.expires <= Date.now() + 15 * 60_000 + 1000);
 });
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);

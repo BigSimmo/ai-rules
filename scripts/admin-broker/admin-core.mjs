@@ -171,7 +171,9 @@ export function listPending(env = process.env) {
 
 // F230 (Josh's card "All three", 19 Dec 2026): an agent may not approve its own admin request; a second agent must.
 // Names compare case-insensitively with surrounding punctuation or emoji ignored, as the merge bot compares reviewer and author.
-const identity = v => String(v ?? '').trim().toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+const identity = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ''); // claude-code, claude code and Claude_Code are one agent
+// A request filed with no --by is stored as 'agent': nobody can show they are a different agent, so no agent approval is accepted for it.
+const anonymousRequester = v => { const r = identity(v); return !r || r === 'agent'; };
 export function selfApprovalProblem(requester, approver, { required = false } = {}) {
   const a = identity(approver);
   if (!a) return required ? 'name the approving agent with --by; it must be a different agent from the requester' : '';
@@ -260,9 +262,12 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
 export function approveByAgent(id, { requestSha256 = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const place = String(where).trim();
   if (!place) return { ok: false, reason: 'say where the second agent reviewed it with --where (Paperclip task or comment)' };
+  if (!autoApproveEnabled(env)) return { ok: false, reason: "auto mode is off on this PC, so only Josh's yes in chat approves a command" };
+  if (!chatApprovalsEnabled(env)) return { ok: false, reason: 'agent approvals are switched off on this PC (chat-approvals marker missing)' };
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
   const { req } = file;
+  if (anonymousRequester(req.by)) return { ok: false, reason: 'the request names no requesting agent (filed without --by), so a second agent cannot be told apart; file it again with --by' };
   const d = dirs(env);
   if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
@@ -285,7 +290,7 @@ export function approveByAgent(id, { requestSha256 = '', where = '', by = '', en
 // control"; default since 19 Dec 2026). Unless the admin-only marker auto-approve.off exists (install-admin-broker.ps1
 // -NoAutoApprove writes it), the elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
 // broker changes, vital hardstops, ESTOP) and is not on the hold list below. Held commands, which switch off Windows
-// security or change who is an administrator, still need Josh's yes in chat. Every auto approval is logged.
+// security or change who is an administrator, need a DIFFERENT agent (approve-by-agent) or Josh's yes in chat. Every auto approval is logged.
 // Off switches: ESTOP (refuses every request), or re-run the installer with -NoAutoApprove.
 // Josh, 19 Dec 2026 (guard strip): auto mode is ON by default. The installer writes the admin-only marker
 // auto-approve.off only when run with -NoAutoApprove; ESTOP still refuses every request.
@@ -368,6 +373,9 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   }
   if (approval.kind === 'agent') {
     if (!chatApprovalsEnabled(env)) return 'agent approvals are switched off on this PC';
+    if (!autoApproveEnabled(env)) return "auto mode is off on this PC, so only Josh's yes in chat approves a command";
+    if (anonymousRequester(req.by)) return 'the request names no requesting agent, so an agent approval cannot be told apart from it';
+    if (typeof approval.where !== 'string' || !approval.where.trim()) return 'agent approval does not say where it was reviewed';
     // Re-checked here, so a hand-written approval cannot skip the rules: a named second agent, and only for a risky command.
     const self = selfApprovalProblem(req.by, approval.by, { required: true });
     if (self) return self;
