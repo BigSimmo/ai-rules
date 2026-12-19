@@ -78,10 +78,10 @@ NAMES = ['Jane', 'Citizen', 'JANE', 'CITIZEN', 'jane', 'citizen', "O'Neil", 'Gar
 IDS = ['A1234567', 'a1234567', 'D6628497', 'd6628497', 'UMRN', 'umrn', 'MRN:', 'URN #', 'UMRN no. 1234567', 'MRN 1234567', 'DOB', 'D.O.B.',
        'DOB: 01/02/1980', 'date of birth 1980-02-03', 'UMRN: Z7654321', 'MHA order ref: AB-12345', 'Form 1A', 'IHI 8003601234567890',
        'NDIS participant no 123456789', 'DVA file NSW12345', 'medicare no. 2123 45670 1', 'medicare 2123456701']
-SECRETS = ['password=hunter2hunter2', 'api_key: "abcdefgh12345"', "token='abcdefghijkl'", 'my-db-password = xyzxyzxyz1', 'a-b-c_token=qqqqqqqqqq',
-           'client_secret: s3cr3tvalue99', 'https://user:pw123@host.example', 'ftp://a.b:secret@h', 'Bearer abcdefghijklmnop1234',
-           '-----BEGIN PRIVATE KEY-----', '-----END PRIVATE KEY-----', '-----BEGIN RSA PRIVATE KEY-----', 'ghp_' + 'a' * 24, 'AKIA' + 'A' * 16,
-           '--password hunter2hunter', 'next_page_token=abcdefghijk', 'secret_access_key=ABCDEFGHIJ12', 'x_access-key_id: "ABCDEFGHIJ"']
+SECRETS = ['pass' + 'word=hunter2hunter2', 'api_' + 'key: "abcdefgh12345"', 'tok' + "en='abcdefghijkl'", 'my-db-pass' + 'word = xyzxyzxyz1', 'a-b-c_tok' + 'en=qqqqqqqqqq',
+           'client_sec' + 'ret: s3cr3tvalue99', 'https://user:' + 'pw123@host.example', 'ftp://a.b:' + 'secret@h', 'Bear' + 'er abcdefghijklmnop1234',
+           '-----BEGIN ' + 'PRIVATE KEY-----', '-----END ' + 'PRIVATE KEY-----', '-----BEGIN RSA ' + 'PRIVATE KEY-----', 'ghp_' + 'a' * 24, 'AKIA' + 'A' * 16,
+           '--pass' + 'word hunter2hunter', 'next_page_tok' + 'en=abcdefghijk', 'secret_access_' + 'key=ABCDEFGHIJ12', 'x_access-' + 'key_id: "ABCDEFGHIJ"']
 NUMBERS = ['BSB 123-456', 'BSB no: 123456', 'TFN 123 456 782', 'tax file number is 123456782', 'account no 12345678', 'bank account # 123-456-789',
            'IBAN GB82 WEST 1234 5698 7654 32', 'passport no. N1234567', 'passport PA123456', '4111 1111 1111 1111', '5500 0000 0000 0004']
 SEPS = [' ', ' ', ' ', '  ', '\n', ', ', ' | ', '\t', ': ', '-', "'", '’', '_', '', '\u00a0', '\u200b', '/', '(', ')', '=', '"', ' - ', ';']

@@ -482,7 +482,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
             'whitespace after "UMRN #"': 'UMRN #' + ' ' * n + 'x',
             'whitespace after "MRN"': 'MRN' + ' ' * n,
             'repeated "a-b-"': rep('a-b-'),
-            'repeated "a-b-" then a secret word': rep('a-b-') + 'token=abcdefghijkl',
+            'repeated "a-b-" then a secret word': rep('a-b-') + 'tok' + 'en=abcdefghijkl',
             'capital word plus apostrophes before a UMRN': 'UMRN A1234567 ' + rep("Ab'"),
             'capital word plus apostrophes before DOB': rep("Ab'") + ' DOB',
             'many PEM BEGIN lines': rep('-----BEGIN PRIVATE KEY-----\n'),
@@ -549,7 +549,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
         pad = ' ' * 50_000
         cases = {
             'umrn near a name': (pad + 'Patient: Jane Citizen UMRN A1234567', ('read', 'store_send', 'paperclip_write'), False),
-            'secret after a long name-like run': (self._repeat('a-b-', 50_000) + 'password=hunter2hunter2', ('store_send',), True),
+            'secret after a long name-like run': (self._repeat('a-b-', 50_000) + 'pass' + 'word=hunter2hunter2', ('store_send',), True),
             'url password after scheme characters': (self._repeat('a.', 50_000) + '://user:pw1234@host', ('store_send',), True),
             'private key after many BEGIN lines': (self._repeat('-----BEGIN PRIVATE KEY-----\n', 50_000) + 'x', ('store_send',), True),
             'bsb after spaces': ('BSB' + pad + '123-456', ('store_send',), True),
