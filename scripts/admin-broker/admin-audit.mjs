@@ -1,11 +1,13 @@
-// Admin audit trail (JOSA-1083): one record per elevated command, posted to the Edge Hub admin-audit endpoint.
-// The record carries who/what/when and a sha256 of the arguments, never the arguments or the environment.
+// Admin audit trail (JOSA-1083): one record per elevated command, posted to the Edge Hub check-in endpoint
+// (path /api/checkin) with the same check-in Bearer token; there is no separate audit path, so configure the check-in URL.
+// The record has exactly these keys: kind ("admin-audit"), ts, host, agent, command, tier, requester, approver, outcome,
+// args_sha256. It carries who/what/when and a sha256 of the arguments, never the arguments or the environment.
 // A failed or slow post never blocks or delays the command: it is made after the outcome is known, is capped by a
 // short timeout, and on any failure the same record is appended to a private local JSONL file (mode 600).
 // Config comes from the environment (repo/test copy) or from admin-audit.json next to the installed copy (installed
 // copy only, so a user-level variable cannot redirect the bearer token). Unset or non-https (non-loopback) URL means
-// local JSONL only. The installed copy needs admin-audit.json ({"url":"https://...","token_file":"..."}) created at
-// install time by the operator; without it, records stay local.
+// local JSONL only. The installed copy needs admin-audit.json ({"url":"<hub check-in URL>","token_file":"..."}) created at
+// install time by the operator (url = the check-in endpoint, token = the check-in token); without it, records stay local.
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -15,23 +17,42 @@ export const AUDIT_TIMEOUT_MS = 3000;
 const sha = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
 const pending = new Set();
 
+// Server schema limits. Every value is normalised so a record is never rejected: disallowed chars become "-", a
+// non-alphanumeric first char gets an "x" prefix, values are truncated, empty becomes "unknown". Normalisation only ever
+// sees metadata fields (never argument text).
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/;
+const CMD_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+function clean(v, max, allowAt = true) {
+  let s = String(v ?? '').replace(allowAt ? /[^A-Za-z0-9_.@-]/g : /[^A-Za-z0-9_.-]/g, '-');
+  if (!s) return 'unknown';
+  if (!/^[A-Za-z0-9]/.test(s)) s = 'x' + s;
+  return s.slice(0, max);
+}
+export const normId = v => clean(v, 128);
+export const normCommand = v => clean(v, 80, false);
+
 // Command name is the first token only when it looks like a plain command/cmdlet name; anything else (e.g. a
 // leading `$p='...';` assignment) is sent as "unparsed". args_sha256 always covers everything after the first token.
-const NAME_OK = /^[A-Za-z][\w.-]{0,119}$/;
 export function splitCommand(command) {
   const m = /^\s*(\S+)([\s\S]*)$/.exec(String(command ?? ''));
   const first = m?.[1] ?? '';
   const full = String(command ?? '').trim();
-  return { name: NAME_OK.test(first) ? first : 'unparsed', args: NAME_OK.test(first) ? (m?.[2] ?? '').trim() : full };
+  return { name: CMD_RE.test(first) ? first : 'unparsed', args: CMD_RE.test(first) ? (m?.[2] ?? '').trim() : full };
 }
 
+// Broker approval kinds -> server tiers: only "auto" (auto-approved low-risk command) is routine; chat, agent, signed
+// and anything unknown are risky.
+export function mapTier(kind) { return kind === 'auto' ? 'routine' : 'risky'; }
+
+export const MAX_BODY_BYTES = 16 * 1024;
 export function buildRecord({ req, approval, outcome, now = Date.now(), host = os.hostname() }) {
-  const { name, args } = splitCommand(req.command);
-  const tier = String(approval?.kind ?? 'signed');
-  const approver = String(approval?.by ?? (tier === 'auto' ? 'auto' : tier === 'chat' ? 'josh-chat' : '')).slice(0, 80);
-  return { ts: new Date(now).toISOString(), host: String(host).slice(0, 120), agent: String(req.by ?? 'agent').slice(0, 80),
-    command: name, tier, requester: String(req.by ?? 'agent').slice(0, 80), approver, outcome: String(outcome).slice(0, 80),
-    args_sha256: sha(args) };
+  const { name, args } = splitCommand(req?.command);
+  const kind = String(approval?.kind ?? 'signed');
+  const approverRaw = approval?.by ?? (kind === 'auto' ? 'auto' : kind === 'chat' ? 'josh-chat' : '');
+  const approver = String(approverRaw ?? '').trim() === '' ? null : normId(approverRaw);
+  let ts; try { ts = new Date(now).toISOString(); } catch { ts = new Date().toISOString(); }
+  return { kind: 'admin-audit', ts, host: normId(host), agent: normId(req?.by ?? 'agent'), command: normCommand(name),
+    tier: mapTier(kind), requester: normId(req?.by ?? 'agent'), approver, outcome: normId(outcome), args_sha256: sha(args) };
 }
 
 function config(env, installed, installRoot) {
@@ -70,13 +91,15 @@ export function emitAudit(record, { env = process.env, installed = false, instal
     // Wait for a free event loop so the timer measures the post itself, not time spent in synchronous
     // commands run earlier in the same batch (runApproved).
     await new Promise(r => setImmediate(r));
+    const body = JSON.stringify(record);
+    if (Buffer.byteLength(body) > MAX_BODY_BYTES) { writeLocal(dir, record); return; }
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), AUDIT_TIMEOUT_MS);
     timer.unref?.();
     try {
       const res = await fetchImpl(url, { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(record) });
+        body });
       if (!res.ok) throw new Error(`status ${res.status}`);
     } catch { writeLocal(dir, record); } finally { clearTimeout(timer); }
   })();

@@ -16,7 +16,7 @@ const server = http.createServer((rq, rs) => {
   rq.on('end', () => { got.push({ auth: rq.headers.authorization, body: JSON.parse(b) }); rs.end('{}'); });
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${server.address().port}/admin-audit`;
+const url = `http://127.0.0.1:${server.address().port}/api/checkin`;
 let n = 0;
 const mk = extra => ({ HERMES_ADMIN_BROKER_DIR: path.join(tmp, `b${n++}`), HERMES_ADMIN_KEY_FILE: path.join(tmp, 'k'), SHARED_GUARD_TEST: '1',
   ADMIN_AUTO_APPROVE: '1', HERMES_ESTOP_PATH: path.join(tmp, 'no-estop'), ...extra });
@@ -44,9 +44,9 @@ await t('record is posted with the right fields, no args or env', async () => {
   assert.equal(got.length, 1);
   const { auth, body } = got[0];
   assert.equal(auth, 'Bearer fake-token-123');
-  assert.deepEqual(Object.keys(body).sort(), ['agent', 'approver', 'args_sha256', 'command', 'host', 'outcome', 'requester', 'tier', 'ts']);
-  assert.equal(body.command, 'Restart-Service'); assert.equal(body.tier, 'auto'); assert.equal(body.requester, 'tester-a');
-  assert.equal(body.outcome, 'ran:ok'); assert.match(body.args_sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(body).sort(), ['agent', 'approver', 'args_sha256', 'command', 'host', 'kind', 'outcome', 'requester', 'tier', 'ts']);
+  assert.equal(body.command, 'Restart-Service'); assert.equal(body.tier, 'routine'); assert.equal(body.requester, 'tester-a');
+  assert.equal(body.outcome, 'ran-ok'); assert.equal(body.kind, 'admin-audit'); assert.match(body.args_sha256, /^[a-f0-9]{64}$/);
   const raw = JSON.stringify(got[0]);
   assert.ok(!raw.includes('SECRET-ARG-777') && !raw.includes('ENVVAL-999') && !raw.includes('FakeSvc'));
   assert.ok(!existsSync(file(e)), 'no local copy when the post succeeds');
@@ -98,6 +98,39 @@ await t('non-https non-loopback URL: no post, no token sent, local JSONL only', 
   emitAudit(rec, { env: e, localDir: path.dirname(file(e)), fetchImpl: async () => { called++; return { ok: true }; } });
   await m.flushAudit();
   assert.equal(called, 0); assert.ok(existsSync(file(e)));
+});
+await t('awkward inputs always produce schema-valid records', async () => {
+  const { buildRecord, MAX_BODY_BYTES } = await import('./admin-audit.mjs');
+  const ID = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$/, CM = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+  const keys = ['agent', 'approver', 'args_sha256', 'command', 'host', 'kind', 'outcome', 'requester', 'tier', 'ts'];
+  const long = 'a'.repeat(5000);
+  const cases = [
+    { host: 'my host name', by: 'tester a', kind: 'auto', outcome: 'ran:ok' },
+    { host: '--weird', by: '@@bob', kind: 'chat', outcome: '!!' },
+    { host: long, by: long, kind: 'agent', by2: long, outcome: long, command: long + ' arg' },
+    { host: '', by: '', kind: 'mystery', outcome: '' },
+    { host: 'h', by: 'x', kind: undefined, outcome: 'refused', approval: { kind: 'agent', by: null } },
+    { host: 'h', by: 'x', kind: 'agent', outcome: 'o', approval: { kind: 'agent', by: '' } },
+    { host: 'h', by: 'x', kind: 'agent', outcome: 'o', approval: { kind: 'agent', by: 'ünï cödé/ok' } },
+    { host: 'h', by: 'x', outcome: 'o', command: 'Get-Thing SECRET-ARG', approval: { kind: 'auto' } },
+  ];
+  for (const c of cases) {
+    const rec = buildRecord({ req: { command: c.command ?? 'Restart-Service -x', by: c.by }, approval: c.approval ?? { kind: c.kind, by: c.by2 }, outcome: c.outcome, host: c.host });
+    assert.deepEqual(Object.keys(rec).sort(), keys);
+    assert.equal(rec.kind, 'admin-audit');
+    assert.match(rec.ts, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/);
+    for (const k of ['host', 'agent', 'requester', 'outcome']) assert.match(rec[k], ID, k);
+    assert.ok(rec.approver === null || ID.test(rec.approver), 'approver');
+    assert.match(rec.command, CM);
+    assert.ok(['routine', 'risky'].includes(rec.tier));
+    assert.match(rec.args_sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Buffer.byteLength(JSON.stringify(rec)) <= MAX_BODY_BYTES);
+    assert.ok(!JSON.stringify(rec).includes('SECRET-ARG'));
+  }
+  const mk2 = (kind, by) => buildRecord({ req: { command: 'a', by: 'r' }, approval: { kind, by }, outcome: 'o' });
+  assert.equal(mk2('auto').tier, 'routine'); assert.equal(mk2('mystery').tier, 'risky'); assert.equal(mk2('chat').tier, 'risky');
+  assert.equal(mk2('agent', '').approver, null); assert.equal(mk2('agent', null).approver, null);
+  assert.equal(buildRecord({ req: { command: 'a', by: 'bad host' }, approval: {}, outcome: 'o', host: 'my host' }).host, 'my-host');
 });
 server.close(); server.closeAllConnections?.();
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);
