@@ -28,7 +28,7 @@ unchanged.
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
-   **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+   **Josh, 19 Dec 2026, 18:09 AWST (JOSA-993): any chat he is using takes his approval, Telegram included** (numeric user id on a config allowlist; one signed record from `channel_approval.py`; hard lines need explicit typed words; no self-approval; forwards, group chats and non-owner text never count; ESTOP and agent-pause lifts stay his alone). Supersedes the 12 Dec text below, kept for history: **no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
