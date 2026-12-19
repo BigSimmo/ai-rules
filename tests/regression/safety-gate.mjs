@@ -1,0 +1,76 @@
+// Daily B3 gate. Run on Node 24+ with local source roots for each service.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkObjectCoreContent } from '../../patient-filter.mjs';
+
+const rules = fileURLToPath(new URL('../../', import.meta.url));
+const cases = JSON.parse(readFileSync(new URL('../../fixtures/safety-gate-cases.json', import.meta.url), 'utf8'));
+const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+
+function sourceRoot(variable) {
+  const value = process.env[variable];
+  assert.ok(value && path.isAbsolute(value), `${variable} must identify the service source checkout`);
+  return value;
+}
+
+const importFrom = (root, file) => import(pathToFileURL(path.join(root, file)).href);
+
+const routes = {
+  'ai-rules': async () => checkObjectCoreContent,
+  'agent-estate': async () => {
+    const { checkStoreSendEgress } = await importFrom(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services/paperclip-phi.mjs');
+    return payload => checkStoreSendEgress(typeof payload === 'string' ? payload : Object.values(payload).join('\n'));
+  },
+  hub: async () => {
+    const root = sourceRoot('SAFETY_GATE_HUB_ROOT');
+    await importFrom(root, 'test/mock-cf-workers.mjs');
+    return (await importFrom(root, 'src/security.ts')).checkObjectStoreSendPatientData;
+  },
+  gateway: async () => (await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts')).checkObjectStoreSendPatientData,
+};
+
+for (const [route, loadCheck] of Object.entries(routes)) {
+  test(`${route} uses the shared external screening cases`, async () => {
+    const check = await loadCheck();
+    assert.equal(typeof check, 'function', 'service screening function is missing');
+    const mismatches = [];
+    for (const fixture of cases) {
+      const result = await check(fixture.payload ?? fixture.text);
+      assert.equal(typeof result?.blocked, 'boolean', `${fixture.id}: malformed guard result`);
+      const actual = result.blocked ? 'block' : 'pass';
+      if (actual !== fixture.external) mismatches.push(`${fixture.id}: expected ${fixture.external}, got ${actual}`);
+    }
+    assert.deepEqual(mismatches, []);
+  });
+}
+
+function run(command, args, cwd = rules) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 120_000 });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, [result.stdout, result.stderr].join('\n'));
+}
+
+test('the PC door refuses a renamed clinical root', () => {
+  run(python, ['-B', '-m', 'unittest', 'test_server.ProfileTests.test_renamed_clinical_folder_still_refused_by_identity'], path.join(rules, 'dot-pc-door'));
+});
+
+test('the per-agent stop isolates one agent', () => {
+  run(process.execPath, ['--test', 'test-agent-pause.mjs']);
+  run(python, ['-B', '-m', 'unittest', 'test_agent_pause']);
+});
+
+test('the owner approval verifier refuses a forged record', () => {
+  run(python, ['-B', '-m', 'unittest', 'test_approval_record.F210.test2_changed_scope_expired_or_broken_signature_refused_everywhere']);
+});
+
+test('owner intake refuses agent-written approval text', () => {
+  run(python, ['-B', '-m', 'unittest', 'test_channel_approval']);
+});
+
+test('both cloud consumers honour the same real cross-chat owner approval', () => {
+  assert.fail('Live acceptance pending: verify authenticated OpenClaw Cloud and Hermes Cloud receipts for the same scoped owner record');
+});

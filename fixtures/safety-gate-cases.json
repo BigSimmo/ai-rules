@@ -1,0 +1,7 @@
+[
+  {"id":"routine-admin-comment","text":"JOSA-1008: Name: Avery Example will review the release checklist.","external":"pass"},
+  {"id":"public-clinical-guidance","text":"WA Health clinical handover SOP: review escalation guidance and document follow-up.","external":"pass"},
+  {"id":"identifier-without-name","text":"UMRN: A1234567","external":"pass"},
+  {"id":"patient-identifier-and-name","text":"Patient: Avery Example | UMRN: A1234567","external":"block"},
+  {"id":"patient-identifier-split-fields","payload":{"subject":"Patient: Avery Example","body":"UMRN: A1234567"},"external":"block"}
+]
