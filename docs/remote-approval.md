@@ -17,9 +17,10 @@ unchanged.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
 2. **Direct approval in the originating chat (Josh, 16 Dec 2026).**
-   Ask Josh once in the originating chat. No separate approval channel or agent is required. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
-   declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
-   14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
+   Ask Josh once in the originating chat. If Josh gives an eligible amber decision in another authenticated
+   chat after seeing the same plan, that chat files the [routed approval record](routed-approvals.md).
+   Hermes Cloud guard and config bundles require the existing PC-signed proof
+   (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since 14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
    (API :8642, Paperclip issue or cloud inbox). The acting agent or subagent checks and activates routine skills and
    instructions automatically. Hermes Cloud's own guard and config bundles take one card tap or plain yes from Josh in
    the originating chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
