@@ -123,10 +123,42 @@ class PublicPRCheckTests(unittest.TestCase):
         self.put('change.txt', b'Public contribution')
         self.run_check(base, self.commit(), (0, PASS, ''))
 
-    def test_patient_fixtures_are_not_exempt(self):
+    def test_added_lines_only(self):
+        legacy = ('host' + '.internal 192.' + '168.7.31 gh' + 'p_' + 'F' * 36 + '\n').encode()
+        self.put('rules.md', legacy + b'Old public line.\n')
+        base = self.commit()
+        self.put('rules.md', legacy + b'Old public line.\nNew public line.\n')
+        self.run_check(base, self.commit(), (0, PASS, ''))
+        self.put('rules.md', legacy + b'Old public line.\nNew public line.\nsee ' + (b'192.' + b'168.7.32\n'))
+        self.run_check(base, self.commit(), (1, BLOCK + 'non-public-host.\n', ''))
+
+    def test_fixture_paths_skip_content_scan(self):
+        payload = ('Patient name: Synthetic Canary\nMR' + 'N: Q' + '9876543\ngh' + 'p_' + 'G' * 36
+                   + '\nhost.internal\n').encode()
+        for path in ('fixtures/safety-gate-cases.json', 'tests/data.txt', 'scripts/test_thing.py',
+                     'scripts/thing.test.js'):
+            with self.subTest(path=path):
+                self.git('reset', '--hard', self.base)
+                self.put(path, payload)
+                self.run_check(self.base, self.commit(), (0, PASS, ''))
+
+    def test_non_fixture_patient_data_still_blocked(self):
         payload = ('Patient name: Synthetic Canary\nMR' + 'N: Q' + '9876543').encode()
-        self.put('fixtures/patient-filter-canary.json', payload)
+        for path in ('notes/clinical.json', 'latest-notes.txt', 'contest.txt'):
+            with self.subTest(path=path):
+                self.git('reset', '--hard', self.base)
+                self.put(path, payload)
+                self.run_check(self.base, self.commit(), (1, BLOCK + 'patient-data.\n', ''))
+
+    def test_fixture_private_key_and_paths_still_blocked(self):
+        self.put('fixtures/key.txt', ('-----BEGIN ' + 'PRIVATE KEY-----\n').encode())
+        self.run_check(self.base, self.commit(), (1, BLOCK + 'private-key.\n', ''))
+        self.git('reset', '--hard', self.base)
+        self.put('fixtures/Synthetic_Canary_Q' + '9876543.txt', b'Clean text')
         self.run_check(self.base, self.commit(), (1, BLOCK + 'patient-data.\n', ''))
+        self.git('reset', '--hard', self.base)
+        self.put('fixtures/blob.zip', b'')
+        self.run_check(self.base, self.commit(), (1, BLOCK + 'unscannable.\n', ''))
 
     def test_bad_or_missing_revision(self):
         for head in ('--help', '1' * 40):

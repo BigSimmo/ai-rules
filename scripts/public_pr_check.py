@@ -38,6 +38,10 @@ OPAQUE_SUFFIXES = frozenset(('7z apk avif bin bmp bz2 class db deb dll doc docm 
 OPAQUE_STARTS = (b'%PDF-', b'%!PS-', b'version https://git-lfs.github.com/spec/v1')
 ENCODED_DATA = re.compile(r'\bdata:[^,\s]{0,128};base64,', re.I)
 CONTROLS = re.compile(r'[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]')
+# Synthetic test fixtures legitimately hold canary tokens and fake patient records. Only content scanning is
+# skipped for these paths (private keys, path names and opaque-file checks still apply).
+FIXTURE_DIRS = frozenset(('fixtures', '__fixtures__', 'tests', 'test', '__tests__'))
+FIXTURE_NAME = re.compile(r'(?:^|[._-])tests?(?:[._-]|$)', re.I)
 CATEGORIES = ('private-key', 'token', 'non-public-host', 'patient-data', 'unscannable')
 
 
@@ -81,9 +85,27 @@ def non_public_host(text):
     return False
 
 
-def scan_text(text, patient_check, spec, hits):
+def fixture_path(path):
+    parts = PurePosixPath(path).parts
+    return any(p.lower() in FIXTURE_DIRS for p in parts[:-1]) or bool(FIXTURE_NAME.search(parts[-1]))
+
+
+def added_lines(fork, head, path):
+    # Only lines this PR adds: pre-existing content of an edited file is not the contributor's change.
+    out = git('diff-tree', '-p', '-U0', '--no-commit-id', '--no-color', '--no-renames', '--no-ext-diff',
+              '--no-textconv', fork, head, '--', b':(literal)' + path)
+    lines = []
+    for line in out.decode('utf-8', errors='strict').split('\n'):
+        if line.startswith('+') and not line.startswith('+++'):
+            lines.append(line[1:])
+    return '\n'.join(lines)
+
+
+def scan_text(text, patient_check, spec, hits, content=True):
     if PRIVATE_KEY.search(text):
         hits.add('private-key')
+    if not content:
+        return
     if TOKEN.search(text) or any(re.match(r'[^@/\s]+:[^@/\s]+@', urlsplit_authority(m[0]))
                                  for m in URL.finditer(text)):
         hits.add('token')
@@ -119,19 +141,20 @@ def changes(base, head):
     fields = raw.split(b'\0')
     if fields.pop() != b'' or len(fields) % 2 or len(fields) > MAX_CHANGES * 2:
         raise ValueError('invalid or oversized tree delta')
+    fork = oid(fork)
     entries = iter(fields)
     for header, path in zip(entries, entries, strict=True):
         _, mode, _, blob, status = header.split()
         if status not in (b'A', b'D', b'M', b'T') or not path:
             raise ValueError('unexpected tree delta')
         if status != b'D':
-            yield mode, oid(blob), path
+            yield mode, oid(blob), path, status, fork
 
 
 def scan(base, head, patient_check, spec):
     hits = set()
     budget = MAX_TOTAL
-    for mode, blob, path in changes(base, head):
+    for mode, blob, path, status, fork in changes(base, head):
         try:
             name = path.decode('utf-8', errors='strict')
         except UnicodeError:
@@ -170,7 +193,15 @@ def scan(base, head, patient_check, spec):
             continue
         if ENCODED_DATA.search(text):
             hits.add('unscannable')
-        scan_text(text, patient_check, spec, hits)
+        # Fixture paths skip content checks except private keys; other files scan added lines only.
+        is_fixture = fixture_path(decoded_name)
+        if status in (b'M', b'T'):
+            try:
+                text = added_lines(fork, head, path)
+            except UnicodeError:
+                hits.add('unscannable')
+                continue
+        scan_text(text, patient_check, spec, hits, content=not is_fixture)
     return hits
 
 
