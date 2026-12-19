@@ -3,7 +3,7 @@
 
 Usage: python scripts/repo_ruleset_apply.py REPO [REPO ...] [--dry-run] [--backup-dir DIR]
        python scripts/repo_ruleset_apply.py --undo REPO [REPO ...] [--backup-dir DIR]
-Before any write the prior state is saved as DIR/REPO.json (default Backups/claude-work/josa-1012): the old ruleset body
+Before any write the prior state is saved as DIR/REPO.json (default ~/.ai-rules-backups/josa-1012, outside the checkout): the old ruleset body
 when one existed (the first backup is kept; later applies never overwrite it), or {"created_id": N} when this run created it. --undo reads that file: it PUTs the old body back, or
 deletes the created ruleset. --dry-run writes nothing (no backup, no API write).
 Shared profile = what repo_gate_test.py checks: PR required, code-owner review, stale reviews dismissed, no
@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 OWNER = "BigSimmo"
-DEFAULT_BACKUP_DIR = "Backups/claude-work/josa-1012"
+# Outside the (public) checkout so live ruleset JSON can never be committed by accident.
+DEFAULT_BACKUP_DIR = str(Path.home() / ".ai-rules-backups" / "josa-1012")
 WRITABLE = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 NAME = "default-branch-safety"
 PROFILE = {
@@ -44,7 +46,8 @@ def gh(*args: str, body: dict | None = None) -> tuple[int, str]:
 
 
 def _valid_repo(repo: str) -> bool:
-    return bool(repo) and repo != ".." and "/" not in repo and "\\" not in repo and ".." not in repo
+    # Allowlist (GitHub repo-name characters); also blocks drive-relative names like "C:x" on Windows.
+    return bool(re.fullmatch(r"[A-Za-z0-9._-]+", repo or "")) and ".." not in repo
 
 
 def _save(backup_dir: str, repo: str, data: dict) -> None:
@@ -60,7 +63,17 @@ def _save(backup_dir: str, repo: str, data: dict) -> None:
 def _consume(f: Path) -> None:
     """After a fully successful undo, retire the backup (kept for audit, never deleted) so the next apply saves a fresh one."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    f.rename(f.with_name(f"{f.stem}.undone-{stamp}.json"))
+    n = 0
+    while True:  # never overwrite an earlier retired backup (Windows rename raises, POSIX would overwrite)
+        dest = f.with_name(f"{f.stem}.undone-{stamp}{'-' + str(n) if n else ''}.json")
+        if not dest.exists():
+            break
+        n += 1
+    f.rename(dest)
+
+
+def _is_404(out: str) -> bool:
+    return bool(re.search(r"\b404\b", out))
 
 
 def apply(repo: str, dry: bool, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
@@ -95,10 +108,16 @@ def undo(repo: str, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
     saved = json.loads(f.read_text(encoding="utf-8"))
     if "created_id" in saved:
         rc, out = gh(f"repos/{OWNER}/{repo}/rulesets/{saved['created_id']}", "-X", "DELETE")
+        if rc and _is_404(out):
+            _consume(f)  # already gone: retire the backup so the next apply saves a fresh one
+            return f"{repo}: created ruleset {saved['created_id']} already gone; backup retired"
         if not rc:
             _consume(f)
         return f"{repo}: {'FAILED ' + out.strip()[:120] if rc else 'undone (deleted ' + str(saved['created_id']) + ')'}"
     rc, out = gh(f"repos/{OWNER}/{repo}/rulesets/{saved['id']}", "-X", "PUT", body={k: saved[k] for k in WRITABLE if k in saved})
+    if rc and _is_404(out):
+        _consume(f)  # the original ruleset was deleted by hand; nothing to restore into; retire the stale backup
+        return f"{repo}: ruleset {saved['id']} no longer exists; nothing restored; backup retired (see .undone file)"
     if not rc:
         _consume(f)
     return f"{repo}: {'FAILED ' + out.strip()[:120] if rc else 'undone (restored ' + str(saved['id']) + ')'}"

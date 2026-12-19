@@ -152,6 +152,47 @@ class RulesetApplyTests(unittest.TestCase):
             self.assertIn("restored 7", self.run_with(fake, R.undo, "demo-old", d))
             self.assertEqual(fake.rulesets["demo-old"][0], drifted)
 
+    def test_retire_never_overwrites_earlier_undone(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(3):
+                f = Path(d) / "demo-x.json"
+                f.write_text(str(i), encoding="utf-8")
+                with mock.patch.object(R, "datetime") as dt:
+                    dt.now.return_value.strftime.return_value = "SAME"
+                    R._consume(f)
+            got = sorted(p.read_text() for p in Path(d).glob("demo-x.undone-*.json"))
+            self.assertEqual(got, ["0", "1", "2"])
+
+    def test_undo_after_manual_delete_retires_backup_then_fresh_cycle_works(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            fake.rulesets["demo-new"].clear()  # deleted by hand
+            self.assertIn("already gone", self.run_with(fake, R.undo, "demo-new", d))
+            self.assertFalse((Path(d) / "demo-new.json").exists())
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            new_id = fake.rulesets["demo-new"][0]["id"]
+            self.assertIn(f"deleted {new_id}", self.run_with(fake, R.undo, "demo-new", d))
+            self.assertEqual(fake.rulesets["demo-new"], [])
+
+    def test_undo_update_path_original_deleted_retires_backup(self):
+        fake = FakeGh({"demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            fake.rulesets["demo-old"].clear()
+            self.assertIn("no longer exists", self.run_with(fake, R.undo, "demo-old", d))
+            self.assertFalse((Path(d) / "demo-old.json").exists())
+
+    def test_repo_name_allowlist(self):
+        for bad in ["C:x", "a b", "x;y", "", "..", "a/..", "a\\b"]:
+            self.assertFalse(R._valid_repo(bad), bad)
+        for good in ["ai-rules", "agent_estate", "repo.v2"]:
+            self.assertTrue(R._valid_repo(good), good)
+
+    def test_default_backup_dir_outside_checkout(self):
+        repo_root = Path(R.__file__).resolve().parent.parent
+        self.assertFalse(Path(R.DEFAULT_BACKUP_DIR).resolve().is_relative_to(repo_root))
+
     def test_failed_undo_keeps_backup(self):
         fake = FakeGh({"demo-new": []})
         with tempfile.TemporaryDirectory() as d:
