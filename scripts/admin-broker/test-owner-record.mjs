@@ -146,6 +146,33 @@ t('a record is re-verified when the broker runs: tampering with the stored appro
   assert.equal(out.ran, false);
   assert.match(out.reason, /bad-signature/);
 });
+t('recordProblem itself refuses a requester who is also the record taker (by == requester), and an empty by', () => {
+  const r = file(HELD, 'codex');
+  const rec = issue(r);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, 'codex', { env, now: NOW }), /self-approval/);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, 'Codex!', { env, now: NOW }), /self-approval/);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, '', { env, now: NOW }), /different agent/);
+  assert.equal(m.recordProblem(rec, r.request, r.requestSha256, 'second-agent', { env, now: NOW }), '');
+});
+t('a stored record approval whose approver is the requester is refused at run time', () => {
+  const r = file(HELD, 'codex');
+  const rec = issue(r);
+  writeFileSync(path.join(base.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify({ id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256,
+    expires: NOW + 60_000, kind: 'record', record: rec, by: 'codex' }));
+  let out;
+  for (let i = 0; i < 5 && !(out = m.runApproved({ key: null, exec: () => assert.fail('must not run'), env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id)); i++);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /self-approval/);
+});
+t('approveByRecord keeps the right expiry for a +0800 offset expires_at (v2Time, not Date.parse)', () => {
+  const r = file(HELD);
+  const want = NOW + 5 * 60_000;
+  const local = new Date(want + 8 * 3600_000).toISOString().slice(0, 19) + '+0800';   // same instant, written in +0800 without a colon
+  const res = byRecord(r, issue(r, { expires_at: local }), { now: NOW });
+  assert.ok(res.ok, res.reason);
+  assert.equal(res.expires, Math.floor(want / 1000) * 1000);
+  assert.equal(v.v2Time(local, 'expires_at'), Math.floor(want / 1000) * 1000);
+});
 t('Python-made fixture: JS canonical bytes and Ed25519 check match approval_record.py', () => {
   const fx = JSON.parse(readFileSync(path.join(here, 'fixtures', 'owner-record-python.json'), 'utf8'));
   const fxKeys = path.join(tmp, 'fx-keys.json');

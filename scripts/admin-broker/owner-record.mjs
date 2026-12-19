@@ -94,7 +94,7 @@ export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   return keys;
 }
 
-function v2Time(value, what) {
+export function v2Time(value, what) {
   const s = String(value ?? "").trim().replace(" ", "T");
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
     throw new V2Refused("bad-time", /(Z|[+-]\d{2}:?\d{2})$/.test(s) ? what : `${what} has no timezone`);
