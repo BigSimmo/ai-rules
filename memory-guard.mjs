@@ -1,5 +1,5 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
-import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs';
+import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
 // Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a
 // supported memory product (memory, supermemory, mem0, zep, letta, basicmemory; basic-memory splits to basic + memory), so
@@ -82,10 +82,11 @@ export function memoryWritePhiDecision(payload) {
   return {
     hard: true,
     reasons: phi.reasons,
-    message:
-      'Memory guard (patient filter): blocked saving patient-identifying data (' +
-      phi.reasons.join(', ') +
-      ') to a memory store.',
+    message: hasCoreNonPatientReason(phi.reasons)
+      ? `Memory guard (core content filter): blocked saving ${describeFilterReasons(phi.reasons)} (${phi.reasons.join(', ')}) to a memory store.`
+      : 'Memory guard (patient filter): blocked saving patient-identifying data (' +
+        phi.reasons.join(', ') +
+        ') to a memory store.',
   };
 }
 
