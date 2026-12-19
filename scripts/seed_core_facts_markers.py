@@ -11,12 +11,12 @@ of each host file that lacks it. Idempotent; backs up each changed file.
 Undo: restore the .bak-b14 copy (or delete the inserted block).
 Step 2 (separate PR): add the six josh-core-facts blocks to sync-contract.json.
 """
-import argparse, shutil, sys
+import argparse, os, shutil, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from sync_delivery import marker, normal  # noqa: E402
+from sync_delivery import lock, marker, normal, safe_path, temporary  # noqa: E402
 
 NAME, SOURCE = 'josh-core-facts', 'core-facts.md'
 TARGETS = ('.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/GEMINI.md',
@@ -30,12 +30,21 @@ def block(nl=b'\n'):
 
 
 def seed(home, write=False):
+    if not write:
+        return _seed(home, False)
+    with lock(Path(home) / '.rules-sync-lock'):
+        return _seed(home, True)
+
+
+def _seed(home, write):
     results = []
     for rel in TARGETS:
         p = Path(home) / rel
         if not p.is_file():
             results.append((rel, 'absent')); continue
-        if p.is_symlink():
+        try:
+            safe_path(p)  # file and every parent, incl. Windows junctions
+        except ValueError:
             results.append((rel, 'refused-symlink')); continue
         data = p.read_bytes()
         has_begin = f'<!-- BEGIN:{NAME} '.encode() in data
@@ -49,7 +58,8 @@ def seed(home, write=False):
         nl = b'\r\n' if b'\r\n' in data else b'\n'
         shutil.copy2(p, p.with_name(p.name + '.bak-b14'))
         sep = b'' if data.endswith(nl) or not data else nl
-        p.write_bytes(data + sep + nl + block(nl))
+        tmp = temporary(p, data + sep + nl + block(nl))
+        os.replace(tmp, p)
         results.append((rel, 'inserted'))
     return results
 

@@ -45,6 +45,11 @@ class CoreFacts(unittest.TestCase):
             self.assertEqual(body, d.normal((ROOT / 'core-facts.md').read_bytes()) + b'\n')
             self.assertEqual(lines[a].rstrip(b'\r\n'), d.marker('josh-core-facts', 'core-facts.md'))
             self.assertTrue((Path(home) / '.codex' / 'AGENTS.md.bak-b14').is_file())
+            outside = Path(home) / 'outside'; outside.mkdir()
+            (outside / 'GEMINI.md').write_bytes(b'x\n')
+            (Path(home) / '.gemini').symlink_to(outside, target_is_directory=True)
+            self.assertIn(('.gemini/GEMINI.md', 'refused-symlink'), seed.seed(home, write=True))
+            self.assertEqual((outside / 'GEMINI.md').read_bytes(), b'x\n')
 
     def test_core_says_read_facts_first(self):
         self.assertIn('read first', (ROOT / 'core-facts.md').read_text('utf8').splitlines()[0])
