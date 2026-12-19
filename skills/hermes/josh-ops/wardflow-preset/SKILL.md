@@ -25,7 +25,7 @@ Josh starts a message with `/wardflow`, or names Ward Flow as the project for a 
 - **Synthetic data only.** No real patient information, ever, in code, tests, prompts, logs or notes.
 - **Never touch PsychSift's Supabase or Railway.** Ward Flow has its own services. If a command, connection string or project name looks like PsychSift's, stop and tell Josh.
 - PsychSift and Ward Flow stay strictly separate: no shared keys, files, branches or memory notes.
-- Changing a live database, deploying or pushing to `main` needs Josh's approval. Follow the repository’s rules for eligible routine merges once required checks pass and review threads are resolved.
+- Use the [Agent contract](../../../../AGENT-CONTRACT.md#rules) and repository safeguards for PRs and live changes.
 
 ## If the project is unclear
 Ask one short question. Do not guess.

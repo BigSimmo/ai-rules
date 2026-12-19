@@ -37,12 +37,8 @@ Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (
    - If verification **fails**, restore using the rollback mechanism matching the selected pre-edit snapshot (`tar.exe -xf "<backup.tar>" -C "<recorded_root>"; if ($LASTEXITCODE -ne 0) { exit 4 }`) or isolated Git worktree (`git restore` / drop branch), applying files only to their recorded original paths and verifying the restore before removing any `-CreatedPaths`, then escalate once to Josh (`RED` if rollback failed or fault is `RED`).
    - If verification **passes**, record exact evidence on the ticket/issue and release the verified `lock_path` cleanly.
 
-## Hard-Line Stop Wall (Stop & Stage for Josh Instead of Applying Live)
+## When to hand off a repair
 
-Immediately stop live mutation and stage a reviewable PR/diff + one plain-English card in `waiting-on-josh` (`Needs Josh's Yes`) if fixing the fault requires ANY of:
-- Editing Lane-2 guards, hooks, `guards.json`, `guard-tripwire.ps1`, `shared-guard-adapter.mjs`, or `PERMISSIONS.md`
-- Deleting, moving, or modifying existing files inside `C:\Users\joshs\Backups\`, `ai-rules` (on `main`), `D:\secrets`, or unpushed branches
-- Pushing to `main`, force-pushing, deploying merges, or modifying live Supabase/Railway production state
-- Cloud guarded `/opt/data/*` edits requiring `self-heal-begin` / `approve-cloud.ps1` confirmation
-- Human OAuth sign-ins, billing/spend-cap changes, or sending any email/WA Health message (`Draft-Only` always)
-- Any fix blocked by `self-heal-hold.json` (`self-heal-pause.ps1`) or two consecutive failures
+Stage an ordinary reviewed PR for guard, hook or repository changes. Use the [Agent contract](../../AGENT-CONTRACT.md#rules) for merge and live-change authority, including the backup, undo and verification. Follow the narrower authority of this automated runner and route work outside that scope through the source task.
+
+Stop on a live hold, an unresolved checkout or two repeated failures. Preserve protected files, unpushed branches and the restrictions on direct pushes and force-pushes. Follow the existing hard lines for irreversible deletes, spending, patient data and sending mail. Where a hard-line decision or physical sign-in is required, ask once in the originating chat.
