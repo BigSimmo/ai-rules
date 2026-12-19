@@ -167,5 +167,17 @@ class LayoutTest(unittest.TestCase):
                     (home / missing).write_text("fixture", encoding="utf-8")
 
 
+    def test_installed_main_copy_still_recognised(self):
+        import sys
+        sys.path.insert(0, str(ROOT))
+        import sync_delivery as d
+        old = subprocess.run(['git', '-C', str(ROOT), 'show', 'f2d1e2d:skills/remember/SKILL.md'],
+                             capture_output=True)
+        if old.returncode:
+            self.skipTest('base commit not available')
+        entry = next(s for s in json.loads((ROOT / 'skills-contract.json').read_text('utf8'))['skills'] if s['name'] == 'remember')
+        self.assertIn(d.sha(old.stdout), entry['known_previous_sha256'])
+
+
 if __name__ == "__main__":
     unittest.main()

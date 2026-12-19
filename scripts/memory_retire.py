@@ -34,6 +34,10 @@ DEFAULT_NAMESPACE = 'josh_preferences'
 LIST_PATH = '/v3/documents/list'
 FORGET_METHOD = 'DELETE'
 FORGET_PATH_PREFIX = '/v3/documents/'
+# --apply stays refused until a live check confirms LIST_PATH returns memory-level ids in the asked
+# namespace and FORGET removes only that one item (DELETE on a document may remove several memories).
+# Flip this in a reviewed commit that records the live check.
+ROUTES_VERIFIED = False
 
 PAGE_SIZE = 100
 MAX_PAGES = 200
@@ -99,6 +103,11 @@ def fetch_memories(http, namespace):
             text = it.get('content', it.get('text')) if isinstance(it, dict) else None
             if not isinstance(it, dict) or not it.get('id') or not isinstance(text, str):
                 raise RetireError('unexpected memory shape')
+            tags = it.get('containerTags', [it['containerTag']] if it.get('containerTag') else it.get('namespace'))
+            if isinstance(tags, str):
+                tags = [tags]
+            if not isinstance(tags, list) or namespace not in tags:
+                raise RetireError('list returned an item outside the asked namespace (or without one): refusing')
             out.append({'id': str(it['id']), 'text': text, 'created': parse_time(it.get('createdAt') or it.get('created_at'))})
         total = (body.get('pagination') or {}).get('totalPages', 1)
         if page >= int(total or 1) or not items:
@@ -174,7 +183,9 @@ def log_forget(path, record):
         os.fsync(f.fileno())
 
 
-def apply_plan(http, plan, namespace, max_n, log_path, now):
+def apply_plan(http, plan, namespace, max_n, log_path, now, entries):
+    if not ROUTES_VERIFIED:
+        raise RetireError('--apply is disabled until the list/forget routes are verified live (see ROUTES_VERIFIED)')
     if plan.get('version') != 1 or not isinstance(plan.get('selections'), list):
         raise RetireError('not a memory_retire plan')
     if plan.get('namespace') != namespace:
@@ -185,13 +196,21 @@ def apply_plan(http, plan, namespace, max_n, log_path, now):
     sels = plan['selections']
     if len(sels) > max_n:
         raise RetireError(f'plan lists {len(sels)} ids, above --max {max_n}')
-    live = {m['id']: m for m in fetch_memories(http, namespace)}
+    live_list = fetch_memories(http, namespace)
+    live = {m['id']: m for m in live_list}
+    fresh = {x['id']: x for x in select(live_list, entries)}
+    planned_ids = {s.get('id') for s in sels}
     for s in sels:  # verify everything before the first write
         m = live.get(s['id'])
         if m is None or sha256(m['text']) != s['sha256']:
             raise RetireError('a planned memory is gone or changed since the dry run: run a fresh dry run')
         if s['kept_id'] not in live or s['kept_id'] == s['id']:
             raise RetireError('the memory a plan entry keeps is gone: run a fresh dry run')
+        if s['kept_id'] in planned_ids:
+            raise RetireError('a plan entry keeps a memory the same plan forgets: refusing')
+        f = fresh.get(s['id'])
+        if f is None or f['kept_id'] != s['kept_id'] or f['reason'] != s.get('reason'):
+            raise RetireError('a planned id is not a duplicate or replaced note under the current rules: refusing')
     done = 0
     for s in sels:
         status, _ = http(FORGET_METHOD, FORGET_PATH_PREFIX + s['id'])
@@ -223,7 +242,7 @@ def main(argv=None, http=None, now=None):
                 raise RetireError('--apply requires --plan <file from a dry run>')
             with open(args.plan, encoding='utf-8') as f:
                 plan = json.load(f)
-            n = apply_plan(http, plan, args.namespace, args.max_n, args.log, now)
+            n = apply_plan(http, plan, args.namespace, args.max_n, args.log, now, load_map(args.map))
             print(f'forgot {n} memories in {args.namespace}; log: {args.log}')
             return 0
         memories = fetch_memories(http, args.namespace)

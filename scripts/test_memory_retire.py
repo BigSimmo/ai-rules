@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 19, 8, 0, tzinfo=timezone.utc)
 
 
 def mem(i, text, day):
-    return {'id': i, 'content': text, 'createdAt': f'2026-12-{day:02d}T00:00:00Z'}
+    return {'id': i, 'content': text, 'createdAt': f'2026-12-{day:02d}T00:00:00Z', 'containerTags': ['josh_preferences']}
 
 
 class FakeHttp:
@@ -52,6 +52,9 @@ SUP_MAP = [{
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self._rv = mr.ROUTES_VERIFIED
+        mr.ROUTES_VERIFIED = True
+        self.addCleanup(setattr, mr, 'ROUTES_VERIFIED', self._rv)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.plan = os.path.join(self.tmp.name, 'plan.json')
@@ -201,6 +204,45 @@ class TestDryRunAndApply(Base):
         self.assertNotEqual(self.dry(http), 0)
         self.assertFalse(os.path.exists(self.plan))
         self.assertEqual(http.writes(), [])
+
+
+
+class TestReviewGuards(Base):
+    def _plan(self, http):
+        self.assertEqual(self.dry(http), 0)
+        return json.load(open(self.plan))
+
+    def test_apply_refused_until_routes_verified(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        self._plan(http)
+        mr.ROUTES_VERIFIED = False
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_hand_edited_plan_cannot_forget_other_notes(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2), mem('z', 'keep me', 3)])
+        plan = self._plan(http)
+        plan['selections'].append({'id': 'z', 'reason': 'exact_duplicate', 'kept_id': 'b',
+                                   'rule': 'exact_duplicate', 'sha256': mr.sha256('keep me'), 'text': 'keep me'})
+        json.dump(plan, open(self.plan, 'w'))
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_kept_id_also_forgotten_refused(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        plan = self._plan(http)
+        plan['selections'].append({'id': 'b', 'reason': 'exact_duplicate', 'kept_id': 'a',
+                                   'rule': 'exact_duplicate', 'sha256': mr.sha256('same'), 'text': 'same'})
+        json.dump(plan, open(self.plan, 'w'))
+        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
+        self.assertEqual(http.writes(), [])
+
+    def test_items_from_other_namespace_refused(self):
+        other = dict(mem('b', 'same', 2), containerTags=['hermes'])
+        http = FakeHttp([mem('a', 'same', 1), other])
+        self.assertNotEqual(self.dry(http), 0)
+        untagged = {'id': 'c', 'content': 'same', 'createdAt': '2026-12-03T00:00:00Z'}
+        self.assertNotEqual(self.dry(FakeHttp([mem('a', 'same', 1), untagged])), 0)
 
 
 if __name__ == '__main__':

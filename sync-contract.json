@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 24,
+  "expected_block_count": 18,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -90,36 +90,6 @@
     {
       "name": "clinical-rag-agent-keys",
       "source": "clinical-rag-agent-keys.md",
-      "target": "AppData/Local/hermes/SOUL.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
-      "target": ".claude/CLAUDE.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
-      "target": ".codex/AGENTS.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
-      "target": ".gemini/GEMINI.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
-      "target": ".copilot/copilot-instructions.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
-      "target": ".grok/rules/josh-shared-core.md"
-    },
-    {
-      "name": "josh-core-facts",
-      "source": "core-facts.md",
       "target": "AppData/Local/hermes/SOUL.md"
     }
   ]
