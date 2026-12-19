@@ -435,3 +435,20 @@ test('5i C6: fs.unlink/rm/rmdir cannot remove ESTOP', t => {
     assert.ok(denied(r), `Must block ESTOP removal via ${cmd}`);
   }
 });
+
+// ---- 6. JOSA-1035: home-rooted and worktree-nesting blocks hold on any host, with no disk state ----
+test('6 block: home-rooted protected folders and an unborn D:/Worktrees/<repo>/<name> block without disk state', () => {
+  for (const p of [
+    '~/ai-rules', '~/LocalNotes', '~/ai-rules/.git', '/home/someone/ai-rules', '/home/someone/LocalNotes', '/home/someone/Backups',
+    'C:/Users/joshs/LocalNotes', 'C:/Users/joshs/ai-rules', 'C:\\Users\\joshs\\LocalNotes',
+    'D:/Worktrees/Database/nonexistent-wt', 'D:/Worktrees/Other/also-not-there',
+  ]) assert.equal(decide(`rm -rf ${p}`), 'deny', p);
+  assert.equal(decide('Remove-Item -Recurse -Force D:\\Worktrees\\Database\\nonexistent-wt', { tool: 'PowerShell' }), 'deny');
+  assert.equal(decide('rm -rf nonexistent-wt', { cwd: 'D:/Worktrees/Database' }), 'deny');
+  assert.equal(decide('rm -rf ../nonexistent-wt', { cwd: 'D:/Worktrees/Database/other-wt' }), 'deny');
+  assert.equal(decide('rm -rf ai-rules', { cwd: '/home/someone' }), 'deny');
+});
+test('6 allow: files inside those folders and file-looking names stay ordinary', () => {
+  for (const p of ['~/ai-rules/notes.md', '~/LocalNotes/misc/y.md', '/home/someone/ai-rules/core.md', 'C:/Users/joshs/ai-rules/core.md', 'D:/Worktrees/x/file.txt', 'D:/Worktrees/Database/note.md'])
+    assert.equal(decide(`rm ${p}`), 'allow', p);
+});
