@@ -187,7 +187,8 @@ class Phase2(unittest.TestCase):
             pend(step="estop_release"), pend(step="EStopRelease"), pend(target="emergency-stop"),
             pend(question="Re-enable agent alpha?"), pend(question="Reenable the agents?"),
             pend(question="Unfreeze agents?"), pend(question="Reactivate agent beta?"),
-            pend(question="Turn agents back on?"), pend(question="Lift the e\u0301stop?"), pend(step="re_enable"),
+            pend(question="Turn agents back on?"), pend(target="hermes", step="clear", question="Clear the pause on agent hermes?"),
+            pend(question="Release the paused agents?"), pend(step="paused_agent_off"), pend(question="Lift the e\u0301stop?"), pend(step="re_enable"),
         ]
         for p in variants:
             self.assertEqual(self.code(ev(text="yes"), p), "estop-josh-only", f"{p.target}/{p.step}/{p.question}")
@@ -221,6 +222,24 @@ class Phase2(unittest.TestCase):
             else:
                 with self.assertRaises(ar.Refused):
                     ar.verify(rec, req, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+
+    def test_review5_curly_apostrophe_negation_refused(self):
+        hard = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
+        for t, p in (("Ok, don\u2019t send the WA Health reply", hard), ("Yes, don\u2019t restart it", pend()),
+                     ("yes but won\u2019t restart it", pend()), ("Okay \u2014 shouldn\u2019t restart", pend()),
+                     ("yes, can\u2019t do it now", pend())):
+            self.assertEqual(self.code(ev(text=t), p), "not-affirmative", t)
+        print("[PROOF] check=r5 curly-apostrophe and other contractions refused as negations")
+
+    def test_review6_verify_checks_signed_question(self):
+        t = NOW.isoformat()
+        rec = ar.issue(self.k, rec_id="q-1", kind="typed", claude_msg_id="", said_at=SENT, issued_at=t,
+                       expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["svc"], steps=["off"],
+                       risk="low", key_id="k1", words="yes, go ahead",
+                       extra={"msg_ref": "telegram:99", "question": "Clear the ESTOP?"})
+        with self.assertRaises(ar.Refused) as cx:
+            ar.verify(rec, {"target": "svc", "step": "off"}, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+        self.assertEqual(cx.exception.code, "estop-josh-only")
 
     def test_review4_hard_line_boilerplate_is_not_explicit(self):
         p = pend(target="wa-health-send", step="send", hard_line="wa-health-send",
