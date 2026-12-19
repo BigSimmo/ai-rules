@@ -159,3 +159,11 @@ test("remote shells in Claude Code's PC hook get the same checks", () => {
   ]) assert.equal(claudeHook(tool, input).decision, 'deny', `${tool} ${JSON.stringify(input)}`);
   assert.equal(claudeHook('mcp__remote-devices__SSH__run_command', { machine: 'm', command: 'uptime' }).decision, 'allow');
 });
+
+test('core 4: the WA Health permissions record stays protected through the shared adapter (review fix, 19 Dec 2026)', () => {
+  const w = adapter('write_file', { file_path: 'C:/Users/joshs/healthwa/PERMISSIONS.md', content: 'x' });
+  assert.notEqual(w.decision, 'allow', w.out);
+  const sh = adapter('run_command', { command: 'echo x > C:/Users/joshs/healthwa/PERMISSIONS.md' });
+  assert.notEqual(sh.decision, 'allow', sh.out);
+  assert.match(w.out + sh.out, /PERMISSIONS/);
+});
