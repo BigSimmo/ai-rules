@@ -10,6 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import * as intake from './cloud-intake.mjs';
 import { approvedRunEnv } from './pc-shell-gate.mjs';
+// Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; the cloud-only refusals
+// pinned here are the HARDSTOPS_STRICT=1 undo, so this file runs with it on (test-guard-strip-20261219.mjs pins the default).
+process.env.HARDSTOPS_STRICT = '1';
 
 const here = p => fileURLToPath(new URL(p, import.meta.url));
 const ordinary = 'Summarise the made-up README';
@@ -78,7 +81,7 @@ test('Paperclip to Claude hook: risky command gets the submit line, Get-Date is 
   const { env } = await runLease(issue(agent), { agentSlug: 'claude-cli' });
   const home = mkdtempSync(join(tmpdir(), 'origin-route-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const hookEnv = { ...env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, SHARED_GUARD_TEST: '1' };
+  const hookEnv = { ...env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, SHARED_GUARD_TEST: '1', HARDSTOPS_STRICT: '1' };
   function call(command) {
     const args = ['--permission', '--allow-fs-read=' + here('./'), '--allow-fs-read=' + home,
       here('./run-ward-shell-hook.mjs'), 'guard', 'claude'];

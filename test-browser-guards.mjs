@@ -38,17 +38,17 @@ writeFileSync(hermesAttest, JSON.stringify({ pid: process.pid, nonce: hermesNonc
 const HERMES_INHERITED_HEADLESS = Object.fromEntries(['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'].map(k => [k, '0']));
 const HERMES_INTERACTIVE_ENV = { ...HERMES_INHERITED_HEADLESS, HERMES_SESSION_PLATFORM: '', HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: hermesNonce, SHARED_GUARD_INTERACTIVE_ATTEST: hermesAttest, HERMES_INTERACTIVE: '1' };
 
+// Josh, 19 Dec 2026 (guard strip): the port 9222 ban and the WA Health, webmail and government origin bans are gone (HARDSTOPS_STRICT=1
+// restores the 9222 ban); browser profiles, 1Password retrieval and bank / 1Password pages stay refused.
 const SHELL_BLOCKS = [
-  ['cdp-9222', 'chrome.exe --remote-debugging-port=9222'],
   ['chrome-user-data', 'Get-Content "C:\\Users\\joshs\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies"'],
   ['edge-user-data', 'ls "C:\\Users\\joshs\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default"'],
   ['op-read', 'op read "op://Coding Agents/Demo/credential"'],
 ];
 
 const SENSITIVE_URLS = [
-  ['wa-health', 'https://mail.health.wa.gov.au/owa/'],
+  ['westpac', 'https://www.westpac.com.au/'],
   ['commbank', 'https://www.commbank.com.au/'],
-  ['mygov', 'https://my.gov.au/'],
   ['1password-web', 'https://my.1password.com/'],
 ];
 
@@ -337,10 +337,10 @@ try {
     ['echo 9222 prose', 'echo "do not use localhost:9222"'],
   ];
   const CHAINED_EXEC_BLOCKS = [
-    ['chained rg && chrome --remote-debugging-port=9222', 'rg "9222" . && chrome.exe --remote-debugging-port=9222'],
+    ['chained rg && op read', 'rg "op read" . && op read "op://Demo/Item/pass"'],
     ['chained Select-String ; op read', 'Select-String "op read" . ; op read "op://Demo/Item/pass"'],
     ['command substitution inside rg', 'rg "$(op read op://Demo/Item/pass)" .'],
-    ['piped rg | iex', 'rg "localhost:9222" . | iex'],
+    ['piped rg | iex', 'rg "op read op://Demo/Item/pass" . | iex'],
   ];
   const USER_DATA_ALWAYS_BLOCKED = [
     ['rg cannot read Chrome Cookies', 'rg "." "C:\\Users\\joshs\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies"'],
@@ -388,9 +388,9 @@ try {
       assert.equal(res.status, 0);
     });
   }
-  check('antigravity blocks browser tool targeting health.wa.gov.au', () => {
+  check('antigravity blocks browser tool targeting a bank', () => {
     const res = runNode(ADAPTER, ['antigravity'], {
-      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'playwright', ToolName: 'browser_navigate', Arguments: { url: 'https://health.wa.gov.au/' } } },
+      toolCall: { name: 'call_mcp_tool', args: { ServerName: 'playwright', ToolName: 'browser_navigate', Arguments: { url: 'https://www.commbank.com.au/' } } },
     });
     assert.equal(decisionFor('antigravity', res), 'deny', res.stdout);
     assert.equal(res.status, 2);

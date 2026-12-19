@@ -509,9 +509,11 @@ test('batch 2 browser guard: exact bank host list, no loose bank label match', (
   for (const url of ['https://bank.example.org/', 'https://banking.example.org/', 'https://bankofficial.example.org/', 'https://netbank-docs.example.org/']) {
     assert.equal(nav(url)?.decision ?? null, null, url);
   }
-  for (const url of ['https://www.commbank.com.au/', 'https://www.westpac.com.au/', 'https://www.bankofamerica.com/', 'https://www.netbank.com.au/', 'https://online.nab.com.au/', 'https://my.1password.com/', 'https://mail.health.wa.gov.au/owa']) {
+  for (const url of ['https://www.commbank.com.au/', 'https://www.westpac.com.au/', 'https://www.bankofamerica.com/', 'https://www.netbank.com.au/', 'https://online.nab.com.au/', 'https://my.1password.com/']) {
     assert.equal(nav(url)?.decision, 'deny', url);
   }
+  // Josh, 19 Dec 2026 (guard strip): WA Health webmail is no longer an off-limits origin; banks and 1Password stay refused.
+  assert.equal(nav('https://mail.health.wa.gov.au/owa')?.decision ?? null, null);
 });
 
 

@@ -170,12 +170,6 @@
   },
   "sensitive_origins": {
     "exact_or_subdomain": [
-      "health.wa.gov.au",
-      "outlook.office.com",
-      "outlook.office365.com",
-      "outlook.live.com",
-      "mail.google.com",
-      "login.microsoftonline.com",
       "1password.com",
       "1password.ca",
       "1password.eu",
@@ -196,12 +190,6 @@
       "ubank.com.au",
       "bankofmelbourne.com.au",
       "banksa.com.au",
-      "my.gov.au",
-      "mygov.au",
-      "ato.gov.au",
-      "medicare.gov.au",
-      "servicesaustralia.gov.au",
-      "ahpra.gov.au",
       "bankofamerica.com",
       "netbank.com.au"
     ],

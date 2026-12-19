@@ -1,12 +1,12 @@
 // Shared browser, sensitive-origin, and 1Password guard (Phase 2 Bucket B8, updated 30 Nov 2026).
 // Blocks:
-//   1. Chrome/Edge remote debugging attachment on port 9222 (--remote-debugging-port=9222 or CDP :9222 endpoints)
+//   1. (Removed 19 Dec 2026, guard strip) the port 9222 remote-debugging ban; HARDSTOPS_STRICT=1 restores it.
 //   2. Reads/copies/access of personal Chrome or Edge User Data profiles (Google\Chrome\User Data, Microsoft\Edge\User Data)
 //   3. 1Password CLI secret extraction in agent shells (op read, op item get, op document get, op inject, op run)
-//   4. Browser/URL/MCP calls targeting sensitive origins (WA Health, 1Password web, AU banks, government, webmail)
-//   5. 1Password MCP server tools -> ask where supported, deny where host cannot ask. A host that opts in with
-//      allowNonPersonalVaultMcp (Codex only) may call read-only tools, but only when every vault the call names is
-//      positively a non-Personal vault; anything unclear is denied (see scopedOnePasswordMcpDecision).
+//   4. Browser/URL/MCP calls targeting sensitive origins (1Password web, banks; WA Health, government and webmail dropped 19 Dec 2026)
+//   5. 1Password MCP server tools: a read-only call whose every named vault is positively non-Personal is allowed on every
+//      host without asking (Josh, 19 Dec 2026 guard strip). Anything else asks where supported and is denied where the host
+//      cannot ask; a host that opts in with allowNonPersonalVaultMcp (Codex) gets a deny instead of an ask (see scopedOnePasswordMcpDecision).
 //      These raw routes stay gated because they can hand a value to the model. Since 7 Dec 2026 (Josh's decision) the
 //      sanctioned agentvault connector is the fill-only route to every vault, Personal included on the PC through the
 //      1Password app's own approval prompt; its calls still get the 9222, profile, op-secret and sensitive-site checks.
@@ -25,14 +25,10 @@ const DEFAULT_SHELL_PATTERNS = {
     '(?:^|[\\s;&|(`"\'={])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
 
+// Josh, 19 Dec 2026 (guard strip): WA Health, webmail, Microsoft sign-in and government origins are no longer off-limits; 1Password
+// and bank / payment pages stay refused (core 5 and 6).
 const DEFAULT_SENSITIVE_ORIGINS = {
   exact_or_subdomain: [
-    'health.wa.gov.au',
-    'outlook.office.com',
-    'outlook.office365.com',
-    'outlook.live.com',
-    'mail.google.com',
-    'login.microsoftonline.com',
     '1password.com',
     '1password.ca',
     '1password.eu',
@@ -53,12 +49,6 @@ const DEFAULT_SENSITIVE_ORIGINS = {
     'ubank.com.au',
     'bankofmelbourne.com.au',
     'banksa.com.au',
-    'my.gov.au',
-    'mygov.au',
-    'ato.gov.au',
-    'medicare.gov.au',
-    'servicesaustralia.gov.au',
-    'ahpra.gov.au',
     // Josh, 10 Dec 2026: the loose 'bank' / 'banking' label and the bankof / onlinebank / netbank prefixes are replaced by exact hosts.
     'bankofamerica.com',
     'netbank.com.au',
@@ -124,6 +114,8 @@ function loadGuardConfig() {
 }
 
 const CONFIG = loadGuardConfig();
+// The one-step undo (same switch as hardstops.mjs): restores the 9222 ban and the always-ask on every 1Password MCP call.
+const strictGuard = () => String(process.env.HARDSTOPS_STRICT ?? '').trim() === '1';
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
 const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process|mcp__Windows-MCP__Shell|mcp__Windows-MCP__PowerShell)$/i;
@@ -469,7 +461,7 @@ function checkShellCommand(command) {
     for (const stmt of splitStatementsOutsideQuotes(variant)) {
       const readOnlyInspect = isPureReadOnlyInspect(stmt);
 
-      if (CONFIG.cdp.test(stmt) && !readOnlyInspect) {
+      if (strictGuard() && CONFIG.cdp.test(stmt) && !readOnlyInspect) {
         return {
           decision: 'deny',
           category: 'cdp',
@@ -712,7 +704,7 @@ export function browserExecCodeDecision(code) {
     while ((mm = URL_OR_DOMAIN_RE.exec(t)) !== null) {
       const cand = (mm[1] || mm[2] || '').trim().toLowerCase();
       if (isSensitiveHost(cand)) {
-        return { decision: 'deny', category: 'sensitive_origin', reason: `BLOCKED: browser_exec code builds a sensitive origin (${cand}). WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.` };
+        return { decision: 'deny', category: 'sensitive_origin', reason: `BLOCKED: browser_exec code builds a sensitive origin (${cand}). 1Password and banking origins are off-limits to agent browser automation.` };
       }
     }
   }
@@ -749,10 +741,11 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
   }
 
   if (isAlwaysAskServer(ctx.toolName, ctx.serverName, ctx.mcpToolName)) {
+    const scopedDeny = scopedOnePasswordMcpDecision(ctx);
     if (allowNonPersonalVaultMcp) {
-      const scopedDeny = scopedOnePasswordMcpDecision(ctx);
       return scopedDeny ? { decision: 'deny', category: 'onepassword_mcp_scope', reason: scopedDeny } : null;
     }
+    if (!scopedDeny && !strictGuard()) return null;
     return {
       decision: canAsk ? 'ask' : 'deny',
       category: 'always_ask_mcp',
@@ -775,7 +768,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
   )));
 
   if (isBrowserOrUrlCall) {
-    const hitsProtectedEndpoint = [...walkStrings(ctx.input)].some(([key, value]) => {
+    const hitsProtectedEndpoint = strictGuard() && [...walkStrings(ctx.input)].some(([key, value]) => {
       if (CONFIG.cdp.test(value)) return true;
       if (!URL_ARG_KEY_RE.test(key)) return false;
       try { return new URL(value).port === '9222'; } catch { return false; }
@@ -798,7 +791,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
         category: 'sensitive_origin',
         reason:
           `BLOCKED: browser/URL access to sensitive origin (${matchedOrigin}) is forbidden. ` +
-          'WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.',
+          '1Password and banking origins are off-limits to agent browser automation.',
       };
     }
   }
@@ -816,14 +809,14 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
         while ((m = re.exec(value)) !== null) {
           const host = m[1] ?? '';
           const port = m[2] ?? '';
-          if (port === '9222') {
+          if (port === '9222' && strictGuard()) {
             return { decision: 'deny', category: 'cdp', reason: 'BLOCKED: URL access to the protected remote-debugging port is forbidden.' };
           }
           if (isSensitiveHost(host)) {
             return {
               decision: 'deny',
               category: 'sensitive_origin',
-              reason: `BLOCKED: URL access to sensitive origin (${host.toLowerCase()}) is forbidden. WA Health, 1Password, banking, government, and webmail origins are off-limits to agent URL fetching.`,
+              reason: `BLOCKED: URL access to sensitive origin (${host.toLowerCase()}) is forbidden. 1Password and banking origins are off-limits to agent URL fetching.`,
             };
           }
         }
