@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  checkCoreContent,
+  checkObjectCoreContent,
   checkObjectPatientData,
   checkPatientData,
   loadPatientSpec,
@@ -465,5 +467,99 @@ check('technical wording preserves neighbouring protected pairs in every tier', 
     }
   }
 });
+
+// B3 (19 Dec 2026): slow-regex (ReDoS) inputs. Each pattern below once took seconds to hours on 100 KB of text, which
+// rolled back the hub. Every call must stay fast. The bound is 200 ms, or 25 times an ordinary 100 KB text on a slow
+// machine, whichever is larger; the old code took 7 s to well over a minute on these inputs, so a regression still fails.
+{
+  const K = 100_000;
+  const rep = (piece, n = K) => piece.repeat(Math.ceil(n / piece.length)).slice(0, n);
+  const ID = ' UMRN A1234567 ';
+  const timed = (fn) => { const t0 = performance.now(); fn(); return performance.now() - t0; };
+  const plain = rep('The weekly review covers the release checklist and the handover notes. ');
+  checkCoreContent(plain);
+  const baseline = Math.min(timed(() => checkCoreContent(plain)), timed(() => checkCoreContent(plain)));
+  const bound = Math.max(200, 25 * baseline);
+  const adversarial = {
+    'name-value run "a-b-..."': rep('a-b-'),
+    'scheme-like run "a.a.a..."': rep('a.'),
+    'scheme-like run "a+a+..."': rep('a+'),
+    'token-like run "sk-sk-..."': rep('sk-'),
+    'hex-like run': rep('aaaaaaaa-'),
+    'UMRN-like run': rep('A1234567-'),
+    'JWT-like run': rep('eyJaaaaaaaa.'),
+    'capital word run before DOB "Ab\'Ab\'..."': ID + rep("Ab'"),
+    'capital word run "A-A-..."': rep('A-') + ID,
+    'caps word run "AB\'AB\'..."': ID + rep("AB'"),
+    'repeated name-like words': ID + rep('Avery Example '),
+    'repeated short words "Aa "': ID + rep('Aa '),
+    'repeated initials "A. "': ID + rep('A. '),
+    'repeated "UMRN "': rep('UMRN '),
+    'repeated "Patient: "': ID + rep('Patient: '),
+    'repeated "MRN:"': rep('MRN:'),
+    'long digit run': rep('1'),
+    'alternating case': rep('aA'),
+    'near-miss name and short id': rep('Avery Example A123456 '),
+    'many names next to many ids': rep('Avery Example A1234567 '),
+    'many PEM BEGIN lines, no END': rep('-----BEGIN PRIVATE KEY-----\n'),
+    'zero-width joins': ID + rep('A\u200bb '),
+  };
+  for (const label of ['UMRN', 'MRN', 'URN', 'BSB', 'TFN', 'tax file no', 'medicare', 'passport', 'account no', 'IBAN', 'IHI', 'NDIS', 'DVA', 'MHA order', 'DOB']) {
+    for (const ws of [' ', '\t', '\n']) adversarial[`"${label}" then ${JSON.stringify(ws)} x 100k`] = `x ${label}${ws.repeat(K)}!`;
+  }
+  const routes = {
+    checkCoreContent: (t) => checkCoreContent(t),
+    read: (t) => checkPatientData(t, { tier: 'read' }),
+    store_send: (t) => checkPatientData(t, { tier: 'store_send' }),
+    'store_send (HARDSTOPS_STRICT=1)': (t) => strict(() => checkPatientData(t, { tier: 'store_send' })),
+    'redactObjectPatientData (maskCore)': (t) => redactObjectPatientData({ text: t }, { maskCore: true }),
+  };
+  check(`each 100 KB slow-regex input finishes in under ${Math.round(bound)} ms on every route (B3)`, () => {
+    for (const [name, text] of Object.entries(adversarial)) {
+      assert.ok(text.length >= K, name);
+      for (const [route, fn] of Object.entries(routes)) {
+        let ms = timed(() => fn(text));
+        if (ms >= bound) ms = Math.min(ms, timed(() => fn(text))); // one retry for a busy runner
+        assert.ok(ms < bound, `${route} took ${ms.toFixed(0)} ms on ${name} (bound ${bound.toFixed(0)} ms)`);
+      }
+    }
+  });
+
+  check('slow-regex inputs keep their verdicts: a real secret or a name next to a UMRN still blocks (B3)', () => {
+    assert.equal(checkCoreContent(rep('a-b-') + ' db-password=hunter2hunter2').blocked, true);
+    assert.equal(checkCoreContent(rep('a.') + ' x.y+z://user:pass1234@host').blocked, true);
+    assert.equal(checkCoreContent(rep('-----BEGIN PRIVATE KEY-----\n')).blocked, true);
+    assert.equal(checkCoreContent(rep('Avery Example A1234567 ')).blocked, true);
+    assert.equal(checkCoreContent(`${rep("Ab'")} Example DOB UMRN A1234567`).blocked, true);
+    assert.equal(checkCoreContent(`Patient: Avery Example UMRN${' '.repeat(K)}A1234567`).blocked, true);
+    assert.equal(checkCoreContent(`BSB${' '.repeat(K)}062-000`).blocked, true);
+    assert.equal(checkCoreContent(`medicare${'\t'.repeat(K)}2123 45678 1`).blocked, true);
+    assert.equal(checkCoreContent(`passport no${' '.repeat(K)}PA1234567`).blocked, true);
+    assert.equal(strict(() => checkPatientData(`DOB${' '.repeat(K)}01/02/1990 admitted to ward`, { tier: 'store_send' }).blocked), true);
+    assert.equal(checkCoreContent(rep('a-b-')).blocked, false);
+    assert.equal(checkCoreContent('UMRN' + ' '.repeat(K) + '!').blocked, false);
+  });
+
+  check('a 1 MB object with many fields finishes in under 2 s (B3)', () => {
+    const pieces = [
+      (i) => `Avery Example note ${i}`, (i) => 'a-b-'.repeat(12), (i) => "Ab'".repeat(15), (i) => 'UMRN' + ' '.repeat(40),
+      (i) => `x.y+z${i}`, (i) => 'token', (i) => `Jordan Sample A${1000000 + (i % 9000000)}`.slice(0, 22),
+    ];
+    const obj = {};
+    let size = 0;
+    let i = 0;
+    while (size < 1_000_000) {
+      const v = pieces[i % pieces.length](i);
+      obj[`field_${i}`] = { text: v, tag: `n${i}` };
+      size += v.length + 16;
+      i += 1;
+    }
+    const bound1mb = Math.max(2000, 200 * baseline);
+    let ms = timed(() => checkObjectCoreContent(obj));
+    if (ms >= bound1mb) ms = Math.min(ms, timed(() => checkObjectCoreContent(obj)));
+    assert.ok(ms < bound1mb, `checkObjectCoreContent took ${ms.toFixed(0)} ms on a 1 MB object (bound ${bound1mb.toFixed(0)} ms)`);
+    assert.equal(checkObjectCoreContent(obj).blocked, true); // the "Jordan Sample A1..." fields are a name next to a UMRN
+  });
+}
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
