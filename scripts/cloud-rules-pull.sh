@@ -112,6 +112,7 @@ r.update(schema=1, host=host, status=status, commit=commit or prev.get('commit',
          hold=os.path.exists(os.path.join(os.path.dirname(path), 'HOLD')))
 if status in ('installed', 'verified-unchanged'):
     r['verified_utc'] = ts
+    r['verified_commit'] = commit or prev.get('verified_commit', '')
     r.pop('main_seen', None)
 if status == 'verified-unchanged':
     r['status'] = status = 'unchanged'
@@ -151,6 +152,7 @@ SHA="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
 
 PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
 PREVCOMMIT="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVVC="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("verified_commit",""))' "$RECEIPT" 2>/dev/null || true)"
 PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
 PREVVERIFIED="$(py -c 'import json,sys,time,calendar
 v = json.load(open(sys.argv[1])).get("verified_utc") or json.load(open(sys.argv[1])).get("installed_utc", "1970-01-01T00:00:00Z")
@@ -175,9 +177,12 @@ print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_a
 
 # 1. The staged tree's manifest script is run below. Run it before any API check only when it is
 #    byte-identical to the one at the last verified commit; otherwise verify the commit first.
+#    Only `verified_commit` (written on installed / verified-unchanged) is trusted: `commit` also records
+#    refused and waiting commits. An old receipt without it falls back to `commit` only when it was installed/unchanged.
 TRUSTED_TOOL=0
-if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = rolled-back ] || [ "$PREVSTATUS" = waiting-canary ]; } && [ -n "$PREVCOMMIT" ] \
-   && git -C "$CLONE" diff --quiet "$PREVCOMMIT" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
+VC="$PREVVC"
+if [ -z "$VC" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; }; then VC="$PREVCOMMIT"; fi
+if [ -n "$VC" ] && git -C "$CLONE" diff --quiet "$VC" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
   TRUSTED_TOOL=1
 fi
 [ "$TRUSTED_TOOL" = 1 ] || verify_commit
@@ -236,34 +241,28 @@ for s in json.load(sys.stdin):
 [ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
 
 if [ -f "$STATE/HOLD" ]; then write_receipt held "$SHA" "$LOCAL_MANIFEST"; log "HOLD present (after --undo): not installing $SHA; run --resume"; exit 0; fi
-if [ "$MODE" = check ]; then
-  log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'would install' || echo 'nothing to change')"
-  awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2; exit 0
-fi
-if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then
-  write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
-fi
-
-if [ "$RING" = main ]; then
+canary_gate() { # returns 0 when the canary allows an install; otherwise waits (or, in --check, reports) and exits
   canary_wait() { # strip control characters and cap the length before the reason is logged or stored
     local why; why="$(printf '%s' "$1" | tr -d '\000-\037\177' | cut -c1-200)"
+    if [ "$MODE" = check ]; then log "would wait for canary: $why"; exit 0; fi
     write_receipt waiting-canary "" "" "" "$why"; log "waiting-canary: $why"; exit 0
   }
   [ -n "$CANARY_URL" ] || canary_wait "CLOUD_RULES_CANARY_STATUS_URL is not set"
   PROTO='=https'; [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] && PROTO='=http,https'
-  CURL_CFG=()
+  CURL_CFG=(); _CANARY_TOK=''  # shell-local, never exported
   if [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ]; then
     [ -r "$CLOUD_RULES_CANARY_TOKEN_FILE" ] || canary_wait "canary token file is not readable"
-    TOKEN="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"  # command substitution strips trailing newlines
-    case "$TOKEN" in
+    _CANARY_TOK="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"  # command substitution strips trailing newlines
+    case "$_CANARY_TOK" in
       ""|*\"*|*\\*|*$'\n'*|*$'\r'*) canary_wait "canary token is empty or contains a quote, backslash or newline" ;;
     esac
     CURL_CFG=(-K -)
   fi
   # the token goes to curl on stdin as a config line, so it never appears in argv or logs
-  { [ -n "${TOKEN:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" || :; } \
+  { [ -n "${_CANARY_TOK:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$_CANARY_TOK" || :; } \
     | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
-    || canary_wait "canary status URL unreachable or failed"
+    || { unset _CANARY_TOK; canary_wait "canary status URL unreachable or failed"; }
+  unset _CANARY_TOK
   CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" "$MAX_AGE_H" <<'PY'
 import datetime, json, math, sys
 path, want, soak_raw, max_age_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -322,8 +321,21 @@ if age_min < soak:
 PY
 )" || canary_wait "canary receipt check failed"
   [ -z "$CANARY_ERR" ] || canary_wait "$CANARY_ERR"
+}
+WOULD_INSTALL=1
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then WOULD_INSTALL=0; fi
+if [ "$MODE" = check ]; then
+  log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'files differ' || echo 'nothing to change')"
+  awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2
+  if [ "$RING" = main ] && [ "$WOULD_INSTALL" = 1 ]; then canary_gate; fi
+  [ "$WOULD_INSTALL" = 1 ] && log "would install"
+  exit 0
+fi
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then
+  write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
 fi
 
+if [ "$RING" = main ]; then canary_gate; fi
 BK="$STATE/backups/$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK/files"; : > "$BK/map.tsv"
 while IFS=$'\t' read -r rel dest new had; do
   if [ "$had" = 1 ]; then

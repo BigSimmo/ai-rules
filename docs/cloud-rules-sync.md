@@ -63,7 +63,9 @@ Canary fetch rules:
 - If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A token with a quote, backslash or newline is refused (the host waits).
 - The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
 - `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
-- A host that is `waiting-canary` still takes the quota-free path when its installed files already match main, so it does not use GitHub API calls while it waits.
+- While a host waits (main differs from its installed files), each run does full verification, about 3-4 GitHub API calls. The quota-free path applies again once main matches the installed files.
+- `--check` with `CLOUD_RULES_RING=main` consults the canary read-only and prints `would wait for canary: <reason>` or `would install`; it never writes `waiting-canary`.
+- The receipt's `verified_commit` is set only on `installed` and verified `unchanged`; the manifest tool is run before verification only when it is identical to the one at that commit.
 
 ## systemd
 

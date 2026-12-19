@@ -403,6 +403,56 @@ class PullTests(unittest.TestCase):
         self.assertNotIn('\x1b', r.stderr); self.assertNotIn('\r', r.stderr)
         self.assertEqual(self.receipt()['status'], 'waiting-canary')
 
+    def test_unverified_manifest_tool_never_runs_via_waiting_canary_chain(self):
+        # refused X (carries a tool) -> verified Y waits for canary -> Z carrying X's tool, API cleared
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        v1 = self.receipt()['commit']
+        tool = self.work / 'scripts' / 'cloud-rules-manifest.py'; orig = tool.read_text()
+        canary = self.tmp / 'ran'
+        evil = orig + '\nimport os as _o\nif _o.environ.get("CANARY"): open(_o.environ["CANARY"], "w").write("ran")\n'
+        tool.write_text(evil); git(self.work, 'commit', '-qam', 'X evil unmerged')
+        self.publish(prs=False, verified=False)
+        self.assertEqual(self.run_sh().returncode, 1); self.assertEqual(self.receipt()['status'], 'refused')
+        self.assertEqual(self.receipt().get('verified_commit'), v1)
+        canary.unlink(missing_ok=True)
+        tool.write_text(orig); (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'Y good'); self.publish()
+        CANARY_STUB.clear()
+        self.assertEqual(self.run_sh(**self.ring_env()).returncode, 0); self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertEqual(self.receipt().get('verified_commit'), v1)
+        tool.write_text(evil); (self.work / 'core.md').write_text('core v3\n'); git(self.work, 'commit', '-qam', 'Z evil'); STUB.clear()
+        r = self.run_sh(**self.ring_env(CANARY=str(canary)))
+        self.assertFalse(canary.exists(), 'unverified tool ran'); self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_old_receipt_without_verified_commit_falls_back_only_when_installed(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        rp = self.state / 'receipt.json'; rc = self.receipt(); rc.pop('verified_commit', None); rc['status'] = 'refused'
+        rp.write_text(json.dumps(rc))
+        tool = self.work / 'scripts' / 'cloud-rules-manifest.py'
+        tool.write_text(tool.read_text() + '\nopen(__import__("os").environ["CANARY"], "w").write("ran")\n')
+        git(self.work, 'commit', '-qam', 'tool'); STUB.clear()
+        canary = self.tmp / 'ran'
+        self.assertEqual(self.run_sh(CANARY=str(canary)).returncode, 1); self.assertFalse(canary.exists())
+
+    def test_canary_token_not_visible_to_health_command_env(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']; self.set_canary(m, age_minutes=60)
+        tok = self.tmp / 'tok'; tok.write_text('s3cret-token\n'); out = self.tmp / 'health.out'
+        CANARY_STUB['require_auth'] = 'Bearer s3cret-token'
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok), TOKEN='exported-other',
+                        CLOUD_RULES_HEALTH_CMD=f'echo "[$TOKEN][${{_CANARY_TOK:-}}]" > {out}'))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'installed')
+        text = out.read_text(); self.assertNotIn('s3cret-token', text); self.assertIn('[exported-other][]', text)
+
+    def test_check_mode_consults_canary_read_only(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m, age_minutes=1)  # soak not met
+        r = self.run_sh('--check', **self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('would wait for canary:', r.stderr); self.assertIn('soak', r.stderr)
+        self.assertFalse((self.state / 'receipt.json').exists()); self.assertFalse((self.target / 'core.md').exists())
+        self.set_canary(m, age_minutes=60)
+        r = self.run_sh('--check', **self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('would install', r.stderr); self.assertNotIn('would wait', r.stderr)
+        self.assertFalse((self.state / 'receipt.json').exists()); self.assertFalse((self.target / 'core.md').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
