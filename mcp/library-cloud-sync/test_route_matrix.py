@@ -1,6 +1,7 @@
 """Decision 2A admission matrix for library_cloud_sync.may_publish and the upload sink (invented rows only)."""
 from __future__ import annotations
 
+import datetime as dt
 import sqlite3
 import sys
 import tempfile
@@ -252,6 +253,148 @@ class SinkTests(unittest.TestCase):
             sink = RecordingSink()
             self.run_sync(cfg, route, sink, grant=grant)
             self.assertEqual(len(sink.uploads), n, (route, grant))
+
+
+AP = {"zq1": {"private": "2026-12-19"}}   # invented ids only
+
+
+class OwnerApprovalGate(unittest.TestCase):
+    def test_exception_matrix(self):
+        ok = lambda r, route, g=True, ap=AP: lcs.may_publish(r, route, g, ap)
+        base = {"buckets": [B1], "phi_flags": [2], "doc_id": "zq1"}
+        self.assertEqual(ok(base, "private"), (True, "owner_approved"))
+        self.assertEqual(ok({**base, "buckets": [B2]}, "private"), (True, "owner_approved"))
+        self.assertFalse(ok(base, "public")[0])                                    # never public
+        self.assertFalse(ok({**base, "buckets": [B3]}, "private")[0])              # never B3
+        self.assertFalse(ok({**base, "doc_id": "zq2"}, "private")[0])              # not listed
+        self.assertFalse(ok({k: v for k, v in base.items() if k != "doc_id"}, "private")[0])
+        self.assertFalse(ok(base, "private", ap=None)[0])                          # no list = no exceptions
+        self.assertFalse(ok(base, "private", ap={"zq1": {}})[0])                   # listed without a date/route
+        self.assertFalse(ok(base, "private", ap={"zq1": {"public": "2026-12-19"}})[0])
+        self.assertFalse(ok(base, "private", g=False)[0])                          # still needs the grant
+        for bad in (None, "2", True, 2.0, [], [2, None], [2, "0"]):                # missing / not a real integer
+            self.assertFalse(ok({**base, "phi_flags": bad}, "private")[0], bad)
+        self.assertFalse(ok({k: v for k, v in base.items() if k != "phi_flags"}, "private")[0])
+        # zero stays admitted without any exception, and the exception does not change that
+        self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": [0], "doc_id": "zq9"}, "private", True, {}), (True, "ok"))
+
+    def test_loader(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "owner-approved-doc-ids.txt"
+            src = {"owner_approved_doc_ids_file": str(f)}
+            self.assertEqual(lcs.load_owner_approvals(src), {})                    # missing file
+            f.write_text("# note\n"
+                         "zq1\tjosh\t2026-12-19\tprivate\n"
+                         "zq2\tjosh\t2026-12-19\tpublic\n"      # public never
+                         "zq3\tjosh\t2099-01-01\tprivate\n"     # future date
+                         "zq4\tjosh\tnot-a-date\tprivate\n"
+                         "zq5\t\t2026-12-19\tprivate\n"         # no approver
+                         "zq6\tjosh\t2026-12-19\n"               # no route
+                         "zq7\n", encoding="utf-8")
+            self.assertEqual(lcs.load_owner_approvals(src, dt.date(2026, 12, 19)), {"zq1": {"private": "2026-12-19"}})
+
+    def test_default_path_is_pc_only_state_dir(self):
+        self.assertEqual(lcs.DEFAULT_APPROVALS_FILE.name, "owner-approved-doc-ids.txt")
+        self.assertEqual(lcs.DEFAULT_APPROVALS_FILE.parent, lcs.DEFAULT_STATE_DIR)
+
+
+class ApprovalSyncTests(unittest.TestCase):
+    setUp, tearDown, catalogue = SinkTests.setUp, SinkTests.tearDown, SinkTests.catalogue
+
+    def cfg(self, root, approvals_lines=None):
+        f = self.base / "owner-approved-doc-ids.txt"
+        f.unlink(missing_ok=True)
+        if approvals_lines is not None:
+            f.write_text("\n".join(approvals_lines) + "\n", encoding="utf-8")
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": "skip",
+               "allowed_buckets": ["BUCKET_1_*", "BUCKET_2_*"], "owner_approved_doc_ids_file": str(f)}
+        return {"sources": [src], "cloud_grants": GRANT}
+
+    def go(self, cfg, route, sink, state=None, apply=True, **kw):
+        state = state if state is not None else {"items": {}}
+        state["synced_at"] = "2026-12-19T00:00:00+00:00"
+        report = lcs.Report()
+        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route=route)
+        uploads, deletes = lcs.plan(keep, readable, state, report)
+        if apply:
+            lcs.apply(uploads, deletes, state, report, sink, 10**9, kw.pop("mass", False), self.state_path,
+                      route=route, grant=lcs.current_grant(cfg, route), **kw)
+        return state, report
+
+    ROWS = [("a1", B1, 0), ("a2", B1, 3), ("a3", B1, 4), ("a4", B3, 5), ("a5", B2, 0), ("a6", B1, None)]
+    LINES = ["a2\tjosh\t2026-12-19\tprivate", "a4\tjosh\t2026-12-19\tprivate", "a6\tjosh\t2026-12-19\tprivate"]
+
+    def test_only_listed_nonzero_item_goes_private_with_metadata_and_never_public(self):
+        root = self.catalogue(self.ROWS)
+        sink = RecordingSink()
+        self.go(self.cfg(root, self.LINES), "private", sink)
+        got = {t: m for t, m in sink.uploads}
+        self.assertEqual(sorted(got), ["T-a1", "T-a2", "T-a5"])    # a3 unlisted, a4 B3, a6 missing phi: never
+        self.assertEqual((got["T-a1"]["bucket"], got["T-a1"]["phi_flags"], "owner_approved" in got["T-a1"]), ("B1", "0", False))
+        self.assertEqual((got["T-a2"]["bucket"], got["T-a2"]["phi_flags"], got["T-a2"]["owner_approved"]), ("B1", "3", "true"))
+        self.assertEqual(got["T-a5"]["bucket"], "B2")
+        pub = RecordingSink()
+        self.go(self.cfg(root, self.LINES), "public", pub)
+        self.assertEqual(sorted(t for t, _ in pub.uploads), ["T-a1"])
+        none = RecordingSink()
+        self.go(self.cfg(root, None), "private", none)               # missing file = no exceptions
+        self.assertEqual(sorted(t for t, _ in none.uploads), ["T-a1", "T-a5"])
+
+    def already_in_cloud(self, root):
+        """State as the old rules left it: every row uploaded (no metadata), including the ones refused now."""
+        st = {"items": {}}
+        old = RecordingSink()
+        cfg = self.cfg(root, ["a2\tjosh\t2026-12-19\tprivate", "a3\tjosh\t2026-12-19\tprivate", "a4\tjosh\t2026-12-19\tprivate"])
+        self.go(cfg, "private", old, state=st)
+        for v in st["items"].values():
+            v.pop("meta", None)
+            v["fp"] = "pre-metadata-rules"   # as left by the previous script version
+        return st
+
+    def test_next_apply_with_default_flags_deletes_nothing_already_in_the_cloud(self):
+        root = self.catalogue([("a1", B1, 0), ("a2", B1, 3), ("a3", B1, 4), ("a5", B1, 0), ("a6", B1, 0), ("a7", B1, 0),
+                               ("a8", B1, 0), ("a9", B1, 0), ("b1", B1, 0), ("b2", B1, 0), ("b3", B1, 0)])
+        st = self.already_in_cloud(root)
+        before = set(st["items"])
+        self.assertEqual(len(before), 11)                          # a3 and a2 were admitted by the (old) listed rows
+        sink = RecordingSink()
+        # new rules: only a2 is listed; a3 is now refused (label rule) but is already in the cloud
+        cfg = self.cfg(root, ["a2\tjosh\t2026-12-19\tprivate"])
+        st, rep = self.go(cfg, "private", sink, state=st)
+        self.assertEqual(set(st["items"]), before)                 # nothing removed from state
+        self.assertEqual(rep.label_deletes_held, 1)                # a3 held
+        self.assertEqual(rep.label_deletes_pending, 1)
+        self.assertEqual(rep.deleted, 0)
+        # only metadata refreshes (delete-then-upload of the same item) touched the sink; a3 was never touched
+        self.assertNotIn("T-a3", [t for t, _ in sink.uploads])
+        self.assertEqual(len(sink.uploads), 10)                    # the 10 still-admitted items re-sent with metadata
+        # flag on: a3 may go, but the 20% guard still holds (1 of 11 is fine) and the approved item stays
+        st2, rep2 = self.go(cfg, "private", RecordingSink(), state=st, allow_label_deletes=True)
+        self.assertNotIn("a3", {v["origin"] for v in st2["items"].values()})
+        self.assertIn("a2", {v["origin"] for v in st2["items"].values()})
+
+    def test_flag_never_removes_owner_approved_and_respects_guard(self):
+        root = self.catalogue([(f"c{i}", B1, 0) for i in range(5)] + [("c9", B1, 7)])
+        cfg = self.cfg(root, ["c9\tjosh\t2026-12-19\tprivate"])
+        st, _ = self.go(cfg, "private", RecordingSink())
+        self.assertIn("c9", {v["origin"] for v in st["items"].values()})
+        for flag in (False, True):
+            st, rep = self.go(cfg, "private", RecordingSink(), state=st, allow_label_deletes=flag, mass=True)
+            self.assertIn("c9", {v["origin"] for v in st["items"].values()})
+        # the guard still bites label deletes when the flag is on: re-label 4 of 6 as refused
+        root = self.catalogue([(f"c{i}", B3 if 0 < i < 5 else B1, 0) for i in range(5)] + [("c9", B1, 7)])
+        with self.assertRaises(lcs.FailClosed):
+            self.go(self.cfg(root, ["c9\tjosh\t2026-12-19\tprivate"]), "private", RecordingSink(), state=st, allow_label_deletes=True)
+
+    def test_dry_run_prints_label_delete_counts_first(self):
+        root = self.catalogue([("a1", B1, 0), ("a2", B1, 0)])
+        st, _ = self.go(self.cfg(root, None), "private", RecordingSink())
+        root = self.catalogue([("a1", B1, 0), ("a2", B1, 9)])
+        st, rep = self.go(self.cfg(root, None), "private", RecordingSink(), state=st, apply=False)
+        out = lcs.summary(rep, False)
+        self.assertEqual((out["mode"], out["label_refused_deletes_would_remove"], out["to_delete"]), ("dry-run", 1, 1))
+        self.assertEqual(out["owner_approved_exceptions_loaded"], 0)
+        self.assertIn("a2", {v["origin"] for v in st["items"].values()})   # a dry run changes nothing
 
 
 if __name__ == "__main__":

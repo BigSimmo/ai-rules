@@ -73,7 +73,8 @@ class SyncTests(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return p
 
-    def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text):
+    def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text,
+                 allow_label_deletes=False):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
@@ -82,7 +83,7 @@ class SyncTests(unittest.TestCase):
         uploads, deletes = lcs.plan(keep, readable, state, report)
         if apply:
             lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
-                      route="private", grant=lcs.current_grant(cfg, "private"))
+                      route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
         return state, report
 
     def test_patient_document_skipped_whole_clean_included(self):
@@ -434,7 +435,14 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(state["items"]), 5)
         self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i else B1, 0, [CLEAN + str(i)]) for i in range(5)])
         client = FakeClient()
+        # Default flags: label-refused items already in the cloud are held, nothing is deleted.
         state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual((client.deletes, len(state["items"]), r.label_deletes_held), ([], 5, 4))
+        # With --allow-label-deletes the 20% guard still applies (4 of 5)...
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True)
+        # ...and only --allow-mass-delete too lets them go.
+        state, r = self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True, allow_mass_delete=True)
         self.assertEqual(len(client.deletes), 4)
         self.assertEqual(len(state["items"]), 1)
 
@@ -498,7 +506,7 @@ class SyncTests(unittest.TestCase):
         # Josh removes a file from the folder: its cloud copy goes, even past the delete guard.
         (drive / "a.pdf").unlink()
         client = FakeClient()
-        state, r = self.run_sync(state=state, apply=True, client=client)
+        state, r = self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True)
         self.assertEqual(len(client.deletes), 1)
         self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d2", "d3"])
 
