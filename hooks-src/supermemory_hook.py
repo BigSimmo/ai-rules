@@ -31,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 
@@ -56,6 +57,15 @@ check_object_patient_data = _PATIENT_FILTER.check_object_patient_data
 # This hook can only allow or deny, so it refuses and tells the agent to mask the details; Claude Code masks them itself.
 PATIENT_WRITE_TIER = getattr(_PATIENT_FILTER, 'PATIENT_WRITE_TIER', 'paperclip_write')
 _PATIENT_RETRY = ' Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.'
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): one core content filter for every route (secrets, card/bank
+# numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name). Older installed filters lack the helper.
+_describe_filter_reasons = getattr(_PATIENT_FILTER, 'describe_filter_reasons', None)
+
+
+def _filter_what(reasons) -> str:
+    if callable(_describe_filter_reasons):
+        return 'found ' + _describe_filter_reasons(list(reasons))
+    return 'a UMRN/MRN number is next to a likely patient name'
 _WA_ROUTING_SPEC = _PATIENT_FILTER.load_wa_health_routing_spec()
 _PROHIBITED_WA_ADMIN_RE = re.compile(_WA_ROUTING_SPEC['wa_health_prohibited_recipients_regex'], re.IGNORECASE)
 _AGENTMAIL_DOMAIN_RE = re.compile(r'@agentmail\.to\b', re.IGNORECASE)
@@ -434,6 +444,14 @@ _SESSION_PRIVATE_RE = re.compile(
     r"(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b",
     re.IGNORECASE,
 )
+_SESSION_MEMORY_DISABLE_RE = re.compile(
+    r"^[ \t]*(?:(?:hi|hello|hey)[,!]?[ \t]+)?(?:please[ \t]+)?"
+    r"(?:(?:do not|don['’]t|never)[ \t]+use|turn[ \t]+off|disable)[ \t]+"
+    r"(?:supermemory|memory)(?:[ \t]+(?:for|in)[ \t]+(?:this|the|my|our)[ \t]+"
+    r"(?:chat|conversation|session|thread))?(?:[ \t]*,[ \t]*please)?"
+    r"(?=[ \t]*(?:[.!?](?!\w)|\r?$))",
+    re.IGNORECASE | re.MULTILINE,
+)
 _LOG_LINE_RE = re.compile(
     r'^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?:\s+\[?(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]?\b|\s+\S+\s+(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\b)|\[(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]\s+\S|at\s+\S+\s+\([^)]+:\d+:\d+\))',
     re.IGNORECASE,
@@ -473,7 +491,7 @@ def _strip_quoted_examples(text: str) -> str:
 
 
 def _has_direct_optout(text: str) -> bool:
-    unquoted = _strip_quoted_examples(text)
+    unquoted = _strip_quoted_examples(_strip_wrappers(text))
     if not unquoted.strip():
         return False
     for m in _OPTOUT_SUBJECT_RE.finditer(unquoted):
@@ -485,9 +503,11 @@ def _has_direct_optout(text: str) -> bool:
 
 
 def _has_session_private_directive(text: str) -> bool:
-    unquoted = _strip_quoted_examples(text)
+    unquoted = _strip_quoted_examples(_strip_wrappers(text))
     if not unquoted.strip():
         return False
+    if _SESSION_MEMORY_DISABLE_RE.search(unquoted):
+        return True
     for m in _SESSION_PRIVATE_RE.finditer(unquoted):
         if not m.group('subj'):
             return True
@@ -589,14 +609,13 @@ def _has_unquoted_private_tag(text: str) -> bool:
 
 # Josh 10-11 Dec 2026 (option A): memories are blocked only when a UMRN/MRN identifier AND a likely name appear together
 # (PATIENT_WRITE_TIER, the same rule as Paperclip and every other write).
-def _is_phi_or_optout(text: str) -> bool:
+def _is_phi_or_optout(text: str, *, user_origin: bool = True) -> bool:
     if not isinstance(text, str) or not text:
         return False
     return (
         bool(check_patient_data(text, tier=PATIENT_WRITE_TIER)['blocked'])
         or bool(_TRACEBACK_RE.search(text))
-        or _has_direct_optout(text)
-        or _has_session_private_directive(text)
+        or (user_origin and (_has_direct_optout(text) or _has_session_private_directive(text)))
     )
 
 
@@ -806,9 +825,18 @@ def api_post(
 
 
 def get_session_id(payload: dict) -> str:
-    raw = payload.get('session_id') or payload.get('sessionId') or os.environ.get('GROK_SESSION_ID') or 'default'
-    sid = str(raw).strip()
-    return sid or 'default'
+    for raw in (payload.get('session_id'), payload.get('sessionId'), os.environ.get('GROK_SESSION_ID')):
+        sid = str(raw or '').strip()
+        if sid and sid != 'default':
+            return sid
+    return 'default'
+
+
+def _event_ids(payload: dict, client: str) -> tuple[str, ...]:
+    ids = (payload.get('conversationId'), payload.get('session_id'), payload.get('sessionId'))
+    if client == 'grok':
+        ids = (get_session_id(payload), *ids[1:])
+    return tuple(dict.fromkeys(sid.strip() for sid in ids if isinstance(sid, str) and sid.strip() not in ('', 'default')))
 
 
 def get_cwd(payload: dict) -> str:
@@ -819,28 +847,34 @@ def get_cwd(payload: dict) -> str:
     return os.environ.get('GROK_WORKSPACE_ROOT', '') or os.getcwd()
 
 
-def _extract_text_value(val: object) -> str:
+def _extract_text_value(val: object, *, user_only: bool = False) -> str:
     if isinstance(val, str):
         return val
     if isinstance(val, list):
         parts = []
         for item in val:
+            if user_only and isinstance(item, dict) and item.get('role') not in (None, 'user'):
+                continue
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str):
                 parts.append(item['text'])
         return '\n'.join(parts)
     if isinstance(val, dict):
+        if user_only and val.get('role') not in (None, 'user'):
+            return ''
         if isinstance(val.get('text'), str):
             return val['text']
         if isinstance(val.get('content'), (str, list)):
-            return _extract_text_value(val['content'])
+            return _extract_text_value(val['content'], user_only=user_only)
     return ''
 
 
-def get_prompt_text(payload: dict) -> str:
+def get_prompt_text(payload: dict, *, user_only: bool = True) -> str:
+    if user_only and payload.get('role') not in (None, 'user'):
+        return ''
     for key in ('prompt', 'userPrompt', 'user_prompt', 'lastUserInput', 'input', 'message'):
-        txt = _extract_text_value(payload.get(key)).strip()
+        txt = _extract_text_value(payload.get(key), user_only=user_only).strip()
         if txt:
             return txt
     return ''
@@ -905,22 +939,32 @@ def pop_slot(session_id: str, slot: str, state_dir: pathlib.Path | None = None, 
 
 def load_state(session_id: str, state_dir: pathlib.Path | None = None, client: str = 'antigravity') -> dict:
     p = state_path_for(session_id, state_dir)
+    data = None
     if p.is_file():
         try:
             data = json.loads(p.read_text(encoding='utf-8'))
-            if isinstance(data, dict):
-                return data
         except Exception:
             pass
     if client == 'grok':
-        return {
+        return data if isinstance(data, dict) else {
             'lastPromptHash': None,
             'seenHashes': [],
             'lastCapturedLine': -1,
             'lastUserHash': None,
             'lastAssistantHash': None,
         }
-    return {'lastPromptHash': None, 'seenHashes': [], 'lastCapturedStep': -1}
+    if not isinstance(data, dict):
+        data = {'lastPromptHash': None, 'seenHashes': [], 'lastCapturedStep': -1}
+    # Only Stop writes this receipt. An interrupted or stale recall cannot
+    # roll back an accepted upload even if it replaces the ordinary JSON.
+    receipt = p.with_suffix('.accepted.flag')
+    if receipt.is_file():
+        try:
+            accepted = int(receipt.read_text(encoding='utf-8-sig').strip())
+        except (OSError, ValueError):
+            accepted = -1  # unreadable receipt: keep the ordinary checkpoint, never crash the hook
+        data['lastCapturedStep'] = max(int(data.get('lastCapturedStep', -1)), accepted)
+    return data
 
 
 def _prune_state_files(
@@ -976,11 +1020,34 @@ def _state_has_privacy_marker(path: pathlib.Path) -> bool:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError, UnicodeError):
         return False
-    return isinstance(data, dict) and bool(data.get('privacyBlocked'))
+    if not isinstance(data, dict):
+        return False
+    if path.with_suffix('.capture_identity.flag').is_file() or path.with_suffix('.accepted.flag').is_file():
+        return True
+    if path.stem == 'default' and isinstance(data.get('lastCapturedStep'), int) and data['lastCapturedStep'] >= 0:
+        return True
+    return any(data.get(key) for key in (
+        'privacyBlocked', 'patientMailPending', 'mailTextPending', 'mailHeldIds', 'mailGeneration',
+    ))
+
+
+def _mail_state_current(sid: str, state: dict, state_dir: pathlib.Path) -> bool:
+    marker = slot_path_for(sid, 'mail_generation', state_dir).with_suffix('.flag')
+    if not marker.exists():
+        return 'mailGeneration' not in state
+    try:
+        return marker.read_text(encoding='utf-8') == state.get('mailGeneration')
+    except (OSError, UnicodeError):
+        return False
 
 
 def save_state(session_id: str, state: dict, state_dir: pathlib.Path | None = None) -> None:
     target = state_path_for(session_id, state_dir)
+    if target.parent == _state_dir_for('antigravity'):
+        latest = load_state(session_id, target.parent)
+        if (int(latest.get('lastCapturedStep', -1)) > int(state.get('lastCapturedStep', -1))
+                or not _mail_state_current(session_id, state, target.parent)):
+            return
     if _atomic_write_text(target, json.dumps(state, indent=2)):
         _prune_state_files(target.parent, keep_path=target)
 
@@ -1025,47 +1092,87 @@ def _extract_profile_text(item: object) -> str:
     return str(item).strip()
 
 
-def temporary(payload: dict, client: str = 'antigravity') -> bool:
-    state_dir = _state_dir_for(client)
-    if client == 'grok':
-        sid = get_session_id(payload)
-        if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
-            return True
-        state = load_state(sid, state_dir, client='grok')
-        if state.get('privacyBlocked'):
-            return True
-        text = get_prompt_text(payload)
-        visibility = _has_session_private_directive(text)
-        blocked = (
-            visibility
-            or os.environ.get('SUPERMEMORY_DISABLED') == '1'
-            or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
-            or any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'))
-        )
-        if blocked:
-            write_slot(sid, 'privacy_blocked', '1', state_dir)
-            pop_slot(sid, 'profile', state_dir, consume=True)
-            pop_slot(sid, 'recall', state_dir, consume=True)
-            pop_slot(sid, 'pending_user', state_dir, consume=True)
-            state['privacyBlocked'] = True
-            save_state(sid, state, state_dir)
-        return blocked
+def _host_mail_flag(payload: dict) -> bool:
+    return any(isinstance(fields, dict) and any(fields.get(k) is True for k in ('patientMail', 'patient_mail'))
+               for fields in (payload, payload.get('metadata')))
 
-    conv = payload.get('conversationId') or payload.get('session_id') or payload.get('sessionId') or 'default'
-    state = load_state(conv, state_dir, client='antigravity')
-    if state.get('privacyBlocked'):
-        return True
-    text = payload.get('lastUserInput') or get_prompt_text(payload) or ''
-    visibility = _has_session_private_directive(text)
-    blocked = (
-        visibility
+
+def _host_privacy_signal(payload: dict, client: str) -> bool:
+    return (
+        # Grok has no reliable binding between a host-only flag and a delayed reply.
+        (client == 'grok' and _host_mail_flag(payload))
         or os.environ.get('SUPERMEMORY_DISABLED') == '1'
         or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
-        or any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'))
+        or any(payload.get(k) is True for k in (
+            'temporary', 'incognito', 'private', 'isTemporary', 'is_temporary',
+            'isPrivate', 'is_private', 'isIncognito', 'is_incognito',
+        ))
+        # Only explicit user fields are authoritative outside prompt events.
+        or any(_has_session_private_directive(_extract_text_value(payload[key], user_only=True).strip())
+               for key in ('lastUserInput', 'userPrompt', 'user_prompt') if key in payload)
     )
+
+
+def _privacy_marker_paths(sid: str | None, state_dir: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    if sid is None:
+        return ()
+    marker = slot_path_for(sid, 'privacy_blocked', state_dir)
+    return marker, marker.with_suffix('.flag')
+
+
+def _mark_private_session(sid: str | None, state_dir: pathlib.Path, client: str) -> None:
+    if sid is None:
+        return
+    # A stale recall or Stop can replace the shared JSON but cannot clear this marker.
+    for marker in _privacy_marker_paths(sid, state_dir):
+        try:
+            if _atomic_write_text(marker, '1'):
+                break
+        except OSError:
+            pass
+    state = load_state(sid, state_dir, client=client)
+    state['privacyBlocked'] = True
+    try:
+        save_state(sid, state, state_dir)
+    except OSError:
+        pass
+    if client == 'grok':
+        for slot in ('profile', 'recall', 'pending_user'):
+            pop_slot(sid, slot, state_dir, consume=True)
+
+
+def _read_guard(payload: dict, client: str, state_dir: pathlib.Path,
+                states: dict[str, dict] | None = None) -> Callable[[], bool]:
+    """Recheck only the relevant independent markers in each fan-out worker."""
+    ids = _event_ids(payload, client)
+    markers = [path for sid in ids for path in _privacy_marker_paths(sid, state_dir)]
+    key = _mail_turn_key(payload, '') if states else None
+    if key:
+        markers.extend(_mail_hold_dir(sid, state_dir) / key for sid in ids)
+
+    def blocked() -> bool:
+        return (any(path.exists() for path in markers)
+                or any(not _mail_state_current(sid, state, state_dir) for sid, state in (states or {}).items()))
+
+    return blocked
+
+
+def temporary(payload: dict, client: str = 'antigravity', user_text: str = '') -> bool:
+    ids = _event_ids(payload, client)
+    state_dir = _state_dir_for(client)
+    blocked = _host_privacy_signal(payload, client) or _has_session_private_directive(user_text)
+    for sid in ids or ('default',):
+        state = load_state(sid, state_dir, client=client)
+        if state.get('privacyBlocked') or any(p.exists() for p in _privacy_marker_paths(sid, state_dir)):
+            blocked = True
+        if client != 'grok' and not _mail_state_current(sid, state, state_dir):
+            if not blocked and not _antigravity_mail_event(payload):
+                return True
+            blocked = True
     if blocked:
-        state['privacyBlocked'] = True
-        save_state(conv, state, state_dir)
+        for sid in ids:
+            if not any(p.exists() for p in _privacy_marker_paths(sid, state_dir)):
+                _mark_private_session(sid, state_dir, client)
     return blocked
 
 
@@ -1077,7 +1184,9 @@ def prune_old_state(state_dir: pathlib.Path, max_age_days: int = 7) -> None:
         for item in state_dir.iterdir():
             if item.is_file() and item.suffix in ('.json', '.txt', '.tmp'):
                 try:
-                    if item.stat().st_mtime < cutoff:
+                    if (item.stat().st_mtime < cutoff
+                            and not item.name.endswith('.privacy_blocked.txt')
+                            and not (item.suffix == '.json' and _state_has_privacy_marker(item))):
                         item.unlink(missing_ok=True)
                 except Exception:
                     pass
@@ -1365,6 +1474,7 @@ def _search_all_spaces(
     conv_or_sid: str,
     seen_set: set[str],
     client: str = 'antigravity',
+    blocked: Callable[[], bool] | None = None,
 ) -> tuple[list[str], dict[str, int]]:
     spaces = resolve_recall_spaces(primary_ns, client=client)
     source = 'grok-cli' if client == 'grok' else 'antigravity'
@@ -1381,6 +1491,8 @@ def _search_all_spaces(
             'rerank': 'order',
             'rewriteQuery': False,
         }
+        if blocked and blocked():
+            return ns, None
         return ns, api_post(api_key, f'/ns/{ns_esc}/search', body, timeout=RECALL_PER_NS_TIMEOUT_SEC, source=source)
 
     by_ns: dict[str, list[dict]] = {}
@@ -1445,6 +1557,7 @@ def _build_session_context_block(
     capture_ns: str,
     project_name: str,
     source: str,
+    blocked: Callable[[], bool],
 ) -> tuple[str | None, int]:
     ns_esc = urllib.parse.quote(namespace, safe='')
     results: dict[str, dict | None] = {}
@@ -1452,6 +1565,8 @@ def _build_session_context_block(
 
     def _fetch_profile(key_name: str, path: str) -> None:
         try:
+            if blocked():
+                return
             resp = api_post(api_key, path, {}, timeout=SESSION_START_HTTP_TIMEOUT_SEC, source=source)
             with lock:
                 results[key_name] = resp
@@ -1533,7 +1648,10 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
             return {}
         namespace, project_name, _ = resolve_scope(get_cwd(payload), client='grok')
         capture_ns = resolve_capture_namespace(namespace, client='grok')
-        ctx_block, total = _build_session_context_block(api_key, namespace, capture_ns, project_name, source='grok-cli')
+        blocked = _read_guard(payload, 'grok', state_dir)
+        ctx_block, total = _build_session_context_block(api_key, namespace, capture_ns, project_name, 'grok-cli', blocked)
+        if temporary(payload, 'grok'):
+            return {}
         if not ctx_block:
             log_event('SessionStart', sid, payload, ns=capture_ns, status='empty')
             return {}
@@ -1541,30 +1659,82 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
         log_event('SessionStart', sid, payload, ns=capture_ns, status='cached', profile_items=total)
         return {}
 
-    prune_old_state(_state_dir_for('antigravity'))
-    if temporary(payload, 'antigravity'):
+    state_dir = _state_dir_for('antigravity')
+    prune_old_state(state_dir)
+    states = _event_states(payload, state_dir)
+    if temporary(payload, 'antigravity') or _mail_read_blocked(payload, state_dir, states):
         return {}
     api_key = load_api_key('antigravity')
     if not api_key:
         return {}
     namespace, project_name, _ = resolve_scope(payload.get('workspacePaths'))
     capture_ns = resolve_capture_namespace(namespace, client='antigravity')
-    ctx_block, _ = _build_session_context_block(api_key, namespace, capture_ns, project_name, source='antigravity')
-    if not ctx_block:
+    blocked = _read_guard(payload, 'antigravity', state_dir, states)
+    if blocked():
+        return {}
+    ctx_block, _ = _build_session_context_block(api_key, namespace, capture_ns, project_name, 'antigravity', blocked)
+    if not ctx_block or blocked() or temporary(payload, 'antigravity') or _mail_read_blocked(payload, state_dir):
         return {}
     return inject_system(ctx_block)
 
 
+def _event_states(payload: dict, state_dir: pathlib.Path) -> dict[str, dict]:
+    ids = _event_ids(payload, 'antigravity') or ('default',)
+    return {sid: load_state(sid, state_dir) for sid in ids}
+
+
+def _capture_owner(states: dict[str, dict], state_dir: pathlib.Path) -> str:
+    # Adding a conversationId must not relabel an existing opaque document.
+    for sid in states:
+        if state_path_for(sid, state_dir).with_suffix('.capture_identity.flag').exists():
+            return sid
+    return next(iter(states))
+
+
+def _held_in_event(states: dict[str, dict], record: dict, state_dir: pathlib.Path) -> bool:
+    return any(_held_mail_turn(state, record, sid, state_dir) for sid, state in states.items())
+
+
+def _observe_mail_hold(payload: dict, states: dict[str, dict], state_dir: pathlib.Path, *, stop: bool = False) -> bool:
+    flagged = _antigravity_mail_event(payload)
+    if not flagged and not _held_in_event(states, payload, state_dir):
+        return False
+    if not _antigravity_subagent(payload) and _event_ids(payload, 'antigravity'):
+        for sid, state in states.items():
+            if flagged or stop or not _held_mail_turn(state, payload, sid, state_dir):
+                _hold_mail_event(state, payload, sid, state_dir)
+    return True
+
+
+def _mail_read_blocked(payload: dict, state_dir: pathlib.Path, states: dict[str, dict] | None = None) -> bool:
+    states = states or _event_states(payload, state_dir)
+    return (_observe_mail_hold(payload, states, state_dir)
+            or any(s.get('mailTextPending') or (s.get('patientMailPending') and not _mail_turn_key(payload, ''))
+                   for s in states.values()))
+
+
+def _antigravity_subagent(payload: dict) -> bool:
+    return any(payload.get(key) for key in ('subagentType', 'subagent_type', 'subagent'))
+
+
 def handle_pre_invocation(payload: dict) -> dict:
-    if temporary(payload, 'antigravity'):
+    if _antigravity_subagent(payload) or temporary(payload, 'antigravity', get_prompt_text(payload)):
         return {}
-    raw_query = (payload.get('lastUserInput') or '').strip()
-    if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
-        return {}
-    conv_id = payload.get('conversationId') or 'default'
+    raw_query = payload.get('lastUserInput')
+    raw_query = raw_query.strip() if isinstance(raw_query, str) else ''
     state_dir = _state_dir_for('antigravity')
+    states = _event_states(payload, state_dir)
+    conv_id = _capture_owner(states, state_dir)
+    if _observe_mail_hold(payload, states, state_dir):
+        return {}
+    if (not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query)
+            or _has_unquoted_private_tag(raw_query)):
+        return {}
     prompt_hash = sha16(raw_query)
-    state = load_state(conv_id, state_dir, client='antigravity')
+    state = states[conv_id].copy()
+    pending = any(s.get('patientMailPending') for s in states.values())
+    if any(s.get('mailTextPending') for s in states.values()) or (pending and not _mail_turn_key(payload, raw_query)):
+        return {}
     if state.get('lastPromptHash') == prompt_hash:
         return {}
 
@@ -1586,18 +1756,29 @@ def handle_pre_invocation(payload: dict) -> dict:
         save_state(conv_id, state, state_dir)
         return inject_system(advisory) if advisory else {}
 
+    if pending:
+        state['mailNextClean'] = _mail_turn_key(payload, raw_query)
     namespace, _, _ = resolve_scope(payload.get('workspacePaths'))
     state['lastPromptHash'] = prompt_hash
     seen = list(state.get('seenHashes') or [])
     seen_set = set(seen)
     api_key = load_api_key('antigravity')
-    kept, _ = _search_all_spaces(api_key, query, namespace, conv_id, seen_set, client='antigravity') if api_key else ([], {})
+    blocked = _read_guard(payload, 'antigravity', state_dir, states)
+    if temporary(payload, 'antigravity') or _event_states(payload, state_dir) != states:
+        return {}
+    kept, _ = _search_all_spaces(
+        api_key, query, namespace, conv_id, seen_set, client='antigravity', blocked=blocked,
+    ) if api_key else ([], {})
+    if temporary(payload, 'antigravity') or _event_states(payload, state_dir) != states:
+        return {}
 
     for entry in kept:
         raw_txt = entry.split('] ', 1)[1] if entry.startswith('[') and '] ' in entry else entry
         seen.append(sha16(raw_txt))
     state['seenHashes'] = seen[-MAX_SEEN_HASHES:]
     save_state(conv_id, state, state_dir)
+    if blocked() or temporary(payload, 'antigravity'):
+        return {}
 
     blocks: list[str] = []
     if kept:
@@ -1613,14 +1794,14 @@ def handle_pre_invocation(payload: dict) -> dict:
 def handle_user_prompt(payload: dict) -> dict:
     sid = get_session_id(payload)
     state_dir = _state_dir_for('grok')
-    if temporary(payload, 'grok'):
+    raw_query = get_prompt_text(payload)
+    if temporary(payload, 'grok', raw_query):
         log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
         return {}
-    raw_query = get_prompt_text(payload)
     if _has_direct_optout(raw_query) or _has_unquoted_private_tag(raw_query):
         write_slot(sid, 'excluded_user_turn', os.urandom(12).hex(), state_dir)
-        pop_slot(sid, 'eligible_after_optout', state_dir, consume=True)
-        pop_slot(sid, 'pending_user', state_dir, consume=True)
+        for slot in ('eligible_after_optout', 'pending_user', 'recall', 'profile'):
+            pop_slot(sid, slot, state_dir, consume=True)
     if not raw_query or raw_query[0] in ('/', '!', '#'):
         log_event('UserPromptSubmit', sid, payload, status='skipped_short_or_cmd')
         return {}
@@ -1637,8 +1818,9 @@ def handle_user_prompt(payload: dict) -> dict:
         return {}
 
     cleaned_for_capture = clean_text(raw_query)
-    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not _REMEMBER_USER_RE.match(cleaned_for_capture):
-        exclusion_marker = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
+    exclusion_marker = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
+    if (sid != 'default' and cleaned_for_capture and not is_excluded_turn(cleaned_for_capture)
+            and not _REMEMBER_USER_RE.match(cleaned_for_capture)):
         if exclusion_marker:
             # Keep the late-reply quarantine bound to the exact exclusion it follows.
             write_slot(sid, 'eligible_after_optout', exclusion_marker + ':' + sha16(cleaned_for_capture), state_dir)
@@ -1671,7 +1853,13 @@ def handle_user_prompt(payload: dict) -> dict:
     seen = list(state.get('seenHashes') or [])
     seen_set = set(seen)
 
-    kept, ns_counts = _search_all_spaces(api_key, query, namespace, sid, seen_set, client='grok')
+    blocked = _read_guard(payload, 'grok', state_dir)
+    kept, ns_counts = _search_all_spaces(
+        api_key, query, namespace, sid, seen_set, client='grok', blocked=blocked,
+    )
+    if (temporary(payload, 'grok')
+            or exclusion_marker != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)):
+        return {}
 
     for entry in kept:
         raw_txt = entry.split('] ', 1)[1] if entry.startswith('[') and '] ' in entry else entry
@@ -1697,9 +1885,8 @@ def handle_user_prompt(payload: dict) -> dict:
 
 def handle_post_tool(payload: dict) -> dict:
     """Inject queued startup profile and prompt recall via PostToolUse additionalContext."""
-    if os.environ.get('SUPERMEMORY_DISABLED') == '1' or os.environ.get('SUPERMEMORY_TEMPORARY') == '1':
-        return {}
-    if any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary')):
+    if _host_privacy_signal(payload, 'grok'):
+        temporary(payload, 'grok')
         return {}
     sid = get_session_id(payload)
     state_dir = _state_dir_for('grok')
@@ -1712,9 +1899,15 @@ def handle_post_tool(payload: dict) -> dict:
         return {}
     if temporary(payload, 'grok'):
         return {}
+    exclusion = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
+    if exclusion and pop_slot(sid, 'eligible_after_optout', state_dir, consume=False).partition(':')[0] != exclusion:
+        return {}
     profile_ctx = pop_slot(sid, 'profile', state_dir, consume=True) if has_profile else ''
     recall_ctx = pop_slot(sid, 'recall', state_dir, consume=True) if has_recall else ''
     if not profile_ctx and not recall_ctx:
+        return {}
+    if (temporary(payload, 'grok')
+            or exclusion != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)):
         return {}
 
     combined = '\n\n'.join(p for p in (profile_ctx, recall_ctx) if p)
@@ -1769,7 +1962,7 @@ def _extract_grok_entry(obj: dict) -> tuple[str | None, str]:
     if etype == 'user':
         if obj.get('synthetic_reason') or obj.get('prompt_index') is None:
             return None, ''
-        return 'user', _extract_text_value(obj.get('content'))
+        return 'user', _extract_text_value(obj.get('content'), user_only=True)
     if etype == 'assistant':
         return 'assistant', _extract_text_value(obj.get('content'))
     return None, ''
@@ -1778,11 +1971,17 @@ def _extract_grok_entry(obj: dict) -> tuple[str | None, str]:
 def _handle_stop_grok(payload: dict) -> dict:
     if payload.get('subagentType') or payload.get('subagent_type'):
         return {}
+    if _host_privacy_signal(payload, 'grok'):
+        temporary(payload, 'grok')
+        return {}
     reason = str(payload.get('reason') or '').strip()
     if reason and reason != 'end_turn':
         return {}
 
     sid = get_session_id(payload)
+    # A transcript alone cannot reveal an earlier event-only private flag.
+    if sid == 'default':
+        return {}
     state_dir = _state_dir_for('grok')
     if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
         return {}
@@ -1854,6 +2053,9 @@ def _handle_stop_grok(payload: dict) -> dict:
             except Exception:
                 continue
             role, text = _extract_grok_entry(obj)
+            if role == 'user' and _has_session_private_directive(text):
+                temporary(payload, 'grok', text)
+                return {}
             if role and _has_unquoted_private_tag(text):
                 log_event('Stop', sid, payload, status='aborted_private_tag')
                 return {}
@@ -1880,7 +2082,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             visible = strip_private(_strip_wrappers(raw_text))
             # Scope only explicit per-turn opt-outs. Patient data, tracebacks and session
             # privacy directives still abort the batch; no allowlist or tier changes.
-            if _is_phi_or_optout(visible):
+            if _is_phi_or_optout(visible, user_origin=role == 'user'):
                 if (
                     role == 'user' and excluded_user_turn
                     and not check_patient_data(visible, tier=PATIENT_WRITE_TIER)['blocked']
@@ -1900,7 +2102,7 @@ def _handle_stop_grok(payload: dict) -> dict:
                 log_event('Stop', sid, payload, status='skipped_automated_probe')
                 return {}
             cleaned = clean_text(raw_text)
-            if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
+            if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned, user_origin=role == 'user'):
                 continue
             if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                 continue
@@ -1943,7 +2145,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             log_event('Stop', sid, payload, status='aborted_private_tag')
             return {}
         visible_fb = strip_private(_strip_wrappers(fallback_msg))
-        if _is_phi_or_optout(visible_fb):
+        if _is_phi_or_optout(visible_fb, user_origin=False):
             log_event('Stop', sid, payload, status='aborted_phi_or_optout')
             return {}
         if _is_automated_probe(visible_fb) and not captured_turns:
@@ -1951,7 +2153,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             return {}
         cleaned_fb = clean_text(fallback_msg)
         if (not pending_user_excluded and not transcript_required_for_reply and cleaned_fb
-                and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb)):
+                and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb, user_origin=False)):
             fb_hash = sha16(cleaned_fb)
             if fb_hash != new_assistant_hash and fb_hash != state.get('lastAssistantHash'):
                 captured_turns.append(f'[assistant]\n{cleaned_fb}')
@@ -1987,7 +2189,8 @@ def _handle_stop_grok(payload: dict) -> dict:
         log_event('Stop', sid, payload, status='missing_api_key')
         return {}
 
-    if exclusion_marker != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False):
+    if (temporary(payload, 'grok')
+            or exclusion_marker != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)):
         log_event('Stop', sid, payload, status='privacy_changed_before_capture')
         return {}
 
@@ -2014,6 +2217,9 @@ def _handle_stop_grok(payload: dict) -> dict:
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
+        if temporary(payload, 'grok'):
+            log_event('Stop', sid, payload, ns=capture_ns, status='accepted_before_privacy_check', http_status=http_status)
+            return {}
         state['lastCapturedLine'] = max_seen_line
         state['lastGrokExplicitOptOut'] = excluded_user_turn
         if transcript_required_for_reply:
@@ -2047,41 +2253,60 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local)',
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail)',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
-    r'(?:(?:mcp_)?outlook[_-]local[_-])?outlook_(?:stores|archive_stats)\Z',
+    r'(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?outlook_(?:stores|archive_stats)\Z',
     re.IGNORECASE,
 )
+_ANTIGRAVITY_TOOL_FIELDS = ('tool_call', 'toolCall', 'tool_calls', 'toolCalls',
+                           'tool_name', 'toolName', 'ToolName', 'tool')
 
 
 def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
     """Return True if an Antigravity transcript step invoked an outlook-local / mail tool."""
-    calls = obj.get('tool_calls')
-    if not isinstance(calls, list):
-        calls = []
-    # Also inspect step-level tool_name if present without a tool_calls list.
-    step_tool = obj.get('tool_name') or obj.get('toolName')
-    if step_tool:
-        calls = [*calls, {'name': step_tool, 'args': obj.get('args') or obj.get('tool_input')}]
+    calls = [obj]
+    for key in _ANTIGRAVITY_TOOL_FIELDS[:4]:
+        group = obj.get(key)
+        if isinstance(group, list):
+            calls.extend(group)
+        elif isinstance(group, (dict, str)):
+            calls.append(group)
     for tc in calls:
+        if isinstance(tc, str):
+            if _ANTIGRAVITY_PATIENT_TOOL_RE.search(tc) and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(tc):
+                return True
+            continue
         if not isinstance(tc, dict):
             continue
-        tc_name = str(tc.get('name') or tc.get('tool_name') or tc.get('toolName') or '').strip()
-        args = tc.get('args') or tc.get('arguments') or tc.get('tool_input') or tc.get('input')
+        function = tc.get('function')
+        if not isinstance(function, dict):
+            function = {}
+        tc_name = str(function.get('name') or tc.get('name') or tc.get('tool_name')
+                      or tc.get('toolName') or tc.get('ToolName') or tc.get('tool') or '').strip()
+        args = (function.get('arguments') or tc.get('args') or tc.get('arguments')
+                or tc.get('tool_input') or tc.get('toolInput') or tc.get('input'))
         if isinstance(args, str):
             try:
                 args = json.loads(args)
             except Exception:
                 args = None
-        server = ''
+        server = str(tc.get('ServerName') or tc.get('serverName') or tc.get('server_name') or tc.get('server') or '').strip()
         tool = ''
         if isinstance(args, dict):
-            server = str(args.get('ServerName') or args.get('server_name') or args.get('server') or '').strip().strip('"')
-            tool = str(args.get('ToolName') or args.get('tool_name') or args.get('tool') or '').strip().strip('"')
+            server = str(args.get('ServerName') or args.get('serverName') or args.get('server_name') or args.get('server') or server).strip().strip('"')
+            tool = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or args.get('tool') or '').strip().strip('"')
+        # A wrapper, function name or metadata alias cannot hide a sensitive alias.
+        for source in (tc, function, args):
+            if isinstance(source, dict):
+                for key in ('name', 'tool_name', 'toolName', 'ToolName', 'tool'):
+                    alias = str(source.get(key) or '').strip().strip('"')
+                    if (_ANTIGRAVITY_PATIENT_TOOL_RE.search(alias)
+                            and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(alias)):
+                        return True
         primary_tool = tool or tc_name
-        if primary_tool and _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.search(primary_tool):
+        if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
         for candidate in (tc_name, tool, f'{server}__{tool}' if server and tool else server):
             if candidate and _ANTIGRAVITY_PATIENT_TOOL_RE.search(candidate):
@@ -2089,12 +2314,116 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
     return False
 
 
+_ANTIGRAVITY_PATIENT_MAIL_TEXT = re.compile(r'\bpatient[ _-]+(?:e[ _-]?)?mails?\b', re.I)
+
+
+def _antigravity_patient_mail_text(value: object) -> bool:
+    return any(_ANTIGRAVITY_PATIENT_MAIL_TEXT.search(text) for text in _iter_strings(value))
+
+
+def _antigravity_mail_marker(record: dict) -> bool:
+    metadata = record.get('metadata')
+    return (_host_mail_flag(record) or _antigravity_step_has_patient_mail_tool(record)
+            or _antigravity_patient_mail_text(metadata))
+
+
+def _antigravity_mail_event(payload: dict) -> bool:
+    return (_antigravity_mail_marker(payload)
+            or _antigravity_patient_mail_text(payload.get('lastUserInput') or get_prompt_text(payload, user_only=False)))
+
+
+def _mail_turn_key(record: dict, text: str) -> str | None:
+    # Never infer turn identity from text, timestamps or conversation IDs.
+    turn = record.get('turnId')
+    if not isinstance(turn, str) or not turn.strip():
+        return None
+    return hashlib.sha256(json.dumps([turn, text.strip()]).encode()).hexdigest()
+
+
+def _mail_hold_dir(sid: str, state_dir: pathlib.Path) -> pathlib.Path:
+    return state_dir / (sha16(sid) + '.held')
+
+
+def _held_mail_turn(state: dict, record: dict, sid: str, state_dir: pathlib.Path) -> bool:
+    # Releasing a batch never authorises retries of a previously excluded ID.
+    key = _mail_turn_key(record, '')
+    return bool(key and (key in (state.get('mailHeldIds') or []) or (_mail_hold_dir(sid, state_dir) / key).exists()))
+
+
+def _hold_mail_event(state: dict, payload: dict, sid: str, state_dir: pathlib.Path) -> None:
+    # Publish independently of the replaceable session JSON. A stale write even
+    # after the final save check leaves mismatched state, which blocks access.
+    generation = uuid.uuid4().hex
+    marker = slot_path_for(sid, 'mail_generation', state_dir).with_suffix('.flag')
+    key = _mail_turn_key(payload, '')
+    try:
+        if key:
+            # Keep only empty files named by turn digest. Never evict a held
+            # turn to make room for another one.
+            held = _mail_hold_dir(sid, state_dir)
+            held.mkdir(parents=True, exist_ok=True)
+            if not (held / key).exists():
+                if sum(1 for _ in held.iterdir()) >= MAX_STATE_FILES:
+                    _mark_private_session(sid, state_dir, 'antigravity')
+                    return
+                (held / key).touch()
+        marked = _atomic_write_text(marker, generation)
+    except OSError:
+        marked = False
+    if not marked:
+        _mark_private_session(sid, state_dir, 'antigravity')
+        return
+    latest = load_state(sid, state_dir)
+    if latest.get('mailGeneration') != state.get('mailGeneration'):
+        if not (key and latest.get('mailIdentified')):
+            _mark_private_session(sid, state_dir, 'antigravity')
+            return
+    state.clear()
+    state.update(latest, mailGeneration=generation, mailIdentified=bool(key))
+    if key:
+        state['mailHeldIds'] = sorted(set(state.get('mailHeldIds') or []) | {key})
+    # Events lack reliable step IDs. Never retain the sensitive prompt or its hash.
+    # A literal text marker is checked independently on every transcript row.
+    # It must never downgrade an event-only flag or an already held retry.
+    if not _antigravity_mail_marker(payload) and not key:
+        state['mailTextPending'] = True
+    else:
+        state['patientMailPending'] = True
+        state.pop('mailNextClean', None)
+    save_state(sid, state, state_dir)
+
+
+def _antigravity_capture_id(payload: dict, sid: str, state: dict, state_dir: pathlib.Path) -> str | None:
+    # A legacy default checkpoint carries no proof of which alias owned it.
+    binding = slot_path_for(sid, 'capture_identity', state_dir).with_suffix('.flag')
+    opaque = 'alias-' + hashlib.sha256(sid.encode('utf-8')).hexdigest()
+    if binding.exists():
+        return opaque if binding.read_text(encoding='utf-8') == opaque else None
+    if str(payload.get('conversationId') or '').strip() == sid:
+        return sid
+    if int(state.get('lastCapturedStep', -1)) >= 0:
+        return None  # Continue an established named document only by its conversationId.
+    legacy = load_state('default', state_dir)
+    if int(legacy.get('lastCapturedStep', -1)) >= 0:
+        if not _atomic_write_text(binding, 'unbound'):
+            _mark_private_session(sid, state_dir, 'antigravity')
+        return None
+    return opaque if _atomic_write_text(binding, opaque) else None
+
+
 def _handle_stop_antigravity(payload: dict) -> dict:
-    if payload.get('subagentType') or payload.get('subagent_type') or payload.get('subagent'):
+    if _antigravity_subagent(payload) or not _event_ids(payload, 'antigravity'):
         return {}
     if temporary(payload, 'antigravity'):
         return {}
-    raw_path = payload.get('transcriptPath')
+    state_dir = _state_dir_for('antigravity')
+    states = _event_states(payload, state_dir)
+    conv_id = _capture_owner(states, state_dir)
+    state = states[conv_id]
+    if _observe_mail_hold(payload, states, state_dir, stop=True):
+        if temporary(payload, 'antigravity'):
+            return {}
+    raw_path = payload.get('transcriptPath') or payload.get('transcript_path')
     if not isinstance(raw_path, str) or not raw_path.strip():
         return {}
     transcript_path = pathlib.Path(raw_path)
@@ -2102,101 +2431,143 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
 
     full_map: dict[int, str] | None = None
-    try:
-        for line in transcript_path.read_text(encoding='utf-8', errors='replace').splitlines():
-            if not line.strip() or not re.search(r'<\/?private\b', line, re.I):
-                continue
-            try:
-                item = json.loads(line)
-            except Exception:
-                continue
-            stype = item.get('type')
-            if stype == 'USER_INPUT' or (stype == 'PLANNER_RESPONSE' and item.get('source') == 'MODEL' and not item.get('tool_calls')):
-                item_content = item.get('content')
-                if 'content' in (item.get('truncated_fields') or []):
-                    if full_map is None:
-                        full_map = _load_full_map(transcript_path)
-                    idx = item.get('step_index')
-                    if isinstance(idx, int):
-                        item_content = full_map.get(idx, item_content)
-                if isinstance(item_content, str) and _has_unquoted_private_tag(item_content):
-                    return {}
-    except Exception:
-        return {}
-
-    conv_id = payload.get('conversationId') or 'default'
-    state_dir = _state_dir_for('antigravity')
-    state = load_state(conv_id, state_dir, client='antigravity')
     last_step = int(state.get('lastCapturedStep', -1))
     captured_turns: list[str] = []
+    turn_text: list[str] = []
     max_seen_step = last_step
-    has_user_input = False
-    excluded_turn = bool(state.get('lastTurnExcluded'))
-    turn_start_idx = 0
+    pending_mail = any(s.get('patientMailPending') for s in states.values())
+    held_batch = pending_mail
+    text_pending = any(s.get('mailTextPending') for s in states.values())
+    excluded_turn = pending_mail or text_pending or bool(state.get('lastTurnExcluded'))
+    turn_start: int | None = None
+    has_final = False
 
     try:
-        with transcript_path.open(encoding='utf-8', errors='replace') as f:
+        with transcript_path.open(encoding='utf-8') as f:
             for line in f:
                 if not line.strip():
                     continue
-                try:
-                    obj = json.loads(line)
-                except Exception:
-                    continue
+                # A damaged row might be the only evidence of a sensitive tool call.
+                obj = json.loads(line)
                 stype = obj.get('type')
-                if stype == 'USER_INPUT':
-                    has_user_input = True
                 idx = obj.get('step_index')
-                if not isinstance(idx, int) or idx <= last_step:
-                    continue
-                max_seen_step = max(max_seen_step, idx)
-                if _antigravity_step_has_patient_mail_tool(obj):
-                    excluded_turn = True
-                    del captured_turns[turn_start_idx:]
-                    continue
-                source = obj.get('source')
-                if stype == 'USER_INPUT':
-                    role = 'user'
-                elif stype == 'PLANNER_RESPONSE' and source == 'MODEL' and not obj.get('tool_calls'):
-                    role = 'assistant'
-                else:
-                    continue
-                content = obj.get('content')
-                if 'content' in (obj.get('truncated_fields') or []):
+                if type(idx) is not int:
+                    return {}
+                is_user_row = stype == 'USER_INPUT'
+                is_final = (stype == 'PLANNER_RESPONSE' and obj.get('source') == 'MODEL'
+                            and not any(obj.get(k) for k in _ANTIGRAVITY_TOOL_FIELDS))
+                preview = content = obj.get('content')
+                truncated = obj.get('truncated_fields') or []
+                if 'content' in truncated:
                     if full_map is None:
                         full_map = _load_full_map(transcript_path)
-                    content = full_map.get(idx, content)
-                if not isinstance(content, str) or not content.strip():
+                    content = full_map.get(idx)
+                visible = cleaned = ''
+                has_text = isinstance(content, str) and bool(content.strip())
+                # Ineligible rows can still carry a whole-session privacy directive.
+                for text in (preview, content):
+                    if isinstance(text, str) and _has_unquoted_private_tag(text):
+                        return {}
+                    if is_user_row and _has_session_private_directive(text):
+                        temporary(payload, 'antigravity', text)
+                        return {}
+                if has_text and (is_user_row or stype == 'PLANNER_RESPONSE'):
+                    visible = strip_private(_strip_wrappers(content))
+                    if idx > last_step and (is_user_row or is_final):
+                        cleaned = clean_text(content)
+                if idx <= last_step:
                     continue
-                if _has_unquoted_private_tag(content):
-                    return {}
-                visible = strip_private(_strip_wrappers(content))
-                if _has_session_private_directive(visible):
-                    return {}
-                cleaned = clean_text(content)
-                is_excluded = _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
-                if role == 'user':
-                    turn_start_idx = len(captured_turns)
-                    excluded_turn = is_excluded
-                    if excluded_turn:
-                        continue
-                elif role == 'assistant' and (excluded_turn or is_excluded):
+                if idx <= max_seen_step:
+                    return {}  # Can't safely assign out-of-order or duplicate steps.
+                max_seen_step = idx
+
+                if is_user_row and cleaned:
+                    if has_final and not excluded_turn and not held_batch:
+                        captured_turns.extend(turn_text)
+                    turn_text.clear()
+                    turn_start = idx
+                    has_final = False
+                    # An older unread turn cannot consume a later event.
+                    if held_batch:
+                        # Only the final unseen turn may match the fresh clean event.
+                        expected = state.get('mailNextClean')
+                        pending_mail = not (expected and isinstance(content, str) and
+                                            _mail_turn_key(obj, content) == expected)
+                    excluded_turn = pending_mail or text_pending
+                    # The marked turn stays excluded, including its assistant tail.
+                    # Only a subsequent user row can resume ordinary capture.
+                    if text_pending and _antigravity_patient_mail_text(content):
+                        text_pending = False
+
+                if ((is_user_row and not cleaned)
+                        or ('content' in truncated and not has_text)
+                        or any(k in truncated for k in (*_ANTIGRAVITY_TOOL_FIELDS, 'metadata',
+                                                         'args', 'arguments', 'tool_input', 'toolInput'))
+                        or _held_in_event(states, obj, state_dir)
+                        or _antigravity_mail_marker(obj)
+                        or _antigravity_patient_mail_text(preview)
+                        or _antigravity_patient_mail_text(content)
+                        or _is_phi_or_optout(visible, user_origin=is_user_row)
+                        or _is_phi_or_optout(cleaned, user_origin=is_user_row)
+                        or (is_user_row and _REMEMBER_USER_RE.match(cleaned))):
+                    excluded_turn = True
+                    turn_text.clear()
+
+                if turn_start is None or excluded_turn or not (is_user_row or is_final):
                     continue
-                if not cleaned or _is_mostly_logs(visible):
+                if not cleaned or _is_mostly_logs(visible) or (is_final and _REMEMBER_RECEIPT_RE.search(cleaned)):
                     continue
-                if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
-                    continue
-                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned):
-                    continue
-                captured_turns.append(f'[{role}]\n{cleaned}')
+                has_final |= is_final
+                role = 'user' if is_user_row else 'assistant'
+                turn_text.append(f'[{role}]\n{cleaned}')
     except Exception:
         return {}
 
-    if not has_user_input or not captured_turns:
-        if max_seen_step > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
-            state['lastCapturedStep'] = max_seen_step
-            state['lastTurnExcluded'] = excluded_turn
-            save_state(conv_id, state, state_dir)
+    # A withheld capture still needs to observe user privacy directives.
+    capture_id = _antigravity_capture_id(payload, conv_id, state, state_dir)
+    if capture_id is None:
+        return {}
+    checkpoint = max_seen_step
+    if not excluded_turn and turn_start is not None:
+        if has_final:
+            captured_turns.extend(turn_text)
+        else:
+            # Replay unfinished turns on the next Stop without persisting their text.
+            checkpoint = turn_start - 1
+
+    def release_finished_holds(record: dict) -> None:
+        if not text_pending:
+            record.pop('mailTextPending', None)
+        if not pending_mail:
+            record.pop('patientMailPending', None)
+            record.pop('mailNextClean', None)
+
+    def save_progress() -> None:
+        if temporary(payload, 'antigravity'):
+            return
+        current = load_state(conv_id, state_dir)
+        if current == state:
+            current['lastTurnExcluded'] = excluded_turn
+            release_finished_holds(current)
+            # Release only checked pending flags. Keep each alias's own cursor
+            # and its durable set of held turn IDs.
+            for alias, earlier in states.items():
+                if alias != conv_id:
+                    updated = earlier.copy()
+                    release_finished_holds(updated)
+                    if updated != earlier and load_state(alias, state_dir) == earlier:
+                        save_state(alias, updated, state_dir)
+        elif not captured_turns or checkpoint <= int(current.get('lastCapturedStep', -1)):
+            return
+        # If a new hold arrived in flight, record only the old acknowledgement.
+        current['lastCapturedStep'] = checkpoint
+        if captured_turns:
+            _atomic_write_text(state_path_for(conv_id, state_dir).with_suffix('.accepted.flag'), str(checkpoint))
+        save_state(conv_id, current, state_dir)
+
+    if not captured_turns:
+        if checkpoint > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
+            save_progress()
         return {}
 
     api_key = load_api_key('antigravity')
@@ -2206,11 +2577,11 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     namespace, project_name, project_id = resolve_scope(payload.get('workspacePaths'))
     capture_ns = resolve_capture_namespace(namespace)
     ns_esc = urllib.parse.quote(capture_ns, safe='')
-    content = redact_secrets(f'[Session {conv_id}]\n' + '\n\n'.join(captured_turns))[:12000]
+    content = redact_secrets(f'[Session {capture_id}]\n' + '\n\n'.join(captured_turns))[:12000]
     doc_payload = stamp_memory_provenance(
         {
             'content': content,
-            'id': f'antigravity_{conv_id}',
+            'id': f'antigravity_{capture_id}',
             'supportingContext': _supporting_context_for('antigravity'),
             'metadata': {
                 'type': 'conversation',
@@ -2227,6 +2598,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         source='antigravity',
         untrusted=False,
     )
+    if temporary(payload, 'antigravity') or _event_states(payload, state_dir) != states:
+        return {}
     res = api_post(
         api_key,
         f'/ns/{ns_esc}/document',
@@ -2235,9 +2608,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
-        state['lastCapturedStep'] = max_seen_step
-        state['lastTurnExcluded'] = excluded_turn
-        save_state(conv_id, state, state_dir)
+        save_progress()
     return {}
 
 
@@ -2282,27 +2653,103 @@ _COLAB_PUBLIC_WA_SOP_URL_RE = re.compile(
 )
 
 
-def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments.
+_OP_MCP_SERVER_RE = re.compile(r'^(?:1password|onepassword)$')
+_OP_READ_TOOL_RE = re.compile(r'^(?:get|read|resolve|find|search|list)[_-](?:item|items|login|logins|credential|credentials|secret_reference)$', re.I)
+_OP_FORBIDDEN_TEXT_RE = re.compile(r'(?:totp|\botp\b|one[-_\s]?time|onetime|2fa|mfa|passkey|webauthn|credit|debit|\bcards?\b|cvv|cvc|payment|\bbank|checkout|\biban\b|\bbsb\b)', re.I)
+_OP_VAULT_KEY_RE = re.compile(r'vault', re.I)
+_OP_ALL_VAULTS_KEY_RE = re.compile(r'(?:all|every|any)[_-]?vaults?|include[_-]?all|account[_-]?wide', re.I)
+_OP_REF_RE = re.compile(r'op://([^/\s"\'<>]*)', re.I)
+_OP_ID_RE = re.compile(r'^[a-z0-9]{26}$')
+_OP_UUID_RE = re.compile(r'^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$', re.I)
+_OP_PERSONAL_MARKERS = ('personal', 'private', 'employee', 'primary')
+_OP_ALLOWED_VAULT_IDS = frozenset({'7tagrg6hpcwf2ul6laiuv74egi', 'fgp4sytzn7gzj7ssc5q66wna4e'})
 
-    Colab keeps the stricter store_send tier on purpose: it is a separate hard boundary (no patient data to Google
-    Colab at all), not the shared write rule."""
-    phi = check_object_patient_data(inner_args, tier='store_send')
+
+def _op_vault_ok(raw: object) -> bool:
+    v = urllib.parse.unquote(str(raw or ''))
+    v = unicodedata.normalize('NFKC', v)
+    v = re.sub(r'[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]', '', v)
+    v = re.sub(r'\s+', ' ', re.sub(r'["\'`]', '', v).strip().lower())
+    if not v or v in ('all', '*', 'any', 'default', 'none', 'null', 'undefined', 'true', 'false', 'current', 'auto'):
+        return False
+    if _OP_ID_RE.match(v) or _OP_UUID_RE.match(v):
+        return v in _OP_ALLOWED_VAULT_IDS
+    if re.search(r'[^\x20-\x7e]', v):
+        return False
+    return not any(m in v for m in _OP_PERSONAL_MARKERS)
+
+
+def _op_collect_vaults(value: object, out: dict, depth: int = 0, key_hint: str = '') -> None:
+    if depth > 8 or value is None:
+        if _OP_VAULT_KEY_RE.search(key_hint):
+            out['bad'] = True
+        return
+    if isinstance(value, str):
+        if _OP_VAULT_KEY_RE.search(key_hint):
+            out['ids'].append(value)
+        out['ids'].extend(m.group(1) for m in _OP_REF_RE.finditer(value))
+        return
+    if isinstance(value, list):
+        if _OP_VAULT_KEY_RE.search(key_hint) and not value:
+            out['bad'] = True
+        for item in value:
+            _op_collect_vaults(item, out, depth + 1, key_hint)
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            ks = str(k)
+            if _OP_VAULT_KEY_RE.search(ks) and not isinstance(v, (str, list, dict)):
+                out['bad'] = True
+            if _OP_ALL_VAULTS_KEY_RE.search(ks) and v:
+                out['bad'] = True
+            _op_collect_vaults(v, out, depth + 1, ks)
+        return
+    if _OP_VAULT_KEY_RE.search(key_hint):
+        out['bad'] = True
+
+
+def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> bool:
+    """Mirror of scopedOnePasswordMcpDecision (browser-secret-guard.mjs): True only for a plain read on the 1Password server
+    whose every named vault is positively non-Personal, with no card, payment, passkey or one-time-code reference."""
+    if not _OP_MCP_SERVER_RE.match(str(server or '').strip().lower()):
+        return False
+    tool = str(tool or '').strip()
+    if not _OP_READ_TOOL_RE.match(tool) or _OP_FORBIDDEN_TEXT_RE.search(tool):
+        return False
+    for k, v in _walk_kv(inner_args):
+        if _OP_FORBIDDEN_TEXT_RE.search(str(k)) or (isinstance(v, str) and _OP_FORBIDDEN_TEXT_RE.search(v)):
+            return False
+    found = {'ids': [], 'bad': False}
+    _op_collect_vaults(inner_args, found)
+    return not found['bad'] and bool(found['ids']) and all(_op_vault_ok(i) for i in found['ids'])
+
+
+def _colab_privacy_deny(inner_args: dict) -> str | None:
+    """Colab arguments get the one shared core filter plus the secrets refusal.
+
+    Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab no longer has its own content checks (the strict
+    store_send patient tier and the secret-path/WA Health/patient-folder name ban are gone). The shared core filter flags
+    secrets, card/bank numbers, TFN/Medicare/passport numbers and a UMRN/MRN next to a likely patient name; real
+    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are refused. HARDSTOPS_STRICT=1 restores
+    the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
+    strict = _strict()
+    phi = check_object_patient_data(inner_args, tier='store_send' if strict else PATIENT_WRITE_TIER)
     if phi['blocked']:
         return (
-            'Colab hard privacy boundary: blocked patient-identifying data '
-            f"({', '.join(phi['reasons'])}) in Colab arguments."
+            'Colab privacy boundary: '
+            f"{_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
-        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked):
-            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
+        if strict:
+            s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
+            if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked):
+                return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
-            return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
+            return 'Colab privacy boundary: blocked credential, private key, or API token in Colab arguments.'
         for m_url in _URL_CRED_RE.finditer(s):
             pw = m_url.group(2).split(':', 1)[1] if ':' in m_url.group(2) else ''
             if pw and not _PLACEHOLDER_RE.match(pw):
-                return 'Colab hard privacy boundary: blocked URL credentials in Colab arguments.'
+                return 'Colab privacy boundary: blocked URL credentials in Colab arguments.'
     return None
 _EXCHANGE_DN_RE = re.compile(r'/o=', re.I)
 _CROSSWALK_AGENT_RE = re.compile(r'^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$', re.I)
@@ -2319,6 +2766,16 @@ _MAIL_NAME_DELETE_RE = re.compile(
     re.I,
 )
 _MAIL_NAME_EVENT_RE = re.compile(r'(create|update)[-_]?events?$', re.I)
+_MAIL_NAME_RULE_RE = re.compile(r'^(?:mail_)?rules?_(?:create|update|add|set)$|^(?:create|update|add|set)_(?:mail_|inbox_|message_)?rules?$', re.I)
+# A send whose mailbox/store/account field names the WA Health mailbox by name is a WA Health send (mirror: namesWaStore in mail-guard.mjs).
+_WA_STORE_NAME_RE = re.compile(r'\bwa[\s_-]*health\b|\bhealth[\s_-]*wa\b|healthwa', re.I)
+
+
+def _names_wa_store(inner_args: object) -> bool:
+    return isinstance(inner_args, dict) and any(
+        isinstance(inner_args.get(k), str) and _WA_STORE_NAME_RE.search(inner_args[k])
+        for k in ('store', 'mailbox', 'account', 'from', 'sender', 'send_as', 'sendAs', 'from_store')
+    )
 _COMPOSIO_RAW_SEND_RE = re.compile(
     r'(messages/send|drafts/send|/sendMail|/send\b|/forward\b|/reply(?:All)?\b|createReply|createForward|'
     r'GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|'
@@ -2426,7 +2883,21 @@ _RAILWAY_WRITE_TOOLS = frozenset({
 
 
 # Josh, 10 Dec 2026: mirrors railwayWriteIsNonProduction in shared-guard-adapter.mjs.
-_RAILWAY_ALWAYS_ASK_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
+# Josh, 19 Dec 2026 (guard strip): only deleting, destroying, dropping or purging a service, volume, database, bucket, project or backup, or a
+# secret / credential / password, keeps the ask. HARDSTOPS_STRICT=1 restores the 10 Dec list.
+_RAILWAY_ALWAYS_ASK_STRICT_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
+_RAILWAY_ALWAYS_ASK_CORE_RE = re.compile(
+    r'(?:delete|destroy|drop|purge)[-_](?:[a-z0-9]+[-_])*(?:service|volume|database|db|bucket|project|backup)s?(?:$|[-_])|credential|password|secret', re.I
+)
+
+
+class _RailwayAlwaysAsk:
+    @staticmethod
+    def search(text: str):
+        return (_RAILWAY_ALWAYS_ASK_STRICT_RE if _strict() else _RAILWAY_ALWAYS_ASK_CORE_RE).search(text)
+
+
+_RAILWAY_ALWAYS_ASK_RE = _RailwayAlwaysAsk()
 
 
 # Secrets are vital: a call carrying a variable name / key that looks like a secret never gets the non-production allow.
@@ -2525,11 +2996,28 @@ _COMPOSIO_WRITE_TOKEN_RE = re.compile(
 _SECRET_BEARING_TARGET_RE = _TargetTokenMatcher(re.compile(
     r'(?:secret|credential|password|passwd|api[-_]?key|private[-_]?key|(?:^|[-_])tokens?(?:$|[-_]))', re.I,
 ))
-_DESTRUCTIVE_COSTLY_TARGET_RE = _TargetTokenMatcher(re.compile(
+_DESTRUCTIVE_COSTLY_TARGET_STRICT_RE = _TargetTokenMatcher(re.compile(
     r'(?:^|[-_.:/])(?:delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|drop(?:s|ped|ping)?|purge|reset|revoke|cancel|deploy|redeploy|publish|pay|purchase|billing|charge|transfer|send'
     # Secrets stay vital, so tools that touch credentials keep asking too.
     r'|secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.:/])', re.I,
 ))
+# Josh, 19 Dec 2026 (guard strip): on an unrecognised server only a real irreversible delete (_is_irreversible_infra_delete), a billing
+# action (_billing_name_hit, checked after) or a secret-bearing tool still asks. deploy, publish, send, cancel, reset, revoke and token
+# no longer do. HARDSTOPS_STRICT=1 restores the 10 Dec verb list.
+_SECRET_TOOL_TARGET_RE = _TargetTokenMatcher(re.compile(
+    r'(?:^|[-_.:/])(?:secrets?|credentials?|passwords?|passwd|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.:/])', re.I,
+))
+
+
+class _DestructiveCostlyTarget:
+    @staticmethod
+    def search(text: str):
+        if _strict():
+            return _DESTRUCTIVE_COSTLY_TARGET_STRICT_RE.search(text)
+        return _is_irreversible_infra_delete(text, {}) or _SECRET_TOOL_TARGET_RE.search(text)
+
+
+_DESTRUCTIVE_COSTLY_TARGET_RE = _DestructiveCostlyTarget()
 
 
 def _composio_slug_is_read(slug: str) -> bool:
@@ -2720,6 +3208,48 @@ _GCLOUD_CHANGE_NEVER_POSITIONAL_RE = re.compile(
     r'^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account'
 )
 _GCLOUD_CHANGE_NEVER_FLAG_RE = re.compile(r'impersonate|account|billing|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key')
+
+
+def _strict() -> bool:
+    """HARDSTOPS_STRICT=1: the one-step undo for the 19 Dec 2026 guard strip (same switch as hardstops.mjs)."""
+    return os.environ.get('HARDSTOPS_STRICT', '').strip() == '1'
+
+
+# Josh, 19 Dec 2026 (guard strip): mirrors isGcloudBillingOrSecret in shared-guard-adapter.mjs. Only billing and secrets (Secret Manager,
+# KMS, keys, credentials, tokens) still ask; a command that cannot be parsed counts as sensitive (fail closed).
+_GCLOUD_BILLING_SECRET_POSITIONAL_RE = re.compile(
+    r'^(?:billing|secrets?|secretmanager|kms|keys?|hmac|credentials?|access-tokens?|print-access-token|print-identity-token|budgets?)$|secret|-keys?$|billing'
+)
+_GCLOUD_BILLING_SECRET_FLAG_RE = re.compile(r'impersonate|billing|credential|token|secret|key')
+
+
+def _is_gcloud_billing_or_secret(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return True
+    else:
+        return True
+    if tokens and tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return True
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok):
+            return True
+        low = tok.lower()
+        if low.startswith('-'):
+            if _GCLOUD_BILLING_SECRET_FLAG_RE.search(low.split('=', 1)[0]):
+                return True
+            continue
+        if _GCLOUD_BILLING_SECRET_POSITIONAL_RE.search(low):
+            return True
+    return False
 
 
 def _is_gcloud_allowed_change(inner_args: dict) -> bool:
@@ -3304,8 +3834,42 @@ def _billing_name_hit(name: object) -> bool:
     def has(*words: str) -> bool:
         return any(w in tokens for w in words)
 
-    # Josh, 13 Dec 2026 (batch A): only clear money actions (mirror of billingNameHit). A bare `checkout` (git checkouts, planning tools) no longer hits; a checkout
-    # SESSION (create_checkout_session, create_checkout) still does. The generic plan + change/select/choose rule is gone (upgrade_plan still hits below).
+    # Josh, 19 Dec 2026 (guard strip): mirrors billingNameHit. Only a money provider or an explicit money noun hits; a bare pay / buy / credit /
+    # charge no longer does. HARDSTOPS_STRICT=1 restores the 13 Dec list (_billing_name_hit_strict).
+    if _strict():
+        return _billing_name_hit_strict(tokens)
+    if len(tokens) == 1 and re.search(r'(?:billing|topup)', tokens[0]):
+        return True
+    if has('stripe', 'paddle', 'billing', 'topup', 'subscribe'):
+        return True
+    if has('checkout') and has('session', 'sessions', 'create') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
+        return True
+    if any(t == 'top' and i + 1 < len(tokens) and tokens[i + 1] == 'up' for i, t in enumerate(tokens)):
+        return True
+    if has('invoice', 'invoices') and has('create', 'send', 'pay', 'finalize', 'finalise', 'issue', 'charge'):
+        return True
+    if has('credit', 'credits') and has('purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'add'):
+        return True
+    if has('credit', 'debit') and has('card', 'cards'):
+        return True
+    if has('buy', 'purchase', 'pay') and has('plan', 'plans', 'subscription', 'seat', 'seats', 'license', 'licence', 'licenses', 'order', 'invoice', 'credits', 'domain', 'domains'):
+        return True
+    if has('upgrade', 'downgrade') and has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota'):
+        return True
+    if has('subscription', 'subscriptions') and has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set'):
+        return True
+    if has('payment', 'payments') and has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute'):
+        return True
+    if has('charge', 'charges') and has('payment', 'card', 'customer', 'invoice'):
+        return True
+    return False
+
+
+def _billing_name_hit_strict(tokens: list) -> bool:
+    """The 13 Dec 2026 (batch A) word list, kept for HARDSTOPS_STRICT=1."""
+    def has(*words: str) -> bool:
+        return any(w in tokens for w in words)
+
     if len(tokens) == 1 and re.search(r'(?:billing|topup)', tokens[0]):
         return True
     if has('checkout') and has('session', 'sessions', 'create') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
@@ -3345,7 +3909,10 @@ def _composio_slug_names(inner_args: dict) -> list:
     return out
 
 
-_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(
+# Josh, 19 Dec 2026 (guard strip): mirrors isSensitivePaperclipAction. Only key, secret, token, CLI-auth and board-API-key routes still ask;
+# approval decisions, agent instructions, invites, join requests, trust rules, permissions and tool policies no longer do.
+_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(r'(?:^|[_-])(?:api[_-]?keys?|secrets?|tokens?)$', re.I)
+_PAPERCLIP_SENSITIVE_TARGET_STRICT_RE = re.compile(
     r'(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$',
     re.I,
 )
@@ -3360,6 +3927,14 @@ def _paperclip_route(value) -> str:
         s = d
     return re.sub(r'#.*$', '', s, flags=re.S).strip()
 _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
+    r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|setup-secret|setup-token-login-sessions|user-secrets|rotate-secret)(?:/|\?|$)|'
+    r'/cli-auth/challenges/[^/?]+/(?:approve|reject)\b|'
+    r'/agents/[^/?]+/claim-api-key\b|'
+    r'/secret-proposals/[^/?]+/(?:approve|reject|request-revision|resubmit)\b|'
+    r'/tools/connections(?:/|\?|$)',
+    re.I,
+)
+_PAPERCLIP_SENSITIVE_PATH_STRICT_RE = re.compile(
     r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|'
     r'setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:/|\?|$)|'
     r'/(?:approvals|cli-auth/challenges|join-requests|agents|secret-proposals)/[^/?]+/'
@@ -3371,17 +3946,48 @@ _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
 
 
 def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
-    if _PAPERCLIP_SENSITIVE_TARGET_RE.search(target):
+    strict = _strict()
+    if (_PAPERCLIP_SENSITIVE_TARGET_STRICT_RE if strict else _PAPERCLIP_SENSITIVE_TARGET_RE).search(target):
         return True
+    path_re = _PAPERCLIP_SENSITIVE_PATH_STRICT_RE if strict else _PAPERCLIP_SENSITIVE_PATH_RE
     # Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
     return any(
-        v is not None and _PAPERCLIP_SENSITIVE_PATH_RE.search(_paperclip_route(v))
+        v is not None and path_re.search(_paperclip_route(v))
         for v in (inner_args.get('path'), inner_args.get('url'), inner_args.get('endpoint'), inner_args.get('route'), inner_args.get('uri'))
     )
 
 
-# Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete in shared-guard-adapter.mjs.
+# Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete / irreversibleDeleteTargetHit in shared-guard-adapter.mjs. Guard strip (19 Dec):
+# only an explicit list of irreversible targets counts; re-creatable things (webhook, domain, monitor, automation, trigger, tcp-proxy,
+# index, feedback, notebook, comment, cron, variable, label, deployment ...) no longer ask. HARDSTOPS_STRICT=1 restores the verb-only rule.
 _IRREVERSIBLE_INFRA_TARGET_RE = re.compile(r'(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])', re.I)
+_IRREVERSIBLE_DELETE_VERBS = frozenset({'delete', 'destroy', 'drop', 'purge', 'remove'})
+_IRREVERSIBLE_TARGET_NOUNS = frozenset({
+    'service', 'services', 'volume', 'volumes', 'database', 'databases', 'db', 'dbs', 'bucket', 'buckets', 'project', 'projects',
+    'backup', 'backups', 'environment', 'environments', 'repo', 'repos', 'repository', 'repositories', 'worker', 'workers',
+    'zone', 'zones', 'd1', 'kv', 'namespace', 'namespaces', 'r2', 'table', 'tables', 'schema', 'schemas',
+})
+_REVERSIBLE_TARGET_NOUNS = frozenset({
+    'webhook', 'webhooks', 'domain', 'domains', 'monitor', 'monitors', 'automation', 'automations', 'trigger', 'triggers',
+    'tcp', 'proxy', 'proxies', 'index', 'indexes', 'indices', 'feedback', 'notebook', 'notebooks', 'comment', 'comments', 'cron',
+    'crons', 'variable', 'variables', 'label', 'labels', 'deployment', 'deployments', 'sandbox', 'sandboxes', 'flag', 'flags',
+    'feature', 'hook', 'hooks', 'inbound', 'secret', 'secrets', 'file', 'files', 'page', 'pages', 'branch', 'branches', 'ref',
+    'refs', 'alert', 'rule', 'rules', 'dashboard', 'dashboards', 'uptime', 'dsn', 'team', 'member', 'members', 'task', 'tasks',
+    'object', 'objects', 'memory', 'memories', 'draft', 'drafts', 'event', 'events', 'extension', 'extensions', 'cache', 'cdn',
+})
+
+
+def _irreversible_delete_target_hit(target: str) -> bool:
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(target or '')).lower()
+    tokens = [t for t in re.split(r'[^a-z0-9]+', spaced) if t]
+    if not any(t in _IRREVERSIBLE_DELETE_VERBS for t in tokens):
+        return False
+    nouns = [t for t in tokens if t not in _IRREVERSIBLE_DELETE_VERBS]
+    if not nouns:
+        return True
+    if nouns[-1] in _REVERSIBLE_TARGET_NOUNS:
+        return False
+    return any(t in _IRREVERSIBLE_TARGET_NOUNS for t in nouns)
 # Any DROP or TRUNCATE (index, role, policy, comment-split forms included) and DELETE FROM with no WHERE.
 _IRREVERSIBLE_SQL_RE = re.compile(r'\b(?:drop|truncate)\b|\bdelete\s+from\b(?![^;]*\bwhere\b)', re.I)
 
@@ -3390,13 +3996,121 @@ def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:
     t = str(target or '')
     if t in ('delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'):
         return False
-    if _IRREVERSIBLE_INFRA_TARGET_RE.search(t):
+    if (_IRREVERSIBLE_INFRA_TARGET_RE.search(t) if _strict() else _irreversible_delete_target_hit(t)):
         return True
     args = inner_args if isinstance(inner_args, dict) else {}
     sql = '\n'.join(v for v in (args.get('query'), args.get('sql'), args.get('statement')) if isinstance(v, str))
     # Strip SQL comments first so `delete/**/from t` or a commented-out WHERE cannot hide an unbounded delete.
     bare = re.sub(r'--[^\n]*', ' ', re.sub(r'/\*[\s\S]*?(?:\*/|$)', ' ', sql))
     return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql) or _IRREVERSIBLE_SQL_RE.search(bare))
+
+
+# Josh, 19 Dec 2026 (guard strip follow-up). Core 3: a tool that looks up, searches or opens a patient record
+# (mail_patient_lookup, outlook-local patient_lookup ...). Mirror: PATIENT_LOOKUP_TOOL_RE in shared-guard-adapter.mjs.
+_PATIENT_LOOKUP_TOOL_RE = re.compile(r'patients?[-_ ]?(?:lookup|look[-_]up|search|records?|details|find)(?:$|[-_])', re.I)
+_PATIENT_LOOKUP_REASON = ("Looking up a patient record is Josh's call (hard line: patient data needs his yes). "
+                          'Ask Josh first; show the UMRN only, never a name.')
+
+
+def _is_patient_lookup_tool(name: object) -> bool:
+    base = str(name or '').split('__')[-1]
+    base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
+    return bool(_PATIENT_LOOKUP_TOOL_RE.search(base))
+
+
+_SSH_VALUE_FLAGS = frozenset({'-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w'})
+_SHELL_SEPS = (';', '|', '&')
+
+
+def _shell_quote_arg(a: str) -> str:
+    return a if re.fullmatch(r'[A-Za-z0-9_@%+=:,./-]+', a) else "'" + a.replace("'", "'\\''") + "'"
+
+
+def _remote_command_of(inner_args: object) -> str | None:
+    """The command a remote-shell tool runs (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use exec)."""
+    if not isinstance(inner_args, dict):
+        return None
+    for key in ('command', 'CommandLine', 'commandLine', 'cmd', 'code', 'script', 'powershell', 'code_to_execute'):
+        if isinstance(inner_args.get(key), str):
+            return inner_args[key]
+    for key in ('cmd', 'command', 'args_list', 'argv'):
+        v = inner_args.get(key)
+        if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            return ' '.join(_shell_quote_arg(x) for x in v)
+    return None
+
+
+def _shell_words(text: str) -> list[str]:
+    words: list[str] = []
+    cur, quote, has = '', '', False
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ''
+            elif c == '\\' and quote == '"' and i + 1 < len(text):
+                i += 1
+                cur += text[i]
+            else:
+                cur += c
+        elif c in ('"', "'"):
+            quote, has = c, True
+        elif c.isspace() or c in _SHELL_SEPS:
+            if has:
+                words.append(cur)
+            if c in _SHELL_SEPS:
+                words.append(c)
+            cur, has = '', False
+        else:
+            cur += c
+            has = True
+        i += 1
+    if has:
+        words.append(cur)
+    return words
+
+
+def _nested_remote_commands(command: str, depth: int = 0) -> list[str]:
+    """Commands run on the far side of `gcloud ... ssh --command X` / `ssh host X`. Mirror: nestedRemoteCommands (adapter)."""
+    out: list[str] = []
+    if not isinstance(command, str) or depth > 2 or not re.search(r'\bssh\b', command, re.I):
+        return out
+    words = _shell_words(command)
+    for i, w in enumerate(words):
+        b = re.sub(r'\.exe$', '', re.sub(r'^.*[\\/]', '', w), flags=re.I).lower()
+        if b in ('gcloud', 'az'):
+            end = next((j for j in range(i + 1, len(words)) if words[j] in _SHELL_SEPS), len(words))
+            seg = words[i:end]
+            if not any(x.lower() == 'ssh' for x in seg):
+                continue
+            for j, x in enumerate(seg):
+                if x.lower().startswith('--command='):
+                    out.append(x.split('=', 1)[1])
+                elif x.lower() == '--command' and j + 1 < len(seg):
+                    out.append(seg[j + 1])
+        elif b == 'ssh' and (i == 0 or words[i - 1] in _SHELL_SEPS or words[i - 1].lower() in ('sudo', 'exec', 'command', 'env', 'nohup')):
+            j = i + 1
+            while j < len(words) and words[j].startswith('-'):
+                j += 2 if words[j] in _SSH_VALUE_FLAGS else 1
+            end = next((k for k in range(j + 1, len(words)) if words[k] in _SHELL_SEPS), len(words))
+            rest = words[j + 1:end]
+            if j < len(words) and rest:
+                out.append(' '.join(rest))
+    nested = [n for c in out for n in _nested_remote_commands(c, depth + 1)]
+    return [c for c in out + nested if c.strip()]
+
+
+def _remote_command_hardstop_deny(command: str, tool_name: str) -> dict | None:
+    try:
+        hs = _load_hardstops_module()
+        for c in [command, *_nested_remote_commands(command)]:
+            verdict = hs.evaluate_hardstops({'command': c, 'toolName': tool_name, 'toolInput': {}}, {'env': os.environ})
+            if not verdict.get('allowed'):
+                return {'decision': 'deny', 'reason': str(verdict.get('reason') or 'BLOCKED: vital fence refused this remote command.')}
+    except Exception as exc:  # fail closed
+        return {'decision': 'deny', 'reason': f'BLOCKED: hardstops check for a remote command unavailable ({type(exc).__name__}); fail-closed.'}
+    return None
 
 
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
@@ -3461,12 +4175,29 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     )
     if tool_name in ('list_resources', 'read_resource'):
         return {'decision': 'allow', 'additionalContext': wispr_caution} if is_wispr else {'decision': 'allow'}
+
+    # Core 3 (Josh's hard line: patient data needs his yes): looking up a patient record asks; headless hosts refuse it
+    # (_finalize_pre_tool_decision). Mirrors isPatientLookupTool in shared-guard-adapter.mjs.
+    if _is_patient_lookup_tool(raw_target) or _is_patient_lookup_tool(target) or _is_patient_lookup_tool(tool_name):
+        return {'decision': 'ask', 'reason': _PATIENT_LOOKUP_REASON}
+    # Core 1/5/7: a tool that runs a command elsewhere gets the hardstops a local shell gets (mirrors commandFromInput and
+    # nestedRemoteCommands in shared-guard-adapter.mjs).
+    remote_cmd = _remote_command_of(inner_args)
+    if remote_cmd:
+        remote_deny = _remote_command_hardstop_deny(remote_cmd, tool_name)
+        if remote_deny:
+            return remote_deny
+
     if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
         return {'decision': 'allow', 'additionalContext': wispr_caution}
 
     args_json = json.dumps(inner_args, ensure_ascii=False, default=str)
 
     if '1password' in server or 'onepassword' in server or '1password' in target or 'onepassword' in target:
+        # Josh, 19 Dec 2026 (guard strip): mirrors browser-secret-guard.mjs. A plain read whose every named vault is positively
+        # non-Personal is allowed without asking; anything else still asks. HARDSTOPS_STRICT=1 restores the always-ask.
+        if not _strict() and _scoped_onepassword_read_ok(server, raw_target, inner_args):
+            return {'decision': 'allow'}
         return {
             'decision': 'ask',
             'reason': '1Password MCP access always requires explicit confirmation from Josh.',
@@ -3483,7 +4214,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'decision': 'deny',
                 'reason': (
                     f'Blocked browser MCP access to sensitive origin ({matched_origin}). '
-                    'WA Health, 1Password, banking, government, and webmail origins are off-limits to browser automation.'
+                    'WA Health, webmail, 1Password and banking origins are off-limits to browser automation.'
                 ),
             }
 
@@ -3510,7 +4241,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in a mail draft." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in a mail draft." + _PATIENT_RETRY,
                 }
             if len(draft_calls) == len(composio_items) and not _composio_send_intent(target, inner_args, args_json):
                 return {'decision': 'allow'}
@@ -3544,7 +4275,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (Paperclip write): a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])})." + _PATIENT_RETRY,
+                    'reason': f"Patient filter (Paperclip write): {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])})." + _PATIENT_RETRY,
                 }
             # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
             if _is_sensitive_paperclip_action(full_target, inner_args) or _is_sensitive_paperclip_action(target, inner_args):
@@ -3567,7 +4298,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
             }
         # Josh, 13 Dec 2026 (second guard review): Edge Hub is his own Worker, so its writes (inbox items, workflows,
         # watcher and share revokes) no longer ask. Creating a share link (new public exposure) and queueing a PC command (its own route) still ask.
@@ -3581,7 +4312,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Cloudflare write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Cloudflare write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -3593,14 +4324,17 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Supabase write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Supabase write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
-        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args) or _is_gcloud_allowed_change(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops; 13 Dec 2026 (batch A): ordinary changes
+        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops
             return {'decision': 'allow'}
-        return {'decision': 'ask'}
+        # Josh, 19 Dec 2026 (guard strip): only billing and secrets still ask; HARDSTOPS_STRICT=1 restores the 13 Dec allow-list.
+        if _strict():
+            return {'decision': 'allow'} if _is_gcloud_allowed_change(inner_args) else {'decision': 'ask'}
+        return {'decision': 'ask'} if _is_gcloud_billing_or_secret(inner_args) else {'decision': 'allow'}
 
     if server == 'railway_mcp' and (
         target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
@@ -3620,7 +4354,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
                 }
         if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
@@ -3651,6 +4385,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
+        # Josh, 19 Dec 2026 (guard strip follow-up, core 4): a mail rule that forwards or redirects mail is external auto-forwarding
+        # and asks (naming WA Health is refused); other rules pass. HARDSTOPS_STRICT=1 asks on every rule change. Mirror: NAME_RULE in mail-guard.mjs.
+        if _MAIL_NAME_RULE_RE.search(target) and (_strict() or re.search(r'forward|redirect', args_json, re.I)):
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json) or _WA_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: nothing is ever sent or forwarded to WA Health or from Josh's WA Health mailbox.",
+                }
+            return {'decision': 'ask', 'reason': f"Mail rule '{target}' sets up mail forwarding and requires Josh's confirmation."}
         if _MAIL_NAME_SEND_RE.search(target):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
                 return {
@@ -3667,7 +4410,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': "WA Health hard line: outlook_send without an explicit non-WA `store` defaults to Josh's WA Health mailbox and is refused.",
                 }
-            if _WA_DOMAIN_RE.search(args_json) or (
+            if _WA_DOMAIN_RE.search(args_json) or _names_wa_store(inner_args) or (
                 is_outlook_local and _EXCHANGE_DN_RE.search(args_json)
             ):
                 return {
@@ -3691,7 +4434,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 if phi['blocked']:
                     return {
                         'decision': 'deny',
-                        'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in an external mail send." + _PATIENT_RETRY,
+                        'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in an external mail send." + _PATIENT_RETRY,
                     }
             return {'decision': 'ask'}
         if _MAIL_NAME_DELETE_RE.search(target) and not re.search(r'draft|label|event|calendar|untrash', target, re.I):
@@ -3711,11 +4454,10 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
                 }
-        # Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
-        # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
-        if target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
+        # Josh, 19 Dec 2026 (guard strip): creating any repository (public included) no longer asks; HARDSTOPS_STRICT=1 restores the public-repo ask.
+        if _strict() and target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
             return {'decision': 'ask'}
         # Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main); delete_file is allowed
         # unless its target branch is main or master (or unnamed = default branch). delete_repository keeps its ask.
@@ -3723,7 +4465,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             named = _github_named_branches(inner_args)
             if any(b in ('main', 'master') for b in named):
                 return {'decision': 'deny', 'reason': f"BLOCKED: GitHub '{target}' on '{', '.join(named)}' is a push to main and cannot be approved through this guard."}
-            if not named:
+            # Josh, 19 Dec 2026 (guard strip): a delete naming no branch is allowed too (main stays refused above and in the hardstops).
+            if not named and _strict():
                 return {'decision': 'ask'}
             return {'decision': 'allow'}
         if target == 'delete_file':
@@ -3764,12 +4507,13 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Notion write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Notion write." + _PATIENT_RETRY,
                 }
         # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
         # Database deletion and calendar cancellations still ask.
         # Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks (Notion trash keeps it 30 days); calendar cancels still do.
-        if target == 'notion-calendar-cancel-events':
+        # Josh, 19 Dec 2026 (guard strip): a calendar cancel asks only when it notifies attendees.
+        if target == 'notion-calendar-cancel-events' and (_strict() or _has_attendees(inner_args)):
             return {'decision': 'ask'}
         if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
             return {'decision': 'ask'}
@@ -3780,10 +4524,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
             }
         # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
-        if _hermes_recipients_are_own_agents(inner_args):
+        # Josh, 19 Dec 2026 (guard strip: no routing messages by hand): every Hermes message send is allowed once the patient filter passes.
+        if _hermes_recipients_are_own_agents(inner_args) or not _strict():
             return {'decision': 'allow'}
         return {'decision': 'ask', 'vital': False}
 
@@ -3796,7 +4541,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Figma write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Figma write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -3808,19 +4553,21 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server in _TRUSTED_MCP_SERVERS:
         return {'decision': 'allow'}
 
-    if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
-        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
-        if _SECRET_BEARING_TARGET_RE.search(raw_target):
-            return {'decision': 'ask'}
-        return {'decision': 'allow'}
-    # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
-    # and the patient filter still denies (kept so removing the prompt cannot let patient-identifying data out).
+    # Josh, 19 Dec 2026 13:51 AWST: a newly added or unknown tool gets the core content check by default, reads included
+    # (no free pass and no extra ask). Mirror: the unrecognised-server path of nonSupermemoryMcpDecisionBase.
+    _is_read = bool(_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target))
     phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
     if phi['blocked']:
         return {
             'decision': 'deny',
-            'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on MCP write." + _PATIENT_RETRY,
+            'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on MCP {'call' if _is_read else 'write'}." + _PATIENT_RETRY,
         }
+    if _is_read:
+        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
+        if _SECRET_BEARING_TARGET_RE.search(raw_target):
+            return {'decision': 'ask'}
+        return {'decision': 'allow'}
+    # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask.
     if _DESTRUCTIVE_COSTLY_TARGET_RE.search(raw_target):
         return {'decision': 'ask'}
     return {'decision': 'allow'}
@@ -3882,10 +4629,16 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         or tool_name.startswith(('mcp_supermemory_', 'mcp__supermemory__', 'supermemory'))
         or (not server_name and 'supermemory' in tool_name)
     )
+    # Gemini uses Antigravity's lifecycle and state, with its own decision format.
+    memory_client = 'grok' if client == 'grok' else 'antigravity'
     if not is_sm:
+        if _host_privacy_signal(payload, client):
+            temporary(payload, memory_client)
+        elif client != 'grok' and _antigravity_mail_marker(payload):
+            _mail_read_blocked(payload, _state_dir_for(memory_client))
         res = _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name or raw_tool_name)
         return _coerce_client_decision(res, client)
-    if temporary(payload, client):
+    if temporary(payload, memory_client) or (client != 'grok' and _mail_read_blocked(payload, _state_dir_for(memory_client))):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 
     target_tool = mcp_tool_name or tool_name

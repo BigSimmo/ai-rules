@@ -36,6 +36,11 @@ export const PROGRAM_NAME_RE = /^[A-Za-z0-9 ._+()-]{1,64}$/;
 export const cleanName = n => (PROGRAM_NAME_RE.test(String(n ?? '')) ? String(n) : '[unnamed]');
 const normProcName = n => String(n ?? '').trim().toLowerCase().replace(/\.exe$/, '');
 
+// Josh, 19 Dec 2026 (full autonomy, permissions-matrix pc.monitor.close_or_restart): agents close a program or restart a restartable
+// connector straight away, with no card and no phone code; every action is logged. The protected list (protected.json), the
+// restartable-only connector list, ESTOP and /pcmonoff still apply. HARDSTOPS_STRICT=1 (the one-step undo) restores the card and phone-code flow.
+const strictCards = env => String(env?.HARDSTOPS_STRICT ?? '').trim() === '1';
+
 function controlsBlocked({ env, estopPath }) {
   if (isOff(env)) return 'pc-monitor controls are switched off (/pcmonoff). Josh can turn them back on with /pcmonon';
   const e = checkEstop({ estopPath });
@@ -168,7 +173,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     if (scope === 'read-open') return { ok: false, refused: 'this caller may only read and open programs' };
     const blocked = controlsBlocked({ env, estopPath });
     if (blocked) { logAction({ caller, tool: 'pc_close_program', name: cleanName(name), outcome: 'refused', reason: blocked }, { env }); return { ok: false, refused: blocked }; }
-    if (!phoneCode.isSetUp()) {
+    if (strictCards(env) && !phoneCode.isSetUp()) {
       const reason = 'closing needs the phone code, which is not set up on this PC yet. Josh sets it up once, himself, by running: node pc-monitor/phone-code.mjs --setup';
       logAction({ caller, tool: 'pc_close_program', name: cleanName(name), outcome: 'refused', reason }, { env });
       return { ok: false, refused: reason };
@@ -192,6 +197,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     if (Number(p.pid) === sys.selfPid || Number(p.pid) === sys.parentPid) return { ok: false, refused: 'pc-monitor never closes itself' };
     if (!p.start) return { ok: false, refused: `cannot tell when ${cleanName(p.name)} started, so it cannot be checked again before closing; close it yourself` };
     const card = createCard({ kind: 'close', target: { name: cleanName(p.name), pid: Number(p.pid), memory_mb: mb(p.memory), start: p.start ?? null }, caller }, { env, now: now() });
+    if (!strictCards(env)) return actNow(card, 'pc_close_program');
     logAction({ caller, tool: 'pc_close_program', name: cleanName(p.name), card: card.id, outcome: 'card' }, { env });
     return cardReply(card);
   }
@@ -204,8 +210,23 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     if (!c) return { ok: false, refused: 'unknown connector; use a name from pc_connectors_status' };
     if (!c.restart) return { ok: false, refused: `${c.name} is not restarted from here (gateways follow the 2-4 AM idle rule; clinical RAG, mail and security services are left alone)` };
     const card = createCard({ kind: 'restart', target: { connector: c.name } , caller }, { env, now: now() });
+    if (!strictCards(env)) return actNow(card, 'pc_restart_connector');
     logAction({ caller, tool: 'pc_restart_connector', name: c.name, card: card.id, outcome: 'card' }, { env });
     return cardReply(card);
+  }
+
+  // Full autonomy: the record is kept (so pc_action_status and the log show it) but nobody is asked; the action runs now.
+  async function actNow(card, tool) {
+    card.status = 'acting';
+    card.auto = true;
+    saveCard(card, { env });
+    logAction({ caller: card.caller, tool, name: card.target?.name ?? card.target?.connector, card: card.id, outcome: 'acting (no approval needed, 19 Dec 2026)' }, { env });
+    try { await carryOut(card, 'agent (no approval needed)'); } catch (err) {
+      finish(card, 'failed', `could not finish the ${card.kind === 'restart' ? 'restart' : 'close'} (${safeErrorKind(err)}); check pc_top_programs or pc_connectors_status before trying again`);
+    }
+    const done = readCard(card.id, { env }) ?? card;
+    return { ok: done.status !== 'failed' && done.status !== 'refused', card_id: done.id, kind: done.kind, status: done.status, result: done.result ?? null,
+      how: done.status === 'closing' ? 'Closing now; a force close follows by itself after 20 seconds if it is still running. Check with pc_action_status.' : undefined };
   }
 
   function cardReply(card) {
@@ -304,6 +325,13 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
   async function followUpClose(card) {
     if (!(await stillSameProcess(card.target))) { finish(card, 'done', 'closed normally'); return; }
     if (now() - card.close_started < gracefulWaitMs) return;
+    if (card.auto && !strictCards(env)) {
+      // No second card under full autonomy: the force close follows by itself (still the same process, checked above).
+      await sys.forceClose(card.target.pid);
+      const gone = !(await stillSameProcess(card.target));
+      finish(card, gone ? 'done' : 'failed', gone ? 'force closed after 20 seconds' : 'still running after force close');
+      return;
+    }
     const force = createCard({ kind: 'force', target: card.target, caller: card.caller }, { env, now: now() });
     card.force_card_id = force.id;
     finish(card, 'needs_force', `still running after 20 seconds; a second card (${force.id}) asks before a force close`);
@@ -316,8 +344,8 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     pc_connectors_status: { fn: pc_connectors_status, control: false, description: 'Each named connector and service: running, port listening, health check passing, restartable.', schema: { type: 'object', properties: {}, additionalProperties: false } },
     pc_outlook_status: { fn: pc_outlook_status, control: false, description: 'Outlook running, responding and memory, plus counts and times of Outlook crashes and hangs in the last 7 days. Never mail content.', schema: { type: 'object', properties: {}, additionalProperties: false } },
     pc_open_program: { fn: pc_open_program, control: true, description: "Open one program by its name from Josh's list (programs.json). No paths, arguments, scripts or URLs.", schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false } },
-    pc_close_program: { fn: pc_close_program, control: true, description: 'Ask Josh to approve closing one program (by name, plus process ID if several run). Graceful close first; a second card before any force close. Returns a card to wait on.', schema: { type: 'object', properties: { name: { type: 'string' }, pid: { type: 'integer' } }, required: ['name'], additionalProperties: false } },
-    pc_restart_connector: { fn: pc_restart_connector, control: true, description: 'Ask Josh to approve restarting a named connector from pc_connectors_status (restartable ones only).', schema: { type: 'object', properties: { connector: { type: 'string' } }, required: ['connector'], additionalProperties: false } },
+    pc_close_program: { fn: pc_close_program, control: true, description: 'Close one program (by name, plus process ID if several run). Graceful close first, then a force close after 20 seconds. Never closes programs on the protected list. Runs straight away (Josh, 19 Dec 2026); with HARDSTOPS_STRICT=1 it returns a card for Josh to approve.', schema: { type: 'object', properties: { name: { type: 'string' }, pid: { type: 'integer' } }, required: ['name'], additionalProperties: false } },
+    pc_restart_connector: { fn: pc_restart_connector, control: true, description: 'Restart a named connector from pc_connectors_status (restartable ones only). Runs straight away (Josh, 19 Dec 2026); with HARDSTOPS_STRICT=1 it returns a card for Josh to approve.', schema: { type: 'object', properties: { connector: { type: 'string' } }, required: ['connector'], additionalProperties: false } },
     pc_action_status: { fn: pc_action_status, control: false, description: 'The state of a close or restart card: pending, acting, closing, done, declined, needs_force, refused or failed.', schema: { type: 'object', properties: { card_id: { type: 'string' } }, required: ['card_id'], additionalProperties: false } },
   };
 

@@ -1,0 +1,113 @@
+# Cloud rules sync
+
+Added 19 Dec 2026 (josh: "ensure the system is working and setup correctly that updates and aligns documentation and rules and guards across all agents... no staleness"). This is the cloud-native path for rules distribution and freshness. It works while the PC sleeps. The PC scripts (`release-rules.ps1`, `post-merge-cloud-sync.ps1`, `sync-cloud-fast.ps1`, `daily-rules-check.ps1`) are unchanged and still run on the PC.
+
+## What runs where
+
+| Job | Where | What it proves |
+|---|---|---|
+| `.github/workflows/cloud-rules-freshness.yml` | GitHub Actions: every push to `main`, daily 03:17 UTC, manual | Generated mirrors equal `global-rules.md`; ledgers and indexes are current; publishes the `cloud-rules/manifest` commit status |
+| `scripts/cloud-rules-pull.sh` | Each Linux cloud host, on a timer | The host holds the verified tip of `main`, with a receipt |
+| `daily-rules-check.ps1` | PC (unchanged) | PC-installed copies match |
+
+## The Actions run
+
+`scripts/cloud-rules-check.py` runs, with no PC paths, secrets or network:
+
+- `generate-public-rules.py --check` (public mirrors equal their source section)
+- `check-rules-freshness.py --repo-only` (every generated mirror, plus recorded source hashes as warnings)
+- `rule_ledger.py check`, `mcp/generate-fn-ledger.py --check`, `scripts/generate-skills-index.py --check`
+- `check-stale-docs.py` and `check-doc-links.py --checkout-links .` as ratchets: they fail only if the count rises above `scripts/cloud-rules-check-baseline.json`. The existing counts are real debt; lower the baseline when you fix some.
+
+Then `test-cloud-rules-pull.py`, `test-public-rules.py` and `test-freshness-paths.py`. A failure turns the run red, adds an annotation and a step summary naming the fix. `check-rules-freshness.py` without `--repo-only` still needs the PC's files and reports `blocked` on Linux; that is expected.
+
+### Fixing a red run
+
+A mirror differs: do not hand-edit it. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo.
+
+Why this was red on the PC from 11 Dec: the generator refuses to run when a reviewed core/detail/public hash in `adapter-manifest.json` is stale, and nothing but the PC's daily check noticed. Many rule PRs merged without the refresh, so the check reported `matches_source_section` false for the public mirror and the repo copies derived from it every day.
+
+## `scripts/cloud-rules-pull.sh`
+
+Needs bash, git, python3, curl. It installs only if all hold:
+
+1. The fetched commit is the tip of `main` according to the GitHub API, not just according to the git remote.
+2. It reached `main` through a merged pull request, or carries a signature GitHub reports as verified. A direct unsigned push is refused.
+3. The manifest hash computed from the fetched files (`scripts/cloud-rules-manifest.py`) equals the hash GitHub Actions published as the `cloud-rules/manifest` status on that commit. No status yet, or a failed run, means no install.
+
+If any check fails it installs nothing and records `refused` with the reason in the receipt. Install is per file, atomic, after a timestamped backup under `$STATE/backups/`; hashes are re-read from disk and a mismatch rolls back. The 20 newest backups are kept.
+
+Files installed (`INSTALL_SET` in `scripts/cloud-rules-manifest.py`): `core.md`, `hard-lines.md`, `working-rules.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`, `public/shared-working-rules.md`, `public/shared-context-and-memory.md`. Default destination `$CLOUD_RULES_TARGET_DIR/<repo path>` (`/opt/ai-rules`). Override single files with a `CLOUD_RULES_TARGETS` file of `<repo path> <absolute destination>` lines. Whole-file install only; managed blocks inside a host's own files (for example Hermes `SOUL.md`) stay with that host's own apply flow.
+
+Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold and forget rolled-back manifests). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
+
+### Receipt and staleness
+
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`, `waiting-canary`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+
+Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
+
+### Canary health check and automatic roll-back
+
+Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
+
+### Canary ring and soak
+
+Set `CLOUD_RULES_RING` to `canary` or `main` (leave unset for no ring gating).
+Before installing, a `main`-ring host fetches `CLOUD_RULES_CANARY_STATUS_URL` (`--max-time 30`) and proceeds only if the canary receipt holds the same `manifest_sha256` with status `installed` or `unchanged`, `hold` false, and `installed_utc` at least `CLOUD_RULES_SOAK_MINUTES` old (default 30).
+If the canary is missing, unreachable, invalid, held, rolled back, on another manifest, or still soaking, the host installs nothing, writes status `waiting-canary` with the reason, and exits 0.
+`--status` treats `waiting-canary` like any non-installed status (`STALE`, exit 1).
+
+Canary fetch rules:
+- The URL must be `https`. Plain `http` is refused unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
+- If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A token with a quote, backslash or newline is refused (the host waits).
+- The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
+- `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
+- While a host waits (main differs from its installed files), each run does full verification, about 3-4 GitHub API calls. The quota-free path applies again once main matches the installed files.
+- `--check` with `CLOUD_RULES_RING=main` consults the canary read-only and prints `would wait for canary: <reason>` or `would install`; it never writes `waiting-canary`.
+- The receipt's `verified_commit` is set only on `installed` and verified `unchanged`; the manifest tool is run before verification only when it is identical to the one at that commit.
+
+## systemd
+
+Examples in `docs/examples/`: `ai-rules-cloud-pull.service`, `.timer` (every 15 minutes, `Persistent=true`), `-failed.service` (journal error on failure) and `.conf`.
+
+```
+install -m 0755 scripts/cloud-rules-pull.sh /usr/local/bin/cloud-rules-pull
+cp docs/examples/ai-rules-cloud-pull.{service,timer} docs/examples/ai-rules-cloud-pull-failed.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now ai-rules-cloud-pull.timer
+cloud-rules-pull --check     # first dry run
+```
+
+No systemd: `*/15 * * * * /usr/local/bin/cloud-rules-pull >>/var/log/ai-rules-pull.log 2>&1`.
+
+The first install works only after this workflow has run on `main` (the status must exist). Create the `ai-rules` user and `/opt/ai-rules` first.
+
+## Fleet gate: `scripts/rules-fleet-check.py`
+
+A pull receipt on disk only shows what a host once wrote. The gate asks for proof from inside a live session: each agent reports its rules fingerprint to a hub, and the gate reads those reports.
+
+- For every required host it takes the newest report. A host fails if it has no report, the report did not come from a live session (a file does not count), it is held or not `installed`/`unchanged`, or the report is older than the allowed lag (default 2 hours).
+- A host on the wrong manifest fails once main's rules changed more than the allowed lag ago; inside that window it is only pending.
+- Exit 0 means all pass (and prints a `[PROOF]` line), 1 means at least one fail, 3 means nothing failed but some hosts are still pending.
+
+## Hosts
+
+- **OpenClaw Cloud:** run the timer on the OpenClaw Cloud host with `CLOUD_RULES_HOST=openclaw-cloud`; point `CLOUD_RULES_TARGET_DIR` at the directory its agents load rules from. Check with `cloud-rules-pull --status`.
+- **Hermes Cloud:** same, `CLOUD_RULES_HOST=hermes-cloud`. This replaces the PC-relayed `sync-cloud-fast.ps1` for file delivery; `SOUL.md` managed blocks still need Hermes' own apply flow.
+- **Paperclip VM:** same, `CLOUD_RULES_HOST=paperclip-vm`, destination `/opt/paperclip/...` as its agents expect. A deploy to `/opt/paperclip` still needs backup, one-step undo and verify under the project rules.
+
+The destination paths above are defaults, not confirmed against each host's live layout. Confirm each host's real load path before enabling the timer.
+
+## Proving what a session loaded
+
+An agent can run `scripts/rules-session-report.sh` from inside its own session to show which rules it actually loaded.
+It hashes the rule files in the directory the session reads (`RULES_LOADED_DIR`), takes the commit, status and hold from the pull receipt, and sends one report to the Edge Hub check-in endpoint.
+Set `RULES_REPORT_URL`, `RULES_REPORT_TOKEN_FILE` and `RULES_REPORT_HOST`; the token is read from the file and handed to curl on stdin, so it never appears on a command line or in the log.
+It exits 0 when the hub accepts the report, 2 when there is no pull receipt or it has no commit yet, such as after a failed first pull (nothing is sent), and 1 for any other failure. It hashes with its own checkout's `cloud-rules-manifest.py`, so run the copy installed with the rules, and point `--dir` at the one directory the rules were installed into (hosts using `CLOUD_RULES_TARGETS` across several directories are not supported yet).
+
+## Not solved by this repo
+
+- Hosts must install the timer; that is a deploy on each host (backup plus undo, then verify with `--status`).
+- It delivers whole files, not managed blocks inside files other tools own, and not guards, hooks or skills.
+- It does not update downstream project repositories' copies; those need their own PRs.
+- The PC checks keep running; nothing here reads the PC's installed copies.

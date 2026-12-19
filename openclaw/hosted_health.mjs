@@ -369,7 +369,9 @@ export async function collectHosted(ids = {}) {
       }
     }));
     // Existing synthetic fixture only, in the verified OpenClaw space. No new save/writer.
-    if (snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config?.containerTag === 'openclaw_josh') {
+    const smCfg = snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config;
+    // v5 plugin config uses `namespace`; `containerTag` is the legacy name (routes shut down 31 Dec 2026).
+    if ((smCfg?.namespace ?? smCfg?.containerTag) === 'openclaw_josh') {
       try {
         snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
           args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });

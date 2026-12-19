@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { guardDecision } from './cloud-origin-shell-guard.mjs';
+// Josh, 19 Dec 2026 (guard strip): the cloud-only refusals checked here are the HARDSTOPS_STRICT=1 undo, passed in each env below.
 
 const issueId = '1d8d34cd-3510-40ca-a6b7-622bcd6be3cf';
 function decision(method, input, host = 'claude') {
   return guardDecision({tool_name:'mcp__paperclip__paperclip' + method, tool_input:input},
-    {host, env:{PC_TASK_ORIGIN:'hermes-cloud'}}).decision;
+    {host, env:{PC_TASK_ORIGIN:'hermes-cloud',HARDSTOPS_STRICT:'1'}}).decision;
 }
 test('Claude can list the Hub and read the two review documents', () => {
   assert.equal(decision('ListDocuments', {issueId}), 'allow');
@@ -25,7 +26,7 @@ test('Other issues, keys, fields, hosts and mutations stay outside the exception
 });
 
 function wrapped(args, host = 'antigravity', name = 'call_mcp_tool') {
-  return guardDecision({toolCall:{name,args}}, {host,env:{PC_TASK_ORIGIN:'hermes-cloud'}}).decision;
+  return guardDecision({toolCall:{name,args}}, {host,env:{PC_TASK_ORIGIN:'hermes-cloud',HARDSTOPS_STRICT:'1'}}).decision;
 }
 const call = {ServerName:'paperclip',ToolName:'paperclipGetDocument',Arguments:{issueId,key:'overview'}};
 test('Antigravity can list the Hub and read only its review pair', () => {

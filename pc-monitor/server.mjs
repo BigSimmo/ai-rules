@@ -30,7 +30,9 @@ import { createMonitor } from './core.mjs';
 
 export const DEFAULT_PORT = 8752;
 // 2026-07-28 is stateless MCP: tools/list, tools/call and ping need no session, and an unknown session id is ignored.
-export const PROTOCOL_VERSIONS = ['2026-07-28', '2025-06-18', '2025-03-26', '2024-11-05'];
+export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2026-07-28'];
+// Unknown/newer client versions get this widely accepted fallback, never the newest one (clients reject versions they do not know).
+export const FALLBACK_PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'pc-monitor', version: '1.0.0' };
 const MASK = '[patient details removed]';
 
@@ -51,7 +53,7 @@ export async function handleRpc(monitor, msg, ctx = {}) {
   if (method === 'initialize') {
     if (params?.clientInfo?.name && CALLER_RE.test(params.clientInfo.name)) ctx.clientName = params.clientInfo.name;
     const asked = params?.protocolVersion;
-    return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO });
+    return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : FALLBACK_PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO });
   }
   if (method === 'ping') return reply({});
   if (method === 'tools/list') {
@@ -190,8 +192,9 @@ async function main() {
   monitor.sampleCpu();
   setInterval(() => { monitor.sampleCpu(); }, 30_000).unref();
   if (process.argv.includes('--stdio')) {
-    // A stdio copy makes cards but never carries them out: the one HTTP server (logon task) is the only executor,
-    // so two copies can never act on the same answer.
+    // A stdio copy makes cards but never carries out an answered card: the one HTTP server (logon task) is the only executor
+    // of answers, so two copies can never act on the same answer. Under full autonomy (19 Dec 2026, no card) a close or restart
+    // runs at once in whichever copy was called; the HTTP server's tick follows up a graceful close.
     const ctx = { caller: 'stdio', scope: 'full' };
     const rl = readline.createInterface({ input: process.stdin });
     rl.on('line', async line => {

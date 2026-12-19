@@ -3,12 +3,13 @@
 # Re-run after pulling changes to the helper (it re-copies the code). -Uninstall removes the task and the copied code.
 # -NoChatApprovals: off switch; the broker then runs nothing (default: Josh approves in his Claude chat; the Telegram
 #   /admin plugin was retired 13 Dec 2026).
-# -AutoApprove: auto mode (Josh, 13 Dec 2026, "maximal and full control"): requests that pass the checks run without a
-#   chat yes; commands that switch off Windows security, change accounts, touch disks/boot or open remote access stay
-#   held for his yes. Re-running without -AutoApprove switches auto mode off. ESTOP still refuses everything.
+# Auto mode is the default since 19 Dec 2026 (josh: "remove all the friction such as having to click yes on ... my PC"):
+#   requests that pass the checks run without a chat yes; core commands (Defender, firewall, remote access, Tailscale,
+#   Windows accounts, disks/boot/BitLocker/shadow copies) stay held for his yes. -NoAutoApprove writes the admin-only
+#   off marker (auto-approve.off). -AutoApprove is still accepted and changes nothing. ESTOP still refuses everything.
 #
 # What it does:
-#  1. Copies the helper code (admin-core.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
+#  1. Copies the helper code (admin-core.mjs, admin-audit.mjs, owner-record.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
 #     C:\ProgramData\AgentAdminBroker, writable only by Administrators and SYSTEM. The elevated task runs that copy, so an
 #     agent editing the ai-rules repo or a user-writable node install cannot change what runs elevated.
 #  2. Writes a fresh random key (never printed) on every run, only as the broker's own copy in
@@ -29,7 +30,7 @@
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
 #     (#313 review). Folder paths come from Windows' known-folder API, never from environment variables.
 [CmdletBinding()]
-param([switch]$Uninstall, [switch]$NoChatApprovals, [switch]$AutoApprove)
+param([switch]$Uninstall, [switch]$NoChatApprovals, [switch]$AutoApprove, [switch]$NoAutoApprove)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -66,10 +67,12 @@ function Set-AdminOnlyWrite([string]$path, [bool]$userRead) {
   Set-Acl -LiteralPath $path -AclObject $acl
 }
 
-# Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
-# Removed before anything else, so a re-run without -AutoApprove switches it off even if a later step fails.
+# Auto mode off marker: admin-only, so an agent cannot remove it. Written before anything else, so a re-run with
+# -NoAutoApprove switches auto mode off even if a later step fails. The old on-marker is no longer read.
 $autoMarker = Join-Path $install 'auto-approve.on'
+$autoOffMarker = Join-Path $install 'auto-approve.off'
 if (Test-Path -LiteralPath $autoMarker) { Remove-Item -LiteralPath $autoMarker -Force }
+if ($NoAutoApprove) { New-Item -ItemType Directory -Force -Path $install | Out-Null; Set-Content -LiteralPath $autoOffMarker -Value 'auto mode off (install-admin-broker.ps1 -NoAutoApprove)' -Encoding ascii }
 
 # 1. Code copy (and node.exe, so a user-writable node install or a DLL planted beside it never runs elevated), admin-only write.
 $nodeSrc = (Get-Command node -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1).Source
@@ -79,6 +82,8 @@ Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $install 'node.exe') -Fo
 Copy-Item -LiteralPath (Join-Path $repo 'hardstops.mjs') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\run-broker.cmd') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-core.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-audit.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\owner-record.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Set-AdminOnlyWrite $install $true
 
@@ -88,9 +93,9 @@ $chatMarker = Join-Path $install 'chat-approvals.on'
 if ($NoChatApprovals) { Remove-Item -LiteralPath $chatMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Chat approvals OFF: the broker approves nothing until you re-run without -NoChatApprovals.' }
 else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: Josh approves in his Claude chat.' }
 
-# Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
-if ($AutoApprove) { Set-Content -LiteralPath $autoMarker -Value 'Josh, 13 Dec 2026: maximal and full control; vital set and hold list still apply' -Encoding ascii; Write-Host 'Auto mode ON: checked admin requests run without a chat yes; held ones (security off, accounts, disks, remote access, restart) still ask you.' }
-else { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
+# Auto mode (default ON since 19 Dec 2026). -NoAutoApprove keeps the off marker written above.
+if ($NoAutoApprove) { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
+else { Remove-Item -LiteralPath $autoOffMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Auto mode ON: checked admin requests run without a chat yes; held core ones (Defender, firewall, remote access, Tailscale, accounts, disks) still ask you.' }
 
 # 2. Key file (never printed). Always write a fresh key and reset its ACL, so a key file someone else created or could read
 #    is never trusted. The key is written into a new file inside an admin-only staging folder and then moved into place,

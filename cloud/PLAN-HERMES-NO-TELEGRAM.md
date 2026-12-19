@@ -1,4 +1,6 @@
-# Hermes Cloud: no Telegram approvals, no confirm codes, no automatic rollback
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step; since 19 Dec 18:09 AWST (JOSA-993) any chat he uses, Telegram included, takes his approval through `channel_approval.py`. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current verified-account approvals.
+
+# Hermes Cloud: December 12 confirm-code retirement plan
 
 Approved by Josh on 12 Dec 2026 in the Claude app:
 - 09:44 AWST, decision card "What should happen with Hermes's confirm codes now?", option "No Telegram, no rollback".
@@ -16,19 +18,14 @@ Josh never sends anything himself.
 ## TASK
 
 Josh approved this change on 12 Dec 2026 in the Claude app (quotes above; relayed from the PC by an agent).
-Telegram is no longer an approval route for anything. Do exactly this:
+The following steps record the historical plan.
 
 1. Back up `/opt/data/scripts/preflight_rollback.py` and every config, skill or instruction file you change to
    `/opt/data/backups/<name>.before-HERMES-NO-TELEGRAM`, and report each path.
 2. Retire the confirm-code and rollback system: config changes apply directly once approved, with the backup
    kept as the manual undo. No rollback timer is armed, `tick()` never restores on its own, and no
    `Confirm PLAN-...` code is ever asked for. Leave the `restore` command working so a person can undo by hand.
-3. Where a step still needs Josh (hook scripts, hardstops, guard files, hard-line list), the approval comes
-   from whatever agent he is talking to at the time (Josh, 12 Dec 2026: "For approval… it should be whatever
-   agent I am talking to!"). If he is talking to you directly, ask him there. Otherwise accept his approval
-   relayed from the PC route (`approve-cloud.ps1` / `--operator-proof`, or the cloud inbox): his exact words,
-   time, chat, target and scope, bound to the current run ID, request ID and execution generation. Never send
-   him a separate Telegram request for work he started elsewhere.
+3. Use the [Agent contract](../AGENT-CONTRACT.md#rules) for current review and deployment authority. Reserve originating-chat approvals for hard-line decisions. Telegram is a one-way urgent pager.
 4. Rules syncs to the managed block in `SOUL.md` need no approval and arm nothing.
 5. After any applied change, send one short informational line (no question, no code), e.g.
    `Applied PLAN-X; backup at /opt/data/backups/...`.

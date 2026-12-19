@@ -1,0 +1,13 @@
+# /etc/systemd/system/ai-rules-cloud-pull.timer
+# Enable: systemctl enable --now ai-rules-cloud-pull.timer
+[Unit]
+Description=Pull shared agent rules every 15 minutes (24/7, independent of the PC)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

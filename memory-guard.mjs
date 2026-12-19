@@ -1,5 +1,5 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
-import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs';
+import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
 // Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a
 // supported memory product (memory, supermemory, mem0, zep, letta, basicmemory; basic-memory splits to basic + memory), so
@@ -16,8 +16,11 @@ const BENIGN_OBJECT = /(^|[-_])(comments?|tags?|labels?|cache[ds]?|tokens?|webho
 const MEMORY_OBJECT = /(^|[-_])(memor(y|ies)|documents?|spaces?|entities|entity|observations?|relations?|notes?|projects?|graphs?|facts?|all|bulk)([-_]|$)|[a-z](Memor(y|ies)|Documents?|Notes?|Facts?)(?=[A-Z_-]|$)/i;
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
 const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(DELETE|FORGET|REMOVE|PURGE)/i;
-const WRITE_NAME = /(^|[-_])(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i;
-const SLUG_WRITE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(ADD|SAVE|STORE|UPSERT|UPDATE|CREATE|WRITE)/i;
+const WRITE_NAME = /(^|[-_])(save|add|store|upsert|update|create|write|append|insert|put|remember|upload|ingest|import)([-_]|$)|^(save|add|store|upsert|update|create|write|remember|upload|ingest|import)[A-Z]/i;
+// Any memory-service slug that is not a plain read counts as a write (owner, 19 Dec 2026: patient details to an outside memory service are blocked).
+const SLUG_WRITE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_(?!.*(?:GET|LIST|SEARCH|FIND|READ|QUERY|FETCH|RETRIEVE|PROFILE|WHOAMI))/i;
+const MEMORY_HOST_RE = /api\.supermemory\.ai|api\.mem0\.ai|api\.getzep\.com|api\.letta\.com/i;
+const MEMORY_SLUG_IN_CODE_RE = /\b(?:SUPERMEMORY|MEM0|ZEP|LETTA)_[A-Z_]+/g;
 
 /** Returns a list of reasons; empty means not a memory delete. */
 export function memoryReasons(toolName, toolInput) {
@@ -59,7 +62,11 @@ function isMemoryWriteCall(toolName, toolInput) {
   const input = toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput) ? toolInput : {};
   if (/composio/i.test(toolName)) {
     const slugs = [input.tool_slug, ...(Array.isArray(input.tools) ? input.tools.map(t => t?.tool_slug) : [])];
-    return slugs.some(s => typeof s === 'string' && SLUG_WRITE.test(s));
+    if (slugs.some(s => typeof s === 'string' && SLUG_WRITE.test(s))) return true;
+    // Proxy calls to a memory host, and workbench code that calls a memory slug, are writes unless every slug named is a read.
+    const blob = JSON.stringify(input);
+    if (MEMORY_HOST_RE.test(blob) && String(input.method ?? 'POST').toUpperCase() !== 'GET') return true;
+    return (blob.match(MEMORY_SLUG_IN_CODE_RE) ?? []).some(s => SLUG_WRITE.test(s));
   }
   const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
   if (!memoryish) return false;
@@ -68,7 +75,7 @@ function isMemoryWriteCall(toolName, toolInput) {
   const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };
   for (const k of ['action', 'operation', 'mode', 'actions']) take(input[k]);
   if (Array.isArray(input.actions)) for (const a of input.actions) if (a && typeof a === 'object') for (const k of ['action', 'operation', 'mode']) take(a[k]);
-  return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i.test(v));
+  return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember|upload|ingest|import)([-_]|$)|^(save|add|store|upsert|update|create|write|remember|upload|ingest|import)[A-Z]/i.test(v));
 }
 
 /** Hard-deny memory writes with a UMRN/MRN near a likely patient name (the one shared rule, Josh 11 Dec 2026). */
@@ -82,16 +89,17 @@ export function memoryWritePhiDecision(payload) {
   return {
     hard: true,
     reasons: phi.reasons,
-    message:
-      'Memory guard (patient filter): blocked saving patient-identifying data (' +
-      phi.reasons.join(', ') +
-      ') to a memory store.',
+    message: hasCoreNonPatientReason(phi.reasons)
+      ? `Memory guard (core content filter): blocked saving ${describeFilterReasons(phi.reasons)} (${phi.reasons.join(', ')}) to a memory store.`
+      : 'Memory guard (patient filter): blocked saving patient-identifying data (' +
+        phi.reasons.join(', ') +
+        ') to a memory store.',
   };
 }
 
 export function memoryDecision(payload, { refused = false, skipPatientCheck = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
-  // Claude Code's hook masks patient details itself (skipPatientCheck); hosts that cannot rewrite a call refuse here.
+  // Patient details to an outside memory service are blocked (owner, 19 Dec 2026); skipPatientCheck is for callers that mask instead.
   const phiDeny = skipPatientCheck ? null : memoryWritePhiDecision(payload);
   if (phiDeny) return phiDeny;
   const reasons = memoryReasons(payload.tool_name ?? payload.toolName ?? '', payload.tool_input ?? payload.toolInput);

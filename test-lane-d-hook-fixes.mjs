@@ -223,7 +223,8 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
     ['CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart', 'C:/Temp'],
     ['WARD_ALLOW_PUSH=1 gh pr merge 1 --repo https://github.com/BigSimmo/ai-rules', 'C:/Users/joshs/ai-rules'],
   ]) {
-    const r = runHook(file, [], envelope(cmd, { cwd }));
+    // JOSA-999 I89: the WARD_ALLOW_PUSH merge ceremony is the pre-19-Dec rule, kept as HARDSTOPS_STRICT=1 (the one-step undo).
+    const r = runHookEnv(file, [], envelope(cmd, { cwd }), { HARDSTOPS_STRICT: '1' });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
     assert.equal(denied(r), false, `Codex must allow approved first-token override: ${cmd}`);
   }
@@ -233,7 +234,7 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
     ['hermes gateway stop', 'C:/Temp'], // Josh, 13 Dec 2026 (batch A): a plain restart is allowed any time; stop still needs the override
     ['echo ok && WARD_ALLOW_PUSH=1 gh pr merge 1 --repo https://github.com/BigSimmo/ai-rules', 'C:/Users/joshs/ai-rules'],
   ]) {
-    const r = runHook(file, [], envelope(cmd, { cwd }));
+    const r = runHookEnv(file, [], envelope(cmd, { cwd }), { HARDSTOPS_STRICT: '1' });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
     assert.ok(denied(r), `Codex must deny unapproved/later-line override: ${cmd}`);
     const parsed = JSON.parse(r.stdout.trim());
@@ -341,7 +342,8 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
 
   // -EncodedCommand destructive & push-to-main & undecodable blocked; benign decoded allowed
   assert.equal(decide(`powershell -EncodedCommand ${psB64('Remove-Item -Recurse -Force D:\\secrets\\a.txt')}`, { tool: 'PowerShell' }), 'deny');
-  assert.equal(decide(`pwsh -ec ${psB64('rm -rf D:/Repos/Ward-Flow')}`, { tool: 'PowerShell' }), 'deny');
+  // The local-only D:/Ward Flow root is a protected root (whole git checkouts are protected too).
+  assert.equal(decide(`pwsh -ec ${psB64('rm -rf "D:/Ward Flow"')}`, { tool: 'PowerShell' }), 'deny');
   assert.equal(decide('powershell -enc $payloadVar', { tool: 'PowerShell' }), 'deny');
   assert.equal(decide(`powershell -e ${psB64('Write-Host "ok"')}`, { tool: 'PowerShell' }), 'allow');
   const pushEnc = runHookEnv(hook, ['guard', 'claude'], envelope(`powershell -enc ${psB64('git push --force origin main')}`, { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
@@ -357,21 +359,25 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
 
   // Extended path prefixes \\?\ and \\.\
   assert.equal(decide('Remove-Item -Force \\\\?\\D:\\secrets\\a.txt', { tool: 'PowerShell' }), 'deny');
-  assert.equal(decide('Remove-Item -Recurse \\\\.\\D:\\Repos\\Ward-Flow', { tool: 'PowerShell' }), 'deny');
+  assert.equal(decide('Remove-Item -Recurse \\\\.\\D:\\Backups\\old', { tool: 'PowerShell' }), 'deny');
   const extGuard = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ toolCall: { name: 'write_file', args: { Path: '\\\\?\\D:\\secrets\\x.env' } } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
   assert.ok(adapterDenied(extGuard), 'Extended path write_file to D:\\secrets must be denied');
 
   // .unlink(, .rmdir(, fs.rm(, fs.promises.rm(, fs.promises.writeFile(
   for (const codeCmd of [
     'python -c "from pathlib import Path; Path(\'D:/secrets/a.txt\').unlink()"',
-    'python -c "from pathlib import Path; Path(\'D:/Repos/Ward-Flow\').rmdir()"',
+    'python -c "from pathlib import Path; Path(\'D:/Archive/old\').rmdir()"',
     'node -e "import fs from \'node:fs\'; fs.rm(\'D:/secrets/a.txt\', () => {})"',
-    'node -e "import fs from \'node:fs\'; fs.promises.rm(\'D:/Repos/Ward-Flow\', {recursive:true})"',
+    'node -e "import fs from \'node:fs\'; fs.promises.rm(\'D:/Backups/old\', {recursive:true})"',
   ]) {
     assert.equal(decide(codeCmd, { tool: 'Bash' }), 'deny', codeCmd);
   }
-  const guardWrite = runHookEnv(hook, ['guard', 'claude'], envelope('node -e "import fs from \'node:fs\'; fs.promises.writeFile(\'C:/Users/joshs/ai-rules/protect-ward-flow.mjs\', \'x\')"', { tool: 'Bash' }), { HERMES_ESTOP_PATH: estopFile });
-  assert.match(guardWrite.stdout, /"permissionDecision":"ask"/, 'fs.promises.writeFile to guard file must trigger guard gate');
+  // 19 Dec 2026 guard strip: the guard-file ask applies only under HARDSTOPS_STRICT=1 (the one-step undo).
+  const guardCmd = envelope('node -e "import fs from \'node:fs\'; fs.promises.writeFile(\'C:/Users/joshs/ai-rules/protect-ward-flow.mjs\', \'x\')"', { tool: 'Bash' });
+  const guardWrite = runHookEnv(hook, ['guard', 'claude'], guardCmd, { HERMES_ESTOP_PATH: estopFile, HARDSTOPS_STRICT: '1' });
+  assert.match(guardWrite.stdout, /"permissionDecision":"ask"/, 'fs.promises.writeFile to guard file must trigger guard gate under HARDSTOPS_STRICT=1');
+  const guardWriteDefault = runHookEnv(hook, ['guard', 'claude'], guardCmd, { HERMES_ESTOP_PATH: estopFile, HARDSTOPS_STRICT: '' });
+  assert.doesNotMatch(guardWriteDefault.stdout, /"permissionDecision":"(?:ask|deny)"/, 'guard-file write is not asked by default');
 });
 
 test('5f: inspect variants independently so a sub-64k main-push is still denied when joining would exceed the bound', t => {

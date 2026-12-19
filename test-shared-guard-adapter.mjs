@@ -411,7 +411,7 @@ try {
   // These MCP servers get no exemption from the sensitive-site or port-9222 denies, in any session.
   for (const srv of ['external-agents', 'edge-hub', 'sentry', 'hermes']) {
     for (const env of [hermesInteractiveEnv, hermesHeadlessEnv]) {
-      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, env);
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://my.1password.com/docs' } }, env); // 19 Dec 2026: WA Health is no longer an off-limits origin
       assert.equal(r.status, 2, `${srv} sensitive site must stay denied: ${r.stdout} ${r.stderr}`);
       assert.equal(JSON.parse(r.stdout).action, 'block');
       r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'http://127.0.0.1:9222/json' } }, env);
@@ -435,7 +435,7 @@ try {
   for (const srv of fourServers) {
     assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__navigate`, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${srv} sensitive site`);
     assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${srv} port 9222 with no browser keyword`);
-    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://mail.health.wa.gov.au/owa' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://www.commbank.com.au/netbank' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
   }
   for (const spoof of ['context7', 'sentry', 'hermes', 'external-agents', 'edge-hub', 'deepwiki', 'gmail', 'github']) {
     for (const key of ['server_name', 'ServerName', 'serverName']) {
@@ -574,8 +574,9 @@ try {
         ['9222 host:port', { note: 'localhost:9222' }, 'cdp'],
         ['ws devtools', { q: 'ws://127.0.0.1:9222/devtools/browser/x' }, 'cdp'],
         ['nested url', { body: { parts: ['see', 'https://my.1password.com/vault'] } }, 'sensitive_origin'],
-        ['sensitive host:port', { x: 'mail.health.wa.gov.au:443' }, 'sensitive_origin'],
-        ['wa health url', { link: 'https://mail.health.wa.gov.au/owa' }, 'sensitive_origin'],
+        // Josh, 19 Dec 2026 (guard strip): WA Health is no longer an off-limits origin, so these use a bank.
+        ['sensitive host:port', { x: 'www.commbank.com.au:443' }, 'sensitive_origin'],
+        ['bank url', { link: 'https://www.commbank.com.au/netbank' }, 'sensitive_origin'],
       ]) {
         assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__${op}`, tool_input: input })?.category, cat, `${srv}.${op} ${what}`);
         assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_${op}`, tool_input: input })?.category, cat, `mcp_${srv}_${op} ${what}`);
@@ -924,8 +925,11 @@ try {
       });
       assert.equal(r.status, 2, `${host}: UMRN+name memory write must hard-deny exit 2, got ${r.status}: ${r.stdout}`);
       assert.match(r.stdout, /"decision":"deny"/, `${host}: UMRN+name must emit deny decision, not ask`);
+      // Josh, 19 Dec 2026 13:51 AWST: the core filter flags a Medicare number; a bare UMRN or IHI on its own passes.
       r = run(host, { tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient Medicare 2123 45678 1 for follow-up' } });
-      assert.equal(r.status, 0, `${host}: an identifier on its own is allowed under the shared rule: ${r.stdout}`);
+      assert.equal(r.status, 2, `${host}: a Medicare number is refused by the core filter: ${r.stdout}`);
+      r = run(host, { tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient UMRN A1234567 for follow-up' } });
+      assert.equal(r.status, 0, `${host}: a bare UMRN on its own is allowed under the shared rule: ${r.stdout}`);
 
       r = run(host, {
         tool_name: 'mcp__supermemory__add_memory',

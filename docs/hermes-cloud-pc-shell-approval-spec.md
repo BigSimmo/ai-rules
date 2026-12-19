@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 # Hermes Cloud PC shell: approve every risky command (spec, 12 Dec 2026)
 
 Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, pc-shell-gate.config.default.json,
@@ -106,7 +108,7 @@ a fix and appears here.
 | `cloud-handoff-receiver` | The local cloud-to-PC hand-off receiver (loopback HTTP) and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC | gate | The receiver starts workers with `originEnv()` (a hand-off with no creator counts as Hermes Cloud's); OpenClaw targets get Cloud-origin hand-offs marked and refuse only a vital-set or unreadable task, as for `openclaw-node` |
 | `crosswalk` | A Crosswalk task or post `for` a PC agent, including `crosswalk_peek.py` pick-ups | gate | Same as Paperclip. Board work counts as Hermes Cloud's unless its creator is Josh; a relay chain written inside the task is never trusted |
 | `hermes-local-handoff` | Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the `hermes_ask` bridge | gate | Hermes' session origin names Hermes Cloud: commands go to the card |
-| `hermes-bridge` | A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on | gate | Counted as Hermes Cloud's when the sender or relay chain names it; Telegram is never an approval route |
+| `hermes-bridge` | A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on | gate | Counted as Hermes Cloud's when the sender or relay chain names it; the [Agent contract](../AGENT-CONTRACT.md#rules) governs verified owner approvals |
 | `openclaw-node` | Hermes Cloud hands work to OpenClaw, whose Windows node runs commands here (`tools.exec`) | refuse | The node cannot show the card, so Cloud-origin raw exec on it is refused and OpenClaw stays off the relay list. Cloud-origin tasks handed to OpenClaw by the PC launchers run marked and are refused only for a vital-set request (Josh, 13 Dec 2026 03:49Z card; see Origin marking below). The hosted gateway path is still open: its plugin check, once deployed, refuses only vital-set or unreadable commands and lets other commands run |
 | `other-agents` | Hermes Cloud asks Grok Bot, Antigravity, Gemini or Copilot on the PC, directly or through the bridge launcher | gate | The same shell guard |
 | `handoff-data` | Hand-off files and notes: the Hermes Cloud inbox folder, `drive-store` handoff and receive, Notion tasks, Supermemory notes, `dispatch-cloud.ps1` replies | gate | Data only; an agent that acts on one is doing Hermes Cloud's work and its commands go to the card |

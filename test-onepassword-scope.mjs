@@ -71,8 +71,10 @@ const DENY_TOOLS = [
 for (const [name, tool] of DENY_TOOLS) check(`denies tool ${name}`, () => assert.equal(verdict(call(tool, { vault: 'Agent Browser Logins', item: 'x', ServerName: '1password', ToolName: 'get_item' })), 'deny'));
 
 check('mixed server claims are denied', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x', server_name: 'other' })), 'deny'));
-check('default (no opt-in) still denies where the host cannot ask', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' }), { canAsk: false }), 'deny'));
-check('default (no opt-in) still asks where the host can ask', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' }), { canAsk: true }), 'ask'));
+// Josh, 19 Dec 2026 (guard strip): a scoped non-Personal-vault read is allowed on every host without asking; anything else still asks or is refused.
+check('default (no opt-in) allows a named non-Personal vault read', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' }), { canAsk: false }), 'allow'));
+check('default (no opt-in) still denies Personal where the host cannot ask', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), { canAsk: false }), 'deny'));
+check('default (no opt-in) still asks for Personal where the host can ask', () => assert.equal(verdict(call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), { canAsk: true }), 'ask'));
 check('opt-in does not relax shell op read', () => assert.equal(verdict(call('Bash', { command: 'op read op://Agent Browser Logins/x/password' })), 'deny'));
 check('opt-in does not relax sensitive origins', () => assert.equal(verdict(call('mcp__chrome-devtools-mcp__navigate_page', { url: 'https://my.1password.com' })), 'deny'));
 
@@ -84,8 +86,8 @@ function runHook(host, payload, args = ['guard']) {
 check('codex hook allows a named non-Personal vault read', () => assert.equal(runHook('codex', call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' })), 'allow'));
 check('codex hook denies Personal', () => assert.equal(runHook('codex', call('mcp__1password__get_item', { vault: 'Personal', item: 'x' })), 'deny'));
 check('codex hook denies a call with no vault', () => assert.equal(runHook('codex', call('mcp__1password__get_item', { item: 'x' })), 'deny'));
-check('claude hook still asks (no opt-in)', () => assert.equal(runHook('claude', { ...call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' }), permission_mode: 'default' }), 'ask'));
-check('claude bypass mode still denies', () => assert.equal(runHook('claude', { ...call('mcp__1password__get_item', { vault: 'Agent Browser Logins', item: 'x' }), permission_mode: 'bypassPermissions' }), 'deny'));
+check('claude hook still asks for Personal (no opt-in)', () => assert.equal(runHook('claude', { ...call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), permission_mode: 'default' }), 'ask'));
+check('claude bypass mode still denies Personal', () => assert.equal(runHook('claude', { ...call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), permission_mode: 'bypassPermissions' }), 'deny'));
 
 console.log(`test-onepassword-scope: ${passed} passed, ${failed} failed (total ${passed + failed})`);
 process.exit(failed ? 1 : 0);

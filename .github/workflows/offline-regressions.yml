@@ -25,6 +25,14 @@ jobs:
           node-version: "22"
       - name: Guard decisions from synthetic inputs
         run: node --test tests/regression/test-offline-guards.mjs
+      - name: GitHub App token helper
+        run: node --test scripts/test-github-app-token.mjs
+      - name: gh-agent wrapper
+        run: node --test scripts/test-gh-agent.mjs
+      - name: Repo gate self-approval test (offline)
+        run: python -B scripts/repo_gate_test.py --offline
+      - name: Repo ruleset apply (mocked gh, dry-run, idempotency, backup and undo)
+        run: python -B scripts/test_repo_ruleset_apply.py
       - name: SQLite concurrency with synthetic records
         run: python -I -B tests/regression/run_suite3_sqlite.py
       - name: Offline tooling and metadata fixtures

@@ -82,6 +82,10 @@ export function guardDecision(payload, { host = 'claude', env = process.env, pat
 
   const origin = originForPayload(payload, env);
   if (!origin.cloud) return { decision: 'allow' };
+  // Josh, 19 Dec 2026 (guard strip): work that came from Hermes Cloud or OpenClaw cloud gets the same core checks as any other
+  // origin (hardstops, ESTOP, mail, patient filter ...), so the extra cloud-only list and approval card below are skipped.
+  // HARDSTOPS_STRICT=1 (the one-step undo) restores them. The gate rule above still applies to every origin.
+  if (String(env?.HARDSTOPS_STRICT ?? '').trim() !== '1') return { decision: 'allow' };
   const route = host === 'hermes' ? 'hermes-local' : host;
   const signal = origin.signal ?? 'marked';
 

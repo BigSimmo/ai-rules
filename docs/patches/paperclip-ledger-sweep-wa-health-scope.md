@@ -1,6 +1,6 @@
 # PC Hermes ledger sweep: narrow WA Health label exception (draft, 12 Dec 2026)
 
-Status: **draft, not installed.** Guard change, so Josh merges it and installs it. Don't live-sync it.
+Status: **draft, not installed.** Follow the [Agent contract](../../AGENT-CONTRACT.md#rules) for PR review and any later live installation.
 
 ## What blocked JOSA-317
 

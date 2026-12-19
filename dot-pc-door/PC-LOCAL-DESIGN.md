@@ -2,8 +2,8 @@
 
 Status: installed and live on Josh's PC (verified 17 Dec 2026). `pc-local-owner` (`127.0.0.1:8751`,
 scheduled task `PC_Local_Owner`, `server.py --mode owner`) and `pc-local-dot` (`127.0.0.1:8750`) are
-installed and enforcing `401` auth; future edits to the guarded door still require Josh's own words,
-and gateway deploys still require his yes. Original design note (14 Dec 2026) preserved below.
+installed and enforcing `401` auth; future edits to the guarded door go through a reviewed PR with backup, one-step undo and verify,
+and gateway deploys follow the same rule. Original design note (14 Dec 2026) preserved below.
 
 ## The answer
 

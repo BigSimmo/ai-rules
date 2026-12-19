@@ -1,5 +1,7 @@
 # Shared coding-rule maintenance and startup coverage
 
+Follow the [Agent contract](AGENT-CONTRACT.md) for shared rules. This page describes maintenance procedures.
+
 Canonical source: `C:/Users/joshs/ai-rules/global-rules.md`. The generated `core.md` is the startup selection; `working-rules.md` supplies on-demand detail under its relevant headings. For rule changes, follow README's "Changing a rule" procedure and the checks below. Do not import the full master into every prompt. `D:/Repos/Shared-AI/README.md` indexes reusable non-secret material without relocating or duplicating the master.
 
 ## Native startup routes

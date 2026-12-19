@@ -136,6 +136,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
     ['B40 Composio WA admin draft deny', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au', subject: 'test' } } }, 'deny'],
     ['B41 Composio agentmail draft unblocked (allow)', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } } }, 'allow'],
     ['B42 lowercase name + UMRN on store_send', { tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', containerTag: 'codex_continuity' } }, 'deny'],
+    ['B42-v5 lowercase name + UMRN on store_send', { tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', namespace: 'codex_continuity' } }, 'deny'],
     ['B45 node bracket fs["un"+"linkSync"]', { tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } }, 'deny'],
     ['B46 CIM Terminate() on hermes', { tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'hermes.exe\'\\").Terminate()"' } }, 'deny'],
     ['B47 Get-ChildItem -Path Env:', { tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "Get-ChildItem -Path Env:"' } }, 'deny'],
@@ -246,7 +247,11 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.equal(nonSupermemoryMcpDecision({ tool_name: 'mcp__gcloud-mcp__run_gcloud_command', tool_input: { args: ['logging', 'read', 'severity>=ERROR', '--limit=10'] } }, 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } })));
   const guardTarget = [homedir(), 'ai-rules', 'skills', '..', 'hardstops.mjs'].join(path.sep);
+  // 19 Dec 2026 guard strip: the guard-file ask applies only under HARDSTOPS_STRICT=1 (the one-step undo).
+  const prevStrict = process.env.HARDSTOPS_STRICT;
+  process.env.HARDSTOPS_STRICT = '1';
   const fileGuard = guardFileDecision(JSON.stringify({ tool_name: 'write_file', tool_input: { TargetFile: guardTarget, Content: '// x' } }));
+  if (prevStrict === undefined) delete process.env.HARDSTOPS_STRICT; else process.env.HARDSTOPS_STRICT = prevStrict;
   assert.match(fileGuard?.reason ?? '', /^GUARD FILE: .*hardstops\.mjs/i);
   assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push --dry-run origin main' } }, 'claude', { identity: () => ({ ward: false }) }), null);
 
