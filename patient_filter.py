@@ -710,6 +710,10 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
         if not m:
             continue
         words = [m.group(2)] if m.group(1) else [m.group(3), m.group(4)]
+        # Two words count as a name when both start in the same case ("jane citizen", "Jane Citizen"); a mixed pair such
+        # as "Ticket mentions" is ordinary prose.
+        if not m.group(1) and m.group(3)[0].isupper() != m.group(4)[0].isupper():
+            continue
         if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?:u?mrn|urn|dob)', w, re.I) for w in words):
             out.append((st, en))
     return out

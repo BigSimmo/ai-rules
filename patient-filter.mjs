@@ -592,6 +592,9 @@ function labelledUmrnAfterNameSpans(text, labelledSpans) {
     const m = NAME_BEFORE_LABEL_RE.exec((from === 0 ? '\n' : '\u0001') + text.slice(from, st));
     if (!m) continue;
     const words = m[1] ? [m[2]] : [m[3], m[4]];
+    // Two words count as a name when both start in the same case ("jane citizen", "Jane Citizen"); a mixed pair such
+    // as "Ticket mentions" is ordinary prose.
+    if (!m[1] && /[A-Z]/.test(m[3][0]) !== /[A-Z]/.test(m[4][0])) continue;
     if (words.every((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) out.push([st, en]);
   }
   return out;
