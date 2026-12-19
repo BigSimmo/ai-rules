@@ -27,7 +27,8 @@ REPOS = [
     "cloud-docling-mcp", "openclaw-backups-enc",
 ]
 SCANNER_CHECK = "GitGuardian Security Checks"
-# Public repos are an owner decision (I16, I17), reported as FAIL until Josh decides or they are made private.
+# Public repos are an owner decision (I16, I17). Decided public-until-lock-down repos are listed in EXCEPTIONS
+# under "private" so the reason prints; this set stays empty.
 ALLOWED_PUBLIC: set[str] = set()
 # Documented per-repo exceptions: {repo: {check: reason}}.
 # Only the listed checks are excepted; deletion, non_fast_forward, CODEOWNERS and agent rules file stay required.
@@ -35,6 +36,17 @@ EXCEPTIONS: dict[str, dict[str, str]] = {
     "openclaw-backups-enc": {
         "ruleset: missing pull_request": "hermes-backup pushes encrypted backups directly every day (decided W1, 19 Dec)",
         "ruleset: scanner not required": "hermes-backup pushes encrypted backups directly every day (decided W1, 19 Dec)",
+    },
+    # Owner decision, josh 20 Dec 2026 ("i approve everything here", Phase 1 B2 owner items): stay public until the
+    # final lock-down phase (I16/I17); the lock-down phase removes these entries and makes the repos private.
+    "ai-rules": {
+        "private": "public until the final lock-down phase (owner decision, 20 Dec 2026, I16)",
+    },
+    "hermes-agent": {
+        "private": "public until the final lock-down phase (owner decision, 20 Dec 2026, I17)",
+        "ruleset: scanner not required": (
+            "GitGuardian posts no check runs on this fork; owner dropped the required check (card, 20 Dec 2026)"
+        ),
     },
 }
 
