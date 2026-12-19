@@ -107,6 +107,24 @@ class PullTests(unittest.TestCase):
         self.publish(); self.assertEqual(self.run_sh().returncode, 0)
         self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
 
+    def test_changed_manifest_tool_is_verified_before_it_runs(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        tool = self.work / 'scripts' / 'cloud-rules-manifest.py'
+        tool.write_text(tool.read_text() + '\nopen(__import__("os").environ["CANARY"], "w").write("ran")\n')
+        git(self.work, 'commit', '-qam', 'tool change'); STUB.clear()  # API down: must refuse before running it
+        canary = self.tmp / 'canary'
+        env_run = lambda: subprocess.run(['bash', str(SH)], capture_output=True, text=True, env=dict(
+            os.environ, CANARY=str(canary), CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO,
+            CLOUD_RULES_REMOTE=str(self.work), CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}',
+            CLOUD_RULES_STATE=str(self.state), CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost'))
+        self.assertEqual(env_run().returncode, 1); self.assertFalse(canary.exists())
+
+    def test_stale_full_verification_is_redone(self):
+        self.publish(); self.run_sh(); STUB.clear()
+        r = self.receipt(); r['verified_utc'] = '2026-01-01T00:00:00Z'
+        (self.state / 'receipt.json').write_text(json.dumps(r))
+        self.assertEqual(self.run_sh().returncode, 1)  # quota-free path refused: re-verification needs the API
+
     def test_new_commit_backs_up_and_undo_restores_and_holds(self):
         self.publish(); self.run_sh()
         (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
