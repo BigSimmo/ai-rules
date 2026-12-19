@@ -153,7 +153,7 @@ class SinkTests(unittest.TestCase):
     def config(self, root, patient_match="off"):
         src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": patient_match,
                "allowed_buckets": ["BUCKET_1_*", "BUCKET_2_*", "BUCKET_3_*"],
-               "require_source_under": [str(self.drive)]}
+               "require_source_under": [str(self.drive)], "owner_approvals_optional": True}
         if patient_match != "off":
             del src["require_source_under"]
         return {"sources": [src], "cloud_grants": GRANT}
@@ -282,7 +282,9 @@ class OwnerApprovalGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "owner-approved-doc-ids.txt"
             src = {"owner_approved_doc_ids_file": str(f)}
-            self.assertEqual(lcs.load_owner_approvals(src), {})                    # missing file
+            with self.assertRaises(lcs.FailClosed):                                # missing file stops the run
+                lcs.load_owner_approvals(src)
+            self.assertEqual(lcs.load_owner_approvals({**src, "owner_approvals_optional": True}), {})
             f.write_text("# note\n"
                          "zq1\tjosh\t2026-12-19\tprivate\n"
                          "zq2\tjosh\t2026-12-19\tpublic\n"      # public never
@@ -304,8 +306,8 @@ class ApprovalSyncTests(unittest.TestCase):
     def cfg(self, root, approvals_lines=None):
         f = self.base / "owner-approved-doc-ids.txt"
         f.unlink(missing_ok=True)
-        if approvals_lines is not None:
-            f.write_text("\n".join(approvals_lines) + "\n", encoding="utf-8")
+        # None = a present file that lists no exceptions (a MISSING file stops the run: see test_missing_approvals_file_*)
+        f.write_text("\n".join(approvals_lines if approvals_lines is not None else ["# no exceptions"]) + "\n", encoding="utf-8")
         src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": "skip",
                "allowed_buckets": ["BUCKET_1_*", "BUCKET_2_*"], "owner_approved_doc_ids_file": str(f)}
         return {"sources": [src], "cloud_grants": GRANT}
@@ -331,9 +333,11 @@ class ApprovalSyncTests(unittest.TestCase):
         self.go(self.cfg(root, self.LINES), "private", sink)
         got = {t: m for t, m in sink.uploads}
         self.assertEqual(sorted(got), ["T-a1", "T-a2", "T-a5"])    # a3 unlisted, a4 B3, a6 missing phi: never
-        self.assertEqual((got["T-a1"]["bucket"], got["T-a1"]["phi_flags"], "owner_approved" in got["T-a1"]), ("B1", "0", False))
-        self.assertEqual((got["T-a2"]["bucket"], got["T-a2"]["phi_flags"], got["T-a2"]["owner_approved"]), ("B1", "3", "true"))
-        self.assertEqual(got["T-a5"]["bucket"], "B2")
+        for m in got.values():                                     # all admission data rides in the ONE 5th field (5-field limit)
+            self.assertEqual(set(m) - {"title", "source", "origin", "synced_at"}, {"screening"})
+        self.assertEqual(got["T-a1"]["screening"], "c:B1:0")
+        self.assertEqual(got["T-a2"]["screening"], "c:B1:3:owner")
+        self.assertEqual(got["T-a5"]["screening"].split(":")[:2], ["c", "B2"])
         pub = RecordingSink()
         self.go(self.cfg(root, self.LINES), "public", pub)
         self.assertEqual(sorted(t for t, _ in pub.uploads), ["T-a1"])
@@ -381,7 +385,7 @@ class ApprovalSyncTests(unittest.TestCase):
         for n in (0, 2, 4):                                          # new copy up before the old one goes
             self.assertEqual((order[n][0], order[n + 1][0]), ("up", "del")) if n < len(order) - 1 else None
         self.assertEqual(order[0][0], "up")
-        self.assertEqual(sum(1 for o in st["items"].values() if o.get("meta", {}).get("bucket") == "B1"), 2)
+        self.assertEqual(sum(1 for o in st["items"].values() if str(o.get("meta", {}).get("screening", "")).startswith("c:B1:")), 2)
         # a second run continues with the next two; a token cap too small for any item re-sends none
         st, rep = self.go(self.cfg(root, None), "private", RecordingSink(), state=st, refresh_metadata=2)
         self.assertEqual(rep.refreshed, 2)
@@ -454,6 +458,57 @@ class ApprovalSyncTests(unittest.TestCase):
         self.assertNotIn(k, st["items"])
         self.assertEqual(len(st["items"]), 4)
 
+    def test_missing_approvals_file_stops_the_run_with_populated_state(self):
+        # Review 1: a missing/unreadable owner-approved list must NOT mean "no exceptions" (the 10 approved docs would be deleted).
+        rows = [(f"m{i}", B1, 0) for i in range(8)] + [("p1", B1, 3), ("p2", B1, 9)]
+        root = self.catalogue(rows)
+        lines = ["p1\tjosh\t2026-12-19\tprivate", "p2\tjosh\t2026-12-19\tprivate"]
+        st = self.in_cloud(root, lines)
+        before = set(st["items"])
+        cfg = self.cfg(root, lines)
+        Path(cfg["sources"][0]["owner_approved_doc_ids_file"]).unlink()
+        for route in ("private", None):                              # also on the default no-route run
+            sink = RecordingSink()
+            with self.assertRaises(lcs.FailClosed):
+                self.go(cfg, route, sink, state=st, mass=True)
+            self.assertEqual((sink.deletes, sink.uploads, set(st["items"])), ([], [], before))
+        cfg["sources"][0]["owner_approvals_optional"] = True         # explicit opt-out: runs, no exceptions
+        self.go(cfg, "private", RecordingSink(), state=st, mass=True)
+
+    def test_guarded_hard_refusals_stop_above_20_percent_and_run_after_checks(self):
+        rows = [(f"q{i}", B1, 0) for i in range(10)]
+        root = self.catalogue(rows)
+        st = self.in_cloud(root, None)
+        before = set(st["items"])
+        root = self.catalogue([(d, B1, None) for d, _, _ in rows])    # partial label loss: every phi_flags unreadable
+        sink = RecordingSink()
+        with self.assertRaises(lcs.FailClosed):
+            self.go(self.cfg(root, None), "private", sink, state=st)
+        self.assertEqual((sink.deletes, set(st["items"])), ([], before))
+        out = lcs.summary(self.go(self.cfg(root, None), "private", sink, state=st, apply=False)[1], False)
+        self.assertEqual(out["hard_label_deletes_guarded"], 10)
+        st, rep = self.go(self.cfg(root, None), "private", sink, state=st, mass=True)   # --allow-mass-delete
+        self.assertEqual(st["items"], {})
+        # the same loss with a few items (<=20%) goes through; explicit B3 is never guarded
+        rows = [(f"r{i}", B1, 0) for i in range(10)]
+        st = self.in_cloud(self.catalogue(rows), None)
+        root = self.catalogue([("r0", B3, 0), ("r1", B3, 0), ("r2", B3, 0), ("r3", B3, 0)] + rows[4:])
+        st, rep = self.go(self.cfg(root, None), "private", RecordingSink(), state=st)
+        self.assertEqual(self.origins(st), {f"r{i}" for i in range(4, 10)})
+
+    def test_allowed_buckets_applies_in_the_hard_check_with_no_route(self):
+        rows = [(f"b{i}", B1, 0) for i in range(9)] + [("b9", B2, 0)]
+        root = self.catalogue(rows)
+        st = self.in_cloud(root, None)                               # B2 legitimately in the private copy
+        cfg = self.cfg(root, None)
+        cfg["sources"][0]["allowed_buckets"] = ["BUCKET_1_*"]
+        for route in (None, "private"):                              # same outcome with and without a route
+            sink = RecordingSink()
+            st2 = {"items": dict(st["items"])}
+            self.go(cfg, route, sink, state=st2)
+            self.assertNotIn("b9", self.origins(st2), route)
+            self.assertEqual(len(st2["items"]), 9)
+
     def test_dry_run_prints_label_delete_counts_first(self):
         root = self.catalogue([("a1", B2, 0), ("a2", B2, 0), ("a3", B1, 0)])
         st = self.in_cloud(root, None)
@@ -461,6 +516,24 @@ class ApprovalSyncTests(unittest.TestCase):
         out = lcs.summary(rep, False)
         self.assertEqual((out["mode"], out["label_refused_deletes_would_remove"], out["owner_approved_exceptions_loaded"]), ("dry-run", 2, 0))
         self.assertEqual(len(st["items"]), 3)                          # a dry run changes nothing
+
+
+class ScreeningEncodingTests(unittest.TestCase):
+    def test_encoding(self):
+        enc = lcs.encode_screening
+        self.assertEqual(enc({"buckets": [B1], "phi_flags": [0]}), "c:B1:0")
+        self.assertEqual(enc({"buckets": [B2], "phi_flags": [0, 0]}), "c:B2:0")
+        self.assertEqual(enc({"buckets": [B1], "phi_flags": [3], "owner_approved": True}), "c:B1:3:owner")
+        self.assertEqual(enc({"kind": "folder"}), "f:pf")
+        self.assertEqual(enc({"buckets": [B1, B2], "phi_flags": [0]}), "")      # ambiguous: unlabelled
+        self.assertEqual(enc(None), "")
+        self.assertEqual(lcs.admission_metadata({"buckets": [B1], "phi_flags": [0]}), {"screening": "c:B1:0"})
+
+
+class MaxTokensDefaultTests(unittest.TestCase):
+    def test_default_is_the_free_monthly_allowance(self):
+        self.assertEqual(lcs.FREE_MONTHLY_TOKENS, 5_000_000)
+        self.assertIn('"--max-tokens", type=int, default=FREE_MONTHLY_TOKENS', Path(lcs.__file__).read_text(encoding="utf-8"))
 
 
 class RouteConfigTests(unittest.TestCase):
@@ -482,7 +555,7 @@ class RouteConfigTests(unittest.TestCase):
 
 class FolderSourceRuleTests(unittest.TestCase):
     def test_folder_items_carry_screened_label_no_tier(self):
-        self.assertEqual(lcs.admission_metadata({"kind": "folder"}), {"screened": "patient_filter"})
+        self.assertEqual(lcs.admission_metadata({"kind": "folder"}), {"screening": "f:pf"})
         self.assertEqual(lcs.may_publish({"kind": "folder"}, "public", True), (False, "unlabelled_not_public"))
         self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", False), (False, "no_current_grant"))
         self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", True), (True, "ok"))

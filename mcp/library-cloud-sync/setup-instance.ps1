@@ -2,6 +2,8 @@
 # left alone and only checked. Uses the `cf` CLI already signed in on the PC. Built-in storage only (no R2 bucket,
 # no service token), hybrid keyword + meaning search, reranking, query rewrite, and NO public endpoint.
 # Works in Windows PowerShell 5.1 and PowerShell 7.
+# NOTE: this only declares the 5th field `screening` when the instance is CREATED. An existing instance is left alone;
+# adding a field to a live instance may re-index it (cost check for josh first, see README "screening field").
 # Run:  powershell -NoProfile -ExecutionPolicy Bypass -File setup-instance.ps1
 # First check the CLI spelling on this PC:  cf ai-search create --help
 param([string]$Instance = 'josh-private-library', [string]$Namespace = 'default')
@@ -30,7 +32,9 @@ if (-not $cfg) {
       @{ field_name = 'title'; data_type = 'text' },
       @{ field_name = 'source'; data_type = 'text' },
       @{ field_name = 'origin'; data_type = 'text' },
-      @{ field_name = 'synced_at'; data_type = 'text' }
+      @{ field_name = 'synced_at'; data_type = 'text' },
+      # 5th and LAST allowed custom field (AI Search max is 5). Carries all admission data, see README "screening field".
+      @{ field_name = 'screening'; data_type = 'text' }
     )
     public_endpoint_params = @{ enabled = $false }
   } | ConvertTo-Json -Depth 5 -Compress
