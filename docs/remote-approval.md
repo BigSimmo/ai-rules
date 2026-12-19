@@ -12,7 +12,7 @@ unchanged.
 
 1. **Claude Code on the PC, driven from the Claude app (Remote Control).** A thread starts a Remote Control
    session on the PC, or Josh runs `/remote-control` in an open session. When a guard returns "ask" (Backups
-   overwrite, merges of gated PRs, gcloud/Supabase/Railway writes, config changes), Claude Code shows its
+   overwrite, provider writes or config changes under the former policy), Claude Code shows its
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
    tripwire `-Accept`) no longer need Josh's words since 19 Dec 2026 (reviewed PR, backup and undo instead); steps that touch a hard line still need his exact words (or a card tap in the originating chat, see below) first, then the prompt tap runs the step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
