@@ -608,3 +608,60 @@ t('F230: the signed approval also refuses the requester naming itself', () => {
   assert.match(x.reason, /self-approval/);
   assert.equal(m.approve(r.id, KEY, { requestSha256: r.requestSha256, by: 'claude', env: e }).ok, true);
 });
+
+// Josh, 19 Dec 2026 17:51 AWST (plan Q25 "yes, automatic checker", JOSA-953 a): routine commands pass the automatic checker with no
+// wait; only risky ones (security settings, accounts, remote access) wait for a DIFFERENT agent; nobody approves their own request.
+const RISKY = 'Set-NetFirewallProfile -Profile Public -Enabled False';
+const tieredEnv = tag => { const e = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `broker-tier-${tag}`), ADMIN_AUTO_APPROVE: '1', ADMIN_CHAT_APPROVALS: '1' }; mkdirSync(e.HERMES_ADMIN_BROKER_DIR, { recursive: true }); return e; };
+t('tier: a routine command passes the automatic checker with no wait and no second agent', () => {
+  const e = tieredEnv('routine');
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'codex', env: e });
+  assert.ok(r.ok, r.reason);
+  assert.equal(m.autoHoldReason('Restart-Service -Name Spooler'), '');
+  const out = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, true);
+  assert.equal(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e }).ok, false); // already ran
+});
+t('tier: a routine command is refused an agent approval (the checker handles it)', () => {
+  const e = { ...tieredEnv('routine2'), ADMIN_AUTO_APPROVE: '0' };
+  const r = m.createRequest('Restart-Service -Name Spooler', { by: 'codex', env: e });
+  const x = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude', where: 'JOSA-953', env: e });
+  assert.equal(x.ok, false);
+  assert.match(x.reason, /routine/);
+});
+t('tier: a risky command waits, and runs only after a different agent approves it', () => {
+  const e = tieredEnv('risky');
+  const r = m.createRequest(RISKY, { by: 'codex', env: e });
+  assert.ok(r.ok, r.reason);
+  assert.ok(m.autoHoldReason(RISKY));
+  assert.deepEqual(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).filter(o => o.id === r.id), []); // waits: nothing runs
+  assert.match(m.requestState(r.id, e).state, /different agent/);
+  const ok = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'claude-code', where: 'Paperclip JOSA-953', env: e });
+  assert.equal(ok.ok, true, ok.reason);
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, true);
+});
+t('tier: self-approval of a risky command is refused, in the helper and in the broker', () => {
+  const e = tieredEnv('self');
+  const r = m.createRequest(RISKY, { by: 'Codex', env: e });
+  for (const by of ['codex', ' CODEX ', '\u{1F4BB} codex', '']) {
+    const x = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by, where: 'JOSA-953', env: e });
+    assert.equal(x.ok, false, JSON.stringify(by));
+  }
+  // A hand-written agent approval naming the requester is refused again when the broker runs.
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'agent', by: 'codex', where: 'x' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
+  const out = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /self-approval/);
+});
+t('tier: a risky command no second agent has approved is refused (never auto-approved)', () => {
+  const e = tieredEnv('none');
+  const r = m.createRequest(RISKY, { by: 'codex', env: e });
+  for (let i = 0; i < 2; i++) assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).some(o => o.id === r.id && o.ran), false);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
+  // A forged auto approval for a risky command is refused too.
+  const rec = { id: r.id, sha256: m.readRequestFile(r.id, e).req.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' };
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
+  assert.equal(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id)?.ran, false);
+});
+console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);
