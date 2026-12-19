@@ -23,6 +23,12 @@ const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'pyt
 const jwt = ['ey' + 'JhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJtYWRlLXVwIn0', 'c2lnbmF0dXJlLW1hZGUtdXAtMTIzNDU2'].join('.');
 export const MUST_FLAG = [
   ['password', 'pass' + 'word: Hunter2-Example!'],
+  ['prose_password_is', 'pass' + 'word is ' + 'Hun' + 'ter2abc'],
+  ['prose_password_is_colon', 'Your pass' + 'word is: ' + 'Xy7!' + 'kQ9z'],
+  ['prose_passcode', 'Pass' + 'code: ' + '482' + '193'],
+  ['prose_pin', 'P' + 'IN: ' + '48' + '21'],
+  ['auth_bearer', 'Authori' + 'zation: Bear' + 'er ' + 'm7KpQ2vX9' + 'rL4wN8zB3cF'],
+  ['auth_bearer_short', 'Authori' + 'zation: Bear' + 'er ' + 'Ab12Cd' + '34Ef'],
   ['jwt', `session ${jwt}`],
   ['card', 'Card 4111 1111 1111 1111 exp 12/29'],
   ['tfn', 'TFN 123 456 782'],
@@ -35,6 +41,9 @@ export const MUST_PASS = [
   ['clinical', 'Clozapine titration: start 12.5 mg, check FBC weekly'],
   ['wa_health_sop', 'See the WA Health SOP for clozapine monitoring'],
   ['wa_health_site', 'The policy is on health.wa.gov.au under mental health'],
+  ['prose_password_reset', 'password reset done'],
+  ['prose_password_changed', 'your password was changed'],
+  ['prose_pin_sent', 'PIN code sent to your phone'],
 ];
 const SAMPLES = [...MUST_FLAG.map(([id, text]) => ({ id, text, flag: true })), ...MUST_PASS.map(([id, text]) => ({ id, text, flag: false }))];
 

@@ -409,7 +409,7 @@ def core_filter_strict(env: Any = None) -> bool:
 _A = re.ASCII
 _CORE_PLACEHOLDER_RE = re.compile(
     r'(?:\[REDACTED(?::[^\]]+)?\]|\[[^\]]*removed\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%'
-    r'|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passwd|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)',
+    r'|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passphrase|passwd|passcode|pin|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)',
     re.I,
 )
 _CORE_REFERENCE_VALUE_RE = re.compile(
@@ -441,17 +441,33 @@ _CORE_URL_PASSWORD_TAIL_RE = re.compile(r'://[^\s/@:<>"\'`]*:([^\s/@<>"\'`]+)@',
 # r'\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:<secret word>))["\']?\s*[:=]\s*(<value>)' with re.I | re.A.
 _CORE_ASSIGN_WORD_RE = re.compile(
     r'(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token'
-    r'|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key)',
+    r'|token|password|pass[_-]?phrase|passwd|pwd|secret|client[_-]?secret|private[_-]?key)',
     re.I | _A,
 )
 _CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
 _CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
 _CORE_ASSIGN_TAIL_RE = re.compile(
-    r'["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)', re.I | _A,
+    r'["\']?\s*[:=]\s*("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
 )
+_CORE_AUTH_BEARER_RE = re.compile(r'\bAuthorization["\']?[ \t]*[:=][ \t]*["\']?Bearer[ \t]+["\']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["\']?', re.I | _A)
+_CORE_PROSE_PASSWORD_RE = re.compile(
+    r'\b(?:password|pass[ _-]?phrase|passwd|pwd)[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)'
+    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|(?!password\b|pass[ _-]?phrase\b|passwd\b|pwd\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    re.I | _A,
+)
+_CORE_PASSCODE_PIN_RE = re.compile(
+    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
+    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    re.I | _A,
+)
+_CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
 _CORE_CLI_SECRET_RE = re.compile(
-    r'--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
-    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|[^\s,;"\'`<>]+)',
+    r'--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
+    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    re.I | _A,
+)
+_CORE_PROSE_NOT_SECRET_RE = re.compile(
+    r'(?:required|optional|mandatory|incorrect|correct|invalid|valid|expired|expiring|missing|empty|blank|hidden|masked|redacted|encrypted|decrypted|hashed|salted|stored|saved|cached|loaded|changed|unchanged|updated|rotated|reset|deleted|removed|cleared|created|checked|verified|validated|accepted|rejected|blocked|allowed|disabled|enabled|locked|unlocked|active|inactive|forgotten|compromised|deprecated|supported|unsupported|configured|unconfigured|generated|protected|unprotected|provided|supplied|specified|expected|received|returned|selected|attached|included|excluded|replaced|restored|remembered|recognized|recognised|documented|restricted|recommended|established|maintained|accessible|acceptable|available|unavailable|different|identical|forbidden|permitted|submitted|confirmed|completed|cancelled|canceled|processed|displayed|preserved|overridden|inherited|associated|registered|provisioned|authorized|authorised|authenticated|automatically|currently|previously|temporary|permanent|sensitive|confidential|plaintext|cleartext|something|everything|anything|nothing|neither|another|already|default|present|visible|readable|writable|undefined|unknown|hardcoded|working|failing|running|waiting|loading|pending|passing|testing|checking|matching|blocking|masking|sending|storing|reading|writing|leaking|sharing|keeping|holding|setting|getting|broken|failed|leaked|copied|pasted|public|private|static|manual|normal|simple|unique|custom|global|remote|secure|unsafe|strong|medium|always|before|behind|within|inside|without|through|between|against|because|instead|needed|wanted|shared|synced|logged|passed|1password|case-sensitive|read-only|one-time|non-empty|auto-generated|user-defined|pre-shared|hard-coded|two-factor|multi-factor|client-side|server-side|short-lived|long-lived|single-use|self-service|well-formed|\d+-(?:bit|char|character|digit|word|byte|day|hour|min|minute|month|year)s?)',
     re.I | _A,
 )
 _CORE_NOT_SECRET_NAME_RE = re.compile(r'(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$', re.I | _A)
@@ -464,7 +480,7 @@ _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
-    r'(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer)',
+    r'(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
     re.I | _A,
 )
 
@@ -487,6 +503,39 @@ def _is_secret_value(val: str, min_len: int) -> bool:
         and not _CORE_REFERENCE_VALUE_RE.search(val)
         and not _CORE_STORE_REF_RE.fullmatch(val)
     )
+
+
+def _strip_trailing_prose_punct(val: str, quoted: bool) -> str:
+    if quoted or _CORE_PLACEHOLDER_RE.fullmatch(val):
+        return val
+    clean = re.sub(r'[.,;:?]+$', '', val)
+    if clean.startswith('(') and clean.endswith(')'):
+        clean = clean[1:-1]
+    elif '(' not in clean:
+        clean = re.sub(r'\)+$', '', clean)
+    return clean
+
+
+def _is_prose_password_value(has_delim: bool, raw_val: str) -> bool:
+    quoted = len(raw_val) >= 2 and ((raw_val[0] == raw_val[-1] == '"') or (raw_val[0] == raw_val[-1] == "'"))
+    clean = _strip_trailing_prose_punct(_unquote(raw_val), quoted)
+    if not _is_secret_value(clean, 6) or _CORE_PROSE_NOT_SECRET_RE.fullmatch(clean):
+        return False
+    if has_delim or quoted:
+        return True
+    return bool(re.search(r'[^A-Za-z]', clean) or re.search(r'[a-z][A-Z]', clean))
+
+
+def _is_passcode_pin_value(label: str, has_delim: bool, raw_val: str) -> bool:
+    quoted = len(raw_val) >= 2 and ((raw_val[0] == raw_val[-1] == '"') or (raw_val[0] == raw_val[-1] == "'"))
+    clean = _strip_trailing_prose_punct(_unquote(raw_val), quoted)
+    if not _is_secret_value(clean, 4):
+        return False
+    if re.fullmatch(r'(?:\d{4,}|\d{3,4}-\d{3,4})', clean, _A):
+        return True
+    if label.lower() == 'passcode':
+        return _is_prose_password_value(has_delim, raw_val)
+    return False
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -637,6 +686,21 @@ def _hit_spans(hits: list[_Hit], keep=lambda m: True) -> list[tuple[int, int]]:
     return [(h.start(), h.end()) for h in hits if h.end() > h.start() and keep(h)]
 
 
+def _passcode_pin_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for m in _CORE_PASSCODE_PIN_RE.finditer(text):
+        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), m.group(5)):
+            continue
+        start = m.start()
+        if start > 0 and text[start - 1] in ('_', '-'):
+            window_start = max(0, start - 132)
+            pm = _CORE_PASSCODE_PIN_PREFIX_RE.search(text[window_start:start])
+            if pm:
+                start = window_start + pm.start()
+        out.append((start, m.end()))
+    return out
+
+
 def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     """Spans of core (non-patient) content by reason. Patient names and numbers are handled by the tiers."""
     out: dict[str, list[tuple[int, int]]] = {}
@@ -654,6 +718,9 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
         + _hit_spans(_url_password_matches(text), lambda m: _is_secret_value(m.group(1), 3))
         + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + _match_spans(_CORE_AUTH_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 8))
+        + _match_spans(_CORE_PROSE_PASSWORD_RE, text, lambda m: _is_prose_password_value(bool(m.group(1)), m.group(2)))
+        + _passcode_pin_spans(text)
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))

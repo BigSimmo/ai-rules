@@ -460,6 +460,90 @@ class StructuredPatientFilterTests(unittest.TestCase):
                 self.assertTrue(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
                 self.assertTrue(pf.check_patient_data(f"Patient: Jane Citizen {lead}-18ea-b0da-bf1e-ecc9a6d479d2")["blocked"])
 
+    def test_prose_secrets_and_false_positives(self):
+        must_block = [
+            ("prose_password_is", "pass" + "word is " + "Hun" + "ter2abc"),
+            ("prose_password_is_colon", "Your pass" + "word is: " + "Xy7!" + "kQ9z"),
+            ("prose_password_is_quoted", 'The pass' + 'word is "' + 'mysecret' + 'phrase"'),
+            ("prose_passphrase_is", "Your pass" + "phrase is: " + "correct-" + "horse-99"),
+            ("passcode_colon_digits", "Pass" + "code: " + "482" + "193"),
+            ("passcode_is_digits", "Your pass" + "code is " + "482" + "193."),
+            ("passcode_colon_mixed", "Pass" + "code: " + "Xy7!" + "kQ9z"),
+            ("pin_colon_4_digits", "P" + "IN: " + "48" + "21"),
+            ("pin_is_4_digits", "Your P" + "IN is " + "48" + "21"),
+            ("pin_code_colon", "P" + "IN code: " + "482" + "193"),
+            ("pin_hash_digits", "P" + "IN #" + "48" + "21"),
+            ("auth_bearer_long", "Authori" + "zation: Bear" + "er " + "m7KpQ2vX9" + "rL4wN8zB3cF"),
+            ("auth_bearer_short", "Authori" + "zation: Bear" + "er " + "Ab12Cd" + "34Ef"),
+            ("auth_bearer_quoted_token", 'Authori' + 'zation: Bear' + 'er "' + 'm7KpQ2vX9' + 'rL4wN8zB3cF"'),
+            ("auth_bearer_json_header", '{"Authori' + 'zation": "Bear' + 'er ' + 'Ab12Cd' + '34Ef"}'),
+            ("bracket_prefix_bypass_token", "to" + "ken=[x]" + "Ab12Cd" + "34Ef"),
+            ("bracket_prefix_bypass_prose", "pass" + "word is [REDACTED]" + "Ab12Cd" + "34Ef"),
+        ]
+        for label, text in must_block:
+            with self.subTest(label=label):
+                res = pf.check_patient_data(text, tier="paperclip_write")
+                self.assertTrue(res["blocked"], f"must block {label}")
+                self.assertIn("secret", res["reasons"])
+        self.assertTrue(pf.check_object_patient_data({"pin": "48" + "21"}, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_object_patient_data({"user_pin": "48" + "21"}, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_object_patient_data({"passcode": "482" + "193"}, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_object_patient_data({"login_passcode": "482" + "193"}, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_object_patient_data({"Authorization": "Bear" + "er " + "Ab12Cd" + "34Ef"}, tier="paperclip_write")["blocked"])
+        self.assertFalse(pf.check_object_patient_data({"pin": 12}, tier="paperclip_write")["blocked"])
+        self.assertFalse(pf.check_object_patient_data({"authorization": "required"}, tier="paperclip_write")["blocked"])
+
+        must_pass = [
+            "password reset done",
+            "your password was changed",
+            "PIN code sent to your phone",
+            "The password is required for login.",
+            "The password is (optional).",
+            "The password is (required)",
+            "password is x\u00a0yz1234",
+            "Your password is incorrect.",
+            "Your password is expired.",
+            "The password is encrypted in transit.",
+            "The password is case-sensitive.",
+            "The password is 12-character minimum.",
+            "The password is [REDACTED]",
+            "Your password is: [REDACTED]",
+            "Your password is: [patient details removed]",
+            "Passcode: [REDACTED]",
+            "PIN: [REDACTED]",
+            "PIN: required",
+            "PIN: 12",
+            "PIN code is sent to your phone",
+            "Authorization: Bearer <token>",
+            "Authorization: Bearer [REDACTED]",
+            "Authorization: Bearer $API_TOKEN",
+            "Authorization: Bearer your-token-here",
+            "Authorization: Bearer process.env.API_TOKEN",
+        ]
+        for text in must_pass:
+            with self.subTest(text=text):
+                res = pf.check_patient_data(text, tier="paperclip_write")
+                self.assertFalse(res["blocked"], f"must pass: {text} ({res['reasons']})")
+
+    def test_100kb_linear_timing(self):
+        import time
+        inputs = [
+            "a-" * 50_000,
+            "password is " * 8_500,
+            "password is" + (" " * 100_000),
+            "Passcode: " * 10_000,
+            "PIN: " * 20_000,
+            "Authorization: Bearer \n" * 4_500,
+            "password reset done; your password was changed; PIN code sent to your phone. " * 1_350,
+        ]
+        for idx, text in enumerate(inputs):
+            self.assertGreaterEqual(len(text), 100_000)
+            t0 = time.perf_counter()
+            res = pf.check_patient_data(text, tier="paperclip_write")
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertFalse(res["blocked"], f"input {idx} unexpectedly blocked: {res['reasons']}")
+            self.assertLess(elapsed_ms, 500.0, f"100 KB input {idx} took {elapsed_ms:.1f}ms")
+
 
 class AdversarialInputTimingTests(unittest.TestCase):
     """B3 K8 (JOSA-1166): crafted 100 KB inputs must be screened in well under a second on every route.
