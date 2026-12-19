@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -221,6 +222,7 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(rc_missing, 2)
         self.assertIn("core.md not found", res_missing["error"])
 
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # UMRN-label rule is strict-only since 19 Dec 2026 (core filter)
     def test_dry_run_default_makes_zero_mutations_and_flags_filters(self) -> None:
         calls: list[list[str]] = []
 
@@ -244,6 +246,7 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(by_skill["remember"]["would_block_filter"], "patient_umrn")
 
     # Josh, 13 Dec 2026 (batch A): plain WA Health / Medicare mentions no longer block; the UMRN label stands in for the label tripwire here.
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # UMRN-label rule is strict-only since 19 Dec 2026 (core filter)
     def test_secret_and_phi_filter_refusal_blocks_before_dispatch(self) -> None:
         calls: list[list[str]] = []
 
@@ -410,6 +413,7 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertNotIn("staged_apply", res)
 
+    @mock.patch.dict(os.environ, {"HARDSTOPS_STRICT": "1"})  # UMRN-label rule is strict-only since 19 Dec 2026 (core filter)
     def test_rules_apply_sensitive_core_routes_through_fallback_even_when_8642_healthy(self) -> None:
         (self.root / "core.md").write_text("# Rules\nThe UMRN list is draft-only.\n", encoding="utf-8")
         core_sha = scf.sha256_normalized((self.root / "core.md").read_text("utf-8"))

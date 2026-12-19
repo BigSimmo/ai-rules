@@ -24,6 +24,22 @@ FIXTURES = json.loads((ROOT / 'fixtures' / 'patient-filter-canary.json').read_te
 
 passed = 0
 
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): 'store_send' is now the one core filter. The older store_send
+# patterns come back only with HARDSTOPS_STRICT=1 (the one-step undo), so the legacy cases below run under it.
+import contextlib  # noqa: E402
+import os  # noqa: E402
+
+os.environ.pop('HARDSTOPS_STRICT', None)
+
+
+@contextlib.contextmanager
+def strict():
+    os.environ['HARDSTOPS_STRICT'] = '1'
+    try:
+        yield
+    finally:
+        os.environ.pop('HARDSTOPS_STRICT', None)
+
 
 def check(name: str, cond: bool, detail: str = '') -> None:
     global passed
@@ -55,17 +71,21 @@ def main() -> int:
         'Patient Name: Smith clozapine chart',
         'DOB: 14/05/1982 clozapine inpatient ward',
     )):
-        s_res = pf.check_patient_data(sample, tier='store_send', spec=fb)
+        with strict():
+            s_res = pf.check_patient_data(sample, tier='store_send', spec=fb)
         check(f'fail_closed_fallback_hardened_{idx}', s_res['blocked'] is True, f'{sample!r}: {s_res}')
 
     py_verdicts: dict[str, dict] = {}
     for tier_key, tier_name in (('read_tier', 'read'), ('store_send_tier', 'store_send')):
         for case in FIXTURES[tier_key]['must_block']:
+            if tier_name == 'store_send':
+                os.environ['HARDSTOPS_STRICT'] = '1'
             res = (
                 pf.check_object_patient_data(case['object'], tier=tier_name)
                 if 'object' in case
                 else pf.check_patient_data(case['text'], tier=tier_name)
             )
+            os.environ.pop('HARDSTOPS_STRICT', None)
             py_verdicts[case['id']] = {'blocked': res['blocked'], 'reasons': sorted(res['reasons'])}
             ok = res['blocked'] is True and (not case.get('expect_reason') or case['expect_reason'] in res['reasons'])
             check(f"{tier_name}_block:{case['id']}", ok, str(res))
@@ -80,7 +100,7 @@ def main() -> int:
             check(f"{tier_name}_pass:{case['id']}", res['blocked'] is False, str(res))
 
     red_text, red_reasons = pf.redact_patient_data(
-        'Review UMRN: A1234567 and Medicare 2950 12345 1 today.',
+        'Review Jane Citizen UMRN: A1234567 and Medicare 2950 12345 1 today.',
         tier='store_send',
         replacement='[PHI_REDACTED]',
     )
@@ -93,7 +113,8 @@ def main() -> int:
     clean_text, clean_reasons = pf.redact_patient_data('WA Health Mental Health Act 2014 Form 1A guideline', tier='store_send')
     check('redact_clean_noop', clean_text == 'WA Health Mental Health Act 2014 Form 1A guideline' and clean_reasons == [])
 
-    # Codex P1 #2: single-field and split nested clinical objects preserve key labels
+    # Codex P1 #2: single-field and split nested clinical objects preserve key labels (HARDSTOPS_STRICT=1 only since 19 Dec)
+    os.environ['HARDSTOPS_STRICT'] = '1'
     r_single_umrn = pf.check_object_patient_data({'umrn': 'A1234567'}, tier='store_send')
     check('codex_p1_2_single_umrn', r_single_umrn['blocked'] is True and 'labelled_umrn_mrn' in r_single_umrn['reasons'], str(r_single_umrn))
 
@@ -111,6 +132,24 @@ def main() -> int:
 
     r_benign_single = pf.check_object_patient_data({'title': 'WA Health Handover SOP'}, tier='store_send')
     check('codex_p1_2_benign_single', r_benign_single['blocked'] is False, str(r_benign_single))
+    os.environ.pop('HARDSTOPS_STRICT', None)
+    # The core filter by default: a bare UMRN and a name with a DOB pass; a UMRN next to a name and a secret do not.
+    check('core_single_umrn_passes', pf.check_object_patient_data({'umrn': 'A1234567'}, tier='store_send')['blocked'] is False)
+    check('core_split_name_dob_passes', pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'meta': {'dob': '01/02/1980'}}, tier='store_send')['blocked'] is False)
+    check('core_split_name_umrn_blocks', pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'ref': {'umrn': 'A1234567'}}, tier='store_send')['blocked'] is True)
+    check('core_secret_key_blocks', pf.check_object_patient_data({'password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
+    for _t, _r in (('Medicare 2950 12345 1', 'medicare_number'), ('TFN 123 456 782', 'tax_file_number'), ('Passport number PA1234567', 'passport_number'),
+                   ('Card 4111 1111 1111 1111', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):
+        check(f'core_flags_{_r}', _r in pf.check_patient_data(_t, tier='store_send')['reasons'], _t)
+    for _t in ('Clozapine titration: start 12.5 mg, check FBC weekly', 'IHI 8003 6012 3456 7890', 'Patient: Jane Citizen DOB: 14/05/1982 clozapine',
+               'Commit d6628497 by Service Store Access App owner', 'patient: jane Garc\u00eda, see notes'):
+        check(f'core_passes_{_t[:12]}', pf.check_patient_data(_t, tier='store_send')['blocked'] is False, _t)
+    # A lower-case hex id next to an unlabelled name guess is not a UMRN; next to a labelled name it still counts.
+    check('core_unicode_label_name_umrn_blocks', pf.check_patient_data('patient: jane Garc\u00eda, A9182736', tier='store_send')['blocked'] is True)
+    check('core_labelled_hex_umrn_blocks', pf.check_patient_data('Patient: Jane Citizen d5872133', tier='store_send')['blocked'] is True)
+    # A secret-store reference under a secret-named key is not a secret; the secret itself is.
+    check('core_store_ref_passes', pf.check_object_patient_data({'secret': 'HermesSecrets/EDGE_HUB_KEY'}, tier='store_send')['blocked'] is False)
+    check('core_op_ref_passes', pf.check_object_patient_data({'password': 'op://Agent API Keys/item/credential'}, tier='store_send')['blocked'] is False)
 
     # supermemory_hook.py integration checks
     check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
@@ -119,8 +158,15 @@ def main() -> int:
     check('sm_phi_blocks_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is True)
 
     check('colab_allows_wa_health_sop', sm_hook._colab_privacy_deny({'script': 'print("WA Health clozapine SOP benchmark")'}) is None)
-    check('colab_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
-    check('colab_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
+    # Josh, 19 Dec 2026 13:51 AWST: Colab uses the shared core filter plus the secrets refusal; its own name+DOB and
+    # secret-path checks come back only with HARDSTOPS_STRICT=1.
+    check('colab_allows_name_dob', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is None)
+    check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
+    check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
+    check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is not None)
+    with strict():
+        check('colab_strict_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
+        check('colab_strict_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
 
     check(
         'mcp_notion_write_blocks_phi',
@@ -129,7 +175,12 @@ def main() -> int:
     # Josh, 11 Dec 2026: one shared rule; an identifier on its own (Medicare, NDIS, IHI, bare UMRN) is no longer refused.
     check(
         'mcp_notion_write_allows_identifier_alone',
-        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] != 'deny',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'IHI number: 8003 6012 3456 7890'})['decision'] != 'deny',
+    )
+    # Josh, 19 Dec 2026 13:51 AWST: a Medicare number is one of the core filter's government ID numbers.
+    check(
+        'mcp_notion_write_denies_medicare_number',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] == 'deny',
     )
     check(
         'mcp_github_write_blocks_phi',
@@ -243,8 +294,10 @@ def main() -> int:
         "const fx = JSON.parse(readFileSync('./fixtures/patient-filter-canary.json', 'utf8'));"
         "const out = {};"
         "for (const [tk, tn] of [['read_tier','read'],['store_send_tier','store_send']]) {"
-        "  for (const c of [...fx[tk].must_block, ...fx[tk].must_pass]) {"
+        "  for (const [list, st] of [[fx[tk].must_block, tn === 'store_send'], [fx[tk].must_pass, false]]) for (const c of list) {"
+        "    if (st) process.env.HARDSTOPS_STRICT = '1';"
         "    const r = c.object ? checkObjectPatientData(c.object, { tier: tn }) : checkPatientData(c.text, { tier: tn });"
+        "    delete process.env.HARDSTOPS_STRICT;"
         "    out[c.id] = { blocked: r.blocked, reasons: [...r.reasons].sort() };"
         "  }"
         "}"
@@ -259,7 +312,8 @@ def main() -> int:
     check('memory_id_alone_allowed', sm_hook._is_phi_or_optout('UMRN: A1234567 workflow note') is False)
     check('memory_id_plus_name_blocked', sm_hook._is_phi_or_optout('Patient: Jane Citizen UMRN: A1234567') is True)
     check('memory_optout_still_blocked', sm_hook._is_phi_or_optout('do not save this') is True)
-    check('store_send_unchanged_name_dob', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='store_send')['blocked'] is True)
+    with strict():
+        check('store_send_unchanged_name_dob', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='store_send')['blocked'] is True)
 
     # Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
     pw = json.loads((ROOT / 'fixtures' / 'patient-filter-paperclip-write.json').read_text(encoding='utf-8'))['paperclip_write_tier']
@@ -282,7 +336,9 @@ def main() -> int:
     for i, t in enumerate(['Voluntary Referral - C1234567', 'RE: Voluntary referral, UMRN E1234567',
                            'Weekend Shift A1234567', 'UMRN 1234567', 'Claude Code pushed e1234567 to main']):
         check(f'read_tier_bare_umrn_shows_{i}', pf.check_patient_data(t, tier='read')['blocked'] is False, t)
-    check('store_send_tier_unchanged_bare_umrn', pf.check_patient_data('UMRN 1234567', tier='store_send')['blocked'] is True)
+    with strict():
+        check('store_send_tier_unchanged_bare_umrn', pf.check_patient_data('UMRN 1234567', tier='store_send')['blocked'] is True)
+    check('core_store_send_bare_umrn_passes', pf.check_patient_data('UMRN 1234567', tier='store_send')['blocked'] is False)
     check('paperclip_write_superset_of_read', pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read')['blocked'] is True and pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='paperclip_write')['blocked'] is True)
     check('paperclip_write_no_store_send_patterns', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='paperclip_write')['blocked'] is False)
     check('paperclip_write_fail_closed_fallback', pf.check_patient_data('Jane Citizen UMRN 1234567', tier='paperclip_write', spec=fb)['blocked'] is True)
@@ -320,6 +376,8 @@ class StructuredPatientFilterTests(unittest.TestCase):
                 self.assertTrue(pf.check_object_patient_data({'content': text}, tier=tier)['blocked'])
 
     def test_structured_projection(self):
+        os.environ['HARDSTOPS_STRICT'] = '1'  # clinical-label projection is part of the older store_send tier
+        self.addCleanup(os.environ.pop, 'HARDSTOPS_STRICT', None)
         for key in ("name", "client", "pt"):
             self.assertFalse(pf.check_object_patient_data({key: "Example Product", "notes": "diagnosis discussion"})["blocked"])
         for patient in (

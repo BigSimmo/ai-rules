@@ -16,6 +16,19 @@
 //
 // cloud-intake.mjs here is a byte copy of the repo-root file (cloud-origin-core.test.mjs checks it), so this folder
 // can be copied to the gateway on its own.
+//
+// Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"; the 14 Dec gap where node_exec skipped the shared guard): node
+// exec (exec with host=node, node_exec, system.run on the PC node), the file-transfer tools, node MCP tools and any
+// MCP-shaped or unknown tool now get the same core check every other route uses:
+//   - a command run on the PC gets the shared hardstops (push to main, force-push, secret print, protected delete), the
+//     same evaluateHardstops call the PC shell hook makes;
+//   - the content a call carries (file_write content, node MCP arguments, MCP-shaped tool arguments) gets the one shared
+//     core content filter (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN next to a likely patient
+//     name). No extra ask, no free pass.
+// hardstops.mjs and patient-filter.mjs here are byte copies of the repo-root files (the test checks them).
+import os from 'node:os';
+import { evaluateHardstops } from './hardstops.mjs';
+import { checkObjectPatientData, describeFilterReasons } from './patient-filter.mjs';
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
@@ -153,7 +166,7 @@ const LEAF_NODE_COMMANDS = /^(?:mcp\.tools\.call\.v\d+|agent\.cli\.[a-z0-9_.-]+\
 const fileAction = (op, paths) => ({ kind: 'file', op, paths });
 const leafAction = (name, obj, what) => {
   const leaves = leavesOf(obj);
-  return leaves == null ? { kind: 'unreadable', what } : { kind: 'leaves', name, leaves, cwds: cwdValues(obj) };
+  return leaves == null ? { kind: 'unreadable', what } : { kind: 'leaves', name, leaves, cwds: cwdValues(obj), obj };
 };
 
 /**
@@ -178,19 +191,42 @@ export function nodeAction(toolName, params, ctx) {
   return null;
 }
 
+// The shared hardstops for a command that runs on the PC. The gateway has its own ESTOP check (estop-core.mjs), so the
+// PC ESTOP path is not read here, and the production-write log goes nowhere on the gateway.
+const HARDSTOP_OPTS = Object.freeze({ estopPath: '', prodLogPath: os.devNull, env: { HERMES_PROD_LOG_PATH: os.devNull } });
+export function sharedHardstops(command, toolName = 'exec') {
+  const v = evaluateHardstops({ command: String(command ?? ''), toolName: String(toolName ?? 'exec'), toolInput: {} }, { ...HARDSTOP_OPTS });
+  return v && v.allowed === false ? refuse(`${v.reason} (shared hardstops, OpenClaw node)`) : undefined;
+}
+
+/** The one shared core content filter over a tool call's arguments; undefined when clean. */
+export function coreContent(params, label = 'this call') {
+  if (params == null || typeof params !== 'object') return undefined;
+  const r = checkObjectPatientData(params, { tier: 'paperclip_write' });
+  if (!r.blocked) return undefined;
+  return refuse(`BLOCKED: core content filter: ${label} on Josh's PC carries ${describeFilterReasons(r.reasons)} (${r.reasons.join(', ')}). Remove it and try again.`);
+}
+
+// A tool that looks like an MCP tool or comes from an MCP plugin. These get the core content check by default (an unknown
+// or newly added tool is not a free pass and gets no extra ask).
+const MCP_TOOL_RE = /^mcp[_.]|__/i;
+export function isMcpShapedTool(toolName, ctx) {
+  return MCP_TOOL_RE.test(String(toolName ?? '')) || /mcp/i.test(String(ctx?.toolOwnerPluginId ?? ''));
+}
+
 const isAbsolutePath = p => parsePath(p).root !== '';
 const WHY = { secrets: 'a secret or credential store', estop: 'the emergency stop (only Josh releases it)', hidden: 'an encoded or evaluated command that would hide its target' };
 const because = classes => classes.map(c => WHY[c] ?? c).join(' and ');
 
-function decideNodeAction(action) {
+function decideNodeAction(action, params) {
   if (action.kind === 'unreadable') return refuse(`BLOCKED: the ${action.what} on Josh's PC could not be read (fail-closed).`);
   if (action.kind === 'file') {
     if (!action.paths.length || action.paths.some(x => typeof x !== 'string' || !x.trim())) {
       return refuse('BLOCKED: the file path on Josh\'s PC could not be read (fail-closed).');
     }
     const hits = new Set(action.paths.flatMap(x => pathCore(x)));
-    if (!hits.size) return undefined;
-    return refuse(`BLOCKED: this touches ${because([...hits])} on Josh's PC (core line).`);
+    if (hits.size) return refuse(`BLOCKED: this touches ${because([...hits])} on Josh's PC (core line).`);
+    return action.op === 'write' ? coreContent(params, 'this file transfer') : undefined;
   }
   const hits = new Set(coreInCommand([action.name, ...action.leaves].join(' ')));
   for (const leaf of action.leaves) {
@@ -198,8 +234,15 @@ function decideNodeAction(action) {
     pathCore(local).forEach(v => hits.add(v));
     if (!isAbsolutePath(local)) for (const cwd of action.cwds) pathCore(`${cwd}/${local}`).forEach(v => hits.add(v));
   }
-  if (!hits.size) return undefined;
-  return refuse(`BLOCKED: this call on Josh's PC asks for ${because([...hits])} (core line).`);
+  if (hits.size) return refuse(`BLOCKED: this call on Josh's PC asks for ${because([...hits])} (core line).`);
+  for (const key of ['command', 'cmd', 'script']) {
+    const c = action.obj?.[key];
+    if (typeof c === 'string' && c.trim()) {
+      const hs = sharedHardstops(c, action.name);
+      if (hs) return hs;
+    }
+  }
+  return coreContent(action.obj, `the ${action.name} call`);
 }
 
 /** Returns undefined (no objection) or a before_tool_call block result. Applies to every run, whoever started it. */
@@ -211,7 +254,12 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
   const isExec = isNodeExec || EXEC_TOOLS.has(tool);
   if (!isExec) {
     const action = nodeAction(toolName, params, ctx);
-    return action ? decideNodeAction(action) : undefined;
+    if (action) {
+      const p = params && typeof params === 'object' ? params : {};
+      const inner = String(p.action ?? '').toLowerCase() === 'invoke' ? parseJson(p.invokeParamsJson) : p;
+      return decideNodeAction(action, inner ?? p);
+    }
+    return isMcpShapedTool(toolName, ctx) ? coreContent(params, `the ${String(toolName).slice(0, 60)} call`) : undefined;
   }
   if (!isNodeExec && !targetsNode(params, s)) return undefined;
   const base = params?.command ?? params?.cmd;
@@ -226,7 +274,8 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
     }
     extra.push(...items.map(String));
   }
-  const hits = coreInCommand(extra.length ? `${base} ${extra.join(' ')}` : base);
-  if (!hits.length) return undefined;
-  return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
+  const full = extra.length ? `${base} ${extra.join(' ')}` : base;
+  const hits = coreInCommand(full);
+  if (hits.length) return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
+  return sharedHardstops(full, tool);
 }

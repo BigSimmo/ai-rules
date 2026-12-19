@@ -56,6 +56,15 @@ check_object_patient_data = _PATIENT_FILTER.check_object_patient_data
 # This hook can only allow or deny, so it refuses and tells the agent to mask the details; Claude Code masks them itself.
 PATIENT_WRITE_TIER = getattr(_PATIENT_FILTER, 'PATIENT_WRITE_TIER', 'paperclip_write')
 _PATIENT_RETRY = ' Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.'
+# Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): one core content filter for every route (secrets, card/bank
+# numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name). Older installed filters lack the helper.
+_describe_filter_reasons = getattr(_PATIENT_FILTER, 'describe_filter_reasons', None)
+
+
+def _filter_what(reasons) -> str:
+    if callable(_describe_filter_reasons):
+        return 'found ' + _describe_filter_reasons(list(reasons))
+    return 'a UMRN/MRN number is next to a likely patient name'
 _WA_ROUTING_SPEC = _PATIENT_FILTER.load_wa_health_routing_spec()
 _PROHIBITED_WA_ADMIN_RE = re.compile(_WA_ROUTING_SPEC['wa_health_prohibited_recipients_regex'], re.IGNORECASE)
 _AGENTMAIL_DOMAIN_RE = re.compile(r'@agentmail\.to\b', re.IGNORECASE)
@@ -2354,29 +2363,31 @@ def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> boo
 
 
 def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments.
+    """Colab arguments get the one shared core filter plus the secrets refusal.
 
-    Josh, 19 Dec 2026 (guard strip): the WA Health domain ban is gone; secret paths stay refused (core 5). Colab is an outside Google service, so it
-    keeps the stricter store_send patient tier (a name with a DOB or record number is patient exposure, core 3). Real
-    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are still refused (core 5).
-    HARDSTOPS_STRICT=1 restores the old WA Health domain boundary."""
+    Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab no longer has its own content checks (the strict
+    store_send patient tier and the secret-path/WA Health/patient-folder name ban are gone). The shared core filter flags
+    secrets, card/bank numbers, TFN/Medicare/passport numbers and a UMRN/MRN next to a likely patient name; real
+    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are refused. HARDSTOPS_STRICT=1 restores
+    the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
     strict = _strict()
-    phi = check_object_patient_data(inner_args, tier='store_send')
+    phi = check_object_patient_data(inner_args, tier='store_send' if strict else PATIENT_WRITE_TIER)
     if phi['blocked']:
         return (
-            'Colab hard privacy boundary: blocked patient-identifying data '
-            f"({', '.join(phi['reasons'])}) in Colab arguments."
+            'Colab privacy boundary: '
+            f"{_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
-        if (strict and _WA_DOMAIN_RE.search(s)) or _COLAB_SECRET_PATH_RE.search(s_checked):
-            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
+        if strict:
+            s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
+            if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked):
+                return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
-            return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
+            return 'Colab privacy boundary: blocked credential, private key, or API token in Colab arguments.'
         for m_url in _URL_CRED_RE.finditer(s):
             pw = m_url.group(2).split(':', 1)[1] if ':' in m_url.group(2) else ''
             if pw and not _PLACEHOLDER_RE.match(pw):
-                return 'Colab hard privacy boundary: blocked URL credentials in Colab arguments.'
+                return 'Colab privacy boundary: blocked URL credentials in Colab arguments.'
     return None
 _EXCHANGE_DN_RE = re.compile(r'/o=', re.I)
 _CROSSWALK_AGENT_RE = re.compile(r'^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$', re.I)
@@ -3868,7 +3879,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in a mail draft." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in a mail draft." + _PATIENT_RETRY,
                 }
             if len(draft_calls) == len(composio_items) and not _composio_send_intent(target, inner_args, args_json):
                 return {'decision': 'allow'}
@@ -3902,7 +3913,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (Paperclip write): a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])})." + _PATIENT_RETRY,
+                    'reason': f"Patient filter (Paperclip write): {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])})." + _PATIENT_RETRY,
                 }
             # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
             if _is_sensitive_paperclip_action(full_target, inner_args) or _is_sensitive_paperclip_action(target, inner_args):
@@ -3925,7 +3936,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
             }
         # Josh, 13 Dec 2026 (second guard review): Edge Hub is his own Worker, so its writes (inbox items, workflows,
         # watcher and share revokes) no longer ask. Creating a share link (new public exposure) and queueing a PC command (its own route) still ask.
@@ -3939,7 +3950,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Cloudflare write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Cloudflare write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -3951,7 +3962,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Supabase write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Supabase write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -3981,7 +3992,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
                 }
         if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
@@ -4061,7 +4072,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 if phi['blocked']:
                     return {
                         'decision': 'deny',
-                        'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in an external mail send." + _PATIENT_RETRY,
+                        'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in an external mail send." + _PATIENT_RETRY,
                     }
             return {'decision': 'ask'}
         if _MAIL_NAME_DELETE_RE.search(target) and not re.search(r'draft|label|event|calendar|untrash', target, re.I):
@@ -4081,7 +4092,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
                 }
         # Josh, 19 Dec 2026 (guard strip): creating any repository (public included) no longer asks; HARDSTOPS_STRICT=1 restores the public-repo ask.
         if _strict() and target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
@@ -4134,7 +4145,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Notion write." + _PATIENT_RETRY,
+                    'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Notion write." + _PATIENT_RETRY,
                 }
         # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
         # Database deletion and calendar cancellations still ask.
@@ -4151,7 +4162,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
             }
         # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
         # Josh, 19 Dec 2026 (guard strip: no routing messages by hand): every Hermes message send is allowed once the patient filter passes.
@@ -4168,7 +4179,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Figma write." + _PATIENT_RETRY,
+                'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on Figma write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -4180,19 +4191,21 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server in _TRUSTED_MCP_SERVERS:
         return {'decision': 'allow'}
 
-    if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
-        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
-        if _SECRET_BEARING_TARGET_RE.search(raw_target):
-            return {'decision': 'ask'}
-        return {'decision': 'allow'}
-    # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
-    # and the patient filter still denies (kept so removing the prompt cannot let patient-identifying data out).
+    # Josh, 19 Dec 2026 13:51 AWST: a newly added or unknown tool gets the core content check by default, reads included
+    # (no free pass and no extra ask). Mirror: the unrecognised-server path of nonSupermemoryMcpDecisionBase.
+    _is_read = bool(_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target))
     phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
     if phi['blocked']:
         return {
             'decision': 'deny',
-            'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on MCP write." + _PATIENT_RETRY,
+            'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on MCP {'call' if _is_read else 'write'}." + _PATIENT_RETRY,
         }
+    if _is_read:
+        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
+        if _SECRET_BEARING_TARGET_RE.search(raw_target):
+            return {'decision': 'ask'}
+        return {'decision': 'allow'}
+    # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask.
     if _DESTRUCTIVE_COSTLY_TARGET_RE.search(raw_target):
         return {'decision': 'ask'}
     return {'decision': 'allow'}

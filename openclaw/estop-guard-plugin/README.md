@@ -47,6 +47,8 @@ Config: `plugins.entries.josh-estop-guard.config.cloudGuard.enabled` and `defaul
 keys are still accepted by the schema and ignored. After deploying, the gateway log shows `Core node check active`.
 `cloud-intake.mjs` here is a copy of the repo-root file; `cloud-origin-core.test.mjs` fails when they differ.
 
+Since 19 Dec 2026 (13:51 AWST, "Keep mask and mail rule") node exec, the file-transfer tools, node MCP tools and MCP-shaped or unknown tools also get the shared core check: a command run on the PC goes through the shared hardstops (push to main, force-push, secret print, protected delete) and the arguments a call carries go through the one shared core content filter (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN next to a likely patient name). `hardstops.mjs` and `patient-filter.mjs` here are byte copies of the repo-root files; copy them with `cloud-intake.mjs` when the folder is deployed. The test fails when they differ.
+
 ## Rollout (needs Josh's go-ahead; gateway restart 02:00-04:00 AWST, idle only)
 
 1. Copy this folder to the gateway, for example `/data/.openclaw/plugins/josh-estop-guard`.
