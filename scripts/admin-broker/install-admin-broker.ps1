@@ -82,6 +82,7 @@ Copy-Item -LiteralPath $nodeSrc -Destination (Join-Path $install 'node.exe') -Fo
 Copy-Item -LiteralPath (Join-Path $repo 'hardstops.mjs') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\run-broker.cmd') -Destination $install -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-core.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
+Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-audit.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Set-AdminOnlyWrite $install $true
 
