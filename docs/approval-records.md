@@ -39,3 +39,7 @@ forwards and other bots are never his words. Clearing an emergency stop or resum
 Test: `python -m unittest test_channel_approval -v`.
 Not built here (other repos, live): the Telegram, Hermes, OpenClaw and Codex adapters that call `take_approval`, the hub signing key and
 sinks, the Hermes Cloud apply hook, the live allowlist file. Each needs its own PR, backup, undo and ledger line.
+
+## Admin broker (JOSA-1142)
+
+The admin broker no longer takes an unsigned chat quote as owner approval for a command that is not routine (the broker's hold list: Defender, firewall, accounts, disks and boot, remote access, Tailscale, system-folder permissions). Such a command needs a signed v2 record: `node scripts/admin-broker/admin.mjs approve-by-record <id> --sha256 <hash> --by <agent> --record <path|json>`. The record's scope target is `admin-request:<id>:<first 12 of the request hash>`, its step is `admin-run`, and a card must carry the question `Run admin request <id> (hash <12>)?`. A held command needs typed words, not a card. Keys come only from the file named by `OWNER_APPROVAL_PUBKEYS_PATH` (installed copy: admin-only `owner-approval-pubkeys.json` beside the install). The quote path stays for routine commands (see [routine approvals](routine-approvals.md)). Verifier: `scripts/admin-broker/owner-record.mjs`; Python-made test vectors: `scripts/admin-broker/fixtures/`.
