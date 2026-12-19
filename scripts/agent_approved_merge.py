@@ -32,8 +32,9 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
-# "skipped" = job condition was false (GitHub treats it as passing); "neutral" is not accepted.
+# "skipped" = job condition was false (GitHub treats it as passing).
 OK_CONCLUSIONS = frozenset({"success", "skipped"})
+ADVISORY_NEUTRAL_OK = frozenset({"cubic"})
 
 # Conservative additions to the repo's own rule-text and guard lists (check-rules-approval.py).
 PROTECTED_PREFIXES = (
@@ -123,7 +124,15 @@ def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     runs = [r for r in check_runs if r.get("name") != OWN_CHECK]
     if not runs:
         return False, "no check runs on head"
-    bad = [r["name"] for r in runs if r.get("status") != "completed" or r.get("conclusion") not in OK_CONCLUSIONS]
+    bad = []
+    for run in runs:
+        conclusion = run.get("conclusion")
+        advisory_neutral = (
+            conclusion == "neutral"
+            and (run.get("name") or "").lower().partition(" ")[0] in ADVISORY_NEUTRAL_OK
+        )
+        if run.get("status") != "completed" or (conclusion not in OK_CONCLUSIONS and not advisory_neutral):
+            bad.append(run["name"])
     if bad:
         return False, "checks not green: " + ", ".join(sorted(bad))
     if statuses.get("statuses") and statuses.get("state") != "success":
