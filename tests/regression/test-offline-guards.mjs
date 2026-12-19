@@ -6,6 +6,17 @@ import test from 'node:test';
 import { checkEstop, estopReadOnlyCall } from '../../hardstops.mjs';
 import { memoryReasons } from '../../memory-guard.mjs';
 import { protectDecision } from '../../protect-ward-flow.mjs';
+import { needsBoundaryCheck } from '../../run-ward-shell-hook.mjs';
+
+test('a command on its own line still reaches the boundary check', () => {
+  const payload = (command) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+  const write = ['gh', 'api', '-X', 'PUT', 'repos/o/r/rulesets/1', '--input', 'a.json'].join(' ');
+  assert.equal(needsBoundaryCheck(payload(`cd /tmp/x\n${write}`)), true);
+  assert.equal(needsBoundaryCheck(payload(`echo hi\r\n${['gh', 'pr', 'merge', '5'].join(' ')}`)), true);
+  assert.equal(needsBoundaryCheck(payload(`echo hi\t${['gh', 'repo', 'view'].join(' ')}`)), true);
+  assert.equal(needsBoundaryCheck(payload(`echo hi; ${write}`)), true);
+  assert.equal(needsBoundaryCheck(payload('ls -la\ncat notes.txt')), false);
+});
 
 test('guard refuses malformed execution input and permits an ordinary read', () => {
   const incomplete = protectDecision('{"tool_name":"exec_command","tool_input":');

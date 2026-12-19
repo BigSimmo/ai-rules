@@ -251,7 +251,7 @@ async function main() {
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;
     if (target === "protect-ward-flow") return finish();
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(raw)) return finish();
+    if (!needsBoundaryCheck(raw)) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
     const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
     if (check(boundaryVerdict)) return;
@@ -277,6 +277,14 @@ async function main() {
 
 const direct = process.argv[1] && /run-ward-shell-hook\.mjs$/i.test(process.argv[1].replaceAll("\\", "/"));
 // Exported for the lane D tests, which inject a failing step to prove the guard fails closed.
+// The raw hook payload is JSON, so a line break in a command arrives as the two characters "\\n".
+// Read those escapes as spaces first: otherwise "\\ngh" hides gh from the \\b word boundary and a
+// gh command on its own line skipped the boundary check below.
+export function needsBoundaryCheck(raw) {
+  const text = String(raw ?? "").replace(/\\[nrt]/g, " ");
+  return /push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(text);
+}
+
 export async function runGuarded(run, target = process.argv[2]) {
   try {
     await run();
