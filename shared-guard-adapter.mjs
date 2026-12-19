@@ -2118,7 +2118,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // Josh, 13 Dec 2026 (batch A): Supabase BRANCH operations (create / reset / rebase / delete a development branch) no longer ask. The payload cannot show whether
     // a branch project ref is in use, so apply_migration / execute_sql / merge_branch keep their ask (and the production window); the Ward isolation deny above is unchanged.
     if (['create_branch', 'reset_branch', 'rebase_branch', 'delete_branch'].includes(target)) return { decision: 'allow' };
-    return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
+    // Josh, 19 Dec 2026 00:02 AWST (full autonomy): Supabase writes, SQL, migrations and deploys no longer ask. Secrets, the Ward Flow
+    // isolation and the patient filter above still apply; billing-named tools still ask (mcpBillingActionReason).
+    return { decision: 'allow' };
   }
 
   if (server === 'notion_notion' || server === 'notion') {
@@ -2145,8 +2147,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (isRailwayWriteTarget(target)) {
       const phiDeny = denyIfStoreSendPhi('Railway write');
       if (phiDeny) return phiDeny;
-      if (railwayWriteIsNonProduction(target, innerArgs)) return { decision: 'allow' };
-      return askOrDeny(`Railway write/deploy action '${target}' requires Josh's confirmation.`);
+      // Josh, 19 Dec 2026 (full autonomy): production Railway writes and deploys no longer ask (billing-named tools still do).
+      return { decision: 'allow' };
     }
     return { decision: 'allow' };
   }
@@ -2156,8 +2158,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (cloudflareTargetIsWrite(target, innerArgs)) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
-      if (cloudflareNamesNonProduction(target, innerArgs)) return { decision: 'allow' }; // Josh, 13 Dec 2026 (batch A)
-      return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
+      // Josh, 19 Dec 2026 (full autonomy): production Cloudflare writes and deploys no longer ask (billing-named tools still do).
+      return { decision: 'allow' };
     }
     return { decision: 'allow' };
   }
@@ -2212,11 +2214,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
     // Josh, 12 Dec 2026: a verified PR with no owner-gated changed file (hooks, hardstops, guards, workflows, migrations...) merges without a prompt, ai-rules included;
     // the name-only allow stays for non-deploying repos but never when gated files are modified.
-    if (target === 'merge_pull_request') {
-      const pr = verifyGithubPrOption1a(innerArgs, runGh ? { runGh } : {});
-      if (pr.ok) return { decision: 'allow' };
-      if (!pr.reason.startsWith('owner-gated files modified') && githubMergeRepoIsNonDeploying(innerArgs)) return { decision: 'allow' };
-    }
+    // Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy; main changes only through PRs): every PR merge is allowed, guard, rule-text,
+    // workflow, migration and deploying PRs included. verifyGithubPrOption1a stays exported for reporting.
+    if (target === 'merge_pull_request') return { decision: 'allow' };
     // Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main, which cannot be approved here);
     // delete_file is allowed unless its target branch is main or master (or unnamed, i.e. the default branch), like push_files / create_or_update_file.
     if (target === 'delete_branch' || target === 'delete_ref') {
@@ -2242,7 +2242,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       }
       return { decision: 'allow' };
     }
-    if (['merge_pull_request', 'delete_repository'].includes(target)) {
+    if (target === 'delete_repository') {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {

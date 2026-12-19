@@ -1280,7 +1280,7 @@ test('SIGNING_KEY_NORM_RE requires a separator (blocks separated paths, allows c
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('Full autonomy (Josh, 19 Dec 2026): main pushes, prod writes, migrations and guard edits pass; remaining hard lines still block', () => {
+test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits pass; main pushes and remaining hard lines still block', () => {
   const dir = makeTmpDir();
   try {
     const logPath = path.join(dir, 'prod-writes.jsonl');
@@ -1288,10 +1288,14 @@ test('Full autonomy (Josh, 19 Dec 2026): main pushes, prod writes, migrations an
     const ev = (request, extra = {}) => evaluateHardstopsDefault(request, { ...opts, ...extra });
 
     // Now allowed without any window, signed approval or receipt.
-    for (const command of ['git push origin main', 'git push -u origin HEAD:main', 'git push --all origin', 'git push origin master', 'git push origin --delete old-feature']) {
+    for (const command of ['git push -u origin feat/autonomy', 'git push origin --delete old-feature']) {
       assert.equal(ev({ command }).allowed, true, command);
     }
-    assert.equal(ev({ action: 'push_main' }).allowed, true);
+    // Josh, 19 Dec 2026 09:44 AWST: "Never push to main however": main is reached only through pull requests.
+    for (const command of ['git push origin main', 'git push -u origin HEAD:main', 'git push --all origin', 'git push origin master']) {
+      assert.equal(ev({ command }).code, 'PUSH_MAIN_BLOCKED', command);
+    }
+    assert.equal(ev({ action: 'push_main' }).code, 'PUSH_MAIN_BLOCKED');
     assert.equal(ev({ action: 'prod_write', scope: 'railway', summary: 'autonomy-redeploy' }).allowed, true);
     assert.equal(ev({ action: 'prod_deploy', scope: 'cloudflare' }).allowed, true);
     assert.equal(ev({ action: 'db_migration', scope: 'supabase', migrationId: 'm-9', sqlSha256: '3'.repeat(64), dbTarget: 'psychsift-prod' }).allowed, true);
@@ -1318,7 +1322,6 @@ test('Full autonomy (Josh, 19 Dec 2026): main pushes, prod writes, migrations an
     rmSync(opts.estopPath, { force: true });
 
     // One-step undo: HARDSTOPS_STRICT=1 brings the old checks back.
-    assert.equal(ev({ command: 'git push origin main' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'PUSH_MAIN_BLOCKED');
     assert.equal(ev({ action: 'prod_write', scope: 'railway' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'PROD_WINDOW_CLOSED');
     assert.equal(ev({ action: 'guard_edit' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
   } finally {

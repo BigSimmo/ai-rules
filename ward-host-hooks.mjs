@@ -658,7 +658,11 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   // pushes and gh pr create/edit/ready was removed; Ward Flow's own pre-push hook still checks the
   // destination and auto-merge ownership. Merging stays a hard line: `gh pr merge` (including --auto)
   // across all 4 protected repos needs Josh's own words, recorded by starting the command with WARD_ALLOW_PUSH=1.
-  const merges=publications.filter(record=>record.kind==='github'&&record.operation==='merge');
+  // Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy; main changes only through PRs): `gh pr merge` (including --auto) is allowed on
+  // every repository, guard, rule-text and migration PRs included. Pushing main and force-pushing stay refused above. HARDSTOPS_STRICT=1
+  // (the one-step undo) brings back the protected-repository merge check below.
+  const strictMerges=String(environment?.HARDSTOPS_STRICT ?? process.env.HARDSTOPS_STRICT ?? '').trim()==='1';
+  const merges=strictMerges?publications.filter(record=>record.kind==='github'&&record.operation==='merge'):[];
   if(merges.length) {
     const envGhRepo=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
     const inlineGhRepo=(()=>{

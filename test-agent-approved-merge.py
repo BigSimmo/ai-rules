@@ -56,7 +56,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(pr=pr(draft=True)), "skip")
         self.assertEqual(d(pr=pr(labels=[{"name": "josh-merge"}])), "skip")
         self.assertEqual(d(comments=[]), "skip")
-        self.assertEqual(d(files=["global-rules.md"]), "needs_josh")
+        # Josh, 19 Dec 2026: rule-text and guard PRs merge like any other once reviewed and green.
+        self.assertEqual(d(files=["global-rules.md"]), "merge")
+        self.assertEqual(d(files=["hardstops.mjs", ".github/workflows/a.yml"]), "merge")
         self.assertEqual(d(files=[]), "skip")
         self.assertEqual(d(runs=[]), "skip")
         self.assertEqual(d(runs=[{"name": "a", "status": "completed", "conclusion": "failure"}]), "skip")

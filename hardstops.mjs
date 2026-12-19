@@ -4,8 +4,8 @@
  *
  * Enforces:
  *   1. Vital fence (R57, R98): ESTOP, no force-push, no protected deletes, no secret
- *      printing, no WA Health send without R52 receipt. (Josh, 19 Dec 2026: pushing
- *      main is allowed; see FULL_AUTONOMY below.)
+ *      printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
+ *      2026: main is reached only through pull requests).
  *   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
  *      Telegram ID, or relayed with verbatim quote + source + time + scope.
  *   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
@@ -43,15 +43,14 @@ export const VITAL_ACTIONS = new Set([
 ]);
 
 // Josh, 19 Dec 2026 00:02 AWST ("full permission", "Maximal control and autonomy", "all of them can do everything I can do"):
-// agents push main, merge any PR, edit guards and rules, deploy and change production without a signed approval. What still
+// agents merge any PR (never pushing main directly), edit guards and rules, deploy and change production without a signed approval. What still
 // needs Josh's signed approval: clearing an ESTOP and granting an approval on his behalf. Everything in VITAL_ACTIONS is
 // still refused when it comes from untrusted content (mail, web, boards, PR comments), so injected text cannot trigger it.
 export const FULL_AUTONOMY = Object.freeze({ since: '2026-12-19T00:02+08:00', source: 'josh, AI System project chat' });
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
   'estop_release', 'approval_grant',
 ]);
-// One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts.strict) brings back the pre-19-Dec checks (push to main refused,
-// production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+// One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts.strict) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
 export const STRICT_SENSITIVE_APPROVAL_ACTIONS = new Set([
   'guard_edit', 'prod_open', 'prod_close',
   'estop_release', 'approval_grant',
@@ -138,9 +137,8 @@ export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
 // Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
-// Josh, 19 Dec 2026: pushing main is allowed, but a push that can wipe history is refused with force-push:
+// Josh, 19 Dec 2026: a push that can wipe history is refused with force-push:
 // --mirror or --prune (deletes remote branches) and deleting main/master (`:main`, `--delete main`, `-d main`).
-// Strict mode only (HARDSTOPS_STRICT=1): the pre-19-Dec push-to-main fence.
 const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+"'])(?:refs\/heads\/)?(?:main|master)(?=$|[\s:"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
 const HISTORY_WIPING_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|\s)(?:--mirror|--prune)(?=\s|$)|(?:^|\s)(?:--delete|-d)\s+(?:\S+\s+)?(?:refs\/heads\/)?(?:main|master)(?=$|[\s"'])|(?:^|\s):(?:refs\/heads\/)?(?:main|master)(?=$|[\s"']))/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
@@ -1572,9 +1570,10 @@ export function evaluateHardstops(request, opts = {}) {
 
     const variants = command ? expandHardstopVariants(command) : [''];
     const strict = hardstopsStrict(opts);
-    const isPushMain = strict && (action === 'push_main' || variants.some(v =>
+    // Josh, 19 Dec 2026 09:44 AWST: "Never push to main however. That is protected by GitHub rules": the fence stays in every mode.
+    const isPushMain = action === 'push_main' || variants.some(v =>
       splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && PUSH_MAIN_RE.test(s)),
-    ));
+    );
     const isForcePush = action === 'force_push' || variants.some(v =>
       splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && (FORCE_PUSH_RE.test(s) || HISTORY_WIPING_PUSH_RE.test(s))),
     );
@@ -1603,10 +1602,9 @@ export function evaluateHardstops(request, opts = {}) {
       });
     });
 
-    // Josh, 19 Dec 2026: pushing main/master is allowed (full autonomy). A declared push_main action from untrusted
-    // content was already refused by the taint check above; force-push stays refused below. Strict mode restores the fence.
+    // Josh, 19 Dec 2026 09:44 AWST: pushing main/master stays refused in every mode (GitHub rules protect main; use a PR).
     if (isPushMain) {
-      return { allowed: false, code: 'PUSH_MAIN_BLOCKED', reason: 'BLOCKED: vital fence refuses push to main/master (HARDSTOPS_STRICT is on).' };
+      return { allowed: false, code: 'PUSH_MAIN_BLOCKED', reason: 'BLOCKED: vital fence refuses push to main/master. Push a branch and open a pull request.' };
     }
 
     // Vital fence: force-push

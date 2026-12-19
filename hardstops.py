@@ -3,8 +3,8 @@
 
 Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
   1. Vital fence (R57, R98): ESTOP, no force-push, no protected deletes, no secret
-     printing, no WA Health send without R52 receipt. (Josh, 19 Dec 2026: pushing
-     main is allowed; see FULL_AUTONOMY below.)
+     printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
+     2026: main is reached only through pull requests).
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
@@ -48,15 +48,14 @@ VITAL_ACTIONS = frozenset({
 })
 
 # Josh, 19 Dec 2026 00:02 AWST ("full permission", "Maximal control and autonomy", "all of them can do everything I can do"):
-# agents push main, merge any PR, edit guards and rules, deploy and change production without a signed approval. Still needing
+# agents merge any PR (never pushing main directly), edit guards and rules, deploy and change production without a signed approval. Still needing
 # Josh's signed approval: clearing an ESTOP and granting an approval on his behalf. Everything in VITAL_ACTIONS is still
 # refused when it comes from untrusted content (mail, web, boards, PR comments). Mirrors hardstops.mjs.
 FULL_AUTONOMY = {"since": "2026-12-19T00:02+08:00", "source": "josh, AI System project chat"}
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "estop_release", "approval_grant",
 })
-# One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts["strict"]) brings back the pre-19-Dec checks (push to main refused,
-# production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+# One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts["strict"]) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
 STRICT_SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "guard_edit", "prod_open", "prod_close",
     "estop_release", "approval_grant",
@@ -165,7 +164,7 @@ _PUSH_MAIN_RE = re.compile(
     r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+\"'])(?:refs/heads/)?(?:main|master)(?=$|[\s:\"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
     re.I,
 )
-# Josh, 19 Dec 2026: pushing main is allowed, but a push that can wipe history is refused with force-push:
+# Josh, 19 Dec 2026: a push that can wipe history is refused with force-push:
 # --mirror or --prune (deletes remote branches) and deleting main/master (`:main`, `--delete main`, `-d main`).
 _HISTORY_WIPING_PUSH_RE = re.compile(
     r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|\s)(?:--mirror|--prune)(?=\s|$)|(?:^|\s)(?:--delete|-d)\s+(?:\S+\s+)?(?:refs/heads/)?(?:main|master)(?=$|[\s\"'])|(?:^|\s):(?:refs/heads/)?(?:main|master)(?=$|[\s\"']))",
@@ -1675,11 +1674,12 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
 
         variants = _expand_hardstop_variants(command) if command else [""]
         strict = hardstops_strict(cfg)
-        is_push_main = strict and (action == "push_main" or any(
+        # Josh, 19 Dec 2026 09:44 AWST: "Never push to main however. That is protected by GitHub rules": the fence stays in every mode.
+        is_push_main = action == "push_main" or any(
             not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_PUSH_MAIN_RE.search(s))
             for v in variants
             for s in _split_shell_statements(_blank_search_pattern_text(v))
-        ))
+        )
         is_force_push = action == "force_push" or any(
             not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s) or _HISTORY_WIPING_PUSH_RE.search(s))
             for v in variants
@@ -1707,9 +1707,9 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             for blanked in (_blank_search_pattern_text(v),)
         )
 
-        # Josh, 19 Dec 2026: pushing main/master is allowed (full autonomy); a declared push_main from untrusted content was refused above.
+        # Josh, 19 Dec 2026 09:44 AWST: pushing main/master stays refused in every mode (GitHub rules protect main; use a PR).
         if is_push_main:
-            return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master (HARDSTOPS_STRICT is on)."}
+            return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master. Push a branch and open a pull request."}
         if is_force_push:
             return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push, mirror/prune pushes and deleting main/master."}
         if is_protected_delete:

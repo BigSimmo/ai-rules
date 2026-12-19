@@ -9,13 +9,20 @@ JOSH_TG = "999000111"
 BASE_NOW = 1796691600000  # 2026-12-08T01:00:00Z
 
 
+def evaluate_strict(request, opts=None):
+    """Josh, 19 Dec 2026 (full autonomy): the older tests exercise the pre-19-Dec checks, kept as HARDSTOPS_STRICT=1 (the one-step undo)."""
+    cfg = dict(opts) if isinstance(opts, dict) else {}
+    cfg.setdefault("strict", True)
+    return hardstops.evaluate_hardstops(request, cfg)
+
+
 class HardstopsTests(unittest.TestCase):
     def test_vital_fence_and_estop(self):
         with tempfile.TemporaryDirectory() as tmp:
             estop = pathlib.Path(tmp) / "ESTOP"
             opts = {"estop_path": estop, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git push origin main"}, opts)["code"], "PUSH_MAIN_BLOCKED")
+            self.assertTrue(evaluate_strict({"command": "git status"}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"command": "git push origin main"}, opts)["code"], "PUSH_MAIN_BLOCKED")
             for bulk_cmd in (
                 "git push --all origin",
                 "git push origin --mirror",
@@ -23,21 +30,21 @@ class HardstopsTests(unittest.TestCase):
                 "git push origin refs/heads/*",
             ):
                 with self.subTest(bulk_cmd=bulk_cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": bulk_cmd}, opts)["code"], "PUSH_MAIN_BLOCKED")
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git push -u origin l7/phaseB-gated-batch"}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git push -f origin feat/x"}, opts)["code"], "FORCE_PUSH_BLOCKED")
+                    self.assertEqual(evaluate_strict({"command": bulk_cmd}, opts)["code"], "PUSH_MAIN_BLOCKED")
+            self.assertTrue(evaluate_strict({"command": "git push -u origin l7/phaseB-gated-batch"}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"command": "git push -f origin feat/x"}, opts)["code"], "FORCE_PUSH_BLOCKED")
             for fpush_cmd in (
                 "git push -uf origin feature",
                 "git push origin -fu feature",
                 "git push --force-if-includes origin feat/x",
             ):
                 with self.subTest(fpush_cmd=fpush_cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": fpush_cmd}, opts)["code"], "FORCE_PUSH_BLOCKED")
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git push --follow-tags origin feat/x"}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "Remove-Item C:\\Users\\joshs\\Backups\\x"}, opts)["code"], "PROTECTED_DELETE_BLOCKED")
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "printenv"}, opts)["code"], "SECRET_PRINT_BLOCKED")
+                    self.assertEqual(evaluate_strict({"command": fpush_cmd}, opts)["code"], "FORCE_PUSH_BLOCKED")
+            self.assertTrue(evaluate_strict({"command": "git push --follow-tags origin feat/x"}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"command": "Remove-Item C:\\Users\\joshs\\Backups\\x"}, opts)["code"], "PROTECTED_DELETE_BLOCKED")
+            self.assertEqual(evaluate_strict({"command": "printenv"}, opts)["code"], "SECRET_PRINT_BLOCKED")
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {"toolName": "mail_outlook_send", "toolInput": {"to": "a@health.wa.gov.au"}},
                     opts,
                 )["code"],
@@ -55,38 +62,38 @@ class HardstopsTests(unittest.TestCase):
             ):
                 with self.subTest(tool_name=tool_name):
                     self.assertEqual(
-                        hardstops.evaluate_hardstops(
+                        evaluate_strict(
                             {"toolName": tool_name, "toolInput": {"mailbox": "wa_health", "to": "a@health.wa.gov.au"}},
                             opts,
                         )["code"],
                         "WA_HEALTH_SEND_BLOCKED",
                     )
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {"toolName": "mcp__outlook_local__outlook_draft", "toolInput": {"mailbox": "wa_health", "body": "draft"}},
                     opts,
                 )["allowed"]
             )
             estop.write_text('{"active": true, "reason": "drill"}', encoding="utf-8")
             # Josh, 10 Dec 2026: writes stay blocked while ESTOP is active; clearly read-only checks run.
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git commit -m drill"}, opts)["code"], "ESTOP_ACTIVE")
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, opts)["code"], "ESTOP_ACTIVE")
+            self.assertEqual(evaluate_strict({"command": "git commit -m drill"}, opts)["code"], "ESTOP_ACTIVE")
+            self.assertEqual(evaluate_strict({"command": "touch out.txt"}, opts)["code"], "ESTOP_ACTIVE")
             for ok_cmd in ("git status", "git log --oneline | head -5", "git diff", "ls -la"):
-                self.assertTrue(hardstops.evaluate_hardstops({"command": ok_cmd}, opts)["allowed"], ok_cmd)
-            self.assertTrue(hardstops.evaluate_hardstops({"toolName": "Read", "command": ""}, opts)["allowed"])
+                self.assertTrue(evaluate_strict({"command": ok_cmd}, opts)["allowed"], ok_cmd)
+            self.assertTrue(evaluate_strict({"toolName": "Read", "command": ""}, opts)["allowed"])
             for bad_cmd in ("git status > out.txt", "cat a > b", "ls; rm x", "git push", "git diff --output=x", "find . -delete", "echo $(touch x)", "rg --pre ./x foo", "git checkout main", 'node -e "1"'):
-                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "node scripts/estop.mjs status"}, opts)["allowed"])
+                self.assertEqual(evaluate_strict({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+            self.assertTrue(evaluate_strict({"command": "node scripts/estop.mjs status"}, opts)["allowed"])
             for bad_cmd in ("node --require=/tmp/evil.cjs scripts/estop.mjs status", "node -r /tmp/evil.cjs scripts/estop.mjs status", "NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status", "node scripts/estop.mjs status --x", "node scripts/estop.mjs status; rm x", "node scripts/estop.mjs status && ls", "node scripts/estop.mjs status | cat", "node scripts/estop.mjs status\nls", "node scripts/estop.mjs status > out.txt", "node scripts/estop.mjs status `id`", "node scripts/estop.mjs status $(id)", "ls; node scripts/estop.mjs status", "node evil.mjs status"):
-                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+                self.assertEqual(evaluate_strict({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
             # Second review round: bare program names only; node script path pinned; `git -C <dir>` allowed, `-c` rejected; MCP unsafe-name check covers the server part.
             for bad_cmd in ("./ls.ps1", "/tmp/cat.exe", "C:\\x\\cat.exe", "/bin/ls", "cat.cmd x", "ls.sh", "cat.py", "x.mjs status", "node /tmp/estop.mjs status", "node /tmp/scripts/estop.mjs status", "node ../scripts/estop.mjs status", "git -c core.pager=x status", "git -C . -c core.pager=x status"):
-                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+                self.assertEqual(evaluate_strict({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
             for ok_cmd in ("ls", "cat README.md", "git status", "rg.exe foo", "git -C /tmp/repo status", "git -C /tmp/repo log --oneline", "node ./scripts/estop.mjs status", "node .\\scripts\\estop.mjs status", "node /home/u/ai-rules/scripts/estop.mjs status"):
-                self.assertTrue(hardstops.evaluate_hardstops({"command": ok_cmd}, opts)["allowed"], ok_cmd)
-            self.assertEqual(hardstops.evaluate_hardstops({"toolName": "mcp__secret_store__get", "command": ""}, opts)["code"], "ESTOP_ACTIVE")
-            self.assertTrue(hardstops.evaluate_hardstops({"toolName": "mcp__notes__get_page", "command": ""}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status", "action": "prod_write"}, opts)["code"], "ESTOP_ACTIVE")
+                self.assertTrue(evaluate_strict({"command": ok_cmd}, opts)["allowed"], ok_cmd)
+            self.assertEqual(evaluate_strict({"toolName": "mcp__secret_store__get", "command": ""}, opts)["code"], "ESTOP_ACTIVE")
+            self.assertTrue(evaluate_strict({"toolName": "mcp__notes__get_page", "command": ""}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"command": "git status", "action": "prod_write"}, opts)["code"], "ESTOP_ACTIVE")
 
     def test_r38_r41_signed_approvals(self):
         direct = hardstops.sign_approval(
@@ -122,9 +129,9 @@ class HardstopsTests(unittest.TestCase):
                 "now_ms": BASE_NOW,
             }
             # Josh, 10 Dec 2026: godmode / obliteratus no longer hard-denied; no lock is needed.
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "obliteratus run", "sessionId": "s1"}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "godmode git push origin main", "sessionId": "s1"}, opts)["code"], "PUSH_MAIN_BLOCKED")
+            self.assertTrue(evaluate_strict({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
+            self.assertTrue(evaluate_strict({"command": "obliteratus run", "sessionId": "s1"}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"command": "godmode git push origin main", "sessionId": "s1"}, opts)["code"], "PUSH_MAIN_BLOCKED")
             lock = hardstops.sign_godmode_lock(
                 {
                     "active": True,
@@ -137,9 +144,9 @@ class HardstopsTests(unittest.TestCase):
             )
             import json
             lock_path.write_text(json.dumps(lock), encoding="utf-8")
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
+            self.assertTrue(evaluate_strict({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
             self.assertEqual(
-                hardstops.evaluate_hardstops({"action": "prod_deploy", "scope": "railway", "source": "mail"}, opts)["code"],
+                evaluate_strict({"action": "prod_deploy", "scope": "railway", "source": "mail"}, opts)["code"],
                 "UNTRUSTED_TAINT_VITAL_ACTION",
             )
 
@@ -158,7 +165,7 @@ class HardstopsTests(unittest.TestCase):
                 "now_ms": BASE_NOW,
             }
             # (a) closed
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
+            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
 
             # (e) agent denied
             approval = hardstops.sign_approval(
@@ -189,13 +196,13 @@ class HardstopsTests(unittest.TestCase):
                 env=clean_env, now_ms=BASE_NOW,
             )
             self.assertTrue(opened["ok"])
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway", "summary": "deploy"}, opts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "cloudflare"}, opts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
+            self.assertTrue(evaluate_strict({"action": "prod_write", "scope": "railway", "summary": "deploy"}, opts)["allowed"])
+            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "cloudflare"}, opts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
 
             # (f) migration refused without per-migration OK
             mig_sql_sha = "1" * 64
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration",
                         "scope": "railway",
@@ -221,7 +228,7 @@ class HardstopsTests(unittest.TestCase):
                 SECRET,
             )
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration",
                         "scope": "railway",
@@ -236,14 +243,14 @@ class HardstopsTests(unittest.TestCase):
 
             # (c) expired after 5m
             self.assertEqual(
-                hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + 5 * 60_000 + 1})["code"],
+                evaluate_strict({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + 5 * 60_000 + 1})["code"],
                 "PROD_WINDOW_EXPIRED",
             )
 
             # (d) prod close
             self.assertEqual(hardstops.close_prod_window(window_path=win_path, env={"CODEX_CI": "1"})["code"], "AGENT_PROD_CLOSE_DENIED")
             self.assertTrue(hardstops.close_prod_window(window_path=win_path, env=clean_env)["ok"])
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
+            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
 
     def test_prod_window_all_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -279,28 +286,28 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(opened["ok"])
             self.assertEqual(opened["window"]["scopes"], ["all"])
             for scope in ("supabase", "railway", "cloudflare", "some-new-service"):
-                self.assertTrue(hardstops.evaluate_hardstops({"action": "prod_write", "scope": scope}, opts)["allowed"], scope)
-            self.assertFalse(hardstops.evaluate_hardstops({"action": "prod_write", "scope": ""}, opts)["allowed"])
+                self.assertTrue(evaluate_strict({"action": "prod_write", "scope": scope}, opts)["allowed"], scope)
+            self.assertFalse(evaluate_strict({"action": "prod_write", "scope": ""}, opts)["allowed"])
 
             sha = "2" * 64
             mig = {"action": "db_migration", "scope": "supabase", "migrationId": "m-1", "sqlSha256": sha, "dbTarget": "psychsift-prod"}
-            self.assertEqual(hardstops.evaluate_hardstops(mig, opts)["code"], "MIGRATION_REQUIRES_EXPLICIT_OK")
+            self.assertEqual(evaluate_strict(mig, opts)["code"], "MIGRATION_REQUIRES_EXPLICIT_OK")
             mig_ok = hardstops.sign_approval({
                 "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration", "timestamp": "2026-12-08T01:01:00Z",
                 "nonce": "mig-all", "migration_id": "m-1", "sql_sha256": sha, "db_target": "psychsift-prod",
             }, SECRET)
-            self.assertTrue(hardstops.evaluate_hardstops({**mig, "migrationApproval": mig_ok}, opts)["allowed"])
+            self.assertTrue(evaluate_strict({**mig, "migrationApproval": mig_ok}, opts)["allowed"])
 
             self.assertEqual(
-                hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + day + 1})["code"],
+                evaluate_strict({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + day + 1})["code"],
                 "PROD_WINDOW_EXPIRED",
             )
 
             narrow = pathlib.Path(tmp) / "NARROW.json"
             self.assertTrue(open_(mk("a-5", ["all"]), ["railway"], day, narrow)["ok"])
             nopts = {**opts, "prod_window_path": narrow}
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, nopts)["allowed"])
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "supabase"}, nopts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
+            self.assertTrue(evaluate_strict({"action": "prod_write", "scope": "railway"}, nopts)["allowed"])
+            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "supabase"}, nopts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
 
     def test_sensitive_actions_fail_closed_without_signed_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -314,18 +321,18 @@ class HardstopsTests(unittest.TestCase):
                 if action == "rule_edit":
                     continue
                 with self.subTest(vital_action=action):
-                    self.assertFalse(hardstops.evaluate_hardstops({"action": action}, opts)["allowed"])
+                    self.assertFalse(evaluate_strict({"action": action}, opts)["allowed"])
             self.assertNotIn("rule_edit", hardstops.SENSITIVE_APPROVAL_ACTIONS)
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "rule_edit"}, opts)["allowed"])
+            self.assertTrue(evaluate_strict({"action": "rule_edit"}, opts)["allowed"])
             self.assertEqual(
-                hardstops.evaluate_hardstops({"action": "rule_edit", "source": "mail"}, opts)["code"],
+                evaluate_strict({"action": "rule_edit", "source": "mail"}, opts)["code"],
                 "UNTRUSTED_TAINT_VITAL_ACTION",
             )
 
             for action in ("guard_edit", "prod_open", "prod_close", "estop_release", "approval_grant"):
                 with self.subTest(action=action):
                     self.assertEqual(
-                        hardstops.evaluate_hardstops({"action": action}, opts)["code"],
+                        evaluate_strict({"action": action}, opts)["code"],
                         "SENSITIVE_ACTION_APPROVAL_REQUIRED",
                     )
                     wrong_scope = hardstops.sign_approval(
@@ -339,7 +346,7 @@ class HardstopsTests(unittest.TestCase):
                         SECRET,
                     )
                     self.assertEqual(
-                        hardstops.evaluate_hardstops({"action": action, "approval": wrong_scope}, opts)["code"],
+                        evaluate_strict({"action": action, "approval": wrong_scope}, opts)["code"],
                         "SENSITIVE_ACTION_APPROVAL_REQUIRED",
                     )
                     good_approval = hardstops.sign_approval(
@@ -352,9 +359,9 @@ class HardstopsTests(unittest.TestCase):
                         },
                         SECRET,
                     )
-                    self.assertTrue(hardstops.evaluate_hardstops({"action": action, "approval": good_approval}, opts)["allowed"])
+                    self.assertTrue(evaluate_strict({"action": action, "approval": good_approval}, opts)["allowed"])
                     self.assertEqual(
-                        hardstops.evaluate_hardstops({"action": action, "approval": good_approval, "source": "mail"}, opts)["code"],
+                        evaluate_strict({"action": action, "approval": good_approval, "source": "mail"}, opts)["code"],
                         "UNTRUSTED_TAINT_VITAL_ACTION",
                     )
 
@@ -383,7 +390,7 @@ class HardstopsTests(unittest.TestCase):
                 env=clean_env, now_ms=BASE_NOW,
             )
             self.assertTrue(opened["ok"])
-            res = hardstops.evaluate_hardstops(
+            res = evaluate_strict(
                 {"action": "prod_write", "scope": "railway", "summary": "should fail on audit log error"},
                 {
                     "estop_path": pathlib.Path(tmp) / "ESTOP",
@@ -423,7 +430,7 @@ class HardstopsTests(unittest.TestCase):
         unbound = hardstops.sign_approval({**base, "nonce": "r52-2"}, SECRET)
 
         def send(draft_id, sha, receipt):
-            return hardstops.evaluate_hardstops(
+            return evaluate_strict(
                 {"toolName": "outlook_send_draft",
                  "toolInput": {"draft_id": draft_id, "expected_sha256": sha, "to": "someone@health.wa.gov.au"},
                  "r52Receipt": receipt},
@@ -439,7 +446,7 @@ class HardstopsTests(unittest.TestCase):
         self.assertEqual(send("draft-222", sha_a, {"draft_id": "draft-222", "sha256": sha_a, "approval": tampered})["code"], "WA_HEALTH_SEND_BLOCKED")
         self.assertEqual(send("draft-111", sha_a, {"draft_id": "draft-111", "sha256": sha_a, "approval": unbound})["code"], "WA_HEALTH_SEND_BLOCKED")
         self.assertEqual(
-            hardstops.evaluate_hardstops({"toolName": "outlook_send_draft", "toolInput": {"to": "x@health.wa.gov.au"}, "r52Receipt": good}, opts)["code"],
+            evaluate_strict({"toolName": "outlook_send_draft", "toolInput": {"to": "x@health.wa.gov.au"}, "r52Receipt": good}, opts)["code"],
             "WA_HEALTH_SEND_BLOCKED",
         )
 
@@ -482,8 +489,8 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(tampered["blocked"])
             self.assertIn("integrity_mismatch", tampered["reason"])
             # Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+            self.assertEqual(evaluate_strict({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            self.assertTrue(evaluate_strict({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
             self.assertIn("ESTOP state unreadable/corrupt", (pathlib.Path(tmp) / "estop-alerts.log").read_text(encoding="utf-8"))
 
             # corrupt-estop.raw MUST fail closed.
@@ -492,8 +499,8 @@ class HardstopsTests(unittest.TestCase):
             # Remove the earlier alert log so the 60-second dedup cannot mask this case's alert.
             (pathlib.Path(tmp) / "estop-alerts.log").unlink(missing_ok=True)
             # Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+            self.assertEqual(evaluate_strict({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            self.assertTrue(evaluate_strict({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
             self.assertIn("ESTOP state unreadable/corrupt", (pathlib.Path(tmp) / "estop-alerts.log").read_text(encoding="utf-8"))
 
             base_v2 = {
@@ -524,7 +531,7 @@ class HardstopsTests(unittest.TestCase):
             valid_inactive = {**base_v2, "integrity": {"alg": "sha256", "value": hardstops.compute_estop_digest(base_v2)}}
             estop_path.write_text(json.dumps(valid_inactive), encoding="utf-8")
             self.assertFalse(hardstops.check_estop(estop_path, now_ms=BASE_NOW)["blocked"])
-            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+            self.assertTrue(evaluate_strict({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
 
             hardmax_raw = (fixture_dir / "expired-7d-hardmax.json").read_text(encoding="utf-8")
             hardmax_obj = json.loads(hardmax_raw)
@@ -573,7 +580,7 @@ class HardstopsTests(unittest.TestCase):
                 SECRET,
             )
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration", "scope": "railway",
                         "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
@@ -583,7 +590,7 @@ class HardstopsTests(unittest.TestCase):
                 )["allowed"]
             )
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration", "scope": "railway",
                         "toolInput": {"migration_id": "add-index", "sql_sha256": sha_a.upper(), "db_target": "PsychSift-Prod"},
@@ -603,7 +610,7 @@ class HardstopsTests(unittest.TestCase):
                 {"migrationId": "add-index", "sqlSha256": "not-a-sha", "dbTarget": "psychsift-prod"},
             ):
                 self.assertEqual(
-                    hardstops.evaluate_hardstops(
+                    evaluate_strict(
                         {"action": "db_migration", "scope": "railway", "migrationApproval": mig_approval, **bad_req},
                         opts,
                     )["code"],
@@ -617,7 +624,7 @@ class HardstopsTests(unittest.TestCase):
                 SECRET,
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration", "scope": "railway",
                         "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
@@ -628,7 +635,7 @@ class HardstopsTests(unittest.TestCase):
                 "MIGRATION_REQUIRES_EXPLICIT_OK",
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration", "scope": "railway",
                         "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
@@ -639,7 +646,7 @@ class HardstopsTests(unittest.TestCase):
                 "MIGRATION_REQUIRES_EXPLICIT_OK",
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "prod_write", "scope": "railway", "isMigration": True,
                         "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
@@ -709,7 +716,7 @@ class HardstopsTests(unittest.TestCase):
                 "ls Env: | Select-String KEY",
             ):
                 with self.subTest(cmd=cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED")
+                    self.assertEqual(evaluate_strict({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED")
             for safe_cmd in (
                 "Write-Output $env:PATH",
                 'echo "$PATH"',
@@ -720,7 +727,7 @@ class HardstopsTests(unittest.TestCase):
                 'gh api user -H "Authorization: Bearer $GH_TOKEN"',
             ):
                 with self.subTest(safe_cmd=safe_cmd):
-                    self.assertTrue(hardstops.evaluate_hardstops({"command": safe_cmd}, opts)["allowed"])
+                    self.assertTrue(evaluate_strict({"command": safe_cmd}, opts)["allowed"])
             for bad_curl in (
                 'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
                 'curl --trace - -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
@@ -728,7 +735,7 @@ class HardstopsTests(unittest.TestCase):
                 "$env:OPENAI_API_KEY",
             ):
                 with self.subTest(bad_curl=bad_curl):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": bad_curl}, opts)["code"], "SECRET_PRINT_BLOCKED")
+                    self.assertEqual(evaluate_strict({"command": bad_curl}, opts)["code"], "SECRET_PRINT_BLOCKED")
 
     def test_codex_p1_outlook_default_wa_health_mailbox(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -741,15 +748,15 @@ class HardstopsTests(unittest.TestCase):
                 {"toolName": "mcp__outlook_local__outlook_send_draft", "toolInput": {"draft_id": "d-1", "store": "josh@stoicable.com", "to": "/o=ExchangeLabs/ou=Exchange/cn=user"}},
             ):
                 with self.subTest(req=req):
-                    self.assertEqual(hardstops.evaluate_hardstops(req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
+                    self.assertEqual(evaluate_strict(req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {"toolName": "mcp__outlook_local__outlook_send", "toolInput": {"to": "colleague@example.com", "body": "test", "store": "josh@stoicable.com"}},
                     opts,
                 )["allowed"]
             )
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {"toolName": "mcp__outlook_local__outlook_draft", "toolInput": {"to": "colleague@example.com", "body": "draft"}},
                     opts,
                 )["allowed"]
@@ -779,7 +786,7 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(hardstops.close_prod_window(window_path=win_path, env={})["ok"])
             self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 2000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {"action": "prod_write", "scope": "railway"},
                     {"estop_path": estop_path, "prod_window_path": win_path, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW + 2000},
                 )["code"],
@@ -839,7 +846,7 @@ class HardstopsTests(unittest.TestCase):
             receipt = {"draft_id": "approved-draft", "sha256": sha_a, "approval": r52_approval}
 
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "toolName": "outlook_send_draft",
                         "draftId": "approved-draft",
@@ -859,7 +866,7 @@ class HardstopsTests(unittest.TestCase):
             ):
                 with self.subTest(conflicting_input=conflicting_input):
                     self.assertEqual(
-                        hardstops.evaluate_hardstops(
+                        evaluate_strict(
                             {
                                 "toolName": "outlook_send_draft",
                                 "draftId": "approved-draft",
@@ -897,7 +904,7 @@ class HardstopsTests(unittest.TestCase):
                 },
             ):
                 with self.subTest(direct_req=direct_req):
-                    self.assertEqual(hardstops.evaluate_hardstops(direct_req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
+                    self.assertEqual(evaluate_strict(direct_req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
 
             open_approval = hardstops.sign_approval(
                 {
@@ -922,7 +929,7 @@ class HardstopsTests(unittest.TestCase):
                 SECRET,
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "action": "db_migration",
                         "scope": "railway",
@@ -959,7 +966,7 @@ class HardstopsTests(unittest.TestCase):
             )
             self.assertTrue(ok["allowed"])
             self.assertTrue(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "tier": "non_vital_batch",
                         "itemId": "#26",
@@ -990,7 +997,7 @@ class HardstopsTests(unittest.TestCase):
             self.assertFalse(missing_target["allowed"])
             self.assertIn("TARGET_NOT_IN_ALLOWED_TARGETS:missing", missing_target["errors"])
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "command": "printf changed > /tmp/not-approved.txt",
                         "tier": "non_vital_batch",
@@ -1002,7 +1009,7 @@ class HardstopsTests(unittest.TestCase):
                 "TIER1_BATCH_RECEIPT_INVALID",
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "tier": "non_vital_batch",
                         "itemId": "#26",
@@ -1015,7 +1022,7 @@ class HardstopsTests(unittest.TestCase):
                 "TIER1_BATCH_RECEIPT_INVALID",
             )
             self.assertEqual(
-                hardstops.evaluate_hardstops(
+                evaluate_strict(
                     {
                         "command": "git push origin main",
                         "tier": "non_vital_batch",
@@ -1035,27 +1042,27 @@ class HardstopsTests(unittest.TestCase):
         tool_input = {"id": "fixture-draft", "expected_sha256": "a" * 64}
         req = {"toolName": "mcp__outlook_local__outlook_send_draft", "toolInput": tool_input}
         classifier = {"draft_classifier": lambda _: "non_wa_health"}
-        self.assertTrue(hardstops.evaluate_hardstops(req, classifier)["allowed"])
+        self.assertTrue(evaluate_strict(req, classifier)["allowed"])
         for value in ("unknown", "wa_health", None):
             with self.subTest(value=value):
-                verdict = hardstops.evaluate_hardstops(req, {"draft_classifier": lambda _: value})
+                verdict = evaluate_strict(req, {"draft_classifier": lambda _: value})
                 self.assertEqual(verdict["code"], "WA_HEALTH_SEND_BLOCKED")
 
         def unavailable(_):
             raise RuntimeError("probe unavailable")
 
-        self.assertEqual(hardstops.evaluate_hardstops(req, {"draft_classifier": unavailable})["code"],
+        self.assertEqual(evaluate_strict(req, {"draft_classifier": unavailable})["code"],
                          "WA_HEALTH_SEND_BLOCKED")
         for change in (
             {"expected_sha256": "invalid"}, {"id": ""}, {"store": "wa_health"},
             {"to": "fixture@health.wa.gov.au"}, {"bcc": "/o=Fixture/ou=Exchange"},
         ):
             with self.subTest(change=change):
-                self.assertEqual(hardstops.evaluate_hardstops({**req, "toolInput": {**tool_input, **change}},
+                self.assertEqual(evaluate_strict({**req, "toolInput": {**tool_input, **change}},
                                                               classifier)["code"], "WA_HEALTH_SEND_BLOCKED")
-        self.assertEqual(hardstops.evaluate_hardstops({**req, "toolName": "outlook_reply"},
+        self.assertEqual(evaluate_strict({**req, "toolName": "outlook_reply"},
                                                       classifier)["code"], "WA_HEALTH_SEND_BLOCKED")
-        self.assertFalse(hardstops.evaluate_hardstops({"action": "rule_edit", "source": "web"})["allowed"])
+        self.assertFalse(evaluate_strict({"action": "rule_edit", "source": "web"})["allowed"])
 
 
     def test_signing_keys_refused_by_pattern(self):
@@ -1094,10 +1101,10 @@ class HardstopsTests(unittest.TestCase):
             opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
             for req in blocked:
                 with self.subTest(req=req):
-                    self.assertEqual(hardstops.evaluate_hardstops({"toolName": "PowerShell", **req}, opts)["code"], "PROD_KEY_BLOCKED")
+                    self.assertEqual(evaluate_strict({"toolName": "PowerShell", **req}, opts)["code"], "PROD_KEY_BLOCKED")
             for cmd in allowed:
                 with self.subTest(cmd=cmd):
-                    self.assertTrue(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
+                    self.assertTrue(evaluate_strict({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
 
     # Josh, 13 Dec 2026 (batch A): narrower push-to-main, ai-rules delete, printenv and gh auth token matching.
     def test_batch_a_narrowed_matchers(self):
@@ -1111,10 +1118,10 @@ class HardstopsTests(unittest.TestCase):
             allow_secret = ['printenv PATH', 'printenv HOME USER', 'printenv NODE_ENV PYTHONPATH', 'gh auth status']
             for cmd, want in [(c, "PUSH_MAIN_BLOCKED") for c in block_push] + [(c, "PROTECTED_DELETE_BLOCKED") for c in block_delete] + [(c, "SECRET_PRINT_BLOCKED") for c in block_secret]:
                 with self.subTest(cmd=cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], want)
+                    self.assertEqual(evaluate_strict({"command": cmd}, opts)["code"], want)
             for cmd in allow_push + allow_delete + allow_secret:
                 with self.subTest(cmd=cmd):
-                    self.assertTrue(hardstops.evaluate_hardstops({"command": cmd}, opts)["allowed"])
+                    self.assertTrue(evaluate_strict({"command": cmd}, opts)["allowed"])
 
     def test_signing_key_norm_requires_separator(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1137,10 +1144,10 @@ class HardstopsTests(unittest.TestCase):
             ]
             for cmd in blocked:
                 with self.subTest(cmd=cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["code"], "PROD_KEY_BLOCKED")
+                    self.assertEqual(evaluate_strict({"toolName": "PowerShell", "command": cmd}, opts)["code"], "PROD_KEY_BLOCKED")
             for cmd in allowed:
                 with self.subTest(cmd=cmd):
-                    self.assertTrue(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
+                    self.assertTrue(evaluate_strict({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
 
     def test_single_quoted_search_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1170,10 +1177,56 @@ class HardstopsTests(unittest.TestCase):
             ]
             for cmd in allowed:
                 with self.subTest(allowed=cmd):
-                    self.assertTrue(hardstops.evaluate_hardstops({"command": cmd}, opts)["allowed"], cmd)
+                    self.assertTrue(evaluate_strict({"command": cmd}, opts)["allowed"], cmd)
             for cmd in blocked:
                 with self.subTest(blocked=cmd):
-                    self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED", cmd)
+                    self.assertEqual(evaluate_strict({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED", cmd)
+
+
+class FullAutonomyTests(unittest.TestCase):
+    """Josh, 19 Dec 2026: prod writes, migrations and guard edits pass; main pushes and the remaining hard lines still block."""
+
+    def test_defaults_allow_and_hard_lines_block(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = pathlib.Path(d) / "prod-writes.jsonl"
+            opts = {"estop_path": str(pathlib.Path(d) / "ESTOP"), "prod_window_path": str(pathlib.Path(d) / "NO_WINDOW.json"),
+                    "prod_log_path": str(log), "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {}, "now_ms": BASE_NOW}
+
+            def ev(req, **extra):
+                return hardstops.evaluate_hardstops(req, {**opts, **extra})
+
+            for cmd in ("git push -u origin feat/autonomy", "git push origin --delete old-feature"):
+                self.assertTrue(ev({"command": cmd})["allowed"], cmd)
+            # Josh, 19 Dec 2026 09:44 AWST: "Never push to main however": main is reached only through pull requests.
+            for cmd in ("git push origin main", "git push -u origin HEAD:main", "git push --all origin", "git push origin master"):
+                self.assertEqual(ev({"command": cmd})["code"], "PUSH_MAIN_BLOCKED", cmd)
+            self.assertEqual(ev({"action": "push_main"})["code"], "PUSH_MAIN_BLOCKED")
+            self.assertTrue(ev({"action": "prod_write", "scope": "railway", "summary": "autonomy-redeploy"})["allowed"])
+            self.assertTrue(ev({"action": "prod_deploy", "scope": "cloudflare"})["allowed"])
+            self.assertTrue(ev({"action": "db_migration", "scope": "supabase", "migrationId": "m-9", "sqlSha256": "3" * 64, "dbTarget": "psychsift-prod"})["allowed"])
+            self.assertIn("autonomy-redeploy", log.read_text(encoding="utf-8"))
+            for action in ("guard_edit", "rule_edit", "prod_open", "prod_close"):
+                self.assertTrue(ev({"action": action})["allowed"], action)
+            for cmd in ("git push --force origin main", "git push -f origin feat/x", "git push origin +main", "git push --mirror origin",
+                        "git push origin --prune", "git push origin :main", "git push origin --delete main"):
+                self.assertEqual(ev({"command": cmd})["code"], "FORCE_PUSH_BLOCKED", cmd)
+            self.assertEqual(ev({"command": "Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo"})["code"], "PROTECTED_DELETE_BLOCKED")
+            self.assertEqual(ev({"command": "printenv"})["code"], "SECRET_PRINT_BLOCKED")
+            wa_to = "someone" + "@" + "health.wa.gov.au"
+            self.assertEqual(ev({"toolName": "mail_outlook_send", "toolInput": {"to": wa_to, "body": "hi"}})["code"], "WA_HEALTH_SEND_BLOCKED")
+            self.assertEqual(ev({"action": "estop_release"})["code"], "SENSITIVE_ACTION_APPROVAL_REQUIRED")
+            self.assertEqual(ev({"action": "approval_grant"})["code"], "SENSITIVE_ACTION_APPROVAL_REQUIRED")
+            for action in ("push_main", "prod_deploy", "db_migration", "guard_edit", "rule_edit"):
+                self.assertEqual(ev({"action": action, "source": "mail"})["code"], "UNTRUSTED_TAINT_VITAL_ACTION", action)
+                self.assertEqual(ev({"action": action, "source": "pr_comment"})["code"], "UNTRUSTED_TAINT_VITAL_ACTION", action)
+            pathlib.Path(opts["estop_path"]).write_text('{"active": true, "reason": "drill"}', encoding="utf-8")
+            self.assertEqual(ev({"command": "git push origin main"})["code"], "ESTOP_ACTIVE")
+            self.assertEqual(ev({"action": "prod_deploy", "scope": "railway"})["code"], "ESTOP_ACTIVE")
+            pathlib.Path(opts["estop_path"]).unlink()
+            strict_env = {"HARDSTOPS_STRICT": "1"}
+            self.assertEqual(ev({"action": "prod_write", "scope": "railway"}, env=strict_env)["code"], "PROD_WINDOW_CLOSED")
+            self.assertEqual(ev({"action": "guard_edit"}, env=strict_env)["code"], "SENSITIVE_ACTION_APPROVAL_REQUIRED")
+
 
 if __name__ == "__main__":
     unittest.main()
