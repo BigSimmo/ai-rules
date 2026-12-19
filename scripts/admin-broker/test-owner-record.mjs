@@ -131,6 +131,22 @@ t('self-approval is refused: record taken by, or signed under a key named for, t
   const r3 = file(HELD, 'codex');
   refused(m.approveByRecord(r3.id, { requestSha256: r3.requestSha256, record: issue(r3), by: 'codex', env }), /self-approval/);
 });
+t('recordProblem itself refuses when the approving agent is the requester (also when the broker re-checks at run time)', () => {
+  const r = file(HELD, 'codex');
+  const rec = issue(r);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, 'Codex', { env }), /self-approval/);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, '', { env }), /name the approving agent/);
+  assert.equal(m.recordProblem(rec, r.request, r.requestSha256, 'second-agent', { env }), '');
+});
+t('expires_at is parsed with v2Time: a +0800 offset (space separator, no colon) keeps the correct expiry', () => {
+  const r = file(HELD);
+  const exp = NOW + 10 * 60_000;
+  const awst = new Date(exp + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ') + '+0800';
+  const out = byRecord(r, issue(r, { expires_at: awst }), { ttlMs: 60 * 60_000 });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.expires, Math.floor(exp / 1000) * 1000);
+  assert.equal(out.expires, v.v2Time(awst, 'expires_at'));
+});
 t('no key file means nothing verifies; keys never come from the repo', () => {
   const r = file(HELD);
   refused(byRecord(r, issue(r), { env: { ...env, OWNER_APPROVAL_PUBKEYS_PATH: '' } }), /no owner public keys/);
