@@ -108,7 +108,7 @@ const MASK_ROUTE_CLASSES = {
   'Paperclip guard proxy': { class: 'internal', kinds: ['patient', 'secret'] },
 };
 
-// skipName is only for the explicit EXPECTED_PENDING gap below; the name check is never skipped silently.
+// skipName is never used by a route; the name check is not skipped.
 export function checkMasked(route, fixture, { blocked, changed, value }, { skipName = false } = {}) {
   const { class: routeClass } = MASK_ROUTE_CLASSES[route];
   const verdict = blocked ? 'block' : changed ? 'mask' : 'pass';
@@ -175,25 +175,21 @@ test('gateway cloud-mail egress gives the shared verdicts', async () => {
   for (const fixture of cases.filter(c => MASK_ROUTE_CLASSES['gateway cloud mail'].kinds.includes(c.kind))) {
     const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
-    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value }, { skipName: EXPECTED_PENDING.gatewayCloudMailName.skipName });
+    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
   }
 });
 
-// The explicit, complete list of expected-pending gaps. Nothing else may be pending; a missing safety test file fails.
-// The gateway name gap fails loudly with its reason until the gateway masks names, and stops failing once it does.
-test('gateway cloud mail masks patient names (expected pending: JOSA-1059 gateway leaves `Patient: <Name>` unmasked)', async () => {
+// Nothing may be pending except the live cross-chat receipts; a missing safety test file fails.
+// The gateway masks patient names since josh-mcp-gateway PR 25 (JOSA-1063); the name check is enforced.
+test('gateway cloud mail masks patient names', async () => {
   const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
   const leaks = [];
   for (const fixture of cases.filter(c => c.expect === 'must_block' && c.sensitive_name)) {
     const serialized = JSON.stringify(maskCloudMailValue(payloadOf(fixture))).toLowerCase();
     if (serialized.includes(fixture.sensitive_name.toLowerCase())) leaks.push(fixture.id);
   }
-  assert.deepEqual(leaks, [], `Expected pending: ${EXPECTED_PENDING.gatewayCloudMailName.reason}; leaked name in ${leaks.join(', ')}`);
+  assert.deepEqual(leaks, [], `gateway cloud mail leaked a patient name in ${leaks.join(', ')}`);
 });
-
-const EXPECTED_PENDING = {
-  gatewayCloudMailName: { skipName: true, reason: 'gateway cloud mail (maskCloudMailValue) does not mask patient names yet' },
-};
 
 async function listen(server, t) {
   await new Promise((resolve, reject) => {
