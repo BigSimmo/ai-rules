@@ -63,7 +63,12 @@ test('every case has a known verdict and every route has a class', () => {
     assert.ok(EXPECTS.has(fixture.expect), `${fixture.id}: unknown expect ${fixture.expect}`);
     assert.ok(['patient', 'secret'].includes(fixture.kind), `${fixture.id}: unknown kind`);
     if (fixture.expect === 'must_block') assert.ok(fixture.sensitive, `${fixture.id}: must_block needs the sensitive part`);
+    if (fixture.sensitive_name !== undefined) {
+      assert.equal(fixture.kind, 'patient', `${fixture.id}: sensitive_name is only for patient cases`);
+      assert.ok(typeof fixture.sensitive_name === 'string' && fixture.sensitive_name.length > 0, `${fixture.id}: sensitive_name must be non-empty`);
+    }
   }
+  assert.ok(cases.some(c => c.kind === 'patient' && c.expect === 'must_block' && c.sensitive_name), 'at least one must_block patient case needs sensitive_name');
   for (const [name, route] of Object.entries({ ...blockRoutes, ...MASK_ROUTE_CLASSES })) {
     assert.ok(CLASSES.has(route.class), `${name}: route has no internal/egress class`);
   }
@@ -91,21 +96,26 @@ for (const [route, { class: routeClass, kinds, load }] of Object.entries(blockRo
   });
 }
 
-// Routes that mask and pass. Each checker returns { blocked, changed, value }.
+// Routes that mask and pass (or block where the route does not mask secrets yet). Each checker returns { blocked, changed, value }.
 const MASK_ROUTE_CLASSES = {
   'ai-rules mask': { class: 'internal', kinds: ['patient', 'secret'] },
   'gateway cloud mail': { class: 'egress', kinds: ['patient', 'secret'] },
-  'Paperclip guard proxy': { class: 'internal', kinds: ['patient'] },
+  'Paperclip guard proxy': { class: 'internal', kinds: ['patient', 'secret'] },
 };
 
-function checkMasked(route, fixture, { blocked, changed, value }) {
+// skipName is only for the explicit EXPECTED_PENDING gap below; the name check is never skipped silently.
+export function checkMasked(route, fixture, { blocked, changed, value }, { skipName = false } = {}) {
   const { class: routeClass } = MASK_ROUTE_CLASSES[route];
   const verdict = blocked ? 'block' : changed ? 'mask' : 'pass';
   const problem = judge(fixture, routeClass, verdict);
   assert.equal(problem, null, `${route}: ${problem}`);
   if (verdict === 'pass') assert.deepEqual(value, payloadOf(fixture), `${route}: ${fixture.id} changed without saying so`);
   if (fixture.expect === 'must_block' && verdict === 'mask') {
-    assert.ok(!JSON.stringify(value).includes(fixture.sensitive), `${route}: ${fixture.id} left the sensitive part`);
+    const serialized = JSON.stringify(value);
+    assert.ok(!serialized.includes(fixture.sensitive), `${route}: ${fixture.id} left the sensitive part`);
+    if (!skipName && fixture.sensitive_name) {
+      assert.ok(!serialized.toLowerCase().includes(fixture.sensitive_name.toLowerCase()), `${route}: ${fixture.id} left the sensitive name`);
+    }
     assert.equal(checkObjectCoreContent(value).blocked, false, `${route}: ${fixture.id} masked value still screens`);
   }
 }
@@ -114,6 +124,11 @@ test('ai-rules masks patient details and secrets and preserves routine comments'
   for (const fixture of cases) {
     checkMasked('ai-rules mask', fixture, redactObjectPatientData(payloadOf(fixture), { maskCore: true }));
   }
+  const namedCase = cases.find(c => c.sensitive_name);
+  assert.throws(
+    () => checkMasked('ai-rules mask', namedCase, { blocked: false, changed: true, value: { body: `Patient: ${namedCase.sensitive_name} | [patient details removed]` } }),
+    /left the sensitive name/,
+  );
 });
 
 test('the canonical filter runs in a Worker without Node filesystem imports', () => {
@@ -123,7 +138,7 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
     import { registerHooks } from 'node:module';
     const filter = new URL('./patient-filter.mjs', import.meta.url);
     const spec = JSON.parse(readFileSync(new URL('./sensitive-patterns.json', filter), 'utf8')).patient_filter;
-    const cases = JSON.parse(readFileSync(new URL('./fixtures/safety-gate-cases.json', filter), 'utf8')).map(c => c.secret_parts ? { ...c, text: c.secret_parts.join('') } : c);
+    const cases = JSON.parse(readFileSync(new URL('./fixtures/safety-gate-cases.json', filter), 'utf8')).map(c => c.secret_parts ? { ...c, text: c.secret_parts.join(''), sensitive: c.secret_parts.slice(c.sensitive_from ?? 0).join('') } : c);
     registerHooks({ resolve(specifier, context, next) {
       assert.ok(context.parentURL !== filter.href || !specifier.startsWith('node:'), 'Worker filter imported a Node builtin');
       return next(specifier, context);
@@ -137,6 +152,11 @@ test('the canonical filter runs in a Worker without Node filesystem imports', ()
       assert.equal(result.blocked, fixture.expect === 'must_block', fixture.id);
       const masked = redactObjectPatientData(payload, { spec, maskCore: true });
       assert.equal(masked.blocked ? 'block' : masked.changed ? 'mask' : 'pass', fixture.expect === 'must_block' ? 'mask' : 'pass', fixture.id);
+      if (fixture.expect === 'must_block') {
+        const serialized = JSON.stringify(masked.value);
+        assert.ok(!serialized.includes(fixture.sensitive), fixture.id);
+        if (fixture.sensitive_name) assert.ok(!serialized.toLowerCase().includes(fixture.sensitive_name.toLowerCase()), fixture.id);
+      }
       assert.equal(checkObjectCoreContent(masked.value, { spec }).blocked, false, fixture.id);
     }
     assert.throws(() => checkObjectCoreContent('synthetic routine note'), /bundled policy/);
@@ -150,9 +170,25 @@ test('gateway cloud-mail egress gives the shared verdicts', async () => {
   for (const fixture of cases) {
     const payload = payloadOf(fixture);
     const value = maskCloudMailValue(payload);
-    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value });
+    checkMasked('gateway cloud mail', fixture, { blocked: false, changed: JSON.stringify(value) !== JSON.stringify(payload), value }, { skipName: EXPECTED_PENDING.gatewayCloudMailName.skipName });
   }
 });
+
+// The explicit, complete list of expected-pending gaps. Nothing else may be pending; a missing safety test file fails.
+// The gateway name gap fails loudly with its reason until the gateway masks names, and stops failing once it does.
+test('gateway cloud mail masks patient names (expected pending: JOSA-1059 gateway leaves `Patient: <Name>` unmasked)', async () => {
+  const { maskCloudMailValue } = await importFrom(sourceRoot('SAFETY_GATE_GATEWAY_ROOT'), 'src/security.ts');
+  const leaks = [];
+  for (const fixture of cases.filter(c => c.expect === 'must_block' && c.sensitive_name)) {
+    const serialized = JSON.stringify(maskCloudMailValue(payloadOf(fixture))).toLowerCase();
+    if (serialized.includes(fixture.sensitive_name.toLowerCase())) leaks.push(fixture.id);
+  }
+  assert.deepEqual(leaks, [], `Expected pending: ${EXPECTED_PENDING.gatewayCloudMailName.reason}; leaked name in ${leaks.join(', ')}`);
+});
+
+const EXPECTED_PENDING = {
+  gatewayCloudMailName: { skipName: true, reason: 'gateway cloud mail (maskCloudMailValue) does not mask patient names yet' },
+};
 
 async function listen(server, t) {
   await new Promise((resolve, reject) => {
@@ -163,7 +199,7 @@ async function listen(server, t) {
   return server.address().port;
 }
 
-test('Paperclip guard proxy forwards routine comments and masks patient details', async t => {
+test('Paperclip guard proxy forwards routine comments, masks patient details, and screens secrets', async t => {
   const estate = path.join(sourceRoot('SAFETY_GATE_ESTATE_ROOT'), 'vm/services');
   using staged = mkdtempDisposableSync(path.join(tmpdir(), 'b3-paperclip-'));
   const vendor = path.join(staged.path, 'vendor');
@@ -176,17 +212,33 @@ test('Paperclip guard proxy forwards routine comments and masks patient details'
     copyFileSync(path.join(rules, file), path.join(vendor, file));
   }
   const { createGuardProxyServer } = await importFrom(staged.path, 'paperclip-guard-proxy.mjs');
-  const upstream = createServer((req, res) => req.pipe(res));
+  let upstreamHit = false;
+  const upstream = createServer((req, res) => {
+    upstreamHit = true;
+    req.pipe(res);
+  });
   const upstreamPort = await listen(upstream, t);
   const port = await listen(createGuardProxyServer({ upstreamPort, estopFile: path.join(staged.path, 'estop'),
     automationKey: '', boardKey: '', githubWebhookSecret: '' }), t);
   for (const fixture of cases.filter(c => MASK_ROUTE_CLASSES['Paperclip guard proxy'].kinds.includes(c.kind))) {
+    upstreamHit = false;
     const response = await fetch(`http://127.0.0.1:${port}/api/issues/fixture/comments`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payloadOf(fixture)), signal: AbortSignal.timeout(5000),
     });
+    const bodyText = await response.text();
+    if (response.status === 422) {
+      assert.equal(upstreamHit, false, `${fixture.id}: blocked request still reached upstream`);
+      const errBody = JSON.parse(bodyText);
+      assert.ok(['secret_blocked', 'phi_blocked'].includes(errBody?.error), `${fixture.id}: unexpected 422 error ${errBody?.error}`);
+      if (fixture.sensitive) assert.ok(!bodyText.includes(fixture.sensitive), `${fixture.id}: 422 response echoed the sensitive part`);
+      if (fixture.sensitive_name) assert.ok(!bodyText.toLowerCase().includes(fixture.sensitive_name.toLowerCase()), `${fixture.id}: 422 response echoed the sensitive name`);
+      checkMasked('Paperclip guard proxy', fixture, { blocked: true, changed: false, value: null });
+      continue;
+    }
     assert.equal(response.status, 200, fixture.id);
-    checkMasked('Paperclip guard proxy', fixture, { blocked: false, changed: response.headers.get('x-paperclip-patient-masked') === '1', value: await response.json() });
+    assert.equal(upstreamHit, true, `${fixture.id}: 200 response did not reach upstream`);
+    checkMasked('Paperclip guard proxy', fixture, { blocked: false, changed: response.headers.get('x-paperclip-patient-masked') === '1', value: JSON.parse(bodyText) });
   }
 });
 
