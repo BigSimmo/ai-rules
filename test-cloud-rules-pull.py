@@ -165,6 +165,13 @@ class PullTests(unittest.TestCase):
         self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
         self.assertEqual(self.receipt()['status'], 'rolled-back')
 
+    def test_broken_first_install_is_removed(self):
+        (self.work / 'core.md').write_text('core BROKEN\n'); git(self.work, 'commit', '-qam', 'broken'); self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_CMD='! grep -q BROKEN "$CLOUD_RULES_TARGET_DIR/core.md"')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertFalse((self.target / 'core.md').exists())
+        self.assertEqual(self.receipt()['status'], 'rolled-back')
+
     def refused(self, why):
         before = sorted(p.name for p in self.target.rglob('*') if p.is_file()) if self.target.exists() else []
         r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn(why, r.stderr)
