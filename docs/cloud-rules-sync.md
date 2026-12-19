@@ -43,13 +43,20 @@ Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `
 
 ### Receipt and staleness
 
-`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`, `waiting-canary`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
 
 Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
 
 ### Canary health check and automatic roll-back
 
 Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
+
+### Canary ring and soak
+
+Set `CLOUD_RULES_RING` to `canary` or `main` (leave unset for no ring gating).
+Before installing, a `main`-ring host fetches `CLOUD_RULES_CANARY_STATUS_URL` (`--max-time 30`) and proceeds only if the canary receipt holds the same `manifest_sha256` with status `installed` or `unchanged`, `hold` false, and `installed_utc` at least `CLOUD_RULES_SOAK_MINUTES` old (default 30).
+If the canary is missing, unreachable, invalid, held, rolled back, on another manifest, or still soaking, the host installs nothing, writes status `waiting-canary` with the reason, and exits 0.
+`--status` treats `waiting-canary` like any non-installed status (`STALE`, exit 1).
 
 ## systemd
 

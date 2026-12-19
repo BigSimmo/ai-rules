@@ -24,6 +24,9 @@
 #                            roll-back: the backup is restored, the manifest is remembered as bad and never
 #                            reinstalled, and the next different manifest on main installs normally.
 #   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120)
+#   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating)
+#   CLOUD_RULES_CANARY_STATUS_URL  URL returning the canary host's receipt JSON (required when RING=main)
+#   CLOUD_RULES_SOAK_MINUTES minutes the canary must hold the same manifest before RING=main installs (default 30)
 #   GITHUB_TOKEN             optional
 # Nothing is installed unless ALL hold: the fetched commit is the tip of main according to the GitHub API,
 # it arrived through a merged pull request or carries a verified signature, and the manifest hash computed
@@ -41,12 +44,15 @@ TARGET_DIR="${CLOUD_RULES_TARGET_DIR:-/opt/ai-rules}"
 TARGETS="${CLOUD_RULES_TARGETS:-}"
 HOST="${CLOUD_RULES_HOST:-$(hostname)}"
 MAX_AGE_H="${CLOUD_RULES_MAX_AGE_HOURS:-2}"
+RING="${CLOUD_RULES_RING:-}"
+CANARY_URL="${CLOUD_RULES_CANARY_STATUS_URL:-}"
+SOAK_MIN="${CLOUD_RULES_SOAK_MINUTES:-30}"
 CLONE="$STATE/clone"
 RECEIPT="$STATE/receipt.json"
 MODE=pull
 case "${1:-}" in
   "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
@@ -226,6 +232,56 @@ if [ "$MODE" = check ]; then
 fi
 if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && [ "$PREVSTATUS" = installed -o "$PREVSTATUS" = unchanged ]; then
   write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
+fi
+
+if [ -n "$RING" ] && [ "$RING" != canary ] && [ "$RING" != main ]; then
+  fail "invalid CLOUD_RULES_RING: $RING (expected canary or main)"
+fi
+if [ "$RING" = main ]; then
+  canary_wait() { write_receipt waiting-canary "" "" "" "$1"; log "waiting-canary: $1"; exit 0; }
+  [ -n "$CANARY_URL" ] || canary_wait "CLOUD_RULES_CANARY_STATUS_URL is not set"
+  curl --proto '=http,https' -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
+    || canary_wait "canary status URL unreachable or failed"
+  CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" <<'PY'
+import datetime, json, math, sys
+path, want, soak_raw = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    soak = float(soak_raw)
+    if not math.isfinite(soak) or soak < 0:
+        raise ValueError
+except ValueError:
+    print(f"invalid CLOUD_RULES_SOAK_MINUTES: {soak_raw!r}"); sys.exit(0)
+try:
+    with open(path, encoding='utf-8') as f:
+        r = json.load(f)
+    if not isinstance(r, dict):
+        raise ValueError
+except Exception:
+    print("canary receipt is not a valid JSON object"); sys.exit(0)
+status = r.get('status')
+if status not in ('installed', 'unchanged'):
+    print(f"canary status is {status!r} (need installed or unchanged)"); sys.exit(0)
+if r.get('hold') is not False:
+    print("canary is on hold" if r.get('hold') is True else f"canary hold is {r.get('hold')!r} (need false)"); sys.exit(0)
+got = r.get('manifest_sha256')
+if got != want:
+    print(f"canary manifest is {str(got)[:12] if got else 'missing'}, waiting for {want[:12]}"); sys.exit(0)
+ins_raw = r.get('installed_utc')
+try:
+    if not isinstance(ins_raw, str):
+        raise ValueError
+    ins = datetime.datetime.fromisoformat(ins_raw.replace('Z', '+00:00'))
+    if ins.tzinfo is None:
+        raise ValueError
+    ins = ins.astimezone(datetime.timezone.utc)
+except ValueError:
+    print(f"canary installed_utc is invalid: {ins_raw!r}"); sys.exit(0)
+age_min = (datetime.datetime.now(datetime.timezone.utc) - ins).total_seconds() / 60.0
+if age_min < soak:
+    print(f"canary installed {age_min:.1f}m ago, needs {soak:g}m soak"); sys.exit(0)
+PY
+)" || canary_wait "canary receipt check failed"
+  [ -z "$CANARY_ERR" ] || canary_wait "$CANARY_ERR"
 fi
 
 BK="$STATE/backups/$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK/files"; : > "$BK/map.tsv"

@@ -1,4 +1,5 @@
 """Offline tests for scripts/cloud-rules-pull.sh: local git remote plus a stub of the GitHub API."""
+import datetime
 import http.server
 import json
 import os
@@ -19,11 +20,21 @@ crm = importlib.util.module_from_spec(spec); spec.loader.exec_module(crm)
 
 REPO = 'Owner/rules'
 STUB = {}
+CANARY_STUB = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
+        if path == '/canary/receipt.json':
+            if 'raw' in CANARY_STUB:
+                raw = CANARY_STUB['raw'].encode()
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(raw); return
+            body = CANARY_STUB.get('body')
+            if body is None:
+                self.send_response(404); self.end_headers(); return
+            data = json.dumps(body).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(data); return
         prefix = f'/repos/{REPO}/'
         body = STUB.get(path[len(prefix):]) if path.startswith(prefix) else None
         if body is None:
@@ -60,6 +71,7 @@ class PullTests(unittest.TestCase):
         shutil.copy(ROOT / 'scripts' / 'cloud-rules-manifest.py', self.work / 'scripts')
         git(self.work, 'init', '-q', '-b', 'main'); git(self.work, 'add', '-A'); git(self.work, 'commit', '-qm', 'v1')
         self.state = self.tmp / 'state'; self.target = self.tmp / 'target'
+        CANARY_STUB.clear()
         self.publish()
 
     def tearDown(self):
@@ -83,6 +95,14 @@ class PullTests(unittest.TestCase):
 
     def receipt(self):
         return json.loads((self.state / 'receipt.json').read_text())
+
+    def canary_url(self):
+        return f'http://127.0.0.1:{self.server.server_port}/canary/receipt.json'
+
+    def set_canary(self, manifest, status='installed', hold=False, age_minutes=60):
+        ts = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=age_minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        CANARY_STUB.clear()
+        CANARY_STUB['body'] = {'status': status, 'manifest_sha256': manifest, 'installed_utc': ts, 'hold': hold}
 
     def test_install_receipt_unchanged_and_status(self):
         sha = self.publish()
@@ -198,6 +218,105 @@ class PullTests(unittest.TestCase):
 
     def test_status_without_receipt_is_stale(self):
         self.assertEqual(self.run_sh('--status').returncode, 2)
+
+    def test_main_ring_waits_until_canary_installs_manifest(self):
+        self.publish()
+        self.set_canary('0' * 64, status='installed', hold=False, age_minutes=120)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url(), CLOUD_RULES_SOAK_MINUTES='30')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.target / 'core.md').exists())
+        rc = self.receipt()
+        self.assertEqual(rc['status'], 'waiting-canary')
+        self.assertIn('manifest', rc['last_error'])
+        s = self.run_sh('--status'); self.assertEqual(s.returncode, 1, s.stdout); self.assertIn('STALE', s.stdout)
+
+    def test_main_ring_waits_while_canary_younger_than_soak(self):
+        self.publish()
+        m = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m, status='installed', hold=False, age_minutes=5)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url(), CLOUD_RULES_SOAK_MINUTES='30')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.target / 'core.md').exists())
+        rc = self.receipt()
+        self.assertEqual(rc['status'], 'waiting-canary')
+        self.assertIn('soak', rc['last_error'])
+        self.assertEqual(self.run_sh('--status').returncode, 1)
+
+    def test_main_ring_installs_once_canary_soaked_and_canary_ring_is_ungated(self):
+        v1 = self.publish()
+        m1 = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m1, status='installed', hold=False, age_minutes=45)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url(), CLOUD_RULES_SOAK_MINUTES='30')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v1))
+        self.assertEqual(self.run_sh('--status').returncode, 0)
+
+        (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); v2 = self.publish()
+        m2 = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m2, status='unchanged', hold=False, age_minutes=45)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url(), CLOUD_RULES_SOAK_MINUTES='30')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+        self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v2))
+
+        (self.work / 'core.md').write_text('core v3\n'); git(self.work, 'commit', '-qam', 'v3'); v3 = self.publish()
+        CANARY_STUB.clear()
+        r = self.run_sh(CLOUD_RULES_RING='canary')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v3\n')
+        self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v3))
+
+    def test_main_ring_waits_on_rolled_back_hold_bad_json_or_unreachable(self):
+        v1 = self.publish()
+        m1 = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m1, status='installed', hold=False, age_minutes=60)
+        self.assertEqual(self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url()).returncode, 0)
+
+        (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
+        m2 = crm.build(self.work)['manifest_sha256']
+
+        # canary rolled back for this manifest
+        self.set_canary(m2, status='rolled-back', hold=False, age_minutes=60)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        rc = self.receipt()
+        self.assertEqual((rc['status'], rc['commit']), ('waiting-canary', v1))
+        self.assertIn('rolled-back', rc['last_error'])
+
+        # canary on hold
+        self.set_canary(m2, status='installed', hold=True, age_minutes=60)
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+        # canary URL returns 404
+        CANARY_STUB.clear()
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+        # canary URL unreachable
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL='http://127.0.0.1:1/canary/receipt.json')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+        # canary URL returns invalid JSON
+        CANARY_STUB.clear(); CANARY_STUB['raw'] = 'not json'
+        r = self.run_sh(CLOUD_RULES_RING='main', CLOUD_RULES_CANARY_STATUS_URL=self.canary_url())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+        # canary URL unset when RING=main
+        r = self.run_sh(CLOUD_RULES_RING='main')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
 
 
 if __name__ == '__main__':
