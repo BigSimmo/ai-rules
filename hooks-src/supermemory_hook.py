@@ -3395,7 +3395,9 @@ def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:
         return True
     args = inner_args if isinstance(inner_args, dict) else {}
     sql = '\n'.join(v for v in (args.get('query'), args.get('sql'), args.get('statement')) if isinstance(v, str))
-    return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql))
+    # Strip SQL comments first so `delete/**/from t` or a commented-out WHERE cannot hide an unbounded delete.
+    bare = re.sub(r'--[^\n]*', ' ', re.sub(r'/\*[\s\S]*?(?:\*/|$)', ' ', sql))
+    return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql) or _IRREVERSIBLE_SQL_RE.search(bare))
 
 
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
