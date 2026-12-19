@@ -291,6 +291,10 @@ check('core filter: split objects get the core verdict by default', () => {
     assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, true, JSON.stringify(t));
   }
   for (const t of ['token=[REDACTED] ok', 'token=[REDACTED].']) assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, false, t);
+  // A value under a secret-named key is still scanned raw, so a token, card or ID after a newline is caught.
+  for (const o of [{ authorization: 'line1\nBearer ' + 'abcdefghijklmnopqr' }, { pin: 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123' }, { user_pin: 'card\n4111 1111 1111 1111' }]) {
+    assert.equal(checkObjectPatientData(o, { tier: 'store_send' }).blocked, true, JSON.stringify(o));
+  }
   // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
   assert.deepEqual(checkObjectPatientData({ my_app_prod_db_admin_password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });

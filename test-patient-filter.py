@@ -145,6 +145,12 @@ def main() -> int:
         check('core_bracket_or_cr_value_blocks', pf.check_patient_data(_t, tier='store_send')['blocked'] is True, repr(_t))
     for _t in ('token=[REDACTED] ok', 'token=[REDACTED].'):
         check('core_bracket_placeholder_passes', pf.check_patient_data(_t, tier='store_send')['blocked'] is False, repr(_t))
+    # A value under a secret-named key is still scanned raw, so a token, card or ID after a newline is caught.
+    for _o in ({'authorization': 'line1\nBearer ' + 'abcdefghijklmnopqr'}, {'pin': 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123'}, {'user_pin': 'card\n4111 1111 1111 1111'}):
+        check('core_secret_key_raw_value_scanned', pf.check_object_patient_data(_o, tier='store_send')['blocked'] is True, repr(_o))
+    # Python skips the same Unicode spaces as JS around ':' and '=' (parity).
+    for _t in ('password: \u00a0' + 'hunter2xyz9', 'api_key=\u2009' + 'abcdefghij', '--token=\u00a0' + 'hunter2xyz9'):
+        check('core_unicode_space_delim_blocks', pf.check_patient_data(_t, tier='store_send')['blocked'] is True, repr(_t))
     check('core_secret_long_key_blocks', pf.check_object_patient_data({'my_app_prod_db_admin_password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
     for _t, _r in (('Medicare 2950 12345 1', 'medicare_number'), ('TFN 123 456 782', 'tax_file_number'), ('Passport number PA1234567', 'passport_number'),
                    ('Card 4111 1111 1111 1111', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):

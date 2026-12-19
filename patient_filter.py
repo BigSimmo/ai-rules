@@ -179,7 +179,8 @@ _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].
 def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
     # A secret held under a secret-named key ({"password": "..."}) is read as an assignment so the core filter sees it.
     if isinstance(key, str) and _SECRET_KEY_RE.fullmatch(key):
-        return f'{key}={json.dumps(str(value), ensure_ascii=False)}'
+        # The raw value follows on its own line so the other checks (tokens, cards, IDs) still see it unescaped.
+        return f'{key}={json.dumps(str(value), ensure_ascii=False)}\n{value}'
     patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
@@ -447,7 +448,7 @@ _CORE_ASSIGN_WORD_RE = re.compile(
 _CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
 _CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
 _CORE_ASSIGN_TAIL_RE = re.compile(
-    r'["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
+    r'["\']?[\s\u00a0\u2000-\u200a\u202f\u3000]*[:=][\s\u00a0\u2000-\u200a\u202f\u3000]*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
 )
 _CORE_AUTH_BEARER_RE = re.compile(r'\bAuthorization["\']?[ \t]*[:=][ \t]*["\']?Bearer[ \t]+["\']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["\']?', re.I | _A)
 _CORE_PROSE_PASSWORD_RE = re.compile(
@@ -462,7 +463,7 @@ _CORE_PASSCODE_PIN_RE = re.compile(
 )
 _CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
 _CORE_CLI_SECRET_RE = re.compile(
-    r'--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
+    r'--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:[\s\u00a0\u2000-\u200a\u202f\u3000]*=[\s\u00a0\u2000-\u200a\u202f\u3000]*|[\s\u00a0\u2000-\u200a\u202f\u3000]+)'
     r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
     re.I | _A,
 )

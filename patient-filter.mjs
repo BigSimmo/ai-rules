@@ -125,7 +125,8 @@ const SYNTHETIC_FIXTURE_PATH = String.raw`(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|f
 
 function formatClinicalLeaf(keyPath, key, value) {
   // A secret held under a secret-named key ({ password: "..." }) is read as an assignment so the core filter sees it.
-  if (typeof key === 'string' && SECRET_KEY_RE.test(key)) return `${key}=${JSON.stringify(String(value))}`;
+  // The raw value follows on its own line so the other checks (tokens, cards, IDs) still see it unescaped.
+  if (typeof key === 'string' && SECRET_KEY_RE.test(key)) return `${key}=${JSON.stringify(String(value))}\n${value}`;
   const patientScope = keyPath.slice(0, -1).some(part => /^(?:patients?|client|pt)$/i.test(part));
   if (patientScope && PATIENT_SCOPED_NAME_RE.test(key)) return `patient name: ${value}`;
   if (!EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
