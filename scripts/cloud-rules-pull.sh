@@ -127,30 +127,13 @@ git -C "$CLONE" remote set-url origin "$REMOTE"
 git -C "$CLONE" fetch -q --force origin main || { write_receipt fetch-failed "" "" "" "fetch failed"; log "fetch failed"; exit 1; }
 SHA="$(git -C "$CLONE" rev-parse FETCH_HEAD)"
 
-# 1. commit is the tip of main according to GitHub (not just what $REMOTE said)
-API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
-[ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
-git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
-
-# 2. merged via pull request, or signature verified by GitHub
-VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"
-PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
-print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_at") and p["base"]["ref"]=="main"))')" || fail "cannot read associated pull requests"
-if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
-VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
-
-# 3. manifest hash: recompute from fetched bytes, compare with the Actions-published status
+# 1. stage the fetched tree and compute its manifest locally (no API calls)
 STAGE="$(mktemp -d "$STATE/stage.XXXXXX")"; trap 'rm -rf "$STAGE"' EXIT
 git -C "$CLONE" archive "$SHA" | tar -x -C "$STAGE" || fail "cannot export $SHA"
 LOCAL_MANIFEST="$(py "$STAGE/scripts/cloud-rules-manifest.py" --root "$STAGE" --hash)" || fail "manifest could not be computed (file missing at $SHA)"
-PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
-for s in json.load(sys.stdin).get("statuses",[]):
-    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
-[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
-[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
-
 # ---------------------------------------------------------------- compare with receipt, install
 PREV="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("manifest_sha256",""))' "$RECEIPT" 2>/dev/null || true)"
+PREVCOMMIT="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("commit",""))' "$RECEIPT" 2>/dev/null || true)"
 PREVSTATUS="$(py -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RECEIPT" 2>/dev/null || true)"
 dest_for() { # repo path -> destination
   local d=""; [ -n "$TARGETS" ] && [ -f "$TARGETS" ] && d="$(awk -v p="$1" '$1==p{print $2}' "$TARGETS" | tail -1)"
@@ -168,6 +151,40 @@ while read -r rel; do
   [ "$new" != "$old" ] && changed=1
   printf '%s\t%s\t%s\t%s\n' "$rel" "$dest" "$new" "$([ -f "$dest" ] && echo 1 || echo 0)" >> "$PLAN"
 done < "$STAGE/files.list"
+
+# 2. quota-free path: the installed files already equal this tree's files and the last verified manifest,
+#    so nothing would be installed and no GitHub API call is needed (the unauthenticated limit is 60/hour per
+#    IP, shared with other jobs on the host). A drifted or new file falls through to full verification.
+if [ "$MODE" = pull ] && [ ! -f "$STATE/HOLD" ] && [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] \
+   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; }; then
+  write_receipt unchanged "" "$LOCAL_MANIFEST"
+  py - "$RECEIPT" "$SHA" <<'PY'
+import json, sys, os
+r = json.load(open(sys.argv[1])); r['main_seen'] = sys.argv[2]
+tmp = sys.argv[1] + '.tmp'; json.dump(r, open(tmp, 'w'), indent=2); open(tmp, 'a').write('\n'); os.replace(tmp, sys.argv[1])
+PY
+  log "up to date: main $SHA carries the same rules as verified ${PREVCOMMIT:0:12} (no API calls)"; exit 0
+fi
+
+# 3. commit is the tip of main according to GitHub (not just what $REMOTE said)
+API_SHA="$(api "branches/main" | json_get commit.sha)" || fail "GitHub API unreachable: cannot confirm main"
+[ "$API_SHA" = "$SHA" ] || fail "fetched $SHA is not the tip of main per API ($API_SHA)"
+git -C "$CLONE" merge-base --is-ancestor "$SHA" FETCH_HEAD || fail "commit not on fetched main"
+
+# 4. merged via pull request, or signature verified by GitHub
+PRS="$(api "commits/$SHA/pulls" | py -c 'import json,sys
+print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_at") and p["base"]["ref"]=="main"))')" || fail "cannot read associated pull requests"
+VERIF=n/a
+if [ -z "$PRS" ]; then VERIF="$(api "commits/$SHA" | json_get commit.verification.verified)" || fail "cannot read commit verification"; fi
+if [ -z "$PRS" ] && [ "$VERIF" != True ]; then fail "$SHA has no merged pull request and no verified signature"; fi
+VERIFICATION="{\"main_tip\":true,\"merged_prs\":\"$PRS\",\"signature_verified\":\"$VERIF\"}"
+
+# 5. the locally computed manifest must match the Actions-published status
+PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
+for s in json.load(sys.stdin).get("statuses",[]):
+    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
+[ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
+[ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
 
 if [ -f "$STATE/HOLD" ]; then write_receipt held "$SHA" "$LOCAL_MANIFEST"; log "HOLD present (after --undo): not installing $SHA; run --resume"; exit 0; fi
 if [ "$MODE" = check ]; then
