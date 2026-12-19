@@ -47,4 +47,4 @@ Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and
 - Keep secrets and patient/work-mail data out; use `cloud-ops` and Hermes write guard for cloud config.
 
 ## Changing these rules
-Rule/guard edits need Josh's approval (Lane 1 PR/request; proposals wait in `ai-rules/proposals`; Lane 2 for guards). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).
+Rule and guard edits go through a reviewed PR with a backup, a one-step undo and a check after (since 19 Dec 2026). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).
