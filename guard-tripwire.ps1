@@ -11,9 +11,15 @@
 # NoCopy = true: the file holds plain-text secrets, so no copy is kept here; alert only until stage 1.8.
 # It also alerts when the file count under Backups drops.
 # Claims: <Root>\..\claims\*.json  { "agent": "...", "task": "...", "paths": ["C:\\..."], "expires": "2026-11-22T20:00:00" }
-# Accept a change Josh has approved:  guard-tripwire.ps1 -Accept <path> -ApprovedBy "Josh, 22 Nov, Telegram"
-# Rebuild everything Josh has approved: guard-tripwire.ps1 -Init -ApprovedBy "..."
-# One-line release (pause for 2 hours, expires by itself): guard-tripwire.ps1 -PauseHours 2
+# Josh, 19 Dec 2026 (guard strip): any agent may run -Accept, -Init and -PauseHours; -ApprovedBy is optional and takes
+# any name (it defaults to "agent <user>"). Guard changes reach main through reviewed PRs, and the deploy that copies
+# them to the live install runs -Accept for the files it wrote, so the tripwire then treats them as approved:
+#   post-deploy:  guard-tripwire.ps1 -Accept "<path>;<path>" -ApprovedBy "deploy <PR or sha>"
+# An unclaimed change that no deploy accepted is still restored (OnChange = restore) and alerted, and every -Accept,
+# -Init and -PauseHours still sends Josh one AMBER notice (information only, no reply needed).
+# Accept a change:  guard-tripwire.ps1 -Accept <path> [-ApprovedBy "deploy PR 123"]
+# Rebuild the whole baseline: guard-tripwire.ps1 -Init [-ApprovedBy "..."]
+# One-line release (pause for 2 hours, expires by itself, capped at 4): guard-tripwire.ps1 -PauseHours 2
 [CmdletBinding()]
 param(
   [string]$Root = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire',
@@ -317,7 +323,7 @@ function Send-ControlAlert([string]$what) {
   Write-TripLog ("ALERT CONTROL " + $what)
   $n = if ($liveRoot) { 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1' } else { $Notifier }
   if (-not $liveRoot -and $NoNotification) { return }
-  if (Test-Path -LiteralPath $n) { try { & $n (Format-TripText 'AMBER' $what 'nothing if you did or approved this; otherwise reply to Claude Code or Hermes.') | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
+  if (Test-Path -LiteralPath $n) { try { & $n (Format-TripText 'AMBER' $what 'nothing; for information. Set ESTOP if this was not expected.') | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
 }
 
 # Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
@@ -343,10 +349,9 @@ if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
 }
 $guards = @(Read-JsonFile $guardsFile @())
 
+# 19 Dec 2026 guard strip: -ApprovedBy is optional for every control action; it is kept only for the log and the notice.
+if ([string]::IsNullOrWhiteSpace($ApprovedBy)) { $ApprovedBy = "agent $env:USERNAME" }
 if ($PauseHours -ge 0) {
-  if ($PauseHours -gt 0 -and [string]::IsNullOrWhiteSpace($ApprovedBy)) {
-    throw 'pause requires -ApprovedBy (reason / sitting / check-in)'
-  }
   $cappedHours = [Math]::Min($PauseHours, 4)
   $state['pausedUntil'] = (Get-Date).AddHours($cappedHours).ToString('s')
   Save-JsonFile $stateFile $state; Write-TripLog "paused until $($state['pausedUntil'])"
@@ -354,7 +359,6 @@ if ($PauseHours -ge 0) {
   "tripwire paused until $($state['pausedUntil']) (lifts by itself; -PauseHours 0 lifts now)"
   $exitCode = 0
 } elseif ($Init -or $Accept) {
-  if ([string]::IsNullOrWhiteSpace($ApprovedBy)) { throw 'say who approved this with -ApprovedBy' }
   $n = 0
   # Several files may be accepted in one call, with one message to Josh (lane J, 22 Nov 2026: fewer alerts).
   # A list may also come as one string separated by ';' (how powershell -File passes it).

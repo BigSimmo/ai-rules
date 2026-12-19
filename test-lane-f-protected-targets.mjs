@@ -8,7 +8,8 @@ import { protectDecision } from './protect-ward-flow.mjs';
 const decide = command => (protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: 'C:/Temp' })) ? 'deny' : 'allow');
 
 test('deleting D:/Backups, D:/Ward Flow or D:/secrets is blocked', () => {
-  for (const c of ['rm -rf D:/Backups/old', 'rm -rf "D:/Ward Flow"', 'rm -rf /d/Backups', 'rm -rf D:/secrets'])
+  for (const c of ['rm -rf D:/Backups/old', 'rm -rf "D:/Ward Flow"', 'rm -rf /d/Backups', 'rm -rf D:/secrets', 'rm -rf D:/Archive/x',
+    'Remove-Item -Recurse -Force C:/Users/joshs/Backups/old'])
     assert.equal(decide(c), 'deny', c);
 });
 test('listing them and look-alike names stay allowed', () => {
@@ -59,9 +60,13 @@ test('reading/copying into Backups alongside temp-path cleanup stays allowed whi
 
 // 3 Dec 2026 (PR 166 review): three variable-binding regressions found by independent review stay blocked.
 const decideShell = (tool, command) => (protectDecision(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd: 'C:/Temp' })) ? 'deny' : 'allow');
-test('Join-Path nesting is decided from the child argument, so a joined whole checkout stays blocked', () => {
-  assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Worktrees' 'repo'; Remove-Item -Recurse $b"), 'deny');
-  assert.equal(decideShell('PowerShell', "$b = [IO.Path]::Combine('D:/Worktrees', 'repo'); Remove-Item -Recurse $b"), 'deny');
+// Josh, 19 Dec 2026 (guard strip): whole-checkout deletes are no longer refused (work is recoverable); protected roots
+// joined the same way stay blocked.
+test('Join-Path nesting is decided from the child argument, so a joined protected root stays blocked', () => {
+  assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Backups' 'old'; Remove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = [IO.Path]::Combine('D:/secrets', 'x'); Remove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Worktrees' 'repo'; Remove-Item -Recurse $b"), 'allow');
+  assert.equal(decideShell('PowerShell', "$b = [IO.Path]::Combine('D:/Worktrees', 'repo'); Remove-Item -Recurse $b"), 'allow');
   assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Worktrees/repo' 'notes.md'; Remove-Item $b"), 'allow');
   assert.equal(decideShell('PowerShell', "$b = Join-Path 'C:/Temp' 'scratch'; Remove-Item -Recurse $b"), 'allow');
 });

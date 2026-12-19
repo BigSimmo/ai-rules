@@ -49,12 +49,27 @@ t('agents are refused the admin key file by hardstops', () => {
   assert.equal(r.allowed, false);
   assert.equal(r.code, 'PROD_KEY_BLOCKED');
 });
-t('guard, hook, tripwire and helper changes are refused (Lane 2 needs exact words)', () => {
-  for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
-    'Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs', 'icacls C:\\ProgramData /grant Everyone:F',
-    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP']) {
-    assert.equal(m.createRequest(c, { env }).ok, false, c);
+// Josh, 19 Dec 2026 (guard strip): guard, hook and tripwire commands are no longer refused; the helper itself, ESTOP and
+// the approval keys still are, and broad permission changes on system folders are held for Josh.
+t('helper, ESTOP and approval-key changes are refused; guard, hook and tripwire commands are filed', () => {
+  const env2 = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-1') };
+  for (const c of ['Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs',
+    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP', 'powershell -File C:\\x\\stop-all-agents.ps1 -Release', 'Get-Content C:\\x\\admin-approval.key']) {
+    assert.equal(m.createRequest(c, { env: env2 }).ok, false, c);
   }
+  for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
+    'Register-ScheduledTask -TaskName made-up -Action $a', 'icacls C:\\ProgramData /grant Everyone:F']) {
+    assert.equal(m.createRequest(c, { env: env2 }).ok, true, c);
+  }
+  assert.ok(m.autoHoldReason('icacls C:\\ProgramData /grant Everyone:F'), 'system-folder permission changes are held for Josh');
+});
+t('long commands are filed; only a chat approval (Josh reads it) keeps the length limit', () => {
+  const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1', HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-2') };
+  const r = m.createRequest('Write-Output ' + 'a'.repeat(m.MAX_COMMAND_CHARS + 10), { env: e2 });
+  assert.ok(r.ok, r.reason);
+  const a = m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', env: e2 });
+  assert.equal(a.ok, false);
+  assert.match(a.reason, /longer than/);
 });
 t('key and state paths cannot be moved outside tests', () => {
   const live = { HERMES_ADMIN_KEY_FILE: 'C:/elsewhere/k.txt', HERMES_ADMIN_BROKER_DIR: 'C:/elsewhere', LOCALAPPDATA: 'C:/Users/j/AppData/Local', ProgramData: 'C:/ProgramData' };
@@ -295,17 +310,21 @@ t('auto mode: a queue of requests all run, one per broker run, none stranded', (
   }
   assert.equal(done.size, 18);
 });
-t('auto mode holds security-lowering, account, disk, remote-access and restart commands', () => {
+t('auto mode holds core commands: Defender, firewall, accounts, disks, remote access and Tailscale', () => {
   const ea = autoEnv();
+  // Josh, 19 Dec 2026 (guard strip): UAC, execution policy and restart/shutdown are no longer held.
+  for (const c of ['Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
+    'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -r -t 0', 'Set-ExecutionPolicy RemoteSigned -Scope LocalMachine']) {
+    assert.equal(m.autoHoldReason(c), '', c);
+  }
   for (const c of ['Set-MpPreference -DisableRealtimeMonitoring $true', 'Set-NetFirewallProfile -All -Enabled False',
     'netsh advfirewall set allprofiles state off', 'net localgroup administrators dot-agent /add', 'New-LocalUser x',
-    'Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
-    'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'Restart-Computer -Force',
-    'shutdown /r /t 0', 'Stop-Service WinDefend', 'sc.exe config WinDefend start= disabled', 'Set-Service -Name MpsSvc -StartupType Disabled',
+    'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'tailscale down', 'Stop-Service Tailscale',
+    'notepad C:\\ProgramData\\ssh\\sshd_config', 'vssadmin delete shadows /all', 'Stop-Service WinDefend', 'sc.exe config WinDefend start= disabled', 'Set-Service -Name MpsSvc -StartupType Disabled',
     'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" /v DisableAntiSpyware /t REG_DWORD /d 1',
     'netsh firewall set opmode disable', 'Disable-NetFirewallRule -All', 'New-LocalGroup x', 'Disable-LocalUser joshs', 'Rename-LocalUser a b',
     'net.exe user x /add', 'New-Partition -DiskNumber 1 -UseMaximumSize', 'Resize-Partition -DriveLetter C -Size 10GB',
-    'Set-Service TermService -StartupType Automatic', 'shutdown.exe -r -t 0']) {
+    'Set-Service TermService -StartupType Automatic']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = m.createRequest(c, { env: ea });
     if (!r.ok) continue; // refused outright by the vital hardstops is fine too
@@ -316,7 +335,8 @@ t('auto mode holds security-lowering, account, disk, remote-access and restart c
 });
 t('auto mode: a forged auto approval for a held command is refused; off switch and ESTOP win', () => {
   const ea = autoEnv();
-  const r = m.createRequest('Restart-Computer', { env: ea });
+  const r = m.createRequest('New-LocalUser made-up', { env: ea });
+  assert.ok(r.ok, r.reason);
   writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
     JSON.stringify({ id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' }));
   const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
@@ -335,7 +355,15 @@ t('auto mode: a forged auto approval for a held command is refused; off switch a
   assert.equal(st, undefined); // ESTOP: checkCommand fails, so it is never auto-approved
   assert.equal(existsSync(path.join(ea3.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r3.id}.json`)), false);
 });
-t('auto mode still refuses guard changes and hidden commands at filing', () => {
+t('auto mode is on by default outside tests; the admin-only off marker switches it off', () => {
+  const pd = path.join(tmp, 'pd-auto');
+  mkdirSync(path.join(pd, 'AgentAdminBroker'), { recursive: true });
+  const live = { ProgramData: pd };
+  assert.equal(m.autoApproveEnabled(live), true);
+  writeFileSync(path.join(pd, 'AgentAdminBroker', m.AUTO_OFF_MARKER), 'off');
+  assert.equal(m.autoApproveEnabled(live), false);
+});
+t('auto mode still refuses helper changes and hidden commands at filing', () => {
   const ea = autoEnv();
   assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: ea }).ok, false);
   assert.equal(m.createRequest('iex (gc a.ps1)', { env: ea }).ok, false);

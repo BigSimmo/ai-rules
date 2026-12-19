@@ -55,8 +55,8 @@ $log = [IO.File]::ReadAllText("$root\tripwire.log")
 Check 'five red alerts logged once' (([regex]::Matches($log, 'ALERT RED')).Count -eq 5)
 $r = Run @(); Check 'repeat run does not alert again' (([regex]::Matches([IO.File]::ReadAllText("$root\tripwire.log"), 'ALERT RED')).Count -eq 5)
 
-# accepted by Josh
-Run @('-Accept', "$files\config.yaml", '-ApprovedBy', 'test Josh') | Out-Null
+# accepted by an agent with no -ApprovedBy (19 Dec 2026 guard strip: the post-deploy path)
+Run @('-Accept', "$files\config.yaml") | Out-Null
 $r = Run @(); Check 'accepted change is no longer a problem' ($r.Out -notmatch 'config\.yaml')
 
 # G12: claimed change on restore guard is IGNORED (restored immediately); claims apply ONLY to alert-only guards
@@ -76,9 +76,10 @@ $r = Run @()
 $qAfter2 = @(Get-ChildItem "$root\quarantine" -Filter 'alert-*').Count
 Check 'G05/D23: alert quarantine is content-addressed (single copy across repeat runs)' ($qAfter1 -ge $qBefore -and $qAfter2 -eq $qAfter1)
 
-# G12: pause requires -ApprovedBy when >0, caps at 4h, and -PauseHours 0 lifts without -ApprovedBy
-$pFailRes = Run @('-PauseHours', '1')
-Check 'G12: -PauseHours > 0 without -ApprovedBy is refused' ($pFailRes.Code -ne 0 -and $pFailRes.Out -match 'ApprovedBy')
+# G12: pause caps at 4h, and -PauseHours 0 lifts. 19 Dec 2026 guard strip: agents may pause without -ApprovedBy.
+$pNoBy = Run @('-PauseHours', '1')
+Check 'G12: -PauseHours > 0 without -ApprovedBy is allowed (19 Dec 2026)' ($pNoBy.Code -eq 0)
+$pNoByLift = Run @('-PauseHours', '0')
 [IO.File]::WriteAllText("$files\hook.py", "print('during pause')`n", $enc)
 $pOut = Run @('-PauseHours', '10', '-ApprovedBy', 'Josh sitting A2')
 $stPause = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
