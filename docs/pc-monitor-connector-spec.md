@@ -153,4 +153,4 @@ declined card leaves it open.
 3. With Josh's yes at that step: add the gateway allow-list route and service tokens, and deploy.
 3a. Josh sets up the phone code himself, once: `node pc-monitor/phone-code.mjs --setup` in his own terminal.
 4. Run the live checks above in every agent. Record the result in `mcp/manifest.json` client entries.
-5. Josh merges this PR.
+5. Merge through the normal PR path after the [Agent contract](../AGENT-CONTRACT.md#rules) checks.

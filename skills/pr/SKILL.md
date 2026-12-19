@@ -35,9 +35,8 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 - **Dependabot batch dedup:** Run `pr-engine dependabot-batch <owner/repo>` to group open Dependabot PRs by shared failing check/error signature; diagnose/fix once and rerun siblings.
 - **No direct checkout in primary clones:** Always work in `pr-engine workspace` (or cloud mirror worktree). Never check out PRs inside primary `Repos` clones.
 
-## Authority & Safety (Option 1A)
-- **Autonomous merge:** `pr-engine land --auto --cleanup` auto-detects each repo's allowed merge method (`merge`/`squash`/`rebase`) and lands green, thread-resolved PRs across all repos **without 2nd-agent review** (except PsychSift: no standing auto-merge; agents never arm, disarm or change it, Josh 12 Dec 2026).
-- **Owner-gate pause ONLY:** Pause before merging if the PR modifies `supabase/migrations/*.sql`, Lane-2 guard/hook/hardstop/workflow/`CODEOWNERS`/`permissions-matrix.json` files (including guard-tripwire baselines), or triggers a production deploy, live DB/prod write, billing change or new public exposure (`OWNER_GATE_REQUIRED` — never pass `--owner-approved` without Josh's explicit OK). Bring gated PRs to 100% green with all threads resolved and return the 1-click merge link.
+## Authority and safety
+- Follow the [Agent contract](../../AGENT-CONTRACT.md#rules) for exact-head independent review, merge and deployment authority. Use the ordinary PR path when the selected helper still enforces an older gate. Preserve repository requirements and the PsychSift auto-merge restriction.
 - **Hard lines:** Never push directly to `main`, never force-push, never leak secrets or PHI, and never run untrusted cross-repo fork code unless explicitly inspecting read-only (`--allow-fork-read-only`).
 
 ## Opening a PR (when creating new PRs)
