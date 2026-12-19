@@ -6,6 +6,9 @@
 //   list                                                   anyone: pending requests
 //   approve-in-chat <id> --sha256 <request_sha256> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
 //                                                          the agent Josh is talking to, after his yes in that chat
+//   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json>
+//                                                          a signed v2 owner approval record (Ed25519; keys from OWNER_APPROVAL_PUBKEYS_PATH);
+//                                                          the only owner approval for a held (non-routine) command
 //   approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"
 //                                                          a DIFFERENT agent approves a risky (held) command; never your own request
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
@@ -15,8 +18,9 @@
 // requests\ keeps its creator's rights, so the folder's ACL alone cannot stop a swap).
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, approveByAgent, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
   flushAudit, readRequestFile, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -65,6 +69,16 @@ switch (cmd) {
     process.exit(r.ok ? 0 : 1);
     break;
   }
+  case 'approve-by-record': {
+    // --record is a file path or the record's JSON itself: a v2 Ed25519 owner approval record (docs/approval-records.md).
+    const arg = flag('--record') ?? '';
+    let record = null;
+    try { record = JSON.parse(arg.trim().startsWith('{') ? arg : (existsSync(arg) ? readFileSync(arg, 'utf8') : '')); } catch { record = null; }
+    const r = approveByRecord(rest[0], { requestSha256: flag('--sha256') ?? '', record, by: flag('--by') ?? '' });
+    print(r.ok ? `Approved ${rest[0]} on a signed owner approval record; runs within a minute while Josh is logged on.` : `Not done: ${r.reason}`);
+    process.exit(r.ok ? 0 : 1);
+    break;
+  }
   case 'approve-by-agent': {
     const r = approveByAgent(rest[0], { requestSha256: flag('--sha256') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
     print(r.ok ? `Approved ${rest[0]} by a second agent; runs within a minute while Josh is logged on.` : `Not done: ${r.reason}`);
@@ -89,6 +103,6 @@ switch (cmd) {
     break;
   }
   default:
-    print('Usage: admin.mjs request "<PowerShell command>" [--reason why] | show <id> | status <id> | list | approve-in-chat <id> --sha256 <request_sha256> --quote "<words>" --where "<chat, time>"');
+    print('Usage: admin.mjs request "<PowerShell command>" [--reason why] | show <id> | status <id> | list | approve-in-chat <id> --sha256 <request_sha256> --quote "<words>" --where "<chat, time>" | approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json>');
     process.exit(1);
 }
