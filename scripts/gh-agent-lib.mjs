@@ -10,12 +10,15 @@ export function refuseArgs(args) {
   if (args.some((a) => a === "--show-token" || a.startsWith("--show-token="))) {
     return "gh-agent: --show-token is refused (it would print the app token).";
   }
-  const sub = args.findIndex((a) => !a.startsWith("-"));
-  if (sub < 0) return null;
-  if (REFUSED_SUBCOMMANDS.has(args[sub])) {
-    return `gh-agent: \`gh ${args[sub]}\` is refused (it can expose or store the app token).`;
+  // Any matching token counts, so a global flag with a value (gh -R o/r api ...) cannot hide
+  // the subcommand. Conservative: a typed command that merely contains one of these words
+  // as a value is refused too.
+  const risky = args.find((a) => REFUSED_SUBCOMMANDS.has(a));
+  if (risky) {
+    return `gh-agent: \`gh ${risky}\` is refused (it can expose or store the app token).`;
   }
-  if (args[sub] !== "api") return null;
+  const sub = args.indexOf("api");
+  if (sub < 0) return null;
   const rest = args.slice(sub + 1);
   const refuseMethod = (v) =>
     /^(?:GET|HEAD)$/i.test(v ?? "")

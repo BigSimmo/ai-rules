@@ -34,6 +34,9 @@ test("gh api writes are refused, including short-flag clusters", () => {
     ["api", "-if", "k=v", "repos/o/r"],
     ["api", "-iF", "k=v", "repos/o/r"],
     ["api", "-X"],
+    ["--repo", "o/r", "api", "-X", "POST", "repos/o/r/pulls"],
+    ["-R", "o/r", "api", "-f", "title=x", "repos/o/r/pulls"],
+    ["--jq", ".name", "api", "-X", "DELETE", "repos/o/r/git/refs/heads/x"],
   ]) {
     assert.match(refuseArgs(args) ?? "", /refused/, args.join(" "));
   }
@@ -42,6 +45,7 @@ test("gh api writes are refused, including short-flag clusters", () => {
 test("token-exposing commands are refused", () => {
   for (const args of [
     ["auth", "token"],
+    ["-R", "o/r", "auth", "token"],
     ["auth", "status", "--show-token"],
     ["pr", "list", "--show-token"],
     ["alias", "set", "x", "!echo $GH_TOKEN"],
