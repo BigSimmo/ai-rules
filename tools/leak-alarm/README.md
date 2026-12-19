@@ -15,6 +15,11 @@ A daily check that none of the PC's API keys has ended up in an agent log or cha
   (scheduled task "Josh leak alarm": daily 13:00 and 15 minutes after sign-in; no admin).
 - **Check by hand:** `python -I leak_alarm.py --dry-run` (prints names and paths, sends nothing);
   `python -I leak_alarm.py --test` (self-test with a made-up key).
+- **Scrub a file:** `python -I leak_alarm.py --scrub` lists, by name and count only, where key values sit in the
+  same agent logs and transcripts ("would scrub 2 occurrences of NAME in FILE"); nothing changes. Add `--apply`
+  to replace each value with `[REDACTED:NAME]`. `--path FILE` limits it to one file. No backup is kept (it
+  would keep the secret). A file that is locked or unwritable is skipped and listed. Values under 16 characters
+  are ignored. Scrubbing hides the value but does not undo the leak: still replace the key.
 - **Remove:** `Unregister-ScheduledTask -TaskName 'Josh leak alarm' -Confirm:$false`.
 
 Its partner is the pre-commit check in `.githooks/pre-commit`, which blocks a commit that passes a whole

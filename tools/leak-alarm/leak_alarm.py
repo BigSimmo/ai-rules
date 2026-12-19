@@ -7,11 +7,13 @@ values are never printed, logged, stored or sent. Only "<file> holds <VARIABLE N
 Run:   python -I leak_alarm.py            (scan files changed since the last run, alert on new findings)
        python -I leak_alarm.py --dry-run  (scan, print findings by name, send nothing, save nothing)
        python -I leak_alarm.py --test     (self-test with a made-up value; touches nothing real)
+       python -I leak_alarm.py --scrub [--path FILE]   (dry run: report how many key values each file holds)
+       python -I leak_alarm.py --scrub --apply [--path FILE]   (replace each value with [REDACTED:NAME], no backup)
 Alert: one unassigned Paperclip task per file in Josh Agents / Agent Ops, titled 'Key leak found: <file>'
        (file path and key names only). If Paperclip can't be reached: a Windows notification and an ALERT
        file in the state folder. Each file and key pair is reported once. Silent when nothing new is found.
 """
-import hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 NAME_RE = re.compile(r'(KEY|TOKEN|SECRET|AUTH|PASSWORD|PASSWD|_PAT$|CREDENTIAL)', re.I)
@@ -211,7 +213,80 @@ def self_test():
     return 0
 
 
+def scrub_file(path, needles, apply):
+    """Replace key values in one file. Returns ([(name, count)], status); status is 'ok' or 'skipped'.
+    Bytes in, bytes out, so everything else in the file is kept exactly. Values stay inside this function."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return [], 'skipped'
+    found = []
+    for name, needle in needles:
+        n = data.count(needle)
+        if n:
+            found.append((name, n))
+            data = data.replace(needle, f'[REDACTED:{name}]'.encode())
+    if not found or not apply:
+        return found, 'ok'
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + '.', suffix='.scrub')
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        try:
+            shutil.copymode(path, tmp)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        tmp = None
+    except OSError:  # includes PermissionError: file locked or folder not writable
+        return found, 'skipped'
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return found, 'ok'
+
+
+def run_scrub(apply=False, only_path=None):
+    keys = windows_env_keys()
+    # Longest values first, so a value that contains another is replaced whole. Short values are never scrubbed.
+    needles = sorted(((n, v.encode()) for n, v in keys.items() if len(v) >= MIN_LEN), key=lambda x: -len(x[1]))
+    keys.clear()
+    files = [Path(only_path)] if only_path else changed_files(ROOTS, 0)
+    done = skipped = 0
+    for p in files:
+        found, status = scrub_file(p, needles, apply)
+        if status == 'skipped':
+            skipped += 1
+            print(f'skipped (locked, unwritable or unreadable): {p}')
+            continue
+        for name, n in found:
+            print(f"{'scrubbed' if apply else 'would scrub'} {n} occurrences of {name} in {p}")
+        done += bool(found)
+    print(f"{done} file(s) {'scrubbed' if apply else 'would be scrubbed'}; {skipped} skipped"
+          + ('' if apply else ' (dry run; add --apply to write)'))
+    return 3 if skipped else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Daily key-leak alarm and transcript scrubber.')
+    ap.add_argument('--test', action='store_true')
+    ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--scrub', action='store_true', help='replace key values with [REDACTED:NAME] (dry run unless --apply)')
+    ap.add_argument('--apply', action='store_true', help='with --scrub: actually write the files')
+    ap.add_argument('--path', help='with --scrub: only this one file')
+    a = ap.parse_args(argv)
+    if (a.apply or a.path) and not a.scrub:
+        ap.error('--apply and --path only work with --scrub')
+    if a.test:
+        return self_test()
+    if a.scrub:
+        return run_scrub(apply=a.apply, only_path=a.path)
+    return run(dry_run=a.dry_run)
+
+
 if __name__ == '__main__':
-    if '--test' in sys.argv:
-        sys.exit(self_test())
-    sys.exit(run(dry_run='--dry-run' in sys.argv))
+    sys.exit(main())
