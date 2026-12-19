@@ -285,15 +285,23 @@ class OwnerApprovalGate(unittest.TestCase):
             with self.assertRaises(lcs.FailClosed):                                # missing file stops the run
                 lcs.load_owner_approvals(src)
             self.assertEqual(lcs.load_owner_approvals({**src, "owner_approvals_optional": True}), {})
-            f.write_text("# note\n"
-                         "zq1\tjosh\t2026-12-19\tprivate\n"
-                         "zq2\tjosh\t2026-12-19\tpublic\n"      # public never
-                         "zq3\tjosh\t2099-01-01\tprivate\n"     # future date
-                         "zq4\tjosh\tnot-a-date\tprivate\n"
-                         "zq5\t\t2026-12-19\tprivate\n"         # no approver
-                         "zq6\tjosh\t2026-12-19\n"               # no route
-                         "zq7\n", encoding="utf-8")
-            self.assertEqual(lcs.load_owner_approvals(src, dt.date(2026, 12, 19)), {"zq1": {"private": "2026-12-19"}})
+            today = dt.date(2026, 12, 19)
+            f.write_text("# note\n\nzq1\tjosh\t2026-12-19\tprivate\n", encoding="utf-8")
+            self.assertEqual(lcs.load_owner_approvals(src, today), {"zq1": {"private": "2026-12-19"}})
+            bad = ["zq2\tjosh\t2026-12-19\tpublic", "zq3\tjosh\t2099-01-01\tprivate", "zq4\tjosh\tnot-a-date\tprivate",
+                   "zq5\t\t2026-12-19\tprivate", "zq6\tjosh\t2026-12-19", "zq7", "zq8 josh 2026-12-19 private",
+                   "zq1\tjosh\t2026-12-19\tprivate\tx"]
+            for line in bad:                                                       # one bad line stops the run, even beside good ones
+                f.write_text("zq1\tjosh\t2026-12-19\tprivate\n" + line + "\n", encoding="utf-8")
+                with self.assertRaises(lcs.FailClosed, msg=line):
+                    lcs.load_owner_approvals(src, today)
+                with self.assertRaises(lcs.FailClosed, msg=line):                  # opt-out does not excuse a malformed line
+                    lcs.load_owner_approvals({**src, "owner_approvals_optional": True}, today)
+            for text in ("", "# only notes\n\n"):                                  # no valid entry
+                f.write_text(text, encoding="utf-8")
+                with self.assertRaises(lcs.FailClosed):
+                    lcs.load_owner_approvals(src, today)
+                self.assertEqual(lcs.load_owner_approvals({**src, "owner_approvals_optional": True}, today), {})
 
     def test_default_path_is_pc_only_state_dir(self):
         self.assertEqual(lcs.DEFAULT_APPROVALS_FILE.name, "owner-approved-doc-ids.txt")
@@ -310,6 +318,8 @@ class ApprovalSyncTests(unittest.TestCase):
         f.write_text("\n".join(approvals_lines if approvals_lines is not None else ["# no exceptions"]) + "\n", encoding="utf-8")
         src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": "skip",
                "allowed_buckets": ["BUCKET_1_*", "BUCKET_2_*"], "owner_approved_doc_ids_file": str(f)}
+        if approvals_lines is None:
+            src["owner_approvals_optional"] = True   # a file with no valid entry stops the run unless the source opts out
         return {"sources": [src], "cloud_grants": GRANT}
 
     def go(self, cfg, route, sink, state=None, apply=True, **kw):
@@ -342,7 +352,7 @@ class ApprovalSyncTests(unittest.TestCase):
         self.go(self.cfg(root, self.LINES), "public", pub)
         self.assertEqual(sorted(t for t, _ in pub.uploads), ["T-a1"])
         none = RecordingSink()
-        self.go(self.cfg(root, None), "private", none)               # missing file = no exceptions
+        self.go(self.cfg(root, None), "private", none)               # a present file with no exceptions listed
         self.assertEqual(sorted(t for t, _ in none.uploads), ["T-a1", "T-a5"])
 
     def in_cloud(self, root, lines):
@@ -474,6 +484,63 @@ class ApprovalSyncTests(unittest.TestCase):
             self.assertEqual((sink.deletes, sink.uploads, set(st["items"])), ([], [], before))
         cfg["sources"][0]["owner_approvals_optional"] = True         # explicit opt-out: runs, no exceptions
         self.go(cfg, "private", RecordingSink(), state=st, mass=True)
+
+    def test_bad_approvals_file_stops_the_run_and_deletes_nothing_with_populated_state(self):
+        # Review-3 finding 1: empty file, spaces for TABs, future date, missing field: no run, no deletes, even with no route.
+        rows = [(f"e{i}", B1, 0) for i in range(8)] + [("p1", B1, 3), ("p2", B1, 9)]
+        root = self.catalogue(rows)
+        good = ["p1\tjosh\t2026-12-19\tprivate", "p2\tjosh\t2026-12-19\tprivate"]
+        st = self.in_cloud(root, good)
+        before = set(st["items"])
+        f = Path(self.cfg(root, good)["sources"][0]["owner_approved_doc_ids_file"])
+        for text in ("", "# nothing yet\n", "p1 josh 2026-12-19 private\np2 josh 2026-12-19 private\n",
+                     "p1\tjosh\t2099-01-01\tprivate\np2\tjosh\t2099-01-01\tprivate\n", "p1\tjosh\t2026-12-19\np2\tjosh\t2026-12-19\n",
+                     good[0] + "\np2\tjosh\t2026-12-19\tpublic\n"):
+            cfg = self.cfg(root, good)
+            f.write_text(text, encoding="utf-8")
+            for route in ("private", None):
+                sink = RecordingSink()
+                with self.assertRaises(lcs.FailClosed, msg=text):
+                    self.go(cfg, route, sink, state=st, mass=True)
+                self.assertEqual((sink.deletes, sink.uploads, set(st["items"])), ([], [], before), (text, route))
+
+    def test_owner_item_dropped_from_the_list_is_held_not_deleted(self):
+        rows = [(f"d{i}", B1, 0) for i in range(8)] + [("p1", B1, 3), ("p2", B1, 9)]
+        root = self.catalogue(rows)
+        both = ["p1\tjosh\t2026-12-19\tprivate", "p2\tjosh\t2026-12-19\tprivate"]
+        st = self.in_cloud(root, both)
+        for route in ("private", None):
+            sink = RecordingSink()
+            st2 = {**st, "items": dict(st["items"])}
+            st2, rep = self.go(self.cfg(root, both[:1]), route, sink, state=st2)      # p2 dropped off the list
+            self.assertIn("p2", self.origins(st2), route)
+            self.assertEqual((sink.deletes, rep.deleted, rep.owner_holds), ([], 0, 1), route)
+        sink = RecordingSink()
+        st2, rep = self.go(self.cfg(root, both[:1]), "private", sink, state={**st, "items": dict(st["items"])}, allow_label_deletes=True)
+        self.assertNotIn("p2", self.origins(st2))                                      # released only with the flag
+        self.assertIn("p1", self.origins(st2))
+
+    def test_monthly_token_cap_refuses_uploads_and_counts_by_perth_month(self):
+        root = self.catalogue([(f"c{i}", B1, 0) for i in range(3)])
+        fixed = dt.datetime(2026, 12, 31, 17, 0, tzinfo=dt.timezone.utc)               # 01:00 on 1 Jan in Perth
+        self.assertEqual(lcs.perth_month(fixed), "2027-01")
+        st = {"items": {}, "tokens_by_month": {"2027-01": 4_999_990, "2026-12": 1}}
+        sink = RecordingSink()
+        with self.assertRaises(lcs.FailClosed):
+            self.go(self.cfg(root, None), "private", sink, state=st, now=fixed)
+        self.assertEqual((sink.uploads, st["items"]), ([], {}))
+        st = {"items": {}, "tokens_by_month": {"2026-12": 4_999_990}}                  # last month's total does not count
+        st, rep = self.go(self.cfg(root, None), "private", RecordingSink(), state=st, now=fixed)
+        self.assertEqual(rep.uploaded, 3)
+        self.assertGreater(st["tokens_by_month"]["2027-01"], 0)
+        self.assertEqual(st["tokens_by_month"]["2026-12"], 4_999_990)
+        st["tokens_by_month"]["2027-01"] = 5_000_000
+        st["items"] = {}
+        with self.assertRaises(lcs.FailClosed):
+            self.go(self.cfg(root, None), "private", RecordingSink(), state=st, now=fixed)
+        st2, rep = self.go(self.cfg(root, None), "private", RecordingSink(), state={"items": {}, "tokens_by_month": {"2027-01": 5_000_000}},
+                           now=fixed, monthly_cap=10**9)
+        self.assertEqual(rep.uploaded, 3)
 
     def test_guarded_hard_refusals_stop_above_20_percent_and_run_after_checks(self):
         rows = [(f"q{i}", B1, 0) for i in range(10)]

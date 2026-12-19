@@ -61,7 +61,7 @@ class SyncTests(unittest.TestCase):
         self.state_path = self.base / "state" / "state.json"
         # Clinical sources read the PC-only owner-approved list; a missing list now stops the run, so give these tests an empty one.
         approvals = self.base / "owner-approved-doc-ids.txt"
-        approvals.write_text("# no exceptions in this test\n", encoding="utf-8")
+        approvals.write_text("# one invented entry so the file has a valid line\nzz-unused\tjosh\t2026-12-19\tprivate\n", encoding="utf-8")
         patcher = mock.patch.object(lcs, "DEFAULT_APPROVALS_FILE", approvals)
         patcher.start()
         self.addCleanup(patcher.stop)

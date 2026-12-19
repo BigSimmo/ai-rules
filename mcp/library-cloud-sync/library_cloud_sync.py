@@ -155,6 +155,7 @@ class Report:
     missing_roots: list[str] = field(default_factory=list)
     refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
     label_refused_keys: set[str] = field(default_factory=set)  # previously uploaded, now refused by bucket/phi_flags/folder rule
+    owner_holds: int = 0                                       # owner-approved items no longer listed: held, not deleted
     label_deletes_held: int = 0                                # label-refused deletes NOT done (no --allow-label-deletes)
     label_deletes_pending: int = 0                             # how many label-refused items a delete run would remove
     approvals: dict[str, dict[str, str]] = field(default_factory=dict)  # doc_id -> {route: date} owner-approved exceptions
@@ -525,41 +526,65 @@ def load_excluded_doc_ids(src: dict[str, Any]) -> set[str]:
 
 
 FREE_MONTHLY_TOKENS = 5_000_000
+PERTH = dt.timezone(dt.timedelta(hours=8))  # Australia/Perth has no daylight saving; avoids needing tzdata on Windows
+
+
+def perth_month(now: dt.datetime | None = None) -> str:
+    return (now or dt.datetime.now(dt.timezone.utc)).astimezone(PERTH).strftime("%Y-%m")
+
+
+def month_tokens_used(state: dict[str, Any], now: dt.datetime | None = None) -> int:
+    v = state.get("tokens_by_month", {}).get(perth_month(now), 0)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+
+
 DEFAULT_APPROVALS_FILE = DEFAULT_STATE_DIR / "owner-approved-doc-ids.txt"
 
 
 def load_owner_approvals(src: dict[str, Any] | None = None, today: dt.date | None = None) -> dict[str, dict[str, str]]:
     """Owner-approved exceptions for the PRIVATE cloud copy, from a PC-only file (no ids in the repo).
 
-    One line per document: `<doc_id>\t<approved_by>\t<date>\t<route>`. Lines starting with # are notes. A line counts only
-    with all four fields, an ISO date that is not in the future, and route `private` (a `public` line is ignored: nothing
-    is ever approved for the public route). A missing or unreadable file stops the run (FailClosed: nothing uploaded or
-    deleted), because otherwise the owner-approved documents already in the cloud would be deleted as unlisted non-zero
-    items; only the source setting `"owner_approvals_optional": true` allows a run without the file (no exceptions).
+    One line per document: `<doc_id>\t<approved_by>\t<date>\t<route>`. Lines starting with # and blank lines are notes. Every
+    other line must parse: four TAB-separated non-empty fields, an ISO date that is not in the future, and route exactly
+    `private` (nothing is ever approved for the public route). A line that does not parse STOPS the run (FailClosed), as does a
+    file with no valid entry (the hand-typed file is likely to carry a typo, and treating it as "no exceptions" would delete the
+    approved documents). A missing or unreadable file also stops the run. Only the source setting
+    `"owner_approvals_optional": true` allows a missing or empty file (no exceptions); it never excuses a malformed line.
     Returns {doc_id: {route: date}}.
     """
     f = (src or {}).get("owner_approved_doc_ids_file") or str(DEFAULT_APPROVALS_FILE)
+    optional = (src or {}).get("owner_approvals_optional") is True
     try:
         lines = _io(Path(os.path.expandvars(str(f)))).read_text(encoding="utf-8-sig").splitlines()
     except OSError:
-        if (src or {}).get("owner_approvals_optional") is True:
+        if optional:
             return {}
         raise FailClosed("Owner-approved exception list can't be read (owner_approved_doc_ids_file); the run stops so the approved "
                          "documents are not deleted. Create the file, or set owner_approvals_optional: true on the clinical source")
     today = today or dt.date.today()
     out: dict[str, dict[str, str]] = {}
-    for ln in lines:
+    for n, ln in enumerate(lines, 1):
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
         parts = [x.strip() for x in ln.split("\t")]
-        if len(parts) < 4 or not all(parts[:4]) or parts[3] != "private":
-            continue
-        try:
-            if dt.date.fromisoformat(parts[2]) > today:
-                continue
-        except ValueError:
-            continue
+        problem = None
+        if len(parts) != 4 or not all(parts):
+            problem = "needs four TAB-separated fields: doc_id, approved_by, date, route"
+        elif parts[3] != "private":
+            problem = "route must be exactly 'private'"
+        else:
+            try:
+                if dt.date.fromisoformat(parts[2]) > today:
+                    problem = "date is in the future"
+            except ValueError:
+                problem = "date is not an ISO date (YYYY-MM-DD)"
+        if problem:
+            raise FailClosed(f"Owner-approved exception list line {n} is not valid ({problem}); the run stops so approved documents "
+                             "are not deleted. Fix the file (the line text is not shown)")
         out.setdefault(parts[0], {})["private"] = parts[2]
+    if not out and not optional:
+        raise FailClosed("Owner-approved exception list has no valid entry; the run stops so approved documents are not deleted. "
+                         "Fix the file, or set owner_approvals_optional: true on the clinical source if there are none")
     return out
 
 
@@ -1368,7 +1393,8 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1,
-          route: str | None = None, grant: bool = False, allow_label_deletes: bool = False) -> None:
+          route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
+          monthly_cap: int = FREE_MONTHLY_TOKENS, now: dt.datetime | None = None) -> None:
     items = state.setdefault("items", {})
     # Last gate before anything leaves the PC: every upload must pass may_publish for this route (fails closed).
     admitted = []
@@ -1405,6 +1431,13 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     # Other hard label refusals (missing/non-zero phi_flags, allowed_buckets, out-of-folder) are deleted too, but only after the
     # 20% per-root guard and the endpoint/token checks below, so a partial label loss cannot mass-delete.
     guarded = [k for k in deletes if k in report.guarded_keys and not is_approved(k)]
+    # An item that went up under an owner approval (stored screening ends ":owner") and is no longer listed is HELD, not
+    # deleted, so an edit to the list cannot silently remove it; --allow-label-deletes releases it.
+    if not allow_label_deletes:
+        stale = {k for k in guarded if str(items.get(k, {}).get("meta", {}).get("screening", "")).endswith(":owner")}
+        report.owner_holds = len(stale)
+        guarded = [k for k in guarded if k not in stale]
+        deletes = [k for k in deletes if k not in stale]
     deletes = [k for k in deletes if k not in report.guarded_keys]
     # With an unknown route or no current grant nothing else is deleted: absent from the upload list is not "refused" (A2).
     if route not in ROUTES or (route == "private" and not grant):
@@ -1430,6 +1463,10 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
+    month_used = month_tokens_used(state, now)
+    if uploads and month_used + report.tokens_to_upload > monthly_cap:
+        raise FailClosed(f"Upload (about {report.tokens_to_upload:,} tokens) plus {month_used:,} already used this month (Perth) is over "
+                         f"--monthly-token-cap {monthly_cap:,}; nothing sent")
     state_lock = threading.Lock()  # guards items, report counters and every state write
     workers = max(1, min(int(workers), MAX_WORKERS))
 
@@ -1464,6 +1501,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     "src_sha": getattr(c, "_src_sha", ""), "meta": dict(c.meta),
                 }
                 report.uploaded += 1
+                by_month = state.setdefault("tokens_by_month", {})
+                by_month[perth_month(now)] = month_tokens_used(state, now) + int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
                 save_state(state_path, state)
             if not item_id:
                 try:
@@ -1540,6 +1579,7 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "label_refused_deletes_would_remove": report.label_deletes_pending,
         "hard_label_deletes_guarded": report.guarded_pending,
         "label_refused_deletes_held": report.label_deletes_held,
+        "owner_approved_deletes_held": report.owner_holds,
         "deletes_suppressed_no_route_or_grant": report.deletes_suppressed,
         "metadata_refreshed": report.refreshed,
         "warnings": report.warnings,
@@ -1562,6 +1602,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
     ap.add_argument("--max-tokens", type=int, default=FREE_MONTHLY_TOKENS, help="cost cap for one run (default 5M = the free monthly allowance; raise it only with josh's spend approval)")
+    ap.add_argument("--monthly-token-cap", type=int, default=FREE_MONTHLY_TOKENS,
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
@@ -1601,7 +1643,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply:
             apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
                   route=route, grant=current_grant(config, route),
-                  allow_label_deletes=args.allow_label_deletes)
+                  allow_label_deletes=args.allow_label_deletes, monthly_cap=args.monthly_token_cap)
         local = write_local_report(args.state_dir, report)
         out = summary(report, args.apply)
         out["ok"] = report.upload_errors == 0
