@@ -11,7 +11,7 @@
 // services (the default scope is `all`). Database migrations STILL need their own signed per-migration
 // approval, even when all production is on.
 // `on` needs two environment variables in your terminal: HERMES_APPROVAL_HMAC_KEY (the signing key) and
-// JOSH_TELEGRAM_ID (your id). It refuses, and never prompts, if either is missing. The key is never printed.
+// JOSH_APPROVER_ID (your id). It refuses, and never prompts, if either is missing. The key is never printed.
 // Chat approval (Josh, 13 Dec 2026): after Josh says yes in the chat he is using, an agent runs
 //   node scripts/prod.mjs approve-in-chat --quote "<Josh's exact words, or [card <id> <time AWST>] <question> -> <option>>" --where "<chat, time>" [--for 2h] [--scope ...]
 // which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
@@ -58,8 +58,8 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       const marker = detectAgentCaller(env);
       if (marker) { err(`BLOCKED: agent_prod_open_denied (${marker} set). Only Josh may turn production on.`); return 3; }
       const key = env.HERMES_APPROVAL_HMAC_KEY;
-      const joshId = env.JOSH_TELEGRAM_ID;
-      if (!key || !joshId) { err('Refusing to turn production on: set HERMES_APPROVAL_HMAC_KEY and JOSH_TELEGRAM_ID in your terminal first.'); return 2; }
+      const joshId = env.JOSH_APPROVER_ID;
+      if (!key || !joshId) { err('Refusing to turn production on: set HERMES_APPROVAL_HMAC_KEY and JOSH_APPROVER_ID in your terminal first.'); return 2; }
       let durationMs = DEFAULT_OPEN_MS;
       if (args.flags.for !== undefined) {
         durationMs = parseDuration(args.flags.for);
@@ -69,7 +69,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       const scopes = String(args.flags.scope ?? 'all').split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean).map(s => (s === '*' ? 'all' : s));
       if (scopes.length === 0) { err('--scope needs at least one scope (all, or e.g. supabase,railway,cloudflare)'); return 2; }
       const approval = signApproval({
-        channel: 'telegram_josh',
+        channel: 'josh_chat',
         sender_id: String(joshId),
         scope: 'prod_open',
         timestamp: new Date(now).toISOString(),
@@ -78,7 +78,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
         prod_scopes: scopes,
         max_duration_ms: durationMs,
       }, key);
-      const res = openProdWindow({ windowPath, durationMs, scopes, approval, secretKey: key, joshTelegramId: joshId, env, now });
+      const res = openProdWindow({ windowPath, durationMs, scopes, approval, secretKey: key, joshApproverId: joshId, env, now });
       if (!res.ok) { err(res.reason); return res.code === 'AGENT_PROD_OPEN_DENIED' ? 3 : 2; }
       const allOn = res.window.scopes.includes('all');
       log(`${allOn ? 'Production is ON (all systems)' : `Production is ON for: ${res.window.scopes.join(', ')}`} until ${fmtAwstIso(Date.parse(res.window.expires_at))}. Turn off: node scripts/prod.mjs off`);

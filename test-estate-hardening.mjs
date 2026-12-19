@@ -584,21 +584,21 @@ test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, read
 
 // Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
 const PROD_KEY = 'synthetic-estate-prod-key-not-real';
-const PROD_TG = '999000111';
+const PROD_ID = '999000111';
 function prodEnv(dir, scopes) {
   const windowPath = join(dir, 'PROD_OPEN.json');
   const env = {
     SHARED_GUARD_PROD_OPEN_PATH: windowPath,
     SHARED_GUARD_PROD_LOG_PATH: join(dir, 'prod-writes.jsonl'),
     HERMES_APPROVAL_HMAC_KEY: PROD_KEY,
-    JOSH_TELEGRAM_ID: PROD_TG,
+    JOSH_APPROVER_ID: PROD_ID,
   };
   if (scopes) {
     const approval = signApproval({
-      channel: 'telegram_josh', sender_id: PROD_TG, scope: 'prod_open', timestamp: new Date().toISOString(),
+      channel: 'josh_chat', sender_id: PROD_ID, scope: 'prod_open', timestamp: new Date().toISOString(),
       nonce: `n-${scopes.join('-')}`, prod_scopes: scopes, max_duration_ms: 5 * 60_000,
     }, PROD_KEY);
-    const res = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes, approval, secretKey: PROD_KEY, joshTelegramId: PROD_TG, env: {} });
+    const res = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes, approval, secretKey: PROD_KEY, joshApproverId: PROD_ID, env: {} });
     assert.equal(res.ok, true, JSON.stringify(res));
   }
   return env;

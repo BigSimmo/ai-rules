@@ -66,7 +66,7 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
   browser only when it needs him (a handover or another step that is his), when he asked to watch, or when an
   unattended run is expected to pass 15 minutes.
 - **Live link:** only to Josh, in the agent's own chat with him (`&fit=1` on his phone), and only when he asks
-  to watch or a handover needs him. Never in a Crosswalk post, another agent's chat, a log or a report.
+  to watch or a handover needs him. Never in a Paperclip comment, another agent's chat, a log or a report.
 - **Spending:** account credit is the ceiling, automatic top-up stays off, and the agent that sees the balance
   under US$2 tells Josh once. Spending caps on individual API keys are Josh's to set.
 

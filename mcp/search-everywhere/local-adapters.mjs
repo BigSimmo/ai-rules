@@ -341,29 +341,10 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     for (const s of ['paperclip', 'clinical_rag', 'mail_personal', 'mail_wa_health', 'mail_archive', 'calendar_personal', 'calendar_wa_health']) unavailable[s] = 'hub routes not available';
   }
 
-  // Crosswalk: read-only search with the hub's Codex Crosswalk key (Josh, 12 Dec 2026). peek: true, so nothing is
-  // marked seen or delivered. Briefs only; open a post with Crosswalk's own tools.
-  if (callTool) {
-    const cwSearch = async (query, crosswalk, signal) => {
-      const args = { action: 'search', query, peek: true, budget_tokens: 4000, agent: 'search-everywhere (PC hub)' };
-      if (crosswalk) args.crosswalk = crosswalk;
-      const res = await callTool('/search-private/crosswalk', 'read', args, { timeoutMs: 10_000, signal });
-      return extractRecords(res).filter(r => r && (r.brief || r.title));
-    };
-    const cwRecord = r => ({
-      title: String(r.brief || r.title || '').split(/[.\n]/)[0],
-      snippet: r.brief || '',
-      id: r.id ? `crosswalk:${r.id}` : undefined,
-      date: Number.isFinite(r.age_days) ? new Date(Date.now() - r.age_days * 86_400_000).toISOString() : undefined,
-    });
-    adapters.notes = async ({ query, signal }) => (await cwSearch(query, 'notes', signal)).map(cwRecord);
-    adapters.notes.timeoutMs = 12_000;
-    adapters.crosswalk = async ({ query, signal }) => (await cwSearch(query, undefined, signal)).filter(r => r.crosswalk !== 'notes').map(cwRecord);
-    adapters.crosswalk.timeoutMs = 12_000;
-  } else {
-    unavailable.notes = 'hub routes not available';
-    unavailable.crosswalk = 'hub routes not available';
-  }
+  // Crosswalk is retired (Josh, 15 Dec 2026; relay and OpenClaw connector removed 18 Dec 2026): its `notes` and `crosswalk` sources are never
+  // queried. Notes live in Supermemory (below) and tasks in Paperclip. The names stay so old callers get a clear 'unavailable'.
+  unavailable.notes = 'Crosswalk retired; use supermemory';
+  unavailable.crosswalk = 'Crosswalk retired; use paperclip';
 
   // Supermemory: needs the key Josh enters with set-supermemory-key.ps1 (stored in Windows Credential Manager; the
   // hub reads it, nobody prints it). deps.memorySearch posts to Supermemory's search API.

@@ -12,7 +12,7 @@ unchanged.
    session on the PC, or Josh runs `/remote-control` in an open session. When a guard returns "ask" (Backups
    overwrite, merges of gated PRs, gcloud/Supabase/Railway writes, config changes), Claude Code shows its
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
-   tripwire `-Accept`) still need Josh's exact words (or a card tap in the originating chat, see below) in the chat first; the prompt tap then runs that step. With
+   tripwire `-Accept`) no longer need Josh's words since 19 Dec 2026 (reviewed PR, backup and undo instead); steps that touch a hard line still need his exact words (or a card tap in the originating chat, see below) first, then the prompt tap runs the step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
@@ -56,7 +56,7 @@ unchanged.
    pattern list, not a full parser: it refuses `-EncodedCommand` and its short forms, `FromBase64String`, `iex` /
    `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
    command that names guards, hooks, agent settings, tripwire, ESTOP, ACL or scheduled-task tools or the helper itself
-   (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
+   (a guard change is a reviewed pull request since 19 Dec 2026; a hard-line step still needs Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
    or a single-use marker. **What makes the command Josh was shown the one that runs is the hash binding** (#381
@@ -94,7 +94,7 @@ unchanged.
 
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
 - The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
-- Merging Lane-2 guard PRs.
+- (Merging Lane-2 guard PRs was here until 19 Dec 2026; it is now an ordinary independently reviewed merge.)
 
 ## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
 

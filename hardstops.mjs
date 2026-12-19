@@ -7,7 +7,7 @@
  *      printing, no WA Health send without R52 receipt, no push to main (Josh, 19 Dec
  *      2026: main is reached only through pull requests).
  *   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
- *      Telegram ID, or relayed with verbatim quote + source + time + scope.
+ *      approver ID, or relayed with verbatim quote + source + time + scope.
  *   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
  *      helpers remain exported; godmode stays inside the vital fence like any other caller.
  *   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
@@ -65,7 +65,6 @@ export function hardstopsStrict(opts = {}) {
 const TIER1_TRUSTED_SURFACES = new Set([
   'antigravity_chat',
   'josh_chat',
-  'telegram_josh',
   'hermes_cloud_relay',
 ]);
 // Josh, 19 Dec 2026: kept as it was. These actions need no receipt any more under full autonomy, so a Tier-1 batch receipt never needs to carry them.
@@ -772,7 +771,7 @@ export function signApproval(record, secretKey) {
  */
 export function verifyApproval(record, {
   secretKey,
-  joshTelegramId,
+  joshApproverId,
   requiredScope = null,
   requiredDraftId = null,
   requiredContentSha256 = null,
@@ -786,16 +785,16 @@ export function verifyApproval(record, {
   if (!record || typeof record !== 'object') {
     return { ok: false, reason: 'approval_missing_or_malformed' };
   }
-  if (!secretKey || !joshTelegramId) {
+  if (!secretKey || !joshApproverId) {
     return { ok: false, reason: 'verifier_config_missing' };
   }
   if (record.untrusted === true || UNTRUSTED_SOURCES.has(String(record.provenance_source || '').toLowerCase())) {
     return { ok: false, reason: 'approval_from_untrusted_source' };
   }
-  if (record.channel !== 'telegram_josh') {
+  if (record.channel !== 'josh_chat') {
     return { ok: false, reason: 'approval_wrong_channel' };
   }
-  if (String(record.sender_id ?? '') !== String(joshTelegramId)) {
+  if (String(record.sender_id ?? '') !== String(joshApproverId)) {
     return { ok: false, reason: 'approval_wrong_sender' };
   }
   if (!String(record.timestamp ?? '').trim() || !String(record.nonce ?? '').trim() || !record.scope) {
@@ -1211,7 +1210,7 @@ export function openProdWindow({
   scopes = [],
   approval,
   secretKey,
-  joshTelegramId,
+  joshApproverId,
   env = process.env,
   callerType = 'human',
   now = Date.now(),
@@ -1232,7 +1231,7 @@ export function openProdWindow({
   // The signed approval must name these exact targets and a duration at least this long.
   const ver = verifyApproval(approval, {
     secretKey,
-    joshTelegramId,
+    joshApproverId,
     requiredScope: 'prod_open',
     requestedProdScopes: normScopes,
     requestedDurationMs: ms,
@@ -1276,7 +1275,7 @@ export function openProdWindow({
   const win = {
     schema_version: 1,
     active: true,
-    opened_by: `josh:${joshTelegramId}`,
+    opened_by: `josh:${joshApproverId}`,
     created_at: createdIso,
     expires_at: expiresIso,
     scopes: normScopes,
@@ -1455,7 +1454,7 @@ export function checkProdWriteWindow({
   actor = 'unknown',
   summary = '',
   secretKey,
-  joshTelegramId,
+  joshApproverId,
   now = Date.now(),
 } = {}) {
   const reqMigId = typeof migrationId === 'string' ? migrationId.trim() : '';
@@ -1471,7 +1470,7 @@ export function checkProdWriteWindow({
     }
     const migVer = verifyApproval(migrationApproval, {
       secretKey,
-      joshTelegramId,
+      joshApproverId,
       requiredScope: 'db_migration',
       requiredMigrationId: reqMigId,
       requiredSqlSha256: reqSqlSha,
@@ -1489,8 +1488,8 @@ export function checkProdWriteWindow({
   if (!windowPath || !existsSync(windowPath)) {
     return { allowed: false, code: 'PROD_WINDOW_CLOSED', reason: 'BLOCKED: L1.15 production is read-only (no active prod open window).' };
   }
-  // Josh, 12 Dec 2026: the key lives in one file (prod-approval.key) shared with the Telegram /prod command, so agent shells need no copy.
-  // Josh, 12 Dec 2026 (review): the key file wins over an env copy, so a Telegram /prod window always verifies; keep both the same value.
+  // Josh, 12 Dec 2026: the key lives in one file (prod-approval.key) (the Telegram /prod command is retired), so agent shells need no copy.
+  // Josh, 12 Dec 2026 (review): the key file wins over an env copy, keep both the same value.
   secretKey = readProdKeyFile() || secretKey;
   if (!secretKey) {
     return { allowed: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: L1.15 verifier secret key missing (fail-closed).' };
@@ -1687,7 +1686,7 @@ export function evaluateHardstops(request, opts = {}) {
           actor: request.actor || 'agent',
           summary: request.summary || command || toolName,
           secretKey: opts.secretKey,
-          joshTelegramId: opts.joshTelegramId,
+          joshApproverId: opts.joshApproverId,
           now,
         });
         if (!pw.allowed) return pw;
@@ -1712,7 +1711,7 @@ export function evaluateHardstops(request, opts = {}) {
         ?? (request.receipt && typeof request.receipt === 'object' ? (request.receipt.approval ?? request.receipt) : null);
       const ver = verifyApproval(approvalRecord, {
         secretKey: opts.secretKey,
-        joshTelegramId: opts.joshTelegramId,
+        joshApproverId: opts.joshApproverId,
         requiredScope: action,
         now,
       });

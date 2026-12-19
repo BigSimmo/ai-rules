@@ -1,7 +1,7 @@
 # Hermes Cloud PC shell: approve every risky command (spec, 12 Dec 2026)
 
 Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, pc-shell-gate.config.default.json,
-cloud-intake.mjs, cloud-origin-shell-guard.mjs and their tests); not switched on. Lane 2 (it changes a guard and a permission), so Josh merges it himself
+cloud-intake.mjs, cloud-origin-shell-guard.mjs and their tests); not switched on. Lane 2 (it changes a guard and a permission), so it needed Josh's own merge when written (historical; since 19 Dec 2026 agents merge Lane 2 after independent review)
 and the PC session applies nothing until Josh gives his exact words in that PC chat (typed, or a card tap in his Claude app relayed as `[card <card-id> <time AWST>] <question> -> <option>`, 14 Dec 2026).
 
 Josh's ask (Claude chat, 12 Dec 2026): "Please give a full terminal connector for Hermes' cloud but it

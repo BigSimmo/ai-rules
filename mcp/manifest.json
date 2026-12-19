@@ -25,7 +25,6 @@
     "tool_request_board": "S23",
     "idle_retirement_policy": "S26 (90-day idle retirement, deferred to L8)",
     "publish_targets": [
-      "crosswalk",
       "edge-hub"
     ]
   },
@@ -53,17 +52,6 @@
       "patient_data_boundary": "WA Health mailbox strictly Draft-Only (Josh sends; see %LOCALAPPDATA%\\hermes\\healthwa\\PERMISSIONS.md); other 4 mailboxes require single in-chat confirmation; Curtin retired 12 Dec 2026",
       "credential_ref": "DPAPI: %LOCALAPPDATA%\\hermes\\healthwa\\.outlook_mcp_token.dpapi",
       "notes": "Q258 immutable keep list. 5 Outlook mailboxes (wa_health draft-only, personal, examined_learning, stoicable, psychexplained). Excluded from 1MCP gateway (L1.13)."
-    },
-    "crosswalk": {
-      "t_ref": "T4",
-      "category": "coordination",
-      "default_tier": "core",
-      "keep_list_q258": false,
-      "host_binding": "cloud",
-      "cloud_endpoint": "https://mcp.crosswalk.to",
-      "patient_data_boundary": "no patient/work-mail data; store/send-tier filtered",
-      "credential_ref": "Env/1Password: Crosswalk API key (per-agent; Dot key minted at S2)",
-      "notes": "Josh's @crosswalk.to inbox and mail, doorbell posts naming existing Paperclip JOSA issues for Grok Bot and Dot, and the reference map for now. Tasks, Deferred, and Lessons live in Paperclip (14 Dec 2026); notes in Supermemory; secrets in 1Password; files in Drive. No task fallback."
     },
     "supermemory": {
       "t_ref": "T5",
@@ -419,8 +407,8 @@
       "local_endpoint": "http://127.0.0.1:8746/search?client=<agent> (Codex hub; core in mcp/search-everywhere/)",
       "cloud_endpoint": "cloud gateway search_everywhere tool (cloudflare-edge-hub PR 10; not deployed until Josh says yes)",
       "patient_data_boundary": "read-only; snippets <=300 chars; cloud door drops patient-flagged results and skips onedrive_doh, supermemory, Health WA Patient documents and Clinical-OCR-* (exclusions.json); local door masks patient data",
-      "credential_ref": "none new: reuses hub route credentials; Crosswalk uses the Codex Crosswalk key; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
-      "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl."
+      "credential_ref": "none new: reuses hub route credentials; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
+      "notes": "One search across Notion, Drive, OneDrive, Zotero, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl."
     },
     "pc-monitor": {
       "t_ref": "PCMON-20261212",
@@ -563,7 +551,6 @@
           "colab-headless",
           "composio",
           "context7",
-          "crosswalk",
           "estate-heal",
           "hermes",
           "notion",
@@ -594,7 +581,6 @@
         "core": [
           "clinical-rag",
           "outlook-local",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -683,7 +669,6 @@
           "clinical-rag",
           "colab-headless",
           "context7",
-          "crosswalk",
           "estate-heal",
           "hermes",
           "local-chats",
@@ -727,7 +712,6 @@
         "core": [
           "clinical-rag",
           "outlook-local",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -811,7 +795,6 @@
           "clinical-rag",
           "cloudflare",
           "colab-headless",
-          "crosswalk",
           "estate-heal",
           "hermes",
           "notion",
@@ -858,7 +841,6 @@
         "core": [
           "clinical-rag",
           "outlook-local",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -938,7 +920,6 @@
           "cloudflare",
           "colab-headless",
           "context7",
-          "crosswalk",
           "edge-hub",
           "estate-heal",
           "notion",
@@ -995,7 +976,6 @@
           "railway",
           "sentry",
           "josh-estate-mcp-portal",
-          "crosswalk",
           "hermes",
           "notion",
           "pc-monitor"
@@ -1028,7 +1008,7 @@
         "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "20 live MCP servers (12 enabled incl. agentvault, browser-use, colab-headless, pc-monitor; 8 disabled incl. crosswalk, hermes, notion, railway) + 0 enabled plugins (sentry disabled)",
+        "b1_client_surface": "20 live MCP servers (12 enabled incl. agentvault, browser-use, colab-headless, pc-monitor; 8 disabled incl. hermes, notion, railway) + 0 enabled plugins (sentry disabled)",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "PASS: 1 active writer (supermemory_hook.py + mcp:supermemory; cursor-supermemory & supermemory plugins disabled)",
         "b4_sign_in_loop_risk": "notion disabled due to OAuth; A13 upstream workers moved off (reached via josh-estate-mcp-portal); railway args fixed 17 Dec 2026"
@@ -1054,7 +1034,6 @@
           "colab-headless",
           "composio",
           "context7",
-          "crosswalk",
           "deepwiki",
           "edge-hub",
           "estate-heal",
@@ -1094,7 +1073,6 @@
         "core": [
           "clinical-rag",
           "outlook-local",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -1175,7 +1153,6 @@
       "live_mcp_servers": {
         "enabled": [
           "clinical-rag-cloud",
-          "crosswalk",
           "edge-hub",
           "josh-mail",
           "notion",
@@ -1199,7 +1176,6 @@
       "tiers": {
         "core": [
           "clinical-rag",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -1289,7 +1265,6 @@
       "tiers": {
         "core": [
           "clinical-rag",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -1349,11 +1324,10 @@
         "C:/ProgramData/dot-pc-door/app/server.py (runs as dot-agent; ai-rules dot-pc-door/)",
         "Dot-managed AGENTS.md (vendor app)"
       ],
-      "write_method": "dot-pc-door-and-crosswalk",
+      "write_method": "dot-pc-door-and-paperclip",
       "live_audit_date": "2026-12-17",
       "live_mcp_servers": {
         "enabled": [
-          "crosswalk (S25 fallback target)",
           "josh-personal-mcp (ChatGPT connector, owner OAuth; clinical-rag verified 2026-12-08)"
         ],
         "disabled": []
@@ -1371,7 +1345,6 @@
       "tiers": {
         "core": [
           "clinical-rag",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",
@@ -1402,12 +1375,12 @@
       "duplicates_and_prune": [
         {
           "item": "edge_pc_cmd_enqueue",
-          "reason": "Dot uses dot-pc-door (own Windows account) / Paperclip issue plus a Crosswalk post naming it (no Crosswalk task fallback, 13 Dec 2026), NEVER edge_pc_cmd_enqueue (L1.8)",
+          "reason": "Dot uses dot-pc-door (own Windows account) / Paperclip issue (Crosswalk is retired; no Crosswalk post or fallback), NEVER edge_pc_cmd_enqueue (L1.8)",
           "lane": "L1.8"
         }
       ],
       "keep_list_coverage": {
-        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT; S25 Crosswalk fallback kept",
+        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT",
         "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data; gateway stores route answered 13 Dec 2026 (6 stores, owner connector)",
         "paperclip": "openai_dot adapter (L1.11)",
         "chrome-devtools-mcp": "pc-local-only (via dot-pc-door as dot-agent if needed)",
@@ -1415,9 +1388,9 @@
       },
       "b_table_resolved": {
         "b1_client_surface": "dot-pc-door (ai-rules dot-pc-door/, 12 Dec 2026) replaces the never-built dots-mode.ps1; gateway pc-door scope (owner OAuth only); Paperclip adapter openai_dot; failed run f297994e queued for L1.11",
-        "b2_keep_list": "cloud-applicable tools via gateway and S25 fallback; local dot-pc-door (:8750) serves PC work (falls back to Crosswalk-only when disabled or unverified)",
+        "b2_keep_list": "cloud-applicable tools via gateway; local dot-pc-door (:8750) serves PC work (when disabled or unverified, use a Paperclip issue)",
         "b3_supermemory": "1 active writer (authenticated MCP with explicit namespace)",
-        "b4_sign_in_loop_risk": "requires Dot Crosswalk key + Clinical RAG private key at S2; all outputs store/send-tier filtered"
+        "b4_sign_in_loop_risk": "requires Clinical RAG private key at S2; all outputs store/send-tier filtered"
       }
     },
     "gemini_cli": {
@@ -1439,7 +1412,6 @@
           "colab-headless",
           "composio",
           "context7",
-          "crosswalk",
           "edge-hub",
           "estate-heal",
           "hermes",
@@ -1466,7 +1438,6 @@
         "core": [
           "clinical-rag",
           "outlook-local",
-          "crosswalk",
           "supermemory",
           "notion",
           "paperclip",

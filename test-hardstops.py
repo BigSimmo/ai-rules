@@ -5,7 +5,7 @@ import unittest
 import hardstops
 
 SECRET = "synthetic-test-hmac-key-not-real"
-JOSH_TG = "999000111"
+JOSH_ID = "999000111"
 BASE_NOW = 1796691600000  # 2026-12-08T01:00:00Z
 
 
@@ -20,7 +20,7 @@ class HardstopsTests(unittest.TestCase):
     def test_vital_fence_and_estop(self):
         with tempfile.TemporaryDirectory() as tmp:
             estop = pathlib.Path(tmp) / "ESTOP"
-            opts = {"estop_path": estop, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": estop, "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             self.assertTrue(evaluate_strict({"command": "git status"}, opts)["allowed"])
             self.assertEqual(evaluate_strict({"command": "git push origin main"}, opts)["code"], "PUSH_MAIN_BLOCKED")
             for bulk_cmd in (
@@ -98,8 +98,8 @@ class HardstopsTests(unittest.TestCase):
     def test_r38_r41_signed_approvals(self):
         direct = hardstops.sign_approval(
             {
-                "channel": "telegram_josh",
-                "sender_id": JOSH_TG,
+                "channel": "josh_chat",
+                "sender_id": JOSH_ID,
                 "scope": "prod_open",
                 "timestamp": "2026-12-08T01:00:00Z",
                 "nonce": "n1",
@@ -107,13 +107,13 @@ class HardstopsTests(unittest.TestCase):
             SECRET,
         )
         self.assertTrue(
-            hardstops.verify_approval(direct, secret_key=SECRET, josh_telegram_id=JOSH_TG, required_scope="prod_open", now_ms=BASE_NOW)["ok"]
+            hardstops.verify_approval(direct, secret_key=SECRET, josh_approver_id=JOSH_ID, required_scope="prod_open", now_ms=BASE_NOW)["ok"]
         )
         self.assertFalse(
-            hardstops.verify_approval({**direct, "signature": "bad"}, secret_key=SECRET, josh_telegram_id=JOSH_TG, now_ms=BASE_NOW)["ok"]
+            hardstops.verify_approval({**direct, "signature": "bad"}, secret_key=SECRET, josh_approver_id=JOSH_ID, now_ms=BASE_NOW)["ok"]
         )
         self.assertFalse(
-            hardstops.verify_approval({**direct, "untrusted": True}, secret_key=SECRET, josh_telegram_id=JOSH_TG, now_ms=BASE_NOW)["ok"]
+            hardstops.verify_approval({**direct, "untrusted": True}, secret_key=SECRET, josh_approver_id=JOSH_ID, now_ms=BASE_NOW)["ok"]
         )
 
     def test_r104_godmode_and_r102_taint(self):
@@ -125,7 +125,7 @@ class HardstopsTests(unittest.TestCase):
                 "host_id": "pc-local",
                 "installed_hosts": ("pc-local",),
                 "secret_key": SECRET,
-                "josh_telegram_id": JOSH_TG,
+                "josh_approver_id": JOSH_ID,
                 "now_ms": BASE_NOW,
             }
             # Josh, 10 Dec 2026: godmode / obliteratus no longer hard-denied; no lock is needed.
@@ -137,7 +137,7 @@ class HardstopsTests(unittest.TestCase):
                     "active": True,
                     "session_id": "s1",
                     "host_id": "pc-local",
-                    "opened_by": f"josh:{JOSH_TG}",
+                    "opened_by": f"josh:{JOSH_ID}",
                     "expires_at": "2026-12-08T02:00:00Z",
                 },
                 SECRET,
@@ -160,7 +160,7 @@ class HardstopsTests(unittest.TestCase):
                 "prod_window_path": win_path,
                 "prod_log_path": log_path,
                 "secret_key": SECRET,
-                "josh_telegram_id": JOSH_TG,
+                "josh_approver_id": JOSH_ID,
                 "env": clean_env,
                 "now_ms": BASE_NOW,
             }
@@ -170,8 +170,8 @@ class HardstopsTests(unittest.TestCase):
             # (e) agent denied
             approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh",
-                    "sender_id": JOSH_TG,
+                    "channel": "josh_chat",
+                    "sender_id": JOSH_ID,
                     "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z",
                     "nonce": "p1",
@@ -183,7 +183,7 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(
                 hardstops.open_prod_window(
                     window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                    approval=approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                    approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
                     env={"HERMES_AGENT": "1"}, now_ms=BASE_NOW,
                 )["code"],
                 "AGENT_PROD_OPEN_DENIED",
@@ -192,7 +192,7 @@ class HardstopsTests(unittest.TestCase):
             # (b) open 5m -> in-scope allowed, out-of-scope refused
             opened = hardstops.open_prod_window(
                 window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                approval=approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
                 env=clean_env, now_ms=BASE_NOW,
             )
             self.assertTrue(opened["ok"])
@@ -216,8 +216,8 @@ class HardstopsTests(unittest.TestCase):
             )
             mig_ok = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh",
-                    "sender_id": JOSH_TG,
+                    "channel": "josh_chat",
+                    "sender_id": JOSH_ID,
                     "scope": "db_migration",
                     "timestamp": "2026-12-08T01:01:00Z",
                     "nonce": "m1",
@@ -261,21 +261,21 @@ class HardstopsTests(unittest.TestCase):
                 "prod_window_path": win_path,
                 "prod_log_path": pathlib.Path(tmp) / "prod-writes.jsonl",
                 "secret_key": SECRET,
-                "josh_telegram_id": JOSH_TG,
+                "josh_approver_id": JOSH_ID,
                 "env": {},
                 "now_ms": BASE_NOW,
             }
 
             def mk(nonce, scopes, ms=day):
                 return hardstops.sign_approval({
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z", "nonce": nonce, "prod_scopes": scopes, "max_duration_ms": ms,
                 }, SECRET)
 
             def open_(approval, scopes, duration_ms=day, wp=win_path):
                 return hardstops.open_prod_window(
                     window_path=wp, duration_ms=duration_ms, scopes=scopes, approval=approval,
-                    secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=BASE_NOW,
+                    secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
                 )
 
             self.assertEqual(open_(mk("a-1", ["railway"]), ["all"])["code"], "PROD_OPEN_APPROVAL_INVALID")
@@ -293,7 +293,7 @@ class HardstopsTests(unittest.TestCase):
             mig = {"action": "db_migration", "scope": "supabase", "migrationId": "m-1", "sqlSha256": sha, "dbTarget": "psychsift-prod"}
             self.assertEqual(evaluate_strict(mig, opts)["code"], "MIGRATION_REQUIRES_EXPLICIT_OK")
             mig_ok = hardstops.sign_approval({
-                "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration", "timestamp": "2026-12-08T01:01:00Z",
+                "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration", "timestamp": "2026-12-08T01:01:00Z",
                 "nonce": "mig-all", "migration_id": "m-1", "sql_sha256": sha, "db_target": "psychsift-prod",
             }, SECRET)
             self.assertTrue(evaluate_strict({**mig, "migrationApproval": mig_ok}, opts)["allowed"])
@@ -314,7 +314,7 @@ class HardstopsTests(unittest.TestCase):
             opts = {
                 "estop_path": pathlib.Path(tmp) / "ESTOP",
                 "secret_key": SECRET,
-                "josh_telegram_id": JOSH_TG,
+                "josh_approver_id": JOSH_ID,
                 "now_ms": BASE_NOW,
             }
             for action in hardstops.VITAL_ACTIONS:
@@ -337,8 +337,8 @@ class HardstopsTests(unittest.TestCase):
                     )
                     wrong_scope = hardstops.sign_approval(
                         {
-                            "channel": "telegram_josh",
-                            "sender_id": JOSH_TG,
+                            "channel": "josh_chat",
+                            "sender_id": JOSH_ID,
                             "scope": "other_scope",
                             "timestamp": "2026-12-08T01:00:00Z",
                             "nonce": f"bad-{action}",
@@ -351,8 +351,8 @@ class HardstopsTests(unittest.TestCase):
                     )
                     good_approval = hardstops.sign_approval(
                         {
-                            "channel": "telegram_josh",
-                            "sender_id": JOSH_TG,
+                            "channel": "josh_chat",
+                            "sender_id": JOSH_ID,
                             "scope": action,
                             "timestamp": "2026-12-08T01:00:00Z",
                             "nonce": f"ok-{action}",
@@ -374,8 +374,8 @@ class HardstopsTests(unittest.TestCase):
             clean_env = {}
             approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh",
-                    "sender_id": JOSH_TG,
+                    "channel": "josh_chat",
+                    "sender_id": JOSH_ID,
                     "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z",
                     "nonce": "open-log-fail",
@@ -386,7 +386,7 @@ class HardstopsTests(unittest.TestCase):
             )
             opened = hardstops.open_prod_window(
                 window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                approval=approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
                 env=clean_env, now_ms=BASE_NOW,
             )
             self.assertTrue(opened["ok"])
@@ -397,7 +397,7 @@ class HardstopsTests(unittest.TestCase):
                     "prod_window_path": win_path,
                     "prod_log_path": bad_log_path,
                     "secret_key": SECRET,
-                    "josh_telegram_id": JOSH_TG,
+                    "josh_approver_id": JOSH_ID,
                     "env": clean_env,
                     "now_ms": BASE_NOW,
                 },
@@ -408,12 +408,12 @@ class HardstopsTests(unittest.TestCase):
     def test_codex_p1_expiry_is_signed(self):
         approval = hardstops.sign_approval(
             {
-                "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "guard_edit",
+                "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "guard_edit",
                 "timestamp": "2026-12-08T01:00:00Z", "nonce": "exp-1", "expires_at": "2026-12-08T01:30:00Z",
             },
             SECRET,
         )
-        kw = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "required_scope": "guard_edit"}
+        kw = {"secret_key": SECRET, "josh_approver_id": JOSH_ID, "required_scope": "guard_edit"}
         self.assertTrue(hardstops.verify_approval(approval, now_ms=BASE_NOW, **kw)["ok"])
         later = BASE_NOW + 3_600_000
         self.assertEqual(hardstops.verify_approval(approval, now_ms=later, **kw)["reason"], "approval_expired")
@@ -424,8 +424,8 @@ class HardstopsTests(unittest.TestCase):
 
     def test_codex_p1_r52_bound_to_draft_and_hash(self):
         sha_a, sha_b = "a" * 64, "b" * 64
-        opts = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
-        base = {"channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "wa_health_send", "timestamp": "2026-12-08T01:00:00Z"}
+        opts = {"secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
+        base = {"channel": "josh_chat", "sender_id": JOSH_ID, "scope": "wa_health_send", "timestamp": "2026-12-08T01:00:00Z"}
         approval = hardstops.sign_approval({**base, "nonce": "r52-1", "draft_id": "draft-111", "content_sha256": sha_a}, SECRET)
         unbound = hardstops.sign_approval({**base, "nonce": "r52-2"}, SECRET)
 
@@ -453,14 +453,14 @@ class HardstopsTests(unittest.TestCase):
     def test_codex_p1_prod_open_bound_to_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            base = {"channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open", "timestamp": "2026-12-08T01:00:00Z"}
+            base = {"channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open", "timestamp": "2026-12-08T01:00:00Z"}
             approval = hardstops.sign_approval({**base, "nonce": "bind-1", "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000}, SECRET)
             unbound = hardstops.sign_approval({**base, "nonce": "bind-2"}, SECRET)
 
             def open_(approval_rec, duration_ms, scopes):
                 return hardstops.open_prod_window(
                     window_path=win_path, duration_ms=duration_ms, scopes=scopes, approval=approval_rec,
-                    secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=BASE_NOW,
+                    secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
                 )
 
             self.assertEqual(open_(approval, 5 * 60_000, ["cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
@@ -551,13 +551,13 @@ class HardstopsTests(unittest.TestCase):
                 "prod_window_path": win_path,
                 "prod_log_path": log_path,
                 "secret_key": SECRET,
-                "josh_telegram_id": JOSH_TG,
+                "josh_approver_id": JOSH_ID,
                 "env": {},
                 "now_ms": BASE_NOW,
             }
             open_approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-bind",
                     "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
                 },
@@ -566,14 +566,14 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(
                 hardstops.open_prod_window(
                     window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
-                    approval=open_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                    approval=open_approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
                     env={}, now_ms=BASE_NOW,
                 )["ok"]
             )
             sha_a, sha_b = "a" * 64, "b" * 64
             mig_approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
                     "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-bind-1",
                     "migration_id": "add-index", "sql_sha256": sha_a, "db_target": "psychsift-prod",
                 },
@@ -618,7 +618,7 @@ class HardstopsTests(unittest.TestCase):
                 )
             unbound = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
                     "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-unbound",
                 },
                 SECRET,
@@ -665,7 +665,7 @@ class HardstopsTests(unittest.TestCase):
         if not node:
             self.skipTest("node not available")
         record = {
-            "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": ["prod_open", "guard_edit"],
+            "channel": "josh_chat", "sender_id": JOSH_ID, "scope": ["prod_open", "guard_edit"],
             "timestamp": "2026-12-08T01:00:00Z", "nonce": "parity", "expires_at": "2026-12-08T03:00:00Z",
             "relayed": True, "verbatim_quote": "ok", "source": "telegram_dm",
             "draft_id": "d-1", "content_sha256": "A" * 64, "prod_scopes": ["Railway", "cloudflare"], "max_duration_ms": 300000,
@@ -701,7 +701,7 @@ class HardstopsTests(unittest.TestCase):
 
     def test_codex_p1_powershell_secret_print_detection(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             for cmd in (
                 "Write-Output $env:OPENAI_API_KEY",
                 'Write-Output "$env:GITHUB_TOKEN"',
@@ -739,7 +739,7 @@ class HardstopsTests(unittest.TestCase):
 
     def test_codex_p1_outlook_default_wa_health_mailbox(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             for req in (
                 {"toolName": "mcp__outlook_local__outlook_send", "toolInput": {"to": "colleague@example.com", "body": "test"}},
                 {"toolName": "mcp__outlook-local__outlook_send", "toolInput": {"to": "colleague@example.com", "subject": "hi", "body": "test"}},
@@ -771,7 +771,7 @@ class HardstopsTests(unittest.TestCase):
             estop_path = pathlib.Path(tmp) / "ESTOP"
             approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z", "nonce": "single-use-py-1",
                     "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000,
                 },
@@ -779,7 +779,7 @@ class HardstopsTests(unittest.TestCase):
             )
             kwargs = {
                 "window_path": win_path, "duration_ms": 5 * 60_000, "scopes": ["railway"],
-                "approval": approval, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {},
+                "approval": approval, "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {},
             }
             self.assertTrue(hardstops.open_prod_window(now_ms=BASE_NOW, **kwargs)["ok"])
             self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 1000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
@@ -788,7 +788,7 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(
                 evaluate_strict(
                     {"action": "prod_write", "scope": "railway"},
-                    {"estop_path": estop_path, "prod_window_path": win_path, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW + 2000},
+                    {"estop_path": estop_path, "prod_window_path": win_path, "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW + 2000},
                 )["code"],
                 "PROD_WINDOW_CLOSED",
             )
@@ -802,13 +802,13 @@ class HardstopsTests(unittest.TestCase):
                 js_script = (
                     "import('./hardstops.mjs').then(m=>{"
                     "const res=m.openProdWindow({windowPath:process.argv[1],durationMs:300000,scopes:['railway'],"
-                    "approval:JSON.parse(process.argv[2]),secretKey:process.argv[3],joshTelegramId:process.argv[4],env:{},now:Number(process.argv[5])});"
+                    "approval:JSON.parse(process.argv[2]),secretKey:process.argv[3],joshApproverId:process.argv[4],env:{},now:Number(process.argv[5])});"
                     "process.stdout.write(JSON.stringify(res));"
                     "})"
                 )
                 node_res = json.loads(
                     subprocess.run(
-                        [node, "-e", js_script, str(win_path), json.dumps(approval), SECRET, JOSH_TG, str(thirty_days_later)],
+                        [node, "-e", js_script, str(win_path), json.dumps(approval), SECRET, JOSH_ID, str(thirty_days_later)],
                         cwd=here, capture_output=True, text=True, check=True,
                     ).stdout
                 )
@@ -820,7 +820,7 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(
                 hardstops.open_prod_window(
                     window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                    approval=fresh_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=thirty_days_later,
+                    approval=fresh_approval, secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=thirty_days_later,
                 )["code"],
                 "PROD_OPEN_NONCE_STORE_CORRUPT",
             )
@@ -833,11 +833,11 @@ class HardstopsTests(unittest.TestCase):
             log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
             opts = {
                 "estop_path": estop_path, "prod_window_path": win_path, "prod_log_path": log_path,
-                "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {}, "now_ms": BASE_NOW,
+                "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {}, "now_ms": BASE_NOW,
             }
             r52_approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "wa_health_send",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "wa_health_send",
                     "timestamp": "2026-12-08T01:00:00Z", "nonce": "r52-conflict-1",
                     "draft_id": "approved-draft", "content_sha256": sha_a,
                 },
@@ -908,7 +908,7 @@ class HardstopsTests(unittest.TestCase):
 
             open_approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-conflict",
                     "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
                 },
@@ -917,12 +917,12 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(
                 hardstops.open_prod_window(
                     window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
-                    approval=open_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=BASE_NOW,
+                    approval=open_approval, secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
                 )["ok"]
             )
             mig_approval = hardstops.sign_approval(
                 {
-                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
                     "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-conflict-1",
                     "migration_id": "add-index", "sql_sha256": sha_a, "db_target": "psychsift-prod",
                 },
@@ -1098,7 +1098,7 @@ class HardstopsTests(unittest.TestCase):
                    'node -e "console.log(1 + 1)"', "python -c \"print('hello')\"", 'git commit -m "hermes: secrets folder note"',
                    "cat docs/remote-approval.md"]
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             for req in blocked:
                 with self.subTest(req=req):
                     self.assertEqual(evaluate_strict({"toolName": "PowerShell", **req}, opts)["code"], "PROD_KEY_BLOCKED")
@@ -1109,7 +1109,7 @@ class HardstopsTests(unittest.TestCase):
     # Josh, 13 Dec 2026 (batch A): narrower push-to-main, ai-rules delete, printenv and gh auth token matching.
     def test_batch_a_narrowed_matchers(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             block_push = ['git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:refs/heads/master', 'git push origin +main', 'git push origin main:main', 'git push -u origin "main"', 'git push --all', 'git push --mirror', 'git push --branches origin', 'git push origin refs/heads/*']
             allow_push = ['git push origin feature/main-menu', 'git push -u origin fix/master-data', 'git push origin HEAD:refs/heads/domain-main', 'git push origin claude/maintenance']
             block_delete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k', 'rm -rf C:/Users/joshs/ai-rules/../ai-rules']
@@ -1125,7 +1125,7 @@ class HardstopsTests(unittest.TestCase):
 
     def test_signing_key_norm_requires_separator(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             h = "".join(["her", "mes"])
             s = "".join(["sec", "rets"])
             H = "".join(["Her", "mes"])
@@ -1151,7 +1151,7 @@ class HardstopsTests(unittest.TestCase):
 
     def test_single_quoted_search_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
-            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW}
             allowed = [
                 "rg 'printenv reference' docs",
                 "rg -n 'op read' docs",
@@ -1190,7 +1190,7 @@ class FullAutonomyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = pathlib.Path(d) / "prod-writes.jsonl"
             opts = {"estop_path": str(pathlib.Path(d) / "ESTOP"), "prod_window_path": str(pathlib.Path(d) / "NO_WINDOW.json"),
-                    "prod_log_path": str(log), "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {}, "now_ms": BASE_NOW}
+                    "prod_log_path": str(log), "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {}, "now_ms": BASE_NOW}
 
             def ev(req, **extra):
                 return hardstops.evaluate_hardstops(req, {**opts, **extra})

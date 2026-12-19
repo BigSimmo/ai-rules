@@ -165,119 +165,9 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   return ['manual', 'smart'].includes(hermesApprovalsMode(env, home));
 }
 
-// --- Remote asks: Josh's own Telegram DM or his own SMS number -----------------------------------------------------
-// Hermes may also ask when the session arrived over Telegram or SMS from an allowlisted private chat or number. The
-// platform and sender are NOT read from the environment or the tool arguments: Hermes puts the origin of the inbound
-// message it recorded into the hook payload (payload.extra.session_origin), and the allowlist is a file the launcher
-// writes (run/ask-allowlist.json). Both must match, together with the same nonce and parent-PID attestation the
-// terminal route uses. Anything else, including a missing, malformed or duplicate-key allowlist, denies.
-const REMOTE_ASK_PLATFORMS = new Set(['telegram', 'sms']);
-// The gateway always sets HERMES_EXEC_ASK and HERMES_GATEWAY_SESSION, so those two are expected here; cron, single-query
-// runs, yolo mode and the headless flag still deny.
-const REMOTE_BLOCKING_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_YOLO_MODE'];
+// Josh, 19 Dec 2026: Telegram and SMS are no longer an approval route (12 Dec: no Telegram approvals; agent-estate PR 73). Asks
+// come only from Josh's Claude chat (or a terminal Hermes session); Telegram stays a one-way pager.
 
-// JSON.parse silently keeps the last of two equal keys, so a duplicate-key check needs its own pass.
-function hasDuplicateJsonKeys(text) {
-  let i = 0;
-  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
-  const str = () => {
-    const start = i++;
-    while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-    i++;
-    return JSON.parse(text.slice(start, i));
-  };
-  const value = () => {
-    ws();
-    if (text[i] === '{') {
-      i++;
-      const seen = new Set();
-      ws();
-      if (text[i] === '}') { i++; return false; }
-      for (;;) {
-        ws();
-        const key = str();
-        if (seen.has(key)) return true;
-        seen.add(key);
-        ws();
-        i++; // ':'
-        if (value()) return true;
-        ws();
-        if (text[i] === ',') { i++; continue; }
-        i++; // '}'
-        return false;
-      }
-    }
-    if (text[i] === '[') {
-      i++;
-      ws();
-      if (text[i] === ']') { i++; return false; }
-      for (;;) {
-        if (value()) return true;
-        ws();
-        if (text[i] === ',') { i++; continue; }
-        i++; // ']'
-        return false;
-      }
-    }
-    if (text[i] === '"') { str(); return false; }
-    while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
-    return false;
-  };
-  return value();
-}
-
-// Returns { telegram: Set, sms: Set } of exact allowed ids, or null for anything missing, unreadable or odd.
-export function readAskAllowlist(env = process.env, home = os.homedir()) {
-  const file = guardPathOverride('SHARED_GUARD_ASK_ALLOWLIST', env) || path.join(hermesBaseDir(env, home), 'run', 'ask-allowlist.json');
-  try {
-    const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-    if (text.length > 64 * 1024 || hasDuplicateJsonKeys(text)) return null;
-    const doc = JSON.parse(text);
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.version !== 1) return null;
-    const out = { telegram: new Set(), sms: new Set() };
-    const known = new Set(['version', 'telegram', 'sms']);
-    if (Object.keys(doc).some(k => !known.has(k))) return null;
-    for (const [platform, listKey] of [['telegram', 'chat_ids'], ['sms', 'numbers']]) {
-      if (doc[platform] === undefined) continue;
-      const entry = doc[platform];
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(k => k !== listKey) || !Array.isArray(entry[listKey])) return null;
-      for (const id of entry[listKey]) {
-        if (typeof id !== 'string' || !id.trim() || id.trim() !== id || id.length > 64) return null;
-        out[platform].add(id);
-      }
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
-
-// Platform name of an allowed remote session ('telegram' | 'sms'), or '' when the session may not ask remotely.
-export function hermesRemoteAskPlatform(payload, env = process.env, home = os.homedir()) {
-  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
-  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce)) return '';
-  if (REMOTE_BLOCKING_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return '';
-  const extra = payload && typeof payload === 'object' ? payload.extra : null;
-  if (!extra || typeof extra !== 'object' || extra.kanban_task_id) return '';
-  const origin = extra.session_origin;
-  if (!origin || typeof origin !== 'object' || Array.isArray(origin)) return '';
-  const platform = typeof origin.platform === 'string' ? origin.platform.trim().toLowerCase() : '';
-  if (!REMOTE_ASK_PLATFORMS.has(platform)) return '';
-  if (!/^(?:dm|private)$/i.test(String(origin.chat_type ?? ''))) return '';
-  // The environment may only ever disagree and deny; it can never supply the platform.
-  const envPlatform = String(env.HERMES_SESSION_PLATFORM ?? '').trim().toLowerCase();
-  if (envPlatform && envPlatform !== platform) return '';
-  const chatId = typeof origin.chat_id === 'string' || typeof origin.chat_id === 'number' ? String(origin.chat_id) : '';
-  const userId = origin.user_id === undefined || origin.user_id === null || origin.user_id === '' ? '' : String(origin.user_id);
-  if (!chatId) return '';
-  const allow = readAskAllowlist(env, home);
-  if (!allow || !allow[platform].has(chatId) || (userId && !allow[platform].has(userId))) return '';
-  if (!hermesLauncherAttests(env, home, nonce)) return '';
-  return ['manual', 'smart'].includes(hermesApprovalsMode(env, home)) ? platform : '';
-}
-
-// Which surface an ask goes to: the terminal, or a verified remote session ('telegram' or 'sms').
-let askRoute = 'terminal';
 let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
   && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
@@ -1795,7 +1685,6 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)supabase\/migrations\/.*\.sql$/i,
   /^hooks-src\//i,
   /^hooks-samples\//i,
-  /^plugins\/hermes\/prod-switch\//i, // Josh, 12 Dec 2026: the Telegram /prod sender check and key handling
   /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
@@ -3383,11 +3272,6 @@ if (isDirect) {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
       // A kanban worker run is never an interactive session, whatever the environment claims.
       if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
-      // A gateway session (Telegram or SMS) may ask only from an allowlisted private chat or number.
-      if (HOST === 'hermes' && !CAN_ASK && process.env.HERMES_HEADLESS_NO_ASK !== '1') {
-        const remote = hermesRemoteAskPlatform(payload);
-        if (remote) { CAN_ASK = true; askRoute = remote; }
-      }
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
@@ -3410,7 +3294,7 @@ if (isDirect) {
           prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
           godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
           secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
-          joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
+          joshApproverId: process.env.JOSH_APPROVER_ID || undefined,
           hostId: process.env.HERMES_HOST_ID || HOST,
           installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
           draftClassifier,
