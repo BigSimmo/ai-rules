@@ -1,0 +1,25 @@
+# /etc/systemd/system/ai-rules-cloud-pull.service
+# One run: fetch main, verify, install, write the receipt. Install files from this repo's scripts/ first:
+#   install -m 0755 scripts/cloud-rules-pull.sh /usr/local/bin/cloud-rules-pull
+[Unit]
+Description=Pull and verify shared agent rules from BigSimmo/ai-rules main
+Wants=network-online.target
+After=network-online.target
+# Make a failed pull visible in `systemctl --failed` and the journal.
+OnFailure=ai-rules-cloud-pull-failed.service
+
+[Service]
+Type=oneshot
+# Optional overrides (CLOUD_RULES_HOST, CLOUD_RULES_TARGET_DIR, CLOUD_RULES_TARGETS, GITHUB_TOKEN ...).
+EnvironmentFile=-/etc/ai-rules-cloud/pull.env
+ExecStart=/usr/local/bin/cloud-rules-pull
+StateDirectory=ai-rules-cloud
+Environment=CLOUD_RULES_STATE=/var/lib/ai-rules-cloud HOME=/var/lib/ai-rules-cloud
+# Runs unprivileged; give it write access only to the install dir and its state.
+User=ai-rules
+ReadWritePaths=/opt/ai-rules /var/lib/ai-rules-cloud
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=120

@@ -1,0 +1,78 @@
+# Cloud rules sync
+
+Added 19 Dec 2026 (josh: "ensure the system is working and setup correctly that updates and aligns documentation and rules and guards across all agents... no staleness"). This is the cloud-native path for rules distribution and freshness. It works while the PC sleeps. The PC scripts (`release-rules.ps1`, `post-merge-cloud-sync.ps1`, `sync-cloud-fast.ps1`, `daily-rules-check.ps1`) are unchanged and still run on the PC.
+
+## What runs where
+
+| Job | Where | What it proves |
+|---|---|---|
+| `.github/workflows/cloud-rules-freshness.yml` | GitHub Actions: every push to `main`, daily 03:17 UTC, manual | Generated mirrors equal `global-rules.md`; ledgers and indexes are current; publishes the `cloud-rules/manifest` commit status |
+| `scripts/cloud-rules-pull.sh` | Each Linux cloud host, on a timer | The host holds the verified tip of `main`, with a receipt |
+| `daily-rules-check.ps1` | PC (unchanged) | PC-installed copies match |
+
+## The Actions run
+
+`scripts/cloud-rules-check.py` runs, with no PC paths, secrets or network:
+
+- `generate-public-rules.py --check` (public mirrors equal their source section)
+- `check-rules-freshness.py --repo-only` (every generated mirror, plus recorded source hashes as warnings)
+- `rule_ledger.py check`, `mcp/generate-fn-ledger.py --check`, `scripts/generate-skills-index.py --check`
+- `check-stale-docs.py` and `check-doc-links.py --checkout-links .` as ratchets: they fail only if the count rises above `scripts/cloud-rules-check-baseline.json`. The existing counts are real debt; lower the baseline when you fix some.
+
+Then `test-cloud-rules-pull.py`, `test-public-rules.py` and `test-freshness-paths.py`. A failure turns the run red, adds an annotation and a step summary naming the fix. `check-rules-freshness.py` without `--repo-only` still needs the PC's files and reports `blocked` on Linux; that is expected.
+
+### Fixing a red run
+
+A mirror differs: do not hand-edit it. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo.
+
+Why this was red on the PC from 11 Dec: the generator refuses to run when a reviewed core/detail/public hash in `adapter-manifest.json` is stale, and nothing but the PC's daily check noticed. Many rule PRs merged without the refresh, so the check reported `matches_source_section` false for the public mirror and the repo copies derived from it every day.
+
+## `scripts/cloud-rules-pull.sh`
+
+Needs bash, git, python3, curl. It installs only if all hold:
+
+1. The fetched commit is the tip of `main` according to the GitHub API, not just according to the git remote.
+2. It reached `main` through a merged pull request, or carries a signature GitHub reports as verified. A direct unsigned push is refused.
+3. The manifest hash computed from the fetched files (`scripts/cloud-rules-manifest.py`) equals the hash GitHub Actions published as the `cloud-rules/manifest` status on that commit. No status yet, or a failed run, means no install.
+
+If any check fails it installs nothing and records `refused` with the reason in the receipt. Install is per file, atomic, after a timestamped backup under `$STATE/backups/`; hashes are re-read from disk and a mismatch rolls back. The 20 newest backups are kept.
+
+Files installed (`INSTALL_SET` in `scripts/cloud-rules-manifest.py`): `core.md`, `hard-lines.md`, `working-rules.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`, `public/shared-working-rules.md`, `public/shared-context-and-memory.md`. Default destination `$CLOUD_RULES_TARGET_DIR/<repo path>` (`/opt/ai-rules`). Override single files with a `CLOUD_RULES_TARGETS` file of `<repo path> <absolute destination>` lines. Whole-file install only; managed blocks inside a host's own files (for example Hermes `SOUL.md`) stay with that host's own apply flow.
+
+Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
+
+### Receipt and staleness
+
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+
+Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
+
+## systemd
+
+Examples in `docs/examples/`: `ai-rules-cloud-pull.service`, `.timer` (every 15 minutes, `Persistent=true`), `-failed.service` (journal error on failure) and `.conf`.
+
+```
+install -m 0755 scripts/cloud-rules-pull.sh /usr/local/bin/cloud-rules-pull
+cp docs/examples/ai-rules-cloud-pull.{service,timer} docs/examples/ai-rules-cloud-pull-failed.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now ai-rules-cloud-pull.timer
+cloud-rules-pull --check     # first dry run
+```
+
+No systemd: `*/15 * * * * /usr/local/bin/cloud-rules-pull >>/var/log/ai-rules-pull.log 2>&1`.
+
+The first install works only after this workflow has run on `main` (the status must exist). Create the `ai-rules` user and `/opt/ai-rules` first.
+
+## Hosts
+
+- **OpenClaw Cloud:** run the timer on the OpenClaw Cloud host with `CLOUD_RULES_HOST=openclaw-cloud`; point `CLOUD_RULES_TARGET_DIR` at the directory its agents load rules from. Check with `cloud-rules-pull --status`.
+- **Hermes Cloud:** same, `CLOUD_RULES_HOST=hermes-cloud`. This replaces the PC-relayed `sync-cloud-fast.ps1` for file delivery; `SOUL.md` managed blocks still need Hermes' own apply flow.
+- **Paperclip VM:** same, `CLOUD_RULES_HOST=paperclip-vm`, destination `/opt/paperclip/...` as its agents expect. A deploy to `/opt/paperclip` still needs backup, one-step undo and verify under the project rules.
+
+The destination paths above are defaults, not confirmed against each host's live layout. Confirm each host's real load path before enabling the timer.
+
+## Not solved by this repo
+
+- Hosts must install the timer; that is a deploy on each host (backup plus undo, then verify with `--status`).
+- It delivers whole files, not managed blocks inside files other tools own, and not guards, hooks or skills.
+- It does not update downstream project repositories' copies; those need their own PRs.
+- The PC checks keep running; nothing here reads the PC's installed copies.

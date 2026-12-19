@@ -1,0 +1,44 @@
+name: Cloud rules freshness
+# Cloud-native freshness and consistency checks: no PC, no secrets. Fails visibly (red run, annotations,
+# step summary) when a generated mirror differs from global-rules.md or a ledger/index is stale.
+# On main it also publishes the `cloud-rules/manifest` commit status that scripts/cloud-rules-pull.sh
+# compares against before a cloud host installs anything. See docs/cloud-rules-sync.md.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"   # 11:17 AWST daily
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  cloud-rules-freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Freshness and consistency checks
+        run: python -B scripts/cloud-rules-check.py
+      - name: Cloud pull tests (stubbed API, local remote)
+        run: |
+          python -B test-cloud-rules-pull.py
+          python -B test-public-rules.py
+          python -B test-freshness-paths.py
+      - name: Publish manifest status for cloud hosts
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          m="$(python -B scripts/cloud-rules-manifest.py --hash)"
+          state=failure; [ "$JOB_STATUS" = success ] && state=success
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$state" -f context="cloud-rules/manifest" \
+            -f description="manifest $m" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
