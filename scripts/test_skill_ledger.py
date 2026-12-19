@@ -168,7 +168,7 @@ class LedgerTests(unittest.TestCase):
     def test_allow_list_is_bound_to_exact_hash(self):
         p = self.r.add("doc/SKILL.md", skill("doc", body=f"Example {FAKE_KEY}\n"))
         entry = {"path": "skills/doc/SKILL.md", "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-                 "findings": ["secret:openai_or_anthropic_key"], "reason": "test example"}
+                 "findings": ["secret~openai_or_anthropic_key", "patient~secret"], "reason": "test example"}
         (self.r.tmp / "skills" / "screen-allow.json").write_text(json.dumps({"allow": [entry]}))
         errors, _ = self.r.check()
         self.assertEqual([e for e in errors if e.startswith("SCREEN")], [])

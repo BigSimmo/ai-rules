@@ -5,7 +5,7 @@
       "path": "skills/hermes/community/auditing-mcp-servers-for-tool-poisoning/references/standards.md",
       "sha256": "45eb1a0a36299b9dc6b86a29b756562a6a2ed34b1956ce028e287f2d7969a155",
       "findings": [
-        "secret:openai_or_anthropic_key"
+        "secret~openai_or_anthropic_key"
       ],
       "reason": "Vendored reference text: the match is inside the hyphenated phrase risk management framework, not a key.",
       "reviewed": "2026-12-14 claude-code (skill ledger build)"
@@ -14,37 +14,57 @@
       "path": "skills/hermes/community/detecting-indirect-prompt-injection/references/standards.md",
       "sha256": "923170478c4820cc817aedc5b596233937844e92b4091a6f7d2203097a33a17e",
       "findings": [
-        "secret:openai_or_anthropic_key"
+        "secret~openai_or_anthropic_key"
       ],
       "reason": "Vendored reference text: the match is inside the hyphenated phrase risk management framework, not a key.",
       "reviewed": "2026-12-14 claude-code (skill ledger build)"
     },
     {
+      "path": "skills/hermes/community/citation-management/scripts/search_pubmed.py",
+      "sha256": "4543b74bf773747bae47a2bbb18acf2a4a050071119d88d1711db6049d157116",
+      "findings": [
+        "patient~secret"
+      ],
+      "reason": "Vendored community script: api_key is a constructor parameter name, not a key.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
+    },
+    {
+      "path": "skills/hermes/community/implementing-secret-scanning-with-gitleaks/SKILL.md",
+      "sha256": "c7e68aad0c500925a3667baab380de991ccdda93b02fbcc9beb958d5d67d5e51",
+      "findings": [
+        "patient~secret"
+      ],
+      "reason": "Vendored secret-scanning tutorial: example placeholder credentials (AWS documentation example key, REDACTED), not real.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
+    },
+    {
       "path": "skills/hermes/community/implementing-secret-scanning-with-gitleaks/assets/template.md",
       "sha256": "9823e7b3ea0bbf35d1cd987b0fd4bbbd9c0ce04d8b4c172099832c96e7c75801",
       "findings": [
-        "secret:aws_access_key"
+        "patient~secret",
+        "secret~aws_access_key"
       ],
-      "reason": "AWS documentation example key (the public one ending in EXAMPLE) used to demonstrate gitleaks.",
-      "reviewed": "2026-12-14 claude-code (skill ledger build)"
+      "reason": "Vendored secret-scanning tutorial: AWS documentation example key and placeholder credentials, not real.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
     },
     {
       "path": "skills/hermes/community/implementing-secret-scanning-with-gitleaks/references/api-reference.md",
       "sha256": "4320f48b138106322a0a4d1ebb708a909e8f67781894e91956aa74eae561320e",
       "findings": [
-        "secret:aws_access_key"
+        "patient~secret",
+        "secret~aws_access_key"
       ],
-      "reason": "AWS documentation example key (the public one ending in EXAMPLE) used to demonstrate gitleaks.",
-      "reviewed": "2026-12-14 claude-code (skill ledger build)"
+      "reason": "Vendored secret-scanning tutorial: AWS documentation example key and placeholder credentials, not real.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
     },
     {
       "path": "skills/prompt-library/evals/evals.json",
       "sha256": "a80452e2ed081eda4de7cf8526b983d9e62ddb2bcc187e678c94e82a7b0db184",
       "findings": [
-        "patient:labelled_umrn_mrn,read_umrn_and_name"
+        "patient~paperclip_umrn_and_name"
       ],
-      "reason": "Synthetic eval case (placeholder name \"John Smith\", fake test key) that checks the prompt perfector refuses patient data.",
-      "reviewed": "2026-12-14 claude-code (skill ledger build)"
+      "reason": "Eval fixture with a fictional name, a made-up UMRN and a fake api key, used to test that a prompt strips them.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
     }
   ]
 }
