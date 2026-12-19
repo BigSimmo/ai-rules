@@ -8,7 +8,7 @@ Run:   python -I keyfile_check.py                 (plain lines: path, size, modi
        python -I keyfile_check.py --json
        python -I keyfile_check.py --root DIR      (repeatable; replaces the default folders, skips the Recycle Bin)
        python -I keyfile_check.py --paperclip     (post ONE task 'Loose key files found: N', paths only)
-Exit:  0 nothing found, 3 something found.
+Exit:  0 nothing found, 3 something found, 4 found and --paperclip could not post (ALERT file written instead).
 """
 import argparse, fnmatch, hashlib, json, os, struct, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -29,6 +29,18 @@ USER_AGENT = 'keyfile-check/1 (ai-rules)'  # Cloudflare in front of Paperclip re
 def skip_dir(name):
     low = name.lower()
     return low in SKIP_EXACT or any(w in low for w in SKIP_WORDS)
+
+
+def private_name(name):
+    low = name.lower()
+    return any(w in low for w in SKIP_WORDS)
+
+
+def is_link_dir(path):
+    if os.path.islink(path):
+        return True
+    isj = getattr(os.path, 'isjunction', None)
+    return bool(isj and isj(path))
 
 
 def match_pattern(name, folders=()):
@@ -52,17 +64,21 @@ def entry(path, pattern, original=None):
     return e
 
 
-def scan_root(root):
+def scan_root(root, stats=None):
     root = Path(root)
     found = []
     if not root.is_dir():
         return found
-    for dirpath, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if not skip_dir(d)]
+    for dirpath, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if not skip_dir(d) and not is_link_dir(os.path.join(dirpath, d))]
         rel = Path(dirpath).relative_to(root).parts
         folders = (root.name,) + rel
         for f in files:
             pat = match_pattern(f, folders)
+            if pat and private_name(f):
+                if stats is not None:
+                    stats['filtered'] = stats.get('filtered', 0) + 1
+                continue
             if pat:
                 try:
                     found.append(entry(Path(dirpath) / f, pat))
@@ -88,7 +104,7 @@ def original_name(meta_path):
     return text.replace('\\', '/').rsplit('/', 1)[-1] or None
 
 
-def scan_recycle(bin_dir):
+def scan_recycle(bin_dir, stats=None):
     found = []
     bin_dir = Path(bin_dir)
     try:
@@ -100,6 +116,10 @@ def scan_recycle(bin_dir):
             continue
         orig = original_name(bin_dir / ('$I' + n[2:]))
         pat = match_pattern(orig or n) or match_pattern(n)
+        if pat and (private_name(orig or '') or private_name(n)):
+            if stats is not None:
+                stats['filtered'] = stats.get('filtered', 0) + 1
+            continue
         if pat:
             try:
                 found.append(entry(bin_dir / n, pat, orig))
@@ -165,20 +185,30 @@ def task_text(found):
             'loose copy (empty the Recycle Bin too), and replace any key that was exposed. Source: ai-rules tools/keyfile-check.')
 
 
+def write_alert(alert_dir, found):
+    d = Path(alert_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f'ALERT-{time.strftime("%Y%m%d-%H%M")}.txt'
+    p.write_text(f'Loose key files found: {len(found)}\n\n' + task_text(found) + '\n', encoding='utf-8')
+    return p
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='List loose key files by name only.')
     ap.add_argument('--root', action='append', default=[], help='folder to scan (repeatable); replaces the defaults')
     ap.add_argument('--recycle', action='append', default=[], help='a Recycle Bin folder to scan (repeatable)')
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--paperclip', action='store_true', help="post one task listing the paths (nothing if none found)")
+    ap.add_argument('--alert-dir', help='where the ALERT file goes if Paperclip is unreachable (default: Tools\\keyfile-check)')
     a = ap.parse_args(argv)
     roots = [Path(r) for r in a.root] or default_roots()
     recycle = [Path(r) for r in a.recycle] or ([] if a.root else default_recycle_dirs())
     found = []
+    stats = {}
     for r in roots:
-        found += scan_root(r)
+        found += scan_root(r, stats)
     for r in recycle:
-        found += scan_recycle(r)
+        found += scan_recycle(r, stats)
     found.sort(key=lambda e: e['path'].lower())
     if a.json:
         print(json.dumps(found, indent=2))
@@ -187,11 +217,21 @@ def main(argv=None):
             extra = f"\t(was {e['original']})" if e.get('original') else ''
             print(f"{e['path']}\t{e['size']}\t{e['modified']}\t{e['pattern']}{extra}")
         print(f'{len(found)} loose key file name(s) found')
+    if stats.get('filtered'):
+        print(f"{stats['filtered']} skipped by privacy filter", file=sys.stderr if a.json else sys.stdout)
     if found and a.paperclip:
         ok = post_paperclip_task(f'Loose key files found: {len(found)}', task_text(found),
                                  time.strftime('%G-W%V') + '|' + '|'.join(e['path'].lower() for e in found))
-        print('Paperclip task created' if ok else 'Paperclip task NOT created (unreachable or not configured)',
-              file=sys.stderr if a.json else sys.stdout)
+        if ok:
+            print('Paperclip task created', file=sys.stderr if a.json else sys.stdout)
+        else:
+            try:
+                alert = write_alert(a.alert_dir or HOME / 'Tools' / 'keyfile-check', found)
+                print(f'Paperclip unreachable or not configured; local alert written: {alert}',
+                      file=sys.stderr if a.json else sys.stdout)
+            except OSError:
+                print('Paperclip unreachable and local alert could not be written', file=sys.stderr)
+            return 4
     return 3 if found else 0
 
 

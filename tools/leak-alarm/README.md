@@ -19,7 +19,9 @@ A daily check that none of the PC's API keys has ended up in an agent log or cha
   same agent logs and transcripts ("would scrub 2 occurrences of NAME in FILE"); nothing changes. Add `--apply`
   to replace each value with `[REDACTED:NAME]`. `--path FILE` limits it to one file. No backup is kept (it
   would keep the secret). A file that is locked or unwritable is skipped and listed. Values under 16 characters
-  are ignored. Scrubbing hides the value but does not undo the leak: still replace the key.
+  are ignored. Each value is also matched in its JSON-escaped form. Files written in the last 10 minutes,
+  files that change while being scrubbed, and symlinks are skipped (reported). UTF-16 files are not covered.
+  With no key values loaded it exits 2 ("no key values loaded"); skipped files give exit 3. Scrubbing hides the value but does not undo the leak: still replace the key.
 - **Remove:** `Unregister-ScheduledTask -TaskName 'Josh leak alarm' -Confirm:$false`.
 
 Its partner is the pre-commit check in `.githooks/pre-commit`, which blocks a commit that passes a whole

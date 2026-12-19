@@ -130,6 +130,53 @@ class KeyfileTests(unittest.TestCase):
         self.assertEqual(code, 0)
         post.assert_not_called()
 
+    def test_privacy_filter_applies_to_file_names(self):
+        self.touch('id_rsa-Patient')
+        self.touch('clinical.pem')
+        self.touch('HEALTH WA token.txt')
+        self.touch('ok.pem')
+        for argv in (['--root', str(self.root)], ['--root', str(self.root), '--json']):
+            code, out, err, _ = run_main(argv)
+            self.assertEqual(code, 3)
+            self.assertIn('3 skipped by privacy filter', out + err)
+            for w in ('Patient', 'clinical', 'HEALTH'):
+                self.assertNotIn(w, out + err)
+            self.assertIn('ok.pem', out)
+
+    def test_privacy_filter_applies_to_recycle_original_names(self):
+        rb = Path(self._d.name) / 'recycle'
+        rb.mkdir()
+        raw = r'C:\Users\x\Desktop\id_rsa-patient'.encode('utf-16-le') + b'\0\0'
+        (rb / '$RAAAAAA').write_text('x')
+        (rb / '$IAAAAAA').write_bytes(struct.pack('<qqqI', 2, 5, 0, len(raw) // 2) + raw)
+        code, out, err, _ = run_main(['--root', str(self.root), '--recycle', str(rb)])
+        self.assertEqual(code, 0)
+        self.assertIn('1 skipped by privacy filter', out)
+        self.assertNotIn('patient', out.lower())
+        self.assertNotIn('$RAAAAAA', out)
+
+    def test_paperclip_failure_writes_alert_and_exits_4(self):
+        self.touch('a.pem', CANARY)
+        ad = Path(self._d.name) / 'alerts'
+        with mock.patch.object(kc, 'post_paperclip_task', return_value=False):
+            code, out, err, _ = run_main(['--root', str(self.root), '--paperclip', '--alert-dir', str(ad)])
+        self.assertEqual(code, 4)
+        files = list(ad.glob('ALERT-*.txt'))
+        self.assertEqual(len(files), 1)
+        text = files[0].read_text()
+        self.assertIn('a.pem', text)
+        self.assertNotIn(CANARY, text)
+
+    @unittest.skipUnless(hasattr(os, 'symlink'), 'needs symlinks')
+    def test_symlinked_directories_not_followed(self):
+        outside = Path(self._d.name) / 'outside'
+        outside.mkdir()
+        (outside / 'secret.pem').write_text('x')
+        os.symlink(outside, self.root / 'link', target_is_directory=True)
+        self.touch('real.pem')
+        code, out, _, _ = run_main(['--root', str(self.root)])
+        self.assertEqual(self.names(out), ['real.pem'])
+
 
 if __name__ == '__main__':
     unittest.main()
