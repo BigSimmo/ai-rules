@@ -299,12 +299,131 @@ export function coreFilterStrict(env = (typeof process !== 'undefined' ? process
 const CORE_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|\[[^\]]*removed\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passwd|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)$/i;
 // A value that names where the secret comes from (process.env.X, secrets.X, os.environ["X"], getSecret(...)) is not a secret.
 const CORE_REFERENCE_VALUE_RE = /^(?:(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env|secrets|vars|config|settings|self|this|ctx|context|req|request|args|options|opts|params)\b[.[(]|[A-Za-z_$][\w$.]*\()|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_/i;
-const CORE_PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?/g;
+// A private key block is its header plus, when one follows, everything up to the first matching footer. The old single
+// pattern (header then a lazy `[\s\S]*?` to the footer) rescanned to the end of the text for every header that had no
+// footer (quadratic), so the footer is looked up once and reused.
+const CORE_PEM_HEADER_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g;
+const CORE_PEM_FOOTER_RE = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/g;
+function pemSpans(text) {
+  const spans = [];
+  let footer = null; // the first footer at or after the last header's end, once looked up
+  let footers = true; // false once no footer is left in the text
+  CORE_PEM_HEADER_RE.lastIndex = 0;
+  let head;
+  while ((head = CORE_PEM_HEADER_RE.exec(text)) !== null) {
+    const bodyStart = head.index + head[0].length;
+    let end = bodyStart;
+    if (footers) {
+      if (!footer || footer.index < bodyStart) {
+        CORE_PEM_FOOTER_RE.lastIndex = bodyStart;
+        footer = CORE_PEM_FOOTER_RE.exec(text);
+        if (!footer) footers = false;
+      }
+      if (footer) end = footer.index + footer[0].length;
+    }
+    spans.push([head.index, end]);
+    CORE_PEM_HEADER_RE.lastIndex = end;
+  }
+  return spans;
+}
 const CORE_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,}|ntn_[A-Za-z0-9_-]{20,}|pcp_[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g;
 const CORE_JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
 const CORE_BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])/gi;
-const CORE_URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/gi;
-const CORE_ASSIGN_RE = /\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;"'`<>]+)/gi;
+// URL passwords and name=value assignments are found by a linear scan rather than one backtracking regex. The old
+// single patterns (`\b[a-z][a-z0-9+.-]*:\/\/...` and `\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:LABEL))...`) were retried from every
+// word boundary inside a long run such as "a-a-a-...", which made them quadratic. Matches, group values and match order
+// are unchanged: the scan finds the fixed tail first, then walks back over the run to the same leftmost start.
+const CORE_URL_SEP_RE = /:\/\//g;
+const CORE_URL_TAIL_RE = /[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/y;
+const CORE_ASSIGN_LABELS = 'api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key';
+const CORE_ASSIGN_LABEL_RE = new RegExp(`^(?:${CORE_ASSIGN_LABELS})$`, 'i');
+const CORE_ASSIGN_LABEL_MAX = 17; // "secret_access_key", the longest label
+const CORE_ASSIGN_LOOKAHEAD_RE = /["']?\s*[:=]/y;
+const CORE_ASSIGN_TAIL_RE = /["']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;"'`<>]+)/y;
+
+const isAsciiLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiAlnum = (c) => isAsciiLetter(c) || (c >= 48 && c <= 57);
+const isAsciiWord = (c) => isAsciiAlnum(c) || c === 95;
+// \b before a letter: the start of the text or a non-word character (ASCII, as in a non-unicode RegExp).
+const atWordStart = (text, i) => i === 0 || !isAsciiWord(text.charCodeAt(i - 1));
+
+/** Matches of the old CORE_URL_PASSWORD_RE: { index, end, 1: password }. */
+function urlPasswordMatches(text) {
+  const out = [];
+  let floor = 0;
+  CORE_URL_SEP_RE.lastIndex = 0;
+  let sep;
+  while ((sep = CORE_URL_SEP_RE.exec(text)) !== null) {
+    const c = sep.index;
+    CORE_URL_TAIL_RE.lastIndex = c + 3;
+    const tail = CORE_URL_TAIL_RE.exec(text);
+    if (!tail) continue;
+    // The scheme is the run of [A-Za-z0-9+.-] before "://" (not before the previous match); the leftmost letter at a
+    // word start is where the old pattern would have started.
+    let r = c;
+    while (r > floor) {
+      const ch = text.charCodeAt(r - 1);
+      if (!(isAsciiAlnum(ch) || ch === 43 || ch === 46 || ch === 45)) break;
+      r -= 1;
+    }
+    let start = -1;
+    for (let i = r; i < c; i += 1) {
+      if (isAsciiLetter(text.charCodeAt(i)) && atWordStart(text, i)) { start = i; break; }
+    }
+    if (start < 0) continue;
+    const end = c + 3 + tail[0].length;
+    out.push({ index: start, end, 1: tail[1] });
+    floor = end;
+    CORE_URL_SEP_RE.lastIndex = end;
+  }
+  return out;
+}
+
+/** Matches of the old CORE_ASSIGN_RE: { index, end, 1: name, 2: raw value }. */
+function assignMatches(text) {
+  const out = [];
+  const n = text.length;
+  let p = 0;
+  while (p < n) {
+    if (!isNameRunChar(text.charCodeAt(p))) { p += 1; continue; }
+    let e = p;
+    while (e < n && isNameRunChar(text.charCodeAt(e))) e += 1;
+    const runStart = p;
+    p = e;
+    CORE_ASSIGN_LOOKAHEAD_RE.lastIndex = e;
+    if (!CORE_ASSIGN_LOOKAHEAD_RE.test(text)) continue;
+    const start = assignNameStart(text, runStart, e);
+    if (start < 0) continue;
+    CORE_ASSIGN_TAIL_RE.lastIndex = e;
+    const tail = CORE_ASSIGN_TAIL_RE.exec(text);
+    if (!tail) continue;
+    const end = e + tail[0].length;
+    out.push({ index: start, end, 1: text.slice(start, e), 2: tail[1] });
+    p = end;
+  }
+  return out;
+}
+const isNameRunChar = (c) => isAsciiAlnum(c) || c === 95 || c === 45;
+
+// Leftmost start in [lo, e) where text[start, e) is zero or more `[A-Za-z][A-Za-z0-9]*[_-]` segments followed by one
+// label, starting at a word boundary; -1 when there is none. One pass from the right, so it is linear in the run.
+function assignNameStart(text, lo, e) {
+  const size = e - lo;
+  const ok = new Uint8Array(size + 1); // ok[i - lo]: text[i, e) is segments then a label
+  const firstNonAlnum = new Int32Array(size + 1); // index of the first non-alphanumeric at or after i
+  firstNonAlnum[size] = e;
+  for (let i = e - 1; i >= lo; i -= 1) {
+    const k = i - lo;
+    const ch = text.charCodeAt(i);
+    firstNonAlnum[k] = isAsciiAlnum(ch) ? firstNonAlnum[k + 1] : i;
+    if (!isAsciiLetter(ch)) continue;
+    if (e - i <= CORE_ASSIGN_LABEL_MAX && CORE_ASSIGN_LABEL_RE.test(text.slice(i, e))) { ok[k] = 1; continue; }
+    const sepAt = firstNonAlnum[k];
+    if (sepAt < e) ok[k] = ok[sepAt + 1 - lo]; // every non-alphanumeric inside a run is "_" or "-"
+  }
+  for (let i = lo; i < e; i += 1) if (ok[i - lo] && atWordStart(text, i)) return i;
+  return -1;
+}
 const CORE_CLI_SECRET_RE = /--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,;"'`<>]+)/gi;
 // Cursor and page tokens are not secrets.
 const CORE_NOT_SECRET_NAME_RE = /(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$/i;
@@ -352,12 +471,12 @@ export function findCoreSpans(text) {
   if (typeof text !== 'string' || !text) return out;
   const add = (reason, spans) => { if (spans.length) (out[reason] ??= []).push(...spans); };
   add(CORE_REASONS.secret, [
-    ...matchAllSpans(CORE_PEM_RE, text),
+    ...pemSpans(text),
     ...matchAllSpans(CORE_PROVIDER_TOKEN_RE, text),
     ...matchAllSpans(CORE_JWT_RE, text),
     ...matchAllSpans(CORE_BEARER_RE, text, m => isSecretValue(m[1], 16)),
-    ...matchAllSpans(CORE_URL_PASSWORD_RE, text, m => isSecretValue(m[1], 3)),
-    ...matchAllSpans(CORE_ASSIGN_RE, text, m => !CORE_NOT_SECRET_NAME_RE.test(m[1]) && isSecretValue(unquote(m[2]), 8)),
+    ...urlPasswordMatches(text).filter(m => isSecretValue(m[1], 3)).map(m => [m.index, m.end]),
+    ...assignMatches(text).filter(m => !CORE_NOT_SECRET_NAME_RE.test(m[1]) && isSecretValue(unquote(m[2]), 8)).map(m => [m.index, m.end]),
     ...matchAllSpans(CORE_CLI_SECRET_RE, text, m => { const v = unquote(m[1]); return !v.startsWith('-') && isSecretValue(v, 6); }),
   ]);
   add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => luhnOk(m[0].replace(/\D/g, ''))));
@@ -424,9 +543,40 @@ const PAPERCLIP_NAME_PATTERNS = [
   new RegExp(`\\b${PP_NOT_ID}[A-Z]{2,}\\s*,\\s*[A-Z][a-z'’-]+`, 'g'),
   // d. name labels followed by a capitalised or ALL-CAPS word
   new RegExp(`\\b(?:${PP_LABELS.map(ciPhrase).join('|')})\\b(?:\\s*[:#-]+\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
-  // d (DOB-adjacent). a capitalised word directly before DOB
-  new RegExp(`\\b${PP_CAP_WORD}(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'g'),
 ];
+// d (DOB-adjacent). A capitalised word directly before DOB. The old pattern
+// `\b${PP_CAP_WORD}(?:\s*[,(]\s*|\s+)(?:DOB|D\.O\.B\.?)(?![A-Za-z])` was retried from every capital inside a long
+// run such as "Pt-Pt-Pt-" (quadratic). The word always ends where the run of [A-Za-z'’-] ends, so the DOB tail is tried
+// once per run and the leftmost valid start in the run is then picked; spans are the same as the old pattern's.
+const PP_DOB_TAIL_RE = new RegExp(`(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'y');
+const PP_ID_WORD_RE = new RegExp(`(?:${['UMRN', 'MRN', 'URN', 'DOB'].map(ci).join('|')})\\b`, 'y');
+const isCapWordChar = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 39 || c === 0x2019 || c === 45;
+function dobAdjacentSpans(text) {
+  const spans = [];
+  const n = text.length;
+  let p = 0;
+  while (p < n) {
+    if (!isCapWordChar(text.charCodeAt(p))) { p += 1; continue; }
+    const runStart = p;
+    let e = p;
+    while (e < n && isCapWordChar(text.charCodeAt(e))) e += 1;
+    p = e;
+    PP_DOB_TAIL_RE.lastIndex = e;
+    const tail = PP_DOB_TAIL_RE.exec(text);
+    if (!tail) continue;
+    // Start: an upper-case letter at a word boundary that is not an identifier word, with one more word character after it.
+    for (let i = runStart; i < e - 1; i += 1) {
+      const ch = text.charCodeAt(i);
+      if (ch < 65 || ch > 90 || (i > 0 && isAsciiWord(text.charCodeAt(i - 1)))) continue;
+      PP_ID_WORD_RE.lastIndex = i;
+      if (PP_ID_WORD_RE.test(text)) continue;
+      spans.push([i, e + tail[0].length]);
+      p = e + tail[0].length;
+      break;
+    }
+  }
+  return spans;
+}
 const PAPERCLIP_CAP_RUN_RE = new RegExp(
   `${PP_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_WORD})+`,
   'g',
@@ -564,6 +714,7 @@ function isPaperclipStopword(word) {
 function paperclipNameSpans(text) {
   const spans = [];
   for (const rx of PAPERCLIP_NAME_PATTERNS) spans.push(...findSpans(rx, text));
+  spans.push(...dobAdjacentSpans(text));
   for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
     // e. two or more capitalised words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
