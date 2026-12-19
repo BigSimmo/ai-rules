@@ -83,7 +83,10 @@ const PROTECTED = new RegExp([
 // Checked against each resolved deletion target (not the raw text), so `cd ~/ai-rules && rm x` passes.
 const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Josh, 13 Dec 2026 (batch A): ai-rules protection is the folder itself and its .git folder; files inside stay deletable/movable.
-const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
+// JOSA-1035: the home-rooted names block on any host. Besides this host's own home they match josh's Windows
+// home, a POSIX /home/<user> or /Users/<user> home and /root, so a Linux or WSL run cannot read them as unrelated paths.
+const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/[^/]+|/root)`;
+const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
@@ -2436,6 +2439,9 @@ const TEMP_PATH = /(?:^|\/)(?:temp|tmp)(?:\/|$)/i;
 // Codex keeps each checkout one level deeper (~/.codex/worktrees/<id>/<repo>).
 const ROOT_SHAPE = /^[A-Za-z]:\/(?:Worktrees|Repos)(?:\/[^/]+)?$|\/\.claude\/worktrees(?:\/[^/]+)?$|\/\.codex\/worktrees(?:\/[^/]+){0,2}$/i;
 
+const WORKTREE_ROOT = /^[A-Za-z]:\/Worktrees\/[^/]+\/[^/]+$/i;
+const FILE_LOOKING = /\.[A-Za-z][A-Za-z0-9]{0,7}$/;
+
 // Resolve a literal path argument to an absolute Windows path with forward slashes, or null when it
 // is not a plain literal (variables, substitutions) or a relative path has no folder to resolve from.
 function absolutePath(value, cwd) {
@@ -2451,9 +2457,12 @@ function absolutePath(value, cwd) {
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
   if (/^[A-Za-z]:\//.test(p)) return path.win32.resolve(p).replaceAll('\\', '/');
-  if (/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null; // drive-relative or unknown POSIX root
+  if (/^[A-Za-z]:/.test(p)) return null; // drive-relative
+  // JOSA-1035: a POSIX path (~/x, /home/<user>/x) is kept as a normalised POSIX path so the home-rooted checks can match it.
+  if (p.startsWith('/')) return p.startsWith('//') ? null : path.posix.normalize(p);
   const from = absolutePath(cwd, null);
-  return from ? path.win32.resolve(from, p).replaceAll('\\', '/') : null;
+  if (!from) return null;
+  return from.startsWith('/') ? path.posix.resolve(from, p) : path.win32.resolve(from, p).replaceAll('\\', '/');
 }
 
 const hasGit = dir => { try { return existsSync(`${dir}/.git`); } catch { return false; } };
@@ -2468,6 +2477,9 @@ function isCheckoutRoot(value, cwd) {
   let stat = null;
   try { stat = statSync(p); } catch {}
   if (ROOT_SHAPE.test(p) && !stat?.isFile()) return true;
+  // JOSA-1035: D:/Worktrees/<repo>/<name> is a worktree root. It blocks without reading the disk (no .git needed, even
+  // when it does not exist). Only a file-looking name, or an existing folder inside a checkout, is ordinary work.
+  if (WORKTREE_ROOT.test(p) && !stat?.isFile() && !FILE_LOOKING.test(p) && !(stat?.isDirectory() && !hasGit(p) && hasGit(path.posix.dirname(p)))) return true;
   if (!stat?.isDirectory() || TEMP_PATH.test(p)) return false;
   if (hasGit(p)) return true;
   try {
