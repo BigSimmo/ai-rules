@@ -5,6 +5,7 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 ## Work and approvals
 
 - Paperclip holds agent assignments, handoffs, follow-ups, proof, deferred work, ideas and lessons. The owner’s own to-dos stay in Todoist. Notion holds documentation. The previous task routes are retired.
+- 19 Dec 2026 11:27–11:28 AWST (JOSA-869): Josh reaffirmed Paperclip as the only task ledger and asked for all agents to be told. Record tasks, asks of Josh, agent requests, status, handoffs and task discussion on the relevant Paperclip issue. Use the `Deferred` project for deferred work. Crosswalk remains retired.
 - Use the Agent contract for owner approvals. A changed target or revision needs a matching decision.
 - An independent agent reviews within the applicable review workflow. A board interaction already assigned to a human needs that assignee to act through the supported route.
 - Agent repositories may use unsigned local commits. Keep the setting repository-local.
@@ -23,5 +24,3 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 - Paperclip’s monthly cap is AUD 60. Railway alerts at 50%, 75% and 90%. The owner decides new spend.
 - Use the Agent contract for quiet hours. Keep routine owner updates outside clinical shifts.
 - One morning brief, a Sunday review with the scorecard and cost tracker, a monthly tidy-up and one Notion documentation page per product. Give every alert an owner.
-
-- 19 Dec 2026 11:27–11:28 AWST (JOSA-869): Josh reaffirmed Paperclip as the only task ledger and asked for all agents to be told. Record tasks, asks of Josh, agent requests, status, handoffs and task discussion on the relevant Paperclip issue. Use the `Deferred` project for deferred work. Crosswalk remains retired.
