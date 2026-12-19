@@ -66,6 +66,14 @@ No systemd: `*/15 * * * * /usr/local/bin/cloud-rules-pull >>/var/log/ai-rules-pu
 
 The first install works only after this workflow has run on `main` (the status must exist). Create the `ai-rules` user and `/opt/ai-rules` first.
 
+## Fleet gate: `scripts/rules-fleet-check.py`
+
+A pull receipt on disk only shows what a host once wrote. The gate asks for proof from inside a live session: each agent reports its rules fingerprint to a hub, and the gate reads those reports.
+
+- For every required host it takes the newest report. A host fails if it has no report, the report did not come from a live session (a file does not count), it is held or not `installed`/`unchanged`, or the report is older than the allowed lag (default 2 hours).
+- A host on the wrong manifest fails once main's rules changed more than the allowed lag ago; inside that window it is only pending.
+- Exit 0 means all pass (and prints a `[PROOF]` line), 1 means at least one fail, 3 means nothing failed but some hosts are still pending.
+
 ## Hosts
 
 - **OpenClaw Cloud:** run the timer on the OpenClaw Cloud host with `CLOUD_RULES_HOST=openclaw-cloud`; point `CLOUD_RULES_TARGET_DIR` at the directory its agents load rules from. Check with `cloud-rules-pull --status`.
