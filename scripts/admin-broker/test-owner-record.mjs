@@ -58,10 +58,16 @@ t('the old quote path still works for a routine request', () => {
 t('a valid signed record approves a held request, and it runs once', () => {
   const r = file(HELD);
   assert.ok(byRecord(r, issue(r)).ok);
+  // The broker runs one command per pass, and an earlier test left a routine request approved; directory order
+  // decides which runs first. Keep passing until this request has run, then check it ran once and never again.
   const ran = [];
-  const out = m.runApproved({ key: null, exec: c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }, env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  const pass1 = () => m.runApproved({ key: null, exec: c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }, env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  let out;
+  for (let i = 0; i < 5 && !out; i++) out = pass1();
+  assert.ok(out, 'held request never ran');
   assert.equal(out.ran, true);
-  assert.deepEqual(ran, [HELD]);
+  assert.equal(ran.filter(c => c === HELD).length, 1);
+  assert.equal(pass1(), undefined, 'a used approval must not run again');
 });
 t('a valid card record (yes, matching question) approves a routine-class request; a card for a held (hard-line) request is refused', () => {
   const r = file(ROUTINE);
