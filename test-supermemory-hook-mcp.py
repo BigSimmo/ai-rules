@@ -668,6 +668,8 @@ def full_autonomy_cases():
         ("autonomy supabase drop policy p on t ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "drop policy p on t"}), "ask"),
         ("autonomy supabase drop/**/table x ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "drop/**/table x"}), "ask"),
         ("autonomy supabase delete from notes ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "delete from notes"}), "ask"),
+        ("autonomy supabase comment-split delete ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "delete/**/from notes"}), "ask"),
+        ("autonomy supabase commented-out where ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "delete from notes /* where id = 1 */"}), "ask"),
         ("autonomy supabase secret still asks", mcp("supabase_mcp", "create_edge_function_secret", {"project_id": "p"}), "ask"),
         ("autonomy billing still ask", mcp("notion", "create_checkout_session", {}), "ask"),
         ("autonomy WA send still deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),

@@ -60,6 +60,9 @@ test('MCP: main writes, irreversible deletes, secrets, billing and public repos 
   assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'delete from notes' }), true);
   assert.equal(isIrreversibleInfraDelete('execute_sql', { query: "delete from notes where id = 1" }), false);
   assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'select dropped_at from t' }), false);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'delete/**/from t' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'delete from t /* where id = 1 */' }), true);
+  assert.equal(isIrreversibleInfraDelete('execute_sql', { query: 'delete from t -- where id = 1' }), true);
 });
 
 test('MCP: patient details still refused on merges and production writes', () => {

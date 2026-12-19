@@ -2029,7 +2029,9 @@ export function isIrreversibleInfraDelete(target, innerArgs = {}) {
   if (['delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'].includes(t)) return false;
   if (IRREVERSIBLE_INFRA_TARGET_RE.test(t)) return true;
   const sql = [innerArgs?.query, innerArgs?.sql, innerArgs?.statement].filter(v => typeof v === 'string').join('\n');
-  return Boolean(sql) && IRREVERSIBLE_SQL_RE.test(sql);
+  // Strip SQL comments first so `delete/**/from t` or a commented-out WHERE cannot hide an unbounded delete.
+  const bare = sql.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').replace(/--[^\n]*/g, ' ');
+  return Boolean(sql) && (IRREVERSIBLE_SQL_RE.test(sql) || IRREVERSIBLE_SQL_RE.test(bare));
 }
 
 function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
