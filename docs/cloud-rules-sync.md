@@ -58,6 +58,13 @@ Before installing, a `main`-ring host fetches `CLOUD_RULES_CANARY_STATUS_URL` (`
 If the canary is missing, unreachable, invalid, held, rolled back, on another manifest, or still soaking, the host installs nothing, writes status `waiting-canary` with the reason, and exits 0.
 `--status` treats `waiting-canary` like any non-installed status (`STALE`, exit 1).
 
+Canary fetch rules:
+- The URL must be `https`. Plain `http` is refused unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
+- If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A token with a quote, backslash or newline is refused (the host waits).
+- The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
+- `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
+- A host that is `waiting-canary` still takes the quota-free path when its installed files already match main, so it does not use GitHub API calls while it waits.
+
 ## systemd
 
 Examples in `docs/examples/`: `ai-rules-cloud-pull.service`, `.timer` (every 15 minutes, `Persistent=true`), `-failed.service` (journal error on failure) and `.conf`.

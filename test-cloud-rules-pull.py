@@ -27,6 +27,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
         if path == '/canary/receipt.json':
+            CANARY_STUB['hits'] = CANARY_STUB.get('hits', 0) + 1
+            want_auth = CANARY_STUB.get('require_auth')
+            if want_auth and self.headers.get('Authorization') != want_auth:
+                self.send_response(401); self.end_headers(); return
             if 'raw' in CANARY_STUB:
                 raw = CANARY_STUB['raw'].encode()
                 self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(raw); return
@@ -90,6 +94,7 @@ class PullTests(unittest.TestCase):
         return sha
 
     def run_sh(self, *args, **extra):
+        extra = dict({'CLOUD_RULES_CANARY_ALLOW_HTTP': '1'}, **extra)
         env = dict(os.environ, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
                    CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
                    CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
@@ -101,10 +106,17 @@ class PullTests(unittest.TestCase):
     def canary_url(self):
         return f'http://127.0.0.1:{self.server.server_port}/canary/receipt.json'
 
-    def set_canary(self, manifest, status='installed', hold=False, age_minutes=60):
-        ts = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=age_minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    def set_canary(self, manifest, status='installed', hold=False, age_minutes=60, checked=0, **extra):
+        fmt = '%Y-%m-%dT%H:%M:%SZ'
+        now = datetime.datetime.now(datetime.timezone.utc)
+        ts = (now - datetime.timedelta(minutes=age_minutes)).strftime(fmt)
         CANARY_STUB.clear()
-        CANARY_STUB['body'] = {'status': status, 'manifest_sha256': manifest, 'installed_utc': ts, 'hold': hold}
+        CANARY_STUB['body'] = {'status': status, 'manifest_sha256': manifest, 'installed_utc': ts, 'hold': hold,
+                               'checked_utc': (now - datetime.timedelta(minutes=checked)).strftime(fmt)}
+        CANARY_STUB['body'].update(extra)
+
+    def ring_env(self, **extra):
+        return dict({'CLOUD_RULES_RING': 'main', 'CLOUD_RULES_CANARY_STATUS_URL': self.canary_url()}, **extra)
 
     def test_install_receipt_unchanged_and_status(self):
         sha = self.publish()
@@ -326,6 +338,69 @@ class PullTests(unittest.TestCase):
         r = self.run_sh(CLOUD_RULES_RING='main')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+    def test_canary_token_file_authenticates_and_is_validated(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m, age_minutes=60); CANARY_STUB['require_auth'] = 'Bearer s3cret-token'
+        r = self.run_sh(**self.ring_env())  # no token: the endpoint answers 401
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        tok = self.tmp / 'tok'
+        tok.write_text('s3cret-token\n')
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok)))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'installed')
+        self.assertNotIn('s3cret-token', r.stderr); self.assertNotIn('s3cret-token', json.dumps(self.receipt()))
+        for bad in ('ab"cd', 'ab\\cd', 'ab\ncd', ''):
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            tok.write_text(bad + '\n'); CANARY_STUB['hits'] = 0
+            r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok)))
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary', repr(bad))
+            self.assertEqual(CANARY_STUB['hits'], 0, repr(bad)); self.assertFalse((self.target / 'core.md').exists())
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(self.tmp / 'missing')))
+        self.assertEqual(self.receipt()['status'], 'waiting-canary'); self.assertEqual(CANARY_STUB['hits'], 0)
+
+    def test_quota_free_path_survives_waiting_canary(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)  # v1, ring unset
+        (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
+        CANARY_STUB.clear()
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        (self.work / 'core.md').write_text('rule text for core.md v1\n'); git(self.work, 'commit', '-qam', 'revert')
+        STUB.clear()  # no API calls available
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'unchanged')
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertIn('no API calls', r.stderr)
+
+    def test_canary_url_must_be_https_unless_allowed(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']; self.set_canary(m)
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_ALLOW_HTTP=''))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertFalse((self.target / 'core.md').exists())
+
+    def test_canary_receipt_checked_utc_must_be_fresh(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']
+        for label, kw in (('stale', dict(checked=3 * 60)), ('missing', dict(checked_utc=None)), ('junk', dict(checked_utc='soon'))):
+            self.set_canary(m, **kw)
+            if label == 'missing': del CANARY_STUB['body']['checked_utc']
+            r = self.run_sh(**self.ring_env(CLOUD_RULES_MAX_AGE_HOURS='2'))
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary', label)
+            self.assertIn('checked_utc', self.receipt()['last_error'], label)
+            self.assertFalse((self.target / 'core.md').exists(), label)
+        self.set_canary(m, checked=30)
+        self.assertEqual(self.run_sh(**self.ring_env(CLOUD_RULES_MAX_AGE_HOURS='2')).returncode, 0)
+        self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_invalid_ring_exits_64_before_any_network_or_git(self):
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_RING='prod'); self.assertEqual(r.returncode, 64, r.stderr)
+        self.assertIn('CLOUD_RULES_RING', r.stderr)
+        self.assertFalse((self.state / 'clone').exists()); self.assertFalse((self.state / 'receipt.json').exists())
+
+    def test_waiting_reason_is_sanitised(self):
+        self.publish(); self.set_canary('x\x1b[31m\rinjected', age_minutes=60)
+        r = self.run_sh(**self.ring_env())
+        self.assertNotIn('\x1b', r.stderr); self.assertNotIn('\r', r.stderr)
         self.assertEqual(self.receipt()['status'], 'waiting-canary')
 
 

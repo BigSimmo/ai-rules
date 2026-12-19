@@ -25,7 +25,12 @@
 #                            reinstalled, and the next different manifest on main installs normally.
 #   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120)
 #   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating)
-#   CLOUD_RULES_CANARY_STATUS_URL  URL returning the canary host's receipt JSON (required when RING=main)
+#   CLOUD_RULES_CANARY_STATUS_URL  https URL returning the canary host's receipt JSON (required when RING=main)
+#   CLOUD_RULES_CANARY_TOKEN_FILE  optional file holding a bearer token for that URL; sent through curl's stdin
+#                            config, never on the command line. A token containing a quote, backslash or
+#                            newline is refused.
+#   CLOUD_RULES_CANARY_ALLOW_HTTP  set to 1 to allow a plain http canary URL (tests only)
+#                            The canary receipt's checked_utc must be within CLOUD_RULES_MAX_AGE_HOURS.
 #   CLOUD_RULES_SOAK_MINUTES minutes the canary must hold the same manifest before RING=main installs (default 30)
 #   GITHUB_TOKEN             optional
 # Nothing is installed unless ALL hold: the fetched commit is the tip of main according to the GitHub API,
@@ -52,11 +57,12 @@ RECEIPT="$STATE/receipt.json"
 MODE=pull
 case "${1:-}" in
   "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
 log() { echo "cloud-rules-pull: $*" >&2; }
+case "$RING" in ""|canary|main) ;; *) log "invalid CLOUD_RULES_RING (expected canary or main)"; exit 64 ;; esac
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 api() { # GET path -> stdout JSON
   local auth=(); [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
@@ -170,7 +176,7 @@ print(",".join(str(p["number"]) for p in json.load(sys.stdin) if p.get("merged_a
 # 1. The staged tree's manifest script is run below. Run it before any API check only when it is
 #    byte-identical to the one at the last verified commit; otherwise verify the commit first.
 TRUSTED_TOOL=0
-if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = rolled-back ]; } && [ -n "$PREVCOMMIT" ] \
+if { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = rolled-back ] || [ "$PREVSTATUS" = waiting-canary ]; } && [ -n "$PREVCOMMIT" ] \
    && git -C "$CLONE" diff --quiet "$PREVCOMMIT" "$SHA" -- scripts/cloud-rules-manifest.py 2>/dev/null; then
   TRUSTED_TOOL=1
 fi
@@ -206,7 +212,7 @@ done < "$STAGE/files.list"
 #    IP, shared with other jobs on the host). A drifted or new file, or a last full verification older than
 #    CLOUD_RULES_REVERIFY_HOURS (default 24), falls through to full verification.
 if [ "$MODE" = pull ] && [ ! -f "$STATE/HOLD" ] && [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] \
-   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
+   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
   write_receipt unchanged "" "$LOCAL_MANIFEST"
   py - "$RECEIPT" "$SHA" <<'PY'
 import json, sys, os
@@ -234,27 +240,45 @@ if [ "$MODE" = check ]; then
   log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'would install' || echo 'nothing to change')"
   awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2; exit 0
 fi
-if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && [ "$PREVSTATUS" = installed -o "$PREVSTATUS" = unchanged ]; then
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then
   write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
 fi
 
-if [ -n "$RING" ] && [ "$RING" != canary ] && [ "$RING" != main ]; then
-  fail "invalid CLOUD_RULES_RING: $RING (expected canary or main)"
-fi
 if [ "$RING" = main ]; then
-  canary_wait() { write_receipt waiting-canary "" "" "" "$1"; log "waiting-canary: $1"; exit 0; }
+  canary_wait() { # strip control characters and cap the length before the reason is logged or stored
+    local why; why="$(printf '%s' "$1" | tr -d '\000-\037\177' | cut -c1-200)"
+    write_receipt waiting-canary "" "" "" "$why"; log "waiting-canary: $why"; exit 0
+  }
   [ -n "$CANARY_URL" ] || canary_wait "CLOUD_RULES_CANARY_STATUS_URL is not set"
-  curl --proto '=http,https' -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
+  PROTO='=https'; [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] && PROTO='=http,https'
+  CURL_CFG=()
+  if [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ]; then
+    [ -r "$CLOUD_RULES_CANARY_TOKEN_FILE" ] || canary_wait "canary token file is not readable"
+    TOKEN="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"  # command substitution strips trailing newlines
+    case "$TOKEN" in
+      ""|*\"*|*\\*|*$'\n'*|*$'\r'*) canary_wait "canary token is empty or contains a quote, backslash or newline" ;;
+    esac
+    CURL_CFG=(-K -)
+  fi
+  # the token goes to curl on stdin as a config line, so it never appears in argv or logs
+  { [ -n "${TOKEN:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" || :; } \
+    | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
     || canary_wait "canary status URL unreachable or failed"
-  CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" <<'PY'
+  CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" "$MAX_AGE_H" <<'PY'
 import datetime, json, math, sys
-path, want, soak_raw = sys.argv[1], sys.argv[2], sys.argv[3]
+path, want, soak_raw, max_age_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 try:
     soak = float(soak_raw)
     if not math.isfinite(soak) or soak < 0:
         raise ValueError
 except ValueError:
     print(f"invalid CLOUD_RULES_SOAK_MINUTES: {soak_raw!r}"); sys.exit(0)
+try:
+    max_age = float(max_age_raw)
+    if not math.isfinite(max_age) or max_age <= 0:
+        raise ValueError
+except ValueError:
+    print(f"invalid CLOUD_RULES_MAX_AGE_HOURS: {max_age_raw!r}"); sys.exit(0)
 try:
     with open(path, encoding='utf-8') as f:
         r = json.load(f)
@@ -267,6 +291,18 @@ if status not in ('installed', 'unchanged'):
     print(f"canary status is {status!r} (need installed or unchanged)"); sys.exit(0)
 if r.get('hold') is not False:
     print("canary is on hold" if r.get('hold') is True else f"canary hold is {r.get('hold')!r} (need false)"); sys.exit(0)
+chk_raw = r.get('checked_utc')
+try:
+    if not isinstance(chk_raw, str):
+        raise ValueError
+    chk = datetime.datetime.fromisoformat(chk_raw.replace('Z', '+00:00'))
+    if chk.tzinfo is None:
+        raise ValueError
+    chk_age_h = (datetime.datetime.now(datetime.timezone.utc) - chk.astimezone(datetime.timezone.utc)).total_seconds() / 3600.0
+except ValueError:
+    print(f"canary checked_utc is missing or invalid: {chk_raw!r}"); sys.exit(0)
+if chk_age_h > max_age or chk_age_h < -0.2:
+    print(f"canary checked_utc is {chk_age_h:.1f}h old (limit {max_age:g}h)"); sys.exit(0)
 got = r.get('manifest_sha256')
 if got != want:
     print(f"canary manifest is {str(got)[:12] if got else 'missing'}, waiting for {want[:12]}"); sys.exit(0)
