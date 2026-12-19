@@ -98,6 +98,13 @@ A pull receipt on disk only shows what a host once wrote. The gate asks for proo
 
 The destination paths above are defaults, not confirmed against each host's live layout. Confirm each host's real load path before enabling the timer.
 
+## Proving what a session loaded
+
+An agent can run `scripts/rules-session-report.sh` from inside its own session to show which rules it actually loaded.
+It hashes the rule files in the directory the session reads (`RULES_LOADED_DIR`), takes the commit, status and hold from the pull receipt, and sends one report to the Edge Hub check-in endpoint.
+Set `RULES_REPORT_URL`, `RULES_REPORT_TOKEN_FILE` and `RULES_REPORT_HOST`; the token is read from the file and handed to curl on stdin, so it never appears on a command line or in the log.
+It exits 0 when the hub accepts the report, 2 when there is no pull receipt or it has no commit yet, such as after a failed first pull (nothing is sent), and 1 for any other failure. It hashes with its own checkout's `cloud-rules-manifest.py`, so run the copy installed with the rules, and point `--dir` at the one directory the rules were installed into (hosts using `CLOUD_RULES_TARGETS` across several directories are not supported yet).
+
 ## Not solved by this repo
 
 - Hosts must install the timer; that is a deploy on each host (backup plus undo, then verify with `--status`).
