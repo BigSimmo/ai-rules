@@ -51,7 +51,8 @@ def _t(value: Any, what: str) -> dt.datetime:
 
 def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: str, expires_at: str,
           targets: list[str], steps: list[str], risk: str = "low", words: str = "",
-          card: Optional[dict] = None, key_id: str = "k1", issued_at: Optional[str] = None) -> dict[str, Any]:
+          card: Optional[dict] = None, key_id: str = "k1", issued_at: Optional[str] = None,
+          extra: Optional[dict] = None) -> dict[str, Any]:
     rec: dict[str, Any] = {"v": VERSION, "id": rec_id, "kind": kind, "claude_msg_id": claude_msg_id,
                            "said_at": said_at, "issued_at": issued_at or dt.datetime.now(dt.timezone.utc).isoformat(),
                            "expires_at": expires_at, "scope": {"targets": sorted(targets), "steps": sorted(steps)},
@@ -62,6 +63,10 @@ def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: s
         rec["card"] = card
     else:
         raise Refused("bad-kind")
+    for k, v in (extra or {}).items():  # phase 2: channel, chat, msg_ref, taken_by (all inside the signature)
+        if k in rec or k == "sig":
+            raise Refused("bad-extra", k)
+        rec[k] = v
     rec["sig"] = base64.b64encode(private_key.sign(canonical(rec))).decode()
     return rec
 
@@ -69,7 +74,9 @@ def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: s
 def _shape(rec: dict[str, Any]) -> None:
     if not isinstance(rec, dict) or rec.get("v") != VERSION:
         raise Refused("bad-version")
-    for f in ("id", "kind", "claude_msg_id", "said_at", "expires_at", "scope", "risk", "key_id", "sig"):
+    if not (rec.get("claude_msg_id") or rec.get("msg_ref")):
+        raise Refused("missing-field", "claude_msg_id|msg_ref")
+    for f in ("id", "kind", "said_at", "expires_at", "scope", "risk", "key_id", "sig"):
         if not rec.get(f):
             raise Refused("missing-field", f)
     sc = rec["scope"]
@@ -128,7 +135,7 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     if acted is not None and (rec["id"], request["target"], request["step"]) in acted:
         raise Refused("already-used")
     return {"ok": True, "agent": agent, "record_id": rec["id"], "kind": rec["kind"],
-            "target": request["target"], "step": request["step"], "claude_msg_id": rec["claude_msg_id"]}
+            "target": request["target"], "step": request["step"], "claude_msg_id": rec.get("claude_msg_id") or rec.get("msg_ref")}
 
 
 def load_public_keys(obj: dict[str, str]) -> dict[str, Any]:
@@ -196,7 +203,7 @@ def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callab
             if key not in faults:
                 faults[key] = open_task(
                     f"F210 fault: {lg.agent} refused a valid approval record ({r['code']})",
-                    f"Record {rec['id']} (msg {rec['claude_msg_id']}) is valid for {req.get('target')}/{req.get('step')} "
+                    f"Record {rec['id']} (msg {rec.get('claude_msg_id') or rec.get('msg_ref')}) is valid for {req.get('target')}/{req.get('step')} "
                     f"but {lg.agent} refused it with '{r['code']}'. Fix the agent's guard; do not re-ask the owner.")
     return status
 

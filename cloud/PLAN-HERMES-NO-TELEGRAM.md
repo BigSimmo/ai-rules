@@ -1,4 +1,4 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+> **Superseded 19 Dec 2026 (full autonomy, guard strip; and 18:09 AWST JOSA-993: Telegram approvals are back, from his verified numeric id, through `channel_approval.py`):** kept for history only. Do not apply this plan.
 
 # Hermes Cloud: no Telegram approvals, no confirm codes, no automatic rollback
 

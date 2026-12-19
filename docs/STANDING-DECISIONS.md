@@ -5,7 +5,7 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 ## Work and approvals
 
 - Paperclip holds agent assignments, handoffs, follow-ups, proof, deferred work, ideas and lessons. The owner’s own to-dos stay in Todoist. Notion holds documentation. The previous task routes are retired.
-- Ask once in the originating chat for a decision reserved to the owner. Record the verified scope and time only through the authorised route. A changed target or revision needs a matching decision. Telegram is a one-way urgent pager.
+- Ask once in the originating chat for a decision reserved to the owner. Record the verified scope and time only through the authorised route. A changed target or revision needs a matching decision. Any chat he is using, Telegram included, can take his approval from his verified account (a numeric Telegram user id on the config allowlist); the agent writes one signed record every agent honours (19 Dec 2026, 18:09 AWST; replaces the 12 Dec no-Telegram rule). Hard lines still need his explicit typed words.
 - An independent agent reviews within the applicable review workflow. A board interaction already assigned to a human needs that assignee to act through the supported route.
 - Agent repositories may use unsigned local commits. Keep the setting repository-local.
 

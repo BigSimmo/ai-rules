@@ -28,7 +28,7 @@ unchanged.
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
-   **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+   **Josh, 19 Dec 2026, 18:09 AWST (JOSA-993): any chat he is using takes his approval, Telegram included** (numeric user id on a config allowlist; one signed record from `channel_approval.py`; hard lines need explicit typed words; no self-approval; forwards and non-owner text never count). Supersedes the 12 Dec text below, kept for history: **no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
@@ -41,7 +41,7 @@ unchanged.
    prints the command and the same hash from one read). It shows Josh the exact command in the chat he is using
    (with the first 12 characters of the hash) and asks for his yes. On his yes it records his words and that hash:
    `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>" --by <approving agent>`
-   (Josh, 12 Dec 2026: no Telegram confirmations for any agent). Josh does nothing extra; if the request changed after
+   (Josh, 19 Dec 2026: any chat he is using, Telegram included). Josh does nothing extra; if the request changed after
    it was shown, approve-in-chat refuses and the agent shows it to him again. The approving agent must be a different agent from the one that filed the request (F230); the same name is refused as self-approval. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
