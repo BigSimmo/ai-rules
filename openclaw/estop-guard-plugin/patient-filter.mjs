@@ -371,7 +371,7 @@ function isSecretValue(val, minLen) {
 }
 
 function stripTrailingProsePunct(val, quoted) {
-  if (quoted || CORE_PLACEHOLDER_RE.test(val)) return val;
+  if (quoted || CORE_PLACEHOLDER_RE.exec(val)) return val;
   let clean = val.replace(/[.,;:?]+$/, '');
   if (clean.startsWith('(') && clean.endsWith(')')) clean = clean.slice(1, -1);
   else if (!clean.includes('(')) clean = clean.replace(/\)+$/, '');
@@ -381,7 +381,7 @@ function stripTrailingProsePunct(val, quoted) {
 function isProsePasswordValue(hasDelim, rawVal) {
   const quoted = (rawVal.startsWith('"') && rawVal.endsWith('"')) || (rawVal.startsWith("'") && rawVal.endsWith("'"));
   const clean = stripTrailingProsePunct(unquote(rawVal), quoted);
-  if (!isSecretValue(clean, 6) || CORE_PROSE_NOT_SECRET_RE.test(clean)) return false;
+  if (!isSecretValue(clean, 6) || CORE_PROSE_NOT_SECRET_RE.exec(clean)) return false;
   if (hasDelim || quoted) return true;
   return /[^A-Za-z]/.test(clean) || /[a-z][A-Z]/.test(clean);
 }
@@ -391,7 +391,7 @@ function isPasscodePinValue(label, hasDelim, rawVal) {
   const clean = stripTrailingProsePunct(unquote(rawVal), quoted);
   if (!isSecretValue(clean, 4)) return false;
   if (/^(?:\d{4,}|\d{3,4}-\d{3,4})$/.test(clean)) return true;
-  if (/^passcode$/i.test(label)) return isProsePasswordValue(hasDelim, rawVal);
+  if (label.toLowerCase() === 'passcode') return isProsePasswordValue(hasDelim, rawVal);
   return false;
 }
 
