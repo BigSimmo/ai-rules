@@ -103,8 +103,8 @@ test('allowlisted fixtures/ and tests/ path segments, .git, node_modules, binari
     const r = run([t.dir]);
     assert.equal(r.code, 0);
     assert.equal(r.out, '');
-    // An explicit file path under an allowlisted segment is skipped too.
-    assert.equal(run([path.join(t.dir, 'fixtures', 'a.txt')]).code, 0);
+    // A file named explicitly is always scanned: the allowlist only covers paths below the given root.
+    assert.equal(run([path.join(t.dir, 'fixtures', 'a.txt')]).code, 1);
   } finally { t.done(); }
 });
 
@@ -112,4 +112,21 @@ test('usage error without paths exits 2; missing path is reported without text',
   assert.equal(run([]).code, 2);
   const r = run([path.join(tmpdir(), 'no-such-tripwire-path')]);
   assert.equal(r.code, 2);
+});
+
+test('a root that itself sits under tests/ or fixtures/ is still scanned', () => {
+  const t = setup();
+  try {
+    const root = path.join(t.dir, 'tests', 'repo');
+    const f = put(root, 'notes/c.txt', `${TOKEN_LINE}\n`);
+    const r = run([root]);
+    assert.equal(r.code, 1);
+    assert.equal(r.out.trim(), `${f}:1 secret`);
+    const r2 = run([f]);
+    assert.equal(r2.code, 1);
+    put(root, 'tests/skip.txt', `${TOKEN_LINE}\n`);
+    const r3 = run([root]);
+    assert.equal(r3.out.trim(), `${f}:1 secret`);
+    assertNoLeak(r.all + r2.all + r3.all);
+  } finally { t.done(); }
 });

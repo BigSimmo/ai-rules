@@ -59,7 +59,8 @@ function main(argv) {
   for (const arg of argv) {
     try {
       for (const { file, size } of walk(arg)) {
-        if (allowlisted(file) || size > MAX_BYTES) continue;
+        // Allowlist only applies below the path given, so a root inside a tests/ folder is still scanned.
+        if (allowlisted(path.relative(arg, file)) || size > MAX_BYTES) continue;
         scanFile(file, report);
       }
     } catch (e) {
