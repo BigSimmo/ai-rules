@@ -29,6 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
 import { buildRecord, emitAudit } from './admin-audit.mjs';
+import { loadOwnerPublicKeys, verifyOwnerApprovalV2 } from './owner-record.mjs';
 export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
@@ -235,6 +236,74 @@ export function chatApprovalsEnabled(env = process.env) {
   return existsSync(path.join(INSTALL_ROOT, CHAT_APPROVALS_MARKER));
 }
 
+// JOSA-1142 (plan F2): a typed quote is unsigned text that any agent could write, so it is no longer owner approval
+// for a request that is not routine. Routine is the broker's own list (docs/routine-approvals.md: reversible, outside
+// the hard lines); a command on the hold list (core lockout and irreversible changes) needs a signed v2 owner approval
+// record instead (approve-by-record / --record). Never loosened: the routine path keeps every other check.
+export function unsignedQuoteProblem(command) {
+  const hold = autoHoldReason(command);
+  return hold ? `an unsigned chat quote is not owner approval for a command that ${hold}; it needs a signed owner approval record (admin.mjs approve-by-record --record <path|json>, see docs/approval-records.md)` : '';
+}
+
+// The request a signed record must cover: its target names this request id and the first 12 hex of the request file
+// hash, so a record for one request can never approve another. A card must carry exactly this question.
+export const RECORD_STEP = 'admin-run';
+export function adminApprovalRequest(req, requestSha256) {
+  const short = String(requestSha256 ?? '').slice(0, 12);
+  return { target: `admin-request:${req.id}:${short}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${short})?` };
+}
+// Owner public keys: a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw public key}), never the repo.
+// The installed elevated copy ignores the environment (as for every other path above) and reads only an admin-only file
+// beside the install.
+export const OWNER_KEYS_FILE = 'owner-approval-pubkeys.json';
+export function ownerKeyPath(env = process.env) {
+  return RUNNING_INSTALLED ? path.join(INSTALL_ROOT, OWNER_KEYS_FILE) : (env.OWNER_APPROVAL_PUBKEYS_PATH || '');
+}
+// The broker is not one of the listed agents; owner_record only needs a known label for the verifier, and who approved
+// is checked separately (selfApprovalProblem, record taken_by / key_id).
+const RECORD_VERIFIER = 'claude-cli';
+// Returns '' when the signed record validly authorises this request, else the reason. `by` is the approving agent.
+export function recordProblem(record, req, requestSha256, by, { env = process.env, now = Date.now() } = {}) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return 'owner approval record is missing or not an object';
+  const request = adminApprovalRequest(req, requestSha256);
+  const hold = autoHoldReason(req.command);
+  if (hold && record.kind !== 'typed') return `a command that ${hold} needs Josh's typed words in the record, not a card (hard-line-needs-typed-words)`;
+  const keyPath = ownerKeyPath(env);
+  if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
+  const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
+  const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
+  if (!r.ok) return `owner approval record refused: ${r.reason}`;
+  // Self-approval: a record taken by, or signed under a key named for, the requesting agent is the agent's own.
+  const requester = identity(req.by);
+  if (requester && requester !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === requester)) {
+    return 'self-approval refused: the record was taken or signed by the requesting agent';
+  }
+  return '';
+}
+
+export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
+  const self = selfApprovalProblem(req.by, by, { required: true });
+  if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
+  if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
+  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), Date.parse(String(record.expires_at).replace(' ', 'T')));
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
+    by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_record', id: req.id, by: rec.by, record_id: String(record.id).slice(0, 64), expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
 export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const words = String(quote).trim();
   const place = String(where).trim();
@@ -252,6 +321,8 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
+  const unsigned = unsignedQuoteProblem(req.command);
+  if (unsigned) { log(d, { event: 'approve_refused', id: req.id, reason: 'unsigned-quote-non-routine' }); return { ok: false, reason: unsigned }; }
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
@@ -374,8 +445,16 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (approval.kind === 'chat') {
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
+    const unsigned = unsignedQuoteProblem(req.command);
+    if (unsigned) return unsigned;
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
+  }
+  if (approval.kind === 'record') {
+    // Re-verified from the stored signed record at run time (signature, expiry, scope, owner-only, self-approval).
+    if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return recordProblem(approval.record, req, requestSha256, approval.by, { env, now });
   }
   if (approval.kind === 'agent') {
     if (!chatApprovalsEnabled(env)) return 'agent approvals are switched off on this PC';
