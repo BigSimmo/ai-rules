@@ -115,6 +115,9 @@ if __name__ == "__main__":
             sys.exit(2)
         bdir = argv[k + 1]
         del argv[k:k + 2]
+    if "--undo" in argv and "--dry-run" in argv:
+        print("usage: --undo and --dry-run cannot be combined (undo always writes)", file=sys.stderr)
+        sys.exit(2)
     repos = [a for a in argv if not a.startswith("--")]
     for r in repos:
         print(undo(r, bdir) if "--undo" in argv else apply(r, "--dry-run" in argv, bdir))

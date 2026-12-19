@@ -175,6 +175,12 @@ class RulesetApplyTests(unittest.TestCase):
         self.assertIn("usage", p.stderr.lower())
         self.assertNotIn("Traceback", p.stderr)
 
+    def test_undo_with_dry_run_is_refused_without_writes(self):
+        p = subprocess.run([sys.executable, str(Path(R.__file__)), "demo-repo", "--undo", "--dry-run",
+                            "--backup-dir", tempfile.mkdtemp()], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--undo and --dry-run", p.stderr)
+
     def test_list_failure_reported_without_writes(self):
         fake = mock.Mock(return_value=(1, "boom"))
         with tempfile.TemporaryDirectory() as d, mock.patch.object(R, "gh", fake):
