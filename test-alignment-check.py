@@ -231,6 +231,25 @@ class Alignment(unittest.TestCase):
                 self.assertEqual(self.area_of(receipt, 'skills')['state'], 'red' if skill_status else 'green')
                 self.assertEqual(receipt['overall'], 'red' if skill_status else 'amber')
 
+    def test_failed_sync_without_diff_count_never_claims_zero(self):
+        for output in ('', 'same   a', 'SKILL CONFLICT   x' + NL + 'REPOSITORY RULES BLOCKED: y'):
+            rs = al.rules_sync(runner(sync_check=1, sync_out=output), False, NOW)
+            self.assertEqual(rs['state'], 'red')
+            self.assertIn('unverified', rs['line'])
+            self.assertNotIn('0 generated', rs['line'])
+
+    def test_check_only_surfaces_protected_hook_conflict(self):
+        output = NL.join(('OK   another feature',
+                          'FAIL extra:.gemini/config/hooks/supermemory_hook.py (owner review required; not overwritten)'))
+        def audit_only(cmd):
+            self.assertIn('--check', cmd)
+            return 1, output
+        result = al.rules_sync(audit_only, True, NOW)
+        self.assertEqual(result['state'], 'red')
+        result = al.rules_sync(audit_only, False, NOW)
+        self.assertEqual(result['state'], 'red')
+        self.assertIn('owner review required', result['line'])
+
     def test_post_regeneration_rule_drift_or_unknown_failure_stays_red(self):
         conflict = 'SKILL CONFLICT   x: path differs from the last copy'
         cases = (

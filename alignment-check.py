@@ -79,6 +79,9 @@ def rules_sync(runner, fix, now):
     code, out = runner([BASH, str(ROOT / 'sync.sh'), '--check'])
     if code == 0:
         return area('rules_sync', 'green', 'every installed rules copy equals the repository', 'sync.sh --check', now)
+    for line in out.splitlines():
+        if line.startswith('FAIL extra:') and 'owner review required' in line:
+            return area('rules_sync', 'red', line.removeprefix('FAIL extra:'), 'sync.sh --check', now)
     if fix:
         repair_code, repair_out = runner([BASH, str(ROOT / 'sync.sh')])
         code2, out2 = runner([BASH, str(ROOT / 'sync.sh'), '--check'])
@@ -115,6 +118,8 @@ def rules_sync(runner, fix, now):
     other = [l for l in out.splitlines() if l.strip() and not l.startswith(('same ', 'OPTIONAL ABSENT'))]
     if other and all(l.startswith('SKILL ') for l in other):
         return area('rules_sync', 'amber', 'rules copies equal; only skill copies differ (see skills)', 'sync.sh --check', now)
+    if not n:
+        return area('rules_sync', 'red', f'sync check failed (exit {code}); generated copies unverified', 'sync.sh --check', now)
     return area('rules_sync', 'amber', f'{n} generated copies differ from the repository (the sync regenerates them)', 'sync.sh --check', now)
 
 
