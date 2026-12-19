@@ -435,14 +435,8 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(state["items"]), 5)
         self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i else B1, 0, [CLEAN + str(i)]) for i in range(5)])
         client = FakeClient()
-        # Default flags: label-refused items already in the cloud are held, nothing is deleted.
+        # B3 items already in the cloud are removed at once, past the 20% guard (as on main).
         state, r = self.run_sync(state=state, apply=True, client=client)
-        self.assertEqual((client.deletes, len(state["items"]), r.label_deletes_held), ([], 5, 4))
-        # With --allow-label-deletes the 20% guard still applies (4 of 5)...
-        with self.assertRaises(lcs.FailClosed):
-            self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True)
-        # ...and only --allow-mass-delete too lets them go.
-        state, r = self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True, allow_mass_delete=True)
         self.assertEqual(len(client.deletes), 4)
         self.assertEqual(len(state["items"]), 1)
 
@@ -506,7 +500,7 @@ class SyncTests(unittest.TestCase):
         # Josh removes a file from the folder: its cloud copy goes, even past the delete guard.
         (drive / "a.pdf").unlink()
         client = FakeClient()
-        state, r = self.run_sync(state=state, apply=True, client=client, allow_label_deletes=True)
+        state, r = self.run_sync(state=state, apply=True, client=client)
         self.assertEqual(len(client.deletes), 1)
         self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d2", "d3"])
 
