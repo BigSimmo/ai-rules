@@ -138,6 +138,7 @@ jobs:
           node test-mail-guard.mjs
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
+          node scripts/admin-broker/test-owner-record.mjs
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
@@ -188,6 +189,7 @@ jobs:
           python -B test-autonomy-loosening.py
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
+          node scripts/admin-broker/test-owner-record.mjs
       - name: Admin helper create-only requests folder (real NTFS rights, 14 Dec 2026)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/admin-broker/test-admin-broker-acl.ps1
       - name: Spend hold, subagent cap and sibling-module fixtures
