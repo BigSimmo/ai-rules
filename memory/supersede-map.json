@@ -1,0 +1,23 @@
+{
+  "_comment": "Replaced-decision rules for scripts/memory_retire.py. A memory is selected only if it matches a stale marker AND a newer memory in the same namespace matches a current marker (and the stale one does not itself match a current marker). Markers are matched after lowercasing and stripping punctuation.",
+  "entries": [
+    {
+      "id": "merge-deploy-authority",
+      "stale_markers": ["deploys stay his", "deploys stay josh", "guard changes stay his", "merging stays with josh", "merges stay his"],
+      "current_markers": ["agents can merge any pr", "merge any pr and deploy without asking"],
+      "source": "Josh, 19 Dec 2026 09:55 AWST (agent-estate AGENTS.md: 'agents can merge any PR and deploy without asking me. Keep main pushes blocked.'); AGENT-CONTRACT.md"
+    },
+    {
+      "id": "telegram-approvals",
+      "stale_markers": ["telegram removed", "no telegram approvals", "telegram prod and admin plugins are current", "telegram is not an approval route"],
+      "current_markers": ["any chat he is using takes his approval", "telegram included"],
+      "source": "Josh, 19 Dec 2026 18:09 AWST (JOSA-993), docs/remote-approval.md"
+    },
+    {
+      "id": "crosswalk-retired",
+      "stale_markers": ["post to crosswalk", "crosswalk lessons table", "crosswalk deferred table", "route tasks through crosswalk"],
+      "current_markers": ["crosswalk is retired"],
+      "source": "Josh stopped using Crosswalk 15 Dec 2026; relay removed 18 Dec 2026 (working-rules.md, docs/STANDING-DECISIONS.md)"
+    }
+  ]
+}
