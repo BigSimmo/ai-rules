@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Offline tests for repo_ruleset_apply.py: made-up repos, mocked gh layer, temp backup dir. No network."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repo_ruleset_apply as R  # noqa: E402
+
+
+class FakeGh:
+    """In-memory stand-in for `gh api`: rulesets keyed by repo; records every call."""
+
+    def __init__(self, rulesets: dict[str, list[dict]]):
+        self.rulesets = rulesets
+        self.calls: list[tuple] = []
+        self.next_id = 100
+
+    def __call__(self, *args, body=None):
+        self.calls.append((args, body))
+        path = args[0].split("/")
+        repo = path[2]
+        method = args[args.index("-X") + 1] if "-X" in args else "GET"
+        store = self.rulesets.setdefault(repo, [])
+        if len(path) == 4:  # repos/O/R/rulesets
+            if method == "POST":
+                self.next_id += 1
+                rs = {**body, "id": self.next_id}
+                store.append(rs)
+                return 0, json.dumps(rs)
+            return 0, json.dumps([{"id": r["id"], "name": r["name"]} for r in store])
+        rid = int(path[4])
+        cur = next((r for r in store if r["id"] == rid), None)
+        if cur is None:
+            return 1, "404"
+        if method == "PUT":
+            cur.clear()
+            cur.update({**body, "id": rid})
+        elif method == "DELETE":
+            store.remove(cur)
+            return 0, ""
+        return 0, json.dumps(cur)
+
+    def writes(self):
+        return [c for c in self.calls if "-X" in c[0]]
+
+
+OLD = {"id": 7, "name": R.NAME, "target": "branch", "enforcement": "evaluate", "bypass_actors": [],
+       "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [{"type": "deletion"}]}
+
+
+class RulesetApplyTests(unittest.TestCase):
+    def run_with(self, fake, fn, *a):
+        with mock.patch.object(R, "gh", fake):
+            return fn(*a)
+
+    def test_dry_run_makes_no_writes_and_no_backup(self):
+        fake = FakeGh({"demo-new": [], "demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_with(fake, R.apply, "demo-new", True, d), "demo-new: would create")
+            self.assertEqual(self.run_with(fake, R.apply, "demo-old", True, d), "demo-old: would update 7")
+            self.assertEqual(list(Path(d).iterdir()), [])
+        self.assertEqual(fake.writes(), [])
+        self.assertEqual(fake.rulesets["demo-old"][0], OLD)
+
+    def test_reapply_is_idempotent(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            first = self.run_with(fake, R.apply, "demo-new", False, d)
+            second = self.run_with(fake, R.apply, "demo-new", False, d)
+        self.assertTrue(first.startswith("demo-new: ok id="))
+        self.assertTrue(second.startswith("demo-new: ok id="))
+        self.assertEqual(len(fake.rulesets["demo-new"]), 1)
+        posts = [c for c in fake.writes() if c[0][c[0].index("-X") + 1] == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(fake.rulesets["demo-new"][0]["rules"], R.PROFILE["rules"])
+
+    def test_backup_written_and_undo_restores_prior_ruleset(self):
+        fake = FakeGh({"demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            saved = json.loads((Path(d) / "demo-old.json").read_text())
+            self.assertEqual(saved, OLD)
+            self.assertEqual(fake.rulesets["demo-old"][0]["enforcement"], "active")
+            msg = self.run_with(fake, R.undo, "demo-old", d)
+        self.assertIn("restored 7", msg)
+        self.assertEqual(fake.rulesets["demo-old"][0], OLD)
+
+    def test_undo_of_created_ruleset_deletes_it(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            created = json.loads((Path(d) / "demo-new.json").read_text())
+            self.assertEqual(created, {"created_id": fake.rulesets["demo-new"][0]["id"]})
+            self.assertIn("deleted", self.run_with(fake, R.undo, "demo-new", d))
+        self.assertEqual(fake.rulesets["demo-new"], [])
+
+    def test_undo_without_backup_does_nothing(self):
+        fake = FakeGh({"demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("no backup", self.run_with(fake, R.undo, "demo-old", d))
+        self.assertEqual(fake.calls, [])
+
+    def test_list_failure_reported_without_writes(self):
+        fake = mock.Mock(return_value=(1, "boom"))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(R, "gh", fake):
+            self.assertIn("cannot list rulesets", R.apply("demo-x", False, d))
+        self.assertEqual(fake.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
