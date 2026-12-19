@@ -251,26 +251,29 @@ test('approve-in-chat --record: refused with exit 3 and nothing written', t => {
     expires_at: new Date(NOW + 3_600_000).toISOString(), scope: { targets: ['prod'], steps: ['prod-on'] }, risk: 'low', key_id: 'owner-key',
     words: 'yes, switch production on', taken_by: 'fixture-owner-channel' };
   const card = { id: 'card-1', question: 'Switch production on?', option: 'Yes' };
+  const noWords = r => { const { words, ...rest } = r; return rest; }; // drop words BEFORE signing, so the signature is valid
+  const cardRec = over => resign(noWords({ ...base, kind: 'card', card, ...over }), owner.privateKey);
   const cases = {
-    expired: resign({ ...base, said_at: new Date(NOW - 7_200_000).toISOString(), expires_at: new Date(NOW - 60_000).toISOString() }, owner.privateKey),
-    'wrong scope target': resign({ ...base, scope: { targets: ['staging'], steps: ['prod-on'] } }, owner.privateKey),
-    'wrong scope step': resign({ ...base, scope: { targets: ['prod'], steps: ['admin-run'] } }, owner.privateKey),
-    'wrong key': resign(base, stranger.privateKey),
-    'unknown key id': resign({ ...base, key_id: 'other-key' }, owner.privateKey),
-    tampered: { ...resign(base, owner.privateKey), words: 'yes, switch production on, and everything else' },
-    'owner-only': resign({ ...base, words: 'please release the estop' }, owner.privateKey),
-    'card for hard line': resign({ ...base, kind: 'card', risk: 'hard_line', words: undefined, card }, owner.privateKey),
-    'negative card option': resign({ ...base, kind: 'card', words: undefined, card: { ...card, option: 'No, do not' } }, owner.privateKey),
-    'card wrong question': resign({ ...base, kind: 'card', words: undefined, card: { ...card, question: 'Something else?' } }, owner.privateKey),
-    'self-signed taken_by': resign({ ...base, taken_by: 'CLAUDECODE' }, owner.privateKey),
-    'self-signed key_id': resign({ ...base, key_id: 'claude-code' }, owner.privateKey),
+    expired: ['expired', resign({ ...base, said_at: new Date(NOW - 7_200_000).toISOString(), expires_at: new Date(NOW - 60_000).toISOString() }, owner.privateKey)],
+    'wrong scope target': ['scope-mismatch', resign({ ...base, scope: { targets: ['staging'], steps: ['prod-on'] } }, owner.privateKey)],
+    'wrong scope step': ['scope-mismatch', resign({ ...base, scope: { targets: ['prod'], steps: ['admin-run'] } }, owner.privateKey)],
+    'wrong key': ['bad-signature', resign(base, stranger.privateKey)],
+    'unknown key id': ['unknown-key', resign({ ...base, key_id: 'other-key' }, owner.privateKey)],
+    tampered: ['bad-signature', { ...resign(base, owner.privateKey), words: 'yes, switch production on, and everything else' }],
+    'owner-only': ['estop-josh-only', resign({ ...base, words: 'please release the estop' }, owner.privateKey)],
+    'card for hard line': ['hard-line-needs-typed-words', cardRec({ risk: 'hard_line' })],
+    'negative card option': ['card-not-affirmative', cardRec({ card: { ...card, option: 'No, do not' } })],
+    'card wrong question': ['card-question-mismatch', cardRec({ card: { ...card, question: 'Something else?' } })],
+    'self-signed taken_by': ['self-approval', resign({ ...base, taken_by: 'claude-cli' }, owner.privateKey)],
+    'self-signed key_id': ['self-approval', resign({ ...base, key_id: 'claude-code' }, owner.privateKey)],
+    'self-signed padded/uppercase': ['self-approval', resign({ ...base, taken_by: ' Claude ' }, owner.privateKey)],
   };
-  for (const [name, rec] of Object.entries(cases)) {
-    if (rec.words === undefined) delete rec.words;
+  for (const [name, [reason, rec]] of Object.entries(cases)) {
     const keys = name === 'self-signed key_id' ? { 'claude-code': owner.raw } : { 'owner-key': owner.raw };
     writeFileSync(f.env.OWNER_APPROVAL_PUBKEYS_PATH, JSON.stringify(keys));
     const r = f.run(['--record', JSON.stringify(rec)]);
     assert.equal(r.code, 3, `${name}: ${r.errs}`);
+    assert.ok(r.errs.includes(reason === 'self-approval' ? 'self-approval refused' : `refused: ${reason}`), `${name}: expected ${reason}, got ${r.errs}`);
     assert.ok(f.nothingWritten(), name);
   }
   // Sanity: the unmodified record is accepted, so each refusal above is down to its one change.

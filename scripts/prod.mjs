@@ -39,7 +39,16 @@ const DEFAULT_OPEN_MS = 2 * 3_600_000;
 const APPROVAL_VALID_MS = 5 * 60_000;
 const RECORD_VERIFIER = 'claude-cli'; // a label the verifier knows; who is running this is checked separately (self-signing)
 const RECORD_QUESTION = 'Switch production on?'; // a card record must carry exactly this question
-const identity = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+// Agent ids each env marker stands for; a record taken or signed under any of them is the caller's own.
+const MARKER_AGENT_IDS = {
+  CLAUDECODE: ['claude-cli', 'claude-code', 'claude'],
+  CODEX_CI: ['codex'], CODEX_SANDBOX: ['codex'],
+  HERMES_AGENT: ['hermes-local', 'hermes-cloud', 'hermes'], HERMES_AGENT_ID: ['hermes-local', 'hermes-cloud', 'hermes'],
+  ANTIGRAVITY_AGENT: ['antigravity', 'agy'],
+  OPENCLAW_AGENT: ['openclaw'],
+  PAPERCLIP_RUN_ID: ['paperclip'], PAPERCLIP_WORKER_LEASE_ID: ['paperclip'], PAPERCLIP_AGENT_ID: ['paperclip'],
+};
+const agentIds = marker => (MARKER_AGENT_IDS[marker] ?? [marker]).map(v => String(v).trim().toLowerCase());
 
 // JOSA-1147 (plan F2): a signed v2 owner record (scripts/admin-broker/owner-record.mjs) in place of an agent-typed quote.
 // Returns { ok: true, record, quote, where } or { ok: false, reason }. Nothing is written here.
@@ -63,8 +72,9 @@ function checkProdRecord(raw, scopes, { env, now }) {
     if (!last) break;
   }
   if (last) return { ok: false, reason: `BLOCKED: owner approval record refused: ${last.reason}` };
-  const me = identity(detectAgentCaller(env) ?? 'agent');
-  if (me && me !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === me)) {
+  const marker = detectAgentCaller(env);
+  const mine = marker ? agentIds(marker) : [];
+  if (mine.length && [record.taken_by, record.key_id].some(v => mine.includes(String(v ?? '').trim().toLowerCase()))) {
     return { ok: false, reason: 'BLOCKED: self-approval refused: the record was taken or signed by the agent running this command.' };
   }
   const said = record.kind === 'typed' ? String(record.words) : `${record.card.question} -> ${record.card.option}`;
