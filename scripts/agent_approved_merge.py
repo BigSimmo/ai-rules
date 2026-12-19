@@ -24,9 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
 APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
 # Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
-# reviewer. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
-AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:\s*([A-Za-z0-9._-]+)\s*$", re.M)
-REVIEWER_RE = re.compile(r"^REVIEWER:\s*([A-Za-z0-9._-]+)\s*$", re.M)
+# reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
+# F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
+AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
+REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -95,7 +96,7 @@ def declared_agent(text: str, regex: re.Pattern) -> str | None:
     return m.group(1).lower() if m else None
 
 
-def approved_for_head(comments: list[dict], head: str, author: str | None = None,
+def approved_for_head(comments: list[dict], head: str, author: str | None,
                       author_agent: str | None = None) -> bool:
     """True only for a trusted `REVIEW: APPROVE <head>` from a different party than the PR author.
 

@@ -43,6 +43,8 @@ def gh(path: str) -> tuple[int, Any]:
 def ruleset_problems(rs: dict) -> list[str]:
     """Pure check of one full ruleset body against the shared profile."""
     bad: list[str] = []
+    if rs.get("target") != "branch":
+        bad.append("not a branch ruleset")
     rules = {r["type"]: r.get("parameters") or {} for r in rs.get("rules", [])}
     if rs.get("enforcement") != "active":
         bad.append("not active")
@@ -75,16 +77,15 @@ def check_repo(repo: str) -> list[tuple[str, bool, str]]:
     if rc or not rulesets:
         out.append(("ruleset", False, "no ruleset on the repo"))
     else:
-        probs: list[str] = []
+        results = []
         for r in rulesets:
             rc2, full = gh(f"repos/{OWNER}/{repo}/rulesets/{r['id']}")
-            probs.extend(ruleset_problems(full) if not rc2 else ["unreadable"])
-            if not probs:
-                break
+            results.append(ruleset_problems(full) if not rc2 else ["unreadable"])
+        probs = [] if any(not x for x in results) else [p for x in results for p in x]
         out.append(("ruleset", not probs, "; ".join(dict.fromkeys(probs)) or "ok"))
     present = [p for p in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS") if gh(f"repos/{OWNER}/{repo}/contents/{p}")[0] == 0]
     out.append(("CODEOWNERS", bool(present), present[0] if present else "missing"))
-    rules_file = [p for p in ("AGENTS.md", "CLAUDE.md", "core.md" if repo == "ai-rules" else "AGENTS.md") if gh(f"repos/{OWNER}/{repo}/contents/{p}")[0] == 0]
+    rules_file = [p for p in (("core.md",) if repo == "ai-rules" else ("AGENTS.md",)) if gh(f"repos/{OWNER}/{repo}/contents/{p}")[0] == 0]
     out.append(("agent rules file", bool(rules_file), rules_file[0] if rules_file else "AGENTS.md missing"))
     return out
 

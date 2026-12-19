@@ -38,8 +38,8 @@ class Tests(unittest.TestCase):
         self.assertFalse(aam.sha_matches(None, SHA))
 
     def test_stale_or_untrusted_approval(self):
-        self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40)], SHA))
-        self.assertFalse(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA}", "NONE")], SHA))
+        self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40)], SHA, "BigSimmo"))
+        self.assertFalse(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA}", "NONE")], SHA, "BigSimmo"))
 
     def test_protected_paths(self):
         p = aam.protected_paths
@@ -85,6 +85,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve + "\nREVIEWER: claude")), "merge")
         # Different login (second reviewer identity): independent without declarations.
         self.assertEqual(d(pr(), [comment(approve, login="second-reviewer")]), "merge")
+        # Name on the next line is not a declaration.
+        self.assertEqual(d(pr(body="AUTHOR-AGENT:\ncodex"), own(approve + "\nREVIEWER: claude")), "skip")
         # Author unknown: fail closed.
         self.assertEqual(d(pr(user=None), [comment(approve)]), "skip")
         # github-actions[bot] comments never count.
