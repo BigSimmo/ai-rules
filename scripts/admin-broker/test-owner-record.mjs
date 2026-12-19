@@ -131,6 +131,32 @@ t('self-approval is refused: record taken by, or signed under a key named for, t
   const r3 = file(HELD, 'codex');
   refused(m.approveByRecord(r3.id, { requestSha256: r3.requestSha256, record: issue(r3), by: 'codex', env }), /self-approval/);
 });
+t('a record approval whose approving agent is the requester is refused when the broker runs it', () => {
+  const r = file(HELD, 'codex');
+  const rec = issue(r);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, 'codex', { env, now: NOW }), /self-approval/);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, '', { env, now: NOW }), /--by/);
+  assert.equal(m.recordProblem(rec, r.request, r.requestSha256, 'second-agent', { env, now: NOW }), '');
+  assert.ok(byRecord(r, rec).ok);
+  const f = path.join(base.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  const a = JSON.parse(readFileSync(f, 'utf8'));
+  a.by = 'Codex'; writeFileSync(f, JSON.stringify(a));
+  const out = m.runApproved({ key: null, exec: () => assert.fail('must not run'), env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /self-approval/);
+});
+t('expires_at with a +08:00 or +0800 offset is stored as the correct instant and accepted while valid', () => {
+  const local = ms => iso(ms + 8 * 3_600_000).replace('Z', '+08:00');
+  for (const fmt of [local, ms => local(ms).replace('+08:00', '+0800')]) {
+    const r = file(HELD);
+    const exp = Math.floor((NOW + 5 * 60_000) / 1000) * 1000;
+    const rec = issue(r, { expires_at: fmt(exp) });
+    const res = byRecord(r, rec, { now: NOW });
+    assert.ok(res.ok, res.reason);
+    assert.equal(res.expires, exp);
+    assert.equal(JSON.parse(readFileSync(path.join(base.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), 'utf8')).expires, exp);
+  }
+});
 t('no key file means nothing verifies; keys never come from the repo', () => {
   const r = file(HELD);
   refused(byRecord(r, issue(r), { env: { ...env, OWNER_APPROVAL_PUBKEYS_PATH: '' } }), /no owner public keys/);
