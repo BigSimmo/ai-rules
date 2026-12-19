@@ -31,8 +31,11 @@ LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 
-YES_RE = re.compile(r"^\s*(yes|yep|yeah|y|ok|okay|approve[ds]?|approved|go ahead|go|do it|proceed|confirmed?|sure|please do)\b", re.I)
-NO_RE = re.compile(r"\b(no|not|don'?t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b", re.I)
+# Both run on ar._norm() text (NFKC/NFKD, casefolded, punctuation collapsed), so a curly apostrophe (don\u2019t) or
+# other punctuation cannot hide a negation. "n t" catches every contraction: don't, won't, can't, shouldn't...
+YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve[ds]?|approved|go ahead|go|do it|proceed|confirmed?|sure|please do)\b")
+NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later"
+                   r"|maybe|unsure|undo)\b")
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -111,7 +114,8 @@ def hard_line_of(pending: Pending) -> Optional[str]:
 
 def _affirmative(text: str) -> bool:
     t = (text or "").strip()
-    return bool(t) and len(t) <= 400 and bool(YES_RE.match(t)) and not NO_RE.search(t)
+    n = ar._norm(t)
+    return bool(n) and len(t) <= 400 and bool(YES_RE.match(n)) and not NO_RE.search(n)
 
 
 # Prompt filler that never names an action (so "yes please confirm" cannot pass as explicit words).

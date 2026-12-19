@@ -30,10 +30,11 @@ ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20
 # run collapsed to one space. Any "resume" or "unpause" is refused for relay: a paused agent is resumed by him only.
 OWNER_ONLY_RE = re.compile(
     r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus"
-    r"|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b")
+    r"|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b"
+    r"|\bpaused? agents?\b|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus")
 # Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
 OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
-                    "resume", "reenabl", "unfreez", "reactivat")
+                    "resume", "reenabl", "unfreez", "reactivat", "pausedagent")
 # Known limit: look-alike letters from other scripts and digit swaps are not mapped. The owner-only lift is also
 # enforced by the stop and pause mechanisms themselves, which accept a lift only from the owner, never from a record.
 
@@ -153,7 +154,7 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("ttl-too-long")
     text = rec.get("words") or json.dumps(rec.get("card"), ensure_ascii=False)
     if (ESTOP_RE.search(text) or request.get("step") == "estop-release"
-            or owner_only(text, request.get("question"),
+            or owner_only(text, request.get("question"), rec.get("question"),
                           idents=(*rec["scope"]["steps"], *rec["scope"]["targets"], request.get("target"),
                                   request.get("step")))):
         raise Refused("estop-josh-only")
