@@ -183,5 +183,27 @@ class RulesetExceptionTests(unittest.TestCase):
         self.assertIn("FAIL  openclaw-backups-enc: agent rules file (AGENTS.md missing)", out)
 
 
+class OwnerDecisionExceptionTests(unittest.TestCase):
+    def test_public_repo_exceptions_cover_only_visibility(self):
+        self.assertEqual(set(rg.EXCEPTIONS["ai-rules"]), {"private"})
+        self.assertEqual(set(rg.EXCEPTIONS["hermes-agent"]), {"private", "ruleset: scanner not required"})
+
+    def test_public_visibility_passes_with_reason(self):
+        name, ok, why, reason = rg._apply_check_exception("ai-rules", "private", False, "visibility=public")
+        self.assertTrue(ok)
+        self.assertIn("lock-down", reason)
+
+    def test_other_public_repo_still_fails(self):
+        name, ok, why, reason = rg._apply_check_exception("agent-estate", "private", False, "visibility=public")
+        self.assertFalse(ok)
+        self.assertIsNone(reason)
+
+    def test_hermes_agent_missing_pr_rule_still_fails(self):
+        no_pr = dict(BACKUP_RULESET)
+        ok, detail, reason = rg.evaluate_rulesets("hermes-agent", [no_pr])
+        self.assertFalse(ok)
+        self.assertIn("missing pull_request", detail)
+
+
 if __name__ == "__main__":
     unittest.main()
