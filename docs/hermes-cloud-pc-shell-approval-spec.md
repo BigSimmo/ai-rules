@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 # Hermes Cloud PC shell: approve every risky command (spec, 12 Dec 2026)
 
 Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, pc-shell-gate.config.default.json,

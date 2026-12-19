@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 # Hermes Cloud: Josh never pastes (Josh, 14 Dec 2026)
 
 Josh, 14 Dec 2026 21:51-21:52 AWST: "i am still needing to paste things in hermes cloud... you need to remove this!!!!",

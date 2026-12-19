@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 > **Superseded 14 Dec 2026** by `cloud/PLAN-HERMES-NO-PASTE.md` (Hermes declined this route on 13 Dec; PC-signed proofs replaced it).
 
 # Hermes Cloud: Josh approves in the chat he is using (no Telegram) — 13 Dec 2026

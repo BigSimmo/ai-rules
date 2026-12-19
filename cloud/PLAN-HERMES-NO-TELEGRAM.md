@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 # Hermes Cloud: no Telegram approvals, no confirm codes, no automatic rollback
 
 Approved by Josh on 12 Dec 2026 in the Claude app:
