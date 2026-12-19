@@ -244,7 +244,7 @@ test('autonomy: a program still open after 20 seconds is force closed with no se
 
 test('autonomy: protected programs, pc-monitor itself and several copies are still refused', async () => {
   const { mon, sys } = setup({ strict: false });
-  for (const name of ['node', 'msmpeng', '1password', 'tailscaled', 'cloudflared', 'sshd', 'claude']) {
+  for (const name of ['node', 'msmpeng', 'agentvault', 'tailscaled', 'cloudflared', 'sshd', 'claude']) {
     const r = await call(mon, 'pc_close_program', { name });
     assert.equal(r.ok, false, name);
     assert.ok(!r.card_id, name);

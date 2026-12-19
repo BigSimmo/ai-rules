@@ -2356,11 +2356,12 @@ def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> boo
 def _colab_privacy_deny(inner_args: dict) -> str | None:
     """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments.
 
-    Josh, 19 Dec 2026 (guard strip): Colab uses the single shared patient rule (a UMRN/MRN number next to a likely patient
-    name) and the WA Health / secret-path ban is gone. Real credentials (private keys, bearer and provider tokens, JWTs,
-    URL passwords) are still refused (core 5: never exfiltrate secrets). HARDSTOPS_STRICT=1 restores the old boundary."""
+    Josh, 19 Dec 2026 (guard strip): the WA Health domain ban is gone; secret paths stay refused (core 5). Colab is an outside Google service, so it
+    keeps the stricter store_send patient tier (a name with a DOB or record number is patient exposure, core 3). Real
+    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are still refused (core 5).
+    HARDSTOPS_STRICT=1 restores the old WA Health domain boundary."""
     strict = _strict()
-    phi = check_object_patient_data(inner_args, tier='store_send' if strict else PATIENT_WRITE_TIER)
+    phi = check_object_patient_data(inner_args, tier='store_send')
     if phi['blocked']:
         return (
             'Colab hard privacy boundary: blocked patient-identifying data '
@@ -2368,7 +2369,7 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
         )
     for s in _iter_strings(inner_args):
         s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
-        if strict and (_WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked)):
+        if (strict and _WA_DOMAIN_RE.search(s)) or _COLAB_SECRET_PATH_RE.search(s_checked):
             return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
