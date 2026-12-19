@@ -41,6 +41,8 @@ function config(env, installed, installRoot) {
   return { url: env.ADMIN_AUDIT_URL, tokenFile: env.ADMIN_AUDIT_TOKEN_FILE };
 }
 
+// Mode 600/700 has no effect on Windows; there the file inherits the state folder's ACL. That is acceptable
+// because a record holds only metadata and an args hash, never args, env or tokens.
 function writeLocal(dir, record) {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -64,10 +66,13 @@ export function emitAudit(record, { env = process.env, installed = false, instal
   if (!url) { writeLocal(dir, record); return; }
   let token = '';
   try { token = cfg.tokenFile && existsSync(cfg.tokenFile) ? readFileSync(cfg.tokenFile, 'utf8').trim() : ''; } catch {}
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), AUDIT_TIMEOUT_MS);
-  timer.unref?.();
   const p = (async () => {
+    // Wait for a free event loop so the timer measures the post itself, not time spent in synchronous
+    // commands run earlier in the same batch (runApproved).
+    await new Promise(r => setImmediate(r));
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), AUDIT_TIMEOUT_MS);
+    timer.unref?.();
     try {
       const res = await fetchImpl(url, { method: 'POST', signal: ctl.signal,
         headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
