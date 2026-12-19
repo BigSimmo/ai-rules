@@ -277,6 +277,13 @@ function publicationRecords(command,depth=0,shell='bash') {
         (subcommand==='repo'&&arguments_[subIdx+1]==='view') ||
         (subcommand==='run'&&['view','list','watch','download','rerun'].includes(arguments_[subIdx+1])) ||
         (isApi&&!isApiMerge);
+      // Ward gh api: reads plus the Option 2A thread reply/resolve and job rerun routes only; other writes stay guarded.
+      const apiArgs=isApi?arguments_.filter((_, index) => index !== subIdx):[];
+      const wardApiRoute=isApi&&!isApiMerge&&(apiArgs.some(v=>/^\/?repos\/[^/]+\/[^/]+\/actions\/(?:runs|jobs)\/[0-9]+\/rerun(?:-failed-jobs)?$/i.test(v))||
+        apiArgs.some(v=>/^\/?repos\/[^/]+\/[^/]+\/pulls\/[0-9]+\/comments\/[0-9]+\/replies$/i.test(v))||
+        apiArgs.some(v=>/\b(?:resolveReviewThread|unresolveReviewThread|addPullRequestReviewThreadReply)\b/.test(v)));
+      const grantableRead = isApi ? (readOnlyGithubApi(apiArgs)||wardApiRoute) : readOperation;
+      const apiHostInvalid=isApi&&arguments_.some((v,k)=>(v==='--hostname'&&!/^github\.com$/i.test(arguments_[k+1]??''))||(v.startsWith('--hostname=')&&!/^github\.com$/i.test(v.slice(11))));
       const publication=(pr>=0&&Object.hasOwn(valueFlags,operation))||isApiMerge;
       if(!help) {
         const hostQualified=typeof selectors[0]==='string'&&(selectors[0].startsWith('github.com/')||selectors[0].startsWith('https://github.com/'));
@@ -289,7 +296,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
         const prRef=isApiMerge?(apiMergeMatch?.[2]??null):(pr>=0&&operation==='merge'&&positionals.length===1?positionals[0]:null);
         const tooManyPositionals=pr>=0&&operation==='merge'&&positionals.length>1;
-        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase()),
+        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:grantableRead,wardTarget}:{}),apiHostInvalid,repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase()),
           ...(isApi ? { readOnlyApi: readOnlyGithubApi(arguments_.filter((_, index) => index !== subIdx)) } : {})});
       }
     }
@@ -640,9 +647,11 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const isWard=record=>record.wardTarget || ward() ||
     (record.directory&&identity(record.directory).ward) ||
     (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow');
-  // Preserve Ward's existing Option 2A route. Outside that scope the generic
-  // API route only admits requests which are unambiguously read-only.
-  if (operations.some(record => record.readOnlyApi === false && !isWard(record))) return PROVIDER_DENIAL;
+  // JOSA-999 I90: the gh api write boundary is Ward-only. Non-Ward repositories (agent-estate, ai-rules,
+  // ...) may use gh api writes such as setting a PR reviewer; Ward targets below keep the provider boundary.
+  // A non-github.com host stays refused everywhere.
+  // Direct merge API calls keep the earlier refusal (merge through gh pr merge).
+  if (operations.some(record => record.apiHostInvalid || (record.kind === 'github' && record.operation === 'merge' && record.readOnlyApi === false && !isWard(record)))) return PROVIDER_DENIAL;
   // 17 Nov 2026 (Josh): git fetch/pull/clone/ls-remote/remote update and gh read commands (pr/issue
   // view/list/status/checks/diff, repo view, run view/list/watch/download) are ordinary read-only
   // work and pass in Ward Flow too. Other gh commands on Ward Flow (gh api, issue create, repo edit
