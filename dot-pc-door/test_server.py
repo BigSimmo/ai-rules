@@ -410,6 +410,19 @@ class ProfileTests(PcLocalBase):
         self.assertTrue(d2.secret_command(f"cat {link}/a.txt"))
         self.assertFalse(d2.secret_command(f"cat {self.root}/plain.txt"))
 
+    def test_clinical_root_cwd_and_quoted_spaced_paths_refused(self):
+        clin = self.root / "Consult Notes Long"
+        clin.mkdir()
+        (clin / "a.txt").write_text("x", encoding="utf-8")
+        d2 = self.door(clinical_roots=[str(clin)], owner_run_command=True)
+        self.assertTrue(d2.secret_command(f'type "{clin}\\a.txt"'))
+        self.assertTrue(d2.secret_command(f"type '{clin}/a.txt'"))
+        self.assertTrue(d2.secret_command(f"type {clin}/a.txt"))
+        self.assertFalse(d2.secret_command(f'type "{self.root}/plain file.txt"'))
+        res = self.rpc(d2, FULL, "run_command", {"command": "echo hi", "cwd": str(clin)})
+        self.assertTrue(res["isError"])
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+
     def test_clinical_root_check_fails_closed(self):
         clin = self.root / "Consults"
         clin.mkdir()

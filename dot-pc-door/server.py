@@ -752,6 +752,15 @@ class Door:
             for tok in re.findall(r"[A-Za-z]:[\\/][^\s\"'|;&<>]*|(?<![\w.])/[^\s\"'|;&<>]+|(?<![\w])\.{0,2}[\\/][^\s\"'|;&<>]+", command):
                 if self._under_clinical_root(tok):
                     return True
+            # Folder names with spaces ("Consult Notes"): quoted strings, and every whitespace-joined prefix of a path-like start.
+            for m in re.finditer(r"""["']([^"'\r\n]+)["']""", command):
+                if self._under_clinical_root(m.group(1)):
+                    return True
+            for m in re.finditer(r"(?:[A-Za-z]:[\\/]|(?<![\w.])/|(?<![\w])\.{0,2}[\\/])", command):
+                words = re.split(r"\s+", command[m.start():].replace('"', ' ').replace("'", ' ').strip())[:10]
+                for n in range(1, len(words) + 1):
+                    if self._under_clinical_root(" ".join(words[:n])):
+                        return True
         if self.owner_profile:
             low = command.lower().replace("/", "\\")
             root = self.owner_profile.lower().replace("/", "\\").rstrip("\\")
@@ -1022,6 +1031,8 @@ class Door:
         cwd = args.get("cwd") or None
         if cwd is not None and not os.path.isdir(cwd):
             raise ToolError("cwd is not a folder this account can open")
+        if cwd is not None and self.secret_path(cwd):
+            raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
         self.fence("run_command", command)
         if self.mode == "owner" and DESTRUCTIVE_COMMAND_RE.search(command):
             return self._request_approval(command, cwd, timeout)
