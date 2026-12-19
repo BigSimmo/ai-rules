@@ -79,5 +79,25 @@ await t('no URL configured: local JSONL only', async () => {
   const before = got.length; runOne(e); await m.flushAudit();
   assert.equal(got.length, before); assert.ok(existsSync(file(e)));
 });
+await t('argument data before the first space never leaks as the command name', async () => {
+  const { buildRecord } = await import('./admin-audit.mjs');
+  const pw = ['Hunter', '2!'].join(''); // made-up value assembled at run time
+  const cmd = `$p='${pw}';Set-LocalUser -Name x -Password $p`;
+  const rec = buildRecord({ req: { command: cmd, by: 'tester-a' }, approval: { kind: 'auto' }, outcome: 'ran:ok' });
+  assert.equal(rec.command, 'unparsed');
+  assert.ok(!JSON.stringify(rec).includes(pw));
+  assert.match(rec.args_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(buildRecord({ req: { command: 'Restart-Service -Name a' }, approval: {}, outcome: 'x' }).command, 'Restart-Service');
+  assert.equal(buildRecord({ req: { command: 'C:\\tools\\a.exe /k' }, approval: {}, outcome: 'x' }).command, 'unparsed');
+});
+await t('non-https non-loopback URL: no post, no token sent, local JSONL only', async () => {
+  let called = 0;
+  const { emitAudit, buildRecord } = await import('./admin-audit.mjs');
+  const e = mk({ ADMIN_AUDIT_URL: 'http://audit.example.invalid/x', ADMIN_AUDIT_TOKEN_FILE: tokenFile });
+  const rec = buildRecord({ req: { command: 'Restart-Service -Name a' }, approval: {}, outcome: 'x' });
+  emitAudit(rec, { env: e, localDir: path.dirname(file(e)), fetchImpl: async () => { called++; return { ok: true }; } });
+  await m.flushAudit();
+  assert.equal(called, 0); assert.ok(existsSync(file(e)));
+});
 server.close(); server.closeAllConnections?.();
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);

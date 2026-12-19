@@ -3,7 +3,9 @@
 // A failed or slow post never blocks or delays the command: it is made after the outcome is known, is capped by a
 // short timeout, and on any failure the same record is appended to a private local JSONL file (mode 600).
 // Config comes from the environment (repo/test copy) or from admin-audit.json next to the installed copy (installed
-// copy only, so a user-level variable cannot redirect the bearer token). Unset URL means local JSONL only.
+// copy only, so a user-level variable cannot redirect the bearer token). Unset or non-https (non-loopback) URL means
+// local JSONL only. The installed copy needs admin-audit.json ({"url":"https://...","token_file":"..."}) created at
+// install time by the operator; without it, records stay local.
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -13,10 +15,14 @@ export const AUDIT_TIMEOUT_MS = 3000;
 const sha = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
 const pending = new Set();
 
-// Command name is the first token only; everything after it is "args" and is hashed, never sent.
+// Command name is the first token only when it looks like a plain command/cmdlet name; anything else (e.g. a
+// leading `$p='...';` assignment) is sent as "unparsed". args_sha256 always covers everything after the first token.
+const NAME_OK = /^[A-Za-z][\w.-]{0,119}$/;
 export function splitCommand(command) {
   const m = /^\s*(\S+)([\s\S]*)$/.exec(String(command ?? ''));
-  return { name: (m?.[1] ?? '').slice(0, 120), args: (m?.[2] ?? '').trim() };
+  const first = m?.[1] ?? '';
+  const full = String(command ?? '').trim();
+  return { name: NAME_OK.test(first) ? first : 'unparsed', args: NAME_OK.test(first) ? (m?.[2] ?? '').trim() : full };
 }
 
 export function buildRecord({ req, approval, outcome, now = Date.now(), host = os.hostname() }) {
@@ -50,7 +56,11 @@ export function emitAudit(record, { env = process.env, installed = false, instal
   let cfg = {};
   try { cfg = config(env, installed, installRoot); } catch {}
   let url = '';
-  try { url = cfg.url ? new URL(String(cfg.url)).href : ''; } catch {}
+  try {
+    const u = cfg.url ? new URL(String(cfg.url)) : null;
+    // https only, except loopback; anything else is never posted (the bearer token must not travel in clear).
+    if (u && (u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(u.hostname)))) url = u.href;
+  } catch {}
   if (!url) { writeLocal(dir, record); return; }
   let token = '';
   try { token = cfg.tokenFile && existsSync(cfg.tokenFile) ? readFileSync(cfg.tokenFile, 'utf8').trim() : ''; } catch {}
