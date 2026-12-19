@@ -286,6 +286,11 @@ check('core filter: split objects get the core verdict by default', () => {
   assert.equal(checkObjectPatientData({ patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } }, { tier: 'store_send' }).blocked, true);
   assert.equal(checkObjectPatientData({ title: 'WA Health Handover SOP' }, { tier: 'store_send' }).blocked, false);
   assert.deepEqual(checkObjectPatientData({ password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
+  // A bracket placeholder followed by punctuation and then more characters is not a placeholder: the secret after it is checked.
+  for (const t of ['token=[REDACTED].' + 'Ab12Cd34Ef9x', '--password [REDACTED]:' + 'Hunter2-Example', 'password is [REDACTED].' + 'Hunter2-Example', 'password="Hunter2-Ex\rample!"']) {
+    assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, true, JSON.stringify(t));
+  }
+  for (const t of ['token=[REDACTED] ok', 'token=[REDACTED].']) assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, false, t);
   // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
   assert.deepEqual(checkObjectPatientData({ my_app_prod_db_admin_password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });

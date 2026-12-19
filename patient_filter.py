@@ -447,23 +447,23 @@ _CORE_ASSIGN_WORD_RE = re.compile(
 _CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
 _CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
 _CORE_ASSIGN_TAIL_RE = re.compile(
-    r'["\']?\s*[:=]\s*("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
+    r'["\']?\s*[:=]\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
 )
 _CORE_AUTH_BEARER_RE = re.compile(r'\bAuthorization["\']?[ \t]*[:=][ \t]*["\']?Bearer[ \t]+["\']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["\']?', re.I | _A)
 _CORE_PROSE_PASSWORD_RE = re.compile(
     r'\b(?:password|pass[ _-]?phrase|passwd|pwd)[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)'
-    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|(?!password\b|pass[ _-]?phrase\b|passwd\b|pwd\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!password\b|pass[ _-]?phrase\b|passwd\b|pwd\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_RE = re.compile(
     r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
-    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
 _CORE_CLI_SECRET_RE = re.compile(
     r'--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
-    r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
     re.I | _A,
 )
 _CORE_PROSE_NOT_SECRET_RE = re.compile(
