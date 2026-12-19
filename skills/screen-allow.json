@@ -65,6 +65,15 @@
       ],
       "reason": "Eval fixture with a fictional name, a made-up UMRN and a fake api key, used to test that a prompt strips them.",
       "reviewed": "2026-12-19 claude-code (JOSA-953 c, shared filter now screens skills)"
+    },
+    {
+      "path": "skills/prompt-library/evals/evals.json",
+      "sha256": "a80452e2ed081eda4de7cf8526b983d9e62ddb2bcc187e678c94e82a7b0db184",
+      "findings": [
+        "patient~paperclip_umrn_and_name,read_umrn_and_name"
+      ],
+      "reason": "Synthetic eval fixture: a made-up name and 6-digit UMRN used to test that the prompt library strips them. No real patient data.",
+      "reviewed": "2026-12-19 claude-code (JOSA-953 c)"
     }
   ]
 }
