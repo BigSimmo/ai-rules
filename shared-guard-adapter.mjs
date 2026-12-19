@@ -2015,6 +2015,22 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   return { decision: 'deny', vital: true, reason: headlessVitalDeny(reason, mcpPayload?.tool_name) }; // Josh, 12 Dec 2026: park for Josh
 }
 
+// Josh, 19 Dec 2026: the one-step undo for the full-autonomy loosening (same switch as hardstops.mjs).
+export function strictHardstops(env = process.env) {
+  return String(env?.HARDSTOPS_STRICT ?? '').trim() === '1';
+}
+// Deletes that cannot be undone stay Josh's even under full autonomy: deleting a service, project, database, volume, bucket,
+// worker or zone, and SQL that drops or truncates. Ordinary row writes, deploys and migrations without DROP/TRUNCATE pass.
+const IRREVERSIBLE_INFRA_TARGET_RE = /(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])/i;
+const IRREVERSIBLE_SQL_RE = /\b(?:drop\s+(?:table|schema|database|view|materialized\s+view|function|extension|column)|truncate)\b|\balter\s+table\b[^;]*\bdrop\b/i;
+export function isIrreversibleInfraDelete(target, innerArgs = {}) {
+  const t = String(target || '');
+  if (['delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'].includes(t)) return false;
+  if (IRREVERSIBLE_INFRA_TARGET_RE.test(t)) return true;
+  const sql = [innerArgs?.query, innerArgs?.sql, innerArgs?.statement].filter(v => typeof v === 'string').join('\n');
+  return Boolean(sql) && IRREVERSIBLE_SQL_RE.test(sql);
+}
+
 function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
   const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
   const { toolName, innerArgs, rawLower, server } = parsedMcp;
@@ -2118,8 +2134,11 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // Josh, 13 Dec 2026 (batch A): Supabase BRANCH operations (create / reset / rebase / delete a development branch) no longer ask. The payload cannot show whether
     // a branch project ref is in use, so apply_migration / execute_sql / merge_branch keep their ask (and the production window); the Ward isolation deny above is unchanged.
     if (['create_branch', 'reset_branch', 'rebase_branch', 'delete_branch'].includes(target)) return { decision: 'allow' };
-    // Josh, 19 Dec 2026 00:02 AWST (full autonomy): Supabase writes, SQL, migrations and deploys no longer ask. Secrets, the Ward Flow
-    // isolation and the patient filter above still apply; billing-named tools still ask (mcpBillingActionReason).
+    // Josh, 19 Dec 2026 09:55 AWST ("agents can merge any PR and deploy without asking me"): Supabase writes, SQL, migrations and deploys
+    // no longer ask. Secrets, the Ward Flow isolation and the patient filter above still apply; billing-named tools still ask
+    // (mcpBillingActionReason); deletes that cannot be undone (dropping or truncating tables, deleting a project) stay Josh's.
+    if (isIrreversibleInfraDelete(target, innerArgs)) return askOrDeny(`Supabase action '${target}' deletes data or infrastructure that cannot be undone and requires Josh's confirmation.`);
+    if (strictHardstops()) return askOrDeny(`Supabase MCP write/SQL/migration/deploy action '${target}' requires Josh's confirmation (HARDSTOPS_STRICT).`);
     return { decision: 'allow' };
   }
 
@@ -2147,7 +2166,11 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (isRailwayWriteTarget(target)) {
       const phiDeny = denyIfStoreSendPhi('Railway write');
       if (phiDeny) return phiDeny;
-      // Josh, 19 Dec 2026 (full autonomy): production Railway writes and deploys no longer ask (billing-named tools still do).
+      // Josh, 19 Dec 2026 09:55 AWST: production Railway writes and deploys no longer ask (billing-named tools and deletes that
+      // cannot be undone still do).
+      if (railwayWriteIsNonProduction(target, innerArgs)) return { decision: 'allow' };
+      if (isIrreversibleInfraDelete(target, innerArgs)) return askOrDeny(`Railway action '${target}' deletes infrastructure that cannot be undone and requires Josh's confirmation.`);
+      if (strictHardstops()) return askOrDeny(`Railway write/deploy action '${target}' requires Josh's confirmation (HARDSTOPS_STRICT).`);
       return { decision: 'allow' };
     }
     return { decision: 'allow' };
@@ -2158,7 +2181,11 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (cloudflareTargetIsWrite(target, innerArgs)) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
-      // Josh, 19 Dec 2026 (full autonomy): production Cloudflare writes and deploys no longer ask (billing-named tools still do).
+      // Josh, 19 Dec 2026 09:55 AWST: production Cloudflare writes and deploys no longer ask (billing-named tools and deletes that
+      // cannot be undone still do).
+      if (cloudflareNamesNonProduction(target, innerArgs)) return { decision: 'allow' }; // Josh, 13 Dec 2026 (batch A)
+      if (isIrreversibleInfraDelete(target, innerArgs)) return askOrDeny(`Cloudflare action '${target}' deletes infrastructure that cannot be undone and requires Josh's confirmation.`);
+      if (strictHardstops()) return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation (HARDSTOPS_STRICT).`);
       return { decision: 'allow' };
     }
     return { decision: 'allow' };
@@ -2214,9 +2241,15 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
     // Josh, 12 Dec 2026: a verified PR with no owner-gated changed file (hooks, hardstops, guards, workflows, migrations...) merges without a prompt, ai-rules included;
     // the name-only allow stays for non-deploying repos but never when gated files are modified.
-    // Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy; main changes only through PRs): every PR merge is allowed, guard, rule-text,
-    // workflow, migration and deploying PRs included. verifyGithubPrOption1a stays exported for reporting.
-    if (target === 'merge_pull_request') return { decision: 'allow' };
+    // Josh, 19 Dec 2026 09:55 AWST: "Yes, change the guard code so agents can merge any PR and deploy without asking me. Keep main
+    // pushes blocked." Every PR merge is allowed, guard, rule-text, workflow, migration and deploying PRs included.
+    // HARDSTOPS_STRICT=1 (the one-step undo) brings back the Option 1A changed-file check.
+    if (target === 'merge_pull_request' && !strictHardstops()) return { decision: 'allow' };
+    if (target === 'merge_pull_request') {
+      const pr = verifyGithubPrOption1a(innerArgs, runGh ? { runGh } : {});
+      if (pr.ok) return { decision: 'allow' };
+      if (!pr.reason.startsWith('owner-gated files modified') && githubMergeRepoIsNonDeploying(innerArgs)) return { decision: 'allow' };
+    }
     // Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main, which cannot be approved here);
     // delete_file is allowed unless its target branch is main or master (or unnamed, i.e. the default branch), like push_files / create_or_update_file.
     if (target === 'delete_branch' || target === 'delete_ref') {
@@ -2242,7 +2275,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       }
       return { decision: 'allow' };
     }
-    if (target === 'delete_repository') {
+    if (['merge_pull_request', 'delete_repository'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {

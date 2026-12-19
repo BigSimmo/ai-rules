@@ -563,6 +563,7 @@ def main():
 
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")
+        full_autonomy_cases()
         return 0
     cases = [
         ("sm normal allow", mcp("supermemory", "search_memory", {"query": "hello"}), "allow"),
@@ -643,8 +644,37 @@ def main():
         got = run_hook(payload)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
     print(f"PASS supermemory_hook: {len(cases)}/{len(cases)}")
+    full_autonomy_cases()
     return 0
 
 
+def full_autonomy_cases():
+    """Josh, 19 Dec 2026 09:55 AWST: merges and production writes pass without a prompt; the remaining hard lines still hold."""
+    os.environ.pop("HARDSTOPS_STRICT", None)
+    os.environ.pop("HERMES_PROD_OPEN_PATH", None)
+    cases = [
+        ("autonomy merge any repo allow", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "ai-rules", "pullNumber": 3}), "allow"),
+        ("autonomy merge unnamed allow", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}), "allow"),
+        ("autonomy merge PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
+        ("autonomy push_files main still blocked", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
+        ("autonomy delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
+        ("autonomy cloudflare POST allow", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "allow"),
+        ("autonomy railway prod redeploy allow", mcp("railway_mcp", "redeploy", {"environment": "production"}), "allow"),
+        ("autonomy railway delete-service ask", mcp("railway_mcp", "delete-service", {"environment": "production"}), "ask"),
+        ("autonomy supabase COMMENT ON allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "allow"),
+        ("autonomy supabase DROP TABLE ask", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "DROP TABLE notes"}), "ask"),
+        ("autonomy supabase secret still asks", mcp("supabase_mcp", "create_edge_function_secret", {"project_id": "p"}), "ask"),
+        ("autonomy billing still ask", mcp("notion", "create_checkout_session", {}), "ask"),
+        ("autonomy WA send still deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),
+    ]
+    for label, payload, want in cases:
+        got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
+        assert got == want, f"{label}: got {got}, want {want}"
+    print(f"PASS full autonomy cases: {len(cases)}/{len(cases)}")
+
+
 if __name__ == "__main__":
+    # Josh, 19 Dec 2026 09:55 AWST (agents merge any PR and deploy; main pushes stay blocked): main() exercises the pre-19-Dec
+    # checks, kept as HARDSTOPS_STRICT=1 (the one-step undo); full_autonomy_cases() at its end checks the new defaults.
+    os.environ["HARDSTOPS_STRICT"] = "1"
     raise SystemExit(main())

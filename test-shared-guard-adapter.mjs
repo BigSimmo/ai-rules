@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 // Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
 process.env.GATEWAY_RESTART_WINDOW = 'off';
+// Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
+// (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
+process.env.HARDSTOPS_STRICT = '1';
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 // Do not canonicalize the fixture home here: the adapter should match the target's

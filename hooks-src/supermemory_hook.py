@@ -3381,6 +3381,22 @@ def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
     )
 
 
+# Josh, 19 Dec 2026: mirrors isIrreversibleInfraDelete in shared-guard-adapter.mjs.
+_IRREVERSIBLE_INFRA_TARGET_RE = re.compile(r'(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])', re.I)
+_IRREVERSIBLE_SQL_RE = re.compile(r'\b(?:drop\s+(?:table|schema|database|view|materialized\s+view|function|extension|column)|truncate)\b|\balter\s+table\b[^;]*\bdrop\b', re.I)
+
+
+def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:
+    t = str(target or '')
+    if t in ('delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'):
+        return False
+    if _IRREVERSIBLE_INFRA_TARGET_RE.search(t):
+        return True
+    args = inner_args if isinstance(inner_args, dict) else {}
+    sql = '\n'.join(v for v in (args.get('query'), args.get('sql'), args.get('statement')) if isinstance(v, str))
+    return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql))
+
+
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
     decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name)
     # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
@@ -3404,8 +3420,16 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         denial = _prod_window_denial(prod, f'mcp__{server}__{target}', inner_args)
         if denial:
             return denial
-        if decision.get('decision') != 'ask':
-            decision = {'decision': 'ask'}
+        # Josh, 19 Dec 2026 09:55 AWST: "Yes, change the guard code so agents can merge any PR and deploy without asking me. Keep main
+        # pushes blocked." A production write no longer adds a prompt. HARDSTOPS_STRICT=1 (the one-step undo) restores it.
+        if os.environ.get('HARDSTOPS_STRICT', '').strip() == '1':
+            if decision.get('decision') != 'ask':
+                decision = {'decision': 'ask'}
+        elif _is_irreversible_infra_delete(target, inner_args):
+            # Deletes that cannot be undone stay Josh's (dropping or truncating tables, deleting a service, volume, database or project).
+            decision = {'decision': 'ask', 'reason': f"'{target}' deletes data or infrastructure that cannot be undone and requires Josh's confirmation."}
+        elif decision.get('decision') == 'ask':
+            decision = {'decision': 'allow'}
     hit = next((n for n in [raw_target, *_composio_slug_names(inner_args)] if _billing_name_hit(n)), None)
     if hit:
         return {
@@ -3707,6 +3731,10 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             return {'decision': 'allow'}
         if target == 'delete_repository':
             return {'decision': 'ask'}
+        # Josh, 19 Dec 2026 09:55 AWST (agents merge any PR; main pushes stay blocked): every PR merge is allowed, guard, rule-text,
+        # workflow and migration PRs included. HARDSTOPS_STRICT=1 brings back the Option 1A check below.
+        if target == 'merge_pull_request' and os.environ.get('HARDSTOPS_STRICT', '').strip() != '1':
+            return {'decision': 'allow'}
         if target == 'merge_pull_request':
             # The Option 1A PR-diff check runs first. Josh, 10 Dec 2026: a named non-deploying repo merges without a prompt, but the
             # name only replaces the final generic ask: a PR that touches owner-gated files still asks.
