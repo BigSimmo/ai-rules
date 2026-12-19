@@ -1,0 +1,26 @@
+{
+  "_about": "Files that already name private hosts (B2 F52). Counts may only go down. Remove entries when ai-rules goes private.",
+  "domain": "joshsimpson.me",
+  "files": {
+    "clinical-rag-agent-keys.md": 1,
+    "docs/AGENT-HANDBOOK.md": 2,
+    "docs/dot-paperclip-reconnect.md": 3,
+    "dot-selfheal/dot-selfheal.ps1": 2,
+    "fixtures/emergency-stop/agent-release-denied.json": 1,
+    "global-rules.md": 9,
+    "hermes-pc-control/owner_approval.py": 1,
+    "ledger/estate-edits.jsonl": 37,
+    "mcp/SEARCH-EVERYWHERE.md": 3,
+    "mcp/manifest.json": 11,
+    "scripts/a1-estop-gate-drill.ps1": 1,
+    "skills/browser-use-cloud/SKILL.md": 1,
+    "skills/clinical-rag/SKILL.md": 2,
+    "skills/confirm-with-josh-on-phone/SKILL.md": 2,
+    "skills/hermes/security/vault-rule/SKILL.md": 1,
+    "skills/hermes/web/browser-fallback/SKILL.md": 2,
+    "skills/josh-decision-brief/SKILL.md": 1,
+    "skills/mcp-oauth-repair/SKILL.md": 1,
+    "skills/paperclip-handoff/SKILL.md": 3,
+    "working-rules.md": 9
+  }
+}
