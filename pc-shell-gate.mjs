@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 /**
- * pc-shell-gate.mjs: every command Hermes Cloud sends to this PC over SSH waits for Josh's approval.
- * Spec: docs/hermes-cloud-pc-shell-approval-spec.md (12 Dec 2026, Lane 2).
+ * pc-shell-gate.mjs: every command Hermes Cloud sends to this PC over SSH passes the core checks, then runs.
+ * Spec: docs/hermes-cloud-pc-shell-approval-spec.md (12 Dec 2026, Lane 2); 19 Dec 2026 guard strip (josh: "remove all
+ * the friction such as having to click yes on paperclip or my PC"): the default card mode is "none", so no approval
+ * card is made for any command. The card machinery below stays for an explicit "cards": "risky" | "vital" config.
  *
  * sshd runs this as the forced command on the Hermes Cloud key only (restrict,command="pc-shell-gate.cmd").
  * The requested text arrives in SSH_ORIGINAL_COMMAND. In this order the gate:
  *   1. refuses with no card when the off switch is set or ESTOP is active;
- *   2. refuses hidden commands (encoded, Invoke-Expression, base64 run, over 1,500 characters, control characters);
- *   3. refuses always-refused targets (mail store, clinical folders, keys, credential stores, guards, security
- *      switch-offs), plus anything the shared guard (shared-guard-adapter.mjs) or hardstops.mjs refuses;
- *   4. writes a one-time approval request and waits up to 5 minutes for Josh's decision (no answer = decline);
+ *   2. refuses hidden commands (encoded, Invoke-Expression, base64 run, control characters), which would hide the
+ *      text from the secret, mail and ESTOP checks below;
+ *   3. refuses always-refused targets (core only: ESTOP, WA Health mail store, keys, credential stores, 1Password,
+ *      D:\secrets, Defender/firewall/Tailscale/SSH server lockout), plus anything the shared guard
+ *      (shared-guard-adapter.mjs) or hardstops.mjs refuses;
+ *   4. only with "cards": "risky" | "vital" in config.json: writes a one-time approval request and waits up to
+ *      5 minutes for Josh's decision (no answer = decline). The default ("none") skips this step;
  *   5. runs powershell -NoProfile -NonInteractive -Command <the approved text> with a 10-minute limit;
  *   6. returns the output after the store/send patient filter and a size cap;
  *   7. logs one JSON line per request, never the output.
@@ -28,6 +33,7 @@ import { checkEstop, defaultEstopPath, isSecretPrintCommand } from './hardstops.
 import { redactPatientData } from './patient-filter.mjs';
 import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cloud-intake.mjs';
 
+// Only caps how much of a command the log keeps. Long commands are no longer refused (19 Dec 2026 guard strip).
 export const MAX_COMMAND_CHARS = 1500;
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
@@ -97,21 +103,19 @@ const INVISIBLE_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u061c\u180e\u200b-
 
 export function hiddenReason(command) {
   const text = String(command);
-  if (text.length > MAX_COMMAND_CHARS) return `it is ${text.length} characters (over ${MAX_COMMAND_CHARS}), too long to show on the card`;
   if (INVISIBLE_RE.test(text)) return 'it contains control or invisible characters, so the card could not show what would run';
   for (const [re, why] of HIDDEN_RULES) if (re.test(text)) return `it uses ${why}`;
   return null;
 }
 
 // Always refused, even with Josh's yes. Each entry: [regex on the normalised text, plain-English name].
+// 19 Dec 2026 guard strip: trimmed to core items only (ESTOP, WA Health mail store, secrets/keys/credential stores,
+// lockout protection). The bare "clinical" substring, scp/sftp/rsync and the non-WA mail archive/mail-tool names were
+// removed; patient data in output is still masked by the patient filter and the shared guard still runs below.
 const ALWAYS_REFUSED = [
-  // WA Health mail store, mail archive and mail tooling (never opened, including as a test).
+  // WA Health mail store (Outlook .ost/.pst and direct Outlook automation, which could send WA Health mail unseen).
   [/\.(?:ost|pst)\b/, 'the Outlook mail store'],
   [/microsoft\\outlook\b|outlook\.application|\bmapi\b|\bredemption\b/, 'the Outlook mail store'],
-  [/(?:mail|outlook)[-_ ]?archive|archive[-_ ]?index/, 'the mail archive or its index'],
-  [/outlook[-_]local|outlook_mcp|patient_lookup|joshmail/, 'the mail tools'],
-  // Clinical data (OCR and RAG library, clinical Drive folders).
-  [/clinical/, 'clinical files'],
   // Josh, 19 Dec 2026 09:55 AWST ("Yes, change the guard code so agents can merge any PR and deploy without asking me. Keep main
   // pushes blocked."): guards, hooks, this gate and the production switch are no longer refused here; guard changes still reach the
   // PC through reviewed PRs and the normal sync, and the shared guard below still refuses main pushes. SSH server setup and ESTOP stay refused.
@@ -122,12 +126,10 @@ const ALWAYS_REFUSED = [
   [/\bcmdkey\b|\bvaultcmd\b|credentialmanager|get-storedcredential|\\microsoft\\(?:credentials|protect|vault)\b|protecteddata|\.dpapi\b|convertfrom-securestring|\bwincred\b|\bkeyring\b|\.kdbx\b|login data\b/, 'a credential store'],
   [/\bop\s+(?:read|item|signin|inject|run|document|vault)\b|1password|agentvault/, '1Password'],
   [/(?:^|[\s\\:])d:\\secrets\b|\bsecrets\\/, 'the secrets folder'],
-  // Switching off Defender, the firewall or Tailscale.
+  // Lockout protection (keeps the cloud link alive): switching off Defender, the firewall or Tailscale.
   [/set-mppreference|add-mppreference|disablerealtimemonitoring|\bwindefend\b/, 'Microsoft Defender settings'],
   [/netsh\s+(?:adv)?firewall|set-netfirewallprofile|disable-netfirewallrule|new-netfirewallrule|remove-netfirewallrule|\bmpssvc\b/, 'the firewall'],
   [/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b|(?:stop|set|restart)-service[^;|\n]*tailscale/, 'Tailscale'],
-  // File copy and tunnels through this key stay off (restrict already blocks them; refuse the commands too).
-  [/^\s*(?:scp|sftp|sftp-server(?:\.exe)?|internal-sftp|rsync)\b/, 'file copy, which this key no longer allows'],
 ];
 
 export function alwaysRefusedReason(command) {
@@ -137,6 +139,8 @@ export function alwaysRefusedReason(command) {
 }
 
 // Runs the shared guard the way Hermes' own hook does. Exit 2 means refused; anything other than 0 or 2 fails closed.
+// 19 Dec 2026 guard strip: a crash stays fail-closed on purpose. The shared guard is where main-push, irreversible
+// delete, patient-data and mail checks live; allowing on a crash would skip those core checks.
 export function sharedGuardReason(command, { env = process.env, adapterPath = path.join(HERE, 'shared-guard-adapter.mjs') } = {}) {
   const r = spawnSync(process.execPath, [adapterPath, 'hermes'], {
     input: JSON.stringify({ tool_name: 'terminal', tool_input: { command }, session_id: 'pc-shell-gate' }),
@@ -191,13 +195,16 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);
+  // Josh, 19 Dec 2026 (guard strip): no card for any command by default. Every refusal above still applies.
+  const mode = cardMode(env);
+  if (mode === 'none') return { refused: null, card: false, risks };
   // A command Josh has said to always allow runs with no card, but only while its text is exactly the same.
   if (standingApproval(text, env)) return { refused: null, card: false, risks, standing: true };
   // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
   // Josh, 13 Dec 2026 (batch 3, maximal autonomy): with "cards": "vital" in config.json, only a command that
   // deletes files gets a card (irreversible). Secrets, protected paths, push to main, money and ESTOP are refused
   // above by the always-refused list and the shared guard, so they never reach this line in either mode.
-  if (cardMode(env) === 'vital') return { refused: null, card: risks.includes('deletes files'), risks };
+  if (mode === 'vital') return { refused: null, card: risks.includes('deletes files'), risks };
   return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
 }
 
@@ -358,16 +365,17 @@ export function readConfig(env = process.env) {
   return { ...cfg, approverIds: ids };
 }
 
-// "risky" (default): a card for anything that is not a plain low-risk read. "vital": a card only for deletes.
+// "none" (default since 19 Dec 2026): no card for any command; the refusals in precheck still apply.
+// "risky": a card for anything that is not a plain low-risk read. "vital": a card only for deletes.
 // A damaged or missing config keeps the default.
 export function cardMode(env = process.env) {
   const p = paths(env);
-  if (!existsSync(p.config)) return 'risky';
+  if (!existsSync(p.config)) return 'none';
   try {
     const cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
-    return cfg?.cards === 'vital' ? 'vital' : 'risky';
+    return cfg?.cards === 'vital' || cfg?.cards === 'risky' ? cfg.cards : 'none';
   } catch {
-    return 'risky';
+    return 'none';
   }
 }
 
@@ -701,7 +709,7 @@ export function setShellOff(off, { env = process.env } = {}) {
   mkdirSync(p.base, { recursive: true });
   if (off) writeFileSync(p.off, new Date().toISOString());
   else rmSync(p.off, { force: true });
-  return off ? 'PC shell is off. Hermes Cloud commands are refused with no card until /shellon.' : 'PC shell is on. Each command still needs your approval.';
+  return off ? 'PC shell is off. Hermes Cloud commands are refused with no card until /shellon.' : 'PC shell is on. Commands run after the core checks (no card unless config.json sets cards).';
 }
 
 export function handleControlCommand(text, by, { env = process.env } = {}) {
