@@ -354,7 +354,7 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     adapters.supermemory = async ({ query, limit, signal }) => {
       const per = Math.min(limit, 20);
       const settled = await Promise.allSettled(supermemorySpaces.map(space =>
-        memorySearch({ q: query, containerTag: space, limit: per, searchMode: 'memories' }, { timeoutMs: 10_000, signal })
+        memorySearch({ q: query, namespace: space, limit: per, searchMode: 'memories' }, { timeoutMs: 10_000, signal })
           .then(res => (res?.results || []).map(r => ({ r, space })))));
       const hits = settled.filter(s => s.status === 'fulfilled').flatMap(s => s.value);
       if (!hits.length && settled.length && settled.every(s => s.status === 'rejected')) throw settled[0].reason;
