@@ -93,7 +93,7 @@ Move through layers in strict order: reuse cookies first, blind-fill simple user
     - Call `agentvault` `find_login` -> `agentvault` `run` to inject `BU_FILL_USERNAME` and `BU_FILL_PASSWORD` into `bu-session fill-login <id> --submit` (agent never sees raw secret values).
 
 - **Layer 3 — Phone-optimised human takeover:**
-  - **Never automate:** 2FA/OTP codes, passkeys/WebAuthn, SSO ("Sign in with ..."), OAuth consent screens, CAPTCHAs/anti-bot challenges, payments, or unstored logins.
+  - **Never automate:** 2FA/OTP codes, passkeys/WebAuthn, SSO ("Sign in with ..."), OAuth consent screens, CAPTCHAs/anti-bot challenges (except the service's built-in solver on ordinary sites, sign-in pages included; never a sensitive site, Josh 19 Dec 2026), payments, or unstored logins.
   - Handover flow:
     1. **Pause all browser input immediately.**
     2. Use the current session. The PC viewer fits the device automatically. Add `--mode desktop` for a desktop handover.
