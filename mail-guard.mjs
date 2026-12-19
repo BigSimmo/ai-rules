@@ -13,10 +13,23 @@ import path from 'node:path';
 
 const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
 const SLUG_SEND = new RegExp(`^${MAIL_TOOLKIT}_.*(SEND|REPLY|FORWARD|RESPOND)`, 'i');
-const SLUG_RULE = /(FILTER|VACATION|AUTO_?REPLY|AUTOMATIC_REPL|AUTO_?FORWARD|FORWARDING|MAIL_RULE|INBOX_RULE|MESSAGE_RULE|MAILBOX_SETTINGS|SEND_AS|DELEGATE)/i;
+// Josh, 19 Dec 2026 (guard strip): mail filters, vacation / auto-replies and general mail rules no longer ask. External
+// auto-forwarding (a forwarding setting, or a filter or rule that forwards or redirects mail) and send-as / delegate access still do.
+// HARDSTOPS_STRICT=1 (the one-step undo) restores the full list.
+const strictMail = () => String(process.env.HARDSTOPS_STRICT ?? '').trim() === '1';
+const SLUG_RULE_STRICT = /(FILTER|VACATION|AUTO_?REPLY|AUTOMATIC_REPL|AUTO_?FORWARD|FORWARDING|MAIL_RULE|INBOX_RULE|MESSAGE_RULE|MAILBOX_SETTINGS|SEND_AS|DELEGATE)/i;
+const SLUG_RULE_CORE = /(AUTO_?FORWARD|FORWARDING|SEND_AS|DELEGATE)/i;
+const SLUG_RULE_KIND = /(FILTER|MAIL_RULE|INBOX_RULE|MESSAGE_RULE|MAILBOX_SETTINGS)/i;
+const FORWARDS_RE = /forward|redirect/i;
+const slugRuleHit = (slug, args) => strictMail()
+  ? SLUG_RULE_STRICT.test(slug)
+  : SLUG_RULE_CORE.test(slug) || (SLUG_RULE_KIND.test(slug) && FORWARDS_RE.test(JSON.stringify(args ?? {})));
 const SLUG_RULE_VERB = /(CREATE|UPDATE|PATCH|SET|ADD|ENABLE|INSERT)/i;
 const SLUG_EVENT = /(CALENDAR|OUTLOOK|CALENDLY|TEAMS|ZOOM|MEET).*(CREATE|UPDATE|PATCH|QUICK_ADD|INSERT).*(EVENT|MEETING)|(EVENT|MEETING).*(CREATE|UPDATE|PATCH|INVITE)/i;
-const RAW_SEND = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/filters|settings\/vacation|automaticRepliesSetting|messageRules)/i;
+const RAW_SEND_STRICT = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/filters|settings\/vacation|automaticRepliesSetting|messageRules)/i;
+const RAW_SEND_CORE = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/autoForwarding)/i;
+const RAW_RULE_RE = /(settings\/filters|messageRules|inboxRules)/i;
+const RAW_SEND = { test: text => (strictMail() ? RAW_SEND_STRICT.test(text) : (RAW_SEND_CORE.test(text) || (RAW_RULE_RE.test(text) && FORWARDS_RE.test(text)))) };
 const NAME_SEND = /(send_?(e?mail|draft|message)?$|forward_?(e?mail|message)?$|reply_?(to_?)?(e?mail|thread|all)?$|respond_to_event|send_mail|forward_mail)/i;
 // Josh, 12 Dec 2026: RSVPs to an existing invite notify only the organiser, who invited Josh, so they pass (unless a WA Health address is named); forwarding an invite still asks.
 const NAME_RSVP = /^(respond_to_event|respond_event|rsvp|(tentatively_?)?(accept|decline)(_(event|invite|invitation|meeting))?|tentative(ly)?_?(accept)?(_(event|invite|meeting))?)$/i;
@@ -193,7 +206,7 @@ export function mailReasons(toolName, toolInput) {
     for (const [slug, args] of composioCalls(input)) {
       if (SLUG_SEND.test(slug)) reasons.push(`${slug} sends mail`);
       else if (SLUG_DELETE.test(slug) && !SLUG_DRAFT.test(slug)) reasons.push(`${slug} permanently deletes mail`);
-      else if (SLUG_RULE.test(slug) && SLUG_RULE_VERB.test(slug)) reasons.push(`${slug} changes a mail rule, forwarding or auto-reply`);
+      else if (slugRuleHit(slug, args) && SLUG_RULE_VERB.test(slug)) reasons.push(`${slug} changes mail forwarding or mailbox access`);
       else if (SLUG_EVENT.test(slug) && hasAttendees(args)) reasons.push(`${slug} sends an invitation to attendees`);
     }
     if (/(PROXY_EXECUTE|REMOTE_WORKBENCH|REMOTE_BASH)/i.test(base) && RAW_SEND.test(JSON.stringify(input)))
