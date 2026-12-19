@@ -12,7 +12,7 @@
 #   CLOUD_RULES_STATE        receipt dir written by cloud-rules-pull.sh (default /var/lib/ai-rules-cloud)
 #   RULES_LOADED_DIR         dir the session loaded rules from (default $CLOUD_RULES_TARGET_DIR or /opt/ai-rules)
 #   RULES_REPORT_ALLOW_HTTP  set to 1 to allow a plain http URL (tests only)
-# Exit: 0 report accepted (2xx); 2 receipt missing or unreadable (nothing sent); 1 any other failure.
+# Exit: 0 report accepted (2xx); 2 receipt missing, unreadable or without a commit yet (nothing sent); 1 any other failure.
 set -uo pipefail
 
 log() { echo "rules-session-report: $*" >&2; }
@@ -20,6 +20,7 @@ URL="${RULES_REPORT_URL:-}"; TOKEN_FILE="${RULES_REPORT_TOKEN_FILE:-}"; HOST="${
 STATE="${CLOUD_RULES_STATE:-/var/lib/ai-rules-cloud}"
 LOADED="${RULES_LOADED_DIR:-${CLOUD_RULES_TARGET_DIR:-/opt/ai-rules}}"
 while [ $# -gt 0 ]; do
+  case "$1" in --url|--token-file|--host|--state|--dir) [ $# -ge 2 ] || { log "$1 needs a value"; exit 1; } ;; esac
   case "$1" in
     --url) URL="${2:-}"; shift 2 ;; --token-file) TOKEN_FILE="${2:-}"; shift 2 ;; --host) HOST="${2:-}"; shift 2 ;;
     --state) STATE="${2:-}"; shift 2 ;; --dir) LOADED="${2:-}"; shift 2 ;;
@@ -30,7 +31,7 @@ done
 
 [ -n "$URL" ] || { log "RULES_REPORT_URL is required"; exit 1; }
 [ -n "$TOKEN_FILE" ] || { log "RULES_REPORT_TOKEN_FILE is required"; exit 1; }
-case "$HOST" in ""|*[!a-z0-9-]*) log "RULES_REPORT_HOST is required and must match ^[a-z0-9-]+\$"; exit 1 ;; esac
+[[ "$HOST" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || { log "RULES_REPORT_HOST is required and must match ^[a-z0-9][a-z0-9-]{0,63}\$"; exit 1; }
 PROTO='=https'; [ "${RULES_REPORT_ALLOW_HTTP:-}" = 1 ] && PROTO='=http,https'
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

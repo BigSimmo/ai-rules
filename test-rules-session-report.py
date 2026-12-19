@@ -75,13 +75,13 @@ class SessionReportTests(unittest.TestCase):
         r.update(over)
         (self.state / 'receipt.json').write_text(json.dumps(r))
 
-    def run_sh(self, **extra):
+    def run_sh(self, *args, **extra):
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
                    RULES_REPORT_URL=self.url, RULES_REPORT_TOKEN_FILE=str(self.tokfile),
                    RULES_REPORT_HOST='test-host', RULES_REPORT_ALLOW_HTTP='1',
                    CLOUD_RULES_STATE=str(self.state), RULES_LOADED_DIR=str(self.loaded))
         env.update(extra)
-        return subprocess.run(['bash', str(SH)], capture_output=True, text=True, env=env)
+        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=env, timeout=30)
 
     def test_posts_exact_body_and_header(self):
         r = self.run_sh()
@@ -145,6 +145,39 @@ class SessionReportTests(unittest.TestCase):
         self.assertEqual(self.run_sh(RULES_REPORT_HOST='Bad_Host').returncode, 1)
         self.assertEqual(self.run_sh(RULES_REPORT_URL='').returncode, 1)
         self.assertEqual(self.run_sh(RULES_REPORT_TOKEN_FILE=str(self.tmp / 'nope')).returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_flag_without_value_exits_1_not_hang(self):
+        for flag in ('--url', '--token-file', '--host', '--state', '--dir'):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.run_sh(flag).returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_host_matches_hub_rule(self):
+        for bad in ('-x', 'a' * 65):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_sh(RULES_REPORT_HOST=bad).returncode, 1)
+        self.assertEqual(REQUESTS, [])
+        self.assertEqual(self.run_sh(RULES_REPORT_HOST='a' * 64).returncode, 0)
+
+    def test_every_pull_status_is_reported_in_hub_shape(self):
+        hub_statuses = {'installed', 'unchanged', 'refused', 'fetch-failed', 'held', 'undone',
+                        'rolled-back', 'waiting-canary'}
+        for st in sorted(hub_statuses):
+            with self.subTest(status=st):
+                REQUESTS.clear()
+                self.write_receipt(status=st, hold=(st == 'held'))
+                self.assertEqual(self.run_sh().returncode, 0)
+                body = json.loads(REQUESTS[0]['body'])
+                self.assertIn(body['status'], hub_statuses)
+                self.assertRegex(body['host'], r'^[a-z0-9][a-z0-9._-]{0,63}$')
+                self.assertRegex(body['manifest_sha256'], r'^[0-9a-f]{64}$')
+                self.assertRegex(body['commit'], r'^[0-9a-f]{40}$')
+                self.assertIsInstance(body['hold'], bool)
+
+    def test_receipt_without_commit_exit_2(self):
+        self.write_receipt(status='fetch-failed', commit='')
+        self.assertEqual(self.run_sh().returncode, 2)
         self.assertEqual(REQUESTS, [])
 
     def test_http_refused_without_allow_flag(self):
