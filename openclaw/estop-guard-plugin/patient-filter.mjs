@@ -20,9 +20,9 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
   schema_version: '2.0.0',
   s1a_umrn_slot: {
     s1a_calibrated: true,
-    umrn_regex: '\\b(?:UMRN\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))',
+    umrn_regex: '\\b(?:UMRN\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))',
     umrn_flags: 'i',
-    labelled_umrn_regex: '\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
+    labelled_umrn_regex: '\\b(?:UMRN|MRN|URN)\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?[A-Z]?\\d{6,8}\\b',
     labelled_umrn_flags: 'i',
     patient_name_regex:
       '(?:\\b(?:[Pp]atient|PATIENT|[Pp]t|PT)\\s+[A-Z][a-z\'’-]{1,24}(?:\\s+[A-Z][a-z\'’-]{1,24}){1,2}\\b|\\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME|[Rr]e|RE)\\s*[:#-]\\s*[A-Z][a-z\'’-]{1,24}(?:\\s+[A-Z][a-z\'’-]{1,24}){1,2}\\b|\\b(?!(?:CRP|ECG|EEG|EMG|FBC|CBC|LFT|TSH|ANC|WBC|WCC|RBC|ESR|CK|BNP|INR|BMI|GFR|AST|ALT|GGT|LDH|PSA|CT|MRI|PET|MHA|ECT|TMS|NMS|DVT|PE|MI|AF|OSA|COPD|CKD|AKI|UTI|ICU|ED|GP|IV|IM|PO|SC|PRN|BD|TDS|QID|OD|BP|HR|RR|ULN|GCS|UEC|WA|AU|UK|US|USA|NSW|VIC|QLD|SA|NT|ACT|TAS|SOP|PBS|TGA|RANZCP|NMHS|EMHS|SMHS|WACHS|CAHS|RPH|FSH|SCGH|KEMH|PCH|AKG)\\s*,\\s*(?:Echo|Echocardiogram|Troponin|Baseline|Weekly|Monthly|Daily|Repeat|Monitor|Monitoring|Check|Review|Start|Stop|Table|Figure|Appendix|Section|Form|Clozapine|Lithium|Olanzapine|Risperidone|Quetiapine|Haloperidol|Sodium|Potassium|Glucose|Creatinine|Magnesium|Prolactin|Neutrophils|Platelets|Lipids|Thyroid|Renal|Liver|Blood|Pulse|Temp|Temperature|Weight|Height|Oral|Chest|Urine|Serum|Fasting|Metabolic|Physical|Vital)\\b)[A-Z]{2,20},\\s*[A-Z][a-z\'’-]{1,20}\\b)',
@@ -41,35 +41,35 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
     patterns: [
       {
         id: 'labelled_umrn_mrn',
-        regex: '\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*(?:[A-Z][\\s-]?)?(?:\\d[\\s-]?){4,9}\\d\\b',
+        regex: '\\b(?:UMRN|MRN|URN)\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?(?:[A-Z][\\s-]?)?(?:\\d[\\s-]?){4,9}\\d\\b',
         flags: 'i',
       },
       {
         id: 'medicare_number',
         regex:
-          '\\b(?:medicare(?:\\s*(?:no\\.?|num|number|#|id|card))?\\s*[:#-]?\\s*)?[2-6]\\d{3}[\\s-]?\\d{5}[\\s-]?\\d(?:[\\s/-]?\\d)?\\b',
+          '\\b(?:medicare(?:\\s*(?:no\\.?|num|number|#|id|card))?\\s*(?:[:#-]\\s*)?)?[2-6]\\d{3}[\\s-]?\\d{5}[\\s-]?\\d(?:[\\s/-]?\\d)?\\b',
         flags: 'i',
         require_keyword_context: '\\bmedicare\\b',
       },
       {
         id: 'ihi_number',
-        regex: '\\b(?:IHI\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?800360(?:[\\s-]?\\d{4}){2}[\\s-]?\\d{2}\\b',
+        regex: '\\b(?:IHI\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?)?800360(?:[\\s-]?\\d{4}){2}[\\s-]?\\d{2}\\b',
         flags: 'i',
       },
       {
         id: 'ndis_id',
-        regex: '\\bNDIS\\s*(?:participant\\s*)?(?:no\\.?|number|id|#)?\\s*[:#-]?\\s*\\d{9}\\b',
+        regex: '\\bNDIS\\s*(?:participant\\s*)?(?:(?:no\\.?|number|id|#)\\s*)?(?:[:#-]\\s*)?\\d{9}\\b',
         flags: 'i',
       },
       {
         id: 'dva_id',
-        regex: '\\bDVA\\s*(?:(?:file|card)\\s*)?(?:no\\.?|number|id|#)?\\s*[:#-]?\\s*[A-Z]{1,2}\\d{5,8}[A-Z]?\\b',
+        regex: '\\bDVA\\s*(?:(?:file|card)\\s*)?(?:(?:no\\.?|number|id|#)\\s*)?(?:[:#-]\\s*)?[A-Z]{1,2}\\d{5,8}[A-Z]?\\b',
         flags: 'i',
       },
       {
         id: 'mha_patient_id',
         regex:
-          '\\b(?:MHA\\s*(?:order\\s+ref|order\\s+no\\.?|order\\s+number|id|no\\.?|number|order|ref)\\s*[:#-]?\\s*[A-Z0-9-]{4,14}|Form\\s+(?:1[A-D]|2|3[A-D]|4[A-B]|5[A-B]|6[A-D]|7[A-D]|8[A-B]|9|10[A-B]|11[A-B])\\b[^\\n]{0,80}\\b(?:UMRN|DOB|patient\\s*name|surname)\\b)',
+          '\\b(?:MHA\\s*(?:order\\s+ref|order\\s+no\\.?|order\\s+number|id|no\\.?|number|order|ref)\\s*(?:[:#-]\\s*)?[A-Z0-9-]{4,14}|Form\\s+(?:1[A-D]|2|3[A-D]|4[A-B]|5[A-B]|6[A-D]|7[A-D]|8[A-B]|9|10[A-B]|11[A-B])\\b[^\\n]{0,80}\\b(?:UMRN|DOB|patient\\s*name|surname)\\b)',
         flags: 'i',
       },
     ],
@@ -80,7 +80,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
           '(?:\\b(?:[Pp]atient\\s+[Nn]ame|PATIENT\\s+NAME|[Pp]t\\s+[Nn]ame|PT\\s+NAME|[Cc]lient\\s+[Nn]ame|CLIENT\\s+NAME|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#-]\\s*[A-Z][a-z\'’-]{1,24}(?:\\s+[A-Z][a-z\'’-]{1,24}){0,2}\\b|\\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Rr]e|RE)\\s*[:#-]\\s*[A-Z][a-z\'’-]{1,24}(?:\\s+[A-Z][a-z\'’-]{1,24}){1,2}\\b|\\b(?!(?:CRP|ECG|EEG|EMG|FBC|CBC|LFT|TSH|ANC|WBC|WCC|RBC|ESR|CK|BNP|INR|BMI|GFR|AST|ALT|GGT|LDH|PSA|CT|MRI|PET|MHA|ECT|TMS|NMS|DVT|PE|MI|AF|OSA|COPD|CKD|AKI|UTI|ICU|ED|GP|IV|IM|PO|SC|PRN|BD|TDS|QID|OD|BP|HR|RR|ULN|GCS|UEC|WA|AU|UK|US|USA|NSW|VIC|QLD|SA|NT|ACT|TAS|SOP|PBS|TGA|RANZCP|NMHS|EMHS|SMHS|WACHS|CAHS|RPH|FSH|SCGH|KEMH|PCH|AKG)\\s*,\\s*(?:Echo|Echocardiogram|Troponin|Baseline|Weekly|Monthly|Daily|Repeat|Monitor|Monitoring|Check|Review|Start|Stop|Table|Figure|Appendix|Section|Form|Clozapine|Lithium|Olanzapine|Risperidone|Quetiapine|Haloperidol|Sodium|Potassium|Glucose|Creatinine|Magnesium|Prolactin|Neutrophils|Platelets|Lipids|Thyroid|Renal|Liver|Blood|Pulse|Temp|Temperature|Weight|Height|Oral|Chest|Urine|Serum|Fasting|Metabolic|Physical|Vital)\\b)[A-Z]{2,20},\\s*[A-Z][a-z\'’-]{1,20}\\b)',
         a_flags: '',
         b_regex:
-          '\\b(?:DOB|D\\.O\\.B\\.?|date\\s+of\\s+birth)\\s*[:#-]?\\s*(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{2,4})\\b',
+          '\\b(?:DOB|D\\.O\\.B\\.?|date\\s+of\\s+birth)\\s*(?:[:#-]\\s*)?(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{2,4})\\b',
         b_flags: 'i',
         proximity_chars: 240,
       },
@@ -97,7 +97,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
       {
         id: 'dob_plus_clinical_detail',
         a_regex:
-          '\\b(?:DOB|D\\.O\\.B\\.?|date\\s+of\\s+birth)\\s*[:#-]?\\s*(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{2,4})\\b',
+          '\\b(?:DOB|D\\.O\\.B\\.?|date\\s+of\\s+birth)\\s*(?:[:#-]\\s*)?(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{2,4})\\b',
         a_flags: 'i',
         b_regex:
           '\\b(?:diagnos(?:is|ed)|schizophrenia|bipolar|psychosis|suicid(?:al|e)|involuntary|inpatient|admitted|discharged|prescribed|clozapine|lithium|olanzapine|risperidone|depot|MSE|mental\\s+state\\s+exam|risk\\s+assessment|triage\\s+note|discharge\\s+summary|referral\\s+letter|ward\\b|chart\\b)\\b',
@@ -110,7 +110,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
           '\\b(?:[Pp]atient(?:\\s*[Nn]ame)?|PATIENT(?:\\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#]+\\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24})?\\b',
         a_flags: '',
         b_regex:
-          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
+          '\\b(?:UMRN|MRN|URN)?\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))|\\b(?:UMRN|MRN|URN)\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?[A-Z]?\\d{6,8}\\b',
         b_flags: 'i',
         proximity_chars: 240,
       },
@@ -240,6 +240,12 @@ function compileSpec(spec) {
   return compiled;
 }
 
+// Append without spreading into arguments: a spread of a very long list overflows the call stack (B3 ReDoS fix).
+function pushAll(target, items) {
+  for (const item of items) target.push(item);
+  return target;
+}
+
 function findSpans(regex, text) {
   if (!regex || !text) return [];
   regex.lastIndex = 0;
@@ -255,21 +261,38 @@ function findSpans(regex, text) {
   return spans;
 }
 
-function spanDistance(a, b) {
-  return Math.max(0, Math.max(a[0] - b[1], b[0] - a[1]));
+// The spans of `spans` that lie within maxDist of at least one span of `others`. Sorting `others` and keeping a running
+// maximum of their ends answers each span in log time, so many names next to many numbers stay fast (B3 ReDoS fix:
+// the old pair-by-pair loop was quadratic in the number of spans).
+function spansWithPartner(spans, others, maxDist) {
+  const sorted = others.slice().sort((x, y) => x[0] - y[0]);
+  const maxEnd = [];
+  let mx = -Infinity;
+  for (const o of sorted) {
+    if (o[1] > mx) mx = o[1];
+    maxEnd.push(mx);
+  }
+  const out = [];
+  for (const a of spans) {
+    // The gap between a and b is at most maxDist exactly when b starts by a[1] + maxDist and ends at or after a[0] - maxDist.
+    const limit = a[1] + maxDist;
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid][0] <= limit) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && maxEnd[lo - 1] >= a[0] - maxDist) out.push(a);
+  }
+  return out;
 }
 
+// Every span of A or B that has a partner in the other list within maxDist. Each span is listed once; callers only
+// test for any span and merge the spans for redaction, so listing a span once per partner added nothing.
 function findProximitySpans(spansA, spansB, maxDist) {
-  const matched = [];
-  if (!spansA.length || !spansB.length) return matched;
-  for (const a of spansA) {
-    for (const b of spansB) {
-      if (spanDistance(a, b) <= maxDist) {
-        matched.push(a, b);
-      }
-    }
-  }
-  return matched;
+  if (!spansA.length || !spansB.length || !(maxDist >= 0)) return [];
+  return [...spansWithPartner(spansA, spansB, maxDist), ...spansWithPartner(spansB, spansA, maxDist)];
 }
 
 // --- Core content filter (Josh, 19 Dec 2026 13:51 AWST, "Keep mask and mail rule") ---------------------------
@@ -299,27 +322,42 @@ export function coreFilterStrict(env = (typeof process !== 'undefined' ? process
 const CORE_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|\[[^\]]*removed\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|(?:your|example|placeholder|replace|insert|changeme|redacted|dummy|sample|fake|test)(?:[-_ ].*)?|password|passphrase|passwd|passcode|pin|token|api[-_]?key|secret|xxx+|\*+|\.+|•+)$/i;
 // A value that names where the secret comes from (process.env.X, secrets.X, os.environ["X"], getSecret(...)) is not a secret.
 const CORE_REFERENCE_VALUE_RE = /^(?:(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env|secrets|vars|config|settings|self|this|ctx|context|req|request|args|options|opts|params)\b[.[(]|[A-Za-z_$][\w$.]*\()|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_/i;
-const CORE_PEM_RE = /-----BEGIN (?:[A-Z0-9]{1,20} ){0,5}PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]{1,20} ){0,5}PRIVATE KEY-----)?/g;
+// A private key block. pemSpans below gives the same matches as
+// /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?/g, but finds the
+// next END line once instead of searching to the end of the text again after every BEGIN line (B3 ReDoS fix).
+const CORE_PEM_BEGIN_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g;
+const CORE_PEM_END_RE = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/g;
 const CORE_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,}|ntn_[A-Za-z0-9_-]{20,}|pcp_[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g;
 const CORE_JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
 const CORE_BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])/gi;
 const CORE_AUTH_BEARER_RE = /\bAuthorization["']?[ \t]*[:=][ \t]*["']?Bearer[ \t]+["']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["']?/gi;
-const CORE_URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]{0,19}:\/\/[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/gi;
-const CORE_ASSIGN_RE = /\b((?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){0,4}(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|pass[_-]?phrase|passwd|pwd|secret|client[_-]?secret|private[_-]?key))["']?\s*[:=]\s*("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/gi;
+// A password inside a URL ("scheme://user:password@host"). The scheme is found by looking back from "://" (B3 ReDoS fix:
+// the old single pattern re-read a long run of scheme characters from every start, which took seconds on 100 KB).
+// urlPasswordMatches below gives the same matches as /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/gi.
+const CORE_URL_PASSWORD_TAIL_RE = /:\/\/[^\s/@:<>"'`]*:([^\s/@<>"'`]+)@/g;
+// "name = value" where the name ends in a secret word (api_key, password, token...). The name is read as one run of
+// name characters and checked once (B3 ReDoS fix: the old single pattern re-read long "a-b-c-..." runs from every
+// start). assignMatches below gives the same matches as the old pattern:
+// /\b((?:[A-Za-z][A-Za-z0-9]*[_-])*(?:<secret word>))["']?\s*[:=]\s*(<value>)/gi
+const CORE_ASSIGN_WORD_RE = /^(?:api[_-]?key|access[_-]?key[_-]?id|secret[_-]?access[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|password|pass[_-]?phrase|passwd|pwd|secret|client[_-]?secret|private[_-]?key)$/i;
+const CORE_ASSIGN_WORD_MAX = 17; // the longest secret word ("secret_access_key")
+const CORE_ASSIGN_NAME_RUN_RE = /[A-Za-z0-9_-]+/g;
+const CORE_ASSIGN_TAIL_RE = /["']?\s*[:=]\s*("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/y;
 const CORE_PROSE_PASSWORD_RE = /\b(?:password|pass[ _-]?phrase|passwd|pwd)[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|(?!password\b|pass[ _-]?phrase\b|passwd\b|pwd\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/gi;
-const CORE_PASSCODE_PIN_RE = /\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){0,4}(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/gi;
+const CORE_PASSCODE_PIN_RE = /(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/gi;
+const CORE_PASSCODE_PIN_PREFIX_RE = /\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}$/;
 const CORE_CLI_SECRET_RE = /--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"'`<>]|$)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"'`<>]+)/gi;
 // Common English predicate words that follow "password is ..." in ordinary prose without disclosing a secret.
 const CORE_PROSE_NOT_SECRET_RE = /^(?:required|optional|mandatory|incorrect|correct|invalid|valid|expired|expiring|missing|empty|blank|hidden|masked|redacted|encrypted|decrypted|hashed|salted|stored|saved|cached|loaded|changed|unchanged|updated|rotated|reset|deleted|removed|cleared|created|checked|verified|validated|accepted|rejected|blocked|allowed|disabled|enabled|locked|unlocked|active|inactive|forgotten|compromised|deprecated|supported|unsupported|configured|unconfigured|generated|protected|unprotected|provided|supplied|specified|expected|received|returned|selected|attached|included|excluded|replaced|restored|remembered|recognized|recognised|documented|restricted|recommended|established|maintained|accessible|acceptable|available|unavailable|different|identical|forbidden|permitted|submitted|confirmed|completed|cancelled|canceled|processed|displayed|preserved|overridden|inherited|associated|registered|provisioned|authorized|authorised|authenticated|automatically|currently|previously|temporary|permanent|sensitive|confidential|plaintext|cleartext|something|everything|anything|nothing|neither|another|already|default|present|visible|readable|writable|undefined|unknown|hardcoded|working|failing|running|waiting|loading|pending|passing|testing|checking|matching|blocking|masking|sending|storing|reading|writing|leaking|sharing|keeping|holding|setting|getting|broken|failed|leaked|copied|pasted|public|private|static|manual|normal|simple|unique|custom|global|remote|secure|unsafe|strong|medium|always|before|behind|within|inside|without|through|between|against|because|instead|needed|wanted|shared|synced|logged|passed|1password|case-sensitive|read-only|one-time|non-empty|auto-generated|user-defined|pre-shared|hard-coded|two-factor|multi-factor|client-side|server-side|short-lived|long-lived|single-use|self-service|well-formed|\d+-(?:bit|char|character|digit|word|byte|day|hour|min|minute|month|year)s?)$/i;
 // Cursor and page tokens are not secrets.
 const CORE_NOT_SECRET_NAME_RE = /(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$/i;
 const CORE_CARD_RE = /(?<![\w.-])(?:(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011)(?:[ -]?\d{4}){3}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.\d)/g;
-const CORE_BSB_RE = /\bBSB\s*(?:no\.?|number|#)?\s*[:#-]?\s*\d{3}[- ]?\d{3}\b/gi;
-const CORE_ACCOUNT_RE = /\b(?:bank\s+)?(?:account|acct|a\/c)\s*(?:no\.?|num(?:ber)?|#)\s*[:#-]?\s*\d(?:[ -]?\d){5,11}\b/gi;
-const CORE_IBAN_RE = /\bIBAN\s*[:#-]?\s*[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/gi;
-const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?[:#-]?\s*\d{3}[ -]?\d{3}[ -]?\d{2,3}\b/gi;
-const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
-const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?[:#-]?\s*[A-Z]{1,2}\d{6,8}\b/gi;
+const CORE_BSB_RE = /\bBSB\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?\d{3}[- ]?\d{3}\b/gi;
+const CORE_ACCOUNT_RE = /\b(?:bank\s+)?(?:account|acct|a\/c)\s*(?:no\.?|num(?:ber)?|#)\s*(?:[:#-]\s*)?\d(?:[ -]?\d){5,11}\b/gi;
+const CORE_IBAN_RE = /\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/gi;
+const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b/gi;
+const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
+const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b/gi;
 
 function unquote(raw) {
   return (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
@@ -376,21 +414,147 @@ function matchAllSpans(re, text, keep = () => true) {
   return out;
 }
 
+const isAsciiLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiDigit = (c) => c >= 48 && c <= 57;
+// A regex word character (\w without the u flag), for the \b checks the old patterns made.
+const isWordCode = (c) => isAsciiLetter(c) || isAsciiDigit(c) || c === 95;
+const isWordBoundaryBefore = (text, i) => i === 0 || !isWordCode(text.charCodeAt(i - 1));
+
+// Same matches as the old URL-password pattern: for each "://user:password@" tail, the scheme starts at the first
+// letter of the scheme-character run before "://" that has a word boundary before it.
+function urlPasswordMatches(text) {
+  const out = [];
+  let floor = 0;
+  const re = CORE_URL_PASSWORD_TAIL_RE;
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const k = m.index;
+    let r = k;
+    while (r > floor) {
+      const c = text.charCodeAt(r - 1);
+      if (isAsciiLetter(c) || isAsciiDigit(c) || c === 43 || c === 46 || c === 45) r -= 1; // letters, digits, + . -
+      else break;
+    }
+    let p = -1;
+    for (let i = r; i < k; i += 1) {
+      if (isAsciiLetter(text.charCodeAt(i)) && isWordBoundaryBefore(text, i)) { p = i; break; }
+    }
+    if (p < 0) { re.lastIndex = k + 1; continue; }
+    const end = k + m[0].length;
+    out.push({ index: p, 0: text.slice(p, end), 1: m[1] });
+    floor = end;
+  }
+  return out;
+}
+
+// Same matches as the old "name = value" pattern. The name must end at the end of its run of name characters (only a
+// quote, space, ":" or "=" may follow it), so each run is checked once: the secret word must end the run, and the name
+// starts at the first letter with a word boundary before it from which "letter, letters-or-digits, _ or -" segments
+// lead up to the secret word.
+function assignMatches(text) {
+  const out = [];
+  const runRe = CORE_ASSIGN_NAME_RUN_RE;
+  runRe.lastIndex = 0;
+  let run;
+  while ((run = runRe.exec(text)) !== null) {
+    const r = run.index;
+    const e = r + run[0].length;
+    // Where the secret word could start (it must end the run).
+    const wordStarts = [];
+    for (let q = Math.max(r, e - CORE_ASSIGN_WORD_MAX); q < e; q += 1) {
+      if (CORE_ASSIGN_WORD_RE.test(text.slice(q, e))) wordStarts.push(q);
+    }
+    if (!wordStarts.length) continue;
+    const tailRe = CORE_ASSIGN_TAIL_RE;
+    tailRe.lastIndex = e;
+    const tail = tailRe.exec(text);
+    if (!tail) continue;
+    // For each word start q, segments can run back to just after the last "_" or "-" (before q - 1) that is not
+    // followed by a letter.
+    const reach = wordStarts.map((q) => {
+      const sepBefore = q > r && (text[q - 1] === '_' || text[q - 1] === '-');
+      let lastBad = r - 1;
+      if (sepBefore) {
+        for (let i = q - 2; i >= r; i -= 1) {
+          const c = text[i];
+          if ((c === '_' || c === '-') && !isAsciiLetter(text.charCodeAt(i + 1))) { lastBad = i; break; }
+        }
+      }
+      return { q, sepBefore, lastBad };
+    });
+    let p = -1;
+    for (let i = r; i < e && p < 0; i += 1) {
+      if (!isAsciiLetter(text.charCodeAt(i)) || !isWordBoundaryBefore(text, i)) continue;
+      if (reach.some(({ q, sepBefore, lastBad }) => i === q || (i < q && sepBefore && i > lastBad))) p = i;
+    }
+    if (p < 0) continue;
+    const end = e + tail[0].length;
+    out.push({ index: p, 0: text.slice(p, end), 1: text.slice(p, e), 2: tail[1] });
+    runRe.lastIndex = end;
+  }
+  return out;
+}
+
+function pemSpans(text) {
+  const out = [];
+  let searchedFrom = -1;
+  let nextEnd = null; // the first END line at or after searchedFrom, or null when there is none
+  const begin = CORE_PEM_BEGIN_RE;
+  begin.lastIndex = 0;
+  let m;
+  while ((m = begin.exec(text)) !== null) {
+    const bodyStart = m.index + m[0].length;
+    if (searchedFrom < 0 || bodyStart < searchedFrom || (nextEnd && nextEnd.index < bodyStart)) {
+      CORE_PEM_END_RE.lastIndex = bodyStart;
+      const e = CORE_PEM_END_RE.exec(text);
+      nextEnd = e ? { index: e.index, length: e[0].length } : null;
+      searchedFrom = bodyStart;
+    }
+    const end = nextEnd ? nextEnd.index + nextEnd.length : bodyStart;
+    out.push([m.index, end]);
+    begin.lastIndex = end;
+  }
+  return out;
+}
+
+function matchSpans(matches, keep) {
+  const out = [];
+  for (const m of matches) if (keep(m)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
+function passcodePinSpans(text) {
+  const out = [];
+  CORE_PASSCODE_PIN_RE.lastIndex = 0;
+  for (const m of text.matchAll(CORE_PASSCODE_PIN_RE)) {
+    if (!isPasscodePinValue(m[1], Boolean(m[2] || m[3] || m[4]), m[5])) continue;
+    let start = m.index;
+    if (start > 0 && (text[start - 1] === '_' || text[start - 1] === '-')) {
+      const windowStart = Math.max(0, start - 132);
+      const pm = CORE_PASSCODE_PIN_PREFIX_RE.exec(text.slice(windowStart, start));
+      if (pm) start = windowStart + pm.index;
+    }
+    out.push([start, m.index + m[0].length]);
+  }
+  return out;
+}
+
 /** Spans of core (non-patient) content: { reason: [[start, end], ...] }. Patient names and numbers are handled by the tiers. */
 export function findCoreSpans(text) {
   const out = {};
   if (typeof text !== 'string' || !text) return out;
-  const add = (reason, spans) => { if (spans.length) (out[reason] ??= []).push(...spans); };
+  const add = (reason, spans) => { if (spans.length) pushAll((out[reason] ??= []), spans); };
   add(CORE_REASONS.secret, [
-    ...matchAllSpans(CORE_PEM_RE, text),
+    ...pemSpans(text),
     ...matchAllSpans(CORE_PROVIDER_TOKEN_RE, text),
     ...matchAllSpans(CORE_JWT_RE, text),
     ...matchAllSpans(CORE_BEARER_RE, text, m => isSecretValue(m[1], 16)),
     ...matchAllSpans(CORE_AUTH_BEARER_RE, text, m => isSecretValue(m[1], 8)),
-    ...matchAllSpans(CORE_URL_PASSWORD_RE, text, m => isSecretValue(m[1], 3)),
-    ...matchAllSpans(CORE_ASSIGN_RE, text, m => !CORE_NOT_SECRET_NAME_RE.test(m[1]) && isSecretValue(unquote(m[2]), 8)),
+    ...matchSpans(urlPasswordMatches(text), m => isSecretValue(m[1], 3)),
+    ...matchSpans(assignMatches(text), m => !CORE_NOT_SECRET_NAME_RE.test(m[1]) && isSecretValue(unquote(m[2]), 8)),
     ...matchAllSpans(CORE_PROSE_PASSWORD_RE, text, m => isProsePasswordValue(Boolean(m[1]), m[2])),
-    ...matchAllSpans(CORE_PASSCODE_PIN_RE, text, m => isPasscodePinValue(m[1], Boolean(m[2] || m[3] || m[4]), m[5])),
+    ...passcodePinSpans(text),
     ...matchAllSpans(CORE_CLI_SECRET_RE, text, m => { const v = unquote(m[1]); return !v.startsWith('-') && isSecretValue(v, 6); }),
   ]);
   add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => luhnOk(m[0].replace(/\D/g, ''))));
@@ -457,9 +621,44 @@ const PAPERCLIP_NAME_PATTERNS = [
   new RegExp(`\\b${PP_NOT_ID}[A-Z]{2,}\\s*,\\s*[A-Z][a-z'’-]+`, 'g'),
   // d. name labels followed by a capitalised or ALL-CAPS word
   new RegExp(`\\b(?:${PP_LABELS.map(ciPhrase).join('|')})\\b(?:\\s*[:#-]+\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
-  // d (DOB-adjacent). a capitalised word directly before DOB
-  new RegExp(`\\b${PP_CAP_WORD}(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'g'),
+  // d (DOB-adjacent). a capitalised word directly before DOB: see capWordBeforeDobSpans below.
 ];
+// d (DOB-adjacent), read without re-scanning (B3 ReDoS fix). Same matches as the old pattern
+// /\b${PP_CAP_WORD}(?:\s*[,(]\s*|\s+)(?:DOB|D\.O\.B\.?)(?![A-Za-z])/g, which re-read a long run such as
+// "Ab'Ab'Ab'..." from every capital. The word must run to the end of its run of word characters (only a space, comma or
+// bracket may follow it), so the DOB after the run is checked once and the word starts at the first capital in the run
+// that has a word boundary before it and is not an identifier label.
+const PP_WORD_CHAR_RUN_RE = /[a-zA-Z'’-]+/g;
+const PP_NOT_ID_AT_RE = new RegExp(PP_NOT_ID, 'y');
+const PP_DOB_TAIL_RE = new RegExp(`(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'y');
+function capWordBeforeDobSpans(text) {
+  const spans = [];
+  const runRe = PP_WORD_CHAR_RUN_RE;
+  runRe.lastIndex = 0;
+  let run;
+  while ((run = runRe.exec(text)) !== null) {
+    const r = run.index;
+    const e = r + run[0].length;
+    if (e - r < 2) continue;
+    PP_DOB_TAIL_RE.lastIndex = e;
+    const tail = PP_DOB_TAIL_RE.exec(text);
+    if (!tail) continue;
+    let p = -1;
+    for (let i = r; i <= e - 2; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c < 65 || c > 90 || !isWordBoundaryBefore(text, i)) continue;
+      PP_NOT_ID_AT_RE.lastIndex = i;
+      if (!PP_NOT_ID_AT_RE.test(text)) continue;
+      p = i;
+      break;
+    }
+    if (p < 0) continue;
+    const end = e + tail[0].length;
+    spans.push([p, end]);
+    runRe.lastIndex = end;
+  }
+  return spans;
+}
 const PAPERCLIP_CAP_RUN_RE = new RegExp(
   `${PP_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_WORD})+`,
   'g',
@@ -596,7 +795,8 @@ function isPaperclipStopword(word) {
 
 function paperclipNameSpans(text) {
   const spans = [];
-  for (const rx of PAPERCLIP_NAME_PATTERNS) spans.push(...findSpans(rx, text));
+  for (const rx of PAPERCLIP_NAME_PATTERNS) pushAll(spans, findSpans(rx, text));
+  pushAll(spans, capWordBeforeDobSpans(text));
   for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
     // e. two or more capitalised words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
@@ -699,7 +899,7 @@ function evaluateText(text, tier, spec) {
         ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
       ];
       const readNames = findSpans(c.patientNameRe, vt);
-      prox.push(...mapViewSpans([
+      pushAll(prox, mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
         ...findProximitySpans(broadUmrns, paperclipNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
         ...findProximitySpans(umrnSpans, paperclipLowerLabelSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
@@ -708,7 +908,7 @@ function evaluateText(text, tier, spec) {
     }
     if (prox.length) {
       reasons.push(PAPERCLIP_REASON);
-      spans.push(...prox);
+      pushAll(spans, prox);
     }
   }
 
@@ -722,7 +922,7 @@ function evaluateText(text, tier, spec) {
     if (umrnSpans.length) {
       if (!c.requireBothInReadTier) {
         reasons.push('read_umrn_and_name');
-        spans.push(...umrnSpans);
+        pushAll(spans, umrnSpans);
       } else {
         const nameSpans = findSpans(c.patientNameRe, text);
         // Owner's rule (10 Dec 2026): a UMRN/MRN next to a likely patient name is masked, labelled or not. The
@@ -738,11 +938,11 @@ function evaluateText(text, tier, spec) {
             ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
           ];
           if (!viewUmrns.length) continue;
-          prox.push(...mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS), view.map, text.length));
+          pushAll(prox, mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS), view.map, text.length));
         }
         if (prox.length) {
           reasons.push('read_umrn_and_name');
-          spans.push(...prox);
+          pushAll(spans, prox);
         }
       }
     }
@@ -751,7 +951,7 @@ function evaluateText(text, tier, spec) {
   if (coreTier) {
     for (const [reason, found] of Object.entries(findCoreSpans(text))) {
       reasons.push(reason);
-      spans.push(...found);
+      pushAll(spans, found);
     }
   }
 
@@ -761,7 +961,7 @@ function evaluateText(text, tier, spec) {
       const found = findSpans(pat.re, text);
       if (found.length) {
         reasons.push(pat.id);
-        spans.push(...found);
+        pushAll(spans, found);
       }
     }
     for (const rule of c.cooccurrenceRules) {
@@ -771,7 +971,7 @@ function evaluateText(text, tier, spec) {
       const prox = findProximitySpans(aSpans, bSpans, rule.proximityChars);
       if (prox.length) {
         reasons.push(rule.id);
-        spans.push(...prox);
+        pushAll(spans, prox);
       }
     }
   }

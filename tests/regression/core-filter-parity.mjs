@@ -28,6 +28,7 @@ export const MUST_FLAG = [
   ['prose_passcode', 'Pass' + 'code: ' + '482' + '193'],
   ['prose_pin', 'P' + 'IN: ' + '48' + '21'],
   ['auth_bearer', 'Authori' + 'zation: Bear' + 'er ' + 'm7KpQ2vX9' + 'rL4wN8zB3cF'],
+  ['auth_bearer_short', 'Authori' + 'zation: Bear' + 'er ' + 'Ab12Cd' + '34Ef'],
   ['jwt', `session ${jwt}`],
   ['card', 'Card 4111 1111 1111 1111 exp 12/29'],
   ['tfn', 'TFN 123 456 782'],

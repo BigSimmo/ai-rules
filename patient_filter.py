@@ -395,7 +395,8 @@ _CORE_REFERENCE_VALUE_RE = re.compile(
     r'|^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_',
     re.I | _A,
 )
-_CORE_PEM_RE = re.compile(r'-----BEGIN (?:[A-Z0-9]{1,20} ){0,5}PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9]{1,20} ){0,5}PRIVATE KEY-----)?', _A)
+_CORE_PEM_BEGIN_RE = re.compile(r'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----', _A)
+_CORE_PEM_END_RE = re.compile(r'-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----', _A)
 _CORE_PROVIDER_TOKEN_RE = re.compile(
     r'(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}'
     r'|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}'
@@ -418,10 +419,11 @@ _CORE_PROSE_PASSWORD_RE = re.compile(
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_RE = re.compile(
-    r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){0,4}(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
+    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
     r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
     re.I | _A,
 )
+_CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
 _CORE_CLI_SECRET_RE = re.compile(
     r'--(?:password|pass[-_]?phrase|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)'
     r'("(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[\s.,;:?)\],;"\'`<>]|\Z)|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
@@ -517,6 +519,41 @@ def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list
     return [(m.start(), m.end()) for m in regex.finditer(text) if m.end() > m.start() and keep(m)]
 
 
+def _pem_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    searched_from = -1
+    next_end: tuple[int, int] | None = None
+    pos = 0
+    while True:
+        m = _CORE_PEM_BEGIN_RE.search(text, pos)
+        if not m:
+            break
+        body_start = m.end()
+        if searched_from < 0 or body_start < searched_from or (next_end is not None and next_end[0] < body_start):
+            em = _CORE_PEM_END_RE.search(text, body_start)
+            next_end = (em.start(), em.end()) if em else None
+            searched_from = body_start
+        end = next_end[1] if next_end is not None else body_start
+        out.append((m.start(), end))
+        pos = end
+    return out
+
+
+def _passcode_pin_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for m in _CORE_PASSCODE_PIN_RE.finditer(text):
+        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), m.group(5)):
+            continue
+        start = m.start()
+        if start > 0 and text[start - 1] in ('_', '-'):
+            window_start = max(0, start - 132)
+            pm = _CORE_PASSCODE_PIN_PREFIX_RE.search(text[window_start:start])
+            if pm:
+                start = window_start + pm.start()
+        out.append((start, m.end()))
+    return out
+
+
 def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     """Spans of core (non-patient) content by reason. Patient names and numbers are handled by the tiers."""
     out: dict[str, list[tuple[int, int]]] = {}
@@ -528,7 +565,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
             out.setdefault(reason, []).extend(spans)
 
     add(CORE_REASONS['secret'], (
-        _match_spans(_CORE_PEM_RE, text)
+        _pem_spans(text)
         + _match_spans(_CORE_PROVIDER_TOKEN_RE, text)
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
@@ -536,7 +573,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_URL_PASSWORD_RE, text, lambda m: _is_secret_value(m.group(1), 3))
         + _match_spans(_CORE_ASSIGN_RE, text, lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
         + _match_spans(_CORE_PROSE_PASSWORD_RE, text, lambda m: _is_prose_password_value(bool(m.group(1)), m.group(2)))
-        + _match_spans(_CORE_PASSCODE_PIN_RE, text, lambda m: _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), m.group(5)))
+        + _passcode_pin_spans(text)
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))

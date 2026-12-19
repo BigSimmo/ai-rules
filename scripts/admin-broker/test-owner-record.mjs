@@ -58,10 +58,16 @@ t('the old quote path still works for a routine request', () => {
 t('a valid signed record approves a held request, and it runs once', () => {
   const r = file(HELD);
   assert.ok(byRecord(r, issue(r)).ok);
+  // The broker runs one command per pass, and an earlier test left a routine request approved; directory order
+  // decides which runs first. Keep passing until this request has run, then check it ran once and never again.
   const ran = [];
-  const out = m.runApproved({ key: null, exec: c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }, env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  const pass1 = () => m.runApproved({ key: null, exec: c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }, env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  let out;
+  for (let i = 0; i < 5 && !out; i++) out = pass1();
+  assert.ok(out, 'held request never ran');
   assert.equal(out.ran, true);
-  assert.deepEqual(ran, [HELD]);
+  assert.equal(ran.filter(c => c === HELD).length, 1);
+  assert.equal(pass1(), undefined, 'a used approval must not run again');
 });
 t('a valid card record (yes, matching question) approves a routine-class request; a card for a held (hard-line) request is refused', () => {
   const r = file(ROUTINE);
@@ -124,6 +130,32 @@ t('self-approval is refused: record taken by, or signed under a key named for, t
   writeFileSync(keysFile, JSON.stringify({ 'owner-key': owner.raw }));
   const r3 = file(HELD, 'codex');
   refused(m.approveByRecord(r3.id, { requestSha256: r3.requestSha256, record: issue(r3), by: 'codex', env }), /self-approval/);
+});
+t('a record approval whose approving agent is the requester is refused when the broker runs it', () => {
+  const r = file(HELD, 'codex');
+  const rec = issue(r);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, 'codex', { env, now: NOW }), /self-approval/);
+  assert.match(m.recordProblem(rec, r.request, r.requestSha256, '', { env, now: NOW }), /--by/);
+  assert.equal(m.recordProblem(rec, r.request, r.requestSha256, 'second-agent', { env, now: NOW }), '');
+  assert.ok(byRecord(r, rec).ok);
+  const f = path.join(base.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  const a = JSON.parse(readFileSync(f, 'utf8'));
+  a.by = 'Codex'; writeFileSync(f, JSON.stringify(a));
+  const out = m.runApproved({ key: null, exec: () => assert.fail('must not run'), env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /self-approval/);
+});
+t('expires_at with a +08:00 or +0800 offset is stored as the correct instant and accepted while valid', () => {
+  const local = ms => iso(ms + 8 * 3_600_000).replace('Z', '+08:00');
+  for (const fmt of [local, ms => local(ms).replace('+08:00', '+0800')]) {
+    const r = file(HELD);
+    const exp = Math.floor((NOW + 5 * 60_000) / 1000) * 1000;
+    const rec = issue(r, { expires_at: fmt(exp) });
+    const res = byRecord(r, rec, { now: NOW });
+    assert.ok(res.ok, res.reason);
+    assert.equal(res.expires, exp);
+    assert.equal(JSON.parse(readFileSync(path.join(base.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), 'utf8')).expires, exp);
+  }
 });
 t('no key file means nothing verifies; keys never come from the repo', () => {
   const r = file(HELD);
