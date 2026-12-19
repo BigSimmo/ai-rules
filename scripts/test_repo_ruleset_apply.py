@@ -124,6 +124,43 @@ class RulesetApplyTests(unittest.TestCase):
             self.assertIn("deleted", self.run_with(fake, R.undo, "demo-new", d))
         self.assertEqual(fake.rulesets["demo-new"], [])
 
+    def test_apply_undo_apply_undo_created_path(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            self.assertIn("deleted", self.run_with(fake, R.undo, "demo-new", d))
+            self.assertFalse((Path(d) / "demo-new.json").exists())
+            self.assertEqual(len(list(Path(d).glob("demo-new.undone-*.json"))), 1)
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            second_id = fake.rulesets["demo-new"][0]["id"]
+            msg = self.run_with(fake, R.undo, "demo-new", d)
+            self.assertIn("deleted " + str(second_id), msg)
+            self.assertNotIn("FAILED", msg)
+            self.assertEqual(len(list(Path(d).glob("demo-new.undone-*.json"))), 2)
+        self.assertEqual(fake.rulesets["demo-new"], [])
+
+    def test_apply_undo_apply_undo_update_path(self):
+        fake = FakeGh({"demo-old": [dict(OLD)]})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            self.assertIn("restored 7", self.run_with(fake, R.undo, "demo-old", d))
+            self.assertEqual(fake.rulesets["demo-old"][0], OLD)
+            self.assertFalse((Path(d) / "demo-old.json").exists())
+            fake.rulesets["demo-old"][0]["enforcement"] = "evaluate"  # drift between runs
+            drifted = dict(fake.rulesets["demo-old"][0])
+            self.run_with(fake, R.apply, "demo-old", False, d)
+            self.assertIn("restored 7", self.run_with(fake, R.undo, "demo-old", d))
+            self.assertEqual(fake.rulesets["demo-old"][0], drifted)
+
+    def test_failed_undo_keeps_backup(self):
+        fake = FakeGh({"demo-new": []})
+        with tempfile.TemporaryDirectory() as d:
+            self.run_with(fake, R.apply, "demo-new", False, d)
+            with mock.patch.object(R, "gh", mock.Mock(return_value=(1, "boom"))):
+                self.assertIn("FAILED", R.undo("demo-new", d))
+            self.assertTrue((Path(d) / "demo-new.json").exists())
+            self.assertEqual(list(Path(d).glob("*.undone-*")), [])
+
     def test_bad_repo_names_rejected(self):
         fake = FakeGh({})
         with tempfile.TemporaryDirectory() as d:

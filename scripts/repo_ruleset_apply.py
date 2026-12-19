@@ -12,6 +12,7 @@ deletion or non-fast-forward, no bypass actors, GitGuardian required.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +57,12 @@ def _save(backup_dir: str, repo: str, data: dict) -> None:
     f.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _consume(f: Path) -> None:
+    """After a fully successful undo, retire the backup (kept for audit, never deleted) so the next apply saves a fresh one."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    f.rename(f.with_name(f"{f.stem}.undone-{stamp}.json"))
+
+
 def apply(repo: str, dry: bool, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
     if not _valid_repo(repo):
         return f"{repo!r}: invalid repo name"
@@ -88,8 +95,12 @@ def undo(repo: str, backup_dir: str = DEFAULT_BACKUP_DIR) -> str:
     saved = json.loads(f.read_text(encoding="utf-8"))
     if "created_id" in saved:
         rc, out = gh(f"repos/{OWNER}/{repo}/rulesets/{saved['created_id']}", "-X", "DELETE")
+        if not rc:
+            _consume(f)
         return f"{repo}: {'FAILED ' + out.strip()[:120] if rc else 'undone (deleted ' + str(saved['created_id']) + ')'}"
     rc, out = gh(f"repos/{OWNER}/{repo}/rulesets/{saved['id']}", "-X", "PUT", body={k: saved[k] for k in WRITABLE if k in saved})
+    if not rc:
+        _consume(f)
     return f"{repo}: {'FAILED ' + out.strip()[:120] if rc else 'undone (restored ' + str(saved['id']) + ')'}"
 
 
