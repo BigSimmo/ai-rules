@@ -7,7 +7,7 @@
     "sha256": "c33138ee80e19341f4993a17a73c6e45cab0d9add9947648ebf88859de25659f",
     "core_sha256": "47fbc16e6b89356bb081cce985ac8bc5b6770cc0c14036f7f7800bf25c6fb3ba",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "8ae31122d25aaa6de9026af9da41ff9c9be82d2608231b96e77bdab91294f4e0",
+    "detail_sha256": "70aa3573e7736c23f998f120a53bdce1c84dec090d13021704b9eb471661737d",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "8ae31122d25aaa6de9026af9da41ff9c9be82d2608231b96e77bdab91294f4e0"
+      "sha256": "70aa3573e7736c23f998f120a53bdce1c84dec090d13021704b9eb471661737d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1162,10 +1162,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "f04036a9233e7cd5d92429a144f1681a5b154c7be6e42f5895df36fffe48f93c",
+    "approved_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
     "reviewed_private_sections_sha256": {
-      "core": "988852af4fc544e356cdeaf60e94f3e42007ecb7edf1488770c82bad7f436c4c",
-      "detail": "8ae31122d25aaa6de9026af9da41ff9c9be82d2608231b96e77bdab91294f4e0"
+      "core": "75535e812ced8d0b5c96aa5d40cb69fe71662ef8ff5392471a0db4a9f119b1f1",
+      "detail": "70aa3573e7736c23f998f120a53bdce1c84dec090d13021704b9eb471661737d"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1180,7 +1180,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "b786900f1aee079a31f75326f7f4064d20b212bd2b582fbb327c02a9f15a528a",
+      "public/shared-working-rules.md": "f04036a9233e7cd5d92429a144f1681a5b154c7be6e42f5895df36fffe48f93c",
       "public/shared-context-and-memory.md": "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0"
     },
     "repair_review_20261017": {
