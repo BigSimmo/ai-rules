@@ -28,6 +28,23 @@ OKC = [comment(f"REVIEW: APPROVE {SHA}")]
 
 
 class Tests(unittest.TestCase):
+    def test_advisory_check_conclusions(self):
+        cases = (
+            ("cubic", "completed", "neutral", True),
+            ("Cubic \u00b7 AI code reviewer", "completed", "neutral", True),
+            ("GitGuardian Security Checks", "completed", "neutral", False),
+            ("cubic-lookalike", "completed", "neutral", False),
+            ("cubic", "completed", "failure", False),
+            ("cubic", "completed", "cancelled", False),
+            ("cubic", "completed", "timed_out", False),
+            ("cubic", "completed", "action_required", False),
+            ("cubic", "in_progress", "neutral", False),
+        )
+        for name, status, conclusion, expected in cases:
+            with self.subTest(name=name, status=status, conclusion=conclusion):
+                run = {"name": name, "status": status, "conclusion": conclusion}
+                self.assertEqual(aam.checks_green([*GREEN, run], {})[0], expected)
+
     def test_parse_and_sha(self):
         self.assertEqual(aam.parse_approval(f"looks good\nREVIEW: APPROVE {SHA.upper()}\n"), SHA)
         self.assertIsNone(aam.parse_approval(f"please REVIEW: APPROVE {SHA}"))
