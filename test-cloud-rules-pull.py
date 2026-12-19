@@ -1,0 +1,140 @@
+"""Offline tests for scripts/cloud-rules-pull.sh: local git remote plus a stub of the GitHub API."""
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SH = ROOT / 'scripts' / 'cloud-rules-pull.sh'
+sys.path.insert(0, str(ROOT / 'scripts'))
+import importlib.util
+spec = importlib.util.spec_from_file_location('crm', ROOT / 'scripts' / 'cloud-rules-manifest.py')
+crm = importlib.util.module_from_spec(spec); spec.loader.exec_module(crm)
+
+REPO = 'Owner/rules'
+STUB = {}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        prefix = f'/repos/{REPO}/'
+        body = STUB.get(path[len(prefix):]) if path.startswith(prefix) else None
+        if body is None:
+            self.send_response(404); self.end_headers(); return
+        data = json.dumps(body).encode()
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+def git(cwd, *a):
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+    return subprocess.run(['git', *a], cwd=cwd, check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+class PullTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.work = self.tmp / 'work'
+        (self.work / 'scripts').mkdir(parents=True)
+        for rel in crm.INSTALL_SET:
+            (self.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / rel).write_text(f'rule text for {rel} v1\n')
+        shutil.copy(ROOT / 'scripts' / 'cloud-rules-manifest.py', self.work / 'scripts')
+        git(self.work, 'init', '-q', '-b', 'main'); git(self.work, 'add', '-A'); git(self.work, 'commit', '-qm', 'v1')
+        self.state = self.tmp / 'state'; self.target = self.tmp / 'target'
+        self.publish()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def publish(self, prs=True, verified=False, manifest=None, tip=None):
+        sha = git(self.work, 'rev-parse', 'HEAD')
+        STUB.clear()
+        STUB['branches/main'] = {'commit': {'sha': tip or sha}}
+        STUB[f'commits/{sha}'] = {'commit': {'verification': {'verified': verified}}}
+        STUB[f'commits/{sha}/pulls'] = [{'number': 7, 'merged_at': '2026-12-19T00:00:00Z', 'base': {'ref': 'main'}}] if prs else []
+        m = manifest or crm.build(self.work)['manifest_sha256']
+        STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}', 'creator': {'login': 'github-actions[bot]'}}]}
+        return sha
+
+    def run_sh(self, *args):
+        env = dict(os.environ, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
+                   CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
+                   CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
+        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=env)
+
+    def receipt(self):
+        return json.loads((self.state / 'receipt.json').read_text())
+
+    def test_install_receipt_unchanged_and_status(self):
+        sha = self.publish()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        rc = self.receipt()
+        self.assertEqual((rc['status'], rc['commit'], rc['host']), ('installed', sha, 'testhost'))
+        self.assertEqual(len(rc['files']), len(crm.INSTALL_SET))
+        self.assertEqual(rc['verification']['merged_prs'], '7')
+        self.assertEqual(self.run_sh().returncode, 0); self.assertEqual(self.receipt()['status'], 'unchanged')
+        s = self.run_sh('--status'); self.assertEqual(s.returncode, 0, s.stdout); self.assertIn('FRESH', s.stdout)
+
+    def test_new_commit_backs_up_and_undo_restores_and_holds(self):
+        self.publish(); self.run_sh()
+        (self.work / 'core.md').write_text('core v2\n'); git(self.work, 'commit', '-qam', 'v2'); self.publish()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+        self.assertEqual(self.run_sh('--undo').returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.run_sh(); self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')  # held
+        self.assertEqual(self.receipt()['status'], 'held')
+        self.assertEqual(self.run_sh('--status').returncode, 1)
+        self.run_sh('--resume'); self.run_sh()
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+
+    def refused(self, why):
+        before = sorted(p.name for p in self.target.rglob('*') if p.is_file()) if self.target.exists() else []
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn(why, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'refused')
+        self.assertEqual(before, sorted(p.name for p in self.target.rglob('*') if p.is_file()) if self.target.exists() else [])
+
+    def test_refuses_manifest_mismatch(self):
+        self.publish(manifest='0' * 64); self.refused('manifest mismatch')
+
+    def test_refuses_missing_status(self):
+        sha = self.publish(); STUB[f'commits/{sha}/status'] = {'statuses': []}; self.refused('no successful cloud-rules/manifest status')
+        # a status posted by anyone other than the Actions bot is ignored
+        st = STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': 'manifest x', 'creator': {'login': 'someone'}}]}
+        self.refused('no successful cloud-rules/manifest status')
+
+    def test_refuses_direct_unsigned_push(self):
+        self.publish(prs=False, verified=False); self.refused('no merged pull request and no verified signature')
+
+    def test_accepts_signed_without_pr(self):
+        self.publish(prs=False, verified=True); self.assertEqual(self.run_sh().returncode, 0)
+
+    def test_refuses_when_not_tip_of_main(self):
+        self.publish(tip='f' * 40); self.refused('not the tip of main')
+
+    def test_status_without_receipt_is_stale(self):
+        self.assertEqual(self.run_sh('--status').returncode, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

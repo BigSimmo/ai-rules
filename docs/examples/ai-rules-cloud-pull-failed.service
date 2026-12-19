@@ -1,0 +1,9 @@
+# /etc/systemd/system/ai-rules-cloud-pull-failed.service
+# Runs when a pull fails. Replace the echo with the host's own alert route (for example a Paperclip
+# comment through the host's existing MCP/API credentials, or the one-way Telegram pager for urgent only).
+[Unit]
+Description=Report a failed shared-rules pull
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "ai-rules pull failed on $(hostname); see: journalctl -u ai-rules-cloud-pull -n 50; receipt: /var/lib/ai-rules-cloud/receipt.json" | systemd-cat -t ai-rules-cloud -p err'
