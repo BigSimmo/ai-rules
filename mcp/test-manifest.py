@@ -34,11 +34,9 @@ EXPECTED_CLIENTS = {
     "hermes_cloud",
     "openclaw",
     "dot",
-    "gemini_cli",
-    "copilot_cli",
 }
 
-PC_CLIENTS = {"claude_code", "codex", "antigravity", "grok", "hermes_local", "gemini_cli", "copilot_cli"}
+PC_CLIENTS = {"claude_code", "codex", "antigravity", "grok", "hermes_local"}
 
 Q258_KEEP_LIST = [
     "clinical-rag",
@@ -85,6 +83,7 @@ class TestMcpManifest(unittest.TestCase):
         self.assertEqual(set(self.manifest["clients"].keys()), EXPECTED_CLIENTS)
         self.assertEqual(set(self.ledger["clients"].keys()), EXPECTED_CLIENTS)
         self.assertEqual(self.ledger["client_count"], len(EXPECTED_CLIENTS))
+        self.assertEqual(set(self.manifest["retired_clients"]), {"gemini_cli", "copilot_cli"})
         self.assertTrue(self.manifest["invariants"]["zero_secrets_policy"])
         self.assertTrue(self.manifest["invariants"]["antigravity_config_json_no_hand_edit"])
         self.assertEqual(self.manifest["invariants"]["wa_health_mailbox_mode"], "draft-only")
@@ -219,8 +218,8 @@ class TestCheckMcpDrift(unittest.TestCase):
         write_toml(".codex/config.toml", manifest["clients"]["codex"])
         write_json(".gemini/config/mcp_config.json", {"mcpServers": json_servers(manifest["clients"]["antigravity"])})
         write_toml(".grok/config.toml", manifest["clients"]["grok"])
-        write_json(".gemini/settings.json", {"mcpServers": json_servers(manifest["clients"]["gemini_cli"])})
-        write_json(".copilot/mcp-config.json", {"mcpServers": json_servers(manifest["clients"]["copilot_cli"])})
+        write_json(".gemini/settings.json", {"mcpServers": json_servers(manifest.get("retired_clients", manifest["clients"])["gemini_cli"])})
+        write_json(".copilot/mcp-config.json", {"mcpServers": json_servers(manifest.get("retired_clients", manifest["clients"])["copilot_cli"])})
 
         hermes_p = home / "AppData/Local/hermes/config.yaml"
         hermes_p.parent.mkdir(parents=True, exist_ok=True)

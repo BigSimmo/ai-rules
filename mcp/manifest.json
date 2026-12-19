@@ -1393,7 +1393,9 @@
         "b3_supermemory": "1 active writer (authenticated MCP with explicit namespace)",
         "b4_sign_in_loop_risk": "requires Clinical RAG private key at S2; all outputs store/send-tier filtered"
       }
-    },
+    }
+  },
+  "retired_clients": {
     "gemini_cli": {
       "id": "gemini_cli",
       "display_name": "Gemini CLI",

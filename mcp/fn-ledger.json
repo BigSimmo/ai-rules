@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-18",
-  "manifest_sha256": "74de03f27369ff8f13cf6cbeb847f557b3cb6315e59026f2bdd70e013e840cc7",
+  "manifest_sha256": "d2cf16be1256afba17dd236d5433a8c17de2b199e01ba1f64aaa7517207a0884",
   "publish_targets": [
     "edge-hub"
   ],
@@ -12,7 +12,7 @@
     "chrome-devtools-mcp",
     "colab-mcp"
   ],
-  "client_count": 10,
+  "client_count": 8,
   "tool_count": 45,
   "dual_writer_alerts": [],
   "clients": {
@@ -194,48 +194,6 @@
       },
       "pending_prune_count": 1
     },
-    "copilot_cli": {
-      "display_name": "GitHub Copilot CLI",
-      "host_type": "pc",
-      "write_method": "audit-only",
-      "core_tools": [
-        "clinical-rag",
-        "colab-headless",
-        "estate-heal",
-        "gh-cli",
-        "outlook-local",
-        "search-everywhere",
-        "supermemory"
-      ],
-      "on_demand_tools": [
-        "agentvault",
-        "browser-use",
-        "chrome-devtools-mcp",
-        "colab-mcp",
-        "context7",
-        "paperclip",
-        "pc-monitor"
-      ],
-      "off_tools": [
-        "figma",
-        "github-mcp-server",
-        "playwright",
-        "supabase",
-        "supermemory-docs",
-        "vercel",
-        "wispr-flow"
-      ],
-      "supermemory_writer_target": "mcp:supermemory",
-      "supermemory_dual_writer_violation": false,
-      "keep_list_q258_coverage": {
-        "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742)",
-        "paperclip": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
-        "chrome-devtools-mcp": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
-        "colab-mcp": "absent from ~/.copilot/mcp-config.json at 2026-12-17 audit (on-demand Q258 preserved by re-adding when needed)"
-      },
-      "pending_prune_count": 0
-    },
     "dot": {
       "display_name": "Dot (OpenAI Vendor Cloud + own-account PC door)",
       "host_type": "vendor-cloud",
@@ -278,54 +236,6 @@
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"
       },
       "pending_prune_count": 1
-    },
-    "gemini_cli": {
-      "display_name": "Gemini CLI",
-      "host_type": "pc",
-      "write_method": "audit-only",
-      "core_tools": [
-        "clinical-rag",
-        "colab-headless",
-        "edge-hub",
-        "estate-heal",
-        "gh-cli",
-        "hermes",
-        "notion",
-        "outlook-local",
-        "paperclip",
-        "supermemory"
-      ],
-      "on_demand_tools": [
-        "agentvault",
-        "browser-use",
-        "chrome-devtools-mcp",
-        "cloudflare",
-        "colab-mcp",
-        "composio",
-        "context7",
-        "pc-monitor",
-        "railway",
-        "zotero"
-      ],
-      "off_tools": [
-        "figma",
-        "github-mcp-server",
-        "playwright",
-        "supabase",
-        "supermemory-docs",
-        "vercel",
-        "wispr-flow"
-      ],
-      "supermemory_writer_target": "mcp:supermemory",
-      "supermemory_dual_writer_violation": false,
-      "keep_list_q258_coverage": {
-        "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742 bridge; config checked 13 Dec 2026 by Claude Code on the PC; same bridge as Claude Code, live OK)",
-        "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
-      },
-      "pending_prune_count": 0
     },
     "grok": {
       "display_name": "Grok CLI",
@@ -567,8 +477,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -589,8 +497,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local",
         "openclaw"
@@ -610,8 +516,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -629,9 +533,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -651,7 +553,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local"
@@ -668,8 +569,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -689,8 +588,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -709,7 +606,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -728,9 +624,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -765,7 +659,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -786,8 +679,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -818,9 +709,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -837,8 +726,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local"
@@ -858,9 +745,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -877,7 +762,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "hermes_cloud",
         "hermes_local"
       ],
@@ -1045,7 +929,6 @@
         "claude_code",
         "codex",
         "dot",
-        "gemini_cli",
         "hermes_cloud",
         "hermes_local",
         "openclaw"
@@ -1094,8 +977,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -1118,15 +999,12 @@
         "claude_code",
         "codex",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
         "openclaw"
       ],
-      "on_demand_clients": [
-        "copilot_cli"
-      ],
+      "on_demand_clients": [],
       "off_clients": []
     },
     "parallel-search": {
@@ -1159,8 +1037,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
@@ -1182,9 +1058,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1202,7 +1076,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local"
@@ -1219,7 +1092,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "grok",
         "hermes_local"
       ],
@@ -1272,9 +1144,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1291,9 +1161,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1314,9 +1182,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1349,9 +1215,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1370,9 +1234,7 @@
         "antigravity",
         "claude_code",
         "codex",
-        "copilot_cli",
         "dot",
-        "gemini_cli",
         "grok",
         "hermes_cloud",
         "hermes_local",
@@ -1390,7 +1252,6 @@
         "antigravity",
         "claude_code",
         "codex",
-        "gemini_cli",
         "grok",
         "hermes_local"
       ],
