@@ -90,7 +90,18 @@ def scan_text(text, patient_check, spec, hits):
     if non_public_host(text):
         hits.add('non-public-host')
     # Never provide source_path: the shared filter's synthetic-fixture allowlist does not apply here.
-    if patient_check(text, spec=spec)['blocked']:
+    add_filter_hits(patient_check(text, spec=spec), hits)
+
+
+def add_filter_hits(result, hits):
+    # The shared filter also reports secrets; those are a token hit here. Any other reason, or a block with no
+    # stated reason, stays a patient-data hit so nothing the filter blocks is let through.
+    if not result['blocked']:
+        return
+    reasons = set(result.get('reasons') or ())
+    if 'secret' in reasons:
+        hits.add('token')
+    if not reasons or reasons - {'secret'}:
         hits.add('patient-data')
 
 
@@ -131,8 +142,8 @@ def scan(base, head, patient_check, spec):
         scan_text(name, patient_check, spec, hits)
         if decoded_name != name:
             scan_text(decoded_name, patient_check, spec, hits)
-        if '_' in decoded_name and patient_check(decoded_name.replace('_', ' '), spec=spec)['blocked']:
-            hits.add('patient-data')
+        if '_' in decoded_name:
+            add_filter_hits(patient_check(decoded_name.replace('_', ' '), spec=spec), hits)
         if (CONTROLS.search(decoded_name) or any(c in decoded_name for c in '\r\n\t\f')
                 or mode not in (b'100644', b'100755')
                 or PurePosixPath(decoded_name).suffix.lower()[1:] in OPAQUE_SUFFIXES):
