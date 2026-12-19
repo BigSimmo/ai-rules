@@ -192,7 +192,7 @@ class RulesetApplyTests(unittest.TestCase):
     def test_dot_and_dash_leading_repo_names_refused(self):
         for bad in [".", "..", "-x", "--dry-run", "-"]:
             self.assertFalse(R._valid_repo(bad), bad)
-        for good in ["agent-estate", "ai-rules", "a.b_c-d"]:
+        for good in ["agent-estate", "ai-rules", "a.b_c-d", ".github", ".github-private"]:
             self.assertTrue(R._valid_repo(good), good)
 
     def test_dash_leading_repo_never_reaches_gh(self):
