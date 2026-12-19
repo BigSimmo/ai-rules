@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
+import { buildRoutingDirective, evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
 
 // 1. Positive triggers
 for (const text of [
@@ -103,16 +103,34 @@ assert.ok(agyOut.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('<pape
 
 const claudeOut = await handleEvent('claude', JSON.stringify({ prompt: 'Delegate this to openclaw-local' }));
 assert.equal(claudeOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
-assert.ok(claudeOut.hookSpecificOutput?.additionalContext?.includes('paperclip-handoff.mjs'));
-assert.match(claudeOut.hookSpecificOutput.additionalContext, /Paperclip schedules the assignment wake/);
+assert.match(claudeOut.hookSpecificOutput.additionalContext, /Paperclip schedules assignment wakes for supported active seats/);
+for (const platform of ['win32', 'linux', 'darwin']) {
+  const directive = buildRoutingDirective('trigger:peer_delegation', platform, () => true);
+  assert.match(directive, /Use the configured Paperclip MCP/);
+  assert.match(directive, /Paperclip schedules assignment wakes for supported active seats\./);
+  assert.doesNotMatch(directive, /wakes the assignee/);
+  if (platform === 'win32') {
+    assert.match(directive, /On Josh's Windows PC only, the local fallback is .*paperclip-handoff\.mjs/);
+  } else {
+    assert.doesNotMatch(directive, /Windows PC only|paperclip-handoff\.mjs/);
+  }
+}
+
+const otherWindows = buildRoutingDirective('trigger:peer_delegation', 'win32', () => false);
+assert.match(otherWindows, /Use the configured Paperclip MCP/);
+assert.doesNotMatch(otherWindows, /paperclip-handoff\.mjs|Windows PC only/);
 
 const claudeSkip = await handleEvent('claude', JSON.stringify({ prompt: 'Fix README typo' }));
 assert.deepEqual(claudeSkip, { continue: true, suppressOutput: true });
 
 const codexOut = await handleEvent('codex', JSON.stringify({ prompt: 'Get a second opinion on this PR' }));
 assert.equal(codexOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
-assert.ok(codexOut.hookSpecificOutput?.additionalContext?.includes('grokbot (research)'));
-assert.ok(!codexOut.hookSpecificOutput?.additionalContext?.includes('skip paused grokbot'));
+const codexDirective = codexOut.hookSpecificOutput.additionalContext;
+assert.match(codexDirective, /Crosswalk is retired\. Do not use it\./);
+assert.doesNotMatch(codexDirective, /use Crosswalk while Paperclip is down|posts reaching Grok Bot/);
+assert.doesNotMatch(codexDirective, /^Active roster.*\bgrokbot\b/im);
+assert.match(codexDirective, /Grok Bot's headless Paperclip seat is paused\./);
+assert.match(codexDirective, /Grok CLI is a separate interactive local client\./);
 
 const codexSkip = await handleEvent('codex', JSON.stringify({ prompt: 'Run unit tests' }));
 assert.equal(codexSkip, null);

@@ -3,7 +3,7 @@
  * Cross-agent UserPromptSubmit / PreInvocation Paperclip auto-routing hook (v1).
  * Zero network calls, zero LLM calls, zero raw prompt logging. Fails open cleanly.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { checkPatientData } from '../patient-filter.mjs';
 
@@ -100,13 +100,18 @@ export function evaluateRouting(text, meta = {}) {
   return { trigger: false, reason: 'skip:no_cross_agent_signal' };
 }
 
-export function buildRoutingDirective(reason) {
+export function buildRoutingDirective(reason, platform = process.platform, hasHelper = existsSync) {
+  const handoff = 'C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs';
+  const pcFallback = platform === 'win32' && hasHelper(handoff)
+    ? ' On Josh\'s Windows PC only, the local fallback is `node ' + handoff + ' handoff --from <you> --to <peer> --issue <id> --comment "..."`.'
+    : '';
   return [
     `<paperclip-routing v="1" reason="${reason}">`,
-    'Advisory only. Keep any Paperclip action within the request and existing authority. Paperclip holds every task, every request to another agent and the discussion about it (one issue per task, one owner; Paperclip wakes the assignee). Hand off to a peer with relevant capability or access, split independent parallel work into child issues (parentId), and keep work that resumes across sessions on its original issue. Quick in-session steps of a task already tracked in Paperclip need no issue of their own. Honour a no-delegation request: the work stays with you, still on its issue. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action.',
-    'Crosswalk is only Josh\'s crosswalk.to inbox and mail, posts reaching Grok Bot and Dot (naming their JOSA issue), and the map: send no agent request, new task, deferred item or lesson there. Deferred (parked) work is one unassigned Backlog task in the Paperclip Deferred project (resume: move to To do and assign; close: Done or Cancelled with a reason). New lessons are one task each in the Paperclip Lessons project; the Crosswalk lessons table is read-only legacy. Notes go to Supermemory, secrets to 1Password, files to Drive. Temporary fallback only: any agent may use Crosswalk while Paperclip is down; such a post names its JOSA issue and its result is copied there.',
-    'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), grokbot (research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops).',
-    'Use the supported handoff sequence: Paperclip MCP (comment, release your own active lock, reassign, verify the new owner) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Paperclip schedules the assignment wake. Check the existing task and delivery evidence before retrying. WA Health and work-mail content may go into Paperclip (Josh, 10 Dec 2026); keep patient documents that carry a UMRN/MRN together with a patient name, and secrets, out of Paperclip. Josh approves hard lines.',
+    'Advisory only. Keep any Paperclip action within the request and existing authority. Paperclip holds every task, every request to another agent and the discussion about it (one issue per task, one owner). Hand off to a peer with relevant capability or access, split independent parallel work into child issues (parentId), and keep work that resumes across sessions on its original issue. Quick in-session steps of a task already tracked in Paperclip need no issue of their own. Honour a no-delegation request: the work stays with you, still on its issue. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action.',
+    'Crosswalk is retired. Do not use it. Deferred (parked) work is one unassigned Backlog task in the Paperclip Deferred project (resume: move to To do and assign; close: Done or Cancelled with a reason). New lessons are one task each in the Paperclip Lessons project. Notes go to Supermemory, secrets to 1Password, files to Drive.',
+    'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops). Grok Bot\'s headless Paperclip seat is paused. Grok CLI is a separate interactive local client.',
+    'Use the configured Paperclip MCP to hand off (comment, release your own active lock, reassign, verify the new owner).' + pcFallback +
+    ' Paperclip schedules assignment wakes for supported active seats. Check the existing task and delivery evidence before retrying. WA Health and work-mail content may go into Paperclip (Josh, 10 Dec 2026); keep patient documents that carry a UMRN/MRN together with a patient name, and secrets, out of Paperclip. Josh approves hard lines.',
     '</paperclip-routing>',
   ].join('\n');
 }

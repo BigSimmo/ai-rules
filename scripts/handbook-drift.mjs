@@ -13,28 +13,48 @@ export function handbookAgents(md) {
   for (const line of sec.split("\n")) {
     if (!line.startsWith("|")) continue;
     const slug = line.match(/\(`([a-z0-9-]+)`/i);
-    if (slug) rows.push({ slug: slug[1].toLowerCase(), paused: /paused/i.test(line), pcDoor: /PC door/i.test(line),
-      pcWorker: /PC worker/i.test(line.split("|")[4] ?? "") });
+    if (!slug) continue;
+    const wakeRoute = (line.split("|")[4] ?? "").trim();
+    const pcDoor = /PC door/i.test(line);
+    // Only compare documented worker routes. Inconclusive wake wording is unknown.
+    const viaPc = /^(?:Paperclip, via (?:the )?)?PC worker(?:\s*;|$)|\[now: PC worker\]$/i.test(wakeRoute);
+    const viaNonPc = /^(?:Paperclip, via (?:the )?)?(?:\*\*)?(?:cloud|non-PC)(?: Linux)? worker(?:\*\*)?$/i.test(wakeRoute);
+    // A PC door affects laptop dependency. It does not identify a worker's wake route.
+    const pcWorker = viaPc ? true : viaNonPc ? false : null;
+    rows.push({ slug: slug[1].toLowerCase(), paused: /paused/i.test(line), pcDoor, pcWorker });
   }
   // The "Antigravity, Grok Bot | Paused" row has no slugs; treat these names as paused.
   if (/^\|\s*Antigravity, Grok Bot\s*\|\s*Paused/im.test(sec)) {
-    for (const slug of ["antigravity", "grokbot"]) rows.push({ slug, paused: true, pcDoor: false });
+    for (const slug of ["antigravity", "grokbot"]) rows.push({ slug, paused: true, pcDoor: false, pcWorker: null });
   }
   return rows;
 }
 
+function agentKey(agent) {
+  const key = agent?.urlKey ?? agent?.name;
+  if (typeof key !== "string" || !key.trim() || typeof agent?.status !== "string" || !agent.status.trim()) throw Error("Invalid agent inventory");
+  return key.trim();
+}
+
 export function drift(md, agents) {
   const doc = handbookAgents(md);
-  const live = new Map(agents.map((a) => [String(a.urlKey ?? a.name).toLowerCase(), a]));
+  const live = new Map();
+  const duplicates = new Set();
   const out = [];
+  for (const a of agents) {
+    const slug = agentKey(a).toLowerCase();
+    if (live.has(slug)) duplicates.add(slug);
+    else live.set(slug, a);
+  }
+  if (duplicates.size) out.push("Duplicate live agent slug");
   for (const d of doc) {
     const a = live.get(d.slug);
     if (!a) out.push(`In handbook, not live: ${d.slug}`);
-    else if (d.paused !== (a.status === "paused")) out.push(`Pause state differs for ${d.slug}: handbook ${d.paused ? "paused" : "active"}, live ${a.status}`);
+    else if (!duplicates.has(d.slug) && d.paused !== (a.status === "paused")) out.push(`Pause state differs for ${d.slug}: handbook ${d.paused ? "paused" : "active"}, live ${a.status}`);
   }
   const docSlugs = new Set(doc.map((d) => d.slug));
   for (const k of live.keys()) if (!docSlugs.has(k)) out.push(`Live, not in handbook: ${k}`);
-  for (const a of live.values()) if (a.status === "error") out.push(`Live agent in error: ${a.urlKey ?? a.name}`);
+  for (const a of agents) if (a.status === "error") out.push(`Live agent in error: ${agentKey(a)}`);
   return out;
 }
 
@@ -43,10 +63,15 @@ export function drift(md, agents) {
 // PC door among what stops when the PC is off.
 export function laptopLine(agents, md = "") {
   const door = new Set(handbookAgents(md).filter((d) => d.pcDoor).map((d) => d.slug));
-  const need = agents.filter((a) => a.status !== "paused").flatMap((a) => {
-    const k = a.urlKey ?? a.name;
+  const seen = new Set();
+  const need = agents.flatMap((a) => {
+    const k = agentKey(a);
+    const slug = k.toLowerCase();
+    if (seen.has(slug)) throw Error("Duplicate live agent slug");
+    seen.add(slug);
+    if (a.status === "paused") return [];
     if (a.adapterConfig?.pcConfig) return [k];
-    return door.has(String(k).toLowerCase()) ? [`${k} (PC door)`] : [];
+    return door.has(slug) ? [`${k} (PC door)`] : [];
   }).sort();
   return `Still needs the laptop (stops when the PC sleeps): ${need.length ? need.join(", ") : "none"}.`;
 }
@@ -54,22 +79,28 @@ export function laptopLine(agents, md = "") {
 // Accept only the projected fields. Never store adapter configuration, task arguments or error text.
 export function weekly(md, { agents, projects, jobs }) {
   if (![agents, projects, jobs].every(Array.isArray) || !agents.length || !jobs.length ||
-      !agents.every(a => /^[a-z0-9-]+$/.test(a.urlKey ?? "") && /^[a-z_]+$/.test(a.status ?? "") &&
-        typeof a.pcWorker === "boolean") || !jobs.every(j => /^[a-z0-9 _-]{1,80}$/i.test(j)))
+      !agents.every(a => typeof a?.urlKey === "string" && /^[a-z0-9-]+$/.test(a.urlKey) &&
+        typeof a.status === "string" && /^[a-z_]+$/.test(a.status) && (typeof a.pcWorker === "boolean" || a.pcWorker === "unknown")) ||
+      !jobs.every(j => typeof j === "string" && /^[a-z0-9 _-]{1,80}$/i.test(j)))
     throw Error("Incomplete weekly inventory");
+  const bySlug = new Map(agents.map(a => [a.urlKey, a]));
+  if (bySlug.size !== agents.length) throw Error("Incomplete weekly inventory");
   const rows = handbookAgents(md);
   const homes = md.split(/^## 1\./m)[1]?.split(/^## 2\./m)[0];
   if (!homes || !rows.length) throw Error("Missing handbook sections");
-  const roster = agents.map(a => ({ urlKey: a.urlKey, status: a.status, adapterConfig: a.pcWorker ? { pcConfig: {} } : {} }));
+  const roster = agents.map(a => ({ urlKey: a.urlKey, status: a.status, adapterConfig: a.pcWorker === true ? { pcConfig: {} } : {} }));
   const findings = drift(md, roster);
   for (const project of ["Deferred", "Lessons"]) {
     const documented = homes.split("\n").some(line => line.startsWith("|") &&
       /Paperclip/.test(line.split("|")[2]) && line.split("|")[2].includes(project));
     if (!documented || !projects.includes(project)) findings.push("Check Paperclip project mapping: " + project);
   }
+  // Explicitly unknown routes keep the other checks usable without implying a worker.
+  for (const a of agents) if (a.pcWorker === "unknown" && a.status !== "paused")
+    findings.push("PC worker route unverified for " + a.urlKey);
   for (const row of rows) {
-    const live = agents.find(a => a.urlKey === row.slug);
-    if (live && !row.paused && (row.pcWorker || row.pcDoor) && row.pcWorker !== live.pcWorker)
+    const live = bySlug.get(row.slug);
+    if (live && live.pcWorker !== "unknown" && !row.paused && row.pcWorker !== null && row.pcWorker !== live.pcWorker)
       findings.push("PC worker route differs for " + row.slug);
   }
   const line = laptopLine(roster, md) + " PC jobs: " + [...new Set(jobs)].sort().join(", ") + ".";
