@@ -2512,38 +2512,8 @@ function gitRead(dir, args, timeout = 5000) {
 }
 
 // Commits on the branch that no other local branch and no remote-tracking ref holds.
-// JOSA-1035: git itself says the folder does not exist, so the same `git -C` command cannot run and nothing can be lost.
-// Only that exact git error counts; every other failure (unknown, timeout, git missing) still refuses.
-function folderMissing(dir) {
-  if (!dir || gitCustomRepo || process.env.GIT_DIR || process.env.GIT_WORK_TREE) return false;
-  try {
-    execFileSync('git', ['-C', dir, 'rev-parse', '--git-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000,
-      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } });
-    return false;
-  } catch (e) { return /cannot change to '.*': No such file or directory/i.test(String(e?.stderr || '')); }
-}
-function nearestParentOutsideGit(dir) {
-  // A Windows drive path on a non-Windows host (test runs, cloud copies) names no folder here, so no parent repo can be found.
-  if (/^[A-Za-z]:\//.test(dir) && process.platform !== 'win32') return true;
-  let p;
-  try { p = path.resolve(dir); } catch { return false; }
-  for (let i = 0; i < 64; i++) {
-    const up = path.dirname(p);
-    if (up === p) return false;
-    p = up;
-    if (existsSync(p)) return notAGitRepo(p);
-  }
-  return false;
-}
 function localBranchAtRisk(dir, name) {
-  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) {
-    if (notAGitRepo(dir)) return false;
-    // A missing folder cannot lose anything, except the one branch known to hold unpushed work (222 commits on no remote, 2026-11),
-    // which stays refused by name whenever the hook cannot look at the repository.
-    // The same command can create the folder first (`mkdir sub && git -C sub branch -D x`) and git then finds the parent repo,
-    // so a missing folder only counts when its nearest existing parent is outside every git repository.
-    return !(folderMissing(dir) && nearestParentOutsideGit(dir) && !/(?:^|\/)ward-?questions$/i.test(name));
-  }
+  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return !notAGitRepo(dir);
   const branch = name.replace(/^refs\/heads\//, '');
   if (gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) return false; // nothing to lose
   const count = gitRead(dir, ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes', `--exclude=${branch}`, '--branches']); // --exclude takes the name without refs/heads/

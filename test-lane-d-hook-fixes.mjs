@@ -452,12 +452,12 @@ test('6 allow: files inside those folders and file-looking names stay ordinary',
   for (const p of ['~/ai-rules/notes.md', '~/LocalNotes/misc/y.md', '/home/someone/ai-rules/core.md', 'C:/Users/joshs/ai-rules/core.md', 'D:/Worktrees/x/file.txt', 'D:/Worktrees/Database/note.md'])
     assert.equal(decide(`rm ${p}`), 'allow', p);
 });
-test('6 deny: a git -C folder the same command creates cannot delete an unpushed branch in the parent repo', () => {
+test('6 deny: a git -C folder the same command creates, links or moves cannot delete an unpushed branch in the parent repo', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'josa1035-'));
   try {
     const g = (...a) => spawnSync('git', ['-C', dir, ...a], { stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
     g('init', '-q'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'localonly'); g('commit', '-q', '--allow-empty', '-m', 'unpushed'); g('checkout', '-q', '-');
-    for (const cmd of ['mkdir sub && git -C sub branch -D localonly', 'git -C nonexistent-sub branch -D localonly', 'mkdir -p a/b && git -C a/b branch -D localonly'])
+    for (const cmd of ['mkdir sub && git -C sub branch -D localonly', `ln -s ${dir} lnk && git -C lnk branch -D localonly`, `mv ${dir} moved && git -C moved branch -D localonly`, 'git -C nonexistent-sub branch -D localonly', 'mkdir -p a/b && git -C a/b branch -D localonly'])
       assert.equal(decide(cmd, { cwd: dir }), 'deny', cmd);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
