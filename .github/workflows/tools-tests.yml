@@ -1,0 +1,38 @@
+name: Tools tests
+on:
+  pull_request:
+    paths:
+      - tools/**
+      - .github/workflows/tools-tests.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/**
+      - .github/workflows/tools-tests.yml
+permissions:
+  contents: read
+jobs:
+  tools-tests:
+    name: tools-tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: leak-alarm unit tests
+        shell: bash
+        run: python -I -B tools/leak-alarm/test_leak_alarm.py
+      - name: leak-alarm self-test
+        shell: bash
+        run: python -I -B tools/leak-alarm/leak_alarm.py --test
+      - name: keyfile-check unit tests
+        shell: bash
+        run: python -I -B tools/keyfile-check/test_keyfile_check.py

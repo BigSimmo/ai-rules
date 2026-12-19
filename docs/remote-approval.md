@@ -1,4 +1,4 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current authority and verified-account approvals.
 
 # Approving PC terminal steps remotely (Josh, 12 Dec 2026)
 
@@ -12,7 +12,7 @@ unchanged.
 
 1. **Claude Code on the PC, driven from the Claude app (Remote Control).** A thread starts a Remote Control
    session on the PC, or Josh runs `/remote-control` in an open session. When a guard returns "ask" (Backups
-   overwrite, merges of gated PRs, gcloud/Supabase/Railway writes, config changes), Claude Code shows its
+   overwrite, provider writes or config changes under the former policy), Claude Code shows its
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
    tripwire `-Accept`) no longer need Josh's words since 19 Dec 2026 (reviewed PR, backup and undo instead); steps that touch a hard line still need his exact words (or a card tap in the originating chat, see below) first, then the prompt tap runs the step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
@@ -28,7 +28,7 @@ unchanged.
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
-   **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+   **Josh, 19 Dec 2026, 18:09 AWST (JOSA-993): any chat he is using takes his approval, Telegram included** (numeric user id on a config allowlist; one signed record from `channel_approval.py`; hard lines need explicit typed words; no self-approval; forwards, group chats and non-owner text never count; ESTOP and agent-pause lifts stay his alone). Supersedes the 12 Dec text below, kept for history: **no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
@@ -40,11 +40,13 @@ unchanged.
    which prints the id and `request_sha256` (the sha256 of the request file's exact bytes; `admin.mjs show <id>`
    prints the command and the same hash from one read). It shows Josh the exact command in the chat he is using
    (with the first 12 characters of the hash) and asks for his yes. On his yes it records his words and that hash:
-   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>"`
-   (Josh, 12 Dec 2026: no Telegram confirmations for any agent). Josh does nothing extra; if the request changed after
-   it was shown, approve-in-chat refuses and the agent shows it to him again. The broker accepts chat approvals while the admin-only
+   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>" --by <approving agent>`
+   (see the Agent contract for current owner approval rules). Josh does nothing extra; if the request changed after
+   it was shown, approve-in-chat refuses and the agent shows it to him again. The approving agent must be a different agent from the one that filed the request (F230); the same name is refused as self-approval. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
+
+   Tiers (Josh, 19 Dec 2026 17:51 AWST, plan Q25 "yes, automatic checker"): a routine command passes the automatic rule checker with no wait and no second agent. A risky command (security settings, accounts, remote access) waits until a *different* agent runs `admin.mjs approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"`, or until Josh's words arrive through approve-in-chat. Nobody approves their own request; the broker re-checks this when it runs. The auto-approve helper stays uninstalled.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026. The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
    only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an

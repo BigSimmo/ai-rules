@@ -315,10 +315,10 @@ test('findDohOneDrive picks the Health OneDrive, not another work or study one (
 test('Supermemory is searched in each named space, merged best first, and survives one space failing (made-up data)', async () => {
   const asked = [];
   const memorySearch = async (body) => {
-    asked.push(body.containerTag);
-    if (body.containerTag === 'hermes') throw new Error('space down');
-    if (body.containerTag === 'codex_continuity') return { results: [{ id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.6 }] };
-    if (body.containerTag === 'josh_preferences') return { results: [{ id: 'm2', memory: 'Paperclip prefers short tasks', similarity: 0.9 }, { id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.5 }] };
+    asked.push(body.namespace);
+    if (body.namespace === 'hermes') throw new Error('space down');
+    if (body.namespace === 'codex_continuity') return { results: [{ id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.6 }] };
+    if (body.namespace === 'josh_preferences') return { results: [{ id: 'm2', memory: 'Paperclip prefers short tasks', similarity: 0.9 }, { id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.5 }] };
     return { results: [] };
   };
   const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
@@ -351,8 +351,8 @@ test('14 Dec: until drops newer results and with since makes a date range', asyn
 test('14 Dec: Supermemory now reaches the cloud door, each hit labelled with its own space', async () => {
   assert.ok(!EXCLUSIONS.cloud_excluded_sources.includes('supermemory'));
   assert.ok(EXCLUSIONS.cloud_excluded_sources.includes('onedrive_doh'), 'DoH OneDrive stays out of the cloud');
-  const memorySearch = async ({ containerTag }) => ({ results: containerTag === 'psychsift_engineering' || containerTag === 'wardflow_design'
-    ? [{ id: `m-${containerTag}`, memory: `zzq made-up note for ${containerTag}`, similarity: 0.5 }] : [] });
+  const memorySearch = async ({ namespace }) => ({ results: namespace === 'psychsift_engineering' || namespace === 'wardflow_design'
+    ? [{ id: `m-${namespace}`, memory: `zzq made-up note for ${namespace}`, similarity: 0.5 }] : [] });
   const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '[]', paths: { ...DEFAULT_PATHS }, nameIndex: noIndex });
   const out = await runSearch({ query: 'zzq', sources: ['supermemory'] }, { door: 'cloud', estop: noEstop, adapters: { supermemory: adapters.supermemory } });
   assert.equal(out.sources.supermemory.status, 'ok');

@@ -206,7 +206,9 @@ async function main() {
       if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
-      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
+      // Josh, 19 Dec 2026 20:10 AWST (locked): patient details leaving for an outside memory service are BLOCKED (not masked);
+      // every internal route masks and passes below.
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: false });
       if (memory && check(hostName === "claude" && !bypass && !memory.hard ? { ask: memory.message } : { deny: memory.message })) return;
       // WAVE2-ANCHOR: patient-filter.mjs hook insertion point (do not remove)
       // Josh, 11 Dec 2026: one patient rule for every mutating MCP call, whatever the server is called (named,
@@ -226,16 +228,19 @@ async function main() {
       const storeName = typeof cmdInput?.store === "string" ? cmdInput.store.trim() : "";
       const isWaHealthMailboxDraft = /^mcp__outlook[-_]local__/i.test(toolName) && /draft/i.test(mcpBase) && !/send/i.test(mcpBase) &&
         (!storeName || /health/i.test(storeName));
-      // Colab keeps its stricter boundary (no patient identifiers reach Google Colab at all), checked before masking.
+      // Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab gets the one shared core filter like every other route
+      // (its stricter store_send boundary comes back with HARDSTOPS_STRICT=1). Checked before masking, reads included.
       if (/colab/i.test(toolName) && cmdInput && typeof cmdInput === "object") {
-        const { checkObjectPatientData } = await import("./patient-filter.mjs");
-        const colab = checkObjectPatientData(cmdInput, { tier: "store_send" });
-        if (colab.blocked && check({ deny: `BLOCKED (Colab privacy boundary): no patient identifiers may be sent to Google Colab (${colab.reasons.join(", ")}).` })) return;
+        const { checkObjectPatientData, describeFilterReasons, coreFilterStrict } = await import("./patient-filter.mjs");
+        const colab = checkObjectPatientData(cmdInput, { tier: coreFilterStrict() ? "store_send" : "paperclip_write" });
+        if (colab.blocked && check({ deny: `BLOCKED (Colab privacy boundary): found ${describeFilterReasons(colab.reasons)} in this Colab call (${colab.reasons.join(", ")}).` })) return;
       }
       if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
-        const { redactObjectPatientData } = await import("./patient-filter.mjs");
-        const masked = redactObjectPatientData(cmdInput);
-        if (masked.blocked) {
+        const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason } = await import("./patient-filter.mjs");
+        const masked = redactObjectPatientData(cmdInput, { maskCore: true });
+        if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
+          if (check({ deny: `BLOCKED (core content filter): this ${toolName} call has ${describeFilterReasons(masked.reasons)}. Remove it and try again.` })) return;
+        } else if (masked.blocked) {
           if (check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name that could not be masked automatically. Remove the name or the number and try again.` })) return;
         } else if (masked.changed) {
           if (hostName === "claude") maskedInput = masked.value;
@@ -251,7 +256,7 @@ async function main() {
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;
     if (target === "protect-ward-flow") return finish();
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(raw)) return finish();
+    if (!needsBoundaryCheck(raw)) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
     const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
     if (check(boundaryVerdict)) return;
@@ -277,6 +282,18 @@ async function main() {
 
 const direct = process.argv[1] && /run-ward-shell-hook\.mjs$/i.test(process.argv[1].replaceAll("\\", "/"));
 // Exported for the lane D tests, which inject a failing step to prove the guard fails closed.
+// The raw hook payload is JSON, so a line break in a command arrives as the two characters "\\n".
+// Read those escapes as spaces first: otherwise "\\ngh" hides gh from the \\b word boundary and a
+// gh command on its own line skipped the boundary check below.
+export function needsBoundaryCheck(raw) {
+  const source = String(raw ?? "");
+  // Read escapes in pairs so an escaped backslash (\\\\) is never mistaken for \\n; test both the raw
+  // text and the converted text, so this can only add checks, never skip one the old test ran.
+  const text = source.replace(/\\(.)/gs, (m, c) => ("nrtbf".includes(c) ? " " : m));
+  const words = /push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i;
+  return words.test(source) || words.test(text);
+}
+
 export async function runGuarded(run, target = process.argv[2]) {
   try {
     await run();

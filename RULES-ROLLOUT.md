@@ -1,6 +1,6 @@
 # Shared rules delivery, permissions, and ledgers
 
-Shared rules live in `global-rules.md`. Keep changes moving through three clear approval lanes so routine upkeep needs zero extra prompts while the hard lines stay Josh's. Since 19 Dec 2026 every lane merges by the same rule: green checks, resolved threads and an independent reviewer (not the author) posting `REVIEW: APPROVE <sha>` for the exact head commit.
+Use the [Agent contract](AGENT-CONTRACT.md#rules) for review and authority. This page covers delivery.
 
 ## Three-lane approval model
 
@@ -8,7 +8,7 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 | --- | --- | --- | --- |
 | **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
 | **Lane 1: Agent-merged rule text** | Non-guard rule text and doc changes (from Josh's explicit `"Make this a standing rule..."` request, an agent's own proposal, or `ai-rules/proposals/`) | The agent merges the PR with a normal merge commit once required checks pass, all review threads are resolved and an independent reviewer has posted `REVIEW: APPROVE <sha>` for the head. Follow [working-rules.md §3](working-rules.md#3-git-and-parallel-work) and applicable repository controls. | After merge, `sync.sh` + `--check`, or `release-rules.ps1 -Apply -ExpectedRevision <full merged commit SHA>` pins the release to the merged commit and checks freshly fetched `origin/main` before creating the detached release worktree. For Hermes Cloud verification and separately authorised delivery, follow the section below. Notion updates use their explicit route. |
-| **Lane 2: Reviewed guard changes** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Same as Lane 1: independent `REVIEW: APPROVE <sha>` (Josh, 19 Dec 2026 09:55 AWST: agents can merge any PR and deploy without asking him; main pushes stay blocked). Live installs need a backup, a one-step undo and a check. *Historical (to 18 Dec 2026): Josh's exact words in the acting chat.* Weakening a hard line is not allowed. | After merge, install with a backup and verify; `guard-tripwire` baselines are accepted by the installing agent after the check |
+| **Lane 2: Reviewed guard changes** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Same as Lane 1: independent `REVIEW: APPROVE <sha>` (Josh, 19 Dec 2026 09:55 AWST: agents can merge any PR and deploy without asking him; main pushes stay blocked). Live installs need a backup, a one-step undo and a check. Weakening a hard line is not allowed. | After merge, install with a backup and verify; `guard-tripwire` baselines are accepted by the installing agent after the check |
 
 ## Optional post-merge Cloud verification and delivery
 
