@@ -2522,12 +2522,27 @@ function folderMissing(dir) {
     return false;
   } catch (e) { return /cannot change to '.*': No such file or directory/i.test(String(e?.stderr || '')); }
 }
+function nearestParentOutsideGit(dir) {
+  // A Windows drive path on a non-Windows host (test runs, cloud copies) names no folder here, so no parent repo can be found.
+  if (/^[A-Za-z]:\//.test(dir) && process.platform !== 'win32') return true;
+  let p;
+  try { p = path.resolve(dir); } catch { return false; }
+  for (let i = 0; i < 64; i++) {
+    const up = path.dirname(p);
+    if (up === p) return false;
+    p = up;
+    if (existsSync(p)) return notAGitRepo(p);
+  }
+  return false;
+}
 function localBranchAtRisk(dir, name) {
   if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) {
     if (notAGitRepo(dir)) return false;
     // A missing folder cannot lose anything, except the one branch known to hold unpushed work (222 commits on no remote, 2026-11),
     // which stays refused by name whenever the hook cannot look at the repository.
-    return !(folderMissing(dir) && !/(?:^|\/)ward-?questions$/i.test(name));
+    // The same command can create the folder first (`mkdir sub && git -C sub branch -D x`) and git then finds the parent repo,
+    // so a missing folder only counts when its nearest existing parent is outside every git repository.
+    return !(folderMissing(dir) && nearestParentOutsideGit(dir) && !/(?:^|\/)ward-?questions$/i.test(name));
   }
   const branch = name.replace(/^refs\/heads\//, '');
   if (gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) return false; // nothing to lose
