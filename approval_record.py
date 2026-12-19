@@ -1,0 +1,205 @@
+"""F210 phase 1: one signed approval record for every agent (JOSA-965).
+
+Josh approves once in Claude chat (typed words or a card tap). The Claude thread issues ONE Ed25519-signed
+record; every agent verifies it with the public key only and acts inside its scope. No keys or hosts live here.
+
+Record fields: v, id, kind (typed|card), words (typed) or card {id,question,option}, claude_msg_id, said_at,
+issued_at, expires_at, scope {targets[],steps[]}, risk (low|hard_line), key_id, sig.
+Rules: a card covers only its exact question and scope; a hard line needs typed words; ESTOP release is never
+relayable; tampered, expired, out-of-scope or replayed records are refused. Stdlib + `cryptography`.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import os
+import re
+import sys
+from typing import Any, Callable, Optional
+
+VERSION = 1
+AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "codex",
+          "claude-cli", "dot", "grok-bot", "antigravity")
+MAX_TTL = dt.timedelta(hours=24)
+SKEW = dt.timedelta(minutes=5)
+ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20}\b(release|clear|lift)\b", re.I)
+HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
+CARD_ID_RE = re.compile(r"^[\w.:-]{3,128}$")
+
+
+class Refused(Exception):
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code = code
+
+
+def canonical(rec: dict[str, Any]) -> bytes:
+    body = {k: v for k, v in rec.items() if k != "sig"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _t(value: Any, what: str) -> dt.datetime:
+    try:
+        t = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise Refused("bad-time", what)
+    if t.tzinfo is None:
+        raise Refused("bad-time", what + " has no timezone")
+    return t
+
+
+def issue(private_key, *, rec_id: str, kind: str, claude_msg_id: str, said_at: str, expires_at: str,
+          targets: list[str], steps: list[str], risk: str = "low", words: str = "",
+          card: Optional[dict] = None, key_id: str = "k1", issued_at: Optional[str] = None) -> dict[str, Any]:
+    rec: dict[str, Any] = {"v": VERSION, "id": rec_id, "kind": kind, "claude_msg_id": claude_msg_id,
+                           "said_at": said_at, "issued_at": issued_at or dt.datetime.now(dt.timezone.utc).isoformat(),
+                           "expires_at": expires_at, "scope": {"targets": sorted(targets), "steps": sorted(steps)},
+                           "risk": risk, "key_id": key_id}
+    if kind == "typed":
+        rec["words"] = words
+    elif kind == "card":
+        rec["card"] = card
+    else:
+        raise Refused("bad-kind")
+    rec["sig"] = base64.b64encode(private_key.sign(canonical(rec))).decode()
+    return rec
+
+
+def _shape(rec: dict[str, Any]) -> None:
+    if not isinstance(rec, dict) or rec.get("v") != VERSION:
+        raise Refused("bad-version")
+    for f in ("id", "kind", "claude_msg_id", "said_at", "expires_at", "scope", "risk", "key_id", "sig"):
+        if not rec.get(f):
+            raise Refused("missing-field", f)
+    sc = rec["scope"]
+    if not (isinstance(sc, dict) and isinstance(sc.get("targets"), list) and isinstance(sc.get("steps"), list)
+            and sc["targets"] and sc["steps"]):
+        raise Refused("bad-scope")
+    if rec["kind"] == "typed":
+        if not str(rec.get("words") or "").strip():
+            raise Refused("missing-field", "words")
+    elif rec["kind"] == "card":
+        c = rec.get("card")
+        if not (isinstance(c, dict) and CARD_ID_RE.match(str(c.get("id", ""))) and c.get("question") and c.get("option")):
+            raise Refused("bad-card")
+    else:
+        raise Refused("bad-kind")
+    if rec["risk"] not in ("low", "hard_line"):
+        raise Refused("bad-risk")
+
+
+def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[str, Any], agent: str,
+           now: Optional[dt.datetime] = None, acted: Optional[set] = None) -> dict[str, Any]:
+    """Raise Refused unless `rec` validly authorises `request` ({target, step, hard_line?, question?}) for `agent`.
+
+    The agent's own classifier supplies request['hard_line'] (a class name or None); the record's `risk` is
+    only a second signal, never the sole one, so a card cannot be downgraded to low risk by the sender."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if agent not in AGENTS:
+        raise Refused("unknown-agent", agent)
+    _shape(rec)
+    pub = public_keys.get(rec["key_id"])
+    if pub is None:
+        raise Refused("unknown-key")
+    try:
+        pub.verify(base64.b64decode(rec["sig"], validate=True), canonical(rec))
+    except Exception:
+        raise Refused("bad-signature")
+    said, exp = _t(rec["said_at"], "said_at"), _t(rec["expires_at"], "expires_at")
+    if exp <= now:
+        raise Refused("expired")
+    if said > now + SKEW:
+        raise Refused("bad-time", "said_at in the future")
+    if exp - said > MAX_TTL:
+        raise Refused("ttl-too-long")
+    text = rec.get("words") or json.dumps(rec.get("card"), ensure_ascii=False)
+    if ESTOP_RE.search(text) or ESTOP_RE.search(" ".join(rec["scope"]["steps"])) or request.get("step") == "estop-release":
+        raise Refused("estop-josh-only")
+    hard = request.get("hard_line")
+    if hard is not None and hard not in HARD_LINES:
+        raise Refused("unknown-hard-line", str(hard))
+    if (hard or rec["risk"] == "hard_line") and rec["kind"] != "typed":
+        raise Refused("hard-line-needs-typed-words")
+    if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
+        raise Refused("scope-mismatch")
+    if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
+        raise Refused("card-question-mismatch")
+    if acted is not None and (rec["id"], request["target"], request["step"]) in acted:
+        raise Refused("already-used")
+    return {"ok": True, "agent": agent, "record_id": rec["id"], "kind": rec["kind"],
+            "target": request["target"], "step": request["step"], "claude_msg_id": rec["claude_msg_id"]}
+
+
+def load_public_keys(obj: dict[str, str]) -> dict[str, Any]:
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    return {k: load_pem_public_key(v.encode()) for k, v in obj.items()}
+
+
+class AgentLedger:
+    """Per-agent JSONL log of records acted on and refused. The agent logs the record id on every action."""
+
+    def __init__(self, agent: str, path: str):
+        self.agent, self.path = agent, path
+
+    def _read(self) -> list[dict]:
+        if not os.path.exists(self.path):
+            return []
+        with open(self.path, encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh if x.strip()]
+
+    def acted(self) -> set:
+        return {(r["record_id"], r["target"], r["step"]) for r in self._read() if r["event"] == "acted"}
+
+    def log(self, event: str, **kw: Any) -> None:
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"event": event, "agent": self.agent,
+                                 "at": dt.datetime.now(dt.timezone.utc).isoformat(), **kw}) + "\n")
+
+    def refusals(self) -> list[dict]:
+        return [r for r in self._read() if r["event"] == "refused"]
+
+
+def agent_handle(agent: str, rec: dict, request: dict, *, public_keys: dict, ledger: AgentLedger,
+                 act: Callable[[dict], None], now: Optional[dt.datetime] = None) -> dict[str, Any]:
+    """What every agent's adapter does: verify, act only inside scope, log the record id."""
+    try:
+        res = verify(rec, request, public_keys=public_keys, agent=agent, now=now, acted=ledger.acted())
+    except Refused as e:
+        ledger.log("refused", record_id=(rec or {}).get("id"), code=e.code, request=request, record=rec)
+        return {"ok": False, "agent": agent, "code": e.code}
+    act(request)
+    ledger.log("acted", record_id=rec["id"], target=request["target"], step=request["step"])
+    return res
+
+
+# ---- hub: a valid record that an agent refused is a fault ------------------------------------------------
+
+def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callable[[str, str], str],
+             known_faults: Optional[dict] = None, now: Optional[dt.datetime] = None) -> dict[str, str]:
+    """Re-verify every refusal on the hub. If the hub finds the record VALID for that request, the agent is wrong:
+    mark it red and open one Paperclip fix task per (agent, code). Genuinely invalid refusals stay green."""
+    status: dict[str, str] = {}
+    faults = known_faults if known_faults is not None else {}
+    for lg in ledgers:
+        status.setdefault(lg.agent, "green")
+        for r in lg.refusals():
+            rec = r.get("record")
+            req = dict(r.get("request") or {})
+            try:
+                verify(rec, req, public_keys=public_keys, agent=lg.agent,
+                       now=now or _t(r["at"], "at"))  # judge it as of the refusal, not later
+            except Refused:
+                continue  # the hub agrees it is invalid
+            status[lg.agent] = "red"
+            key = (lg.agent, r["code"])
+            if key not in faults:
+                faults[key] = open_task(
+                    f"F210 fault: {lg.agent} refused a valid approval record ({r['code']})",
+                    f"Record {rec['id']} (msg {rec['claude_msg_id']}) is valid for {req.get('target')}/{req.get('step')} "
+                    f"but {lg.agent} refused it with '{r['code']}'. Fix the agent's guard; do not re-ask the owner.")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit("library; see test_approval_record.py")
