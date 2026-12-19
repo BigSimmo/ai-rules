@@ -15,6 +15,9 @@ Downloads, Desktop, Documents or the Recycle Bin.
   found, 3 if some were found.
 - **Alert:** with `--paperclip`, one task `Loose key files found: N` in Josh Agents / Agent Ops, listing paths only
   (same Paperclip settings and Hermes Local key as the leak alarm). Nothing is posted when nothing is found.
+  If Paperclip can't be reached, an `ALERT-*.txt` (paths only) is written to `%USERPROFILE%\Tools\keyfile-check`
+  (`--alert-dir` to change it) and the exit code is 4. File names containing clinical, patient or Health WA words
+  are never listed; only their count is shown.
 - **Install or update:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools\keyfile-check\install.ps1`
   (scheduled task "Josh keyfile check": Mondays 13:10; no admin).
 - **Check by hand:** `python -I keyfile_check.py`. Use `--root DIR` (repeatable) to look somewhere else.
