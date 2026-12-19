@@ -145,7 +145,7 @@ git -C "$CLONE" archive "$SHA" | tar -x -C "$STAGE" || fail "cannot export $SHA"
 LOCAL_MANIFEST="$(py "$STAGE/scripts/cloud-rules-manifest.py" --root "$STAGE" --hash)" || fail "manifest could not be computed (file missing at $SHA)"
 PUBLISHED="$(api "commits/$SHA/status" | py -c 'import json,sys
 for s in json.load(sys.stdin).get("statuses",[]):
-    if s["context"]=="cloud-rules/manifest" and s["state"]=="success": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
+    if s["context"]=="cloud-rules/manifest" and s["state"]=="success" and (s.get("creator") or {}).get("login")=="github-actions[bot]": print(s["description"].split()[-1]); break')" || fail "cannot read commit statuses"
 [ -n "$PUBLISHED" ] || fail "no successful cloud-rules/manifest status on $SHA yet (workflow not finished or failed)"
 [ "$PUBLISHED" = "$LOCAL_MANIFEST" ] || fail "manifest mismatch: computed $LOCAL_MANIFEST, published $PUBLISHED"
 
@@ -180,7 +180,10 @@ fi
 
 BK="$STATE/backups/$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK/files"; : > "$BK/map.tsv"
 while IFS=$'\t' read -r rel dest new had; do
-  [ "$had" = 1 ] && { mkdir -p "$BK/files/$(dirname "${dest#/}")"; cp -p "$dest" "$BK/files/${dest#/}"; }
+  if [ "$had" = 1 ]; then
+    mkdir -p "$BK/files/$(dirname "${dest#/}")" && cp -p "$dest" "$BK/files/${dest#/}" \
+      || fail "backup of $dest failed; nothing installed"
+  fi
   printf '%s\t%s\n' "$dest" "$had" >> "$BK/map.tsv"
 done < "$PLAN"
 while IFS=$'\t' read -r rel dest new had; do

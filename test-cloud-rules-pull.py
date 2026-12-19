@@ -72,7 +72,7 @@ class PullTests(unittest.TestCase):
         STUB[f'commits/{sha}'] = {'commit': {'verification': {'verified': verified}}}
         STUB[f'commits/{sha}/pulls'] = [{'number': 7, 'merged_at': '2026-12-19T00:00:00Z', 'base': {'ref': 'main'}}] if prs else []
         m = manifest or crm.build(self.work)['manifest_sha256']
-        STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}'}]}
+        STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}', 'creator': {'login': 'github-actions[bot]'}}]}
         return sha
 
     def run_sh(self, *args):
@@ -119,6 +119,9 @@ class PullTests(unittest.TestCase):
 
     def test_refuses_missing_status(self):
         sha = self.publish(); STUB[f'commits/{sha}/status'] = {'statuses': []}; self.refused('no successful cloud-rules/manifest status')
+        # a status posted by anyone other than the Actions bot is ignored
+        st = STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': 'manifest x', 'creator': {'login': 'someone'}}]}
+        self.refused('no successful cloud-rules/manifest status')
 
     def test_refuses_direct_unsigned_push(self):
         self.publish(prs=False, verified=False); self.refused('no merged pull request and no verified signature')
