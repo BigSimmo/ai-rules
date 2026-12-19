@@ -9,6 +9,7 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 - An independent agent reviews within the applicable review workflow. A board interaction already assigned to a human needs that assignee to act through the supported route.
 - Agent repositories may use unsigned local commits. Keep the setting repository-local.
 - 19 Dec 2026 21:55 AWST, Josh ("go ahead and implement all of these now", efficiency item 19): a question that is not a hard line and has no answer from the owner within 24 hours defaults to the option the agent recommended. The agent acts on it, records the choice and its one-step undo on the task, and lists it in the next morning brief. Hard lines always wait for the owner's own words: clinical sign-off, sending workplace mail, patient data, secrets outside 1Password, billing or new spend beyond caps, unrecoverable deletes, and clearing ESTOP.
+- Routine pre-approvals, the escalation ladder and smart-default limits are summarised in [Routine pre-approvals](routine-approvals.md).
 
 ## Privacy and access
 
