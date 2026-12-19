@@ -74,10 +74,10 @@ test('run is a shell call to the deletion, guard-file and publication guards', (
   assert.equal(protectDecision(raw('echo hello')), null);
   // A run without a command string cannot be inspected, so it is refused.
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'mcp__agentvault__run', tool_input: { command: ['rm', '-rf', '/'], shell: 'bash' } })), 'non-string command refused');
-  assert.ok(guardFileDecision(raw('echo x > C:/Users/joshs/ai-rules/browser-secret-guard.mjs')), 'guard file write via run');
-  assert.ok(guardFileDecision(raw('echo x > agentvault-mcp.mjs')), 'the connector itself is a guard file');
-  // Whole-path guard matching is Windows-path based, so the Write case runs on the Windows runner.
-  if (process.platform === 'win32') assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: `${homedir().replaceAll('\\', '/')}/ai-rules/agentvault/agentvault-mcp.mjs`, content: 'x' } })), 'Write to the connector');
+  // Josh, 19 Dec 2026 (guard strip): guard-file edits are no longer asked (they go via PR; deploy updates live copies).
+  assert.equal(guardFileDecision(raw('echo x > C:/Users/joshs/ai-rules/browser-secret-guard.mjs')), null, 'guard file write via run is allowed');
+  assert.equal(guardFileDecision(raw('echo x > agentvault-mcp.mjs')), null, 'the connector file is editable');
+  if (process.platform === 'win32') assert.equal(guardFileDecision(JSON.stringify({ tool_name: 'Write', tool_input: { file_path: `${homedir().replaceAll('\\', '/')}/ai-rules/agentvault/agentvault-mcp.mjs`, content: 'x' } })), null, 'Write to the connector');
   const identity = () => ({ known: true, ward: true, dedicated: true });
   const b = command => assessBoundary({ tool_name: 'mcp__agentvault__run', tool_input: { command, shell: 'bash', env: { K: 'k' } }, cwd: 'C:/synthetic/ward' }, 'codex', { identity, repositoryIdentity: identity, environment: {} });
   // Josh, 19 Dec 2026 09:55 AWST: merges are allowed everywhere; pushing main stays a hard line through run too.

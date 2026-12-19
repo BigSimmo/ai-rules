@@ -183,6 +183,23 @@ async function main() {
         : (["command", "CommandLine", "commandLine", "script", "cmd", "code", "powershell", "input"].map(k => cmdInput[k]).find(v => typeof v === "string") ?? "");
     }
     if (/^mcp__/.test(toolName)) {
+      // Josh, 19 Dec 2026 (guard strip follow-up). Core 3: looking up a patient record asks Josh (refused where no prompt can be shown).
+      // Core 1/5/7: a tool that runs a command elsewhere (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use
+      // exec) gets the local shell's deletion guard and the hardstops (push to main, force-push, secret print, protected delete),
+      // including the command a nested `ssh` / `gcloud ... ssh --command` runs.
+      const { isPatientLookupTool, PATIENT_LOOKUP_REASON, commandFromInput, nestedRemoteCommands } = await import("./shared-guard-adapter.mjs");
+      if (isPatientLookupTool(toolName) && check(gate(PATIENT_LOOKUP_REASON))) return;
+      const remoteCmd = commandFromInput(cmdInput);
+      if (remoteCmd) {
+        const shaped = JSON.stringify({ ...(payload ?? {}), tool_name: "Bash", tool_input: { command: remoteCmd } });
+        if (check(verdictOf(protectDecision(shaped, { overrideMode })))) return;
+        const { evaluateHardstops } = await import("./hardstops.mjs");
+        for (const c of [remoteCmd, ...nestedRemoteCommands(remoteCmd)]) {
+          const v = evaluateHardstops({ command: c, toolName, toolInput: {} }, { env: process.env });
+          if (!v.allowed && check({ deny: v.reason })) return;
+        }
+        if (!shellCmd) shellCmd = remoteCmd;
+      }
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.

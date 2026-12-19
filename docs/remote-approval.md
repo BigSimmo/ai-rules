@@ -1,3 +1,5 @@
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only (see the 19 Dec 2026 entry in the standing decisions).
+
 # Approving PC terminal steps remotely (Josh, 12 Dec 2026)
 
 Josh should never need to type into a terminal on his PC. Steps that used to be "Josh runs this himself"

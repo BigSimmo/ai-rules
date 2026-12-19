@@ -247,7 +247,29 @@ test('M1: agents cannot self-release with estop.mjs release; set and status stay
   assert.equal(run('grep release scripts/estop.mjs'), null);
 });
 
+// Josh, 19 Dec 2026 (guard strip): the production-window switch refusal is kept only under HARDSTOPS_STRICT=1 (the
+// one-step undo). The tests below exercise it in strict mode; the default is checked right after them.
+function strictProd(t) {
+  const prev = process.env.HARDSTOPS_STRICT;
+  process.env.HARDSTOPS_STRICT = '1';
+  t.after(() => { if (prev === undefined) delete process.env.HARDSTOPS_STRICT; else process.env.HARDSTOPS_STRICT = prev; });
+}
+
+test('prod switch default (19 Dec 2026 guard strip): agents may run prod.mjs on/open; ESTOP release stays refused', t => {
+  const prev = process.env.HARDSTOPS_STRICT;
+  delete process.env.HARDSTOPS_STRICT;
+  t.after(() => { if (prev !== undefined) process.env.HARDSTOPS_STRICT = prev; });
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs open --for 24h', 'node scripts/prod.mjs off', 'node scripts/prod.mjs status']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+  assert.match(run('node scripts/estop.mjs release') ?? '', /self-release/);
+  assert.match(run('rm C:/Users/joshs/AppData/Local/hermes/ESTOP') ?? '', /ESTOP|self-release/);
+});
+
 test('prod window: agents cannot run prod.mjs open or close; status stays allowed', t => {
+  strictProd(t);
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
   for (const cmd of ['node scripts/prod.mjs open --for 24h', 'node ./scripts/prod.mjs open', 'cd repo && node scripts/prod.mjs open --scope all', 'node "C:\\Users\\joshs\\ai-rules\\scripts\\prod.mjs" open --for 2h', "node scripts/prod.mjs 'open'", 'powershell -Command "node scripts/prod.mjs open --for 24h"']) {
@@ -258,6 +280,7 @@ test('prod window: agents cannot run prod.mjs open or close; status stays allowe
 });
 
 test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes stay allowed', t => {
+  strictProd(t);
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
   for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs on --for 24h', "node scripts/prod.mjs 'on'", 'node scripts/prod.mjs off --path C:/Users/joshs/Backups/x', 'x=1 node scripts/prod.mjs close']) {
@@ -273,6 +296,7 @@ test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes 
 });
 
 test('prod switch: indirect, quoted, reordered and variable invocations are refused; only literal status passes', t => {
+  strictProd(t);
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
   for (const cmd of ['a=on; node scripts/prod.mjs $a', 'node scripts/prod.mjs "$(echo on)"', 'node scripts/prod.mjs --for 2h on', 'node ./scripts/../scripts/prod.mjs ON',
@@ -291,6 +315,7 @@ test('prod switch: indirect, quoted, reordered and variable invocations are refu
 });
 
 test('prod switch: a PowerShell restart whose -Reason mentions prod is not a prod switch (13 Dec 2026)', t => {
+  strictProd(t);
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
   assert.equal(run('powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\hermes\\scripts\\Restart-HermesGateway.ps1" -Reason "load prod/admin plugins" -Announce'), null);
@@ -314,6 +339,7 @@ test('prod switch: a PowerShell restart whose -Reason mentions prod is not a pro
 });
 
 test('prod switch: approve-in-chat is the agent route (Josh, 13 Dec 2026); tricks around it stay refused', t => {
+  strictProd(t);
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
   for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "Yes, switch production on" --where "Claude app, 13 Dec 06:20 AWST"',
@@ -352,7 +378,7 @@ test('A1 fixtures: expired-7d-hardmax.json blocks at 12h and 6d23h, allows at 7d
   assert.equal(f.decide(t0 + 7 * D + 60_000), null, 'allows after 7d hard max');
 });
 
-test('A1 fixtures: offline-under-5m.json allows ordinary and send; offline-over-5m.json warns on ordinary and blocks send/spend/delete', t => {
+test('A1 fixtures: offline-under-5m.json allows ordinary and send; offline-over-5m.json only warns (19 Dec 2026 guard strip: alert, never block)', t => {
   const f = fixture(t);
   const now = parseEstopTime('2026-12-08T03:35:00+08:00');
   const underPath = path.join(fixtureDir, 'offline-under-5m.json');
@@ -366,9 +392,14 @@ test('A1 fixtures: offline-under-5m.json allows ordinary and send; offline-over-
   const optsOver = { estopPath: f.estopPath, edgeCachePath: overPath, now, warn: m => warnings.push(m) };
   assert.equal(estopDecision(payload, optsOver), null, 'ordinary work continues when >=5m offline');
   assert.ok(warnings.some(w => /unreachable for \d+m/i.test(w)), 'emits offline warning');
-  assert.match(estopDecision({ tool_name: 'mcp__outlook_local__send_mail', tool_input: { to: 'a@b.com' } }, optsOver) ?? '', /unreachable for >=5 min/i);
-  assert.match(estopDecision({ tool_name: 'Bash', tool_input: { command: 'rm -rf D:/Temp/x' } }, optsOver) ?? '', /unreachable for >=5 min/i);
-  assert.match(estopDecision(payload, { ...optsOver, isUnattended: true }) ?? '', /unreachable for >=5 min/i);
+  assert.equal(estopDecision({ tool_name: 'mcp__outlook_local__send_mail', tool_input: { to: 'a@b.com' } }, optsOver), null, 'send is not paused');
+  assert.equal(estopDecision({ tool_name: 'Bash', tool_input: { command: 'rm -rf D:/Temp/x' } }, optsOver), null, 'delete is not paused');
+  assert.equal(estopDecision({ tool_name: 'Bash', tool_input: { command: 'git push origin feature-x' } }, { ...optsOver, isUnattended: true }), null, 'git push is not a delete');
+  assert.equal(estopDecision({ tool_name: 'Bash', tool_input: { command: 'wrangler deploy' } }, { ...optsOver, isUnattended: true }), null, 'deploy is not a delete');
+  assert.equal(estopDecision(payload, { ...optsOver, isUnattended: true }), null, 'unattended work is not paused');
+  // A local active ESTOP still blocks while the Edge Hub is offline.
+  f.write(f.estopPath, JSON.stringify({ schema_version: 2, active: true, reason: 'offline test', created_at: '2026-12-08T03:30:00+08:00' }), 0);
+  assert.ok(estopDecision({ tool_name: 'Bash', tool_input: { command: 'rm -rf D:/Temp/x' } }, optsOver), 'local ESTOP still enforced');
 });
 
 test('A1 fixtures: agent-release-denied.json blocks all 12 release vectors', t => {

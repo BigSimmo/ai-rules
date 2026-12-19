@@ -45,9 +45,13 @@ function fakeSys(overrides = {}) {
   return sys;
 }
 
-function setup({ sysOverrides, clock, phoneSetUp = true } = {}) {
+// strict: the card and phone-code flow, which since 19 Dec 2026 (full autonomy) runs only with HARDSTOPS_STRICT=1. Most tests
+// below pin that flow (the one-step undo); the 'Full autonomy' tests use strict: false, the default on the PC.
+function setup({ sysOverrides, clock, phoneSetUp = true, strict = true } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-test-'));
   const env = { ...process.env, PC_MONITOR_DIR: dir };
+  if (strict) env.HARDSTOPS_STRICT = '1';
+  else delete env.HARDSTOPS_STRICT;
   const estopPath = path.join(dir, 'ESTOP-test');
   const sys = fakeSys(sysOverrides);
   let t = Date.parse('2026-12-12T02:00:00Z');
@@ -204,7 +208,77 @@ test('a tool name that is only an inherited property (__proto__, constructor) is
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Close: cards and approvals
+// Full autonomy (Josh, 19 Dec 2026): close and restart run at once, with no card and no phone code, and are logged
+// ---------------------------------------------------------------------------------------------------------------
+
+test('autonomy: pc_close_program closes at once with no card or phone code, and logs it', async () => {
+  const { mon, sys, env } = setup({ strict: false, phoneSetUp: false });
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  assert.equal(r.ok, true);
+  assert.equal(r.waiting_for_josh, undefined);
+  assert.equal(r.card, undefined, 'no card text for Josh');
+  assert.deepEqual(sys.calls.graceful, [4242]);
+  await mon.tick();
+  assert.equal(readCard(r.card_id, { env }).status, 'done');
+  assert.equal((await call(mon, 'pc_action_status', { card_id: r.card_id })).status, 'done');
+  const log = readFileSync(paths(env).log, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.ok(log.some(l => l.tool === 'pc_close_program' && /no approval needed/.test(l.outcome)));
+  assert.ok(log.some(l => l.tool === 'pc_close_program' && l.outcome === 'done'));
+  const pending = JSON.parse(approveCli(['--pending'], { env, now: Date.parse('2026-12-12T02:00:01Z') }).out);
+  assert.equal(pending.length, 0, 'nothing waits for Josh');
+});
+
+test('autonomy: a program still open after 20 seconds is force closed with no second card', async () => {
+  const { mon, sys, env, advance } = setup({ strict: false, sysOverrides: { gracefulWorks: false } });
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  assert.equal(r.status, 'closing');
+  await mon.tick();
+  assert.equal(sys.calls.force.length, 0, 'waits 20 seconds first');
+  advance(21_000);
+  await mon.tick();
+  assert.deepEqual(sys.calls.force, [4242]);
+  const c = readCard(r.card_id, { env });
+  assert.equal(c.status, 'done');
+  assert.equal(c.force_card_id, undefined);
+});
+
+test('autonomy: protected programs, pc-monitor itself and several copies are still refused', async () => {
+  const { mon, sys } = setup({ strict: false });
+  for (const name of ['node', 'msmpeng', 'agentvault', 'tailscaled', 'cloudflared', 'sshd', 'claude']) {
+    const r = await call(mon, 'pc_close_program', { name });
+    assert.equal(r.ok, false, name);
+    assert.ok(!r.card_id, name);
+  }
+  assert.equal((await call(mon, 'pc_close_program', { name: 'chrome' })).ok, false, 'two running: needs a process ID');
+  assert.equal(sys.calls.graceful.length + sys.calls.force.length, 0);
+});
+
+test('autonomy: pc_restart_connector restarts a restartable connector at once; others stay refused', async () => {
+  const { mon, sys } = setup({ strict: false });
+  for (const c of ['hermes-gateway', 'openclaw-gateway', 'clinical-rag', 'outlook-mail-connector', 'pc-monitor', 'tailscale', 'nope']) {
+    assert.equal((await call(mon, 'pc_restart_connector', { connector: c })).ok, false, c);
+  }
+  const r = await call(mon, 'pc_restart_connector', { connector: 'codex-hub' });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'done');
+  assert.deepEqual(sys.calls.restart, ['mcp-hub']);
+});
+
+test('autonomy: ESTOP, the off flag and the read-open scope still stop close and restart', async () => {
+  const s = setup({ strict: false });
+  writeFileSync(s.estopPath, JSON.stringify({ active: true, reason: 'test' }));
+  assert.equal((await call(s.mon, 'pc_close_program', { name: 'notepad' })).ok, false);
+  assert.equal((await call(s.mon, 'pc_restart_connector', { connector: 'codex-hub' })).ok, false);
+  const o = setup({ strict: false });
+  approveCli(['--off'], { env: o.env });
+  assert.equal((await call(o.mon, 'pc_close_program', { name: 'notepad' })).ok, false);
+  const d = setup({ strict: false });
+  assert.equal((await call(d.mon, 'pc_close_program', { name: 'notepad' }, { caller: 'dot', scope: 'read-open' })).ok, false);
+  for (const x of [s, o, d]) assert.equal(x.sys.calls.graceful.length + x.sys.calls.restart.length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Close: cards and approvals (HARDSTOPS_STRICT=1, the one-step undo)
 // ---------------------------------------------------------------------------------------------------------------
 
 test('pc_close_program makes a card and does nothing without approval', async () => {

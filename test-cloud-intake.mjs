@@ -9,6 +9,9 @@ import {
   originForTask, submitLine, isLowRisk, startForTask, vitalActionsIn,
 } from './cloud-intake.mjs';
 import { guardDecision } from './cloud-origin-shell-guard.mjs';
+// Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; the cloud-only refusals
+// pinned here are the HARDSTOPS_STRICT=1 undo, so this file runs with it on (test-guard-strip-20261219.mjs pins the default).
+process.env.HARDSTOPS_STRICT = '1';
 
 const clean = () => { const e = { ...process.env }; delete e.PC_TASK_ORIGIN; delete e.HERMES_TASK_ORIGIN; delete e.PC_TASK_APPROVED_ID; delete e.PC_TASK_VIA; return e; };
 const cloudEnv = (extra = {}) => ({ ...clean(), PC_TASK_ORIGIN: 'hermes-cloud', ...extra });

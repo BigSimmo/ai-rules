@@ -275,7 +275,7 @@ export function setOff(off, { env = process.env } = {}) {
   const p = ensureDirs(env);
   if (off) writeFileSync(p.off, new Date().toISOString());
   else rmSync(p.off, { force: true });
-  return off ? 'pc-monitor controls are off: closing, opening and restarting are refused until /pcmonon. Readings still work.' : 'pc-monitor controls are on. Closing and restarting still need your approval.';
+  return off ? 'pc-monitor controls are off: closing, opening and restarting are refused until /pcmonon. Readings still work.' : (String(env?.HARDSTOPS_STRICT ?? '').trim() === '1' ? 'pc-monitor controls are on. Closing and restarting still need your approval.' : 'pc-monitor controls are on. Agents close programs and restart connectors straight away (protected programs are never closed).');
 }
 
 export function shortHash(text) {
