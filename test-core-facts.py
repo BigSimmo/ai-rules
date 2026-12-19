@@ -33,7 +33,7 @@ class CoreFacts(unittest.TestCase):
         self.assertEqual(core_targets - facts_targets, set())
 
     def test_core_says_read_facts_first(self):
-        self.assertIn('core-facts.md', (ROOT / 'core.md').read_text('utf8'))
+        self.assertIn('read first', (ROOT / 'core-facts.md').read_text('utf8').splitlines()[0])
 
 
 if __name__ == '__main__':

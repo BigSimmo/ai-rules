@@ -2,7 +2,6 @@
 # Josh's shared working rules
 
 Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§9).
-Read `core-facts.md` first: Josh's current core facts, newer than any memory search hit (source: `docs/STANDING-DECISIONS.md`).
 
 ## How to work
 1. **Answer first, plainly.** One option + why; number only Josh's steps.
