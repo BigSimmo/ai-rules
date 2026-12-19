@@ -112,6 +112,37 @@ def generation_checks(root, master, read):
     return checks
 
 
+def repo_only():
+    """Checkout-only subset for hosts without the PC (CI, cloud): generated mirrors and recorded source hashes.
+
+    Exit 0 equal; 1 a generated mirror differs from its source section (hard failure); 2 blocked.
+    Recorded-hash lag is reported but is a warning, as on the PC (housekeeping, not critical).
+    """
+    out = {'mode': 'repo-only', 'source_root': str(root), 'read_only': True, 'generation_checks': [], 'warnings': []}
+    read = lambda p: Path(p).read_bytes()
+    try:
+        manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
+        master = read(root / 'global-rules.md')
+        out['generation_checks'] = generation_checks(root, master, read)
+        recorded = manifest['source_master']
+        for key, name in (('sha256', 'global-rules.md'), ('core_sha256', 'core.md'), ('detail_sha256', 'working-rules.md')):
+            if recorded.get(key) != sha(read(root / name)):
+                out['warnings'].append(f'recorded {name} hash lags the file: run refresh-manifest.py after review')
+        bad = [c['path'] for c in out['generation_checks'] if not c['matches_source_section']]
+        out['mirrors_failing'] = [Path(p).name for p in bad]
+        out['status'] = 'drift-regenerate-mirrors' if bad else 'mirrors-equal'
+        code = 1 if bad else 0
+    except (OSError, ValueError, KeyError, UnicodeError) as exc:
+        out.update(status='blocked', blocker=type(exc).__name__)
+        code = 2
+    print(json.dumps(out, indent=2))
+    sys.exit(code)
+
+
+if '--repo-only' in sys.argv[1:]:
+    repo_only()
+
+
 try:
     manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
