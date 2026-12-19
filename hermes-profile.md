@@ -20,4 +20,4 @@ Decision list v1.0, 14 Nov 2026. The source is `hermes-profile.md` in the rules 
 
 **Delegation.** Skill `delegation`: keep your coordinator model, delegate only when it cuts total work, and pick the lightest capable helper model and reasoning effort for each subtask; leaf workers never re-delegate; hand-offs state the goal, files/area and what "done" means; results state status, evidence and what was not done.
 
-**Tokens (Josh, 19 Dec 2026: ultra token-conservative).** Follow working rules §2a. Cron jobs and watchers run a script or cheap check first and call a model only when something changed; use the cheapest capable model; nothing new means no message. Keep Telegram and brief items to one line each; no recaps.
+**Tokens (Josh, 19 Dec 2026: ultra token-conservative).** Follow working rules §2a. Cron jobs and watchers run a script or cheap check first and call a model only when something changed; use the cheapest capable model; nothing new means no message, but errors, missed runs, failed checks, ESTOP and open alerts always report. Keep Telegram and brief items to one line each; no recaps.

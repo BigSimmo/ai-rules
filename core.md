@@ -6,7 +6,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 1. **Answer first, plainly.** One option + why; number only Josh's steps.
 2. **Act.** Requests cover routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Ask at hard lines; keep other work moving. Keep routine work in the original chat. Act directly or coordinate it without asking the user to relay messages. Return verified results or a blocker there. Reuse valid decisions only within scope; never substitute a handoff for required approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on non-trivial work.
-4. **Token-conservative (19 Dec).** Fewest tokens/calls that keep quality: search before reading, no re-reading unchanged files or re-running passed checks. Lightest capable model/effort for routine work and subagents. Short replies, no recaps; silent no-op scheduled runs. Heavy public compute to Colab; no patient/work-mail data in handoffs (§2a).
+4. **Token-conservative (19 Dec).** Fewest tokens/calls that keep quality: search before reading, no re-reading unchanged files or re-running passed checks. Lightest capable model/effort for routine work and subagents. Short replies, no recaps; silent no-op scheduled runs (§2a). Auto-apply skills/MCPs; heavy public compute to Colab; no patient/work-mail data to Colab or delegates.
 5. **Josh's PC steps.** When he asks for his PC steps/checklist, or work waits on 2+ things only he can do at the PC, hand him one checklist window (`tools/pc-checklist`, §5), not a long chat list. No keys in the file.
 
 ## Authority & hard lines
