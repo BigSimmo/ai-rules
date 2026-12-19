@@ -27,7 +27,7 @@ export const DEFAULT_SPEC = Object.freeze({
   enforcement_predicate_flags: 'i',
   data_veto_regex: '\\d{4,}|@|https?://|["\u201c\u201d]|\\b(?:from|says|said|wrote|writes|subject|re|regarding|attached|dear)\\b',
   data_veto_flags: 'i',
-  name_veto_regex: "\\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\\.?\\s+[A-Z]|\\b[A-Z][A-Za-z'\u2019-]*\\s+[A-Z][A-Za-z'\u2019-]*\\b",
+  name_veto_regex: "\\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\\.?\\s+[A-Z]|\\b[A-Z][A-Za-z'\u2019-]{0,63}\\s+[A-Z][A-Za-z'\u2019-]*\\b|(?<![A-Za-z'\u2019-])[A-Za-z'\u2019-]{64,}\\s+[A-Z][A-Za-z'\u2019-]*\\b",
   name_veto_flags: '',
 });
 

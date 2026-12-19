@@ -39,7 +39,7 @@ DEFAULT_SPEC: dict = {
     "enforcement_predicate_flags": "i",
     "data_veto_regex": r'\d{4,}|@|https?://|["“”]|\b(?:from|says|said|wrote|writes|subject|re|regarding|attached|dear)\b',
     "data_veto_flags": "i",
-    "name_veto_regex": r"\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+[A-Z]|\b[A-Z][A-Za-z'’-]*\s+[A-Z][A-Za-z'’-]*\b",
+    "name_veto_regex": r"\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+[A-Z]|\b[A-Z][A-Za-z'’-]{0,63}\s+[A-Z][A-Za-z'’-]*\b|(?<![A-Za-z'’-])[A-Za-z'’-]{64,}\s+[A-Z][A-Za-z'’-]*\b",
     "name_veto_flags": "",
 }
 
@@ -84,11 +84,16 @@ class LabelContext:
         self.name_veto = re.compile(spec["name_veto_regex"], _flags(spec.get("name_veto_flags", "")))
 
     def _clause(self, text: str, start: int, end: int) -> tuple[str, int]:
-        left = 0
-        for m in self.boundary.finditer(text, 0, start):
+        # A clause longer than max_clause is refused by the caller, so only the last max_clause characters before the
+        # label and the first max_clause after it are scanned (B3 ReDoS fix: scanning from the start of the text for
+        # every mention was quadratic on a long text full of mentions). A boundary that is not found in that window
+        # means the clause is too long whatever its true edge is, so the answer (refused) is the same.
+        window_start = max(0, start - self.max_clause - 1)
+        left = window_start
+        for m in self.boundary.finditer(text, window_start, start):
             left = m.end()
-        right_m = self.boundary.search(text, end)
-        right = right_m.start() if right_m else len(text)
+        right_m = self.boundary.search(text, end, min(len(text), end + self.max_clause + 1))
+        right = right_m.start() if right_m else min(len(text), end + self.max_clause + 1)
         return text[left:right], left
 
     def is_exclusion_mention(self, text: str, start: int, end: int) -> bool:
