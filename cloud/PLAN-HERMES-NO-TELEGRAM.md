@@ -1,6 +1,6 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current verified-account approvals.
+> **Superseded 19 Dec 2026 (full autonomy, guard strip; and 18:09 AWST JOSA-993: Telegram approvals are back, from his verified numeric id, through `channel_approval.py`):** kept for history only. Do not apply this plan.
 
-# Hermes Cloud: December 12 confirm-code retirement plan
+# Hermes Cloud: no Telegram approvals, no confirm codes, no automatic rollback
 
 Approved by Josh on 12 Dec 2026 in the Claude app:
 - 09:44 AWST, decision card "What should happen with Hermes's confirm codes now?", option "No Telegram, no rollback".
@@ -18,7 +18,7 @@ Josh never sends anything himself.
 ## TASK
 
 Josh approved this change on 12 Dec 2026 in the Claude app (quotes above; relayed from the PC by an agent).
-The following steps record the historical plan.
+Telegram is no longer an approval route for anything. Do exactly this:
 
 1. Back up `/opt/data/scripts/preflight_rollback.py` and every config, skill or instruction file you change to
    `/opt/data/backups/<name>.before-HERMES-NO-TELEGRAM`, and report each path.
