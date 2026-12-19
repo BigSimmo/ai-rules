@@ -5,7 +5,7 @@
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
     "sha256": "a4092f7e01c4c768064df27a79c459d4ca85624496f8c65e1e68841c642a7465",
-    "core_sha256": "6d20069131e18f584ffb7e7d8b4c2bda4cc6d9bcfc3022dcdac681db68591c0b",
+    "core_sha256": "d465df2cbeeb5b7f6b69569cd0f442f4206696f271a06b665faa46d7eabec4bd",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "0196b1148f33cfc94f2d2d32e4cd048c9cf903e365bfef697f6e4c2ccdc9c937",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "6d20069131e18f584ffb7e7d8b4c2bda4cc6d9bcfc3022dcdac681db68591c0b"
+      "sha256": "d465df2cbeeb5b7f6b69569cd0f442f4206696f271a06b665faa46d7eabec4bd"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -592,7 +592,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "c0c91f8f7b99dcf3bd51f8890587657d4dfdb5ace662dc8a096839f4b2f0c23b"
+      "sha256": "c034c47d1c847149b93253b6ed25fcd6cb2bb0788d815161971b2491862c05cc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1482,14 +1482,16 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-19T19:29:00Z",
-    "reviewed": "Claude applied the JOSA-869 section 6 task-ledger wording that the main merge had dropped (PR 589); public projection text unchanged.",
+    "utc": "2026-12-19T19:30:49Z",
+    "reviewed": "Claude re-recorded hashes for the three rule files after merging current main into PR 589 (JOSA-869 wording unchanged); public projection text unchanged.",
     "recorded_changes": [
-      "source_master.sha256: d91dd65648e8 -> a4092f7e01c4",
+      "source_master.sha256: b0c4fb51afa5 -> a4092f7e01c4",
+      "source_master.core_sha256: f5db7dc9d6f6 -> d465df2cbeeb",
       "source_master.detail_sha256: 206fb7182244 -> 0196b1148f33",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: d91dd65648e8 -> a4092f7e01c4",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b0c4fb51afa5 -> a4092f7e01c4",
+      "C:\\Users\\joshs\\ai-rules\\core.md: f5db7dc9d6f6 -> d465df2cbeeb",
       "C:\\Users\\joshs\\ai-rules\\working-rules.md: 206fb7182244 -> 0196b1148f33",
-      "public_projection.reviewed_private_sections: {'core': '81 -> {'core': '81"
+      "public_projection.reviewed_private_sections: {'core': '8d -> {'core': '81"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
