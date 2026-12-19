@@ -1207,9 +1207,11 @@ class FullAutonomyTests(unittest.TestCase):
             self.assertIn("autonomy-redeploy", log.read_text(encoding="utf-8"))
             for action in ("guard_edit", "rule_edit", "prod_open", "prod_close"):
                 self.assertTrue(ev({"action": action})["allowed"], action)
-            for cmd in ("git push --force origin main", "git push -f origin feat/x", "git push origin +main", "git push --mirror origin",
-                        "git push origin --prune", "git push origin :main", "git push origin --delete main"):
+            for cmd in ("git push -f origin feat/x", "git push --force-with-lease origin feat/x", "git push origin +feat/x", "git push origin --prune"):
                 self.assertEqual(ev({"command": cmd})["code"], "FORCE_PUSH_BLOCKED", cmd)
+            # Pushes that touch main are refused by the main fence first (either code is a refusal).
+            for cmd in ("git push --force origin main", "git push origin +main", "git push --mirror origin", "git push origin :main", "git push origin --delete main"):
+                self.assertIn(ev({"command": cmd})["code"], ("PUSH_MAIN_BLOCKED", "FORCE_PUSH_BLOCKED"), cmd)
             self.assertEqual(ev({"command": "Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo"})["code"], "PROTECTED_DELETE_BLOCKED")
             self.assertEqual(ev({"command": "printenv"})["code"], "SECRET_PRINT_BLOCKED")
             wa_to = "someone" + "@" + "health.wa.gov.au"

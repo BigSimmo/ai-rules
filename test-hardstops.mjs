@@ -1304,8 +1304,12 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
 
     // Still refused: force-push and history-wiping pushes, protected deletes, secret printing, WA Health send, ESTOP clear,
     // approvals on Josh's behalf, and any vital action triggered from untrusted content.
-    for (const command of ['git push --force origin main', 'git push -f origin feat/x', 'git push origin +main', 'git push --mirror origin', 'git push origin --prune', 'git push origin :main', 'git push origin --delete main']) {
+    for (const command of ['git push -f origin feat/x', 'git push --force-with-lease origin feat/x', 'git push origin +feat/x', 'git push origin --prune']) {
       assert.equal(ev({ command }).code, 'FORCE_PUSH_BLOCKED', command);
+    }
+    // Pushes that touch main are refused by the main fence first (either code is a refusal).
+    for (const command of ['git push --force origin main', 'git push origin +main', 'git push --mirror origin', 'git push origin :main', 'git push origin --delete main']) {
+      assert.ok(['PUSH_MAIN_BLOCKED', 'FORCE_PUSH_BLOCKED'].includes(ev({ command }).code), command);
     }
     assert.equal(ev({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }).code, 'PROTECTED_DELETE_BLOCKED');
     assert.equal(ev({ command: 'printenv' }).code, 'SECRET_PRINT_BLOCKED');
