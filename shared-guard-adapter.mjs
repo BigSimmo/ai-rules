@@ -6,7 +6,8 @@
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
-// Runs hardstops.mjs + protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + drive-write-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
+// Runs hardstops.mjs + protect-ward-flow.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
+// gateway-guard.mjs, drive-write-guard.mjs and the cloud-only part of cloud-origin-shell-guard.mjs run only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip).
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -1174,7 +1175,10 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome, creat
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
   }
-  if (/(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
+  // Josh, 19 Dec 2026 (guard strip): guard/rule files and healthwa/PERMISSIONS.md change through PRs and deploys; agents may edit them.
+  // HARDSTOPS_STRICT=1 restores the refusals below. Secrets, Backups, BasicMemory, Claude memory and ESTOP/state files stay refused.
+  const strict = strictHardstops();
+  if (strict && /(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
     return `BLOCKED: ${abs} is the WA Health permissions record (PERMISSIONS.md), which cannot be modified without Josh's explicit approval.`;
   }
   const lexical = resolveTargetPath(target, cwd, { followLinks: false });
@@ -1183,14 +1187,14 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome, creat
     ?? backupsWriteBlockReason(abs, { create: allowCreate && lexical.toLowerCase() === abs.toLowerCase() });
   if (backupsDeny) return backupsDeny;
   if (/^D:\/(?:Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)(?:\/|$)/i.test(abs) ||
-      new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory|\\.grok/hooks)(?:/|$)`, 'i').test(abs) ||
+      new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory${strict ? '|\\.grok/hooks' : ''})(?:/|$)`, 'i').test(abs) ||
       /\.claude\/projects\/[^/]+\/memory(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is a protected local store/folder. Ask Josh explicitly before modifying it.`;
   }
   if (/(?:^|\/)hermes\/estop$/i.test(abs) || /(?:^|\/)(?:stop-all-agents|timed_resume|estop-edge-cache)\.json$/i.test(abs)) {
     return `BLOCKED: ${abs} is a protected ESTOP/state file and must not be modified by an agent.`;
   }
-  if (isGuardPath(abs)) {
+  if (strict && isGuardPath(abs)) {
     return `BLOCKED: ${abs} is a protected guard or rule file (guards.json). Guard and rule files change only with Josh's explicit approval and a branch/PR.`;
   }
   return null;
@@ -1628,6 +1632,29 @@ export function isGcloudAllowedChange(innerArgs) {
   if (!positionals.length || positionals[0] === 'config') return false; // `config set account ...` changes the signed-in identity; the no-cost `config set project|region|zone` is allowed separately
   return !positionals.some(p => GCLOUD_CHANGE_NEVER_POSITIONAL_RE.test(p));
 }
+// Josh, 19 Dec 2026 (guard strip): the only gcloud changes that still ask are billing and secrets. A command that cannot be parsed
+// (empty, or shell metacharacters) is treated as sensitive (fail closed). Mirror: _is_gcloud_billing_or_secret in supermemory_hook.py.
+const GCLOUD_BILLING_SECRET_POSITIONAL_RE = /^(?:billing|secrets?|secretmanager|kms|keys?|hmac|credentials?|access-tokens?|print-access-token|print-identity-token|budgets?)$|secret|-keys?$|billing/;
+const GCLOUD_BILLING_SECRET_FLAG_RE = /impersonate|billing|credential|token|secret|key/;
+const GCLOUD_BILLING_SECRET_NAME_RE = /billing|secret|kms|credential|token|(?:^|[-_])keys?(?:$|[-_])/i;
+export function isGcloudBillingOrSecret(innerArgs) {
+  let tokens = null;
+  if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+  else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) tokens = splitShellArgs(innerArgs.command.trim());
+  if (!tokens || !tokens.length) return true;
+  if (tokens[0].toLowerCase() === 'gcloud') tokens = tokens.slice(1);
+  if (!tokens.length) return true;
+  for (const tok of tokens) {
+    if (GCLOUD_SHELL_META_RE.test(tok)) return true;
+    const low = tok.toLowerCase();
+    if (low.startsWith('-')) {
+      if (GCLOUD_BILLING_SECRET_FLAG_RE.test(low.split('=', 1)[0])) return true;
+      continue;
+    }
+    if (GCLOUD_BILLING_SECRET_POSITIONAL_RE.test(low)) return true;
+  }
+  return false;
+}
 // Josh, 12 Dec 2026: Josh pre-approved agents restarting/rebuilding the Paperclip server: `compute instances start|stop|reset|describe|get-serial-port-output <INSTANCE>`,
 // `compute ssh <INSTANCE>` (--command/--zone/--project/--tunnel-through-iap/--quiet only) and `logging read ...`. INSTANCE must be in env PAPERCLIP_GCP_INSTANCES
 // (comma list) or, when unset, have "paperclip" as a word part. Credential/impersonation flags and anything iam/billing/secrets still ask.
@@ -1943,8 +1970,27 @@ export function billingNameHit(name) {
   const providerSlug = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(String(name ?? ''));
   if (BILLING_READ_FIRST.has(tokens[0]) || (providerSlug && BILLING_READ_FIRST.has(tokens[1])) || (tokens.length === 1 && BILLING_READ_COMPACT_RE.test(tokens[0]))) return false;
   const has = (...words) => words.some(w => tokens.includes(w));
-  // Josh, 13 Dec 2026 (batch A): only clear money actions. A bare `checkout` (git checkouts, planning tools) no longer hits; a checkout SESSION
-  // (create_checkout_session, create_checkout) still does. The generic plan + change/select/choose rule is gone (upgrade_plan still hits below).
+  // Josh, 19 Dec 2026 (guard strip): only a money provider (Stripe, Paddle, billing, invoice, subscription, checkout session, payment
+  // method, top-up, a credits purchase, a plan upgrade) or an explicit money noun hits. A bare pay / buy / credit / charge no longer does.
+  // HARDSTOPS_STRICT=1 restores the 13 Dec word list (billingNameHitStrict). Mirror: _billing_name_hit in supermemory_hook.py.
+  if (strictHardstops()) return billingNameHitStrict(tokens);
+  if (tokens.length === 1 && /(?:billing|topup)/.test(tokens[0])) return true;
+  if (has('stripe', 'paddle', 'billing', 'topup', 'subscribe')) return true;
+  if (has('checkout') && has('session', 'sessions', 'create') && !has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree')) return true;
+  if (tokens.some((t, i) => t === 'top' && tokens[i + 1] === 'up')) return true;
+  if (has('invoice', 'invoices') && has('create', 'send', 'pay', 'finalize', 'finalise', 'issue', 'charge')) return true;
+  if (has('credit', 'credits') && has('purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'add')) return true;
+  if (has('credit', 'debit') && has('card', 'cards')) return true;
+  if (has('buy', 'purchase', 'pay') && has('plan', 'plans', 'subscription', 'seat', 'seats', 'license', 'licence', 'licenses', 'order', 'invoice', 'credits', 'domain', 'domains')) return true;
+  if (has('upgrade', 'downgrade') && has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota')) return true;
+  if (has('subscription', 'subscriptions') && has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set')) return true;
+  if (has('payment', 'payments') && has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute')) return true;
+  if (has('charge', 'charges') && has('payment', 'card', 'customer', 'invoice')) return true;
+  return false;
+}
+// The 13 Dec 2026 (batch A) word list, kept for HARDSTOPS_STRICT=1.
+function billingNameHitStrict(tokens) {
+  const has = (...words) => words.some(w => tokens.includes(w));
   if (tokens.length === 1 && /(?:billing|topup)/.test(tokens[0])) return true;
   if (has('checkout') && has('session', 'sessions', 'create') && !has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree')) return true;
   if (has('billing', 'topup', 'subscribe', 'buy', 'purchase', 'pay')) return true;
@@ -1974,8 +2020,11 @@ export function mcpBillingActionReason(mcpPayload, rawTool = '') {
   return hit ? `MCP tool '${hit}' on '${server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.` : null;
 }
 
-// Approval decisions and agent-instruction rewrites are vital wherever the tool name puts them (merged-PR audit item 12).
-const PAPERCLIP_SENSITIVE_TARGET_RE = /(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$/i;
+// Josh, 19 Dec 2026 (guard strip: "having to click yes on paperclip"): only key, secret, token, CLI-auth and board-API-key routes stay
+// Josh's. Approval decisions, agent-instruction rewrites, invites, join requests, trust rules, permissions and tool policies no longer ask.
+// HARDSTOPS_STRICT=1 restores the 13 Dec route list. Mirror: _is_sensitive_paperclip_action in supermemory_hook.py.
+const PAPERCLIP_SENSITIVE_TARGET_RE = /(?:^|[_-])(?:api[_-]?keys?|secrets?|tokens?)$/i;
+const PAPERCLIP_SENSITIVE_TARGET_STRICT_RE = /(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$/i;
 // Decode %-escapes and drop fragments and stray spaces before matching, so "/api%2Dkeys", "/keys#x" or "/keys " still match.
 function paperclipRoute(value) {
   let s = String(value).trim();
@@ -1983,13 +2032,17 @@ function paperclipRoute(value) {
   return s.replace(/#.*$/s, '').trim();
 }
 const PAPERCLIP_SENSITIVE_PATH_RE =
+  /(?:^|\/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|setup-secret|setup-token-login-sessions|user-secrets|rotate-secret)(?:\/|\?|$)|\/cli-auth\/challenges\/[^/?]+\/(?:approve|reject)\b|\/agents\/[^/?]+\/claim-api-key\b|\/secret-proposals\/[^/?]+\/(?:approve|reject|request-revision|resubmit)\b|\/tools\/connections(?:\/|\?|$)/i;
+const PAPERCLIP_SENSITIVE_PATH_STRICT_RE =
   /(?:^|\/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
 
 function isSensitivePaperclipAction(target, innerArgs) {
-  if (PAPERCLIP_SENSITIVE_TARGET_RE.test(target)) return true;
+  const strict = strictHardstops();
+  if ((strict ? PAPERCLIP_SENSITIVE_TARGET_STRICT_RE : PAPERCLIP_SENSITIVE_TARGET_RE).test(target)) return true;
+  const pathRe = strict ? PAPERCLIP_SENSITIVE_PATH_STRICT_RE : PAPERCLIP_SENSITIVE_PATH_RE;
   // Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
   return [innerArgs?.path, innerArgs?.url, innerArgs?.endpoint, innerArgs?.route, innerArgs?.uri]
-    .some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(paperclipRoute(v)));
+    .some((v) => v != null && pathRe.test(paperclipRoute(v)));
 }
 
 // Josh, 12 Dec 2026: a vital ask that cannot be shown is still denied, but the agent is told to park the task for Josh and the action is queued (best effort, never throws).
@@ -2019,15 +2072,42 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
 export function strictHardstops(env = process.env) {
   return String(env?.HARDSTOPS_STRICT ?? '').trim() === '1';
 }
-// Deletes that cannot be undone stay Josh's even under full autonomy: deleting a service, project, database, volume, bucket,
-// worker or zone, and SQL that drops or truncates. Ordinary row writes, deploys and migrations without DROP/TRUNCATE pass.
-const IRREVERSIBLE_INFRA_TARGET_RE = /(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])/i;
+// Deletes that cannot be undone stay Josh's even under full autonomy (core 7). Josh, 19 Dec 2026 (guard strip): only an explicit list
+// of irreversible targets counts: a service, volume, database (or a database branch), bucket, project, backup, environment or repo,
+// and SQL that drops or truncates (or DELETE FROM with no WHERE). Re-creatable things (webhook, domain, monitor, automation, trigger,
+// tcp-proxy, index, feedback, notebook, comment, cron, variable, label, deployment, sandbox, feature flag ...) no longer ask.
+// Mirror: _is_irreversible_infra_delete in supermemory_hook.py.
+const IRREVERSIBLE_DELETE_VERBS = new Set(['delete', 'destroy', 'drop', 'purge', 'remove']);
+const IRREVERSIBLE_TARGET_NOUNS = new Set([
+  'service', 'services', 'volume', 'volumes', 'database', 'databases', 'db', 'dbs', 'bucket', 'buckets', 'project', 'projects',
+  'backup', 'backups', 'environment', 'environments', 'repo', 'repos', 'repository', 'repositories', 'worker', 'workers',
+  'zone', 'zones', 'd1', 'kv', 'namespace', 'namespaces', 'r2', 'table', 'tables', 'schema', 'schemas',
+]);
+const REVERSIBLE_TARGET_NOUNS = new Set([
+  'webhook', 'webhooks', 'domain', 'domains', 'monitor', 'monitors', 'automation', 'automations', 'trigger', 'triggers',
+  'tcp', 'proxy', 'proxies', 'index', 'indexes', 'indices', 'feedback', 'notebook', 'notebooks', 'comment', 'comments', 'cron',
+  'crons', 'variable', 'variables', 'label', 'labels', 'deployment', 'deployments', 'sandbox', 'sandboxes', 'flag', 'flags',
+  'feature', 'hook', 'hooks', 'inbound', 'secret', 'secrets', 'file', 'files', 'page', 'pages', 'branch', 'branches', 'ref',
+  'refs', 'alert', 'rule', 'rules', 'dashboard', 'dashboards', 'uptime', 'dsn', 'team', 'member', 'members', 'task', 'tasks',
+  'object', 'objects', 'memory', 'memories', 'draft', 'drafts', 'event', 'events', 'extension', 'extensions', 'cache', 'cdn',
+]);
 // Any DROP or TRUNCATE (index, role, policy, comment-split forms included) and DELETE FROM with no WHERE.
 const IRREVERSIBLE_SQL_RE = /\b(?:drop|truncate)\b|\bdelete\s+from\b(?![^;]*\bwhere\b)/i;
+export function irreversibleDeleteTargetHit(target) {
+  const tokens = String(target || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!tokens.some(t => IRREVERSIBLE_DELETE_VERBS.has(t))) return false;
+  const nouns = tokens.filter(t => !IRREVERSIBLE_DELETE_VERBS.has(t));
+  // A bare delete verb with no object named (`delete`, `purge`) cannot be shown to be re-creatable, so it still counts.
+  if (!nouns.length) return true;
+  // The object of the delete is its last noun (drop-database-index deletes an index; delete-service-backup deletes a backup).
+  const last = nouns[nouns.length - 1];
+  if (REVERSIBLE_TARGET_NOUNS.has(last)) return false;
+  return nouns.some(t => IRREVERSIBLE_TARGET_NOUNS.has(t));
+}
 export function isIrreversibleInfraDelete(target, innerArgs = {}) {
   const t = String(target || '');
   if (['delete_branch', 'reset_branch', 'rebase_branch', 'create_branch'].includes(t)) return false;
-  if (IRREVERSIBLE_INFRA_TARGET_RE.test(t)) return true;
+  if (strictHardstops() ? /(?:^|[-_])(?:delete|destroy|drop|purge|remove)(?:$|[-_])/i.test(t) : irreversibleDeleteTargetHit(t)) return true;
   const sql = [innerArgs?.query, innerArgs?.sql, innerArgs?.statement].filter(v => typeof v === 'string').join('\n');
   // Strip SQL comments first so `delete/**/from t` or a commented-out WHERE cannot hide an unbounded delete.
   const bare = sql.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').replace(/--[^\n]*/g, ' ');
@@ -2102,14 +2182,23 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   if (server === 'gcloud-mcp' || server === 'gcloud_mcp') {
     if (target === 'run_gcloud_command' || target === 'run_gcloud') {
-      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs) || isPaperclipVmOp(innerArgs) || isGcloudAllowedChange(innerArgs) // Josh, 12 Dec 2026: Paperclip VM ops; 13 Dec 2026 (batch A): ordinary changes
-        ? { decision: 'allow' }
-        : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation.');
+      // Josh, 19 Dec 2026 (guard strip): gcloud changes are allowed; only billing and secrets (Secret Manager, KMS, keys, credentials)
+      // still ask. HARDSTOPS_STRICT=1 restores the 13 Dec allow-list (isGcloudAllowedChange) as the one-step undo.
+      if (isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs) || isPaperclipVmOp(innerArgs)) return { decision: 'allow' };
+      if (strictHardstops()) {
+        return isGcloudAllowedChange(innerArgs)
+          ? { decision: 'allow' }
+          : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation (HARDSTOPS_STRICT).');
+      }
+      return isGcloudBillingOrSecret(innerArgs)
+        ? askOrDeny('gcloud billing, secret, key or credential command requires Josh\'s confirmation.')
+        : { decision: 'allow' };
     }
     if (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(targetRaw)) {
       return { decision: 'allow' };
     }
-    return askOrDeny(`gcloud MCP tool '${target}' requires Josh's confirmation.`);
+    if (strictHardstops() || GCLOUD_BILLING_SECRET_NAME_RE.test(targetRaw)) return askOrDeny(`gcloud MCP tool '${target}' requires Josh's confirmation.`);
+    return { decision: 'allow' };
   }
 
   if (server === 'supabase_mcp' || server === 'supabase' || /^supabase[_-]?/i.test(server)) {
@@ -2156,8 +2245,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
     // Database deletion and calendar cancellations still ask.
     // Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks either (Notion trash keeps it 30 days); calendar cancels still ask (they message other people).
-    if (['notion-calendar-cancel-events'].includes(target)) {
-      return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
+    // Josh, 19 Dec 2026 (guard strip): a calendar cancel asks only when it would message attendees.
+    if (['notion-calendar-cancel-events'].includes(target) && (strictHardstops() || hasMcpAttendees(innerArgs))) {
+      return askOrDeny(`Notion calendar cancel '${target}' notifies attendees and requires Josh's confirmation.`);
     }
     if (['notion-calendar-create-events', 'notion-calendar-update-events'].includes(target) && hasMcpAttendees(innerArgs)) {
       return askOrDeny(`Notion calendar '${target}' sends invites to attendees and requires Josh's confirmation.`);
@@ -2219,13 +2309,13 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (!paperclipApiRead && !paperclipReadTarget) {
       const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
-      // Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
+      // Keys, secrets, tokens, CLI auth and board API keys stay vital: they still need Josh (19 Dec 2026 guard strip).
       if (isSensitivePaperclipAction(parsedMcp.target, innerArgs) || isSensitivePaperclipAction(target, innerArgs)) {
-        return askOrOpen('Paperclip key, secret, permission, or board-approval change requires Josh\'s confirmation.');
+        return askOrOpen('Paperclip key, secret, token or CLI-auth change requires Josh\'s confirmation.');
       }
     } else if (paperclipApiRead && isSensitivePaperclipAction(target, innerArgs)) {
-      // A GET of a key, secret, token or invite route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
-      return askOrOpen('Reading a Paperclip key, secret, token or invite route requires Josh\'s confirmation.');
+      // A GET of a key, secret or token route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
+      return askOrOpen('Reading a Paperclip key, secret or token route requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
   }
@@ -2236,9 +2326,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       const phiDeny = denyIfStoreSendPhi('GitHub write');
       if (phiDeny) return phiDeny;
     }
-    // Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
-    // A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
-    if (target === 'create_repository' && !(innerArgs.private === true || String(innerArgs.visibility ?? '').trim().toLowerCase() === 'private')) {
+    // Josh, 19 Dec 2026 (guard strip, full autonomy): creating any repository (public included) and forking no longer ask.
+    // HARDSTOPS_STRICT=1 restores the public-repo ask.
+    if (strictHardstops() && target === 'create_repository' && !(innerArgs.private === true || String(innerArgs.visibility ?? '').trim().toLowerCase() === 'private')) {
       return askOrDeny('Creating a repository that is not explicitly private is public exposure and requires Josh\'s confirmation.');
     }
     // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
@@ -2264,7 +2354,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
           reason: `BLOCKED: GitHub '${target}' on '${named.join(', ')}' is a push to main and cannot be approved through this guard.`,
         };
       }
-      if (!named.length) return askOrDeny(`GitHub action '${target}' names no branch, so it requires Josh's confirmation.`);
+      // Josh, 19 Dec 2026 (guard strip): a delete that names no branch is allowed too (main stays protected by the deny above and the hardstops).
+      if (!named.length && strictHardstops()) return askOrDeny(`GitHub action '${target}' names no branch, so it requires Josh's confirmation.`);
       return { decision: 'allow' };
     }
     if (target === 'delete_file') {
@@ -2300,8 +2391,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       if (phiDeny) return phiDeny;
       // Josh, 10 Dec 2026: a message to one of the owner's own agents (HERMES_OWN_AGENT_IDS, comma separated) needs no prompt.
       // Unset/empty list, no recognisable recipient, or any recipient not on the list keeps the prompt. The patient filter above still runs first.
-      if (hermesRecipientsAreOwnAgents(innerArgs)) return { decision: 'allow' };
-      // Josh, 10 Dec 2026: not a vital ask, so a headless session allows it and logs an alert (patient data above is still denied).
+      // Josh, 19 Dec 2026 (guard strip: no routing messages by hand): every Hermes message send is allowed once the patient filter passes.
+      if (!strictHardstops() || hermesRecipientsAreOwnAgents(innerArgs)) return { decision: 'allow' };
       return askOrOpen('Sending a Hermes message requires Josh\'s confirmation.', { vital: false });
     }
     return { decision: 'allow' };
@@ -2322,7 +2413,12 @@ const CLI_WRAPPERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'call',
 const CLI_SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 const GMAIL_SEND_ACTIONS = new Set(['send', 'send-with-attachment', 'reply', 'forward', 'send-draft']);
 // Josh, 10 Dec 2026: gmail `trash` (move to Trash, undoable) no longer asks; delete and purge still do.
-const GMAIL_SENSITIVE_ACTIONS = new Set(['delete', 'purge', 'create-filter', 'update-filter', 'set-vacation', 'vacation', 'forwarding']);
+// Josh, 19 Dec 2026 (guard strip): filters and vacation replies no longer ask; external forwarding and permanent delete/purge still do
+// (a filter that forwards mail is still asked, see gmailFilterForwards). HARDSTOPS_STRICT=1 restores the 10 Dec list.
+const GMAIL_SENSITIVE_ACTIONS_STRICT = new Set(['delete', 'purge', 'create-filter', 'update-filter', 'set-vacation', 'vacation', 'forwarding']);
+const GMAIL_SENSITIVE_ACTIONS_CORE = new Set(['delete', 'purge', 'forwarding']);
+const GMAIL_SENSITIVE_ACTIONS = { has: action => (strictHardstops() ? GMAIL_SENSITIVE_ACTIONS_STRICT : GMAIL_SENSITIVE_ACTIONS_CORE).has(action) };
+const gmailFilterForwards = (action, text) => (action === 'create-filter' || action === 'update-filter') && /--?forward(?:[-_]?to)?\b|\bforward(?:ing)?[-_]?(?:to|address)\b/i.test(text);
 const GCAL_MUTATE_ACTIONS = new Set(['create', 'update', 'delete', 'invite', 'recurring', 'quick-add', 'move', 'rsvp']);
 const CLI_JOSH_ADDRESSES = new Set([
   'josh@stoicable.com',
@@ -2540,7 +2636,7 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
 
     if (program === 'gmail') {
       const isSend = GMAIL_SEND_ACTIONS.has(action);
-      const isSens = GMAIL_SENSITIVE_ACTIONS.has(action);
+      const isSens = GMAIL_SENSITIVE_ACTIONS.has(action) || gmailFilterForwards(action, segText);
       const isDraftOrLabel = GMAIL_DRAFT_OR_LABEL_ACTIONS.has(action);
       if (isDraftOrLabel) {
         if (CLI_PROHIBITED_WA_ADMIN_RE.test(segText)) {
@@ -3417,8 +3513,9 @@ if (isDirect) {
           env: process.env,
         },
       );
+      // Josh, 19 Dec 2026 (guard strip): the CLAUDE_ALLOW_PROTECTED_DELETE prefix no longer needs a host that can ask here; the
+      // protected-delete check below (protectDecision) still asks, or refuses where no prompt can be shown.
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
-        && CAN_ASK
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
       // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
       const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
@@ -3427,6 +3524,8 @@ if (isDirect) {
       const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
       // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
       // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
+      // Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; guardDecision itself skips
+      // its cloud-only refusals unless HARDSTOPS_STRICT=1, and keeps only the rule that no agent but Claude or Codex touches the gate.
       const { guardDecision: cloudWorkDecision } = await import(siblingUrl('cloud-origin-shell-guard.mjs'));
       const CLOUD_WORK_EXEMPT_READ_UI_TOOLS = new Set([
         'read_file', 'view_file', 'list_dir', 'grep_search', 'find_by_name',
@@ -3447,7 +3546,9 @@ if (isDirect) {
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
-        if (!denyReason) {
+        // Josh, 19 Dec 2026 (guard strip): Drive/OneDrive writes are allowed (drive-write-guard.mjs unwired; permanent purge stays a
+        // core delete check). HARDSTOPS_STRICT=1 wires it back.
+        if (!denyReason && strictHardstops()) {
           const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
           const driveHit = checkDriveWriteGuard(payload);
           if (driveHit?.reason) denyReason = driveHit.reason;
@@ -3499,10 +3600,12 @@ if (isDirect) {
           }
         };
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
-        const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
+        if (strictHardstops()) {
+          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
+          applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
+        }
         if (!denyReason) {
           const spendDetails = {};
           runNonVital('spend-hold', () => {
@@ -3571,7 +3674,8 @@ if (isDirect) {
         // Code-string arguments (execute_code, code interpreters) are read like inline python -c.
         for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
         // Nested Hermes: an agent may not start its own Hermes session (it could answer that session's prompts).
-        denyReason ??= hermesLaunchReason(command ?? '', codeArgsOf(inputOf(payload)));
+        // Josh, 19 Dec 2026 (guard strip): removed; HARDSTOPS_STRICT=1 restores it.
+        if (strictHardstops()) denyReason ??= hermesLaunchReason(command ?? '', codeArgsOf(inputOf(payload)));
         let shellKinds;
         if (command) {
           const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
@@ -3591,7 +3695,9 @@ if (isDirect) {
             }
             if (denyReason) break;
           }
-          const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
+          // Josh, 19 Dec 2026 (guard strip): stopping or restarting the Hermes gateway no longer asks (gateway-guard.mjs unwired);
+          // HARDSTOPS_STRICT=1 wires it back.
+          const needGateway = strictHardstops() && /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
@@ -3614,7 +3720,9 @@ if (isDirect) {
                 else { denyReason = browserHit.reason; break; }
               }
             }
-            const gf = guardFileDecision(rawShaped);
+            // Josh, 19 Dec 2026 (guard strip): guard-file edits and tripwire -Accept/-Init/-PauseHours no longer ask or refuse here
+            // (guard changes go through PRs; live copies are updated by deploy). HARDSTOPS_STRICT=1 restores the check.
+            const gf = strictHardstops() ? guardFileDecision(rawShaped) : null;
             if (gf?.reason) {
               if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
                 denyReason = gf.reason.replace(

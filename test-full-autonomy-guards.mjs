@@ -40,7 +40,8 @@ test('MCP: main writes, irreversible deletes, secrets, billing and public repos 
   assert.equal(mcp('mcp__github__create_or_update_file', { branch: 'master' }), 'deny');
   assert.equal(mcp('mcp__github__delete_branch', { branch: 'main' }), 'deny');
   assert.equal(mcp('mcp__github__delete_repository', { owner: 'BigSimmo', repo: 'x' }), 'ask');
-  assert.equal(mcp('mcp__github__create_repository', { name: 'x' }), 'ask');
+  // Josh, 19 Dec 2026 (guard strip): a public repository no longer asks (test-guard-strip-20261219.mjs).
+  assert.equal(mcp('mcp__github__create_repository', { name: 'x' }), 'allow');
   assert.equal(mcp('mcp__supabase__execute_sql', { project_id: 'p', query: 'DROP TABLE patients' }), 'ask');
   assert.equal(mcp('mcp__supabase__execute_sql', { project_id: 'p', query: 'truncate audit_log' }), 'ask');
   assert.equal(mcp('mcp__supabase__delete_project', { project_id: 'p' }), 'ask');
