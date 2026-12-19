@@ -5,36 +5,18 @@
 //
 // Usage: node scripts/gh-agent.mjs <gh args...>   (or scripts/gh-agent.cmd / gh-agent.sh)
 //
-// Raw `gh api` writes stay refused here, matching the PC guard's read-only rule for the
-// generic API route; use the typed commands (gh pr create/close/comment, gh issue ...).
+// Refused (see gh-agent-lib.mjs): raw `gh api` writes, matching the PC guard's read-only
+// rule for the generic API route, and gh commands that could print or store the token
+// (auth, alias, extension, config, --show-token). Use typed commands (gh pr/issue ...).
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { refuseArgs, STRIPPED_ENV } from "./gh-agent-lib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Returns a refusal reason for a raw `gh api` write, or null when the call may run. */
-export function refuseApiWrite(args) {
-  const sub = args.findIndex((a) => !a.startsWith("-"));
-  if (sub < 0 || args[sub] !== "api") return null;
-  const rest = args.slice(sub + 1);
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (/^(?:-[fF]|--(?:field|raw-field|input))(?:=|$)/.test(a) || /^-[fF]./.test(a)) {
-      return "gh-agent: raw `gh api` writes (fields or --input) are refused; use a typed gh command.";
-    }
-    if (/^(?:-X|--method)(?:=|$)/.test(a) || /^-X./.test(a)) {
-      const v = a === "-X" || a === "--method" ? rest[++i] : a.replace(/^(?:-X|--method)=?/, "");
-      if (!/^(?:GET|HEAD)$/i.test(v ?? "")) {
-        return `gh-agent: raw \`gh api\` method ${v ?? "(missing)"} is refused; use a typed gh command.`;
-      }
-    }
-  }
-  return null;
-}
-
 function main(args) {
-  const refusal = refuseApiWrite(args);
+  const refusal = refuseArgs(args);
   if (refusal) {
     process.stderr.write(refusal + "\n");
     return 2;
@@ -48,18 +30,16 @@ function main(args) {
     process.stderr.write("gh-agent: could not get an app token (run github-app-token.mjs check)\n");
     return 1;
   }
-  const res = spawnSync("gh", args, {
-    stdio: "inherit",
-    env: { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token },
-    shell: false,
-  });
+  const env = { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token };
+  for (const name of STRIPPED_ENV) delete env[name];
+  const res = spawnSync("gh", args, { stdio: "inherit", env, shell: false });
   if (res.error) {
-    process.stderr.write(`gh-agent: could not start gh (${res.error.code ?? "error"})\n`);
+    process.stderr.write(
+      `gh-agent: could not start gh (${res.error.code ?? "error"}); gh.exe must be on PATH\n`,
+    );
     return 1;
   }
   return res.status ?? 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main(process.argv.slice(2));
-}
+process.exitCode = main(process.argv.slice(2));
