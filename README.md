@@ -20,6 +20,8 @@ version for chat apps.
 
 ## How it fits together
 
+The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below provide runtime delivery and operating details.
+
 - **`global-rules.md` is the only file you edit.** It holds the startup core, the detailed
   reference, the memory policy and the approved public projection, each between `BEGIN`/`END`
   markers.
@@ -57,11 +59,7 @@ keep what they loaded.
 
 ## Changing a rule
 
-Rule text in `ai-rules` no longer needs Josh's recorded approval (Amendment 12, relaxed by Josh, 9 Dec 2026; see `RULES-ROLLOUT.md`). Guard, hook and `hardstops` changes need no owner approval either since 19 Dec 2026; only the hard lines themselves stay Josh's:
-- **No signed tag (Josh, 9 Dec 2026: "I don't want a signature"):** the `rules-approval` CI check that required Josh's SSH-signed `rules-decision/pr-<N>-<sha12>` tag was retired. Its workflow is removed and it is no longer a required status check on `main`. Agents do not wait for a signed tag.
-- **Independent review (all PRs, Josh, 19 Dec 2026 00:02 and 09:55 AWST):** an agent merges a green, thread-resolved PR only after an independent reviewer who is not the author posts `REVIEW: APPROVE <sha>` for the exact head commit. This is the one canonical review requirement; it supersedes the 9 Dec "no second approval" wording (historical).
-- **Rule text (Lane 1):** An agent merges its own `ai-rules` rule-text PR with a normal merge commit under the Independent review rule above. Josh's `"Make this a standing rule for all my AI chats: ..."` request authorizes drafting the edit to `global-rules.md`; agents ask first if scope or consequences are unclear. Proposals in `ai-rules/proposals/` follow the same route. After merge run `sync.sh` + `--check` (or `release-rules.ps1 -Apply -ExpectedRevision <merged SHA>`; the SHA pins the merged commit and is not an approval), and sync Hermes Cloud with `post-merge-cloud-sync.ps1 -Apply` (`sync-cloud-fast.ps1 -Rules -Apply -Fallback` / `sync-cloud-rules.ps1 -Send`, without auto-running `refresh-manifest.py`).
-- **Hard-line guards & permissions (Lane 2):** Agents may change, merge and install hooks, `hardstops`, other guards and guard-tripwire baselines like any other green PR under the Independent review rule (Josh, 19 Dec 2026 09:55 AWST), with a backup, a one-step undo and a check after install. (`HARDSTOPS_STRICT=1` would bring back the retired owner gate; `audit-permissions.py --check` fails while it is set, so it cannot return silently.) Main still changes only through PRs. Routine upkeep (`Lane 0`) that changes no rule meaning needs no owner approval and still reaches `main` through a PR under the same Independent review rule.
+Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. Use a normal merge commit for rule text. After merge, follow [the delivery procedure](RULES-ROLLOUT.md). The PR path applies to rule text, routine upkeep and guard changes.
 
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
    `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any

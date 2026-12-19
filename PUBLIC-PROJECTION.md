@@ -1,5 +1,7 @@
 # Approved public projection
 
+The [Agent contract](AGENT-CONTRACT.md) governs shared work. This page describes how the public projection is generated.
+
 The authoritative source is the explicitly public `global-rules-public` block in
 `global-rules.md`. Private core/detail sections remain unchanged. The public core output
 is `public/shared-working-rules.md`; the separately approved on-demand reference is
