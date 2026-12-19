@@ -9,6 +9,7 @@
     "additionalProperties": false,
     "properties": {
       "estopFiles": { "type": "array", "items": { "type": "string" } },
+      "agentPauseDir": { "type": "string" },
       "remoteUrl": { "type": "string" },
       "remoteTokenEnv": { "type": "string" },
       "remoteCacheMs": { "type": "number", "minimum": 1000 },

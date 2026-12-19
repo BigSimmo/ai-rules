@@ -125,6 +125,8 @@ jobs:
           node --test test-full-autonomy-guards.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
+          node --test test-agent-pause.mjs
+          python -B -m unittest test_agent_pause
       - name: Autonomy loosening and admin broker (12 Dec 2026)
         run: |
           node test-autonomy-loosening.mjs
