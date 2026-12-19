@@ -6,7 +6,7 @@ $errors = $null
 $tree = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Path).Path,[ref]$null,[ref]$errors)
 if ($errors) { throw $errors[0] }
 $tree.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-  $n.Name -in @('Get-Branch','Get-Message','Get-PickupState','Test-Expiring','Get-DiagnosticBranch')},$true) |
+  $n.Name -in @('Get-Branch','Get-Message','Get-PickupState','Test-Expiring','Get-DiagnosticBranch','Get-AssignmentState')},$true) |
   ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 $count = 0
 foreach ($status in 'idle','running','error') {
@@ -28,4 +28,19 @@ foreach ($status in 'idle','running','error') {
   }
 }
 if ((Get-PickupState $null) -ne 'unverified') { throw 'no state' }
+foreach ($case in @(
+  @('offered',$false,$false,'awaiting-acceptance'),
+  @('accepted',$true,$false,'accepted-unfinished'),
+  @('settled',$true,$false,'settled'),
+  @('fenced',$true,$false,'fenced-after-acceptance'),
+  @('fenced',$false,$true,'missed-pickup'),
+  @('fenced',$false,$false,'unverified'),
+  @('settled',$false,$false,'unverified'),
+  @('settled','false',$false,'unverified'),
+  @('unknown',$true,$false,'unverified')
+)) {
+  $b = [pscustomobject]@{offerStatus=$case[0]; offerAccepted=$case[1]; missedPickup=$case[2]}
+  if ((Get-AssignmentState ([pscustomobject]@{binding=$b})) -ne $case[3]) { throw "assignment $case" }
+  $count++
+}
 "PASS $count cases, PowerShell $($PSVersionTable.PSVersion)"

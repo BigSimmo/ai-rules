@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, patchBlock,
 } from './supermemory-patient-filter.mjs';
-import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
+import { maskCaptureText, maskCaptureValue, maskSessionRaw, WITHHELD } from './supermemory-capture-filter.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
@@ -714,4 +714,42 @@ test('patchBlock renders both blocks', () => {
   assert.match(patchBlock(FILTER, 'api'), /patientFilteredWrite/);
   assert.equal(apiFileFor(path.join('x', 'lib', 'redact.js')), path.join('x', 'lib', 'api.js'));
   assert.ok(existsSync(FILTER));
+});
+
+test('identifier keys protect the containing entry across the three capture paths', () => {
+  const id = 'Q' + '0'.repeat(7);
+  const left = { note: 'Supplier induction' };
+  const right = { note: 'Annual equipment check' };
+  const frame = (x) => [left, x, right].map(row => JSON.stringify(row)).join('\n');
+  for (const key of [id, '_' + id + '_', id.slice(0, 3) + '\u200b' + id.slice(3)]) {
+    for (const x of [{ name: 'Xxxxxx Zzzzzz', [key]: 0 }, { [key]: 0, name: 'Xxxxxx Zzzzzz' }]) {
+      assert.equal(maskCaptureValue(x), null);
+      assert.equal(maskCaptureText(JSON.stringify(x)), WITHHELD);
+      assert.deepEqual(maskCaptureValue([left, x, right]), [left, WITHHELD, right]);
+      assert.equal(maskSessionRaw(frame(x)), frame(WITHHELD));
+    }
+  }
+});
+
+test('an exact key in a pretty notebook stays protected after a preamble', () => {
+  const pretty = JSON.stringify({ ['Q' + '0'.repeat(7)]: 0 }, null, 2);
+  for (const newline of ['\n', '\r\n']) {
+    const body = ('Heading\n' + pretty).split('\n').join(newline).split(/(?<=\n)/);
+    const x = { name: 'Xxxxxx Zzzzzz', body };
+    assert.equal(maskCaptureValue(x), null);
+    assert.equal(maskCaptureText(JSON.stringify(x)), WITHHELD);
+    assert.equal(maskSessionRaw(JSON.stringify(x)), JSON.stringify(WITHHELD));
+    const rows = [...body.slice(0, -1), '}' + newline, 'After'];
+    assert.deepEqual(maskCaptureValue(rows), [rows[0], WITHHELD, WITHHELD, WITHHELD, 'After']);
+  }
+});
+
+test('ordinary workflow and longer business fields stay eligible beside a keyed entry', () => {
+  const safe = { title: 'WA Health operational workflow', release_Q0000000_done: true, stock: 'ORD-42' };
+  const x = { ['Q' + '0'.repeat(7)]: { name: 'Xxxxxx Zzzzzz' } };
+  assert.deepEqual(maskCaptureValue(safe), safe);
+  assert.deepEqual(maskCaptureValue([x, safe]), [WITHHELD, safe]);
+  // Legacy plain-text screening of long code patterns is separate from structured field handling.
+  const workflow = { title: safe.title, mrn: '', dob: '[blank]' };
+  assert.equal(maskCaptureText(JSON.stringify(workflow)), JSON.stringify(workflow));
 });
