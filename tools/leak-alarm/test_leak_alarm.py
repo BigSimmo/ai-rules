@@ -1,9 +1,10 @@
 """Tests for the leak alarm (scrub mode and Linux/Windows modes). Only made-up key values are used; run: python -I -B test_leak_alarm.py"""
-import contextlib, importlib.util, io, json, os, tempfile, time, unittest
+import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
-spec = importlib.util.spec_from_file_location('leak_alarm', Path(__file__).with_name('leak_alarm.py'))
+SCRIPT = Path(__file__).with_name('leak_alarm.py')
+spec = importlib.util.spec_from_file_location('leak_alarm', SCRIPT)
 la = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(la)
 
@@ -13,7 +14,7 @@ FAKE2 = 'another-madeup-value-fedcba9876543210'
 
 def run_main(argv, keys, roots):
     out, err = io.StringIO(), io.StringIO()
-    with mock.patch.object(la, 'is_windows', lambda: True, create=True), \
+    with mock.patch.object(la, 'is_windows', lambda: True), \
             mock.patch.object(la, 'windows_env_keys', lambda: dict(keys)), mock.patch.object(la, 'ROOTS', roots), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
@@ -216,6 +217,9 @@ class EnvFileParsingTests(unittest.TestCase):
         val_inline = 'madeup-inline-val-0123456789'
         val_quoted_inline = 'madeup-qinline-val-0123456789'
         val_escaped_quote = 'madeup"quote-val-0123456789'
+        val_trailing_bs = 'madeup-trailing-bs-0123456789\\'
+        val_bs_and_quote = 'madeup\\"bsquote-0123456789'
+        val_leading_hash = '#madeup-leadhash-0123456789'
         val_exact16 = '0123456789abcdef'
         text = (
             '\ufeff'
@@ -234,9 +238,13 @@ class EnvFileParsingTests(unittest.TestCase):
             f'B64_CREDENTIAL={val_b64}\r\n'
             f'BEARER_TOKEN="Bearer {val_bearer}"\r\n'
             f'HASH_PASSWORD={val_hash}\r\n'
+            f'LEADING_HASH_KEY={val_leading_hash}\r\n'
+            'COMMENT_ONLY_KEY= # this-is-a-long-comment-not-a-secret\r\n'
             f'INLINE_KEY={val_inline} # trailing comment\r\n'
             f'QUOTED_INLINE_TOKEN="{val_quoted_inline}" # comment after quote\r\n'
             'ESCAPED_SECRET="madeup\\"quote-val-0123456789"\r\n'
+            'TRAILING_BS_KEY="madeup-trailing-bs-0123456789\\\\"\r\n'
+            'BS_QUOTE_TOKEN="madeup\\\\\\"bsquote-0123456789"\r\n'
             f'EXACT16_PAT={val_exact16}\r\n'
             'SHORT_API_KEY=0123456789abcde\r\n'
             'NORMAL_VAR=this-is-not-a-key-name-0123456789\r\n'
@@ -258,12 +266,16 @@ class EnvFileParsingTests(unittest.TestCase):
         self.assertEqual(keys.get('B64_CREDENTIAL'), val_b64)
         self.assertEqual(keys.get('BEARER_TOKEN'), val_bearer)
         self.assertEqual(keys.get('HASH_PASSWORD'), val_hash)
+        self.assertEqual(keys.get('LEADING_HASH_KEY'), val_leading_hash)
         self.assertEqual(keys.get('INLINE_KEY'), val_inline)
         self.assertEqual(keys.get('QUOTED_INLINE_TOKEN'), val_quoted_inline)
         self.assertEqual(keys.get('ESCAPED_SECRET'), val_escaped_quote)
+        self.assertEqual(keys.get('TRAILING_BS_KEY'), val_trailing_bs)
+        self.assertEqual(keys.get('BS_QUOTE_TOKEN'), val_bs_and_quote)
         self.assertEqual(keys.get('EXACT16_PAT'), val_exact16)
         self.assertEqual(keys.get('SPACED_ASSIGN_KEY'), 'madeup-spaced-assign-0123456789')
         self.assertEqual(keys.get('MISMATCH_TOKEN'), '"madeup-mismatch-val-0123456\'')
+        self.assertNotIn('COMMENT_ONLY_KEY', keys)
         self.assertNotIn('SHORT_API_KEY', keys)
         self.assertNotIn('NORMAL_VAR', keys)
         self.assertNotIn('SPACE_API_KEY', keys)
@@ -328,7 +340,7 @@ class LinuxModeTests(unittest.TestCase):
         self.outside_log.write_text(f'outside={self.secret1}\n', encoding='utf-8')
 
     def test_env_file_and_root_dry_run_reports_by_name_only(self):
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True):
+        with mock.patch.object(la, 'is_windows', lambda: False):
             code, out, err = run_cli([
                 '--dry-run',
                 '--env-file', str(self.env_file),
@@ -344,8 +356,64 @@ class LinuxModeTests(unittest.TestCase):
         self.assertNotIn(self.secret2, out + err)
         self.assertFalse(self.alert_dir.exists())  # dry-run writes nothing
 
+    def test_subprocess_cli_dry_run_never_leaks_value_to_stdout_or_stderr(self):
+        proc = subprocess.run(
+            [
+                sys.executable, '-I', '-B', str(SCRIPT),
+                '--dry-run',
+                '--env-file', str(self.env_file),
+                '--root', str(self.root1),
+                '--root', str(self.root2),
+                '--alert-dir', str(self.alert_dir),
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f'CLOUD_API_KEY\t{self.log1}', proc.stdout)
+        self.assertIn(f'SECOND_TOKEN\t{self.log2}', proc.stdout)
+        self.assertNotIn(self.secret1, proc.stdout + proc.stderr)
+        self.assertNotIn(self.secret2, proc.stdout + proc.stderr)
+        self.assertFalse(self.alert_dir.exists())
+
+    def test_duplicate_var_name_across_repeatable_env_files_scans_both_values(self):
+        v_hermes = 'madeup-hermes-shared-key-0123456789'
+        v_openclaw = 'madeup-openclaw-shared-key-fedcba9876'
+        env1 = self.dir / 'hermes.env'
+        env2 = self.dir / 'openclaw.env'
+        env1.write_text(f'SHARED_API_KEY={v_hermes}\n', encoding='utf-8')
+        env2.write_text(f'SHARED_API_KEY={v_openclaw}\n', encoding='utf-8')
+        self.log1.write_text(f'hermes={v_hermes}\n', encoding='utf-8')
+        self.log2.write_text(f'openclaw={v_openclaw}\n', encoding='utf-8')
+        with mock.patch.object(la, 'is_windows', lambda: False):
+            code, out, err = run_cli([
+                '--dry-run',
+                '--env-file', str(env1),
+                '--env-file', str(env2),
+                '--root', str(self.root1),
+                '--root', str(self.root2),
+                '--alert-dir', str(self.alert_dir),
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn(f'SHARED_API_KEY\t{self.log1}', out)
+        self.assertIn(f'SHARED_API_KEY\t{self.log2}', out)
+        self.assertNotIn(v_hermes, out + err)
+        self.assertNotIn(v_openclaw, out + err)
+
+    def test_all_env_files_missing_exits_2_without_updating_state(self):
+        missing = self.dir / 'does-not-exist.env'
+        with mock.patch.object(la, 'is_windows', lambda: False):
+            code, out, err = run_cli([
+                '--env-file', str(missing),
+                '--root', str(self.root1),
+                '--alert-dir', str(self.alert_dir),
+            ])
+        self.assertEqual(code, 2)
+        self.assertIn('does-not-exist.env', err)
+        self.assertFalse((self.alert_dir / 'state.json').exists())
+
     def test_linux_unreachable_paperclip_writes_alert_file_no_toast(self):
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True), \
+        with mock.patch.object(la, 'is_windows', lambda: False), \
+                mock.patch.object(la.time, 'strftime', return_value='20261220-0500'), \
                 mock.patch.object(la, 'create_paperclip_issue', return_value=False), \
                 mock.patch.object(la.subprocess, 'run') as mock_sub:
             code, out, err = run_cli([
@@ -357,7 +425,7 @@ class LinuxModeTests(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_sub.assert_not_called()
         alerts = sorted(self.alert_dir.glob('ALERT-*.txt'))
-        self.assertEqual(len(alerts), 2)
+        self.assertEqual([a.name for a in alerts], ['ALERT-20261220-0500-2.txt', 'ALERT-20261220-0500.txt'])
         combined = '\n'.join(a.read_text(encoding='utf-8') for a in alerts)
         self.assertIn('CLOUD_API_KEY', combined)
         self.assertIn('SECOND_TOKEN', combined)
@@ -368,7 +436,7 @@ class LinuxModeTests(unittest.TestCase):
         self.assertTrue((self.alert_dir / 'state.json').exists())
 
         # Second run should be quiet and not emit duplicate alert files
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True), \
+        with mock.patch.object(la, 'is_windows', lambda: False), \
                 mock.patch.object(la, 'create_paperclip_issue', return_value=False), \
                 mock.patch.object(la.subprocess, 'run') as mock_sub2:
             code2, out2, err2 = run_cli([
@@ -378,15 +446,54 @@ class LinuxModeTests(unittest.TestCase):
                 '--alert-dir', str(self.alert_dir),
             ])
         self.assertEqual(code2, 0)
+        self.assertEqual(out2, '')
+        self.assertEqual(err2, '')
         mock_sub2.assert_not_called()
         self.assertEqual(len(list(self.alert_dir.glob('ALERT-*.txt'))), 2)
-        self.assertNotIn(self.secret1, out2 + err2)
-        self.assertNotIn(self.secret2, out2 + err2)
+
+    def test_linux_paperclip_success_uses_env_file_creds_and_hides_secrets(self):
+        pc_env = self.dir / 'pc.env'
+        pc_key = 'madeup-paperclip-agent-key-0123456789'
+        pc_env.write_text(
+            f'CLOUD_API_KEY={self.secret1}\n'
+            'PAPERCLIP_API_URL=https://paperclip.example.invalid\n'
+            'PAPERCLIP_COMPANY_ID=company-123\n'
+            f'{la.PAPERCLIP_KEY_VAR}={pc_key}\n',
+            encoding='utf-8',
+        )
+        captured = {}
+
+        class FakeResp:
+            status = 201
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=30):
+            captured['url'] = req.full_url
+            captured['body'] = req.data.decode('utf-8')
+            return FakeResp()
+
+        with mock.patch.object(la, 'is_windows', lambda: False), \
+                mock.patch.object(la.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            code, out, err = run_cli([
+                '--env-file', str(pc_env),
+                '--root', str(self.root1),
+                '--alert-dir', str(self.alert_dir),
+            ])
+        self.assertEqual(code, 0)
+        self.assertIn('Paperclip task created', out)
+        self.assertEqual(list(self.alert_dir.glob('ALERT-*.txt')), [])
+        self.assertTrue((self.alert_dir / 'state.json').exists())
+        self.assertIn('CLOUD_API_KEY', captured['body'])
+        self.assertNotIn(self.secret1, out + err + captured['body'])
+        self.assertNotIn(pc_key, out + err + captured['body'])
 
     def test_linux_default_alert_dir_is_home_dot_leak_alarm(self):
         fake_home = self.dir / 'fakehome'
         fake_home.mkdir()
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True), \
+        with mock.patch.object(la, 'is_windows', lambda: False), \
                 mock.patch.object(la.Path, 'home', return_value=fake_home), \
                 mock.patch.object(la, 'create_paperclip_issue', return_value=False), \
                 mock.patch.object(la.subprocess, 'run') as mock_sub:
@@ -406,17 +513,27 @@ class LinuxModeTests(unittest.TestCase):
     def test_non_windows_falls_back_to_os_environ_when_no_env_file(self):
         env_secret = 'madeup-fallback-environ-0123456789'
         self.log1.write_text(f'leak={env_secret}\n', encoding='utf-8')
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True), \
-                mock.patch.dict(la.os.environ, {'FALLBACK_API_KEY': env_secret}, clear=True), \
-                mock.patch.object(la, 'windows_env_keys', side_effect=AssertionError('should not read Windows registry')):
+        # Also place an unpassed .env inside --root to verify it is never self-flagged
+        unpassed_env = self.root1 / '.env'
+        unpassed_env.write_text(f'FALLBACK_API_KEY={env_secret}\n', encoding='utf-8')
+        with mock.patch.object(la, 'is_windows', lambda: False), \
+                mock.patch.dict(la.os.environ, {'FALLBACK_API_KEY': env_secret}, clear=False), \
+                mock.patch.object(la, 'windows_env_keys', side_effect=AssertionError('should not read Windows registry')), \
+                mock.patch.object(la, 'create_paperclip_issue', return_value=False), \
+                mock.patch.object(la.subprocess, 'run') as mock_sub:
             code, out, err = run_cli([
-                '--dry-run',
                 '--root', str(self.root1),
                 '--alert-dir', str(self.alert_dir),
             ])
         self.assertEqual(code, 0)
-        self.assertIn(f'FALLBACK_API_KEY\t{self.log1}', out)
-        self.assertNotIn(env_secret, out + err)
+        mock_sub.assert_not_called()
+        alerts = list(self.alert_dir.glob('ALERT-*.txt'))
+        self.assertEqual(len(alerts), 1)
+        alert_text = alerts[0].read_text(encoding='utf-8')
+        self.assertIn('FALLBACK_API_KEY', alert_text)
+        self.assertIn(str(self.log1), alert_text)
+        self.assertNotIn(str(unpassed_env), alert_text)
+        self.assertNotIn(env_secret, out + err + alert_text)
 
     def test_windows_path_taken_when_registry_helper_mocked(self):
         win_secret = 'madeup-windows-registry-0123456789'
@@ -424,11 +541,11 @@ class LinuxModeTests(unittest.TestCase):
         self.log1.write_text(f'reg={win_secret} env={env_only_secret}\n', encoding='utf-8')
         win_state = self.dir / 'win_state'
         reg_mock = mock.MagicMock(return_value={'WIN_REG_API_KEY': win_secret})
-        with mock.patch.object(la, 'is_windows', lambda: True, create=True), \
+        with mock.patch.object(la.sys, 'platform', 'win32'), \
                 mock.patch.object(la, 'windows_env_keys', reg_mock), \
                 mock.patch.object(la, 'ROOTS', [self.root1]), \
                 mock.patch.object(la, 'STATE_DIR', win_state), \
-                mock.patch.dict(la.os.environ, {'OS_ONLY_TOKEN': env_only_secret}, clear=True), \
+                mock.patch.dict(la.os.environ, {'OS_ONLY_TOKEN': env_only_secret}, clear=False), \
                 mock.patch.object(la, 'create_paperclip_issue', return_value=False), \
                 mock.patch.object(la.subprocess, 'run') as mock_sub:
             code, out, err = run_cli([])
@@ -447,7 +564,7 @@ class LinuxModeTests(unittest.TestCase):
     def test_scrub_with_env_file_and_root_hides_value(self):
         old = time.time() - 3600
         os.utime(self.log1, (old, old))
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True):
+        with mock.patch.object(la, 'is_windows', lambda: False):
             code, out, err = run_cli([
                 '--scrub', '--apply',
                 '--env-file', str(self.env_file),
@@ -467,7 +584,7 @@ class LinuxModeTests(unittest.TestCase):
         os.utime(nested_env, (old, old))
         self.log1.write_text('clean log line\n', encoding='utf-8')
         os.utime(self.log1, (old, old))
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True):
+        with mock.patch.object(la, 'is_windows', lambda: False):
             code, out, err = run_cli([
                 '--dry-run',
                 '--env-file', str(nested_env),
@@ -479,7 +596,7 @@ class LinuxModeTests(unittest.TestCase):
         self.assertNotIn(str(nested_env), out)
         self.assertNotIn(nested_secret, out + err)
 
-        with mock.patch.object(la, 'is_windows', lambda: False, create=True):
+        with mock.patch.object(la, 'is_windows', lambda: False):
             code2, out2, err2 = run_cli([
                 '--scrub', '--apply',
                 '--env-file', str(nested_env),
@@ -488,6 +605,17 @@ class LinuxModeTests(unittest.TestCase):
         self.assertEqual(code2, 0)
         self.assertEqual(nested_env.read_text(encoding='utf-8'), nested_body)
         self.assertNotIn(nested_secret, out2 + err2)
+
+        # Even explicit --path targeting the passed --env-file must not scrub it
+        with mock.patch.object(la, 'is_windows', lambda: False):
+            code3, out3, err3 = run_cli([
+                '--scrub', '--apply',
+                '--env-file', str(nested_env),
+                '--path', str(nested_env),
+            ])
+        self.assertEqual(code3, 0)
+        self.assertEqual(nested_env.read_text(encoding='utf-8'), nested_body)
+        self.assertNotIn(nested_secret, out3 + err3)
 
 
 if __name__ == '__main__':

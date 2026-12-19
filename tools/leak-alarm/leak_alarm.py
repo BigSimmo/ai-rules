@@ -86,6 +86,8 @@ def _parse_env_value(raw):
     v = raw.strip()
     if not v:
         return ''
+    if raw[0] in ' \t' and v.startswith('#'):
+        return ''
     if v[0] == "'":
         end = v.find("'", 1)
         if end != -1:
@@ -102,7 +104,7 @@ def _parse_env_value(raw):
             if v[i] == '"':
                 rest = v[i + 1:].strip()
                 if not rest or rest.startswith('#'):
-                    return v[1:i].replace('\\"', '"')
+                    return re.sub(r'\\([\\"])', r'\1', v[1:i])
                 break
             i += 1
         return v
@@ -140,9 +142,12 @@ def filter_env_keys(mapping):
     return found
 
 
-def env_file_raw(paths):
-    """Read raw {name: value} pairs from one or more .env files (later files win)."""
-    raw = {}
+def _read_env_files(paths):
+    """Read one or more .env files. Returns (latest_raw_dict, distinct_key_pairs, readable_count)."""
+    raw_latest = {}
+    pairs = []
+    seen_pairs = set()
+    readable = 0
     for p in paths:
         path = Path(p).expanduser()
         try:
@@ -150,7 +155,22 @@ def env_file_raw(paths):
         except OSError:
             print(f'warning: could not read env file: {path}', file=sys.stderr)
             continue
-        raw.update(parse_env_text(text))
+        readable += 1
+        parsed = parse_env_text(text)
+        raw_latest.update(parsed)
+        for name, value in parsed.items():
+            v = _filter_key_value(name, value)
+            if v is not None and (name, v) not in seen_pairs:
+                seen_pairs.add((name, v))
+                pairs.append((name, v))
+        parsed.clear()
+    return raw_latest, pairs, readable
+
+
+def env_file_raw(paths):
+    """Read raw {name: value} pairs from one or more .env files (later files win)."""
+    raw, pairs, _ = _read_env_files(paths)
+    pairs.clear()
     return raw
 
 
@@ -205,13 +225,36 @@ def is_link_dir(path):
     return bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
 
 
-def changed_files(roots, since, on_symlink=None, skip_paths=None):
+def _is_dotenv_name(name):
+    low = name.lower()
+    return low == '.env' or low.startswith('.env.')
+
+
+def _resolve_skip_paths(skip_paths):
     skipped = set()
     for sp in (skip_paths or ()):
         try:
             skipped.add(Path(sp).expanduser().resolve())
         except OSError:
             continue
+    return skipped
+
+
+def _is_skipped_path(path, skipped):
+    if not skipped:
+        return False
+    try:
+        return path.resolve() in skipped
+    except OSError:
+        return False
+
+
+def _iter_key_pairs(keys):
+    return keys.items() if isinstance(keys, dict) else keys
+
+
+def changed_files(roots, since, on_symlink=None, skip_paths=None):
+    skipped = _resolve_skip_paths(skip_paths)
     for root in roots:
         if not root.is_dir():
             continue
@@ -219,18 +262,14 @@ def changed_files(roots, since, on_symlink=None, skip_paths=None):
             dirs[:] = [d for d in dirs if not is_link_dir(os.path.join(dirpath, d))]
             for f in files:
                 p = Path(dirpath) / f
-                if p.suffix.lower() not in TEXT_SUFFIXES:
+                if _is_dotenv_name(p.name) or p.suffix.lower() not in TEXT_SUFFIXES:
                     continue
                 if p.is_symlink():
                     if on_symlink:
                         on_symlink(p)
                     continue
-                if skipped:
-                    try:
-                        if p.resolve() in skipped:
-                            continue
-                    except OSError:
-                        continue
+                if _is_skipped_path(p, skipped):
+                    continue
                 try:
                     st = p.stat()
                 except OSError:
@@ -241,15 +280,17 @@ def changed_files(roots, since, on_symlink=None, skip_paths=None):
 
 def scan(files, keys):
     """[(path, name)] for every file that holds a key value. Values stay inside this function."""
-    needles = [(name, value.encode()) for name, value in keys.items()]
+    needles = [(name, value.encode('utf-8', 'surrogateescape')) for name, value in _iter_key_pairs(keys)]
     hits = []
     for p in files:
         try:
             data = p.read_bytes()
         except OSError:
             continue
+        seen_names = set()
         for name, needle in needles:
-            if needle in data:
+            if name not in seen_names and needle in data:
+                seen_names.add(name)
                 hits.append((str(p), name))
         del data
     return hits
@@ -350,21 +391,27 @@ def run(dry_run=False, env_files=None, roots=None, alert_dir=None):
     state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.exists() else {}
     since = state['last_run'] - 3600 if 'last_run' in state else 0
     started = time.time()
-    env_raw = env_file_raw(env_files) if env_files else {}
-    keys = filter_env_keys(env_raw) if env_files else load_keys()
+    env_raw = {}
+    keys = []
     try:
-        hits = scan(changed_files(resolve_roots(roots), since, skip_paths=env_files), keys)
-    finally:
-        keys.clear()
-    seen = set(state.get('seen', []))
-    new = [(p, n) for p, n in hits if fingerprint(p, n) not in seen]
-    if dry_run:
-        env_raw.clear()
-        for p, n in new:
-            print(f'{n}\t{p}')
-        print(f'{len(new)} new finding(s); nothing sent or saved (dry run)')
-        return 0
-    try:
+        if env_files:
+            env_raw, keys, readable = _read_env_files(env_files)
+            if readable == 0:
+                print('error: no readable --env-file; state not updated', file=sys.stderr)
+                return 2
+        else:
+            keys = load_keys()
+        try:
+            hits = scan(changed_files(resolve_roots(roots), since, skip_paths=env_files), keys)
+        finally:
+            keys.clear()
+        seen = set(state.get('seen', []))
+        new = [(p, n) for p, n in hits if fingerprint(p, n) not in seen]
+        if dry_run:
+            for p, n in new:
+                print(f'{n}\t{p}')
+            print(f'{len(new)} new finding(s); nothing sent or saved (dry run)')
+            return 0
         for path, names in sorted(group_by_file(new).items()):
             created = create_paperclip_issue(path, names, env_raw=env_raw) if env_raw else create_paperclip_issue(path, names)
             if created:
@@ -374,6 +421,7 @@ def run(dry_run=False, env_files=None, roots=None, alert_dir=None):
                 print(f'Paperclip unreachable; local alert written: {alert}')
     finally:
         env_raw.clear()
+        keys.clear()
     state_dir.mkdir(parents=True, exist_ok=True)
     state['seen'] = sorted(seen | {fingerprint(p, n) for p, n in new})
     state['last_run'] = started
@@ -406,12 +454,12 @@ def build_needles(keys):
     """[(name, bytes)] longest first: the raw value plus its JSON-escaped form when that differs.
     Short values are never scrubbed. UTF-16 files are not covered."""
     out = []
-    for name, v in keys.items():
+    for name, v in _iter_key_pairs(keys):
         if len(v) < MIN_LEN:
             continue
-        raw = v.encode()
+        raw = v.encode('utf-8', 'surrogateescape')
         out.append((name, raw))
-        esc = json.dumps(v)[1:-1].encode()
+        esc = json.dumps(v)[1:-1].encode('utf-8', 'surrogateescape')
         if esc != raw:
             out.append((name, esc))
     return sorted(out, key=lambda x: -len(x[1]))
@@ -478,15 +526,30 @@ def scrub_file(path, needles, apply, now=None):
 
 
 def run_scrub(apply=False, only_path=None, env_files=None, roots=None):
-    keys = load_keys(env_files)
+    if env_files:
+        env_raw, keys, readable = _read_env_files(env_files)
+        env_raw.clear()
+        if readable == 0:
+            print('error: no readable --env-file', file=sys.stderr)
+            return 2
+    else:
+        keys = load_keys()
     needles = build_needles(keys)
     keys.clear()
     if not needles:
         print('no key values loaded')
         return 2
     symlinks = []
-    files = ([Path(only_path).expanduser()] if only_path
-             else changed_files(resolve_roots(roots), 0, on_symlink=symlinks.append, skip_paths=env_files))
+    skipped_env = _resolve_skip_paths(env_files)
+    if only_path:
+        target = Path(only_path).expanduser()
+        if _is_skipped_path(target, skipped_env):
+            print(f'skipped (env file): {target}')
+            files = []
+        else:
+            files = [target]
+    else:
+        files = changed_files(resolve_roots(roots), 0, on_symlink=symlinks.append, skip_paths=env_files)
     done = skipped = 0
     for p in files:
         found, status = scrub_file(p, needles, apply)
