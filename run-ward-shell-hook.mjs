@@ -206,7 +206,9 @@ async function main() {
       if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
-      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
+      // Josh, 19 Dec 2026 20:10 AWST (locked): patient details leaving for an outside memory service are BLOCKED (not masked);
+      // every internal route masks and passes below.
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: false });
       if (memory && check(hostName === "claude" && !bypass && !memory.hard ? { ask: memory.message } : { deny: memory.message })) return;
       // WAVE2-ANCHOR: patient-filter.mjs hook insertion point (do not remove)
       // Josh, 11 Dec 2026: one patient rule for every mutating MCP call, whatever the server is called (named,
@@ -235,7 +237,7 @@ async function main() {
       }
       if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
         const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason } = await import("./patient-filter.mjs");
-        const masked = redactObjectPatientData(cmdInput);
+        const masked = redactObjectPatientData(cmdInput, { maskCore: true });
         if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
           if (check({ deny: `BLOCKED (core content filter): this ${toolName} call has ${describeFilterReasons(masked.reasons)}. Remove it and try again.` })) return;
         } else if (masked.blocked) {

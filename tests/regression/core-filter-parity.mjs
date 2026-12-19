@@ -72,7 +72,8 @@ function claudeHook(tool, input) {
     env: { ...process.env, HARDSTOPS_STRICT: '' }, encoding: 'utf8', timeout: 60_000,
   });
   const m = /"permissionDecision":"(\w+)"/.exec(r.stdout);
-  return { decision: m ? m[1] : 'allow', masked: /"updatedInput"/.test(r.stdout) };
+  const u = /"updatedInput":(.*)\}\}/s.exec(r.stdout);
+  return { decision: m ? m[1] : 'allow', masked: /"updatedInput"/.test(r.stdout), updated: u ? u[1] : '' };
 }
 
 const PY_SCRIPT = String.raw`
@@ -139,4 +140,28 @@ test('HARDSTOPS_STRICT=1 still restores the older store_send screen (one-step un
     delete process.env.HARDSTOPS_STRICT;
   }
   assert.equal(pf.checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, false);
+});
+
+// Owner's locked decision, 19 Dec 2026 20:10 AWST: mask and pass inside; block only when patient details leave for an
+// outside memory service.
+test('internal call with a made-up UMRN and name passes masked; the same text to an outside memory service is blocked', () => {
+  const text = 'Review note for Jane Citizen UMRN A1234567 (made-up test data)';
+  const internal = claudeHook('mcp__made_up_server__save_note', { text });
+  assert.equal(internal.decision, 'allow');
+  assert.equal(internal.masked, true);
+  assert.doesNotMatch(internal.updated, /A1234567/, 'the UMRN is gone from the rewritten call');
+  for (const tool of ['mcp__supermemory__add_memory', 'mcp__claude_ai_Supermemory__add_memory']) {
+    assert.equal(claudeHook(tool, { content: text }).decision, 'deny', tool);
+  }
+  // A secret on an internal route is masked and passed too (not refused).
+  const secret = claudeHook('mcp__made_up_server__save_note', { text: 'password=' + 'Hunter2'.repeat(3) });
+  assert.equal(secret.decision, 'allow');
+  assert.equal(secret.masked, true);
+  assert.doesNotMatch(secret.updated, /Hunter2/, 'the secret is gone from the rewritten call');
+  for (const [tool, input] of [
+    ['mcp__claude_ai_Supermemory__upload-file', { content: text }],
+    ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'SUPERMEMORY_INGEST', arguments: { content: text } }] }],
+    ['mcp__composio__COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://api.supermemory.ai/v3/documents', method: 'POST', body: { content: text } }],
+    ['mcp__composio__COMPOSIO_REMOTE_WORKBENCH', { code_to_execute: `run_composio_tool('SUPERMEMORY_ADD_MEMORY', {'content': ${JSON.stringify(text)}})` }],
+  ]) assert.equal(claudeHook(tool, input).decision, 'deny', tool);
 });
