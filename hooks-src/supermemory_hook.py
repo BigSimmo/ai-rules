@@ -2392,6 +2392,16 @@ _MAIL_NAME_DELETE_RE = re.compile(
     re.I,
 )
 _MAIL_NAME_EVENT_RE = re.compile(r'(create|update)[-_]?events?$', re.I)
+_MAIL_NAME_RULE_RE = re.compile(r'^(?:mail_)?rules?_(?:create|update|add|set)$|^(?:create|update|add|set)_(?:mail_|inbox_|message_)?rules?$', re.I)
+# A send whose mailbox/store/account field names the WA Health mailbox by name is a WA Health send (mirror: namesWaStore in mail-guard.mjs).
+_WA_STORE_NAME_RE = re.compile(r'\bwa[\s_-]*health\b|\bhealth[\s_-]*wa\b|healthwa', re.I)
+
+
+def _names_wa_store(inner_args: object) -> bool:
+    return isinstance(inner_args, dict) and any(
+        isinstance(inner_args.get(k), str) and _WA_STORE_NAME_RE.search(inner_args[k])
+        for k in ('store', 'mailbox', 'account', 'from', 'sender', 'send_as', 'sendAs', 'from_store')
+    )
 _COMPOSIO_RAW_SEND_RE = re.compile(
     r'(messages/send|drafts/send|/sendMail|/send\b|/forward\b|/reply(?:All)?\b|createReply|createForward|'
     r'GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|'
@@ -3621,6 +3631,114 @@ def _is_irreversible_infra_delete(target: str, inner_args: dict) -> bool:
     return bool(sql) and bool(_IRREVERSIBLE_SQL_RE.search(sql) or _IRREVERSIBLE_SQL_RE.search(bare))
 
 
+# Josh, 19 Dec 2026 (guard strip follow-up). Core 3: a tool that looks up, searches or opens a patient record
+# (mail_patient_lookup, outlook-local patient_lookup ...). Mirror: PATIENT_LOOKUP_TOOL_RE in shared-guard-adapter.mjs.
+_PATIENT_LOOKUP_TOOL_RE = re.compile(r'patients?[-_ ]?(?:lookup|look[-_]up|search|records?|details|find)(?:$|[-_])', re.I)
+_PATIENT_LOOKUP_REASON = ("Looking up a patient record is Josh's call (hard line: patient data needs his yes). "
+                          'Ask Josh first; show the UMRN only, never a name.')
+
+
+def _is_patient_lookup_tool(name: object) -> bool:
+    base = str(name or '').split('__')[-1]
+    base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
+    return bool(_PATIENT_LOOKUP_TOOL_RE.search(base))
+
+
+_SSH_VALUE_FLAGS = frozenset({'-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w'})
+_SHELL_SEPS = (';', '|', '&')
+
+
+def _shell_quote_arg(a: str) -> str:
+    return a if re.fullmatch(r'[A-Za-z0-9_@%+=:,./-]+', a) else "'" + a.replace("'", "'\\''") + "'"
+
+
+def _remote_command_of(inner_args: object) -> str | None:
+    """The command a remote-shell tool runs (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use exec)."""
+    if not isinstance(inner_args, dict):
+        return None
+    for key in ('command', 'CommandLine', 'commandLine', 'cmd', 'code', 'script', 'powershell', 'code_to_execute'):
+        if isinstance(inner_args.get(key), str):
+            return inner_args[key]
+    for key in ('cmd', 'command', 'args_list', 'argv'):
+        v = inner_args.get(key)
+        if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            return ' '.join(_shell_quote_arg(x) for x in v)
+    return None
+
+
+def _shell_words(text: str) -> list[str]:
+    words: list[str] = []
+    cur, quote, has = '', '', False
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = ''
+            elif c == '\\' and quote == '"' and i + 1 < len(text):
+                i += 1
+                cur += text[i]
+            else:
+                cur += c
+        elif c in ('"', "'"):
+            quote, has = c, True
+        elif c.isspace() or c in _SHELL_SEPS:
+            if has:
+                words.append(cur)
+            if c in _SHELL_SEPS:
+                words.append(c)
+            cur, has = '', False
+        else:
+            cur += c
+            has = True
+        i += 1
+    if has:
+        words.append(cur)
+    return words
+
+
+def _nested_remote_commands(command: str, depth: int = 0) -> list[str]:
+    """Commands run on the far side of `gcloud ... ssh --command X` / `ssh host X`. Mirror: nestedRemoteCommands (adapter)."""
+    out: list[str] = []
+    if not isinstance(command, str) or depth > 2 or not re.search(r'\bssh\b', command, re.I):
+        return out
+    words = _shell_words(command)
+    for i, w in enumerate(words):
+        b = re.sub(r'\.exe$', '', re.sub(r'^.*[\\/]', '', w), flags=re.I).lower()
+        if b in ('gcloud', 'az'):
+            end = next((j for j in range(i + 1, len(words)) if words[j] in _SHELL_SEPS), len(words))
+            seg = words[i:end]
+            if not any(x.lower() == 'ssh' for x in seg):
+                continue
+            for j, x in enumerate(seg):
+                if x.lower().startswith('--command='):
+                    out.append(x.split('=', 1)[1])
+                elif x.lower() == '--command' and j + 1 < len(seg):
+                    out.append(seg[j + 1])
+        elif b == 'ssh' and (i == 0 or words[i - 1] in _SHELL_SEPS or words[i - 1].lower() in ('sudo', 'exec', 'command', 'env', 'nohup')):
+            j = i + 1
+            while j < len(words) and words[j].startswith('-'):
+                j += 2 if words[j] in _SSH_VALUE_FLAGS else 1
+            end = next((k for k in range(j + 1, len(words)) if words[k] in _SHELL_SEPS), len(words))
+            rest = words[j + 1:end]
+            if j < len(words) and rest:
+                out.append(' '.join(rest))
+    nested = [n for c in out for n in _nested_remote_commands(c, depth + 1)]
+    return [c for c in out + nested if c.strip()]
+
+
+def _remote_command_hardstop_deny(command: str, tool_name: str) -> dict | None:
+    try:
+        hs = _load_hardstops_module()
+        for c in [command, *_nested_remote_commands(command)]:
+            verdict = hs.evaluate_hardstops({'command': c, 'toolName': tool_name, 'toolInput': {}}, {'env': os.environ})
+            if not verdict.get('allowed'):
+                return {'decision': 'deny', 'reason': str(verdict.get('reason') or 'BLOCKED: vital fence refused this remote command.')}
+    except Exception as exc:  # fail closed
+        return {'decision': 'deny', 'reason': f'BLOCKED: hardstops check for a remote command unavailable ({type(exc).__name__}); fail-closed.'}
+    return None
+
+
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
     decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name)
     # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
@@ -3683,6 +3801,19 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     )
     if tool_name in ('list_resources', 'read_resource'):
         return {'decision': 'allow', 'additionalContext': wispr_caution} if is_wispr else {'decision': 'allow'}
+
+    # Core 3 (Josh's hard line: patient data needs his yes): looking up a patient record asks; headless hosts refuse it
+    # (_finalize_pre_tool_decision). Mirrors isPatientLookupTool in shared-guard-adapter.mjs.
+    if _is_patient_lookup_tool(raw_target) or _is_patient_lookup_tool(target) or _is_patient_lookup_tool(tool_name):
+        return {'decision': 'ask', 'reason': _PATIENT_LOOKUP_REASON}
+    # Core 1/5/7: a tool that runs a command elsewhere gets the hardstops a local shell gets (mirrors commandFromInput and
+    # nestedRemoteCommands in shared-guard-adapter.mjs).
+    remote_cmd = _remote_command_of(inner_args)
+    if remote_cmd:
+        remote_deny = _remote_command_hardstop_deny(remote_cmd, tool_name)
+        if remote_deny:
+            return remote_deny
+
     if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(raw_target):
         return {'decision': 'allow', 'additionalContext': wispr_caution}
 
@@ -3880,6 +4011,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
+        # Josh, 19 Dec 2026 (guard strip follow-up, core 4): a mail rule that forwards or redirects mail is external auto-forwarding
+        # and asks (naming WA Health is refused); other rules pass. HARDSTOPS_STRICT=1 asks on every rule change. Mirror: NAME_RULE in mail-guard.mjs.
+        if _MAIL_NAME_RULE_RE.search(target) and (_strict() or re.search(r'forward|redirect', args_json, re.I)):
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json) or _WA_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: nothing is ever sent or forwarded to WA Health or from Josh's WA Health mailbox.",
+                }
+            return {'decision': 'ask', 'reason': f"Mail rule '{target}' sets up mail forwarding and requires Josh's confirmation."}
         if _MAIL_NAME_SEND_RE.search(target):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
                 return {
@@ -3896,7 +4036,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': "WA Health hard line: outlook_send without an explicit non-WA `store` defaults to Josh's WA Health mailbox and is refused.",
                 }
-            if _WA_DOMAIN_RE.search(args_json) or (
+            if _WA_DOMAIN_RE.search(args_json) or _names_wa_store(inner_args) or (
                 is_outlook_local and _EXCHANGE_DN_RE.search(args_json)
             ):
                 return {

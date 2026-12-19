@@ -356,8 +356,69 @@ function inputOf(payload) {
 }
 
 function commandOf(payload) {
-  const input = inputOf(payload);
-  return [input.command, input.CommandLine, input.commandLine, input.cmd, input.code, input.script, input.powershell].find(v => typeof v === 'string');
+  return commandFromInput(inputOf(payload));
+}
+
+// Josh, 19 Dec 2026 (guard strip follow-up, core 1/4/5/7): tools that run a command somewhere else (SSH run_command, Sprites exec,
+// Composio REMOTE_BASH_TOOL / REMOTE_WORKBENCH, browser-use exec, Colab exec) get the same shell checks as a local shell. An argv
+// array (Sprites `cmd: ["git", "push", ...]`) is joined into one quoted command line, and Composio's `code_to_execute` is read too.
+const shellQuoteArg = a => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+// The command a remote-shell wrapper runs on the far side (`gcloud compute ssh vm --command "..."`, `ssh host '...'`), so the
+// hardstops see it unquoted, as a local shell would (a quoted `echo $OPENAI_API_KEY` is expanded locally and printed remotely).
+// Mirror: _nested_remote_commands in supermemory_hook.py.
+const SSH_VALUE_FLAGS = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w']);
+function shellWords(text) {
+  const words = [];
+  let cur = '', quote = '', has = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = '';
+      else if (c === '\\' && quote === '"' && i + 1 < text.length) cur += text[++i];
+      else cur += c;
+    } else if (c === '"' || c === "'") { quote = c; has = true; }
+    else if (/\s/.test(c) || c === ';' || c === '|' || c === '&') {
+      if (has) words.push(cur);
+      if (c === ';' || c === '|' || c === '&') words.push(c);
+      cur = ''; has = false;
+    } else { cur += c; has = true; }
+  }
+  if (has) words.push(cur);
+  return words;
+}
+export function nestedRemoteCommands(command, depth = 0) {
+  const out = [];
+  if (typeof command !== 'string' || depth > 2 || !/\bssh\b/i.test(command)) return out;
+  const words = shellWords(command);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const bin = w.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+    if (bin === 'gcloud' || bin === 'az') {
+      const end = words.findIndex((x, j) => j > i && [';', '|', '&'].includes(x));
+      const seg = words.slice(i, end === -1 ? undefined : end);
+      if (!seg.some(x => /^ssh$/i.test(x))) continue;
+      for (let j = 0; j < seg.length; j++) {
+        if (/^--command=/i.test(seg[j])) out.push(seg[j].slice(seg[j].indexOf('=') + 1));
+        else if (/^--command$/i.test(seg[j]) && j + 1 < seg.length) out.push(seg[j + 1]);
+      }
+    } else if (bin === 'ssh' && (i === 0 || [';', '|', '&'].includes(words[i - 1]) || /^(?:sudo|exec|command|env|nohup)$/i.test(words[i - 1]))) {
+      let j = i + 1;
+      while (j < words.length && words[j].startsWith('-')) j += SSH_VALUE_FLAGS.has(words[j]) ? 2 : 1;
+      const end = words.findIndex((x, k) => k > j && [';', '|', '&'].includes(x));
+      const rest = words.slice(j + 1, end === -1 ? undefined : end);
+      if (j < words.length && rest.length) out.push(rest.join(' '));
+    }
+  }
+  return [...out, ...out.flatMap(c => nestedRemoteCommands(c, depth + 1))].filter(c => c.trim());
+}
+
+export function commandFromInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const direct = [input.command, input.CommandLine, input.commandLine, input.cmd, input.code, input.script, input.powershell, input.code_to_execute]
+    .find(v => typeof v === 'string');
+  if (direct !== undefined) return direct;
+  const argv = [input.cmd, input.command, input.args_list, input.argv].find(v => Array.isArray(v) && v.length && v.every(x => typeof x === 'string'));
+  return argv ? argv.map(shellQuoteArg).join(' ') : undefined;
 }
 
 function mcpEnvelope(payload, rawTool) {
@@ -1014,7 +1075,7 @@ export function guardStateShellWriteReason(command, cwd = null) {
 }
 
 // String arguments that carry code to run (execute_code and similar tools), checked as inline code.
-const CODE_ARG_KEYS = ['code', 'script', 'source', 'python', 'python_code', 'javascript', 'js', 'snippet', 'cell', 'program', 'src'];
+const CODE_ARG_KEYS = ['code', 'code_to_execute', 'script', 'source', 'python', 'python_code', 'javascript', 'js', 'snippet', 'cell', 'program', 'src'];
 export function codeArgsOf(input) {
   const out = [];
   const visit = (obj, level) => {
@@ -1947,6 +2008,15 @@ export function parkForJosh(reason, tool = '') {
 // Josh, 12 Dec 2026: the shared headless deny text for a vital ask (used by the MCP and CLI mail/calendar paths).
 const headlessVitalDeny = (msg, tool) => parkForJosh(`BLOCKED: ${msg} This host/mode cannot show an approval prompt.`, tool);
 
+// Core 3: a tool that looks up, searches or opens a patient record. Mirror: _is_patient_lookup_tool in supermemory_hook.py.
+const PATIENT_LOOKUP_TOOL_RE = /patients?[-_ ]?(?:lookup|look[-_]up|search|records?|details|find)(?:$|[-_])/i;
+export function isPatientLookupTool(toolName) {
+  const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  return PATIENT_LOOKUP_TOOL_RE.test(base);
+}
+export const PATIENT_LOOKUP_REASON = 'Looking up a patient record is Josh\'s call (hard line: patient data needs his yes). '
+  + 'Ask Josh first; show the UMRN only, never a name.';
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
   // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
@@ -2049,6 +2119,10 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   if (rawLower === 'list_resources' || rawLower === 'read_resource') {
     return { decision: 'allow' };
   }
+
+  // Core 3 (Josh's hard line: patient data needs his yes). Looking up a patient record (mail_patient_lookup on the Josh Personal MCP
+  // gateway, outlook-local patient_lookup, any other *patient_lookup* tool) asks; a host that cannot ask refuses with the reason.
+  if (isPatientLookupTool(toolName)) return askOrDeny(PATIENT_LOOKUP_REASON);
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
     if (target === 'secrets') {
@@ -3371,9 +3445,10 @@ if (isDirect) {
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
-      const command = commandOf(payload);
-      const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
       const mcpPayload = mcpEnvelope(payload, rawTool);
+      // A wrapped MCP call (Antigravity's { ServerName, ToolName, Arguments }) carries its remote command in the inner arguments.
+      const command = commandOf(payload) ?? (mcpPayload.tool_name.startsWith('mcp__') ? commandFromInput(mcpPayload.tool_input) : undefined);
+      const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
       const { evaluateHardstops } = await import(siblingUrl('hardstops.mjs'));
@@ -3382,9 +3457,7 @@ if (isDirect) {
       const draftClassifier = request => draftClassification ??= (
         CAN_ASK && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
       );
-      const hsVerdict = evaluateHardstops(
-        buildHardstopsRequest(payload, rawTool, mcpPayload, command),
-        {
+      const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
           prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
           prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
@@ -3395,8 +3468,14 @@ if (isDirect) {
           installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
           draftClassifier,
           env: process.env,
-        },
-      );
+        };
+      let hsVerdict = evaluateHardstops(buildHardstopsRequest(payload, rawTool, mcpPayload, command), hsOpts);
+      // The command a remote-shell wrapper runs on the far side gets the same hardstops (push to main, force-push, secret print,
+      // protected delete) as a local command.
+      for (const nested of hsVerdict.allowed && command ? nestedRemoteCommands(command) : []) {
+        const v = evaluateHardstops({ command: nested, toolName: rawTool, toolInput: {} }, hsOpts);
+        if (!v.allowed) { hsVerdict = v; break; }
+      }
       // Josh, 19 Dec 2026 (guard strip): the CLAUDE_ALLOW_PROTECTED_DELETE prefix no longer needs a host that can ask here; the
       // protected-delete check below (protectDecision) still asks, or refuses where no prompt can be shown.
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'

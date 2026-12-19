@@ -35,6 +35,11 @@ const NAME_SEND = /(send_?(e?mail|draft|message)?$|forward_?(e?mail|message)?$|r
 const NAME_RSVP = /^(respond_to_event|respond_event|rsvp|(tentatively_?)?(accept|decline)(_(event|invite|invitation|meeting))?|tentative(ly)?_?(accept)?(_(event|invite|meeting))?)$/i;
 const NAME_FWD_EVENT = /forward_?(event|invite|invitation|meeting)$/i;
 const NAME_EVENT = /(create|update)[-_]?events?$/i;
+const NAME_RULE = /^(?:mail_)?rules?_(?:create|update|add|set)$|^(?:create|update|add|set)_(?:mail_|inbox_|message_)?rules?$/i;
+// A send whose mailbox/store/account field names the WA Health mailbox by name (not only by address) is a WA Health send.
+const WA_STORE_NAME = /\bwa[\s_-]*health\b|\bhealth[\s_-]*wa\b|healthwa/i;
+const namesWaStore = input => input && typeof input === 'object' && !Array.isArray(input)
+  && ['store', 'mailbox', 'account', 'from', 'sender', 'send_as', 'sendAs', 'from_store'].some(k => typeof input[k] === 'string' && WA_STORE_NAME.test(input[k]));
 const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)/i;
 const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 // Lane U gap 1 (22 Nov 2026): deleting or trashing mail asks too (a planted instruction could ask a reader to do it).
@@ -229,6 +234,10 @@ export function mailReasons(toolName, toolInput) {
   // Josh, 12 Dec 2026 (review): an RSVP naming a WA Health address or Exchange DN is still mail, so the WA hard deny runs.
   if (rsvp && (WORK_DOMAIN.test(JSON.stringify(input)) || EXCHANGE_DN.test(JSON.stringify(input)))) { reasons.push(`${base} sends mail`); return reasons; }
   if (rsvp) return reasons;
+  // Josh, 19 Dec 2026 (guard strip follow-up, core 4): a mail rule made or changed through a named tool (Josh Personal MCP / outlook-local
+  // mail_rule_create, mail_rule_update, create_inbox_rule ...) that forwards or redirects mail is external auto-forwarding and asks;
+  // other rules (tag, move, flag) pass. HARDSTOPS_STRICT=1 asks on every rule change.
+  if (NAME_RULE.test(base) && (strictMail() || FORWARDS_RE.test(JSON.stringify(input)))) { reasons.push(`${base} sets up mail forwarding`); return reasons; }
   if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
@@ -294,7 +303,7 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
   // is refused outright: no approval can allow it (pre-S3).
   if (
     isNonDelete &&
-    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)) || omittedStoreOnSend)
+    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)) || omittedStoreOnSend || namesWaStore(input))
   )
     return {
       reasons,

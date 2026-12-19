@@ -190,8 +190,9 @@ async function main() {
   monitor.sampleCpu();
   setInterval(() => { monitor.sampleCpu(); }, 30_000).unref();
   if (process.argv.includes('--stdio')) {
-    // A stdio copy makes cards but never carries them out: the one HTTP server (logon task) is the only executor,
-    // so two copies can never act on the same answer.
+    // A stdio copy makes cards but never carries out an answered card: the one HTTP server (logon task) is the only executor
+    // of answers, so two copies can never act on the same answer. Under full autonomy (19 Dec 2026, no card) a close or restart
+    // runs at once in whichever copy was called; the HTTP server's tick follows up a graceful close.
     const ctx = { caller: 'stdio', scope: 'full' };
     const rl = readline.createInterface({ input: process.stdin });
     rl.on('line', async line => {
