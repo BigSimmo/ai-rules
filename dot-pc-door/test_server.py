@@ -382,6 +382,74 @@ class ProfileTests(PcLocalBase):
         self.assertNotIn("content-marker", raw)
         self.assertNotIn(str(p), raw)
 
+    # I60 (JOSA-953 d): clinical folders are refused by resolved real path / identity, not by name; the audit log fails loudly.
+    def test_renamed_clinical_folder_still_refused_by_identity(self):
+        d = self.door()
+        clin = self.root / "Consults"  # an innocuous name; only the configured root says it is clinical
+        clin.mkdir()
+        (clin / "a.txt").write_text("x", encoding="utf-8")
+        d2 = self.door(clinical_roots=[str(clin)])
+        self.assertFalse(d.secret_path(str(clin / "a.txt")))  # by name alone it would slip past
+        self.assertTrue(d2.secret_path(str(clin / "a.txt")))
+        moved = self.root / "holiday-photos"
+        clin.rename(moved)  # renamed after start: same folder identity
+        self.assertTrue(d2.secret_path(str(moved / "a.txt")))
+        self.assertTrue(d2.secret_path(str(moved / "new" / "deeper.txt")))  # not yet created, still inside
+        self.assertTrue(self.rpc(d2, FULL, "read_file", {"path": str(moved / "a.txt")})["isError"])
+        self.assertFalse(d2.secret_path(str(self.root / "plain.txt")))
+
+    @unittest.skipIf(platform.system() == "Windows", "symlinks need privileges on Windows")
+    def test_symlinked_clinical_folder_refused_in_paths_and_commands(self):
+        clin = self.root / "Consults"
+        clin.mkdir()
+        (clin / "a.txt").write_text("x", encoding="utf-8")
+        link = self.root / "innocent-link"
+        link.symlink_to(clin, target_is_directory=True)
+        d2 = self.door(clinical_roots=[str(clin)])
+        self.assertTrue(d2.secret_path(str(link / "a.txt")))
+        self.assertTrue(d2.secret_command(f"cat {link}/a.txt"))
+        self.assertFalse(d2.secret_command(f"cat {self.root}/plain.txt"))
+
+    def test_clinical_root_cwd_and_quoted_spaced_paths_refused(self):
+        clin = self.root / "Consult Notes Long"
+        clin.mkdir()
+        (clin / "a.txt").write_text("x", encoding="utf-8")
+        d2 = self.door(clinical_roots=[str(clin)], owner_run_command=True)
+        if not POSIX:
+            self.assertTrue(d2.secret_command(f'type "{clin}\\a.txt"'))
+        self.assertTrue(d2.secret_command(f"type '{clin}/a.txt'"))
+        self.assertTrue(d2.secret_command(f"type {clin}/a.txt"))
+        self.assertFalse(d2.secret_command(f'type "{self.root}/plain file.txt"'))
+        res = self.rpc(d2, FULL, "run_command", {"command": "echo hi", "cwd": str(clin)})
+        self.assertTrue(res["isError"])
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+
+    def test_clinical_root_check_fails_closed(self):
+        clin = self.root / "Consults"
+        clin.mkdir()
+        d2 = self.door(clinical_roots=[str(clin)])
+        from unittest import mock
+        with mock.patch.object(server.os.path, "realpath", side_effect=RuntimeError("boom")):
+            self.assertTrue(d2._under_clinical_root(str(self.root / "plain.txt")))
+        with self.assertRaises(ValueError):
+            self.door(clinical_roots=[str(self.root / "missing-root")])
+
+    def test_unwritable_audit_log_is_loud_and_shuts_the_door(self):
+        import contextlib
+        import io
+        d = self.door()
+        (self.state / "audit.jsonl").unlink(missing_ok=True)
+        (self.state / "audit.jsonl").mkdir()  # a folder where the log file should be: every append fails
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            d.audit("x", "ok")
+        self.assertIn("AUDIT LOG CANNOT BE WRITTEN", err.getvalue())
+        res = self.rpc(d, FULL, "list_dir", {"path": str(self.root)})
+        self.assertTrue(res["isError"])
+        self.assertIn("AUDIT_LOG_FAILED", res["content"][0]["text"])
+        (self.state / "audit.jsonl").rmdir()  # log fixed: the door reopens
+        self.assertFalse(self.rpc(d, FULL, "list_dir", {"path": str(self.root)})["isError"])
+
 
 class TokenTests(PcLocalBase):
     def test_owner_accepts_full_marked_for_owner(self):
