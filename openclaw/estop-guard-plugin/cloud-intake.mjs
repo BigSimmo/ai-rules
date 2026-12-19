@@ -2,8 +2,8 @@
  * cloud-intake.mjs: work that came from Hermes Cloud may not run commands on this PC without Josh's approval card.
  * Spec: docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in" (12 Dec 2026, Lane 2).
  *
- * The SSH key is gated by pc-shell-gate.mjs. Hermes Cloud can also hand work to a PC agent another way: a Paperclip
- * or Crosswalk task, a Hermes Cloud to Hermes Local hand-off, a message through the Hermes bridge, a file in a
+ * The SSH key is gated by pc-shell-gate.mjs. Hermes Cloud can also hand work to a PC agent another way: a
+ * Paperclip task, a Hermes Cloud to Hermes Local hand-off, a message through the Hermes bridge, a file in a
  * hand-off folder, or a branch it pushed. This module tells whether a piece of work came from Hermes Cloud and what
  * a PC agent may do with it:
  *   - read it, reply, plan, take notes: allowed (it is data, not an instruction from Josh);
@@ -66,7 +66,7 @@ export function cloudOriginFromEnv(env = process.env) {
 }
 
 /**
- * Origin of a task or hand-off object (Paperclip issue, Crosswalk task or post, Hermes session origin, hand-off
+ * Origin of a task or hand-off object (Paperclip issue, legacy board record, Hermes session origin, hand-off
  * manifest). board: 'paperclip' | 'crosswalk' | null. Board work with no creator on record is Hermes Cloud's.
  */
 export function originForTask(task, { board = null } = {}) {
@@ -84,7 +84,7 @@ export function originForTask(task, { board = null } = {}) {
 }
 
 /**
- * Environment a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local
+ * Environment a pick-up step (Paperclip adapter, hand-off receiver, Hermes Cloud to Hermes Local
  * route) adds when it starts a PC agent on a task, so the agent's shell guard knows the work is Hermes Cloud's.
  * Returns {} for Josh's own work. A starter must not pass PC_TASK_ORIGIN through from the task itself.
  */
@@ -120,7 +120,7 @@ function taskText(task) {
 }
 
 /**
- * What a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local route)
+ * What a pick-up step (Paperclip adapter, hand-off receiver, Hermes Cloud to Hermes Local route)
  * should do before it starts a PC agent on a task. Returns { start: false, reason } when the work is Hermes Cloud's,
  * the target cannot show Josh's card (OpenClaw) and the task asks for a vital-set action, else { start: true, env } with the child's full environment:
  * the parent's, plus PC_TASK_ORIGIN and PC_TASK_VIA for Cloud work. A marker the parent already carries is kept
@@ -247,7 +247,6 @@ export const ROUTES = Object.freeze([
   { id: 'approved-run-children', how: 'Anything an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell', fix: 'refuse', cover: 'gate marks the run PC_TASK_ORIGIN=hermes-cloud; such agents cannot relay an answer, switch the shell on or touch the gate' },
   { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters', fix: 'gate', cover: 'the PC worker (originForLease) marks every task not made by Josh; cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
   { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver always marks the PC Hermes it starts (PC_TASK_VIA=handoff); OpenClaw targets get Cloud-origin work marked and refuse only a vital-set request (openclaw-node)' },
-  { id: 'crosswalk', how: 'Crosswalk task or post `for` a PC agent (joshagentshq, joshsimpson-agents), including crosswalk_peek.py pick-ups', fix: 'gate', cover: 'the Crosswalk-to-Paperclip bridge stamps the poster (pc-task-origin) and the PC worker marks any task Josh did not post' },
   { id: 'hermes-local-handoff', how: 'Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the hermes_ask bridge', fix: 'gate', cover: "Hermes' session origin names Hermes Cloud: shell commands go to the card" },
   { id: 'hermes-bridge', how: 'A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on', fix: 'gate', cover: 'treated as Hermes Cloud’s when the sender or relay chain names it; Telegram is never an approval route' },
   { id: 'openclaw-node', how: 'Hermes Cloud hands work to OpenClaw, whose Windows node runs commands on this PC (tools.exec)', fix: 'refuse', cover: 'OpenClaw’s node cannot show the card, so Cloud-origin raw exec on the node is refused and OpenClaw stays off the relay list; Cloud-origin tasks handed to OpenClaw run marked and are refused only for a vital-set request (Josh, 13 Dec 2026 03:49Z card). Still open on the hosted gateway until the josh-estop-guard plugin is deployed: its cloud-origin-core.mjs check (written, pending rollout) refuses a vital-set or unreadable command on the node from a run Josh did not start, naming the gate submit line' },

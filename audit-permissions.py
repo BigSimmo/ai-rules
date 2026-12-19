@@ -20,7 +20,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-VALID_LEVELS = frozenset({"allowed", "never", "2step_telegram", "confirm_in_chat", "confirm_owner_exact"})
+VALID_LEVELS = frozenset({"allowed", "never", "confirm_in_chat", "confirm_owner_exact"})
 REQUIRED_ENTRY_FIELDS = (
     "id",
     "capability",
