@@ -38,3 +38,4 @@ tools/pc-checklist/**/done/
 
 # Persistent OS lock for cooperating delivery clients
 /.rules-sync-lock
+memory-recall-report.json
