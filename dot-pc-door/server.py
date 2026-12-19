@@ -630,7 +630,8 @@ class Door:
     def __init__(self, token: str | None, state_dir: pathlib.Path, shell: list[str] | None = None, estop_path: str | None = None,
                  heartbeat_path: str | None = None, owner_profile: str | None = None, *, mode: str = "dot",
                  tokens_path: pathlib.Path | None = None, owner_run_command: bool = False,
-                 edge_hub_url: str | None = None, edge_hub_token: str | None = None, cloud_fetch=None, clock=time.time):
+                 edge_hub_url: str | None = None, edge_hub_token: str | None = None, cloud_fetch=None, clock=time.time,
+                 clinical_roots: list[str] | None = None):
         if mode not in MODES:
             raise ValueError("mode must be dot or owner")
         if mode == "owner" and token is not None:
@@ -646,6 +647,11 @@ class Door:
         self.approvals_dir = state_dir / "approvals"
         # The door's own files: state dir, the server's folder and the tokens file's folder are never readable or writable.
         self._protected_roots = sorted({os.path.normcase(os.path.realpath(str(p))) for p in (state_dir, HERE, self.tokens_path.parent, self.approvals_dir)})
+        # Clinical folders by what they really are, not what they are called (I60, JOSA-953 d): each configured root is
+        # kept as its resolved real path AND its filesystem identity, so a renamed, linked or junctioned folder is still refused.
+        self._clinical_roots = [self._clinical_root_entry(r) for r in (clinical_roots or []) if str(r).strip()]
+        self._audit_error: str | None = None
+        self._audit_probe(first=True)
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
@@ -678,11 +684,50 @@ class Door:
                 return True
         return False
 
+    @staticmethod
+    def _file_id(path: str) -> tuple[int, int] | None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino) if st.st_ino else None
+
+    @classmethod
+    def _clinical_root_entry(cls, root: str) -> tuple[str, tuple[int, int] | None]:
+        real = os.path.realpath(str(root))
+        if not os.path.exists(real):
+            raise ValueError(f"clinical root does not exist (fix or remove it): {root}")
+        return os.path.normcase(real), cls._file_id(real)
+
+    def _under_clinical_root(self, path: str) -> bool:
+        """True when `path`, once resolved, is a configured clinical root or inside one, by real path or by folder identity.
+
+        Fails closed: if this check itself errors, the path is treated as clinical."""
+        if not self._clinical_roots:
+            return False
+        try:
+            real = os.path.normcase(os.path.realpath(path))
+            ids = {fid for _, fid in self._clinical_roots if fid}
+            for root, _ in self._clinical_roots:
+                if real == root or real.startswith(root.rstrip("\\/") + os.sep):
+                    return True
+            cur = real
+            while True:  # a renamed or re-linked root keeps its identity; check every existing ancestor
+                fid = self._file_id(cur)
+                if fid and fid in ids:
+                    return True
+                parent = os.path.dirname(cur)
+                if parent == cur:
+                    return False
+                cur = parent
+        except Exception:
+            return True
+
     def secret_path(self, path: str) -> bool:
         for candidate in (os.path.abspath(path), os.path.realpath(path)):
             if self._secret_norm(os.path.normcase(candidate)):
                 return True
-        return False
+        return self._under_clinical_root(path)
 
     def _secret_norm(self, norm: str) -> bool:
         if self._under_protected(norm):
@@ -703,6 +748,10 @@ class Door:
             return True
         if re.search(r"(?i)\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.(?:kdbx|pfx|p12|ppk|opvault)\b", command):
             return True
+        if self._clinical_roots:
+            for tok in re.findall(r"[A-Za-z]:[\\/][^\s\"'|;&<>]*|(?<![\w.])/[^\s\"'|;&<>]+|(?<![\w])\.{0,2}[\\/][^\s\"'|;&<>]+", command):
+                if self._under_clinical_root(tok):
+                    return True
         if self.owner_profile:
             low = command.lower().replace("/", "\\")
             root = self.owner_profile.lower().replace("/", "\\").rstrip("\\")
@@ -793,8 +842,21 @@ class Door:
         try:
             with self.audit_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
-        except OSError:
-            pass
+            self._audit_error = None
+        except OSError as exc:
+            # Loud, not silent (I60): say so on stderr and shut the door until the log can be written again (gate()).
+            self._audit_error = exc.strerror or type(exc).__name__
+            print(f"dot-pc-door: AUDIT LOG CANNOT BE WRITTEN ({self._audit_error}); the door stays shut until it can", file=sys.stderr)
+
+    def _audit_probe(self, first: bool = False) -> None:
+        try:
+            with self.audit_path.open("a", encoding="utf-8"):
+                pass
+            self._audit_error = None
+        except OSError as exc:
+            self._audit_error = exc.strerror or type(exc).__name__
+            if first:
+                raise ValueError(f"audit log cannot be written ({self._audit_error}): {self.audit_path}") from None
 
     # ---- guards ----------------------------------------------------------
     def mirror_fresh(self) -> bool:
@@ -844,6 +906,10 @@ class Door:
 
     def gate(self) -> None:
         """Runs before every tool call. Any doubt about an ESTOP refuses everything (no read-only grace)."""
+        if self._audit_error is not None:
+            self._audit_probe()
+            if self._audit_error is not None:
+                raise ToolError(f"The door's audit log cannot be written ({self._audit_error}), so it stays shut until it can. (AUDIT_LOG_FAILED)")
         if self.disabled():
             raise ToolError("The Dot PC door is switched off on this PC.")
         if not self.mirror_fresh():
@@ -1322,7 +1388,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="Edge Hub base URL for the cloud ESTOP check (GET /api/estop).")
     ap.add_argument("--edge-hub-token-file", default=os.environ.get("EDGE_HUB_TOKEN_FILE"),
                     help="File holding the Edge Hub bearer (kept out of the task command line).")
+    ap.add_argument("--clinical-root", action="append", default=None,
+                    help="A clinical folder (by real path; repeat or use DOT_PC_DOOR_CLINICAL_ROOTS, ';'-separated). It is refused under any name or link.")
     args = ap.parse_args(argv)
+    clinical_roots = args.clinical_root or [r for r in os.environ.get("DOT_PC_DOOR_CLINICAL_ROOTS", "").split(";") if r.strip()]
     edge_token = os.environ.get("EDGE_HUB_TOKEN")
     if args.edge_hub_token_file:
         edge_token = pathlib.Path(args.edge_hub_token_file).read_text(encoding="utf-8").strip()
@@ -1344,7 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile,
                 mode=args.mode, owner_run_command=os.environ.get("PC_LOCAL_OWNER_RUN_COMMAND") == "1",
-                edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token)
+                edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token, clinical_roots=clinical_roots)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(door))
     print(f"{door.server_name} listening on 127.0.0.1:{port}", file=sys.stderr)
     srv.serve_forever()
