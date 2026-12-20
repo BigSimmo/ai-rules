@@ -6,7 +6,7 @@ Keep one current rule text. Rule files and agent instructions point here for sha
 
 Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR, including rule, guard, hook, workflow and deployment changes, once review threads are resolved and an independent reviewer posts `REVIEW: APPROVE <sha>` for the exact head. Use the normal PR merge path. Never push directly to `main` or force-push a shared branch. Keep the clinical repository’s existing restriction on standing auto-merge. Agents may deploy, install guards and change production within scope. Each live change needs a backup, a one-step undo and a post-change check.
 
-Any agent the owner is chatting with may receive approval from the owner's verified account, including on Telegram. Hard lines require the owner's explicit typed words. Record those words, the AWST time, channel and chat, exact scope and expiry through the authorised approval route. Every agent honours that verified record within its scope. Follow the applicable verifier before acting.
+Any agent the owner is chatting with may receive approval from the owner's verified account, including on Telegram. Hard lines require the owner's explicit typed words. His typed words in the chat he is using, naming the step or PR, are that permission: the agent then does the step itself, including a merge he would otherwise click, and never asks him to click Approve or repeat it (Josh, 20 Dec 2026). Record those words, the AWST time, channel and chat, exact scope and expiry through the authorised approval route. Every agent honours that verified record within its scope. Follow the applicable verifier before acting.
 
 ## Hub
 
