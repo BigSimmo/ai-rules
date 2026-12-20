@@ -628,8 +628,10 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
 
 FREE_MONTHLY_TOKENS = 5_000_000
 # Absolute ceiling for any cap set by flag or env: the owner's one-off spend limit (A$55, about US$36) at roughly US$0.75 per
-# million tokens beyond the free 5M is about 48M tokens; stay under it. A cap above this is refused, never silently clamped.
-HARD_OWNER_TOKEN_CEILING = 45_000_000
+# million tokens beyond the free 5M allows about 48M billable tokens, i.e. about 53M in total. 52M (about US$35.25,
+# about A$53.6) keeps a margin. The full repaired-library upload measured 48.0M tokens (dry run, 20 Dec 2026).
+# A cap above this is refused, never silently clamped.
+HARD_OWNER_TOKEN_CEILING = 52_000_000
 
 
 def env_token_cap(var: str, default: int = FREE_MONTHLY_TOKENS) -> int:
