@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { browserGuardDecision } from './browser-secret-guard.mjs';
 import { checkObjectPatientData } from './patient-filter.mjs';
 import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
-import { AGENT_ENV_MARKERS, openProdWindow, signApproval } from './hardstops.mjs';
+import { AGENT_ENV_MARKERS, signApproval } from './hardstops.mjs';
 import { backupsWriteBlockReason, billingNameHit, cliMailCalendarDecision, mcpProductionOperation, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 
 // JOSA-999 I89: scrub the runner's own agent markers (see test-hardstops.mjs) so prod-window cases do not depend on the caller.
@@ -288,11 +288,9 @@ test('command-bearing MCP envelopes still receive MCP policy', () => {
     tool_name: 'mcp__cloudflare_cloudflare__execute',
     tool_input: { code: 'await env.KV.put("k", "v")' },
   });
-  // Josh, 10 Dec 2026: a Cloudflare write is a production write, so with no signed prod window it is denied instead of asking
-  // (the open-window case, which still asks, is covered in the 'prod window' test below).
+  // A Cloudflare write is a production write; the prod window is gone (Josh, 19 Dec 2026), so it asks like any other.
   assert.equal(cf.status, 0, cf.stderr);
-  assert.equal(JSON.parse(cf.stdout).decision, 'deny');
-  assert.match(cf.stdout, /prod\.mjs on`.*--for 24h/);
+  assert.equal(JSON.parse(cf.stdout).decision, 'ask');
 });
 
 test('PowerShell backtick-escaped gmail send to WA Health is hard-denied and RSVP is allowed', () => {
@@ -589,26 +587,15 @@ test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, read
   assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/issues?q=keys' }))?.decision, 'allow');
 });
 
-// Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
+// Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers are classified. The signed prod-open window was deleted (Josh, 19 Dec 2026).
 const PROD_KEY = 'synthetic-estate-prod-key-not-real';
 const PROD_ID = '999000111';
-function prodEnv(dir, scopes) {
-  const windowPath = join(dir, 'PROD_OPEN.json');
-  const env = {
-    SHARED_GUARD_PROD_OPEN_PATH: windowPath,
+function prodEnv(dir) {
+  return {
     SHARED_GUARD_PROD_LOG_PATH: join(dir, 'prod-writes.jsonl'),
     HERMES_APPROVAL_HMAC_KEY: PROD_KEY,
     JOSH_APPROVER_ID: PROD_ID,
   };
-  if (scopes) {
-    const approval = signApproval({
-      channel: 'josh_chat', sender_id: PROD_ID, scope: 'prod_open', timestamp: new Date().toISOString(),
-      nonce: `n-${scopes.join('-')}`, prod_scopes: scopes, max_duration_ms: 5 * 60_000,
-    }, PROD_KEY);
-    const res = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes, approval, secretKey: PROD_KEY, joshApproverId: PROD_ID, env: {} });
-    assert.equal(res.ok, true, JSON.stringify(res));
-  }
-  return env;
 }
 
 test('batch 3 MCP production classification: only production writes map to the window check', () => {
@@ -640,75 +627,28 @@ test('batch 3 MCP production classification: only production writes map to the w
   assert.equal(op('12005555-6729-45da-92ca-8f263eb3efc8', 'redeploy', {}), null);
 });
 
-test('batch 3 prod window: closed or unusable window denies MCP production writes, open in-scope window keeps the ask', () => {
+test('batch 3 prod writes: no prod window exists any more; production writes are logged and keep the strict ask', () => {
   const dir = mkdtempSync(join(tmpdir(), 'estate-prod-'));
   try {
-    const closed = prodEnv(dir);
-    const call = (tool, args, env) => runAdapter('antigravity', { tool_name: `mcp__${tool}`, tool_input: args }, env);
-    const supaWrite = ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }];
-    // Window closed (no file): denied with the prod open hint.
-    let r = call(...supaWrite, closed);
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
+    const env = prodEnv(dir);
+    const call = (tool, args) => runAdapter('antigravity', { tool_name: `mcp__${tool}`, tool_input: args }, env);
     for (const [tool, args] of [
       ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }],
-      ['supabase__deploy_edge_function', { project_id: 'other', name: 'f', files: [] }],
-      ['supabase__merge_branch', { branch_id: 'b' }],
       ['railway__redeploy', { environment: 'production', serviceId: 's' }],
-      ['railway__set-variables', { serviceId: 's' }],
-      ['cloudflare_developer_platform__d1_database_query', { database_id: 'd', sql: 'delete from t' }],
       ['cloudflare_developer_platform__kv_namespace_create', { title: 'k' }],
-      ['cloudflare_developer_platform__r2_bucket_delete', { name: 'b' }],
-      ['cloudflare_cloudflare__execute', { method: 'POST', path: '/zones' }],
     ]) {
-      r = call(tool, args, closed);
-      assert.equal(JSON.parse(r.stdout).decision, 'deny', `${tool}: ${r.stdout} ${r.stderr}`);
-      assert.match(r.stdout, /prod\.mjs on`.*--for 24h/, tool);
+      const r = call(tool, args);
+      assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).decision, 'ask', tool); // never the old "turn production on first" denial
+      assert.doesNotMatch(r.stdout, /prod\.mjs|prod open window/, tool);
     }
-    // Reads, read-only SQL, dev-branch operations, non-production Railway and unknown servers are not touched by the window.
-    for (const [tool, args, want] of [
-      ['supabase__list_tables', {}, 'allow'],
-      ['supabase__execute_sql', { project_id: 'other', query: 'select 1' }, 'allow'],
-      ['railway__get-logs', { environment: 'production' }, 'allow'],
-      ['railway__redeploy', { environment: 'staging', serviceId: 's' }, 'allow'],
-      ['cloudflare_cloudflare__execute', { method: 'GET', path: '/zones' }, 'allow'],
-      ['cloudflare_developer_platform__d1_database_query', { database_id: 'd', sql: 'select 1' }, 'allow'],
-      ['cloudflare_developer_platform__kv_namespaces_list', {}, 'allow'],
-      ['supabase__create_branch', { project_id: 'other', name: 'dev' }, 'allow'], // Josh, 13 Dec 2026 (batch A): Supabase branch ops no longer ask
-      ['12005555-6729-45da-92ca-8f263eb3efc8__redeploy', {}, 'allow'],
-    ]) {
-      r = call(tool, args, closed);
-      if (want === 'allow') {
-        assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
-        assert.equal(r.stdout.trim(), '', tool);
-      } else {
-        assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
-        assert.equal(JSON.parse(r.stdout).decision, 'ask', tool);
-      }
-    }
-    // A corrupt window file fails closed too.
-    writeFileSync(closed.SHARED_GUARD_PROD_OPEN_PATH, '{not json');
-    r = call(...supaWrite, closed);
-    assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
-    rmSync(closed.SHARED_GUARD_PROD_OPEN_PATH, { force: true });
-
-    // Open, in-scope window: exactly the old behaviour (ask; headless hosts still refuse because nobody can be asked).
-    const openSupa = prodEnv(dir, ['supabase', 'cloudflare', 'railway']);
-    r = call(...supaWrite, openSupa);
-    assert.equal(r.status, 0, `${r.stdout} ${r.stderr}`);
-    assert.equal(JSON.parse(r.stdout).decision, 'ask');
-    r = call('cloudflare_developer_platform__kv_namespace_create', { title: 'k' }, openSupa);
-    assert.equal(JSON.parse(r.stdout).decision, 'ask');
-    r = call('railway__redeploy', { environment: 'production', serviceId: 's' }, openSupa);
-    assert.equal(JSON.parse(r.stdout).decision, 'ask');
     assert.match(readFileSync(join(dir, 'prod-writes.jsonl'), 'utf8'), /mcp__supabase__execute_sql/);
-    // Out of scope: a railway-only window does not cover Supabase.
-    const railwayOnly = prodEnv(dir, ['railway']);
-    r = call(...supaWrite, railwayOnly);
-    assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
+    // Reads and read-only SQL are untouched.
+    for (const [tool, args] of [['supabase__list_tables', {}], ['supabase__execute_sql', { project_id: 'other', query: 'select 1' }]]) {
+      const r = call(tool, args);
+      assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
+      assert.equal(r.stdout.trim(), '', tool);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

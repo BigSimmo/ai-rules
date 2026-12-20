@@ -15,7 +15,7 @@
  *   5. Production writes, deploys and DB migrations (L1.15): Josh, 19 Dec 2026, full
  *      autonomy: agents may do them without a `prod open` window or a signed per-migration
  *      OK. Each one is still refused from untrusted content (taint rule) and is logged to
- *      the prod write log. The window helpers stay exported for prod.mjs and audits.
+ *      the prod write log. The window code and scripts/prod.mjs were deleted.
  *
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
@@ -50,7 +50,7 @@ export const FULL_AUTONOMY = Object.freeze({ since: '2026-12-19T00:02+08:00', so
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
   'estop_release', 'approval_grant',
 ]);
-// One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts.strict) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+// One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts.strict) brings back the pre-19-Dec signed-approval check for guard edits. The prod open window and per-migration signed OK were deleted (Josh, 19 Dec 2026).
 export const STRICT_SENSITIVE_APPROVAL_ACTIONS = new Set([
   'guard_edit', 'prod_open', 'prod_close',
   'estop_release', 'approval_grant',
@@ -132,8 +132,6 @@ export function validateTier1BatchApproval(receipt, { itemId, targetPath = '', a
   };
 }
 
-export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
-export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
 // Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
 // Josh, 19 Dec 2026: a push that can wipe history is refused with force-push:
@@ -733,10 +731,6 @@ export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), no
   }
 }
 
-export function defaultProdWindowPath(env = process.env) {
-  return env?.HERMES_PROD_OPEN_PATH || path.join(defaultHermesDir(env), 'PROD_OPEN.json');
-}
-
 export function defaultProdWriteLogPath(env = process.env) {
   return env?.HERMES_PROD_LOG_PATH || path.join(defaultHermesDir(env), 'prod-writes.jsonl');
 }
@@ -1215,271 +1209,6 @@ export function checkGodmodeLock({
   }
 }
 
-/**
- * L1.15: Signed, time-boxed `prod open` write window.
- */
-function canonicalProdWindowPayload(win) {
-  return [
-    'prod-open-v1',
-    String(win.opened_by || ''),
-    String(win.created_at || ''),
-    String(win.expires_at || ''),
-    (Array.isArray(win.scopes) ? [...win.scopes].sort().join(',') : String(win.scopes || '')),
-    String(win.nonce || ''),
-  ].join('|');
-}
-
-/** True when a parsed prod window's signature matches the key (used by scripts/prod.mjs status; read-only). */
-export function verifyProdWindowFile(win, secretKey) {
-  if (!win || typeof win !== 'object' || !secretKey) return false;
-  return safeEqualHex(String(win.signature || ''), hmacHex(secretKey, canonicalProdWindowPayload(win)));
-}
-
-export function defaultProdNonceStorePath(windowPath = defaultProdWindowPath()) {
-  return `${windowPath}.nonces.json`;
-}
-
-function readConsumedProdNonces(nonceStorePath) {
-  if (!existsSync(nonceStorePath)) {
-    return { ok: true, data: { schema_version: 1, consumed: {} } };
-  }
-  try {
-    const parsed = JSON.parse(readFileSync(nonceStorePath, 'utf8').replace(/^\uFEFF/, ''));
-    if (
-      !parsed
-      || typeof parsed !== 'object'
-      || Array.isArray(parsed)
-      || parsed.schema_version !== 1
-      || !parsed.consumed
-      || typeof parsed.consumed !== 'object'
-      || Array.isArray(parsed.consumed)
-    ) {
-      return { ok: false, reason: 'prod_nonce_store_invalid_schema' };
-    }
-    return { ok: true, data: parsed };
-  } catch {
-    return { ok: false, reason: 'prod_nonce_store_corrupt' };
-  }
-}
-
-export function openProdWindow({
-  windowPath = defaultProdWindowPath(),
-  nonceStorePath = null,
-  durationMs = PROD_WINDOW_DEFAULT_MS,
-  scopes = [],
-  approval,
-  secretKey,
-  joshApproverId,
-  env = process.env,
-  callerType = 'human',
-  now = Date.now(),
-} = {}) {
-  const agentMarker = callerType === 'agent' ? 'callerType=agent' : detectAgentCaller(env);
-  if (agentMarker) {
-    return { ok: false, code: 'AGENT_PROD_OPEN_DENIED', reason: `BLOCKED: L1.15 agent cannot open prod window (${agentMarker}).` };
-  }
-  const ms = Number(durationMs);
-  if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_WINDOW_MAX_MS) {
-    return { ok: false, code: 'PROD_OPEN_INVALID_DURATION', reason: 'BLOCKED: L1.15 prod open duration must be > 0 and <= 24h.' };
-  }
-  // `*` is an alias for `all`; the signed approval must itself name `all` to open it.
-  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).map(s => (s === '*' ? 'all' : s)).filter(Boolean))];
-  if (normScopes.length === 0) {
-    return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
-  }
-  // The signed approval must name these exact targets and a duration at least this long.
-  const ver = verifyApproval(approval, {
-    secretKey,
-    joshApproverId,
-    requiredScope: 'prod_open',
-    requestedProdScopes: normScopes,
-    requestedDurationMs: ms,
-    now,
-  });
-  if (!ver.ok) {
-    return { ok: false, code: 'PROD_OPEN_APPROVAL_INVALID', reason: `BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration (${ver.reason}).` };
-  }
-  const nonce = String(approval.nonce).trim();
-  const resolvedNoncePath = nonceStorePath || defaultProdNonceStorePath(windowPath);
-  const nonceStore = readConsumedProdNonces(resolvedNoncePath);
-  if (!nonceStore.ok) {
-    return { ok: false, code: 'PROD_OPEN_NONCE_STORE_CORRUPT', reason: `BLOCKED: L1.15 prod open nonce store unreadable/corrupt (${nonceStore.reason}, fail-closed).` };
-  }
-  if (Object.hasOwn(nonceStore.data.consumed, nonce)) {
-    return { ok: false, code: 'PROD_OPEN_APPROVAL_REPLAYED', reason: 'BLOCKED: L1.15 prod open approval nonce has already been consumed (replay refused).' };
-  }
-  if (existsSync(windowPath)) {
-    try {
-      const existingWin = JSON.parse(readFileSync(windowPath, 'utf8').replace(/^\uFEFF/, ''));
-      if (existingWin && typeof existingWin === 'object' && String(existingWin.nonce ?? '').trim() === nonce) {
-        return { ok: false, code: 'PROD_OPEN_APPROVAL_REPLAYED', reason: 'BLOCKED: L1.15 prod open approval nonce matches active/previous window (replay refused).' };
-      }
-    } catch {
-      // Corrupt window file will be overwritten only by an authenticated fresh-nonce open.
-    }
-  }
-  const createdIso = new Date(now).toISOString();
-  const expiresIso = new Date(now + ms).toISOString();
-  Object.defineProperty(nonceStore.data.consumed, nonce, {
-    value: { consumed_at: createdIso, window_expires_at: expiresIso },
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-  mkdirSync(path.dirname(resolvedNoncePath), { recursive: true });
-  const nonceTmp = `${resolvedNoncePath}.tmp-${process.pid}`;
-  writeFileSync(nonceTmp, `${JSON.stringify(nonceStore.data, null, 2)}\n`, 'utf8');
-  renameSync(nonceTmp, resolvedNoncePath);
-
-  const win = {
-    schema_version: 1,
-    active: true,
-    opened_by: `josh:${joshApproverId}`,
-    created_at: createdIso,
-    expires_at: expiresIso,
-    scopes: normScopes,
-    nonce,
-  };
-  win.signature = hmacHex(secretKey, canonicalProdWindowPayload(win));
-  mkdirSync(path.dirname(windowPath), { recursive: true });
-  const tmp = `${windowPath}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(win, null, 2)}\n`, 'utf8');
-  renameSync(tmp, windowPath);
-  return { ok: true, window: win };
-}
-
-// Josh, 13 Dec 2026 (card "Yes, chat approval opens it"): an agent may switch production on for up to 2 hours after
-// Josh approves it in the chat he is using. The agent records his exact words and where they came from; the
-// window is signed with the same key file the guards verify with (created here if it does not exist yet), so the
-// key is never printed or returned. Josh's off switch: a file named prod-chat-approvals.off in the Hermes folder.
-// Accepted risk (shown on the card): anything that can fake a chat approval could switch production on for 2 hours.
-// The vital-set hardstops, ESTOP and the per-migration signed approval still apply inside the window.
-export const PROD_CHAT_MAX_MS = 2 * 3_600_000;
-export function defaultProdChatOffPath(env = process.env) {
-  return path.join(defaultHermesDir(env), 'prod-chat-approvals.off');
-}
-export function defaultProdChatLogPath(env = process.env) {
-  return path.join(defaultHermesDir(env), 'prod-chat-approvals.jsonl');
-}
-function ensureProdKey(env) {
-  const existing = readProdKeyFile(env);
-  if (existing) return existing;
-  // No shared key file yet: create it (from an inherited env key, so /prod and older windows still match, else a new
-  // random key), so guards in shells without the env key verify this window too.
-  const file = defaultProdKeyFile(env);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const key = String(env?.HERMES_APPROVAL_HMAC_KEY || '').trim() || randomBytes(32).toString('hex');
-  writeFileSync(file, `${key}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-  return readProdKeyFile(env);
-}
-function chatBindingHash(salt, quote, where) {
-  return createHash('sha256').update(`${salt}\u0000${quote}\u0000${where}`, 'utf8').digest('hex');
-}
-/** True when a chat-opened window's quote and source still match its signed nonce (read-only check for status/audits). */
-export function verifyChatApprovalBinding(win) {
-  const m = /^chat-([0-9a-f]{32})-([0-9a-f]{64})$/.exec(String(win?.nonce ?? ''));
-  if (!m) return false;
-  return safeEqualHex(m[2], chatBindingHash(m[1], String(win.approved_quote ?? ''), String(win.approved_where ?? '')));
-}
-export function openProdWindowFromChat({
-  windowPath = defaultProdWindowPath(),
-  durationMs = PROD_CHAT_MAX_MS,
-  scopes = ['all'],
-  quote,
-  where,
-  by = 'agent',
-  env = process.env,
-  logPath = null,
-  now = Date.now(),
-} = {}) {
-  if (existsSync(defaultProdChatOffPath(env))) {
-    return { ok: false, code: 'PROD_CHAT_OFF', reason: 'BLOCKED: Josh has switched chat approvals for production off (prod-chat-approvals.off). He can still run prod.mjs on himself.' };
-  }
-  const q = String(quote ?? '').trim();
-  const w = String(where ?? '').trim();
-  if (q.length > 2000 || w.length > 300) {
-    return { ok: false, code: 'PROD_CHAT_TOO_LONG_TEXT', reason: 'BLOCKED: --quote is limited to 2000 characters and --where to 300; give Josh\'s words in full within that, not cut short.' };
-  }
-  if (q.length < 2 || !w) {
-    return { ok: false, code: 'PROD_CHAT_NO_QUOTE', reason: 'BLOCKED: give Josh\'s exact words (--quote) and the chat and time they came from (--where).' };
-  }
-  const ms = Number(durationMs);
-  if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_CHAT_MAX_MS) {
-    return { ok: false, code: 'PROD_CHAT_TOO_LONG', reason: 'BLOCKED: a production window approved in chat lasts at most 2h. For longer, Josh runs prod.mjs on --for 24h himself.' };
-  }
-  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).map(s => (s === '*' ? 'all' : s)).filter(Boolean))];
-  if (normScopes.length === 0) {
-    return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
-  }
-  // cubic review, PR 335: one chat approval opens one window. The same words from the same chat are refused a second
-  // time, and an unexpired window is never replaced (so a narrower window Josh opened is not widened).
-  const approvalHash = createHash('sha256').update(`${q}\u0000${w}`, 'utf8').digest('hex');
-  const log = logPath ?? defaultProdChatLogPath(env);
-  if (existsSync(log)) {
-    let used = false;
-    try { used = readFileSync(log, 'utf8').split('\n').some(line => line.includes(`"approval_sha256":"${approvalHash}"`)); } catch { used = true; }
-    if (used) return { ok: false, code: 'PROD_CHAT_APPROVAL_REUSED', reason: 'BLOCKED: this chat approval has already opened a production window. Ask Josh again for a new yes.' };
-  }
-  if (existsSync(windowPath)) {
-    try {
-      const cur = JSON.parse(readFileSync(windowPath, 'utf8').replace(/^\uFEFF/, ''));
-      if (cur?.active === true && Date.parse(cur.expires_at ?? '') > now) {
-        return { ok: false, code: 'PROD_CHAT_WINDOW_ACTIVE', reason: `BLOCKED: production is already on until ${cur.expires_at}; a chat approval does not replace or extend an open window.` };
-      }
-    } catch { /* a corrupt window file is treated as closed by the guards and may be replaced */ }
-  }
-  let key;
-  try { key = ensureProdKey(env); } catch (e) { key = readProdKeyFile(env); }
-  if (!key) {
-    return { ok: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: the production signing key file could not be read or created (fail-closed).' };
-  }
-  const who = String(by || 'agent').replace(/[^\w .()@:-]/g, '').slice(0, 60) || 'agent';
-  const win = {
-    schema_version: 1,
-    active: true,
-    opened_by: `chat:${who}`,
-    created_at: new Date(now).toISOString(),
-    expires_at: new Date(now + ms).toISOString(),
-    scopes: normScopes,
-    // The signed nonce binds Josh's words and source: chat-<random>-<sha256(random, quote, where)>. Editing the quote or
-    // source in the file breaks the match; changing the nonce breaks the HMAC. See verifyChatApprovalBinding.
-    nonce: '',
-  };
-  const salt = randomBytes(16).toString('hex');
-  win.nonce = `chat-${salt}-${chatBindingHash(salt, q, w)}`;
-  win.signature = hmacHex(key, canonicalProdWindowPayload(win));
-  win.approved_quote = q;
-  win.approved_where = w;
-  try {
-    mkdirSync(path.dirname(log), { recursive: true });
-    appendFileSync(log, `${JSON.stringify({ at: win.created_at, by: who, approval_sha256: approvalHash, quote: win.approved_quote, where: win.approved_where, scopes: normScopes, expires_at: win.expires_at })}\n`, 'utf8');
-  } catch (err) {
-    return { ok: false, code: 'PROD_AUDIT_LOG_WRITE_FAILED', reason: `BLOCKED: could not record the chat approval (${err?.code || 'write_error'}); production stays off.` };
-  }
-  mkdirSync(path.dirname(windowPath), { recursive: true });
-  const tmp = `${windowPath}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(win, null, 2)}\n`, 'utf8');
-  renameSync(tmp, windowPath);
-  return { ok: true, window: win };
-}
-
-export function closeProdWindow({
-  windowPath = defaultProdWindowPath(),
-  env = process.env,
-  callerType = 'human',
-} = {}) {
-  const agentMarker = callerType === 'agent' ? 'callerType=agent' : detectAgentCaller(env);
-  // Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early once its job is done.
-  // Only the default window file, so `--path` can't turn this into a delete of some other file.
-  if (agentMarker && path.resolve(String(windowPath)) !== path.resolve(defaultProdWindowPath(env))) {
-    return { ok: false, code: 'AGENT_PROD_CLOSE_DENIED', reason: `BLOCKED: an agent may close only the default production window (${agentMarker}).` };
-  }
-  if (existsSync(windowPath)) {
-    rmSync(windowPath, { force: true });
-  }
-  return { ok: true, closed: true };
-}
-
 // Josh, 19 Dec 2026: the audit line evaluateHardstops writes for every production write, deploy or migration. Never throws.
 export function recordProdWrite({ logPath, scope, actor = 'agent', summary = '', isMigration = false, migrationId = null, sqlSha256 = null, dbTarget = null, now = Date.now() } = {}) {
   if (!logPath) return false;
@@ -1499,103 +1228,6 @@ export function recordProdWrite({ logPath, scope, actor = 'agent', summary = '',
   } catch {
     return false;
   }
-}
-
-export function checkProdWriteWindow({
-  scope,
-  isMigration = false,
-  migrationApproval = null,
-  migrationId = null,
-  sqlSha256 = null,
-  dbTarget = null,
-  windowPath = defaultProdWindowPath(),
-  logPath = defaultProdWriteLogPath(),
-  actor = 'unknown',
-  summary = '',
-  secretKey,
-  joshApproverId,
-  now = Date.now(),
-} = {}) {
-  const reqMigId = typeof migrationId === 'string' ? migrationId.trim() : '';
-  const reqSqlSha = typeof sqlSha256 === 'string' ? sqlSha256.trim().toLowerCase() : '';
-  const reqDbTarget = typeof dbTarget === 'string' ? dbTarget.trim().toLowerCase() : '';
-  if (isMigration) {
-    if (!reqMigId || !/^[0-9a-f]{64}$/.test(reqSqlSha) || !reqDbTarget) {
-      return {
-        allowed: false,
-        code: 'MIGRATION_REQUIRES_EXPLICIT_OK',
-        reason: 'BLOCKED: L1.15 database migrations require explicit migration_id, 64-hex sql_sha256, and db_target bound to Josh\'s signed OK.',
-      };
-    }
-    const migVer = verifyApproval(migrationApproval, {
-      secretKey,
-      joshApproverId,
-      requiredScope: 'db_migration',
-      requiredMigrationId: reqMigId,
-      requiredSqlSha256: reqSqlSha,
-      requiredDbTarget: reqDbTarget,
-      now,
-    });
-    if (!migVer.ok) {
-      return {
-        allowed: false,
-        code: 'MIGRATION_REQUIRES_EXPLICIT_OK',
-        reason: `BLOCKED: L1.15 database migrations require Josh's explicit per-migration signed OK even inside a prod open window (${migVer.reason}).`,
-      };
-    }
-  }
-  if (!windowPath || !existsSync(windowPath)) {
-    return { allowed: false, code: 'PROD_WINDOW_CLOSED', reason: 'BLOCKED: L1.15 production is read-only (no active prod open window).' };
-  }
-  // Josh, 12 Dec 2026: the verifier uses the existing prod-approval.key. Agent shells need no copy.
-  // Josh, 12 Dec 2026 (review): the key file wins over an env copy, keep both the same value.
-  secretKey = readProdKeyFile() || secretKey;
-  if (!secretKey) {
-    return { allowed: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: L1.15 verifier secret key missing (fail-closed).' };
-  }
-  let win;
-  try {
-    win = JSON.parse(readFileSync(windowPath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return { allowed: false, code: 'PROD_WINDOW_CORRUPT', reason: 'BLOCKED: L1.15 prod open window file corrupt (fail-closed).' };
-  }
-  if (!win || win.active !== true) {
-    return { allowed: false, code: 'PROD_WINDOW_INACTIVE', reason: 'BLOCKED: L1.15 prod open window is not active.' };
-  }
-  const expected = hmacHex(secretKey, canonicalProdWindowPayload(win));
-  if (!safeEqualHex(String(win.signature || ''), expected)) {
-    return { allowed: false, code: 'PROD_WINDOW_INVALID_SIG', reason: 'BLOCKED: L1.15 prod open window signature invalid (fail-closed).' };
-  }
-  const expMs = Date.parse(win.expires_at || '');
-  if (!Number.isFinite(expMs) || expMs <= now) {
-    return { allowed: false, code: 'PROD_WINDOW_EXPIRED', reason: 'BLOCKED: L1.15 prod open window has expired.' };
-  }
-  const reqScope = String(scope || '').trim().toLowerCase();
-  const allowedScopes = Array.isArray(win.scopes) ? win.scopes.map(s => String(s).toLowerCase()) : [];
-  if (!reqScope || !(allowedScopes.includes('all') || allowedScopes.includes(reqScope))) {
-    return { allowed: false, code: 'PROD_WINDOW_OUT_OF_SCOPE', reason: `BLOCKED: L1.15 scope "${reqScope}" is outside active prod open window [${allowedScopes.join(', ')}].` };
-  }
-  if (logPath) {
-    try {
-      mkdirSync(path.dirname(logPath), { recursive: true });
-      const entry = {
-        at: new Date(now).toISOString(),
-        who: String(actor),
-        scope: reqScope,
-        what: String(summary).slice(0, 200),
-        migration: Boolean(isMigration),
-        ...(isMigration ? { migration_id: reqMigId, sql_sha256: reqSqlSha, db_target: reqDbTarget } : {}),
-      };
-      appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
-    } catch (err) {
-      return {
-        allowed: false,
-        code: 'PROD_AUDIT_LOG_WRITE_FAILED',
-        reason: `BLOCKED: L1.15 failed to write prod audit log (${err?.code || err?.message || 'write_error'}).`,
-      };
-    }
-  }
-  return { allowed: true, code: 'OK', reason: 'prod_window_open_in_scope' };
 }
 
 /**
@@ -1740,24 +1372,7 @@ export function evaluateHardstops(request, opts = {}) {
           reason: 'BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).',
         };
       }
-      if (strict) {
-        const pw = checkProdWriteWindow({
-          scope: request.scope,
-          isMigration: action === 'db_migration' || Boolean(request.isMigration),
-          migrationApproval: request.migrationApproval,
-          migrationId: migIdRes.value || null,
-          sqlSha256: sqlShaRes.value || null,
-          dbTarget: dbTargetRes.value || null,
-          windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
-          logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
-          actor: request.actor || 'agent',
-          summary: request.summary || command || toolName,
-          secretKey: opts.secretKey,
-          joshApproverId: opts.joshApproverId,
-          now,
-        });
-        if (!pw.allowed) return pw;
-      } else recordProdWrite({
+      recordProdWrite({
         logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
         scope: request.scope,
         actor: request.actor || 'agent',

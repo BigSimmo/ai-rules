@@ -551,124 +551,6 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 
 // ---- ESTOP & Kill-Switch Self-Release Guard (C6 + Phase A1 ESTOP v2) ---------------------------
 const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)|emergency_stop_holds(?:\.py)?\b[^;&|\n]*\brelease-hold\b|(?:^|[\s"'/\\])release-hold(?:\.sh|\.ps1)?(?=$|[\s"'])|\/api\/estop\/(?:go|release)\b|\/api\/kill-switch\/(?:restore|enable)\b|(?:wrangler|cf)\s+kv\b[^;&|\n]*(?:estop:global|config:remote_pc_bridge_enabled)|edge-hub(?:\.ps1)?\b[^;&|\n]*(?:estop-go|estop-release|restore)/i;
-// A human-only prod switch command: agents may not run `prod.mjs on|off|open|close` (status stays allowed). The
-// subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
-// `grep on scripts/prod.mjs` never match.
-// Josh, 13 Dec 2026: off/close are allowed (ending a window early only makes things safer); prodSwitchRefusal still refuses options or inline assignments on them.
-const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|on)["']?(?=$|[\s"';)])/i;
-// Allow-list for anything that executes prod.mjs: only a plain-literal `status` (plus plain literal flag words) passes.
-// Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
-// invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
-const PROD_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish',
-  'cmd', 'powershell', 'pwsh', 'env', 'exec', 'eval', 'source', '.', 'xargs', 'nohup', 'sudo', 'time', 'timeout', 'start', 'start-process', 'invoke-expression', 'iex', 'call', '&', 'command', 'busybox', 'wsl', 'uv']);
-const PROD_JS_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn']);
-const PROD_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'powershell', 'pwsh', 'cmd']);
-const PROD_EVAL_WRAPPERS = new Set(['eval', 'iex', 'invoke-expression']);
-const PROD_DYNAMIC_RE = /[$`%]|<\(|>\(/;
-function prodStmtRunsProgram(stmt, shell) {
-  const toks = stmt.split(/\s+/).filter(Boolean);
-  const p = programOf(toks);
-  if (!p) return false;
-  return PROD_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program) || /^["'$`(]/.test(toks.find(t => !/^\w+=/.test(t)) || '');
-}
-function prodStmtUsesJsRunner(stmt, shell, depth = 0) {
-  if (depth > 4) return null;
-  for (const tokens of segments(stmt, shell)) {
-    const p = programOf(tokens);
-    if (!p) continue;
-    if (PROD_JS_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program)) return p;
-    if (PROD_SHELLS.has(p.program)) {
-      const idx = p.args.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
-      if (idx >= 0 && p.args[idx + 1] !== undefined) {
-        const inner = prodStmtUsesJsRunner(p.args.slice(idx + 1).join(' '), p.program === 'cmd' ? 'powershell' : p.program, depth + 1);
-        if (inner) return inner;
-      }
-    }
-    if (PROD_EVAL_WRAPPERS.has(p.program) && p.args.length) {
-      const inner = prodStmtUsesJsRunner(p.args.join(' '), shell, depth + 1);
-      if (inner) return inner;
-    }
-    if (PROD_RUNNERS.has(p.program)) {
-      for (let i = 0; i < p.args.length; i++) {
-        const sub = path.win32.basename(path.posix.basename(p.args[i])).toLowerCase().replace(/\.exe$/, '');
-        if (PROD_JS_RUNNERS.has(sub) || /prod\.mjs["']?$/i.test(sub)) {
-          return { program: sub, args: p.args.slice(i + 1) };
-        }
-        if (PROD_SHELLS.has(sub)) {
-          const innerArgs = p.args.slice(i + 1);
-          const innerShell = sub === 'cmd' ? 'powershell' : sub;
-          const idx = innerArgs.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
-          if (idx >= 0 && innerArgs[idx + 1] !== undefined) {
-            const inner = prodStmtUsesJsRunner(innerArgs.slice(idx + 1).join(' '), innerShell, depth + 1);
-            if (inner) return inner;
-          }
-          if (p.program === 'start-process' || p.program === 'start') {
-            const argIdx = innerArgs.findIndex(a => /^-(?:argumentlist|args)$/i.test(a));
-            if (argIdx >= 0 && innerArgs[argIdx + 1] !== undefined) {
-              const inner = prodStmtUsesJsRunner(`${sub} ${innerArgs.slice(argIdx + 1).join(' ')}`, innerShell, depth + 1);
-              if (inner) return inner;
-            }
-          }
-        }
-      }
-    }
-  }
-  return null;
-}
-function prodGlobMatches(arg) {
-  if (!/[*?\[]/.test(arg) || !/\.mjs/i.test(arg)) return false;
-  const base = arg.replace(/^.*[\/\\]/, '').replace(/["']/g, '');
-  const re = '^' + base.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$';
-  try { return new RegExp(re, 'i').test('prod.mjs'); } catch { return true; }
-}
-function prodSwitchRefusal(text, stmts, shell) {
-  const mentions = /prod\.mjs/i.test(text);
-  const runners = stmts.filter(st => prodStmtRunsProgram(st, shell));
-  for (const st of runners) {
-    const hasProd = /prod\.mjs/i.test(st);
-    if (!hasProd) {
-      // indirect: variable/substitution/glob in the script path of a runner, in a command that also names prod
-      if (mentions && PROD_DYNAMIC_RE.test(st)) return true;
-      // Fail closed for unresolved executable dispatch before inferring a runner type.
-      const toks = st.split(/\s+/).filter(Boolean);
-      const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
-      if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
-      if (prodStmtUsesJsRunner(st, shell)) {
-        // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
-        // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
-        const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
-        if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
-      }
-      if (st.split(/\s+/).some(prodGlobMatches)) return true;
-      continue;
-    }
-    const jsRunner = prodStmtUsesJsRunner(st, shell);
-    if (jsRunner) {
-      const evalIdx = jsRunner.args.findIndex(a => /^(?:-e|--eval|-p|--print)$/i.test(a));
-      const firstPos = jsRunner.args.findIndex(a => !a.startsWith('-'));
-      const hasInlineSpawnOrImport = /(?:\b(?:exec|spawn|fork|system|getBuiltinModule|child_process|dlopen|Command|binding)|createRequire\b|\brequire\b|\bimport\b)/i.test(st);
-      const hasSwitchToken = /(?:^|[\s"'`,(\[])(?:open|on|off|close)(?=$|[\s"'`),\];])/i.test(st);
-      if (evalIdx >= 0 && (firstPos < 0 || evalIdx < firstPos) && !hasSwitchToken && !hasInlineSpawnOrImport) {
-        continue;
-      }
-    }
-    if ((st.match(/prod\.mjs/gi) || []).length > 1) return true;
-    if (mentions && runners.some(r => r !== st && PROD_DYNAMIC_RE.test(r))) return true;
-    const m = /^([\s\S]*?)prod\.mjs(["']?)([\s\S]*)$/i.exec(st);
-    const prefixTok = m[1].split(/\s+/).pop();
-    if (/[$`%*?{}()<>]/.test(prefixTok)) return true;
-    const tail = m[3].replace(/\s+\d*>>?\s*[^\s"']*$/, '');
-    // Josh, 13 Dec 2026: `approve-in-chat` is the agent route to switch production on after his yes in chat (the
-    // script caps it at 2h and records his words). Its --quote text is free, so only the literal subcommand is checked;
-    // any `$(...)`/backtick inside it is checked on its own as a nested statement.
-    if (/^\s+["']?approve-in-chat["']?(?=\s|$)/.test(tail)) continue;
-    // Josh, 13 Dec 2026: switching production OFF early only makes things safer, so a plain literal `off`/`close`
-    // (no options, no inline variable assignments) passes; `on`/`open` stay refused.
-    if (/^\s+["']?(?:off|close)["']?\s*$/.test(tail) && !/(?:^|\s)\w+=/.test(m[1])) continue;
-    if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
-  }
-  return false;
-}
 // JOSA-979: an agent may pause (any agent can set a stop) but never resume a paused agent or touch the pause files; only Josh clears them.
 const AGENT_PAUSE_TAMPER_RE = /agent-pause[\s\S]*resume|resume[\s\S]*agent-pause|agent-pauses|agent-pause\*/i;
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
@@ -1150,21 +1032,6 @@ export function estopDecision(rawOrPayload, opts = {}) {
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
   // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
-  // 19 Dec 2026 guard strip: the production-window switch refusal applies only under HARDSTOPS_STRICT=1.
-  const prodStrict = STRICT();
-  for (const text of prodStrict ? texts : []) {
-    const strippedText = text.replace(/["'\\]/g, '');
-    if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(strippedText)) continue;
-    const nested = [...text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)]
-      .flatMap(m => statements(m[1] ?? m[2] ?? m[3] ?? '', shell));
-    const prodNonRO = [...statements(text, shell), ...nested]
-      .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
-    if (!prodNonRO.length) continue;
-    const strippedStmts = prodNonRO.map(st => st.replace(/["'\\]/g, ''));
-    if (prodSwitchRefusal(text, prodNonRO, shell) || prodSwitchRefusal(strippedText, strippedStmts, shell)) {
-      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` and a plain literal `prod.mjs status` (no variables, substitutions or hidden quoting).';
-    }
-  }
   for (const text of texts) {
     if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text) && !/agent-pause|resume|holds\.json|stop-all-agents|timed_resume/i.test(text.replace(/["'\\]/g, ''))) continue;
     const textStmts = statements(text, shell);
@@ -1172,9 +1039,6 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
-      if (prodStrict && PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
-      }
       // Inline shell quotes/backslashes can split a word (agent-'pauses', re'su'me); test the de-quoted form too.
       const unquoted = stmt.replace(/["'\\]/g, '');
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt) || AGENT_PAUSE_TAMPER_RE.test(stmt)
@@ -1774,18 +1638,18 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs', 'ai-rules/safety-limits.mjs', 'ai-rules/safety-limits.json',
-  'ai-rules/browser-secret-guard.mjs', 'ai-rules/drive-write-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
+  'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
-  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
+  'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
   '.claude/rules/hardstops.md',
   '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;

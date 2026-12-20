@@ -36,8 +36,6 @@ GUARDS = [
     "mail-guard.mjs",
     "memory-guard.mjs",
     "browser-secret-guard.mjs",
-    "gateway-guard.mjs",
-    "drive-write-guard.mjs",
     "patient-filter.mjs",
     "patient_filter.py",
     "cloud-dispatch-labels.mjs",

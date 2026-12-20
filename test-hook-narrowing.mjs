@@ -10,7 +10,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { protectDecision, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE } from './protect-ward-flow.mjs';
-import { gatewayDecision } from './gateway-guard.mjs';
 import { assessBoundary } from './ward-host-hooks.mjs';
 
 // Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
@@ -319,12 +318,6 @@ test('the configured Claude hook command gives the same answers end to end', t =
   assert.equal(run('git push origin main', repo), 'deny');
   assert.equal(run('git push --force origin feature/x', repo), 'deny');
   assert.equal(run('supabase db push', repo), 'deny');
-});
-
-test('gateway guard keeps PowerShell pipeline across newline after |', () => {
-  assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes |\nStop-Process' } })));
-  assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes |\r\n  Stop-Process' } })));
-  assert.equal(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes\nGet-Process other | Stop-Process' } })), null);
 });
 
 test('git -C does not establish cwd for a subsequent gh pr merge target', () => {

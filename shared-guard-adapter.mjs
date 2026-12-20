@@ -7,7 +7,7 @@
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs hardstops.mjs + protect-ward-flow.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-// gateway-guard.mjs, drive-write-guard.mjs and the cloud-only part of cloud-origin-shell-guard.mjs run only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip).
+// The cloud-only part of cloud-origin-shell-guard.mjs runs only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip). The gateway and Drive/OneDrive write guards were deleted (Josh, 19 Dec 2026).
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -1248,7 +1248,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1846,7 +1846,7 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
-  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
   /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval|file_tools_write_guards)\.py$/i,
   /(?:^|\/)[^/]*guard[^/]*\.(?:mjs|py)$/i,
   /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
@@ -1915,11 +1915,10 @@ function parseMcpServerTarget(mcpPayload, rawTool = '') {
   return { toolName, innerArgs, rawLower, server, target, targetRaw };
 }
 
-// Josh, 10 Dec 2026: production writes through MCP tool servers must respect the signed "prod open" window. This only CLASSIFIES a call
-// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops -> checkProdWriteWindow); it does not
-// read the window itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
-// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
-// needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
+// Josh, 10 Dec 2026: production writes through MCP tool servers are classified for the hardstops audit log (the signed "prod open" window was deleted, Josh 19 Dec 2026). This only CLASSIFIES a call
+// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops); it does not
+// decide anything itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
+// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration; the signed per-migration approval was deleted too, so it is logged like any other production write (the ask below still applies).
 const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
 const SUPABASE_READ_ALLOW_RE = /^(?:list_|get_|search_|read_|describe_|query_logs$)/i;
 const SUPABASE_SECRET_RE = /secret|credential|password|passwd|private[-_]?key|api[-_]?key/i;
@@ -3552,7 +3551,6 @@ if (isDirect) {
       );
       const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
-          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
           prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
           godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
           secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
@@ -3573,11 +3571,7 @@ if (isDirect) {
       // protected-delete check below (protectDecision) still asks, or refuses where no prompt can be shown.
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
-      // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
-      const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
-        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first. Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote \"<their exact words>\" --where \"<chat, time>\"` (at most 2h)."
-        : '';
-      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
       // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
       // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
       // Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; guardDecision itself skips
@@ -3602,13 +3596,7 @@ if (isDirect) {
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
-        // Josh, 19 Dec 2026 (guard strip): Drive/OneDrive writes are allowed (drive-write-guard.mjs unwired; permanent purge stays a
-        // core delete check). HARDSTOPS_STRICT=1 wires it back.
-        if (!denyReason && strictHardstops()) {
-          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
-          const driveHit = checkDriveWriteGuard(payload);
-          if (driveHit?.reason) denyReason = driveHit.reason;
-        }
+        // Josh, 19 Dec 2026: Drive/OneDrive writes are allowed; permanent purge stays a core delete check.
         if (denyReason) {
           refuse(denyReason);
         } else {
@@ -3659,10 +3647,6 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        if (strictHardstops()) {
-          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
-          applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
-        }
         if (!denyReason) {
           const spendDetails = {};
           runNonVital('spend-hold', () => {
@@ -3753,11 +3737,7 @@ if (isDirect) {
             }
             if (denyReason) break;
           }
-          // Josh, 19 Dec 2026 (guard strip): stopping or restarting the Hermes gateway no longer asks (gateway-guard.mjs unwired);
-          // HARDSTOPS_STRICT=1 wires it back.
-          const needGateway = strictHardstops() && /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
-          const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
@@ -3766,10 +3746,6 @@ if (isDirect) {
             const rawShaped = JSON.stringify(shaped);
             applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
-            if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
-              if (denyReason) break;
-            }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
