@@ -71,7 +71,7 @@ RECEIPT="$STATE/receipt.json"
 MODE=pull; FORCE=0
 case "${1:-}" in
   "") ;; --force-reinstall) FORCE=1 ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,52p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
