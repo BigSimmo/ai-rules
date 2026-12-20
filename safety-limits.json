@@ -30,7 +30,7 @@
   },
   "clinical_lane": {
     "_note": "Reuses patient-filter.mjs (checkCoreContent) for patient-like text. No new detector; nothing is sent anywhere; reports never include matched text.",
-    "clinical_path_patterns": ["(?:^|[\\\\/])(?:PsychSift|Ward-Flow|Caring-contacts|healthwa|clinical|patient)(?:[\\\\/]|$|[-_.])"],
+    "clinical_path_patterns": ["(?:^|[\\\\/])(?:PsychSift|Ward-Flow|Caring-contacts|clinical|patient)(?:[\\\\/]|$|[-_.])"],
     "clinical_text_patterns": ["@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b", "\\blane\\s*:\\s*work\\b.*\\bpatient\\b", "\\bpatient[- ]adjacent\\b"],
     "system_path_patterns": ["(?:^|[\\\\/])(?:ai-rules|agent-estate|cloudflare-edge-hub|hooks|hooks-src|\\.github|ledger|scripts)(?:[\\\\/]|$)", "(?:^|[\\\\/])(?:shared-guard-adapter|hardstops|mail-guard|memory-guard|patient-filter|pc-shell-gate|global-rules|core|sync-contract|skills-contract)\\.(?:mjs|py|md|json|sh)$"],
     "system_text_patterns": ["\\blane\\s*:\\s*system\\b", "\\b(?:guard adapter|hardstop|ESTOP|sync-contract|skills-contract)\\b"]

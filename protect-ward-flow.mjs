@@ -1766,7 +1766,7 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
   `${home}/.claude/hooks`, `${home}/.codex/hooks`, `${home}/Backups/claude-work/agent-estate/tripwire`]);
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
-  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
+  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs', 'ai-rules/safety-limits.mjs', 'ai-rules/safety-limits.json',
   'ai-rules/browser-secret-guard.mjs', 'ai-rules/drive-write-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',

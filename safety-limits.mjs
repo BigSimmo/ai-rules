@@ -53,6 +53,14 @@ export function assessBlastRadius(plan = {}, { cfg = loadSafetyConfig(), mode = 
 const re = (p, f = 'i') => { try { return new RegExp(p, f); } catch { return null; } };
 const anyMatch = (patterns, text) => (patterns ?? []).some(p => re(p)?.test(text));
 
+// Redirections that write nothing (discarding output or duplicating a descriptor) must not read as a file write.
+export function stripHarmlessRedirects(command) {
+  return String(command ?? '')
+    .replace(/(?:&|\d*)>>?\s*\/dev\/null\b/g, ' ')
+    .replace(/\d*>&\s*(?:\d+|-)/g, ' ')
+    .replace(/\d*<&\s*(?:\d+|-)/g, ' ');
+}
+
 // F41. call = { tool, command }, flagged = the turn is reading untrusted mail/web content.
 // Returns { flagged, kinds: [...] } where kinds are the forbidden action kinds this call performs.
 export function assessReadingOnly(call = {}, flagged = false, cfg = loadSafetyConfig()) {
@@ -60,7 +68,7 @@ export function assessReadingOnly(call = {}, flagged = false, cfg = loadSafetyCo
   const profile = cfg.reading_only_profile ?? FALLBACK.reading_only_profile;
   const forbidden = new Set(profile.forbidden_in_same_step ?? []);
   const tool = String(call.tool ?? '').replace(/^mcp__/, '').split('__').at(-1);
-  const command = String(call.command ?? '');
+  const command = stripHarmlessRedirects(String(call.command ?? ''));
   const kinds = [];
   for (const kind of forbidden) {
     const byTool = tool && re(profile.tool_name_patterns?.[kind] ?? '(?!)')?.test(tool);

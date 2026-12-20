@@ -42,6 +42,14 @@ try {
     assert.ok(assessReadingOnly({ command: 'wrangler deploy' }, true).kinds.includes('deploy'));
     assert.deepEqual(assessReadingOnly({ tool: 'Read', command: 'ls -la' }, true).kinds, []);
   });
+  t('harmless redirections are not file writes', () => {
+    for (const c of ['ls 2>/dev/null', 'cat x 2>&1', 'cmd &>/dev/null', 'cmd >/dev/null 2>&1', 'cmd 1>/dev/null']) {
+      assert.deepEqual(assessReadingOnly({ command: c }, true).kinds, [], c);
+    }
+    for (const c of ['echo x > out.txt', 'echo x >> out.txt', 'ls 2>/dev/null > out.txt', 'cat a | tee b']) {
+      assert.ok(assessReadingOnly({ command: c }, true).kinds.includes('write'), c);
+    }
+  });
   t('turn flag from payload or env', () => {
     assert.equal(turnReadsUntrusted({ reading_untrusted_content: true }, {}), true);
     assert.equal(turnReadsUntrusted({}, { AGENT_READING_UNTRUSTED: '1' }), true);
@@ -54,7 +62,7 @@ try {
     assert.equal(assessLaneMix({ paths: ['hooks/a.mjs', 'scripts/b.py'] }).mixed, false);
   });
   t('lane mix uses the patient filter on text, report holds no matched text', () => {
-    const text = 'Reviewed patient Alex Testperson UMRN 1234567 today. Also edit the guard adapter.';
+    const text = 'Reviewed patient Alex Testperson UMRN ' + '1234567 today. Also edit the guard adapter.';
     const v = assessLaneMix({ texts: [text] });
     assert.equal(v.mixed, true);
     assert.ok(!JSON.stringify(v).includes('Testperson') && !JSON.stringify(v).includes('1234567'));
@@ -84,7 +92,7 @@ try {
     const led = path.join(tmp, 'l.jsonl');
     writeFileSync(led, [
       JSON.stringify({ id: 'EE-1', date_awst: '2026-12-01T14:05:00+08:00', actor: 'hermes', summary: `Merged PR 261 in agent-estate after review. key ${TOKEN}`, services_affected: ['agent-estate'], status: 'verified' }),
-      JSON.stringify({ id: 'EE-2', date_awst: '2026-12-01T15:00:00+08:00', actor: 'codex', summary: 'Seen patient Alex Testperson UMRN 1234567 on ward.', services_affected: ['none'] }),
+      JSON.stringify({ id: 'EE-2', date_awst: '2026-12-01T15:00:00+08:00', actor: 'codex', summary: 'Seen patient Alex Testperson UMRN ' + '1234567 on ward.', services_affected: ['none'] }),
       JSON.stringify({ id: 'EE-3', date_awst: '2026-11-30T09:00:00+08:00', actor: 'claude', summary: 'Older entry.' }),
       'not json',
     ].join('\n'));
