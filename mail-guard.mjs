@@ -7,7 +7,7 @@
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -198,6 +198,68 @@ function composioCalls(input) {
   return calls;
 }
 
+
+// ---- G12 (Josh, 19 Dec 2026): replies and invites to people Josh already writes to go without asking ------------------
+// "Already writes to" = an address on the known-contacts list (guard state under the Hermes run folder, written only by
+// Josh's approval route or the `recordKnownContact` helper, never by an agent: see HOOKS.md) or one Josh approved once
+// ("ask once, relayed yes accepted"; recordKnownContact keeps one entry per address). A reply that names no recipient
+// goes to the existing thread participants, so it passes too; a reply or invite naming any address that is not known still
+// asks. Plain sends, forwards, forwarding/auto-forward rules, deletes and every WA Health rule are unchanged.
+// HARDSTOPS_STRICT=1 (the same one-step undo as the guard strip) restores asking for every reply and invite.
+export function knownContactsPath(env = process.env) {
+  const override = String(env.SHARED_GUARD_KNOWN_CONTACTS ?? '').trim();
+  if (override && String(env.SHARED_GUARD_TEST ?? '').trim() === '1') return override;
+  const home = typeof env.HERMES_HOME === 'string' && env.HERMES_HOME.trim()
+    ? env.HERMES_HOME.trim()
+    : path.join(env.LOCALAPPDATA || homedir(), env.LOCALAPPDATA ? 'hermes' : path.join('AppData', 'Local', 'hermes'));
+  return path.join(home, 'run', 'known-contacts.json');
+}
+const normAddress = a => String(a ?? '').trim().toLowerCase();
+/** Returns a Set of lower-case addresses; an unreadable or malformed file is an empty set (everything asks). */
+export function loadKnownContacts(file = knownContactsPath()) {
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    const out = new Set();
+    const add = v => { const a = normAddress(typeof v === 'string' ? v : v?.address); if (/^[^@\s]+@[^@\s]+$/.test(a)) out.add(a); };
+    for (const key of ['known', 'addresses']) if (Array.isArray(doc?.[key])) doc[key].forEach(add);
+    if (doc?.approved && typeof doc.approved === 'object' && !Array.isArray(doc.approved)) Object.keys(doc.approved).forEach(add);
+    return out;
+  } catch { return new Set(); }
+}
+/** Records one approval per address (Josh's yes, or a relayed yes). Called by the approval route, not by agents. */
+export function recordKnownContact(addresses, { file = knownContactsPath(), now = new Date() } = {}) {
+  let doc = {};
+  try { doc = JSON.parse(readFileSync(file, 'utf8')) ?? {}; } catch { doc = {}; }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) doc = {};
+  if (!doc.approved || typeof doc.approved !== 'object' || Array.isArray(doc.approved)) doc.approved = {};
+  const list = (Array.isArray(addresses) ? addresses : [addresses]).map(normAddress).filter(a => /^[^@\s]+@[^@\s]+$/.test(a));
+  for (const a of list) if (!doc.approved[a]) doc.approved[a] = now.toISOString();
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n');
+  renameSync(tmp, file);
+  return list;
+}
+const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
+const RECIPIENT_KEY = /^(?:to|cc|bcc|reply_?to|recipients?|to_?recipients?|cc_?recipients?|bcc_?recipients?|attendees?|required_?attendees?|optional_?attendees?|invitees?|guests?|participants?)$/i;
+// A reply tool: `reply`, `reply_all`, `outlook_reply`, `reply_to_email`. Not send, forward or a draft tool.
+const NAME_REPLY = /^(?:[a-z0-9]+_)*reply(?:_?all)?(?:_(?:to_)?(?:e?mail|thread|message))?$/i;
+/** True when every address a reply or invite names is already known. No recipient fields on a reply = the thread's own participants. */
+function recipientsAllKnown(input, known, { replyWithoutRecipients }) {
+  let named = false;
+  for (const [key, value] of walk(input)) {
+    if (!RECIPIENT_KEY.test(key) || !truthy(value)) continue;
+    named = true;
+    const text = JSON.stringify(value);
+    const found = text.match(EMAIL_RE) ?? [];
+    if (!found.length) return false; // a name with no address cannot be checked
+    if (!found.every(a => known.has(normAddress(a)))) return false;
+  }
+  return named || replyWithoutRecipients;
+}
+
+const isComposioTool = name => String(name).toLowerCase().includes('composio');
+
 export function mailReasons(toolName, toolInput) {
   const reasons = [];
   if (typeof toolName !== 'string' || !toolName.startsWith('mcp__')) return reasons;
@@ -248,11 +310,12 @@ export function mailMessage(reasons, refused) {
   return 'Mail guardrail: ' + reasons.slice(0, 4).join('; ') + '. Nothing is sent, replied to, forwarded, invited or deleted, ' +
     'and no mail rule is made, until Josh confirms the exact message. Make a draft instead, or show Josh the exact ' +
     'text and let him approve this call.' + (refused ? ' This session cannot show Josh an approval prompt ' +
-    '(bypass-permissions mode, or a host that cannot ask), so the call is refused; leave a draft and tell Josh.' : '');
+    '(bypass-permissions mode, or a host that cannot ask), so the call is refused. Josh is away: save it as a draft now ' +
+    '(do not retry the send) and tell Josh it is waiting.' : '');
 }
 
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
-export function mailDecision(payload, { refused = false, draftClassifier = classifyOutlookDraft, skipPatientCheck = false } = {}) {
+export function mailDecision(payload, { refused = false, draftClassifier = classifyOutlookDraft, skipPatientCheck = false, knownContacts = null } = {}) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const input = payload.tool_input ?? payload.toolInput;
@@ -359,6 +422,15 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
             '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
+  }
+
+  // G12: replies and invites to people Josh already writes to go without asking. Everything above (WA Health, patient filter,
+  // R52, prohibited recipients) has already run. Plain sends, forwards, rules and deletes keep asking.
+  if (!strictMail() && !isComposioTool(toolName) && reasons.every(r => / sends an invitation to attendees$/.test(r)
+        || (NAME_REPLY.test(toolName.split('__').at(-1) ?? '') && / sends mail$/.test(r)))) {
+    const known = knownContacts instanceof Set ? knownContacts : loadKnownContacts();
+    const isReply = NAME_REPLY.test(toolName.split('__').at(-1) ?? '');
+    if (recipientsAllKnown(input, known, { replyWithoutRecipients: isReply })) return null;
   }
 
   return { reasons, message: mailMessage(reasons, refused) };

@@ -1,0 +1,138 @@
+// G12 (replies and invites to known contacts) and G13 (one yes per job for patient lookups), Josh 19 Dec 2026. Made-up data only.
+// Run: node --test test-g12-g13-20261219.mjs
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { mailDecision, recordKnownContact, loadKnownContacts } from './mail-guard.mjs';
+import { guardStateFileWriteReason, guardStateShellWriteReason, isPatientWriteTool, lookupJobGranted, nonSupermemoryMcpDecision, recordLookupJobGrant } from './shared-guard-adapter.mjs';
+
+delete process.env.HARDSTOPS_STRICT;
+const here = p => fileURLToPath(new URL(p, import.meta.url));
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'g12g13-'));
+const known = new Set(['sam@example.test', 'pat@example.test']);
+const decide = (tool, input, opts = {}) => mailDecision({ tool_name: tool, tool_input: input }, { knownContacts: known, ...opts });
+const REPLY = 'mcp__Gmail__reply';
+
+test('G12: a reply in an existing thread passes; so does one naming only known people', () => {
+  assert.equal(decide(REPLY, { thread_id: 't1', body: 'Thanks' }), null);
+  assert.equal(decide(REPLY, { thread_id: 't1', to: ['Sam@Example.test'], cc: ['pat@example.test'], body: 'ok' }), null);
+  assert.equal(decide('mcp__Microsoft_365__outlook_create_reply_draft', { id: 'm1', body: 'x' }), null); // drafts always passed
+});
+
+test('G12: a reply that adds a new person asks, and the relayed yes is recorded once per address', () => {
+  const ask = decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' });
+  assert.ok(ask && !ask.hard);
+  assert.match(ask.message, /confirms the exact message/);
+  assert.ok(decide(REPLY, { thread_id: 't1', to: ['A Name'], body: 'ok' }), 'a name with no address cannot be checked');
+  const file = path.join(tmp, 'known-contacts.json');
+  recordKnownContact(['New.Person@example.test', 'new.person@example.test'], { file });
+  const set = loadKnownContacts(file);
+  assert.deepEqual([...set], ['new.person@example.test']);
+  assert.equal(decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' }, { knownContacts: set }), null);
+  assert.deepEqual([...loadKnownContacts(path.join(tmp, 'missing.json'))], []);
+  writeFileSync(path.join(tmp, 'bad.json'), '{nope'); assert.equal(loadKnownContacts(path.join(tmp, 'bad.json')).size, 0);
+});
+
+test('G12: invites to known attendees pass; any unknown attendee asks', () => {
+  const ev = 'mcp__Microsoft_365__outlook_create_event';
+  assert.equal(decide(ev, { subject: 'Catch up', attendees: [{ email: 'sam@example.test' }] }), null);
+  assert.ok(decide(ev, { subject: 'Catch up', attendees: [{ email: 'sam@example.test' }, { email: 'stranger@example.test' }] }));
+  assert.equal(decide(ev, { subject: 'Solo block' }), null); // no attendees: never a reason
+});
+
+test('G12: forwarding setup, plain sends, forwards and unknown tools still ask; WA Health stays hard-blocked', () => {
+  assert.ok(decide('mcp__outlook-local__mail_rule_create', { name: 'r', action: 'forward to x@example.test' }));
+  assert.ok(decide('mcp__Gmail__forward', { id: 'm1', to: 'sam@example.test' }));
+  assert.ok(decide('mcp__Gmail__send_message', { to: ['sam@example.test'], body: 'hi' }));
+  const wa = decide(REPLY, { thread_id: 't1', to: ['someone@health.wa.gov.au'], body: 'x' }, { knownContacts: new Set(['someone@health.wa.gov.au']) });
+  assert.equal(wa.hard, true);
+  assert.equal(decide('mcp__outlook_local__outlook_send', { to: ['sam@example.test'], body: 'x' }).hard, true); // R52 unchanged
+  const waBody = decide(REPLY, { thread_id: 't1', body: 'cc someone@health.wa.gov.au' });
+  assert.equal(waBody.hard, true);
+});
+
+test('G12: away (host cannot ask) – an unknown reply is refused with a save-a-draft message; known passes', () => {
+  const r = decide(REPLY, { cc: ['new.person@example.test'], body: 'x' }, { refused: true });
+  assert.match(r.message, /save it as a draft/);
+  assert.equal(decide(REPLY, { body: 'x' }, { refused: true }), null);
+});
+
+test('G12 off-switch: HARDSTOPS_STRICT=1 asks on every reply and invite again', () => {
+  process.env.HARDSTOPS_STRICT = '1';
+  try {
+    assert.ok(decide(REPLY, { thread_id: 't1', body: 'Thanks' }));
+    assert.ok(decide('mcp__Microsoft_365__outlook_create_event', { attendees: [{ email: 'sam@example.test' }] }));
+  } finally { delete process.env.HARDSTOPS_STRICT; }
+});
+
+// ---- G13 ----
+const jobsFile = path.join(tmp, 'lookup-jobs.json');
+const env = (extra = {}) => ({ ...process.env, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOOKUP_JOBS: jobsFile, ...extra });
+const noPhi = () => ({ blocked: false });
+const LOOKUP = 'mcp__Josh_Personal_MCP__mail_patient_lookup';
+const mcp = (tool, payloadExtra = {}) => nonSupermemoryMcpDecision({ tool_name: tool, tool_input: { umrn: 'A1234567' }, ...payloadExtra }, '', { canAsk: true, checkObjectPatientData: noPhi });
+
+test('G13: no grant = lookups still ask', () => {
+  assert.equal(mcp(LOOKUP, { job_id: 'job-1' }).decision, 'ask');
+  assert.equal(lookupJobGranted({ job_id: 'job-1' }, { env: env() }), false);
+});
+
+test('G13: one recorded yes covers read-only lookups for that job only, and expires', () => {
+  const now = Date.now();
+  const e = env();
+  recordLookupJobGrant('job-1', { env: e, now, hours: 1 });
+  assert.equal(lookupJobGranted({ job_id: 'job-1' }, { env: e, now }), true);
+  assert.equal(lookupJobGranted({ session_id: 'job-1' }, { env: e, now }), true);
+  assert.equal(lookupJobGranted({ job_id: 'job-2' }, { env: e, now }), false);
+  assert.equal(lookupJobGranted({}, { env: e, now }), false);
+  assert.equal(lookupJobGranted({ job_id: 'job-1' }, { env: e, now: now + 2 * 3600_000 }), false);
+  assert.throws(() => recordLookupJobGrant('bad id; rm', { env: e }));
+});
+
+test('G13: changing or sharing a patient record always asks, grant or not; strict switch restores asking', () => {
+  const now = Date.now();
+  const e = env({ SHARED_GUARD_JOB_ID: 'job-9' });
+  recordLookupJobGrant('job-9', { env: e, now });
+  for (const t of ['mcp__x__patient_update', 'mcp__x__patientRecordShare', 'mcp__x__share_patient_record', 'mcp__x__patient_record_export', 'mcp__x__update_patient']) assert.equal(isPatientWriteTool(t), true, t);
+  for (const t of [LOOKUP, 'mcp__x__patient_search', 'mcp__x__patients_count_dashboard']) assert.equal(isPatientWriteTool(t), false, t);
+  assert.equal(lookupJobGranted({ job_id: 'job-9' }, { env: { ...e, HARDSTOPS_STRICT: '1' }, now }), false);
+});
+
+const hook = (tool, payloadExtra = {}, extraEnv = {}) => {
+  const r = spawnSync(process.execPath, [here('./run-ward-shell-hook.mjs'), 'guard', 'claude'], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { umrn: 'A1234567' }, cwd: '/tmp', ...payloadExtra }), env: env(extraEnv), encoding: 'utf8', timeout: 60_000,
+  });
+  const m = /"permissionDecision":"(\w+)"/.exec(r.stdout);
+  return { decision: m ? m[1] : 'allow', out: r.stdout + r.stderr };
+};
+const adapter = (tool, payloadExtra = {}, extraEnv = {}) => {
+  const r = spawnSync(process.execPath, [here('./shared-guard-adapter.mjs'), 'antigravity'], {
+    input: JSON.stringify({ tool_name: tool, tool_input: { umrn: 'A1234567' }, ...payloadExtra }), env: env(extraEnv), encoding: 'utf8', timeout: 60_000,
+  });
+  const m = /"decision":"(\w+)"/.exec(r.stdout);
+  return { decision: m ? m[1] : 'allow', out: r.stdout + r.stderr };
+};
+
+test('G13 end to end: Claude Code hook and shared adapter honour the per-job grant, writes still ask', () => {
+  recordLookupJobGrant('job-e2e', { env: env() });
+  assert.equal(hook(LOOKUP, { session_id: 'job-other' }).decision, 'ask');
+  assert.equal(hook(LOOKUP, { session_id: 'job-e2e' }).decision, 'allow');
+  assert.equal(hook(LOOKUP, { session_id: 'job-e2e' }, { HARDSTOPS_STRICT: '1' }).decision, 'ask');
+  assert.equal(hook('mcp__x__patient_update', { session_id: 'job-e2e' }).decision, 'ask');
+  assert.equal(adapter(LOOKUP, { session_id: 'job-other' }).decision, 'ask');
+  assert.equal(adapter(LOOKUP, { session_id: 'job-e2e' }).decision, 'allow');
+  assert.equal(adapter('mcp__x__patient_update', { session_id: 'job-e2e' }).decision, 'ask');
+});
+
+test('G13/G12: the grant files are guard state an agent cannot write, by file tool or by shell', () => {
+  for (const f of ['lookup-jobs.json', 'known-contacts.json', 'interactive-session.json']) {
+    const target = `C:/Users/fixture-agent/AppData/Local/hermes/run/${f}`;
+    assert.match(guardStateFileWriteReason(target) ?? '', /guard state/, f);
+    assert.match(guardStateShellWriteReason(`echo {} > ${target}`) ?? '', /guard state/, f);
+  }
+});
