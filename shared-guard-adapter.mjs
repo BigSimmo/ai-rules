@@ -529,7 +529,8 @@ function mcpEnvelope(payload, rawTool) {
       toolName = `mcp__${toolName}`;
     }
   }
-  return { tool_name: toolName, tool_input: actualInput };
+  const job_id = lookupJobIdOf(payload);
+  return job_id ? { tool_name: toolName, tool_input: actualInput, job_id } : { tool_name: toolName, tool_input: actualInput };
 }
 
 function selectGrammars(rawTool, command, input) {
@@ -749,13 +750,13 @@ function resolveTargetPath(target, cwd, { followLinks = true } = {}) {
 
 // Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
 // may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
-const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
+const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json$/i;
 
 // The attestation and allowlist may be relocated by environment variable (tests, odd installs); the relocated
 // files are guard state too.
 function isStateOverridePath(norm) {
   const lower = String(norm).replaceAll('\\', '/').toLowerCase();
-  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH]
+  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH, process.env.SHARED_GUARD_LOOKUP_JOBS, process.env.SHARED_GUARD_KNOWN_CONTACTS]
     .some(v => {
       if (!v) return false;
       if (lower === String(v).replaceAll('\\', '/').toLowerCase()) return true;
@@ -784,7 +785,7 @@ export function guardStateFileWriteReason(target) {
 // otherwise encoded command, or a symlink or hard link under another name cannot be recognised from the command
 // text. These are not caught here and are not chased with more patterns; the file's own permissions and the
 // launcher/hold file ownership are the backstop.
-const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
+const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json$/i;
 const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|truncate|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
 const STATE_RM_CMD_RE = /^(?:rm|del|erase|rd|rmdir|remove-item|ri|unlink|shred|rimraf|trash)$/i;
 const STATE_MV_CMD_RE = /^(?:mv|move|move-item|mi|ren|rename|rename-item|rni)$/i;
@@ -802,7 +803,7 @@ function namesGuardState(word, ctx = {}, flags = {}) {
 // and, for delete / move / rename, when it is the Hermes run folder itself (or a glob that could match it). A recursive
 // delete, or any move or rename, of a PARENT of the run folder takes the folder with it, so that is refused too.
 // The path forms are canonicalised with resolveTargetPath (symlinks, Windows 8.3 names), the same as file-tool writes.
-const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json'];
+const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json', 'lookup-jobs.json', 'known-contacts.json'];
 const RUN_DIR_TEXT_RE = /(?:^|\/)\.?hermes\/run$/i;
 const HERMES_DIR_TEXT_RE = /(?:^|\/)\.?hermes$/i;
 const lowerSlash = p => String(p).replaceAll('\\', '/').replace(/\/+/g, m => m).toLowerCase();
@@ -816,7 +817,7 @@ function canonLower(p, cwd = null) {
 
 function guardStatePathSets() {
   const home = os.homedir().replaceAll('\\', '/');
-  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH].filter(Boolean).map(String);
+  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH, process.env.SHARED_GUARD_LOOKUP_JOBS, process.env.SHARED_GUARD_KNOWN_CONTACTS].filter(Boolean).map(String);
   const bases = [`${home}/AppData/Local/hermes`, `${home}/.hermes`];
   if (typeof process.env.HERMES_HOME === 'string' && process.env.HERMES_HOME.trim()) bases.unshift(process.env.HERMES_HOME.trim());
   const dirs = new Set();
@@ -1111,7 +1112,7 @@ function stateWriteCommand(command, depth = 0, ctx = {}) {
   return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, subCtx) || stateWriteWords(segmentWords(seg), depth, subCtx));
 }
 
-const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold)\.json/i;
+const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json/i;
 const CODE_DESTROY_HINT_RE = /(?:rmtree|\brmdir|removedirs|unlink|\brmSync|rimraf|\bos\.remove|\bos\.rename|\bos\.replace|shutil\.move|\.rename|renameSync|\.replace\s*\(\s*['"]?[A-Za-z]:?[\\/]|Remove-Item|Move-Item|Rename-Item|\bdel\b|\bdelete|trash|truncate|\bremove\s*\()/i;
 const CODE_RECURSIVE_HINT_RE = /(?:rmtree|removedirs|rmSync|rimraf|recursive|Remove-Item|-Recurse|\.rename|renameSync|shutil\.move|os\.rename|os\.replace|Move-Item|Rename-Item)/i;
 
@@ -2083,6 +2084,55 @@ export function isPatientLookupTool(toolName) {
   const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return PATIENT_LOOKUP_TOOL_RE.test(base);
 }
+// G13 (Josh, 19 Dec 2026): "One yes from you covers lookups for that one job. Changing or sharing a patient record always asks
+// you directly. Results are still masked before being stored." A job is the task or session id the host passes with the call.
+// Josh's yes is recorded by his approval route (recordLookupJobGrant, or scripts/record-guard-approval.mjs) in guard state under
+// the Hermes run folder, which agents can read but never write. A grant covers read-only lookups for that job id only, and expires.
+// Changing or sharing a patient record (isPatientWriteTool) is never covered. HARDSTOPS_STRICT=1 restores asking on every lookup.
+const PATIENT_WRITE_TOOL_RE = /patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])/i;
+export function isPatientWriteTool(toolName) {
+  const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  return PATIENT_WRITE_TOOL_RE.test(base) || /(?:^|[-_])(?:update|edit|change|modify|write|save|share|send|export|forward|delete|merge)[-_]?patients?(?:[-_]?records?)?(?:$|[-_])/i.test(base);
+}
+export function lookupJobsPath(env = process.env, home = os.homedir()) {
+  return guardPathOverride('SHARED_GUARD_LOOKUP_JOBS', env) || path.join(hermesBaseDir(env, home), 'run', 'lookup-jobs.json');
+}
+export function lookupJobIdOf(payload, env = process.env) {
+  const input = payload && typeof payload === 'object' ? payload : {};
+  const extra = input.extra && typeof input.extra === 'object' ? input.extra : {};
+  const raw = [input.job_id, input.jobId, input.task_id, input.taskId, extra.kanban_task_id, input.session_id, input.sessionId, input.conversationId, input.conversation_id, env.SHARED_GUARD_JOB_ID, env.SHARED_GUARD_SESSION_ID]
+    .find(v => typeof v === 'string' && v.trim() || typeof v === 'number');
+  const id = String(raw ?? '').trim();
+  return /^[\w.:@-]{1,160}$/.test(id) ? id : '';
+}
+export function lookupJobGranted(payload, { env = process.env, home = os.homedir(), now = Date.now() } = {}) {
+  if (String(env.HARDSTOPS_STRICT ?? '').trim() === '1') return false;
+  const job = lookupJobIdOf(payload, env);
+  if (!job) return false;
+  try {
+    const doc = JSON.parse(readFileSync(lookupJobsPath(env, home), 'utf8'));
+    const entry = Array.isArray(doc?.jobs) ? doc.jobs.find(j => j && j.job_id === job) : null;
+    const until = Date.parse(entry?.expires_at ?? '');
+    return Boolean(entry) && Number.isFinite(until) && until > now;
+  } catch { return false; }
+}
+/** Records Josh's one yes for one job's lookups. Called by his approval route, never by an agent. Default life: 12 hours. */
+export function recordLookupJobGrant(jobId, { env = process.env, home = os.homedir(), now = Date.now(), hours = 12 } = {}) {
+  const id = String(jobId ?? '').trim();
+  if (!/^[\w.:@-]{1,160}$/.test(id)) throw new Error('lookup job id must be a task or session id');
+  const file = lookupJobsPath(env, home);
+  let doc = {};
+  try { doc = JSON.parse(readFileSync(file, 'utf8')) ?? {}; } catch { doc = {}; }
+  const jobs = (Array.isArray(doc.jobs) ? doc.jobs : []).filter(j => j && j.job_id !== id && Date.parse(j.expires_at ?? '') > now);
+  jobs.push({ job_id: id, granted_at: new Date(now).toISOString(), expires_at: new Date(now + hours * 3600_000).toISOString() });
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ jobs }, null, 2) + '\n');
+  renameSync(tmp, file);
+  return jobs[jobs.length - 1];
+}
+export const PATIENT_WRITE_REASON = 'Changing or sharing a patient record always needs Josh\'s direct yes, every time (hard line: patient data needs his yes). '
+  + 'Ask Josh first; show the UMRN only, never a name.';
 export const PATIENT_LOOKUP_REASON = 'Looking up a patient record is Josh\'s call (hard line: patient data needs his yes). '
   + 'Ask Josh first; show the UMRN only, never a name.';
 
@@ -2214,7 +2264,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   // Core 3 (Josh's hard line: patient data needs his yes). Looking up a patient record (mail_patient_lookup on the Josh Personal MCP
   // gateway, outlook-local patient_lookup, any other *patient_lookup* tool) asks; a host that cannot ask refuses with the reason.
-  if (isPatientLookupTool(toolName)) return askOrDeny(PATIENT_LOOKUP_REASON);
+  // G13: a change or share of a patient record always asks; a read-only lookup passes when Josh's one yes covers this job.
+  if (isPatientWriteTool(toolName)) return askOrDeny(PATIENT_WRITE_REASON);
+  if (isPatientLookupTool(toolName) && !lookupJobGranted(mcpPayload)) return askOrDeny(PATIENT_LOOKUP_REASON);
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
     if (target === 'secrets') {
