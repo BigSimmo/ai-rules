@@ -111,6 +111,27 @@ class AuditPermissionsTests(TestCase):
             self.assertEqual(len(report["runtime_configs"]), 7)
             self.assertTrue(all(cfg["parseable"] for cfg in report["runtime_configs"]))
 
+    def test_retired_telegram_level_is_rejected_and_still_flagged_in_mail_policy(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            perm_md = write_valid_home(home)
+            with perm_md.open("a", encoding="utf-8") as stream:
+                stream.write("\nmail.wa_health.send: 2step_telegram\n")
+            matrix = home / "permissions-matrix.json"
+            data = json.loads(REAL_MATRIX.read_text(encoding="utf-8"))
+            entry = next(entry for entry in data["entries"] if entry["id"] != "mail.wa_health.send")
+            entry["level"] = "2step_telegram"
+            matrix.write_text(json.dumps(data), encoding="utf-8")
+
+            proc = self.run_auditor(
+                "--matrix", str(matrix), "--home", str(home),
+                "--permissions-md", str(perm_md), "--json", "--check",
+            )
+            self.assertEqual(proc.returncode, 1)
+            report = json.loads(proc.stdout)
+            self.assertTrue(any("invalid level: '2step_telegram'" in err for err in report["errors"]))
+            self.assertFalse(report["permissions_md"]["draft_only_confirmed"])
+
     def test_catches_draft_only_contradiction_in_matrix(self) -> None:
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
