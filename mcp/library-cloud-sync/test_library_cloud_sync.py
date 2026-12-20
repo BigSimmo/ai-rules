@@ -758,6 +758,65 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
+    def test_label_conflict_takes_the_stricter_label_never_downgrades(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
+        self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
+                             ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}, {"doc_id": "d2", "privacy_bucket": B2, "phi_flags": 0},
+            {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
+            {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
+        state, r = self.run_sync(apply=True)
+        # d2 (B1 vs B2) is resolved to B2, which the config's allowed_buckets (B1 only) then refuses: never sent as B1.
+        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
+        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3; d4 has an unknown label and stays refused
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_2_X"), 1)  # d2 refused as the stricter B2
+        self.assertNotIn("d2", r.admissions)
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
+
+    def test_resolve_label_conflict_helper(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
+        resolved, was = lcs.resolve_label_conflict({B1, B2})
+        self.assertEqual((resolved, was), ({B2}, True))
+        self.assertEqual(lcs.resolve_label_conflict({B1}), ({B1}, False))
+        self.assertEqual(lcs.resolve_label_conflict({B1, ""}), ({B1, ""}, False))      # blank: stays refused
+        self.assertEqual(lcs.resolve_label_conflict({B1, "oops"}), ({B1, "oops"}, False))  # unknown: stays refused
+        self.assertEqual(lcs.resolve_label_conflict(set()), (set(), False))
+
+    def test_generation_falls_back_to_root_manifest_prev(self):
+        import shutil
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "Doc", B1, 0, [CLEAN])])
+        root = self.base / "clin"
+        self.config["sources"][0]["latest_generation_dir"] = "generations"
+        new = root / "generations" / "20261217T034529Z_bbbb"
+        new.mkdir(parents=True)
+        (root / "guidelines_catalog.sqlite").rename(new / "guidelines_catalog.sqlite")
+        # manifest_prev.json exists only at the root, beside generations\.
+        (root / "diffs").mkdir()
+        mp = root / "diffs" / "manifest_prev.json"
+        mp.write_text(json.dumps({"documents": {"d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": True}}}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.generation, new.name)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertIn("diffs/manifest_prev.json", r.label_sources)
+        # The root-only file still screens: not cloud eligible refuses the document.
+        mp.write_text(json.dumps({"documents": {"d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": False}}}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+        # A generation copy wins over the root one; other root-only label files still fail closed when missing.
+        (new / "diffs").mkdir()
+        shutil.copy(mp, new / "diffs" / "manifest_prev.json")
+        (new / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
+            "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": True}}}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+        (root / "http_manifest_cache.json").write_text(json.dumps({"scan_index": {}}), encoding="utf-8")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
     def make_real_layout(self, docs, chunks=None, router=None):
         """The PC's real layout: no labels in sqlite; labels in the chunk parquet and/or the router."""
         import sqlite3
