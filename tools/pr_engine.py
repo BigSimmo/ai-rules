@@ -49,7 +49,7 @@ DEFAULT_REPOS: tuple[str, ...] = (
     "BigSimmo/caring-contacts",
     "BigSimmo/Communication",
     "BigSimmo/Medications",
-    "BigSimmo/cloudflare-edge-hub",
+    "BigSimmo/edge-platform",
     "BigSimmo/hermes-agent",
     "BigSimmo/agent-estate",
 )

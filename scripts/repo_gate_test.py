@@ -22,9 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Repos in scope for B2. Ward-Flow, ward-flow-backup, Medications, PsychSift, Communication, caring-contacts and
 # Yarn are separate programmes with their own rules (core.md: keep them separate).
 REPOS = [
-    "ai-rules", "agent-estate", "openclaw-hermes-config-backups", "openclaw-pc-integrations", "hermes-agent",
-    "josh-mcp-gateway", "cloudflare-edge-hub", "clinical-rag-mcp", "outlook-local-mcp", "zotero-local-mcp",
-    "cloud-docling-mcp", "openclaw-backups-enc",
+    "ai-rules", "agent-estate", "openclaw-pc-integrations", "hermes-agent",
+    "josh-mcp-gateway", "edge-platform", "clinical-rag-mcp", "outlook-local-mcp", "zotero-local-mcp",
+    "cloud-docling-mcp", "agent-backups",
 ]
 SCANNER_CHECK = "GitGuardian Security Checks"
 # Public repos are an owner decision (I16, I17). Decided public-until-lock-down repos are listed in EXCEPTIONS
@@ -33,7 +33,7 @@ ALLOWED_PUBLIC: set[str] = set()
 # Documented per-repo exceptions: {repo: {check: reason}}.
 # Only the listed checks are excepted. See docs/STANDING-DECISIONS.md for the permanent backup exception.
 EXCEPTIONS: dict[str, dict[str, str]] = {
-    "openclaw-backups-enc": {
+    "agent-backups": {
         "ruleset: missing pull_request": "josh 20 Dec",
         "ruleset: scanner not required": "josh 20 Dec",
         "CODEOWNERS": "josh 20 Dec",

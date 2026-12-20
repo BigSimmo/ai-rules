@@ -18,7 +18,7 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 
 ## Repository safeguards
 
-- On 20 Dec 2026, Josh approved a permanent B2 exception for `openclaw-backups-enc`. Automated encrypted backups push directly, so requiring a pull request for each update would break the backup workflow. The gate records exceptions for the PR rule, CODEOWNERS and AGENTS.md. The existing scanner exception still applies.
+- On 20 Dec 2026, Josh approved a permanent B2 exception for `openclaw-backups-enc` (the repo was renamed `agent-backups` on 20 Dec 2026, and the exception applies under that name). Automated encrypted backups push directly, so requiring a pull request for each update would break the backup workflow. The gate records exceptions for the PR rule, CODEOWNERS and AGENTS.md. The existing scanner exception still applies.
 
 ## Privacy and access
 

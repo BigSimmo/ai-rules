@@ -28,7 +28,7 @@ HARD LINES (fail closed; a doubt means the document stays on the PC):
 - A run that would delete more than 20% of what is already in the cloud copy stops (a Drive that is offline
   looks like "everything was deleted"), unless --allow-mass-delete.
 
-Uses the `cf` CLI already signed in on the PC (same as cloudflare-edge-hub/scripts/sync-public-rag-to-r2.py).
+Uses the `cf` CLI already signed in on the PC (same as edge-platform/scripts/sync-public-rag-to-r2.py).
 """
 
 from __future__ import annotations
