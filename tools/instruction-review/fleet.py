@@ -20,6 +20,7 @@ MAX_AGE = timedelta(hours=1)
 
 # The ten seats are the Paperclip Agent Ops roster. Routes describe where their
 # separate receipts come from. This reader neither dispatches nor assigns work.
+# Crosswalk was retired 15-18 Dec 2026 and is not a fleet seat or directory entry.
 ROUTES = {
     "Antigravity": "managed Windows sections; Antigravity native receipt",
     "Hermes Local": "managed Windows sections; Hermes Local native receipt",
