@@ -315,7 +315,8 @@ t('auto mode holds core commands: Defender, firewall, accounts, disks, remote ac
   const ea = autoEnv();
   // Josh, 19 Dec 2026 (guard strip): UAC, execution policy and restart/shutdown are no longer held.
   for (const c of ['Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
-    'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -r -t 0', 'Set-ExecutionPolicy RemoteSigned -Scope LocalMachine']) {
+    'Restart-Computer -Force', 'shutdown /r /t 0', 'shutdown.exe -r -t 0', 'Set-ExecutionPolicy RemoteSigned -Scope LocalMachine',
+    'New-NetFirewallRule -DisplayName out -Direction Outbound -Action Block -RemoteAddress 10.0.0.1', 'Get-MpPreference']) {
     assert.equal(m.autoHoldReason(c), '', c);
   }
   for (const c of ['Set-MpPreference -DisableRealtimeMonitoring $true', 'Set-NetFirewallProfile -All -Enabled False',
@@ -325,7 +326,13 @@ t('auto mode holds core commands: Defender, firewall, accounts, disks, remote ac
     'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" /v DisableAntiSpyware /t REG_DWORD /d 1',
     'netsh firewall set opmode disable', 'Disable-NetFirewallRule -All', 'New-LocalGroup x', 'Disable-LocalUser joshs', 'Rename-LocalUser a b',
     'net.exe user x /add', 'New-Partition -DiskNumber 1 -UseMaximumSize', 'Resize-Partition -DriveLetter C -Size 10GB',
-    'Set-Service TermService -StartupType Automatic']) {
+    'Set-Service TermService -StartupType Automatic',
+    // Grok audit JOSA-1400 (20 Dec 2026): gaps closed inside the kept lockout lines.
+    'Set-MpPreference -ExclusionPath C:\\Temp', 'Set-MpPreference -MAPSReporting 0', 'Set-MpPreference -SubmitSamplesConsent 2',
+    'Set-MpPreference -EnableControlledFolderAccess Disabled', 'Add-MpPreference -ControlledFolderAccessAllowedApplications C:\\x.exe',
+    'Remove-MpPreference -AttackSurfaceReductionRules_Ids abc', 'New-NetFirewallRule -DisplayName x -LocalPort 22 -Protocol TCP -Action Allow',
+    'Enable-NetFirewallRule -DisplayGroup "Remote Desktop"', 'netsh interface portproxy add v4tov4 listenport=2222 connectport=22',
+    'net1 user x /add', 'winget install AnyDesk.AnyDesk', 'choco install teamviewer -y']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = m.createRequest(c, { env: ea });
     if (!r.ok) continue; // refused outright by the vital hardstops is fine too

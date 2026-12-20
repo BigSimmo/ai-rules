@@ -383,17 +383,21 @@ export function autoApproveEnabled(env = process.env) {
   return !existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_OFF_MARKER));
 }
 const AUTO_HOLD = [
-  [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender|MpCmdRun[\s\S]*-(?:RemoveDefinitions|DisableService)|\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/i, 'switches off, reconfigures or carves out Microsoft Defender'],
-  [/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule[\s\S]*-Direction\s+Inbound|Set-NetFirewallRule[\s\S]*-(?:Action\s+Allow|Enabled|Direction)|netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/i, 'changes the firewall or opens an inbound port'],
-  [/\bnet(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b|\bwmic\b[\s\S]*useraccount|lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//i, 'creates or changes a Windows account or group'],
+  [/(?:Set|Add|Remove)-MpPreference[\s\S]*-(?:Disable|Exclusion|MAPSReporting|SubmitSamplesConsent|EnableControlledFolderAccess|ControlledFolderAccess|EnableNetworkProtection|PUAProtection|CloudBlockLevel|AttackSurfaceReduction)|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender|MpCmdRun[\s\S]*-(?:RemoveDefinitions|DisableService)|\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/i, 'switches off, reconfigures or carves out Microsoft Defender'],
+  [/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule(?![\s\S]*-Direction\s+['"]?Out)|Enable-NetFirewallRule|netsh(?:\.exe)?\s+interface\s+portproxy|Set-NetFirewallRule[\s\S]*-(?:Action\s+Allow|Enabled|Direction)|netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/i, 'changes the firewall or opens an inbound port'],
+  [/\bnet1?(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b|\bwmic\b[\s\S]*useraccount|lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//i, 'creates or changes a Windows account or group'],
   [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|(?:New|Set|Resize|Remove)-Partition|Set-Disk|diskpart|format(?:\.com)?\s+[a-z]:|bcdedit|bcdboot|reagentc|manage-bde|(?:Disable|Suspend)-BitLocker|cipher(?:\.exe)?\s+\/w|vssadmin|wbadmin|Remove-ComputerRestorePoint|Disable-ComputerRestore)\b/i, 'touches disks, partitions, boot or recovery settings, BitLocker, restore points or shadow copies'],
-  [/Enable-PSRemoting|\bwinrm\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'changes remote access to the PC'],
+  [/Enable-PSRemoting|\bwinrm\b|\bAnyDesk\b|\bTeamViewer\b|\bRustDesk\b|\bScreenConnect\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'changes remote access to the PC'],
   [/\b(?:icacls|takeown|Set-Acl)\b[^;|\n]*(?:ProgramData|[\\/]Windows\b|Program Files|(?:^|\s)['"]?[A-Za-z]:[\\/]?['"]?(?:\s|$))/i, 'changes permissions on a system folder (it could let any process change what runs elevated)'],
   [/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b|(?:Stop|Set|Restart|Remove)-Service[^;|\n]*Tailscale|sc(?:\.exe)?\s+(?:stop|config|delete)\s+Tailscale/i, 'changes Tailscale, the cloud link to the PC'],
 ];
 // Josh, 19 Dec 2026 (guard strip): the hold list is trimmed to core lines: lockout protection (Defender, firewall,
 // remote access, Tailscale, Windows accounts) and irreversible disk, boot, BitLocker, restore-point and shadow-copy
 // changes. UAC, execution policy and restart/shutdown/logoff no longer wait for Josh.
+// 20 Dec 2026 (Grok audit JOSA-1400, within the kept lockout lines): Defender exclusion paths, cloud protection, sample
+// submission, controlled-folder and network protection; firewall rules with no direction (Windows defaults to inbound),
+// re-enabled rules and netsh port forwards; net1.exe; and remote-desktop tools (AnyDesk, TeamViewer, RustDesk,
+// ScreenConnect) are held too. UAC stays unheld (Josh, 19 Dec).
 export function autoHoldReason(command) {
   const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
   return hit ? hit[1] : '';
