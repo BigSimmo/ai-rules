@@ -100,7 +100,8 @@ def main() -> int:
         for row in blocks:
             target = home / row['target']
             if not target.is_file():
-                missing_targets.append(row['target'])
+                if not row.get('optional'):
+                    missing_targets.append(row['target'])
                 continue
             checked_targets += 1
             txt = target.read_text(encoding='utf-8', errors='replace')

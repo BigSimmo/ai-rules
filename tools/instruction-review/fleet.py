@@ -102,7 +102,7 @@ def _openclaw_local(path, fingerprint):
         return False
     if text.count("BEGIN:josh-rules-core") != 1 or text.count("END:josh-rules-core") != 1:
         return False
-    match = re.search(r"^<!-- BEGIN:josh-rules-core -->\n(.*?)^<!-- END:josh-rules-core -->$", text, re.M | re.S)
+    match = re.search(r"^<!-- BEGIN:josh-rules-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-rules-core -->$", text, re.M | re.S)
     return bool(match and hashlib.sha256(match[1].encode()).hexdigest() == fingerprint)
 
 

@@ -80,7 +80,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         stale=self.p/'a.sync-tmp'; stale.write_bytes(b'peer temp')
         d.apply({self.a:b'old a',self.b:b'old b'},self.items()); self.assertEqual(stale.read_bytes(),b'peer temp')
     def test_every_contract_mapping_and_marker_refusal(self):
-        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),24)
+        mapping=d.contract(ROOT); self.assertEqual(len(mapping['blocks']),mapping['expected_block_count'])
         for row in mapping['blocks']:
             name=row['name']; begin=d.marker(name,row['source']); end=f'<!-- END:{name} -->'.encode()
             data=b'PREFIX\r\n'+begin+b'\r\nOLD\r\n'+end+b'\r\nSUFFIX NO NEWLINE'
@@ -122,6 +122,33 @@ with sync_delivery.lock(Path(sys.argv[1])):
         (root/'curated-supermemory-saving.md').write_bytes(b'INCONSISTENT\n')
         _,items,_n=d.plan(root,home,'all')
         self.assertTrue(any(p==root/'curated-supermemory-saving.md' and old!=new for p,old,new in items))
+    def test_optional_target_skips_when_file_missing_but_not_when_unmarked(self):
+        root=self.p/'rules2'; home=self.p/'home2'; root.mkdir();home.mkdir()
+        mapping={'version':1,'expected_block_count':2,'blocks':[
+            {'name':'josh-rules-core','source':'core.md','target':'req/AGENTS.md'},
+            {'name':'josh-rules-core','source':'core.md','target':'opt/AGENTS.md','optional':True}]}
+        (root/'sync-contract.json').write_text(json.dumps(mapping)); (root/'core.md').write_bytes(b'CORE\n')
+        for f in ('working-rules.md','curated-supermemory-saving.md'): (root/f).write_bytes(b'X\n')
+        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{k} -->\n'.encode()+(root/f).read_bytes()+f'<!-- END:global-rules-{k} -->\n'.encode() for k,f in {'core':'core.md','detail':'working-rules.md','curated':'curated-supermemory-saving.md'}.items()))
+        (root/'cursor-user-rules.txt').write_bytes(b'CORE\n')
+        (home/'req').mkdir()
+        (home/'req/AGENTS.md').write_bytes(d.marker('josh-rules-core','core.md')+b'\nOLD\n<!-- END:josh-rules-core -->\n')
+        _,items,notes=d.plan(root,home,'all')
+        self.assertIn(('SKIPPED','opt/AGENTS.md','josh-rules-core'),notes)
+        self.assertFalse((home/'opt').exists()); self.assertIn(home/'req/AGENTS.md',[p for p,_,_ in items]); self.assertNotIn(home/'opt/AGENTS.md',[p for p,_,_ in items])
+        # A present optional file without markers is still an error.
+        (home/'opt').mkdir(); (home/'opt/AGENTS.md').write_bytes(b'no markers\n')
+        with self.assertRaisesRegex(ValueError,'MARKERS INVALID'): d.plan(root,home,'all')
+        # A present optional file with markers is updated like any other row.
+        (home/'opt/AGENTS.md').write_bytes(d.marker('josh-rules-core','core.md')+b'\nOLD\n<!-- END:josh-rules-core -->\n')
+        _,items,notes=d.plan(root,home,'all')
+        self.assertFalse(notes); self.assertIn(home/'opt/AGENTS.md',[p for p,o,n in items if o!=n])
+        # A non-optional missing file still fails closed.
+        mapping['blocks'][1].pop('optional'); (root/'sync-contract.json').write_text(json.dumps(mapping))
+        (home/'opt/AGENTS.md').unlink()
+        with self.assertRaises(FileNotFoundError): d.plan(root,home,'all')
+        mapping['blocks'][1]['optional']='yes'; (root/'sync-contract.json').write_text(json.dumps(mapping))
+        with self.assertRaises(ValueError): d.contract(root)
     def test_absent_target_fails_closed(self):
         root=self.p/'rules';home=self.p/'home';root.mkdir();home.mkdir()
         (root/'sync-contract.json').write_bytes((ROOT/'sync-contract.json').read_bytes())
@@ -143,7 +170,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         original=(ROOT/'sync-contract.json').read_bytes()
         # An explicit expected snapshot must be parsed without any second read.
         with patch.object(Path,'read_bytes',side_effect=AssertionError('second read')):
-            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],24)
+            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],25)
     def test_windows_reparse_flag_on_ancestor_refused(self):
         from unittest.mock import patch
         from types import SimpleNamespace

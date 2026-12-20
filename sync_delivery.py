@@ -26,8 +26,11 @@ def compose_core_section(core_bytes, read_hard_lines):
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
     rows=value['blocks']
-    if value['version'] != 1 or value['expected_block_count'] != 24 or len(rows)!=24:
+    # The declared count is derived from the rows, not hardcoded: it must still match exactly.
+    if value['version'] != 1 or not rows or value['expected_block_count'] != len(rows):
         raise ValueError('invalid delivery contract count/version')
+    if any(r.get('optional',False) not in (True,False) or not isinstance(r.get('optional',False),bool) for r in rows):
+        raise ValueError('invalid optional flag')
     if len({(r['target'],r['name']) for r in rows})!=len(rows):
         raise ValueError('duplicate delivery mapping')
     for r in rows:
@@ -109,7 +112,10 @@ def plan(root,home,scope,install_missing=False,managed=None):
             sp=root/source
             wanted=outputs[sp] if sp in outputs else read(sp)
             if not wanted.strip(): raise ValueError('SOURCE UNAVAILABLE')
-            p=home/row['target']; data=target(p)
+            p=home/row['target']
+            if row.get('optional') and p not in outputs and not p.exists():
+                notes.append(('SKIPPED',row['target'],name)); continue
+            data=target(p)
             lines,a,b=span(data,f'<!-- BEGIN:{name} '.encode(),f'<!-- END:{name} -->'.encode(),True)
             if managed is not None:
                 managed_targets.setdefault(p,{})[name]=(source,wanted)
@@ -376,6 +382,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
             print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
+            elif n[0]=='SKIPPED': print(f'SKIPPED          {n[1]} ({n[2]}): skipped: file not found')
             elif n[0]=='RULE CONFLICT': print(f'RULE CONFLICT    {n[1]} ({n[2]}): kept installed block')
             elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; pass --install-missing or set install_if_missing)')
             elif n[0]=='install' and check: print(f'SKILL MISSING    {n[1]}: {n[2]} target missing (will install)')
