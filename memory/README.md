@@ -14,6 +14,8 @@ python3 scripts/memory_recall_test.py --dry-run                  # list question
 
 Options: `--namespace` (default `josh_preferences`), `-k` (default 3), `--questions`, `--from-file`, `--out` (default `./memory-recall-report.json`, gitignored). The key comes only from the `SUPERMEMORY_API_KEY` environment variable (not needed with `--from-file`). Offline tests: `python3 scripts/test_memory_recall.py`.
 
+Each question may carry an optional `lane` (`personal`, `work`, `projects` or `system`); the scorer only validates it. Check a proposed save's lane and source lines offline with `python3 scripts/memory_lane_check.py <file>` (tests: `python3 scripts/test_memory_lane_check.py`).
+
 Exit codes: `0` all pass, `1` any fail, `2` unverified (key missing, API error, bad question file, or invalid/incomplete `--from-file` input). Unverified is not a pass.
 
 ### Scoring saved results (`--from-file`)
