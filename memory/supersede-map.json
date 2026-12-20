@@ -11,7 +11,7 @@
       "id": "telegram-approvals",
       "stale_markers": ["telegram removed", "no telegram approvals", "telegram prod and admin plugins are current", "telegram is not an approval route"],
       "current_markers": ["any chat he is using takes his approval", "telegram included"],
-      "source": "Josh, 19 Dec 2026 18:09 AWST (JOSA-993), docs/remote-approval.md"
+      "source": "Josh, 19 Dec 2026 18:09 AWST (approval relay build), docs/remote-approval.md"
     },
     {
       "id": "crosswalk-retired",

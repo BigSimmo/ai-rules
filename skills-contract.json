@@ -35,6 +35,7 @@
     },
     {
       "name": "remember",
+      "legacy_names": ["remember-codex", "remember-openclaw"],
       "source": "skills/remember/SKILL.md",
       "targets": [
         ".agents/skills/remember/SKILL.md",
