@@ -4,14 +4,17 @@
 A fingerprint file on disk is not proof; only a report with source "session" counts.
 Exit 0 all pass, 1 any fail, 2 bad arguments, 3 only pending. Inside the lag window after main's rules changed,
 a host that is stale or still waiting-canary is pending, not failed; a held, refused or rolled-back host fails.
-All timestamps must carry Z or an offset: a naive time is rejected, never read as local time.
+All timestamps must carry Z or an offset: a naive time is rejected, never read as local time. A report dated
+more than 5 minutes after --now is invalid (ignored), so a skewed clock cannot make a host look fresh.
 """
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
 OK_STATUS = ('installed', 'unchanged')
+FUTURE_SLACK = timedelta(minutes=5)
 
 
 def ts(s):
@@ -26,7 +29,10 @@ def judge(host, reports, a, now, changed, lag):
     for r in reports:
         try:
             if r.get('host') == host:
-                mine.append((ts(r['reported_utc']), r))
+                when = ts(r['reported_utc'])
+                if when > now + FUTURE_SLACK:
+                    continue  # a report from the future is invalid, not fresh
+                mine.append((when, r))
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if not mine:
@@ -53,13 +59,17 @@ def judge(host, reports, a, now, changed, lag):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--reports', required=True, help='JSON list file, or - for stdin')
-    p.add_argument('--expected-manifest', required=True)
+    p.add_argument('--expected-manifest', required=True, help='64 lowercase hex characters')
     p.add_argument('--changed-utc', required=True)
     p.add_argument('--hosts', required=True)
     p.add_argument('--max-lag-hours', type=float, default=2)
     p.add_argument('--now')
     p.add_argument('--json', action='store_true')
     a = p.parse_args(argv)
+    if not re.fullmatch(r'[0-9a-f]{64}', a.expected_manifest):
+        p.error('--expected-manifest must be 64 lowercase hex characters')
+    if not a.max_lag_hours > 0:
+        p.error('--max-lag-hours must be positive')
     raw = sys.stdin.read() if a.reports == '-' else open(a.reports, encoding='utf-8').read()
     reports = json.loads(raw)
     if not isinstance(reports, list):

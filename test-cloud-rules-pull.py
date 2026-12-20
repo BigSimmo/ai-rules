@@ -105,7 +105,7 @@ class PullTests(unittest.TestCase):
                     CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
 
     def run_sh(self, *args, **extra):
-        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=self.env_for(**extra))
+        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=self.env_for(**extra), cwd=self.tmp)
 
     def v2(self, text='core v2\n'):
         (self.work / 'core.md').write_text(text); git(self.work, 'commit', '-qam', 'v2'); return self.publish()
@@ -589,6 +589,250 @@ class PullTests(unittest.TestCase):
         self.assertIn('-K', log.read_text().split()); self.assertNotIn('ghp_synthetic123', log.read_text())
         self.assertNotIn('ghp_synthetic123', r.stderr)
         r = self.run_sh(GITHUB_TOKEN='bad"token'); self.assertEqual(r.returncode, 78, r.stderr)
+
+
+    # ---------------------------------------------------------------- #685 follow-ups not covered by #684
+    def test_soak_is_measured_on_the_canary_clock(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']
+        self.set_canary(m, age_minutes=60, checked=45)  # installed 60m ago but last seen 15m after installing
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_SOAK_MINUTES='30'))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertIn('checked_utc - installed_utc', self.receipt()['last_error'])
+        self.assertIn("from this host's clock", r.stderr)  # the measured skew is logged
+
+    def test_backup_names_are_a_sequence_not_the_clock(self):
+        self.publish(); self.run_sh(); self.v2(); self.run_sh()
+        names = sorted(p.name for p in (self.state / 'backups').iterdir())
+        self.assertEqual([n[:11] for n in names], ['s0000000001', 's0000000002'])
+        # a legacy backup whose wall-clock name sorts last (clock stepped) is not the one --undo restores
+        legacy = self.state / 'backups' / '29991231T000000Z'; (legacy / 'files').mkdir(parents=True)
+        (legacy / 'map.tsv').write_text(f'{self.target / "core.md"}\t0\n')
+        self.assertEqual(self.run_sh('--undo').returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertIn('s0000000002', self.receipt()['last_error'])
+
+    def test_corrupt_receipt_is_moved_aside(self):
+        self.publish(); self.state.mkdir(parents=True); (self.state / 'receipt.json').write_text('{not json')
+        r = self.run_sh('--status'); self.assertEqual(r.returncode, 1); self.assertIn('unreadable', r.stdout)
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'installed')
+        self.assertEqual(len(list(self.state.glob('receipt.json.corrupt-*'))), 1)
+
+    def test_check_mode_writes_no_receipt_when_refused(self):
+        self.publish(manifest='0' * 64)
+        r = self.run_sh('--check'); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('manifest mismatch', r.stderr)
+        self.assertFalse((self.state / 'receipt.json').exists())
+
+    def test_health_output_is_redacted_token_withheld_and_state_private(self):
+        self.publish(); self.run_sh(); self.v2()
+        r = self.run_sh(GITHUB_TOKEN='ghp_SYNTHETIC0123456789',
+                        CLOUD_RULES_HEALTH_CMD=f'echo "[${{GITHUB_TOKEN:-}}]" > {self.tmp}/h.out; '
+                                               'echo "Authorization: Bearer abc123secret ghp_abcdef0123"; false')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual((self.tmp / 'h.out').read_text().strip(), '[]')  # the health command never sees GITHUB_TOKEN
+        err = self.receipt()['last_error']
+        for secret in ('abc123secret', 'ghp_abcdef0123'):
+            self.assertNotIn(secret, err); self.assertNotIn(secret, r.stderr)
+        self.assertIn('[redacted]', err)
+        self.assertEqual((self.state / 'receipt.json').stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.state / 'backups').stat().st_mode & 0o077, 0)
+        self.assertEqual((self.target / 'core.md').stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.target / 'public').stat().st_mode & 0o755, 0o755)
+
+    def test_relative_or_dotted_target_destination_is_refused(self):
+        self.publish(); targets = self.tmp / 'targets'; targets.write_text('core.md relative/core.md\n')
+        r = self.run_sh(CLOUD_RULES_TARGETS=str(targets)); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('absolute path', r.stderr); self.assertFalse((self.tmp / 'relative' / 'core.md').exists())
+        targets.write_text(f'core.md {self.tmp}/x/../core.md\n')
+        self.assertEqual(self.run_sh(CLOUD_RULES_TARGETS=str(targets)).returncode, 1)
+        self.assertFalse((self.tmp / 'core.md').exists())
+
+    def test_manifest_tool_rejects_unsafe_install_paths(self):
+        saved = list(crm.INSTALL_SET)
+        try:
+            for bad in ('../x.md', '/etc/passwd', 'a/./b.md', 'a//b.md'):
+                crm.INSTALL_SET[:] = saved + [bad]
+                with self.assertRaises(ValueError, msg=bad):
+                    crm.build(self.work)
+        finally:
+            crm.INSTALL_SET[:] = saved
+
+    def test_inherited_locked_env_does_not_skip_the_lock(self):
+        self.publish(); self.state.mkdir(parents=True)
+        holder = subprocess.Popen(['flock', str(self.state / 'lock'), 'sleep', '5'])
+        try:
+            time.sleep(0.3)
+            r = self.run_sh(CLOUD_RULES_LOCKED='1'); self.assertEqual(r.returncode, 75, r.stderr)
+        finally:
+            holder.kill(); holder.wait()
+
+    def test_interrupted_first_clone_is_cleaned(self):
+        self.publish(); (self.state / 'clone').mkdir(parents=True); (self.state / 'clone' / 'junk').write_text('x')
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.state / 'clone' / 'junk').exists())
+
+    def test_git_timeout_must_be_whole_seconds(self):
+        self.publish()
+        for bad in ('0', 'abc', '1.5'):
+            r = self.run_sh(CLOUD_RULES_GIT_TIMEOUT=bad); self.assertEqual(r.returncode, 78, (bad, r.stderr))
+        self.assertFalse((self.state / 'clone').exists())
+
+    # ---------------------------------------------------------------- JOSA-1267: four defects found in review of #685
+    def test_undo_refuses_an_empty_truncated_or_invalid_backup_map(self):
+        self.publish(); self.run_sh(); self.v2(); self.assertEqual(self.run_sh().returncode, 0)
+        dest = self.target / 'core.md'
+        bad_maps = (('empty', ''), ('blank line', '\n'), ('no trailing newline', f'{dest}\t0'),
+                    ('relative dest', 'core.md\t0\t\n'), ('dotted dest', f'{self.target}/x/../core.md\t0\t\n'),
+                    ('bad had flag', f'{dest}\t2\t\n'), ('bad hash', f'{dest}\t1\tnot-a-hash\n'),
+                    ('extra field', f'{dest}\t0\t\textra\n'))
+        for label, text in bad_maps:
+            (self.state / 'HOLD').unlink(missing_ok=True)
+            maps = sorted(self.state.glob('backups/*/map.tsv')); self.assertTrue(maps)
+            maps[-1].write_text(text)
+            r = self.run_sh('--undo'); self.assertEqual(r.returncode, 1, (label, r.stderr))
+            self.assertIn('backup map', r.stderr, label)
+            self.assertEqual(self.receipt()['status'], 'rollback-failed', label)
+            self.assertTrue((self.state / 'HOLD').exists(), label)
+            self.assertEqual(dest.read_text(), 'core v2\n', label)  # nothing restored from a bad map
+
+    def test_interrupted_force_reinstall_drill_is_not_blacklisted(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        started = self.tmp / 'health-started'
+        p = subprocess.Popen(['bash', str(SH), '--force-reinstall'],
+                             env=self.env_for(CLOUD_RULES_HEALTH_CMD=f'touch {started}; sleep 3'),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        marker = self.state / 'install-in-progress'
+        for _ in range(100):
+            if marker.exists() and started.exists(): break
+            time.sleep(0.1)
+        else:
+            os.killpg(p.pid, signal.SIGKILL); p.wait(); self.fail('drill never reached the health check')
+        self.assertEqual(marker.read_text().rstrip('\n').split('\t')[2], '1')  # the drill flag is recorded
+        os.killpg(p.pid, signal.SIGKILL); p.wait()
+        time.sleep(3.5)  # let the health command's own process group end so the lock frees
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('unfinished install', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertFalse(marker.exists())
+        rc = self.receipt(); self.assertEqual(rc['status'], 'rolled-back'); self.assertIn('drill', rc['last_error'])
+        m = crm.build(self.work)['manifest_sha256']
+        bad = self.state / 'bad-manifests'
+        self.assertFalse(bad.exists() and m in bad.read_text())  # a good manifest is not blacklisted by a drill
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)  # the next normal pull works
+        self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_health_timeout_must_be_above_zero(self):
+        self.publish()
+        for bad in ('0', '00', '-1', '1.5', ' 5'):
+            shutil.rmtree(self.state, ignore_errors=True)
+            r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT=bad); self.assertEqual(r.returncode, 78, (bad, r.stderr))
+            self.assertEqual(self.receipt()['status'], 'config-error', bad)
+            self.assertFalse((self.state / 'clone').exists(), bad); self.assertFalse((self.target / 'core.md').exists(), bad)
+        r = self.run_sh(CLOUD_RULES_GIT_TIMEOUT='00'); self.assertEqual(r.returncode, 78, r.stderr)  # 0 means no limit to timeout(1)
+
+    def test_canary_url_needs_a_scheme_and_a_host(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']; self.set_canary(m)
+        for url, allow in (('https://', ''), ('https:///receipt.json', ''), ('https://:443/receipt.json', ''),
+                           ('https://user@/receipt.json', ''), ('https://example.invalid:notaport/r.json', ''),
+                           ('https://example.invalid/a b', ''), ('http://', '1'), ('ftp://example.invalid/r.json', '1'),
+                           ('example.invalid/receipt.json', '1')):
+            shutil.rmtree(self.state, ignore_errors=True)
+            r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_STATUS_URL=url, CLOUD_RULES_CANARY_ALLOW_HTTP=allow))
+            self.assertEqual(r.returncode, 78, (url, r.stderr)); self.assertEqual(self.receipt()['status'], 'config-error', url)
+            self.assertFalse((self.target / 'core.md').exists(), url); self.assertFalse((self.state / 'clone').exists(), url)
+            self.assertEqual(self.run_sh('--check', **self.ring_env(CLOUD_RULES_CANARY_STATUS_URL=url,
+                                                                    CLOUD_RULES_CANARY_ALLOW_HTTP=allow)).returncode, 78, url)
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)  # a real host still works
+        self.assertEqual(self.receipt()['status'], 'installed')
+
+
+    # ---------------------------------------------------------------- JOSA-1283: Codex review of #685 at 1cf03e5
+    def test_undo_refuses_a_backup_map_with_a_row_removed(self):
+        self.publish(); self.run_sh(); self.v2(); self.assertEqual(self.run_sh().returncode, 0)
+        dest = self.target / 'core.md'
+        latest = sorted(self.state.glob('backups/s*'))[-1]
+        self.assertTrue((latest / 'map.check').exists()); self.assertFalse((latest / 'map.tsv.tmp').exists())
+        lines = (latest / 'map.tsv').read_text().splitlines(keepends=True); self.assertGreater(len(lines), 1)
+        good = ''.join(lines); check = (latest / 'map.check').read_text()
+        for label, text, chk in (('row removed', ''.join(l for l in lines if not l.startswith(f'{dest}\t')), check),
+                                 ('row removed, check removed', ''.join(lines[1:]), None),
+                                 ('row changed', good.replace(f'{dest}\t1\t', f'{dest}\t0\t'), check),
+                                 ('check invalid', good, 'twelve\tnot-a-hash\n')):
+            (self.state / 'HOLD').unlink(missing_ok=True)
+            (latest / 'map.tsv').write_text(text)
+            if chk is None: (latest / 'map.check').unlink(missing_ok=True)
+            else: (latest / 'map.check').write_text(chk)
+            r = self.run_sh('--undo'); self.assertEqual(r.returncode, 1, (label, r.stderr))
+            self.assertIn('backup map', r.stderr, label)
+            self.assertEqual(self.receipt()['status'], 'rollback-failed', label)
+            self.assertTrue((self.state / 'HOLD').exists(), label)
+            self.assertEqual(dest.read_text(), 'core v2\n', label)  # nothing restored from an incomplete map
+        # a backup that never finished (no map.tsv renamed into place) is not an install: --undo uses the last whole one
+        (latest / 'map.tsv').write_text(good); (latest / 'map.check').write_text(check)
+        unfinished = self.state / 'backups' / 's9999999999-29991231T000000Z'; (unfinished / 'files').mkdir(parents=True)
+        (unfinished / 'map.tsv.tmp').write_text(f'{dest}\t0\t\n')
+        r = self.run_sh('--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(dest.read_text(), 'rule text for core.md v1\n')
+        self.assertIn(latest.name, self.receipt()['last_error'])
+
+    def test_failed_receipt_write_is_reconciled_so_undo_returns_to_v1(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0); v2 = self.v2()
+        blocker = self.state / 'receipt.json.tmp'; blocker.mkdir()  # the receipt write fails after the install
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('receipt could not be written', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+        self.assertTrue((self.state / 'install-unreceipted').exists())
+        first_v2_backup = sorted(self.state.glob('backups/s*'))[-1].name
+        blocker.rmdir()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('recorded the earlier install', r.stderr)
+        rc = self.receipt(); self.assertEqual((rc['status'], rc['commit']), ('installed', v2))
+        self.assertTrue(rc['backup'].endswith(first_v2_backup), rc['backup'])
+        self.assertEqual(sorted(self.state.glob('backups/s*'))[-1].name, first_v2_backup)  # v2 was not backed up as "previous"
+        self.assertFalse((self.state / 'install-unreceipted').exists())
+        r = self.run_sh('--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        # a record that no longer matches main is dropped and the next install backs up what is on disk
+        self.run_sh('--resume'); blocker.mkdir(); self.assertEqual(self.run_sh().returncode, 1); blocker.rmdir()
+        (self.work / 'core.md').write_text('core v3\n'); git(self.work, 'commit', '-qam', 'v3'); self.publish()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('dropping the unrecorded install', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v3\n')
+        self.assertEqual(self.run_sh('--undo').returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+
+    def test_health_output_redaction_ignores_auth_scheme_case(self):
+        self.publish(); self.run_sh(); self.v2()
+        r = self.run_sh(CLOUD_RULES_HEALTH_CMD='echo "authorization: BEARER upper1secret"; echo "BeArEr mixed2secret"; '
+                                               'echo "bearer lower3secret"; false')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        err = self.receipt()['last_error']
+        for secret in ('upper1secret', 'mixed2secret', 'lower3secret'):
+            self.assertNotIn(secret, err); self.assertNotIn(secret, r.stderr)
+        self.assertIn('BEARER [redacted]', err); self.assertIn('BeArEr [redacted]', err)
+
+    def test_status_with_an_invalid_timestamp_is_stale_not_a_traceback(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        good = self.receipt()
+        for label, change in (('checked_utc text', {'checked_utc': 'not-a-time'}), ('checked_utc number', {'checked_utc': 5}),
+                              ('installed_utc text', {'installed_utc': '2026-13-45T99:00:00Z'}),
+                              ('checked_utc null', {'checked_utc': None}), ('commit number', {'commit': 12})):
+            (self.state / 'receipt.json').write_text(json.dumps(dict(good, **change)))
+            s = self.run_sh('--status'); self.assertEqual(s.returncode, 1, (label, s.stdout, s.stderr))
+            self.assertIn('STALE', s.stdout, label); self.assertNotIn('Traceback', s.stderr, label)
+
+    def test_trailing_slash_target_can_still_roll_back(self):
+        def run_at(target, **extra):
+            return subprocess.run(['bash', str(SH)], capture_output=True, text=True, cwd=self.tmp,
+                                  env=dict(self.env_for(**extra), CLOUD_RULES_TARGET_DIR=target))
+        self.publish(); self.assertEqual(run_at(f'{self.target}//').returncode, 0)
+        self.v2()
+        r = run_at(f'{self.target}/', CLOUD_RULES_HEALTH_CMD='false')
+        self.assertEqual(r.returncode, 1, r.stderr); self.assertEqual(self.receipt()['status'], 'rolled-back')
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertNotIn('//', (sorted(self.state.glob('backups/s*'))[-1] / 'map.tsv').read_text())
+        # a TARGETS destination with an empty segment is refused before anything is backed up or installed
+        targets = self.tmp / 'targets'; targets.write_text(f'core.md {self.tmp}/elsewhere//core.md\n')
+        before = len(list(self.state.glob('backups/s*'))); self.run_sh('--resume')  # forget the rolled-back manifest
+        r = self.run_sh(CLOUD_RULES_TARGETS=str(targets)); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'refused')
+        self.assertFalse((self.tmp / 'elsewhere').exists()); self.assertEqual(len(list(self.state.glob('backups/s*'))), before)
 
 
 if __name__ == '__main__':
