@@ -15,11 +15,6 @@ EnvironmentFile=-/etc/ai-rules-cloud/pull.env
 ExecStart=/usr/local/bin/cloud-rules-pull
 StateDirectory=ai-rules-cloud
 Environment=CLOUD_RULES_STATE=/var/lib/ai-rules-cloud HOME=/var/lib/ai-rules-cloud
-# Keep CLOUD_RULES_UNIT_BUDGET equal to TimeoutStartSec. The script refuses to start (exit 78) unless
-# CLOUD_RULES_HEALTH_TIMEOUT (120) + CLOUD_RULES_GIT_TIMEOUT (120) + 180 s of API calls is below it, so systemd
-# never kills a run half way through the health check. If a run is killed anyway, the install journal makes
-# the next run restore the previous rules first.
-Environment=CLOUD_RULES_UNIT_BUDGET=600
 # Runs unprivileged; give it write access only to the install dir and its state.
 User=ai-rules
 ReadWritePaths=/opt/ai-rules /var/lib/ai-rules-cloud
@@ -27,4 +22,8 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
-TimeoutStartSec=600
+# One run must outlast its health check, or systemd kills it mid-install. Keep this equal to
+# CLOUD_RULES_UNIT_BUDGET and at least CLOUD_RULES_HEALTH_TIMEOUT (default 120) + 180; the script refuses to
+# start (exit 78) when the health timeout is not below the budget minus 60.
+Environment=CLOUD_RULES_UNIT_BUDGET=300
+TimeoutStartSec=300

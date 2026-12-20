@@ -1,6 +1,7 @@
 # /etc/systemd/system/ai-rules-cloud-pull-failed.service
 # Runs when a pull fails: refused, rolled back, roll-back failed (status rollback-failed), configuration error
-# (exit 78) or waiting for the canary longer than CLOUD_RULES_CANARY_MAX_WAIT_HOURS (exit 69).
+# (exit 78), receipt not written, or waiting for the canary longer than CLOUD_RULES_CANARY_MAX_WAIT_H (status
+# waiting-canary-overdue).
 # Replace the echo with the host's own alert route (for example a Paperclip
 # comment through the host's existing MCP/API credentials, or the one-way Telegram pager for urgent only).
 [Unit]

@@ -4,15 +4,13 @@
 # Needs: bash, git, python3, curl. No PC, no secrets (GITHUB_TOKEN is optional and only raises API limits).
 #
 #   cloud-rules-pull.sh            fetch, verify, install if main changed, write the receipt
+#   cloud-rules-pull.sh --force-reinstall  reinstall current main through the normal backup, health check and
+#                                  roll-back path even when nothing changed (drill: set a failing
+#                                  CLOUD_RULES_HEALTH_CMD to prove roll-back; the manifest is not blacklisted)
 #   cloud-rules-pull.sh --check    verify and report what would change; install nothing
 #   cloud-rules-pull.sh --status   print receipt age and lag; exit 0 fresh, 1 stale, 2 no receipt
 #   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates
 #   cloud-rules-pull.sh --resume   remove the hold left by --undo and forget rolled-back manifests
-#
-# Exit codes: 0 done (installed, unchanged, held, or waiting for the canary within the wait limit);
-#   1 refused, fetch failed, rolled back or roll-back failed; 2 --status: no receipt; 64 bad option or ring;
-#   66 --undo: no backup; 69 waited for the canary longer than CLOUD_RULES_CANARY_MAX_WAIT_HOURS;
-#   70 cannot create the state dir; 75 another run holds the lock; 78 configuration error (nothing fetched).
 #
 # Config (environment, or a file at $CLOUD_RULES_CONF, default /etc/ai-rules-cloud/pull.conf, sourced as shell):
 #   CLOUD_RULES_HOST         label written to the receipt (default: hostname)
@@ -28,27 +26,33 @@
 #                            CLOUD_RULES_COMMIT and CLOUD_RULES_MANIFEST set. Non-zero exit or timeout = automatic
 #                            roll-back: the backup is restored, the manifest is remembered as bad and never
 #                            reinstalled, and the next different manifest on main installs normally.
-#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120, whole seconds)
-#   CLOUD_RULES_UNIT_BUDGET  optional: seconds the service manager allows one run (systemd TimeoutStartSec). When
-#                            set, the run refuses to start (exit 78) unless HEALTH_TIMEOUT + GIT_TIMEOUT + 180 is
-#                            below it, so a slow health check is never killed half way.
-#   CLOUD_RULES_GIT_TIMEOUT  seconds for each git clone/fetch (default 120)
-#   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating). RING=canary needs
-#                            CLOUD_RULES_HEALTH_CMD (exit 78 without it).
-#   CLOUD_RULES_CANARY_STATUS_URL  https URL returning the canary host's receipt JSON (required when RING=main;
-#                            missing or not https is exit 78)
+#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120). The health command does not get
+#                            GITHUB_TOKEN, and Bearer or GitHub tokens in its output are redacted before it is
+#                            logged or stored in the receipt.
+#   CLOUD_RULES_GIT_TIMEOUT  seconds for each git clone/fetch (default 120; killed 10 s later if it ignores TERM)
+#   CLOUD_RULES_UNIT_BUDGET  seconds the supervisor (systemd TimeoutStartSec) allows one whole run (default 300).
+#                            The run refuses to start (exit 78) unless HEALTH_TIMEOUT < UNIT_BUDGET - 60, so a
+#                            slow health check can never be killed mid-install by the supervisor.
+#   CLOUD_RULES_CANARY_MAX_WAIT_H  hours a main-ring host may wait for the canary on one manifest (default 6);
+#                            beyond it the run exits 1 with status waiting-canary-overdue (so OnFailure fires)
+#   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating). canary needs HEALTH_CMD.
+#   CLOUD_RULES_CANARY_STATUS_URL  https URL returning the canary host's receipt JSON (required when RING=main)
 #   CLOUD_RULES_CANARY_TOKEN_FILE  optional file holding a bearer token for that URL; sent through curl's stdin
-#                            config, never on the command line. An unreadable or empty file, or a token
-#                            containing a quote, backslash or newline, is exit 78.
-#   CLOUD_RULES_CANARY_MAX_WAIT_HOURS  a RING=main host still waiting for the canary this many hours after it
-#                            started waiting exits 69 so the failure alert fires (default 24; 0 = never)
+#                            config, never on the command line. A token containing a quote, backslash or
+#                            newline is refused.
 #   CLOUD_RULES_CANARY_ALLOW_HTTP  set to 1 to allow a plain http canary URL (tests only)
 #                            The canary receipt's checked_utc must be within CLOUD_RULES_MAX_AGE_HOURS.
 #   CLOUD_RULES_SOAK_MINUTES minutes the canary must hold the same manifest before RING=main installs (default 30),
-#                            measured on the canary's own clock as checked_utc - installed_utc
-#   GITHUB_TOKEN             optional; passed to curl on stdin, never on the command line, and not passed to the
-#                            health command
-# State is written with umask 077; receipt.json is made readable (0644) so agent sessions can report it.
+#                            measured on the canary's own clock as checked_utc - installed_utc; the clock
+#                            difference between the two hosts is logged
+#   GITHUB_TOKEN             optional; passed to curl on stdin (-K -), never on the command line. A token containing
+#                            a quote, backslash or newline is refused (exit 78).
+# Exit codes: 0 ok/waiting, 1 refused / failed / rolled back / rollback-failed / canary overdue / receipt not
+#   written, 2 --status no receipt, 64 usage, 66 no backup, 70 state dir, 75 another run active, 78 configuration
+#   error.
+# State is written with umask 077; receipt.json is made readable (0644) so agent sessions can report it. A receipt
+# that cannot be parsed is moved aside (receipt.json.corrupt-<time>). --check writes no receipt. Backups are named
+# by a sequence number (s0000000001-<time>), so a clock step never changes which backup --undo restores.
 # Nothing is installed unless ALL hold: the fetched commit is the tip of main according to the GitHub API,
 # it arrived through a merged pull request or carries a verified signature, and the manifest hash computed
 # from the fetched files equals the one GitHub Actions published as the `cloud-rules/manifest` status.
@@ -69,31 +73,29 @@ MAX_AGE_H="${CLOUD_RULES_MAX_AGE_HOURS:-2}"
 RING="${CLOUD_RULES_RING:-}"
 CANARY_URL="${CLOUD_RULES_CANARY_STATUS_URL:-}"
 SOAK_MIN="${CLOUD_RULES_SOAK_MINUTES:-30}"
-HEALTH_T="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
-GIT_T="${CLOUD_RULES_GIT_TIMEOUT:-120}"
-UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-}"
-MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_HOURS:-24}"
+HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
+UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-300}"
+CANARY_MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_H:-6}"
+GIT_TIMEOUT="${CLOUD_RULES_GIT_TIMEOUT:-120}"
 CLONE="$STATE/clone"
 RECEIPT="$STATE/receipt.json"
-JOURNAL="$STATE/INSTALLING"   # names the backup of an install in progress; present at start = interrupted install
-MODE=pull
+MODE=pull; FORCE=0
 case "${1:-}" in
-  "") ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
+  "") ;; --force-reinstall) FORCE=1 ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
+  -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
 log() { echo "cloud-rules-pull: $*" >&2; }
 case "$RING" in ""|canary|main) ;; *) log "invalid CLOUD_RULES_RING (expected canary or main)"; exit 64 ;; esac
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-api() { # GET path -> stdout JSON. The token reaches curl as a config line on stdin, never in argv.
-  local cfg=() tok="${GITHUB_TOKEN:-}"
-  case "$tok" in *\"*|*\\*|*$'\n'*|*$'\r'*) log "GITHUB_TOKEN contains a quote, backslash or newline; not sending it"; tok='' ;; esac
-  [ -n "$tok" ] && cfg=(-K -)
-  { [ -n "$tok" ] && printf 'header = "Authorization: Bearer %s"\n' "$tok" || :; } \
-    | curl ${cfg[@]+"${cfg[@]}"} -fsS --max-time 30 -H 'Accept: application/vnd.github+json' -- "$API/repos/$REPO/$1"
+api() { # GET path -> stdout JSON
+  # the token goes to curl on stdin as a config line (printf is a builtin), so it never appears in argv
+  local cfg=(); [ -n "${GITHUB_TOKEN:-}" ] && cfg=(-K -)
+  { [ -n "${GITHUB_TOKEN:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" || :; } \
+    | curl ${cfg[@]+"${cfg[@]}"} -fsS --max-time 30 -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/$1"
 }
-tgit() { timeout -k 10 "$GIT_T" git "$@"; }
+tgit() { timeout -k 10 "$GIT_TIMEOUT" git "$@"; }
 py() { python3 -I "$@"; }
 json_get() { py -c 'import json,sys; d=json.load(sys.stdin)
 for k in sys.argv[1].split("."): d=d[int(k)] if k.isdigit() else d[k]
@@ -167,11 +169,6 @@ if status == 'installed':
 r.setdefault('installed_utc', ts if status == 'installed' else '1970-01-01T00:00:00Z')
 if status not in ('installed', 'unchanged'):
     r['last_error'] = extra
-# when a main-ring host started waiting for the canary; cleared once it is current again
-if status in ('installed', 'unchanged'):
-    r.pop('waiting_since_utc', None)
-elif status == 'waiting-canary':
-    r.setdefault('waiting_since_utc', ts)
 tmp = path + '.tmp'
 with open(tmp, 'w') as f:
     json.dump(r, f, indent=2); f.write('\n')
@@ -180,104 +177,91 @@ os.replace(tmp, path)
 PY
 }
 
-list_backups() { # backup dir names, oldest first: legacy wall-clock names, then monotonic sequence names
+list_backups() { # backup dir names, oldest first: legacy wall-clock names, then sequence names (s0000000001-...)
   [ -d "$STATE/backups" ] || return 0
   find "$STATE/backups" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort
   find "$STATE/backups" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E '^s[0-9]{10}-' | sort
 }
 next_backup() { # path of a new backup dir; the sequence number, not the clock, orders backups
-  local last n
-  last="$(list_backups | grep -E '^s' | tail -1)"; n=0
+  local last n=0
+  last="$(list_backups | grep -E '^s' | tail -1)"
   [ -n "$last" ] && n=$((10#${last:1:10}))
   printf '%s/backups/s%010d-%s\n' "$STATE" "$((n + 1))" "$(date -u +%Y%m%dT%H%M%SZ)"
 }
-restore_backup() { # BK -> 0 when every file is restored (re-hashed against the backup) or removed; 1 otherwise
-  local bk="$1" dest had src a b bad=''
-  RESTORE_ERR=''
-  [ -f "$bk/map.tsv" ] || { RESTORE_ERR="no map.tsv in $bk"; return 1; }
-  while IFS=$'\t' read -r dest had; do
-    [ -n "$dest" ] || continue
-    if [ "$had" = 1 ]; then
-      src="$bk/files/${dest#/}"
-      if ! install -m 0644 "$src" "$dest" 2>/dev/null; then bad="$bad install:$dest"; continue; fi
-      a="$(sha256sum < "$src" 2>/dev/null | cut -d' ' -f1)"; b="$(sha256sum < "$dest" 2>/dev/null | cut -d' ' -f1)"
-      { [ -n "$a" ] && [ "$a" = "$b" ]; } || bad="$bad hash:$dest"
-    else
-      rm -f "$dest" 2>/dev/null; [ ! -e "$dest" ] || bad="$bad rm:$dest"
-    fi
-  done < "$bk/map.tsv"
-  [ -z "$bad" ] && return 0
-  RESTORE_ERR="restore from $bk failed at:$bad"; return 1
-}
-journal_backup() { # the backup named by the install journal, if it is a real backup dir under $STATE/backups
-  local j; j="$(head -n1 "$JOURNAL" 2>/dev/null)"
-  case "$j" in "$STATE"/backups/s*|"$STATE"/backups/2*) ;; *) return 1 ;; esac
-  case "/$j/" in */../*) return 1 ;; esac
-  [ -f "$j/map.tsv" ] && printf '%s\n' "$j"
-}
 
-# ---------------------------------------------------------------- undo
+# ---------------------------------------------------------------- restore / undo
+# restore_backup DIR: put every file back from DIR, then re-hash each one. Returns non-zero on ANY failure.
+# map.tsv lines are "<dest>\t<had>\t<sha256 of dest before the install>"; older backups lack the hash and are
+# compared against their own backup copy instead.
+restore_backup() {
+  local dir="$1" dest had want src got rc=0
+  [ -f "$dir/map.tsv" ] || { log "no backup map in $dir"; return 66; }
+  while IFS=$'\t' read -r dest had want; do
+    src="$dir/files/${dest#/}"
+    if [ "$had" = 1 ]; then
+      [ -f "$src" ] || { log "restore failed: backup copy of $dest is missing"; rc=1; continue; }
+      [ -n "$want" ] || want="$(sha256sum "$src" | cut -d' ' -f1)"
+      [ "$(sha256sum "$src" | cut -d' ' -f1)" = "$want" ] || { log "restore failed: backup copy of $dest is corrupt"; rc=1; continue; }
+      { (umask 022; mkdir -p "$(dirname "$dest")") && install -m 0644 "$src" "$dest"; } || { log "restore failed: cannot write $dest"; rc=1; continue; }
+      [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$want" ] || { log "restore failed: hash mismatch at $dest"; rc=1; }
+    else
+      rm -f "$dest" || { log "restore failed: cannot remove $dest"; rc=1; continue; }
+      [ ! -e "$dest" ] || { log "restore failed: $dest still exists"; rc=1; }
+    fi
+  done < "$dir/map.tsv"
+  return $rc
+}
+# rollback_or_die DIR WHY: restore and verify. On failure write status rollback-failed, hold updates, exit 1.
+rollback_or_die() {
+  if restore_backup "$1"; then rm -f "$STATE/install-in-progress"; return 0; fi
+  touch "$STATE/HOLD"
+  write_receipt rollback-failed "" "" "" "$2: restore from $1 failed or did not verify; files may be broken; fix by hand"
+  log "ROLLBACK FAILED ($2): restore from $1 did not verify; updates held"; exit 1
+}
 if [ "$MODE" = undo ]; then
   last="$(list_backups | tail -1)"; [ -n "$last" ] && last="$STATE/backups/$last"
   [ -n "$last" ] && [ -f "$last/map.tsv" ] || { log "no backup to restore"; exit 66; }
+  rollback_or_die "$last" "undo"
   touch "$STATE/HOLD"
-  if ! restore_backup "$last"; then
-    printf '%s\n' "$last" > "$JOURNAL"   # the next run retries this restore before anything else
-    write_receipt rollback-failed "" "" "" "--undo: $RESTORE_ERR"
-    log "ROLLBACK FAILED: $RESTORE_ERR; files may be mixed. Fix the cause and run --undo again"; exit 1
-  fi
-  rm -f "$JOURNAL"
   write_receipt undone "" "" "" "restored $last"
   log "restored files from $last; updates held until: $0 --resume"
   exit 0
 fi
 
-# ---------------------------------------------------------------- configuration (exit 78 before any network)
-cfg_err() {
-  log "CONFIG ERROR: $*"
-  write_receipt refused "" "" "" "config error: $*" || :
-  exit 78
-}
-is_int() { [[ "$1" =~ ^[1-9][0-9]{0,6}$ ]]; }
-check_token_file() { # sets nothing; the token is read again just before use
-  local tok
-  [ -r "$1" ] || cfg_err "canary token file is not readable"
-  tok="$(cat "$1")"
-  case "$tok" in ""|*\"*|*\\*|*$'\n'*|*$'\r'*) tok=''; cfg_err "canary token is empty or contains a quote, backslash or newline" ;; esac
-  tok=''
-}
-is_int "$HEALTH_T" || cfg_err "CLOUD_RULES_HEALTH_TIMEOUT must be whole seconds"
-is_int "$GIT_T" || cfg_err "CLOUD_RULES_GIT_TIMEOUT must be whole seconds"
-if [ -n "$UNIT_BUDGET" ]; then
-  is_int "$UNIT_BUDGET" || cfg_err "CLOUD_RULES_UNIT_BUDGET must be whole seconds"
-  [ $((HEALTH_T + GIT_T + 180)) -lt "$UNIT_BUDGET" ] \
-    || cfg_err "health timeout ${HEALTH_T}s + git timeout ${GIT_T}s + 180s must be below CLOUD_RULES_UNIT_BUDGET ${UNIT_BUDGET}s (raise TimeoutStartSec or lower the timeouts)"
-fi
-if [ "$RING" = canary ] && [ -z "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
-  cfg_err "RING=canary needs CLOUD_RULES_HEALTH_CMD: a canary without a health check is always green"
-fi
-if [ "$RING" = main ]; then
-  [ -n "$CANARY_URL" ] || cfg_err "RING=main needs CLOUD_RULES_CANARY_STATUS_URL"
-  case "$CANARY_URL" in
-    https://?*) ;;
-    http://?*) [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] || cfg_err "CLOUD_RULES_CANARY_STATUS_URL must be https" ;;
-    *) cfg_err "CLOUD_RULES_CANARY_STATUS_URL must be an https URL" ;;
-  esac
-  case "$CANARY_URL" in *[[:space:]]*) cfg_err "CLOUD_RULES_CANARY_STATUS_URL contains white space" ;; esac
-  [[ "$MAX_WAIT_H" =~ ^[0-9]+(\.[0-9]+)?$ ]] || cfg_err "CLOUD_RULES_CANARY_MAX_WAIT_HOURS must be a number of hours (0 = never)"
-  [ -z "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ] || check_token_file "$CLOUD_RULES_CANARY_TOKEN_FILE"
+# ---------------------------------------------------------------- recover a half-finished install
+# The marker is written after the backup and before the first file is swapped, and removed only after the
+# receipt. If it is still here, the previous run died mid-install (killed, power loss): the files on disk are
+# not a trustworthy "previous", so roll back from the RECORDED backup instead of backing them up again.
+if [ "$MODE" = pull ] && [ -f "$STATE/install-in-progress" ]; then
+  IFS=$'\t' read -r IBK IMAN < "$STATE/install-in-progress" || true
+  log "found an unfinished install (backup ${IBK:-unknown}); rolling back before doing anything else"
+  rollback_or_die "${IBK:-/nonexistent}" "interrupted install"
+  [ -n "${IMAN:-}" ] && echo "$IMAN" >> "$STATE/bad-manifests"
+  write_receipt rolled-back "" "" "" "interrupted install rolled back from ${IBK}; manifest ${IMAN:0:12} held back until --resume or a new change"
+  log "interrupted install rolled back; exiting 1 so the failure is visible"; exit 1
 fi
 
-# ---------------------------------------------------------------- recover an interrupted install
-if [ -e "$JOURNAL" ]; then
-  if [ "$MODE" = check ]; then log "an interrupted install is waiting to be rolled back; run without --check"; exit 1; fi
-  if jbk="$(journal_backup)" && restore_backup "$jbk"; then
-    rm -f "$JOURNAL"
-    write_receipt rolled-back "" "" "" "an earlier install was interrupted; restored $jbk"
-    log "an earlier install was interrupted; restored the previous rules from $jbk"; exit 1
-  fi
-  write_receipt rollback-failed "" "" "" "an earlier install was interrupted and could not be rolled back: ${RESTORE_ERR:-the journal names no usable backup}"
-  log "ROLLBACK FAILED for an interrupted install: ${RESTORE_ERR:-the journal names no usable backup}"; exit 1
+# ---------------------------------------------------------------- configuration checks (exit 78)
+config_error() { log "CONFIG ERROR: $*"; [ "$MODE" = check ] || write_receipt config-error "" "" "" "$*"; exit 78; }
+canary_token_problem() { # prints a problem, or nothing when the token file is fine (or not used)
+  [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ] || return 0
+  [ -r "$CLOUD_RULES_CANARY_TOKEN_FILE" ] || { echo "canary token file is not readable"; return 0; }
+  local t; t="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"
+  case "$t" in ""|*\"*|*\\*|*$'\n'*|*$'\r'*) echo "canary token is empty or contains a quote, backslash or newline" ;; esac
+}
+case "$HEALTH_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_HEALTH_TIMEOUT must be whole seconds" ;; esac
+case "$UNIT_BUDGET" in ""|*[!0-9]*) config_error "CLOUD_RULES_UNIT_BUDGET must be whole seconds" ;; esac
+case "$GIT_TIMEOUT" in ""|0|*[!0-9]*) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0" ;; esac
+[ "$HEALTH_TIMEOUT" -lt $((UNIT_BUDGET - 60)) ] \
+  || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) must be below CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
+py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$CANARY_MAX_WAIT_H" 2>/dev/null \
+  || config_error "CLOUD_RULES_CANARY_MAX_WAIT_H must be a positive number of hours"
+case "${GITHUB_TOKEN:-}" in *\"*|*\\*|*$'\n'*|*$'\r'*) config_error "GITHUB_TOKEN contains a quote, backslash or newline" ;; esac
+[ "$RING" != canary ] || [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ] || config_error "CLOUD_RULES_RING=canary needs CLOUD_RULES_HEALTH_CMD, or nothing can prove a broken change"
+if [ "$RING" = main ]; then
+  [ -n "$CANARY_URL" ] || config_error "CLOUD_RULES_RING=main needs CLOUD_RULES_CANARY_STATUS_URL"
+  case "$CANARY_URL" in https://*) ;; http://*) [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] || config_error "CLOUD_RULES_CANARY_STATUS_URL must be https" ;; *) config_error "CLOUD_RULES_CANARY_STATUS_URL must be an https URL" ;; esac
+  tokprob="$(canary_token_problem)"; [ -z "$tokprob" ] || config_error "$tokprob"
 fi
 
 # ---------------------------------------------------------------- fetch main
@@ -359,12 +343,14 @@ while read -r rel; do
   printf '%s\t%s\t%s\t%s\n' "$rel" "$dest" "$new" "$([ -f "$dest" ] && echo 1 || echo 0)" >> "$PLAN"
 done < "$STAGE/files.list"
 
+[ "$FORCE" = 1 ] && changed=1  # --force-reinstall: always take the install path (drill)
+
 # 2. quota-free path: the installed files already equal this tree's files and the last verified manifest,
 #    so nothing would be installed and no GitHub API call is needed (the unauthenticated limit is 60/hour per
 #    IP, shared with other jobs on the host). A drifted or new file, or a last full verification older than
 #    CLOUD_RULES_REVERIFY_HOURS (default 24), falls through to full verification.
 if [ "$MODE" = pull ] && [ ! -f "$STATE/HOLD" ] && [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] \
-   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
+   && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ] || [ "$PREVSTATUS" = waiting-canary-overdue ]; } && [ "$PREVVERIFIED" -lt "$REVERIFY_H" ]; then
   write_receipt unchanged "" "$LOCAL_MANIFEST"
   py - "$RECEIPT" "$SHA" <<'PY'
 import json, sys, os
@@ -395,30 +381,32 @@ canary_gate() { # returns 0 when the canary allows an install; otherwise waits (
   canary_wait() { # strip control characters and cap the length before the reason is logged or stored
     local why; why="$(printf '%s' "$1" | tr -d '\000-\037\177' | cut -c1-200)"
     if [ "$MODE" = check ]; then log "would wait for canary: $why"; exit 0; fi
-    write_receipt waiting-canary "" "" "" "$why"; log "waiting-canary: $why"
-    # alert (non-zero exit, so OnFailure fires) once this host has waited too long
-    local waited
-    waited="$(py - "$RECEIPT" "$MAX_WAIT_H" <<'PY'
-import datetime, json, sys
+    local verdict; verdict="$(py - "$STATE/waiting-since" "$LOCAL_MANIFEST" "$CANARY_MAX_WAIT_H" <<'PY'
+import os, sys, time
+path, manifest, hours = sys.argv[1], sys.argv[2], float(sys.argv[3])
+now = int(time.time()); first = now
 try:
-    since = json.load(open(sys.argv[1]))['waiting_since_utc']
-    t = datetime.datetime.strptime(since, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
-    h = (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() / 3600
-    limit = float(sys.argv[2])
-    print(f'{h:.1f}' if limit > 0 and h >= limit else '')
+    m, t = open(path).read().split()
+    if m == manifest:
+        first = int(t)
 except Exception:
-    print('')
+    pass
+if first == now:
+    tmp = path + '.tmp'
+    open(tmp, 'w').write(f'{manifest} {now}\n'); os.replace(tmp, path)
+print('overdue' if now - first > hours * 3600 else 'waiting')
 PY
 )"
-    if [ -n "$waited" ]; then
-      log "ALERT: waiting for the canary for ${waited}h (limit ${MAX_WAIT_H}h); this host is behind main"; exit 69
+    if [ "$verdict" = overdue ]; then
+      write_receipt waiting-canary-overdue "" "" "" "canary has not accepted manifest ${LOCAL_MANIFEST:0:12} for over ${CANARY_MAX_WAIT_H}h: $why"
+      log "waiting-canary-overdue: more than ${CANARY_MAX_WAIT_H}h on manifest ${LOCAL_MANIFEST:0:12}: $why"; exit 1
     fi
-    exit 0
+    write_receipt waiting-canary "" "" "" "$why"; log "waiting-canary: $why"; exit 0
   }
   PROTO='=https'; [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] && PROTO='=http,https'
   CURL_CFG=(); _CANARY_TOK=''  # shell-local, never exported
   if [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ]; then
-    check_token_file "$CLOUD_RULES_CANARY_TOKEN_FILE"   # it may have changed since start-up: still a config error
+    tokprob="$(canary_token_problem)"; [ -z "$tokprob" ] || config_error "$tokprob"
     _CANARY_TOK="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"  # command substitution strips trailing newlines
     CURL_CFG=(-K -)
   fi
@@ -490,7 +478,7 @@ PY
   [ -z "$CANARY_ERR" ] || canary_wait "$CANARY_ERR"
 }
 WOULD_INSTALL=1
-if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then WOULD_INSTALL=0; fi
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ] || [ "$PREVSTATUS" = waiting-canary-overdue ]; }; then WOULD_INSTALL=0; fi
 if [ "$MODE" = check ]; then
   log "verified $SHA (PRs: ${PRS:-none}, signed: $VERIF, manifest ${LOCAL_MANIFEST:0:12}); $([ "$changed" = 1 ] && echo 'files differ' || echo 'nothing to change')"
   awk -F'\t' '{print "  " $1 " -> " $2}' "$PLAN" >&2
@@ -498,59 +486,60 @@ if [ "$MODE" = check ]; then
   [ "$WOULD_INSTALL" = 1 ] && log "would install"
   exit 0
 fi
-if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ]; }; then
+if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = installed ] || [ "$PREVSTATUS" = unchanged ] || [ "$PREVSTATUS" = waiting-canary ] || [ "$PREVSTATUS" = waiting-canary-overdue ]; }; then
   write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
 fi
 
 if [ "$RING" = main ]; then canary_gate; fi
-undo_install() { # reason -> restore $BK and clear the journal; on any failed step write rollback-failed and exit 1
-  if restore_backup "$BK"; then rm -f "$JOURNAL"; return 0; fi
-  log "ROLLBACK FAILED after: $1; $RESTORE_ERR (the next run retries the restore)"
-  write_receipt rollback-failed "" "" "" "$1; $RESTORE_ERR"
-  exit 1
-}
 BK="$(next_backup)"
-mkdir -p "$BK/files" && : > "$BK/map.tsv" || fail "cannot create backup dir $BK; nothing installed"
+{ mkdir -p "$BK/files" && : > "$BK/map.tsv"; } || { rm -rf "$BK"; fail "cannot create backup dir $BK; nothing installed"; }
 while IFS=$'\t' read -r rel dest new had; do
+  oldsha=""
   if [ "$had" = 1 ]; then
     mkdir -p "$BK/files/$(dirname "${dest#/}")" && cp -p "$dest" "$BK/files/${dest#/}" \
       || { rm -rf "$BK"; fail "backup of $dest failed; nothing installed"; }
+    oldsha="$(sha256sum "$dest" | cut -d' ' -f1)"
+    [ "$(sha256sum "$BK/files/${dest#/}" | cut -d' ' -f1)" = "$oldsha" ] || { rm -rf "$BK"; fail "backup of $dest does not match; nothing installed"; }
   fi
-  printf '%s\t%s\n' "$dest" "$had" >> "$BK/map.tsv" || { rm -rf "$BK"; fail "cannot write $BK/map.tsv; nothing installed"; }
+  printf '%s\t%s\t%s\n' "$dest" "$had" "$oldsha" >> "$BK/map.tsv" || { rm -rf "$BK"; fail "cannot write $BK/map.tsv; nothing installed"; }
 done < "$PLAN"
-# install journal: if this run dies from here on (kill, timeout, power), the next run restores $BK first
-{ printf '%s\n' "$BK" > "$JOURNAL.tmp" && mv -f "$JOURNAL.tmp" "$JOURNAL"; } || { rm -rf "$BK"; fail "cannot write the install journal; nothing installed"; }
+# marker: from here until the receipt is written, a crash leaves the files half-swapped
+printf '%s\t%s\n' "$BK" "$LOCAL_MANIFEST" > "$STATE/install-in-progress.tmp" && mv -f "$STATE/install-in-progress.tmp" "$STATE/install-in-progress" \
+  || { rm -f "$STATE/install-in-progress.tmp"; rm -rf "$BK"; fail "cannot write the install marker; nothing installed"; }
 while IFS=$'\t' read -r rel dest new had; do
   tmp=''
   if ! { (umask 022; mkdir -p "$(dirname "$dest")") && tmp="$(mktemp "$dest.XXXXXX")" \
          && cp "$STAGE/$rel" "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dest"; }; then
-    [ -n "$tmp" ] && rm -f "$tmp"
-    log "install failed at $dest; rolling back"
-    undo_install "install failed at $dest"; fail "install failed at $dest (rolled back)"
+    [ -n "$tmp" ] && rm -f "$tmp"  # no half-written temp file left beside the rules
+    log "install failed at $dest; rolling back"; rollback_or_die "$BK" "install failed at $dest"; fail "install failed at $dest (rolled back)"
   fi
 done < "$PLAN"
 # verify what is on disk, not what we meant to write
 while IFS=$'\t' read -r rel dest new had; do
-  [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$new" ] || { undo_install "post-install hash mismatch at $dest"; fail "post-install hash mismatch at $dest (rolled back)"; }
+  [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$new" ] || { rollback_or_die "$BK" "post-install hash mismatch at $dest"; fail "post-install hash mismatch at $dest (rolled back)"; }
 done < "$PLAN"
-# canary health check: a failing change rolls itself back. GITHUB_TOKEN is not passed to it.
+# canary health check: a failing change rolls itself back. GITHUB_TOKEN is not passed to it, and tokens in its
+# output are redacted before they reach the log or the receipt.
 if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
   if ! env -u GITHUB_TOKEN CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
-       timeout -k 10 "$HEALTH_T" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
+       timeout -k 10 "$HEALTH_TIMEOUT" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
     why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(sed -E 's/([Bb]earer)[[:space:]]+[^[:space:]]+/\1 [redacted]/g; s/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' "$STAGE/health.log" | tail -c 300 | tr '\n"\\' '   ')"
-    echo "$LOCAL_MANIFEST" >> "$STATE/bad-manifests"
-    undo_install "$why"
+    rollback_or_die "$BK" "$why"
+    # a --force-reinstall drill must not blacklist a manifest that is in fact good
+    [ "$FORCE" = 1 ] || echo "$LOCAL_MANIFEST" >> "$STATE/bad-manifests"
     write_receipt rolled-back "" "" "" "$why"
     log "$why; rolled back to the previous rules"; exit 1
   fi
 fi
-rm -f "$JOURNAL"
 py - "$PLAN" > "$STAGE/files.json" <<'PY'
 import json, sys
 print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))
 PY
 # keep the 20 newest backups (by sequence number, not by clock)
 list_backups | head -n -20 | while read -r old; do [ -n "$old" ] && rm -rf "${STATE:?}/backups/$old"; done
+# install fully done and verified: drop the marker BEFORE the receipt (a crash between the two leaves a complete
+# install and a stale receipt, which the next run reconciles; the reverse would roll back a good install)
+rm -f "$STATE/install-in-progress" "$STATE/waiting-since"
 write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$BK\",\"verification\":$VERIFICATION}" \
   || { log "installed $SHA but the receipt could not be written"; exit 1; }
 log "installed $SHA (manifest ${LOCAL_MANIFEST:0:12}); undo: $0 --undo"
