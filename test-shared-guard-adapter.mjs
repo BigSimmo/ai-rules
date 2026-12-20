@@ -994,7 +994,8 @@ try {
     assert.equal(r.status, 2, 'Supermemory add_memory must still block a UMRN next to a patient name');
 
     // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print,
-    // godmode lock, bulk/clustered pushes, and shell production deployments while allowing API token headers.
+    // godmode lock and bulk/clustered pushes while allowing API token headers. Shell production deployments are logged, not denied,
+    // since the prod open window was deleted (Josh, 19 Dec 2026).
     for (const blockedCmd of [
       'echo "$OPENAI_API_KEY"',
       'Write-Output $env:OPENAI_API_KEY',
@@ -1002,13 +1003,6 @@ try {
       'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
       'git push --all origin',
       'git push -uf origin feature',
-      'wrangler deploy --env production',
-      'npx wrangler publish',
-      'cf deploy',
-      'railway up',
-      'flyctl deploy',
-      'supabase db push',
-      'npx wrangler d1 migrations apply db --remote',
     ]) {
       r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: blockedCmd } });
       assert.equal(r.status, 2, `antigravity adapter must deny via hardstops: ${blockedCmd} -> ${r.stdout}`);
@@ -1111,12 +1105,12 @@ try {
     r = run('hermes', { tool_name: 'terminal', args: { command: cmdShim } });
     assert.equal(r.status, 2, `hermes.cmd shim without extension must block: ${r.stdout}`);
 
-    r = run('antigravity', { tool_name: 'mcp__supabase__get_deployment_status', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp, HERMES_PROD_OPEN_PATH: join(tmp, 'no-prod-open.json') });
+    r = run('antigravity', { tool_name: 'mcp__supabase__get_deployment_status', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp });
     assert.equal(r.status, 0, `supabase get_deployment_status must allow: ${r.stdout}`);
     assert.equal(r.stdout.trim(), '');
 
-    r = run('antigravity', { tool_name: 'mcp__supabase__get_deleteFile', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp, HERMES_PROD_OPEN_PATH: join(tmp, 'no-prod-open.json') });
-    assert.equal(r.status, 2, `supabase get_deleteFile must not allow as read-only: ${r.stdout}`);
+    r = run('antigravity', { tool_name: 'mcp__supabase__get_deleteFile', tool_input: { project_id: 'p' } }, { LOCALAPPDATA: tmp });
+    assert.equal(JSON.parse(r.stdout).decision, 'ask', `supabase get_deleteFile must not allow as read-only: ${r.stdout}`);
   }
 
   const log = readFileSync(logPath, 'utf8');

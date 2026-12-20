@@ -14,7 +14,7 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
   5. Production writes, deploys and DB migrations (L1.15): Josh, 19 Dec 2026, full
      autonomy: agents may do them without a `prod open` window or a signed per-migration
      OK. Each one is still refused from untrusted content (taint rule) and is logged to
-     the prod write log. The window helpers stay for prod.mjs and audits.
+     the prod write log. The window code and scripts/prod.mjs were deleted.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ FULL_AUTONOMY = {"since": "2026-12-19T00:02+08:00", "source": "josh, AI System p
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "estop_release", "approval_grant",
 })
-# One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts["strict"]) brings back the pre-19-Dec checks (production writes need a signed prod open window, migrations a signed per-migration OK, guard edits and prod open/close a signed approval).
+# One-step undo without a redeploy: HARDSTOPS_STRICT=1 (or opts["strict"]) brings back the pre-19-Dec signed-approval check for guard edits. The prod open window and per-migration signed OK were deleted (Josh, 19 Dec 2026).
 STRICT_SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "guard_edit", "prod_open", "prod_close",
     "estop_release", "approval_grant",
@@ -155,8 +155,6 @@ def validate_tier1_batch_approval(
         "errors": errors,
     }
 
-PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
-PROD_WINDOW_MAX_MS = 24 * 3_600_000
 
 # Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
 _PUSH_MAIN_RE = re.compile(
@@ -931,11 +929,6 @@ def check_agent_pause(agent_id=None, pause_dir=None, now_ms: int | None = None) 
         return {"blocked": True, "reason": f"BLOCKED: agent {agent} pause file corrupt or unreadable (fail-closed for this agent)."}
 
 
-def default_prod_window_path(env: dict[str, str] | None = None) -> pathlib.Path:
-    src = os.environ if env is None else env
-    return pathlib.Path(src["HERMES_PROD_OPEN_PATH"]) if src.get("HERMES_PROD_OPEN_PATH") else default_hermes_dir(src) / "PROD_OPEN.json"
-
-
 def default_prod_write_log_path(env: dict[str, str] | None = None) -> pathlib.Path:
     src = os.environ if env is None else env
     return pathlib.Path(src["HERMES_PROD_LOG_PATH"]) if src.get("HERMES_PROD_LOG_PATH") else default_hermes_dir(src) / "prod-writes.jsonl"
@@ -1460,133 +1453,6 @@ def check_godmode_lock(
         return {"allowed": False, "code": "GODMODE_LOCK_CORRUPT", "reason": "BLOCKED: R104 Godmode lock corrupt (fail-closed)."}
 
 
-def _canonical_prod_window_payload(win: dict) -> str:
-    scopes = win.get("scopes") or []
-    scope_str = ",".join(sorted(str(s) for s in scopes)) if isinstance(scopes, list) else str(scopes)
-    return "|".join([
-        "prod-open-v1",
-        str(win.get("opened_by") or ""),
-        str(win.get("created_at") or ""),
-        str(win.get("expires_at") or ""),
-        scope_str,
-        str(win.get("nonce") or ""),
-    ])
-
-
-def default_prod_nonce_store_path(window_path: pathlib.Path | str) -> pathlib.Path:
-    return pathlib.Path(f"{window_path}.nonces.json")
-
-
-def _read_consumed_prod_nonces(nonce_store_path: pathlib.Path) -> dict:
-    if not nonce_store_path.exists():
-        return {"ok": True, "data": {"schema_version": 1, "consumed": {}}}
-    try:
-        parsed = json.loads(nonce_store_path.read_text(encoding="utf-8-sig"))
-        if (
-            not isinstance(parsed, dict)
-            or parsed.get("schema_version") != 1
-            or not isinstance(parsed.get("consumed"), dict)
-        ):
-            return {"ok": False, "reason": "prod_nonce_store_invalid_schema"}
-        return {"ok": True, "data": parsed}
-    except Exception:
-        return {"ok": False, "reason": "prod_nonce_store_corrupt"}
-
-
-def open_prod_window(
-    *,
-    window_path: pathlib.Path | str | None = None,
-    nonce_store_path: pathlib.Path | str | None = None,
-    duration_ms: int = PROD_WINDOW_DEFAULT_MS,
-    scopes: list[str] | tuple[str, ...] = (),
-    approval: dict | None = None,
-    secret_key: str | None = None,
-    josh_approver_id: str | int | None = None,
-    env: dict[str, str] | None = None,
-    caller_type: str = "human",
-    now_ms: int | None = None,
-) -> dict:
-    now = _now_ms() if now_ms is None else now_ms
-    agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
-    if agent_marker:
-        return {"ok": False, "code": "AGENT_PROD_OPEN_DENIED", "reason": f"BLOCKED: L1.15 agent cannot open prod window ({agent_marker})."}
-    if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool) or duration_ms <= 0 or duration_ms > PROD_WINDOW_MAX_MS:
-        return {"ok": False, "code": "PROD_OPEN_INVALID_DURATION", "reason": "BLOCKED: L1.15 duration must be > 0 and <= 24h."}
-    # `*` is an alias for `all`; the signed approval must itself name `all` to open it.
-    norm_scopes = sorted({("all" if str(s).strip() == "*" else str(s).strip().lower()) for s in scopes if str(s).strip()})
-    if not norm_scopes:
-        return {"ok": False, "code": "PROD_OPEN_NO_SCOPE", "reason": "BLOCKED: L1.15 prod open requires at least one scope."}
-    # The signed approval must name these exact targets and a duration at least this long.
-    ver = verify_approval(
-        approval,
-        secret_key=secret_key,
-        josh_approver_id=josh_approver_id,
-        required_scope="prod_open",
-        requested_prod_scopes=norm_scopes,
-        requested_duration_ms=duration_ms,
-        now_ms=now,
-    )
-    if not ver["ok"]:
-        return {"ok": False, "code": "PROD_OPEN_APPROVAL_INVALID", "reason": f"BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration ({ver['reason']})."}
-    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
-    nonce = str(approval["nonce"]).strip()
-    resolved_nonce_path = pathlib.Path(nonce_store_path) if nonce_store_path is not None else default_prod_nonce_store_path(p)
-    nonce_store = _read_consumed_prod_nonces(resolved_nonce_path)
-    if not nonce_store["ok"]:
-        return {"ok": False, "code": "PROD_OPEN_NONCE_STORE_CORRUPT", "reason": f"BLOCKED: L1.15 prod open nonce store unreadable/corrupt ({nonce_store['reason']}, fail-closed)."}
-    if nonce in nonce_store["data"]["consumed"]:
-        return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce has already been consumed (replay refused)."}
-    if p.exists():
-        try:
-            existing_win = json.loads(p.read_text(encoding="utf-8-sig"))
-            if isinstance(existing_win, dict) and _str_field(existing_win.get("nonce")).strip() == nonce:
-                return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce matches active/previous window (replay refused)."}
-        except Exception:
-            pass
-    created_iso = datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-    expires_iso = datetime.fromtimestamp((now + duration_ms) / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-    nonce_store["data"]["consumed"][nonce] = {
-        "consumed_at": created_iso,
-        "window_expires_at": expires_iso,
-    }
-    resolved_nonce_path.parent.mkdir(parents=True, exist_ok=True)
-    nonce_tmp = resolved_nonce_path.with_name(f"{resolved_nonce_path.name}.tmp-{os.getpid()}")
-    nonce_tmp.write_text(json.dumps(nonce_store["data"], indent=2) + "\n", encoding="utf-8")
-    nonce_tmp.replace(resolved_nonce_path)
-
-    win = {
-        "schema_version": 1,
-        "active": True,
-        "opened_by": f"josh:{josh_approver_id}",
-        "created_at": created_iso,
-        "expires_at": expires_iso,
-        "scopes": norm_scopes,
-        "nonce": nonce,
-    }
-    win["signature"] = _hmac_hex(secret_key, _canonical_prod_window_payload(win))
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{p.name}.tmp-{os.getpid()}")
-    tmp.write_text(json.dumps(win, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(p)
-    return {"ok": True, "window": win}
-
-
-def close_prod_window(
-    *,
-    window_path: pathlib.Path | str | None = None,
-    env: dict[str, str] | None = None,
-    caller_type: str = "human",
-) -> dict:
-    agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
-    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
-    # Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early (default window file only).
-    if agent_marker and p.resolve() != pathlib.Path(default_prod_window_path(env)).resolve():
-        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: an agent may close only the default production window ({agent_marker})."}
-    if p.exists():
-        p.unlink()
-    return {"ok": True, "closed": True}
-
-
 def record_prod_write(
     *,
     log_path,
@@ -1621,98 +1487,6 @@ def record_prod_write(
         return True
     except Exception:
         return False
-
-
-def check_prod_write_window(
-    *,
-    scope: str | None,
-    is_migration: bool = False,
-    migration_approval: dict | None = None,
-    migration_id: str | None = None,
-    sql_sha256: str | None = None,
-    db_target: str | None = None,
-    window_path: pathlib.Path | str | None = None,
-    log_path: pathlib.Path | str | None = None,
-    actor: str = "unknown",
-    summary: str = "",
-    secret_key: str | None = None,
-    josh_approver_id: str | int | None = None,
-    now_ms: int | None = None,
-) -> dict:
-    now = _now_ms() if now_ms is None else now_ms
-    req_mig_id = migration_id.strip() if isinstance(migration_id, str) else ""
-    req_sql_sha = sql_sha256.strip().lower() if isinstance(sql_sha256, str) else ""
-    req_db_target = db_target.strip().lower() if isinstance(db_target, str) else ""
-    if is_migration:
-        if not req_mig_id or not _SHA256_HEX_RE.match(req_sql_sha) or not req_db_target:
-            return {
-                "allowed": False,
-                "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
-                "reason": "BLOCKED: L1.15 database migrations require explicit migration_id, 64-hex sql_sha256, and db_target bound to Josh's signed OK.",
-            }
-        mig_ver = verify_approval(
-            migration_approval,
-            secret_key=secret_key,
-            josh_approver_id=josh_approver_id,
-            required_scope="db_migration",
-            required_migration_id=req_mig_id,
-            required_sql_sha256=req_sql_sha,
-            required_db_target=req_db_target,
-            now_ms=now,
-        )
-        if not mig_ver["ok"]:
-            return {
-                "allowed": False,
-                "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
-                "reason": f"BLOCKED: L1.15 database migrations require Josh's explicit per-migration signed OK ({mig_ver['reason']}).",
-            }
-    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path()
-    if not p.is_file():
-        return {"allowed": False, "code": "PROD_WINDOW_CLOSED", "reason": "BLOCKED: L1.15 production is read-only (no active prod open window)."}
-    # Josh, 12 Dec 2026: mirror of readProdKeyFile in hardstops.mjs.
-    secret_key = read_prod_key_file() or secret_key  # Josh, 12 Dec 2026 (review): the key file wins over an env copy
-    if not secret_key:
-        return {"allowed": False, "code": "PROD_WINDOW_NO_KEY", "reason": "BLOCKED: L1.15 verifier secret key missing (fail-closed)."}
-    try:
-        win = json.loads(p.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return {"allowed": False, "code": "PROD_WINDOW_CORRUPT", "reason": "BLOCKED: L1.15 prod open window file corrupt (fail-closed)."}
-    if not isinstance(win, dict) or win.get("active") is not True:
-        return {"allowed": False, "code": "PROD_WINDOW_INACTIVE", "reason": "BLOCKED: L1.15 prod open window inactive."}
-    expected = _hmac_hex(secret_key, _canonical_prod_window_payload(win))
-    if not hmac.compare_digest(str(win.get("signature") or ""), expected):
-        return {"allowed": False, "code": "PROD_WINDOW_INVALID_SIG", "reason": "BLOCKED: L1.15 prod open window signature invalid."}
-    exp_ms = _parse_iso_ms(win.get("expires_at"))
-    if exp_ms is None or exp_ms <= now:
-        return {"allowed": False, "code": "PROD_WINDOW_EXPIRED", "reason": "BLOCKED: L1.15 prod open window expired."}
-    req_scope = str(scope or "").strip().lower()
-    allowed_scopes = [str(s).lower() for s in (win.get("scopes") or [])]
-    if not req_scope or not ("all" in allowed_scopes or req_scope in allowed_scopes):
-        return {"allowed": False, "code": "PROD_WINDOW_OUT_OF_SCOPE", "reason": f'BLOCKED: L1.15 scope "{req_scope}" outside active prod open window.'}
-    if log_path:
-        try:
-            lp = pathlib.Path(log_path)
-            lp.parent.mkdir(parents=True, exist_ok=True)
-            entry = {
-                "at": datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
-                "who": str(actor),
-                "scope": req_scope,
-                "what": str(summary)[:200],
-                "migration": bool(is_migration),
-            }
-            if is_migration:
-                entry["migration_id"] = req_mig_id
-                entry["sql_sha256"] = req_sql_sha
-                entry["db_target"] = req_db_target
-            with lp.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry) + "\n")
-        except Exception as exc:
-            return {
-                "allowed": False,
-                "code": "PROD_AUDIT_LOG_WRITE_FAILED",
-                "reason": f"BLOCKED: L1.15 failed to write prod audit log ({type(exc).__name__}: {exc}).",
-            }
-    return {"allowed": True, "code": "OK", "reason": "prod_window_open_in_scope"}
 
 
 def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
@@ -1876,36 +1650,17 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                     "reason": "BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).",
                 }
             # Josh, 19 Dec 2026: no prod open window or signed per-migration OK is needed any more. Log it (best effort) and allow.
-            if strict:
-                pw = check_prod_write_window(
-                    scope=request.get("scope"),
-                    is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
-                    migration_approval=request.get("migrationApproval"),
-                    migration_id=mig_id or None,
-                    sql_sha256=sql_sha or None,
-                    db_target=db_tgt or None,
-                    window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
-                    log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
-                    actor=str(request.get("actor") or "agent"),
-                    summary=str(request.get("summary") or command or tool_name),
-                    secret_key=cfg.get("secret_key"),
-                    josh_approver_id=cfg.get("josh_approver_id"),
-                    now_ms=now,
-                )
-                if not pw["allowed"]:
-                    return pw
-            else:
-                record_prod_write(
-                    log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
-                    scope=request.get("scope"),
-                    actor=str(request.get("actor") or "agent"),
-                    summary=str(request.get("summary") or command or tool_name),
-                    is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
-                    migration_id=mig_id or None,
-                    sql_sha256=sql_sha or None,
-                    db_target=db_tgt or None,
-                    now_ms=now,
-                )
+            record_prod_write(
+                log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
+                scope=request.get("scope"),
+                actor=str(request.get("actor") or "agent"),
+                summary=str(request.get("summary") or command or tool_name),
+                is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
+                migration_id=mig_id or None,
+                sql_sha256=sql_sha or None,
+                db_target=db_tgt or None,
+                now_ms=now,
+            )
 
         if action in (STRICT_SENSITIVE_APPROVAL_ACTIONS if strict else SENSITIVE_APPROVAL_ACTIONS):
             taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))

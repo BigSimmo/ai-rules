@@ -30,7 +30,6 @@ const b64Utf16Le = s => Buffer.from(s, 'utf16le').toString('base64');
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'guard-bypasses-20261209-'));
 const emptyEstop = path.join(tmp, 'nonexistent-estop');
-const emptyProdOpen = path.join(tmp, 'nonexistent-prod-open.json');
 const prodLog = path.join(tmp, 'prod-writes.jsonl');
 const emptyGodmode = path.join(tmp, 'nonexistent-godmode.json');
 const inactiveHold = path.join(tmp, 'spend-hold-inactive.json');
@@ -62,7 +61,6 @@ function runAdapter(payload, { host = 'antigravity', activeSpendHold = false } =
       HERMES_HEADLESS_NO_ASK: '0',
       SHARED_GUARD_TEST: '1',
       SHARED_GUARD_ESTOP_PATH: emptyEstop,
-      SHARED_GUARD_PROD_OPEN_PATH: emptyProdOpen,
       SHARED_GUARD_PROD_LOG_PATH: prodLog,
       SHARED_GUARD_GODMODE_LOCK_PATH: emptyGodmode,
       SHARED_GUARD_SPEND_HOLD_PATH: activeSpendHold ? activeHold : inactiveHold,

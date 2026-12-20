@@ -1915,11 +1915,10 @@ function parseMcpServerTarget(mcpPayload, rawTool = '') {
   return { toolName, innerArgs, rawLower, server, target, targetRaw };
 }
 
-// Josh, 10 Dec 2026: production writes through MCP tool servers must respect the signed "prod open" window. This only CLASSIFIES a call
-// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops -> checkProdWriteWindow); it does not
-// read the window itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
-// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
-// needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
+// Josh, 10 Dec 2026: production writes through MCP tool servers are classified for the hardstops audit log (the signed "prod open" window was deleted, Josh 19 Dec 2026). This only CLASSIFIES a call
+// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops); it does not
+// decide anything itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
+// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration; the signed per-migration approval was deleted too, so it is logged like any other production write (the ask below still applies).
 const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
 const SUPABASE_READ_ALLOW_RE = /^(?:list_|get_|search_|read_|describe_|query_logs$)/i;
 const SUPABASE_SECRET_RE = /secret|credential|password|passwd|private[-_]?key|api[-_]?key/i;
@@ -3552,7 +3551,6 @@ if (isDirect) {
       );
       const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
-          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
           prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
           godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
           secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
@@ -3573,11 +3571,7 @@ if (isDirect) {
       // protected-delete check below (protectDecision) still asks, or refuses where no prompt can be shown.
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
-      // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
-      const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
-        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first. Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote \"<their exact words>\" --where \"<chat, time>\"` (at most 2h)."
-        : '';
-      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
       // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
       // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
       // Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; guardDecision itself skips
