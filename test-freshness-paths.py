@@ -17,6 +17,18 @@ class Paths(unittest.TestCase):
         paths={n.value for n in ast.walk(known) if isinstance(n,ast.Constant)}
         self.assertFalse({b['source'] for b in contract['blocks']}-paths)
 
+    def test_optional_openclaw_target_is_in_the_home_allowlist(self):
+        contract=json.loads(source.with_name('sync-contract.json').read_text('utf8'))
+        self.assertTrue(any(b['target']=='.openclaw/workspace/AGENTS.md' and b.get('optional') for b in contract['blocks']))
+        consts={n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and isinstance(n.value,str)}
+        self.assertIn('.openclaw/workspace/AGENTS.md',consts)
+
+    def test_optional_absent_target_is_skipped_before_read(self):
+        text=source.read_text('utf8')
+        self.assertIn("if optional and not os.path.lexists(path):",text)
+        self.assertLess(text.index("if optional and not os.path.lexists(path):"),
+                        text.index("body, marker = between(read(path)"))
+
     def test_selected_worktree_content_not_live_content(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout=Path(directory)/'isolated';checkout.mkdir()

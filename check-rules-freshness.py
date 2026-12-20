@@ -7,6 +7,7 @@ from pathlib import Path, PureWindowsPath
 import datetime
 import hashlib
 import json
+import os
 import sys
 import subprocess
 from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
@@ -168,7 +169,7 @@ try:
         'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
     known += [root / n for n in ['.github/workflows/root-budget.yml', 'ward_provider_reads.py', 'test_ward_provider_reads.py', 'ward-provider-read-adapter.mjs', 'approval_provenance.py', 'test_approval_binding.py', 'test_approval_provenance.py', 'native-memory-hook.py', 'test-native-provider-route.mjs', 'curated-memory/README.md', 'curated-memory/runtime/admission.py', 'curated-memory/runtime/api_backend.py', 'curated-memory/runtime/credential_store.py', 'curated-memory/runtime/guard.py', 'curated-memory/runtime/lifecycle.py', 'curated-memory/runtime/memory_ops.py', 'curated-memory/runtime/secure_setup.py', 'curated-memory/runtime/server.py', 'curated-memory/tests/test_bridge.py', 'curated-memory/tests/test_deadline.py', 'curated-memory/tests/test_recall_scope.py']]
-    known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
+    known += [home / n for n in ['.openclaw/workspace/AGENTS.md', '.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
         '.codex/AGENTS.md', '.codex/MEMORY.md',
         '.codex/skills/collaboration-policy/SKILL.md',
         '.codex/skills/finishing-a-development-branch/SKILL.md',
@@ -208,9 +209,12 @@ try:
 
     delivery = contract(root, read(root / 'sync-contract.json'))
     result.update(checked_contract_version=delivery['version'], expected_block_count=delivery['expected_block_count'], checked_block_count=len(delivery['blocks']), exclusions=['native loading and manual GUI adoption'])
-    blocks = [(r['target'], r['name'], r['source']) for r in delivery['blocks']]
-    for target, name, source in blocks:
+    blocks = [(r['target'], r['name'], r['source'], bool(r.get('optional'))) for r in delivery['blocks']]
+    for target, name, source, optional in blocks:
         path = home / target
+        if optional and not os.path.lexists(path):
+            result.setdefault('optional_targets_skipped', []).append({'path': str(path), 'name': name})
+            continue
         body, marker = between(read(path), ('<!-- BEGIN:' + name + ' ').encode(),
                                 ('<!-- END:' + name + ' -->').encode(), prefix=True)
         expected = expected_marker(name, source)
@@ -287,7 +291,7 @@ try:
     result['retired_paths'] = [{'path': p, 'absent_from_old_path': not Path(p).exists()} for p in retired]
     # Review old-path references only in known active native/global instructions.
     scan_paths = [root / 'global-rules.md', root / 'hard-lines.md', root / 'core.md', root / 'working-rules.md']
-    scan_paths += [home / t for t, _, _ in blocks] + [home / '.gemini/config/GEMINI.md', home / '.gemini/config/rules/josh-protection-notes.md']
+    scan_paths += [home / t for t, _, _, opt in blocks if not (opt and not os.path.lexists(home / t))] + [home / '.gemini/config/GEMINI.md', home / '.gemini/config/rules/josh-protection-notes.md']
     bad = []
     for path in set(scan_paths):
         text = read(path).decode('utf-8').replace('\\', '/').lower()
