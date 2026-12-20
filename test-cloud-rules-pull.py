@@ -892,5 +892,27 @@ class PullTests(unittest.TestCase):
         self.assertNotIn('synthetic-canary', r.stderr)
 
 
+    # ---------------------------------------------------------------- PR 706 review follow-up: token file modes
+    def test_group_or_world_readable_github_token_file_warns_without_the_value(self):
+        self.publish(); STUB['__auth'] = 'Bearer ghp_synthetic_mode_444'
+        tok = self.tmp / 'ghtoken'; tok.write_text('ghp_synthetic_mode_444\n')
+        for mode, warn in ((0o644, True), (0o640, True), (0o604, True), (0o600, False), (0o400, False)):
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            tok.chmod(mode)
+            r = self.run_sh(GITHUB_TOKEN_FILE=str(tok))
+            self.assertEqual(r.returncode, 0, (oct(mode), r.stderr)); self.assertEqual(self.receipt()['status'], 'installed', oct(mode))
+            self.assertEqual('group- or world-readable' in r.stderr, warn, (oct(mode), r.stderr))
+            if warn:
+                self.assertIn(f'{mode:o}', r.stderr); self.assertIn('GITHUB_TOKEN_FILE', r.stderr)
+            self.assertNotIn('ghp_synthetic_mode_444', r.stderr + r.stdout + json.dumps(self.receipt()))
+
+    def test_group_or_world_readable_canary_token_file_warns_without_the_value(self):
+        self.publish(); self.set_canary(crm.build(self.work)['manifest_sha256']); CANARY_STUB['require_auth'] = 'Bearer synthetic-canary-mode'
+        tok = self.tmp / 'ctok'; tok.write_text('synthetic-canary-mode\n'); tok.chmod(0o644)
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok)))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'installed')
+        self.assertIn('CLOUD_RULES_CANARY_TOKEN_FILE is group- or world-readable', r.stderr)
+        self.assertNotIn('synthetic-canary-mode', r.stderr + r.stdout + json.dumps(self.receipt()))
+
 if __name__ == '__main__':
     unittest.main()

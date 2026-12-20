@@ -66,7 +66,7 @@ Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `
 |---|---|---|
 | `CLOUD_RULES_UNIT_BUDGET` | 300 | Seconds the supervisor allows one run. Exit 78 unless `CLOUD_RULES_HEALTH_TIMEOUT` < budget - 60. The example unit sets `TimeoutStartSec` and this to the same value (health timeout + 180). If you raise the health timeout, raise both. |
 | `CLOUD_RULES_GIT_TIMEOUT` | 120 | Seconds for each git clone or fetch (`timeout -k 10`). Must be a whole number above 0 (exit 78). |
-| `GITHUB_TOKEN_FILE` | unset | Optional file holding a read-only GitHub token, used as `GITHUB_TOKEN` when that is not set (`GITHUB_TOKEN` wins). Keep it 0600. Sent to curl on stdin only, never in argv, the log or the receipt, and withheld from the health command. A missing, unreadable or empty file falls back to unauthenticated (60 API calls per hour per IP) with a log line; content with a quote, backslash or newline is exit 78. The Paperclip VM exhausts the unauthenticated limit, so set it there. |
+| `GITHUB_TOKEN_FILE` | unset | Optional file holding a read-only GitHub token, used as `GITHUB_TOKEN` when that is not set (`GITHUB_TOKEN` wins). Keep it 0600, owned by the pull user; a group- or world-readable token file (this one or the canary token file) logs a warning without the value and the run goes on. Sent to curl on stdin only, never in argv, the log or the receipt, and withheld from the health command. A missing, unreadable or empty file falls back to unauthenticated (60 API calls per hour per IP) with a log line; content with a quote, backslash or newline is exit 78. The Paperclip VM exhausts the unauthenticated limit, so set it there. |
 | `CLOUD_RULES_CANARY_MAX_WAIT_H` | 6 | Hours a `main`-ring host may wait on one manifest. Beyond it: exit 1, status `waiting-canary-overdue`. The first-seen time is kept in `$STATE/waiting-since` and restarts for a new manifest. |
 
 Configuration errors (exit 78, checked before any network call): non-numeric health timeout or budget, a health or git timeout of 0 (which `timeout` reads as no limit); health timeout too close to the budget; `CLOUD_RULES_RING=canary` without `CLOUD_RULES_HEALTH_CMD`; `CLOUD_RULES_RING=main` with no canary URL, a non-https URL (unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1`), a URL with no host, a bad port or a space, or a token file that is unreadable, empty or holds a quote, backslash or newline; `GITHUB_TOKEN` holding a quote, backslash or newline. `GITHUB_TOKEN` now reaches curl on stdin (`-K -`), never in the argument list, and is not passed to the health command.
@@ -172,14 +172,44 @@ Hermes Cloud and OpenClaw Cloud agents load rules from `SOUL.md`, which the pull
 ```
 soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md --dry-run   # show, write nothing
 soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md             # write; backup SOUL.md.ai-rules-bak-<n>
-soul-managed-block.py --soul SOUL.md --undo                                     # restore the newest backup (repeat to go further back)
+soul-managed-block.py --soul SOUL.md --undo                                     # put the block back from the newest backup (repeat to go further back)
 ```
 
-Each marker must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically with its mode kept, SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. Run it after the pull, for example `ExecStartPost=` in a drop-in for `ai-rules-cloud-pull.service`; it is not part of the pull's own roll-back. This is optional and off until a host runs it.
+A marker counts only on a line of its own (spaces or tabs around it are allowed), so a marker quoted in prose or a code span is ordinary text. Each marker line must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically through a new temp file in the same directory, keeping its mode, owner and group (owner and group are set back when the runner may, which root always may). A symlinked `SOUL.md` is refused: point `--soul` at the real file. SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. `--undo` puts only the managed block back to what the newest backup held and keeps the text outside the block as it is now, so edits made after the update survive; it first copies the current file to `SOUL.md.ai-rules-pre-undo-<n>` (newest 10 kept). When the newest backup had no block (the `--append-if-missing` run), `--undo` removes the appended block. This is optional and off until a host runs it, and it is not part of the pull's own roll-back.
+
+Do not add it to the pull unit as `ExecStartPost=`: that unit runs as `ai-rules` with `ProtectHome=true`, `ProtectSystem=strict` and write access only to `/opt/ai-rules` and `/var/lib/ai-rules-cloud`, so it cannot write a `SOUL.md` in the agent's home. Give it a separate oneshot unit and timer that runs as the user who owns `SOUL.md` (or as root, which keeps the file's owner and group). It needs to read `/opt/ai-rules/core.md` and the script, and to write the directory that holds `SOUL.md`, because the temp file, backups and pre-undo copies are made next to it. For example, after `install -m 0755 scripts/soul-managed-block.py /usr/local/bin/soul-managed-block`:
+
+```
+# /etc/systemd/system/ai-rules-soul-block.service
+[Unit]
+Description=Write the installed ai-rules core.md into the agent's SOUL.md managed block
+After=ai-rules-cloud-pull.service
+
+[Service]
+Type=oneshot
+# the user who owns SOUL.md (or root, which keeps the file's owner and group)
+User=<agent user>
+ExecStart=/usr/local/bin/soul-managed-block --soul <dir>/SOUL.md --source /opt/ai-rules/core.md
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=<dir>
+PrivateTmp=true
+NoNewPrivileges=true
+
+# /etc/systemd/system/ai-rules-soul-block.timer
+[Timer]
+OnCalendar=*:07/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Run the timer a few minutes after the pull timer, check the first run with `--dry-run`, and keep `--undo` as the one-step undo.
 
 ### Placing token files without recording the value
 
-All three token files (`GITHUB_TOKEN_FILE`, `CLOUD_RULES_CANARY_TOKEN_FILE`, `RULES_REPORT_TOKEN_FILE`) are read from disk and never taken from a command line. OpenClaw Cloud's command tool records its input, so a command that contains the token would put it in a job record. This repo has found no OpenClaw route that avoids that: do not send the value through that tool. Place each file from a session on the host that is not recorded (for example `install -m 0600 /dev/stdin /etc/ai-rules-cloud/canary-token`, typed at the console), or from a host secret store if the host provides one that writes a file; whether OpenClaw Cloud has such a store is not known from here.
+All three token files (`GITHUB_TOKEN_FILE`, `CLOUD_RULES_CANARY_TOKEN_FILE`, `RULES_REPORT_TOKEN_FILE`) are read from disk and never taken from a command line. OpenClaw Cloud's command tool records its input, so a command that contains the token would put it in a job record. This repo has found no OpenClaw route that avoids that: do not send the value through that tool. Place each file from a session on the host that is not recorded (for example `install -o ai-rules -g ai-rules -m 0600 /dev/stdin /etc/ai-rules-cloud/canary-token`, typed at the console; the file must be owned by the user that reads it: `ai-rules` for the pull's `GITHUB_TOKEN_FILE` and canary token, the agent user for `RULES_REPORT_TOKEN_FILE`, or a root-owned 0600 file is unreadable and the pull fails with exit 78 for the canary token or quietly runs unauthenticated for the GitHub token), or from a host secret store if the host provides one that writes a file; whether OpenClaw Cloud has such a store is not known from here.
 
 ## Not solved by this repo
 

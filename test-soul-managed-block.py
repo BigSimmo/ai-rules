@@ -94,12 +94,95 @@ class SoulTests(unittest.TestCase):
             r = self.apply(); self.assertEqual(r.returncode, 1, (label, r.stderr)); self.assertEqual(self.soul.read_bytes(), before, label)
         r = self.run_py('--soul', str(self.soul), '--source', str(self.tmp / 'missing.md')); self.assertEqual(r.returncode, 1)
 
-    def test_file_mode_is_kept_and_a_symlinked_soul_is_followed(self):
+    def test_file_mode_is_kept_and_a_symlinked_soul_is_refused(self):
         self.soul.chmod(0o640); self.apply(); self.assertEqual(self.soul.stat().st_mode & 0o777, 0o640)
-        real = self.tmp / 'real.md'; real.write_text(f'{BEGIN}\nold\n{END}\n')
+        self.assertEqual(self.backups()[0].stat().st_mode & 0o777, 0o640)
+        real = self.tmp / 'real.md'; real.write_text(f'{BEGIN}\nold\n{END}\n'); before = real.read_bytes()
         link = self.tmp / 'link.md'; link.symlink_to(real)
-        r = self.run_py('--soul', str(link), '--source', str(self.src)); self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(link.is_symlink()); self.assertIn('synthetic rule line 1', real.read_text())
+        r = self.run_py('--soul', str(link), '--source', str(self.src)); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('symlink', r.stderr)
+        self.assertTrue(link.is_symlink()); self.assertEqual(real.read_bytes(), before)
+        self.assertEqual(list(self.tmp.glob('real.md.ai-rules-bak-*')), [])
+        r = self.run_py('--soul', str(link), '--undo'); self.assertEqual(r.returncode, 1, r.stderr)
+
+    # ---------------------------------------------------------------- PR 706 review follow-ups
+    def test_undo_keeps_edits_made_outside_the_block_and_keeps_a_copy(self):
+        self.apply()
+        edited = self.soul.read_text().replace('Hand-written persona text.', 'Hand-written persona text, edited later.') + '\nline added after update\n'
+        self.soul.write_text(edited)
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.soul.read_text()
+        self.assertIn('edited later', text); self.assertIn('line added after update', text)
+        self.assertIn(f'{BEGIN}\nold block text\n{END}', text); self.assertNotIn('synthetic rule', text)
+        keeps = sorted(self.tmp.glob('SOUL.md.ai-rules-pre-undo-*'))
+        self.assertEqual(len(keeps), 1); self.assertEqual(keeps[0].read_text(), edited)
+        self.assertEqual(self.backups(), [])
+
+    def test_undo_after_append_removes_the_appended_block_only(self):
+        self.soul.write_text('# Soul\nno markers here\n'); original = self.soul.read_bytes()
+        r = self.apply('--append-if-missing'); self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_bytes(), original)
+        self.soul.write_text('# Soul\nno markers here\n'); self.apply('--append-if-missing')
+        self.soul.write_text('# Soul edited\n' + self.soul.read_text().split('\n', 1)[1])
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), '# Soul edited\nno markers here\n')
+
+    def test_undo_refuses_when_the_current_block_is_broken(self):
+        self.apply(); self.soul.write_text('# Soul\nmarkers removed by hand\n'); before = self.soul.read_bytes()
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.soul.read_bytes(), before); self.assertEqual(len(self.backups()), 1)
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0, 'needs root to hand a file to another owner')
+    def test_owner_and_group_are_kept_when_run_as_root(self):
+        self.soul.chmod(0o644); os.chown(self.soul, 65534, 65534)
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        for p in (self.soul, self.backups()[0]):
+            st = p.stat(); self.assertEqual((st.st_uid, st.st_gid, st.st_mode & 0o777), (65534, 65534, 0o644), p.name)
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        for p in [self.soul, *self.tmp.glob('SOUL.md.ai-rules-pre-undo-*')]:
+            st = p.stat(); self.assertEqual((st.st_uid, st.st_gid), (65534, 65534), p.name)
+
+    def test_owner_change_is_attempted_and_a_refusal_is_silent(self):
+        # in-process, so it runs without root: fchown raising PermissionError must not stop the write
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location('smb', PY); smb = importlib.util.module_from_spec(spec); spec.loader.exec_module(smb)
+        st = os.stat(self.soul)
+        fake = os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.geteuid() + 1, os.getegid() + 1,
+                               st.st_size, st.st_atime, st.st_mtime, st.st_ctime))
+        calls = []
+        def deny(fd, uid, gid):
+            calls.append((uid, gid)); raise PermissionError(1, 'Operation not permitted')
+        with mock.patch.object(smb.os, 'fchown', deny):
+            smb.write_atomic(str(self.soul), b'new bytes\n', fake)
+        self.assertEqual(calls, [(os.geteuid() + 1, os.getegid() + 1)])
+        self.assertEqual(self.soul.read_bytes(), b'new bytes\n')
+        self.assertEqual(list(self.tmp.glob('.SOUL.md.ai-rules-tmp-*')), [])
+
+    def test_temp_file_is_new_and_never_written_through_a_planted_symlink(self):
+        victim = self.tmp / 'victim'; victim.write_text('do not touch\n')
+        for pid_guess in range(os.getpid(), os.getpid() + 50):  # the old predictable names
+            (self.tmp / f'SOUL.md.ai-rules-tmp-{pid_guess}').symlink_to(victim)
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(victim.read_text(), 'do not touch\n')
+        self.assertIn('synthetic rule line 1', self.soul.read_text()); self.assertFalse(self.soul.is_symlink())
+        self.assertEqual(list(self.tmp.glob('.SOUL.md.ai-rules-tmp-*')), [])
+
+    def test_markers_count_only_on_their_own_lines(self):
+        prose = f'# Soul\nThe block sits between `{BEGIN}` and `{END}` lines.\n'
+        self.soul.write_text(prose + f'  {BEGIN}  \nold\n\t{END}\ntail\n')
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), prose + f'  {BEGIN}  \nsynthetic rule line 1\nsynthetic rule line 2\n\t{END}\ntail\n')
+        # quoted markers alone are not a block: refused as missing (3), and --append-if-missing adds a real one
+        self.soul.write_text(prose); before = self.soul.read_bytes()
+        r = self.apply(); self.assertEqual(r.returncode, 3, r.stderr); self.assertEqual(self.soul.read_bytes(), before)
+        r = self.apply('--append-if-missing'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.soul.read_text().startswith(prose))
+        # a marker with other text on its line does not count either
+        self.soul.write_text(f'note {BEGIN}\n{BEGIN}\nold\n{END} trailing words\n{END}\n')
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), f'note {BEGIN}\n{BEGIN}\nsynthetic rule line 1\nsynthetic rule line 2\n{END}\n')
 
     def test_crlf_files_keep_their_line_endings_outside_the_block(self):
         self.soul.write_bytes(f'# Soul\r\n{BEGIN}\r\nold\r\n{END}\r\nafter\r\n'.encode())

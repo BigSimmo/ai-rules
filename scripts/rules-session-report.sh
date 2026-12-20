@@ -20,7 +20,8 @@
 # falling back to this checkout's copy only when the loaded dir has none.
 # Hook mode (--hook): for an agent's own session-start hook or per-session job, so the report comes from a live
 #   session. Reads RULES_REPORT_URL, RULES_REPORT_TOKEN_FILE (a path, never the token) and RULES_REPORT_HOST from
-#   $RULES_REPORT_CONF (default /etc/ai-rules-cloud/report.conf, sourced as shell, optional), sets the session start to
+#   $RULES_REPORT_CONF (default /etc/ai-rules-cloud/report.conf, sourced as shell without exporting, optional; only
+#   the settings listed above are passed on to the report), sets the session start to
 #   now, gives the report 45 s, and ALWAYS exits 0 so a hub or network fault never blocks the agent's session.
 #   Failures are logged ("session continues") and nothing is sent. Do not run it from a timer outside an agent session.
 # Exit: 0 report accepted (2xx); 2 receipt missing, unreadable or without a commit yet (nothing sent); 1 any other failure.
@@ -31,7 +32,14 @@ if [ "${1:-}" = --hook ]; then
   shift
   CONF="${RULES_REPORT_CONF:-/etc/ai-rules-cloud/report.conf}"
   # shellcheck disable=SC1090
-  if [ -f "$CONF" ]; then set -a; . "$CONF"; set +a; else log "hook: no conf at $CONF; using the environment"; fi
+  # sourced without set -a: only the settings this script reads are exported to the report run, so anything
+  # else in the conf (a token pasted there by mistake, say) never reaches python3 or curl through the environment
+  if [ -f "$CONF" ]; then . "$CONF"; else log "hook: no conf at $CONF; using the environment"; fi
+  for _v in RULES_REPORT_URL RULES_REPORT_TOKEN_FILE RULES_REPORT_HOST CLOUD_RULES_STATE RULES_LOADED_DIR \
+            CLOUD_RULES_TARGET_DIR RULES_REPORT_ALLOW_HTTP RULES_SESSION_STARTED_UTC; do
+    [ -z "${!_v+x}" ] || export "${_v?}"
+  done
+  unset _v
   [ -n "${RULES_SESSION_STARTED_UTC:-}" ] || RULES_SESSION_STARTED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   export RULES_SESSION_STARTED_UTC
   timeout -k 5 45 bash "${BASH_SOURCE[0]}" "$@"; hrc=$?
@@ -92,6 +100,10 @@ rc=$?
 [ "$rc" = 0 ] || { log "pull receipt at $RECEIPT has no valid commit, status and hold; nothing sent"; exit 2; }
 
 [ -r "$TOKEN_FILE" ] || { log "token file is not readable"; exit 1; }
+# warn (never the value) when the token file can be read by its group or by everyone; the report still goes
+_m="$(stat -c %a -- "$TOKEN_FILE" 2>/dev/null || stat -f %Lp -- "$TOKEN_FILE" 2>/dev/null)" || _m=""
+case "$_m" in ""|*[!0-7]*) ;; *) [ $((8#$_m & 8#044)) -eq 0 ] \
+  || log "WARNING: RULES_REPORT_TOKEN_FILE is group- or world-readable (mode $_m); keep it 0600, owned by the agent user" ;; esac
 _RPT_TOK="$(cat "$TOKEN_FILE")"  # shell-local, never exported; trailing newlines are stripped
 case "$_RPT_TOK" in
   ""|*\"*|*\\*|*$'\n'*|*$'\r'*) unset _RPT_TOK; log "token is empty or contains a quote, backslash or newline; nothing sent"; exit 1 ;;

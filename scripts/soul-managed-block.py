@@ -2,26 +2,41 @@
 """Write the installed rules into the managed block of a host's SOUL.md, and nothing else.
 
   soul-managed-block.py --soul FILE --source FILE [--dry-run] [--append-if-missing]
-  soul-managed-block.py --soul FILE --undo
+  soul-managed-block.py --soul FILE --undo [--dry-run]
 
 Only the bytes between the two marker lines change:
   <!-- BEGIN ai-rules managed block -->  ...  <!-- END ai-rules managed block -->
-Each marker must appear exactly once, BEGIN before END. Everything outside is kept byte for byte.
-A missing marker pair is refused (exit 3) unless --append-if-missing is given, which appends a new block
-at the end of the file (and only when neither marker is present). A changed file is first copied to
-<FILE>.ai-rules-bak-<10-digit sequence>; the newest 10 are kept. --undo restores the newest backup and
-removes it, so repeating it steps further back; no backup exits 66. A no-change run writes nothing.
-The file is replaced atomically with its mode kept; a symlink is followed. SOUL.md must already exist.
+A marker counts only on a line of its own (spaces or tabs around it are allowed); a marker quoted inside other
+text is ordinary text. Each marker line must appear exactly once, BEGIN before END. Everything outside is kept
+byte for byte. A missing marker pair is refused (exit 3) unless --append-if-missing is given, which appends a new
+block at the end of the file (and only when neither marker line is present). A changed file is first copied to
+<FILE>.ai-rules-bak-<10-digit sequence>; the newest 10 are kept.
+--undo puts the managed block back to what it held in the newest backup and removes that backup, so repeating it
+steps further back; text outside the block is kept as it is now (edits made after the update survive). Before it
+writes, the current file is copied to <FILE>.ai-rules-pre-undo-<10-digit sequence> (newest 10 kept). When the
+newest backup had no block (the run that appended it), --undo removes the appended block. No backup exits 66.
+A no-change run writes nothing. The file is replaced atomically through a new temp file in the same directory,
+keeping its mode, owner and group (the owner and group are set back when the runner may; otherwise they are left
+as the runner's). A symlinked SOUL.md is refused, and SOUL.md must already exist.
 Exit: 0 ok / unchanged / dry run, 1 refused or failed, 3 markers missing, 64 usage, 66 no backup.
 """
 import argparse
 import os
 import re
 import sys
+import tempfile
 
 BEGIN = b'<!-- BEGIN ai-rules managed block -->'
 END = b'<!-- END ai-rules managed block -->'
 KEEP = 10
+
+
+def marker_re(marker):
+    # a whole line: optional spaces/tabs, the marker, optional spaces/tabs, optional CR, then end of line
+    return re.compile(rb'^[ \t]*' + re.escape(marker) + rb'[ \t]*(\r?)$', re.M)
+
+
+BEGIN_RE, END_RE = marker_re(BEGIN), marker_re(END)
 
 
 def die(msg, code=1):
@@ -29,46 +44,111 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def backups(real):
+def numbered(real, tag):
     d, base = os.path.split(real)
-    pat = re.compile(re.escape(base) + r'\.ai-rules-bak-(\d{10})$')
-    found = sorted((int(m.group(1)), os.path.join(d, n)) for n in os.listdir(d) if (m := pat.match(n)))
-    return found
+    pat = re.compile(re.escape(base) + r'\.' + re.escape(tag) + r'-(\d{10})$')
+    return sorted((int(m.group(1)), os.path.join(d, n)) for n in os.listdir(d) if (m := pat.match(n)))
 
 
-def write_atomic(real, data, mode):
-    tmp = f'{real}.ai-rules-tmp-{os.getpid()}'
+def backups(real):
+    return numbered(real, 'ai-rules-bak')
+
+
+def next_name(real, tag):
+    found = numbered(real, tag)
+    n = found[-1][0] + 1 if found else 1
+    return f'{real}.{tag}-{n:010d}'
+
+
+def prune(real, tag):
+    for _, old in numbered(real, tag)[:-KEEP]:
+        os.unlink(old)
+
+
+def write_atomic(real, data, st):
+    """Write data to a new temp file next to real (O_EXCL, never through a symlink), give it real's mode,
+    owner and group where allowed, then rename it over real."""
+    d, base = os.path.split(real)
     try:
-        with open(tmp, 'wb') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)
+        fd, tmp = tempfile.mkstemp(prefix=f'.{base}.ai-rules-tmp-', dir=d)
     except OSError as e:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
         die(f'cannot write {real}: {e.strerror}')
+    try:
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+                f.flush()
+                if (st.st_uid, st.st_gid) != (os.geteuid(), os.getegid()):
+                    try:
+                        os.fchown(f.fileno(), st.st_uid, st.st_gid)
+                    except (PermissionError, AttributeError):
+                        pass  # not permitted (not root): the file stays the runner's
+                os.fchmod(f.fileno(), st.st_mode & 0o7777)
+                os.fsync(f.fileno())
+            os.replace(tmp, real)
+        except OSError as e:
+            die(f'cannot write {real}: {e.strerror}')
+    finally:
+        if os.path.lexists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def find_block(data):
+    """Return (begin_match, end_match), or None when neither marker line is present. Dies on a broken layout."""
+    bs, es = list(BEGIN_RE.finditer(data)), list(END_RE.finditer(data))
+    if not bs and not es:
+        return None
+    if len(bs) != 1 or len(es) != 1:
+        die(f'expected exactly one BEGIN and one END marker line, found {len(bs)} and {len(es)}; file left untouched')
+    if es[0].start() < bs[0].start():
+        die('END marker comes before BEGIN marker; file left untouched')
+    return bs[0], es[0]
+
+
+def inner_span(data, mb, me):
+    """Byte span of the block's content: from just after the BEGIN line's newline to the start of the END line."""
+    return mb.end() + 1, me.start()
 
 
 def build(data, body, append):
-    nb, ne = data.count(BEGIN), data.count(END)
-    if nb == 0 and ne == 0:
+    found = find_block(data)
+    if found is None:
         if not append:
             die('no managed block markers in the file; add them or use --append-if-missing', 3)
         nl = b'\r\n' if b'\r\n' in data else b'\n'
         sep = b'' if not data or data.endswith(b'\n') else nl
         block = BEGIN + nl + body.replace(b'\n', nl) + nl + END + nl
         return data + sep + (nl if data else b'') + block
-    if nb != 1 or ne != 1:
-        die(f'expected exactly one BEGIN and one END marker, found {nb} and {ne}; file left untouched')
-    b, e = data.index(BEGIN), data.index(END)
-    if e < b:
-        die('END marker comes before BEGIN marker; file left untouched')
-    nl = b'\r\n' if data[b + len(BEGIN):b + len(BEGIN) + 2] == b'\r\n' else b'\n'
-    return data[:b + len(BEGIN)] + nl + body.replace(b'\n', nl) + nl + data[e:]
+    mb, me = found
+    nl = b'\r\n' if mb.group(1) else b'\n'
+    return data[:mb.start(1)] + nl + body.replace(b'\n', nl) + nl + data[me.start():]
+
+
+def undo_content(current, previous):
+    """The current file with its managed block put back to what `previous` (a backup) held."""
+    cur = find_block(current)
+    if cur is None:
+        die('the current file has no managed block to put back; restore by hand from the backup if needed')
+    prev = find_block(previous)
+    if prev is None:
+        # the backup predates the block (--append-if-missing added it): remove the block lines
+        mb, me = cur
+        start = mb.start()
+        end_line_end = current.find(b'\n', me.end())
+        end = len(current) if end_line_end < 0 else end_line_end + 1
+        head, tail = current[:start], current[end:]
+        # drop the one blank line the append put before the block
+        for nl in (b'\r\n', b'\n'):
+            if head.endswith(nl + nl):
+                head = head[:-len(nl)]
+                break
+        return head + tail
+    ps, pe = inner_span(previous, *prev)
+    cs, ce = inner_span(current, *cur)
+    return current[:cs] + previous[ps:pe] + current[ce:]
 
 
 def main():
@@ -82,24 +162,37 @@ def main():
         a = ap.parse_args()
     except SystemExit as e:
         sys.exit(64 if e.code else 0)
+    if os.path.islink(a.soul):
+        die(f'{a.soul} is a symlink; refusing (point --soul at the real file)')
     if not os.path.isfile(a.soul):
         die(f'{a.soul} does not exist; it is never created')
     real = os.path.realpath(a.soul)
-    mode = os.stat(real).st_mode & 0o7777
+    st = os.stat(real)
 
     if a.undo:
         found = backups(real)
         if not found:
             die('no backup to restore', 66)
         _, newest = found[-1]
-        if a.dry_run:
-            print(f'would restore {real} from {os.path.basename(newest)} and delete that backup (dry run, nothing written)')
-            return
         with open(newest, 'rb') as f:
-            old = f.read()
-        write_atomic(real, old, mode)
+            previous = f.read()
+        with open(real, 'rb') as f:
+            current = f.read()
+        new = undo_content(current, previous)
+        if a.dry_run:
+            print(f'would restore the managed block in {real} from {os.path.basename(newest)}, keep text outside it, '
+                  f'and delete that backup (dry run, nothing written)')
+            return
+        if new != current:
+            keep = next_name(real, 'ai-rules-pre-undo')
+            write_atomic(keep, current, st)
+            write_atomic(real, new, st)
+            prune(real, 'ai-rules-pre-undo')
+            note = f'; previous file kept as {os.path.basename(keep)}'
+        else:
+            note = '; the block already matched, nothing written'
         os.unlink(newest)
-        print(f'restored {real} from {os.path.basename(newest)}')
+        print(f'restored the managed block in {real} from {os.path.basename(newest)}{note}')
         return
 
     if not a.source:
@@ -123,13 +216,10 @@ def main():
     if a.dry_run:
         print(f'would change {real}: {len(data)} -> {len(new)} bytes, only the managed block (dry run, nothing written)')
         return
-    found = backups(real)
-    n = found[-1][0] + 1 if found else 1
-    bak = f'{real}.ai-rules-bak-{n:010d}'
-    write_atomic(bak, data, mode)
-    write_atomic(real, new, mode)
-    for _, old in backups(real)[:-KEEP]:
-        os.unlink(old)
+    bak = next_name(real, 'ai-rules-bak')
+    write_atomic(bak, data, st)
+    write_atomic(real, new, st)
+    prune(real, 'ai-rules-bak')
     print(f'updated managed block in {real}; backup {os.path.basename(bak)}; undo: --undo')
 
 
