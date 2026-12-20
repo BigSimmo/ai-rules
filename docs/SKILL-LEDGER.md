@@ -76,7 +76,10 @@ Three layers, all existing or added here, no new watcher:
 
 1. **Source vs installed copies:** `sync.sh --check` (run by the daily rules
    check) compares every delivered `SKILL.md` with the repository. A copy an
-   agent edited in place is reported as a CONFLICT and never overwritten.
+   agent edited in place is reported as a CONFLICT and never overwritten. A skill
+   renamed in `skills-contract.json` lists its old names under `legacy_names`,
+   so a copy left by the old name is upgraded instead of reported as a conflict
+   (for example `remember` replaces `remember-codex` and `remember-openclaw`).
 2. **Ledger health:** `scripts/skill_ledger.py check` fails CI on invalid
    frontmatter, bad names, unknown agents, missing sources, upload-unsafe keys,
    and any secret or patient-data match. It warns on missing owner/version,

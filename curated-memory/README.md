@@ -40,6 +40,17 @@ or HTTP workers, and does not retry uncertain delivery. Complete responses
 survive worker teardown stalls. Transport bounds do not prove a hard native
 whole-hook timer including OS/process/filesystem/SQLite delays.
 
+Saves pass the one shared patient filter (`patient_filter.py` in the repository root,
+found beside the runtime or in the fixed ai-rules folders). A UMRN or MRN next to a
+likely patient name is masked and the save goes ahead; if masking cannot clear it,
+nothing is saved, and a missing filter refuses every save. The upload secret check no
+longer blocks clinical wording or role markers; real secrets stay blocked.
+
+`pilot_search.py` is a read-only lookup for the twelve-record Supermemory pilot and
+never accepts chat text. `remember_session.py` prints only the current Codex
+conversation's locally verified privacy mode. `codex-native-mode/` holds the pilot-only
+Windows mode guard (see its own README); it is not the global Codex lifecycle policy.
+
 Offline checks:
 
 ```text
