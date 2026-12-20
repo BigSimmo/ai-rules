@@ -166,6 +166,7 @@ class Report:
     held_origins: set[str] = field(default_factory=set)        # catalogue ids refused only by the new tier tightening (B2 on public): held
     josh_hold_origins: set[str] = field(default_factory=set)   # catalogue ids josh holds as they are (hold_doc_ids_file): never uploaded, never deleted
     josh_hold_keys: set[str] = field(default_factory=set)
+    label_conflicts_resolved: int = 0                          # documents whose labels disagreed: the more private label was used
     generation: str = ""                                       # clinical catalogue generation folder used this run ("" = the root itself)
     warnings: list[str] = field(default_factory=list)
     refreshed: int = 0                                         # unchanged items re-sent this run to add metadata
@@ -247,6 +248,8 @@ BUCKET_NAMES = ["privacy_bucket", "bucket"]
 DEFAULT_LABEL_FILES = [{"path": "http_manifest_cache.json", "records": "scan_index"},
                        {"path": "diffs/manifest_prev.json", "records": "documents"}]
 PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
+# Label files the pipeline writes only at the catalogue root (beside generations\), never into a generation folder.
+ROOT_ONLY_LABEL_FILES = ("diffs/manifest_prev.json",)
 
 
 def _phi_zero(v: Any) -> bool:
@@ -388,14 +391,16 @@ def admission_metadata(record: Any) -> dict[str, str]:
     return {SCREENING_FIELD: enc} if enc else {}
 
 
-def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str | None):
+def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str | None,
+                     fallback_root: Path | None = None):
     """Privacy labels per document, from every place the clinical RAG keeps them.
 
     Sources, each used when present: the catalogue's documents table, the router (guidelines_router.json, one entry
     per document), the pipeline's scan manifests (label_files, default http_manifest_cache.json scan_index and
     diffs/manifest_prev.json documents) and the chunk store (guidelines_chunks.parquet, one row per chunk). A document's labels are the union
     of all of them, so one BUCKET_3 chunk, or one non-zero phi_flags anywhere, refuses the whole document.
-    Returns ({doc_id: (set of buckets, list of phi values)}, [names of the sources read]).
+    A root-only label file (ROOT_ONLY_LABEL_FILES) is looked up in `root` (the generation folder) first, then in
+    `fallback_root` (the catalogue root). Returns ({doc_id: (set of buckets, list of phi values)}, [names of the sources read]).
     If the chunk store exists it MUST be read (pyarrow needed): this fails closed rather than skip it.
     """
     labels: dict[str, tuple[set[str], list[Any]]] = {}
@@ -439,6 +444,9 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
     # A record flagged bad, with phi hits, or not cloud-eligible counts as a non-zero phi_flags.
     for lf in src.get("label_files", DEFAULT_LABEL_FILES):
         path = root / lf["path"]
+        if (not _io(path).is_file() and fallback_root is not None and lf["path"] in ROOT_ONLY_LABEL_FILES
+                and _io(fallback_root / lf["path"]).is_file()):
+            path = fallback_root / lf["path"]
         if not _io(path).is_file():
             continue
         data = json.loads(_io(path).read_text(encoding="utf-8"))
@@ -571,7 +579,7 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
     # Every label file the root still has must also be in the generation, or the run would silently lose a screening source.
     names = [src.get("router", "guidelines_router.json"), src.get("chunks", "guidelines_chunks.parquet")]
     names += [lf["path"] for lf in src.get("label_files", DEFAULT_LABEL_FILES)]
-    missing = [n for n in names if _io(root / n).is_file() and not _io(gen / n).is_file()]
+    missing = [n for n in names if _io(root / n).is_file() and not _io(gen / n).is_file() and n not in ROOT_ONLY_LABEL_FILES]
     if missing:
         raise FailClosed("Newest clinical generation lacks label files the root has: " + ", ".join(missing))
     return gen
@@ -737,7 +745,24 @@ def source_folder_check(root: Path, src: dict[str, Any], con: Any, dcols: list[s
     return check
 
 
-def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False):
+def resolve_label_conflict(buckets: set[str]) -> tuple[set[str], bool]:
+    """Several labels for one document: keep only the most restrictive (higher BUCKET_n = more private), never a lower one.
+    Resolved only when every label is a recognised BUCKET_1/2/3 label; a blank or unknown label (missing, mismatched record,
+    garbage) stays as it is so may_publish refuses the document. Returns (labels, whether a conflict was resolved)."""
+    if len(buckets) < 2 or "" in buckets:
+        return buckets, False
+    tiers = {}
+    for b in buckets:
+        m = _TIER.match(b.upper())
+        if not m:
+            return buckets, False
+        tiers[b] = int(m.group(1))
+    top = max(tiers.values())
+    return {sorted(b for b, t in tiers.items() if t == top)[0]}, True
+
+
+def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
+                        label_fallback_root: Path | None = None):
     """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
 
     This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
@@ -768,7 +793,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             raise FailClosed(
                 "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
                 + " | parent_sections columns: " + ", ".join(pcols))
-        labels, used = rag_store_labels(root, src, con, dcols, d_id)
+        labels, used = rag_store_labels(root, src, con, dcols, d_id, label_fallback_root)
         # Fail closed whatever patient_match says: with no bucket labels, or no phi_flags values, anywhere, every
         # clinical row is refused (the run stops, nothing is sent or deleted) and the count says how many.
         n_docs = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
@@ -801,7 +826,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 report.guarded_origins.add(did)
                 return False
             buckets, phis = labels.get(did, (set(), []))
-            record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
+            resolved, was_conflict = resolve_label_conflict(buckets)
+            if was_conflict:
+                report.label_conflicts_resolved += 1
+            record = {"buckets": sorted(resolved), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)
                 if ok_:  # the config's allowed_buckets can only narrow what may_publish admits (also in the hard check, A4)
@@ -1188,6 +1216,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         configured, root = root, root.resolve()
         if kind == "rag_store":
             gen = latest_generation(root, src)
+            catalogue_root = root
             if gen is not None:
                 seen_gens = state.setdefault("clinical_generations", {})
                 if seen_gens.get(rid, "") > gen.name:
@@ -1195,7 +1224,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 seen_gens[rid] = gen.name
                 root = gen.resolve()
                 report.generation = gen.name
-            for did, title, text in rag_store_documents(root, src, report, route, grant):
+            for did, title, text in rag_store_documents(root, src, report, route, grant, catalogue_root if gen is not None else None):
                 if limit is not None and len(keep) >= limit:
                     break
                 report.seen += 1
@@ -1641,6 +1670,7 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "included_by_source": report.included,
         "clinical_label_sources": report.label_sources,
         "clinical_generation": report.generation,
+        "label_conflicts_resolved": report.label_conflicts_resolved,
         "held_by_josh_in_cloud": len(report.josh_hold_keys),
         "redacted_documents": report.redacted,
         "skipped_by_reason": report.skipped,
