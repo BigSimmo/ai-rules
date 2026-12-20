@@ -40,10 +40,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     targets = {}
+    optional = set()
     for row in contract(root)['blocks']:
         block, src, dest = row['name'], row['source'], '$HOME/' + row['target']
         if block not in ON_DEMAND_BLOCKS:
             targets.setdefault(dest, []).append(src)
+            if row.get('optional') is True:
+                optional.add(dest)
     if not targets:
         sys.exit("check-root-budget: no sync.sh targets parsed; refusing to pass")
 
@@ -58,6 +61,9 @@ def main(argv=None):
             rel = dest.removeprefix('$HOME/')
             p = home / rel
             if not p.is_file():
+                if dest in optional:
+                    print(f"SKIP       - / {BUDGET} [installed] {dest} (optional target, file not found)")
+                    continue
                 missing.append(f"[installed] {dest}")
             else:
                 rows[f"[installed] {dest}"] = expanded_len(p)
