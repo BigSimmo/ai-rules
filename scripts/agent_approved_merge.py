@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
-APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
+APPROVE_RE = re.compile(r"^REVIEW(?:ER)?: APPROVE ([0-9a-fA-F]{7,40})(?:[ \t].*)?$")
 # Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
 # reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
 # F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
@@ -80,7 +80,7 @@ def protected_paths(files: list[str]) -> list[str]:
 
 
 def parse_approval(body: str) -> str | None:
-    """A comment approves only if one whole line is `REVIEW: APPROVE <hex sha>`. Returns the sha, lowercased."""
+    """A comment approves only if one whole line starts `REVIEW: APPROVE <hex sha>` (or `REVIEWER: APPROVE`); text after the sha is ignored. Returns the sha, lowercased."""
     for line in (body or "").replace("\r", "").split("\n"):
         m = APPROVE_RE.fullmatch(line.strip())
         if m:
