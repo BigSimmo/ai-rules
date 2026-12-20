@@ -254,6 +254,50 @@ function receiptReasonCode(message) {
   return 'guard_policy';
 }
 
+// B3 safety (F99 blast radius, F41 reading-only profile, F133 clinical lane). WARN by default: these only report (stderr + a
+// receipt line) and add protection; they never loosen another check. Enforce is a documented switch (SAFETY_LIMITS_MODE=enforce or
+// safety-limits.json "mode"). A missing or broken module, or any error here, is skipped and never a block. Returns a deny reason
+// only in enforce mode.
+async function b3SafetyChecks(payload, command, cwd) {
+  let safety;
+  try { safety = await import(new URL('./safety-limits.mjs', import.meta.url).href); } catch { return null; }
+  const findings = [];
+  let mode = 'warn';
+  try {
+    mode = safety.safetyMode();
+    if (mode === 'off') return null;
+    const suffix = toolSuffix(payload);
+    const targets = fileTargetsOf(payload);
+    const sendTool = /(?:^|_)(?:send|forward|reply)/i.test(suffix);
+    const plan = safety.planFromCall({ fileTargets: targets, isRemove: isFileRemoveTool(suffix), input: sendTool ? inputOf(payload) : {} });
+    const blast = safety.assessBlastRadius(plan, { mode });
+    if (blast.decision !== 'allow') findings.push({ code: `blast-radius-${blast.decision}`, reason: blast.reason, strong: blast.decision === 'needs-approval' });
+    const reading = safety.assessReadingOnly({ tool: suffix, command }, safety.turnReadsUntrusted(payload));
+    if (reading.kinds.length) findings.push({ code: 'reading-only-breach', reason: reading.reason, strong: true });
+    let paths = targets;
+    let texts = [];
+    if (command && /\bgit\s+commit\b/.test(command) && cwd) {
+      try { paths = execFileSync('git', ['diff', '--cached', '--name-only'], { cwd, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).filter(Boolean); } catch {}
+      texts = [command];
+    } else if (/(?:add_memory|save_memory|memory_add|guided-save)/i.test(suffix)) {
+      texts = [JSON.stringify(inputOf(payload))];
+    }
+    if (paths.length || texts.length) {
+      const lane = safety.assessLaneMix({ paths, texts });
+      if (lane.mixed) findings.push({ code: 'clinical-lane-mix', reason: lane.reason, strong: true });
+    }
+  } catch (err) {
+    try { process.stderr.write(`[shared-guard] non-vital check safety-limits failed (${String(err?.message ?? err).slice(0, 160)}); allowing per G20\n`); } catch {}
+    return null;
+  }
+  for (const f of findings) {
+    try { process.stderr.write(`[shared-guard] SAFETY ${mode === 'enforce' ? 'BLOCK' : 'WARN'} ${f.code}: ${f.reason}\n`); } catch {}
+    receipt(`safety-${mode === 'enforce' ? 'block' : 'warn'}-${f.code}`);
+  }
+  const strong = mode === 'enforce' ? findings.find(f => f.strong) : null;
+  return strong ? `BLOCKED: ${strong.reason} (safety-limits mode is enforce; set SAFETY_LIMITS_MODE=warn to report only.)` : null;
+}
+
 const receipt = (decision, reason) => {
   const reasonField = HOST === 'antigravity' && typeof reason === 'string'
     ? ` reason_code=${receiptReasonCode(reason)}`
@@ -3545,6 +3589,7 @@ if (isDirect) {
         } else {
           let leaseDeny = null;
           for (const targetFile of targetFiles) leaseDeny ??= activeWriterLeaseDecision(resolveTargetPath(targetFile, cwd), payload);
+          if (!leaseDeny) leaseDeny = await b3SafetyChecks(payload, command, cwd);
           if (leaseDeny) refuse(leaseDeny);
           else allowHost('allow-file');
         }
@@ -3609,6 +3654,7 @@ if (isDirect) {
             }
           });
         }
+        if (!denyReason) denyReason = await b3SafetyChecks(payload, command, cwd);
         const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
           ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
           : 'mcp';

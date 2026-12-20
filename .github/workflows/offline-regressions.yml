@@ -27,6 +27,8 @@ jobs:
         run: node --test tests/regression/test-offline-guards.mjs
       - name: GitHub App token helper
         run: node --test scripts/test-github-app-token.mjs
+      - name: B3 safety limits (warn mode, dry run, audit digest)
+        run: node test-safety-limits.mjs
       - name: gh-agent wrapper
         run: node --test scripts/test-gh-agent.mjs
       - name: Repo gate self-approval test (offline)

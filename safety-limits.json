@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0.0",
+  "_about": "B3 safety limits (F99 blast radius, F41 reading-only profile, F133 clinical lane). Single config for caps and markers. Added protections only: nothing here loosens a guard, patient filter, ESTOP, WA Health mail rule or hard line.",
+  "mode": "warn",
+  "_mode_help": "warn (default): report only, never block. enforce: the shared guard adapter refuses a needs-approval blast radius, a reading-only breach and a lane mix. Switch with env SAFETY_LIMITS_MODE=enforce (per process) or by changing this field in a reviewed PR. Env SAFETY_LIMITS_MODE=warn|off overrides this file; an unknown value is treated as warn.",
+  "blast_radius": {
+    "warn_note": "A planned change at or under every cap is allowed. Over a cap: warn in warn mode, needs-approval in enforce mode. Over twice a cap: needs-approval is also reported in warn mode.",
+    "caps": { "files": 50, "deletes": 20, "messages": 10, "repos": 1 },
+    "dry_run_required_over": { "files": 50, "deletes": 20, "messages": 10, "repos": 1 }
+  },
+  "reading_only_profile": {
+    "applies_when": "the turn is flagged as reading untrusted mail or web content (payload field reading_untrusted_content=true, or env AGENT_READING_UNTRUSTED=1)",
+    "forbidden_in_same_step": ["merge", "deploy", "spend", "send", "delete", "write"],
+    "tool_name_patterns": {
+      "merge": "(?:^|[_-])(?:merge|pr_merge|merge_pull_request)(?:$|[_-])",
+      "deploy": "(?:^|[_-])(?:deploy|publish|release|redeploy)(?:$|[_-])",
+      "spend": "(?:^|[_-])(?:purchase|pay|payment|charge|subscribe|buy|order)(?:$|[_-])",
+      "send": "(?:^|[_-])(?:send|forward|reply|post_message|send_draft|create_comment)(?:$|[_-])",
+      "delete": "(?:^|[_-])(?:delete|trash|remove|forget|destroy|drop|purge)(?:$|[_-])",
+      "write": "^(?:write|edit|multiedit|notebookedit|write_file|edit_file|apply_patch|create_file|str_replace)$"
+    },
+    "command_patterns": {
+      "merge": "\\bgh\\s+pr\\s+merge\\b|\\bgit\\s+merge\\b",
+      "deploy": "\\b(?:wrangler|railway|vercel|netlify|flyctl|fly)\\s+(?:deploy|up)\\b|\\bnpm\\s+run\\s+deploy\\b",
+      "spend": "\\b(?:stripe|paypal)\\b",
+      "send": "\\b(?:sendmail|mail|mutt|msmtp)\\b|\\bgh\\s+(?:pr|issue)\\s+(?:comment|create)\\b|\\bgit\\s+push\\b",
+      "delete": "\\brm\\s+-[a-z]*[rf]|\\bgit\\s+(?:branch\\s+-D|clean)\\b|\\bdel\\s+/",
+      "write": "(?:^|[^<])>>?\\s*[^&\\s]|\\btee\\b|\\bsed\\s+-i\\b"
+    }
+  },
+  "clinical_lane": {
+    "_note": "Reuses patient-filter.mjs (checkCoreContent) for patient-like text. No new detector; nothing is sent anywhere; reports never include matched text.",
+    "clinical_path_patterns": ["(?:^|[\\\\/])(?:PsychSift|Ward-Flow|Caring-contacts|healthwa|clinical|patient)(?:[\\\\/]|$|[-_.])"],
+    "clinical_text_patterns": ["@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b", "\\blane\\s*:\\s*work\\b.*\\bpatient\\b", "\\bpatient[- ]adjacent\\b"],
+    "system_path_patterns": ["(?:^|[\\\\/])(?:ai-rules|agent-estate|cloudflare-edge-hub|hooks|hooks-src|\\.github|ledger|scripts)(?:[\\\\/]|$)", "(?:^|[\\\\/])(?:shared-guard-adapter|hardstops|mail-guard|memory-guard|patient-filter|pc-shell-gate|global-rules|core|sync-contract|skills-contract)\\.(?:mjs|py|md|json|sh)$"],
+    "system_text_patterns": ["\\blane\\s*:\\s*system\\b", "\\b(?:guard adapter|hardstop|ESTOP|sync-contract|skills-contract)\\b"]
+  }
+}
