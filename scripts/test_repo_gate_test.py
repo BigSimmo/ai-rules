@@ -45,15 +45,13 @@ FULL_RULESET = _ruleset(
 
 
 class RulesetExceptionTests(unittest.TestCase):
-    def test_exceptions_map_only_covers_backup_repo_pr_and_scanner(self):
+    def test_backup_repo_exceptions_cover_only_approved_checks(self):
         self.assertIn("openclaw-backups-enc", rg.EXCEPTIONS)
         repo_excs = rg.EXCEPTIONS["openclaw-backups-enc"]
         self.assertEqual(
             set(repo_excs.keys()),
-            {"ruleset: missing pull_request", "ruleset: scanner not required"},
+            {"ruleset: missing pull_request", "ruleset: scanner not required", "CODEOWNERS", "agent rules file"},
         )
-        self.assertNotIn("CODEOWNERS", repo_excs)
-        self.assertNotIn("agent rules file", repo_excs)
         for reason in repo_excs.values():
             self.assertTrue(reason.strip())
 
@@ -145,7 +143,7 @@ class RulesetExceptionTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(reason, rg.EXCEPTIONS["openclaw-backups-enc"]["ruleset: missing pull_request"])
 
-    def test_check_repo_and_main_do_not_except_codeowners_or_agent_rules_file(self):
+    def test_check_repo_and_main_report_approved_backup_exceptions(self):
         def fake_gh(path: str):
             if path == f"repos/{rg.OWNER}/openclaw-backups-enc":
                 return 0, {"visibility": "private"}
@@ -163,10 +161,8 @@ class RulesetExceptionTests(unittest.TestCase):
         self.assertIsNone(by_name["private"][2])
         self.assertEqual(by_name["ruleset"][0], True)
         self.assertEqual(by_name["ruleset"][2], expected_reason)
-        self.assertEqual(by_name["CODEOWNERS"][0], False)
-        self.assertIsNone(by_name["CODEOWNERS"][2])
-        self.assertEqual(by_name["agent rules file"][0], False)
-        self.assertIsNone(by_name["agent rules file"][2])
+        self.assertEqual(by_name["CODEOWNERS"], (True, "missing", "josh 20 Dec"))
+        self.assertEqual(by_name["agent rules file"], (True, "AGENTS.md missing", "josh 20 Dec"))
 
         buf = io.StringIO()
         with (
@@ -177,10 +173,10 @@ class RulesetExceptionTests(unittest.TestCase):
         ):
             rc = rg.main(["--repos", "openclaw-backups-enc"])
         out = buf.getvalue()
-        self.assertEqual(rc, 1)
-        self.assertIn(f"PASS (exception: {expected_reason})  openclaw-backups-enc: ruleset", out)
-        self.assertIn("FAIL  openclaw-backups-enc: CODEOWNERS (missing)", out)
-        self.assertIn("FAIL  openclaw-backups-enc: agent rules file (AGENTS.md missing)", out)
+        self.assertEqual(rc, 0)
+        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: ruleset", out)
+        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: CODEOWNERS (missing)", out)
+        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: agent rules file (AGENTS.md missing)", out)
 
 
 class OwnerDecisionExceptionTests(unittest.TestCase):
