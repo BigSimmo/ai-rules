@@ -1008,5 +1008,26 @@ class WindowsRobustnessTests(unittest.TestCase):
             self.assertEqual(len(calls), 3); self.assertTrue(p.exists())
 
 
+class RunSyncWrapperTests(unittest.TestCase):
+    """The scheduled wrapper must pass a failure through to Task Scheduler (no false success)."""
+
+    def setUp(self):
+        self.src = (Path(__file__).parent / "run-sync.ps1").read_text(encoding="utf-8")
+
+    def test_reads_handle_before_wait(self):
+        handle = self.src.index("$null = $p.Handle")
+        self.assertLess(self.src.index("Start-Process"), handle)
+        self.assertLess(handle, self.src.index("$p.WaitForExit()"))
+
+    def test_unknown_exit_code_is_failure(self):
+        self.assertIn("if ($null -eq $code) { $code = 99 }", self.src)
+        self.assertIn("exit $code", self.src)
+        self.assertNotIn("exit $p.ExitCode", self.src)
+
+    def test_failed_run_does_not_replace_last_good_run(self):
+        self.assertIn("if ($code -eq 0) {", self.src)
+        self.assertIn("last-failure.txt", self.src)
+
+
 if __name__ == "__main__":
     unittest.main()

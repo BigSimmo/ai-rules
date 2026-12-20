@@ -47,6 +47,7 @@ The instance has **no public endpoint**. Only the gateway reads it, and only for
 ## Safety rails in the script
 
 - Dry run by default; `--apply` to upload.
+- A failed run exits non-zero (an unknown exit code counts as failure, 99), so Task Scheduler shows it as failed. `last-run.json` keeps the last good run; a failure writes `%LOCALAPPDATA%\library-cloud-sync\last-failure.txt` (time, exit code, run file name) and a line in `runs.log`.
 - Console output is counts only. File names and paths of skipped documents go to a PC-only report, `%LOCALAPPDATA%\library-cloud-sync\last-run-skipped.tsv`.
 - Cost cap: a run stops before uploading anything if it would send more than `--max-tokens` (default 5 million, the free monthly allowance; raise it only with josh's spend approval, about US$0.75 per million beyond it). The estimate is cautious (UTF-8 bytes / 3), so real use is usually lower.
 - A run that would delete more than 20% of a folder's items, or every item of a small folder, stops (an offline Google Drive looks like "everything was deleted"). A missing folder never causes deletes, and a file that exists but can't be read this run keeps its old cloud copy.
