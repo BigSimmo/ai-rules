@@ -262,6 +262,7 @@ async function b3SafetyChecks(payload, command, cwd) {
   let safety;
   try { safety = await import(new URL('./safety-limits.mjs', import.meta.url).href); } catch { return null; }
   const findings = [];
+  let soDeny = null;
   let mode = 'warn';
   try {
     mode = safety.safetyMode();
@@ -297,6 +298,25 @@ async function b3SafetyChecks(payload, command, cwd) {
       const lane = safety.assessLaneMix({ paths, texts });
       if (lane.mixed) findings.push({ code: 'clinical-lane-mix', reason: lane.reason, strong: true });
     }
+    // F92 second opinion: an action B3 flagged, or an unusual kind from safety-limits.json, needs a record from a different agent.
+    // Own switch (secondOpinion.mode / SECOND_OPINION_MODE, default warn). A missing or broken module is skipped.
+    try {
+      const so = await import(new URL('./second-opinion.mjs', import.meta.url).href);
+      const inp = inputOf(norm);
+      const recips = ['to', 'cc', 'bcc'].flatMap(k => (Array.isArray(inp[k]) ? inp[k] : typeof inp[k] === 'string' ? inp[k].split(/[;,]/) : [])).map(x => String(x).trim()).filter(Boolean);
+      const action = { tool: suffix, command: command ?? commandOf(norm), input: inp, fileTargets: targets, isRemove: isFileRemoveTool(suffix), deleteCount: patchDeleteCount(norm), recipients: sendTool ? recips : [] };
+      const actor = String(payload.agent_id ?? payload.agentId ?? process.env.SECOND_OPINION_ACTOR ?? process.env.AGENT_ID ?? '');
+      const r = so.assessSecondOpinion({ action, triggers: findings.map(f => f.code), actor });
+      if (r.needed && !r.ok) {
+        const code = 'second-opinion-missing';
+        const word = r.mode === 'enforce' ? 'BLOCK' : 'WARN';
+        process.stderr.write(`[shared-guard] SAFETY ${word} ${code}: ${r.reason}\n`);
+        receipt(`safety-${word.toLowerCase()}-${code}`);
+        if (r.mode === 'enforce') soDeny = `BLOCKED: ${r.reason} (second-opinion mode is enforce; set SECOND_OPINION_MODE=warn to report only.)`;
+      }
+    } catch (err) {
+      try { process.stderr.write(`[shared-guard] non-vital check second-opinion skipped (${String(err?.message ?? err).slice(0, 120)})\n`); } catch {}
+    }
   } catch (err) {
     try { process.stderr.write(`[shared-guard] non-vital check safety-limits failed (${String(err?.message ?? err).slice(0, 160)}); allowing per G20\n`); } catch {}
     return null;
@@ -306,7 +326,7 @@ async function b3SafetyChecks(payload, command, cwd) {
     receipt(`safety-${mode === 'enforce' ? 'block' : 'warn'}-${f.code}`);
   }
   const strong = mode === 'enforce' ? findings.find(f => f.strong) : null;
-  return strong ? `BLOCKED: ${strong.reason} (safety-limits mode is enforce; set SAFETY_LIMITS_MODE=warn to report only.)` : null;
+  return strong ? `BLOCKED: ${strong.reason} (safety-limits mode is enforce; set SAFETY_LIMITS_MODE=warn to report only.)` : soDeny;
 }
 
 const receipt = (decision, reason) => {

@@ -29,6 +29,8 @@ jobs:
         run: node --test scripts/test-github-app-token.mjs
       - name: B3 safety limits (warn mode, dry run, audit digest)
         run: node test-safety-limits.mjs
+      - name: F92 second opinion before risky actions (warn mode)
+        run: node test-second-opinion.mjs
       - name: gh-agent wrapper
         run: node --test scripts/test-gh-agent.mjs
       - name: Repo gate self-approval test (offline)

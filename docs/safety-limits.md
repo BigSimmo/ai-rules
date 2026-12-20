@@ -21,8 +21,32 @@ To go back from enforce: set `SAFETY_LIMITS_MODE=warn` (one step).
 - **F133 clinical lane.** Flags one task, commit (`git commit` checks staged paths) or memory save that mixes clinical-lane markers (clinical project paths, WA Health addresses, the existing patient filter) with system-lane markers (guard, hook, ledger and rule files). Reports never contain matched text.
 - **F132 plain-English audit.** `node scripts/audit_digest.mjs [--date YYYY-MM-DD | --all] [--out file]` renders the ledgers into a dated markdown digest, with secrets and patient-like text removed by the existing filter. Read-only.
 
+## F92 second opinion before risky or unusual actions
+
+Warn mode by default. An action needs a **second-opinion record** from a different agent when `b3SafetyChecks` already flagged it (blast radius, reading-only breach, clinical lane mix; no new detector) or when it matches an unusual kind in `secondOpinion.unusual_kinds` in [safety-limits.json](../safety-limits.json): `bulk_delete`, `settings_change`, `outside_address` (a send tool with a recipient outside `internal_domains`; empty means every recipient counts) and `guard_file`. Logic: [second-opinion.mjs](../second-opinion.mjs); wiring: the end of `b3SafetyChecks`.
+
+| Setting | Effect |
+| --- | --- |
+| `secondOpinion.mode: "warn"` (shipped default) | A missing or invalid record prints `[shared-guard] SAFETY WARN second-opinion-missing: ...` with the full fingerprint and adds a `safety-warn-second-opinion-missing` guard log line. Never blocks. |
+| `SECOND_OPINION_MODE=enforce` (env) or `mode: "enforce"` (file, reviewed PR) | Refused unless a valid record exists. |
+| `SECOND_OPINION_MODE=off` | Skips the check. `SAFETY_LIMITS_MODE=off` also skips it. |
+| Unknown value, missing section, missing or broken module | Warn defaults or skipped; never a block. To undo enforce: set `SECOND_OPINION_MODE=warn`. |
+
+**The record** is a small JSON file `<dir>/<fingerprint>.<reviewer>.json` with `fingerprint`, `verdict` (`approve` or `reject`), `reviewer`, `actor`, `created_at` and `expires_at` (default 30 minutes, `ttl_minutes`). `<dir>` is `SECOND_OPINION_DIR`, else `secondOpinion.dir`, else `hermes/run/second-opinion` under the guard state area. It is valid only if the fingerprint matches, the verdict is approve, it has not expired, and the reviewer is not the acting agent. The acting agent id comes from the payload `agent_id`, else `SECOND_OPINION_ACTOR` or `AGENT_ID`.
+
+**The fingerprint** is the sha256 of the normalised action: lower-case tool name, whitespace-collapsed command and key-sorted arguments. Any change to the action gives a new fingerprint, so an approval cannot be reused for a different action.
+
+**Helper** (reports never contain secrets or patient-like text; they use the existing audit-digest and patient-filter redaction):
+
+```
+node scripts/second_opinion.mjs request [--tool NAME] [--actor ID] <command text>   # prints fingerprint + plain-English summary; writes nothing
+node scripts/second_opinion.mjs record --fingerprint <hex> --verdict approve|reject --reviewer <id> --actor <id>   # refuses reviewer == actor
+```
+
+Limits to know: the record store is honour-based (an agent that can write files could forge a record), so enforce is a speed bump and an audit trail, not a lock; the agent id is whatever the host supplies; an unknown actor id cannot be compared, so records still need a named reviewer. Tune the unusual kinds on a week of warn logs before enforcing. Tests: `node test-second-opinion.mjs`.
+
 ## Tuning before enforce
 
 Tune the patterns and caps on a week of warn logs before switching to enforce: read the `safety-warn-*` lines in the guard log, fix false positives (harmless redirections such as `2>/dev/null` are already ignored by the write pattern), and only then flip the mode in a reviewed PR.
 
-Tests: `node test-safety-limits.mjs`. The data map for this estate is kept privately, outside this repository.
+Tests: `node test-safety-limits.mjs`, `node test-second-opinion.mjs`. The data map for this estate is kept privately, outside this repository.
