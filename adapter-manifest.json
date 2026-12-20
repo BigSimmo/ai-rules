@@ -5,7 +5,7 @@
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
     "sha256": "b1b99c664eda26bfb8b72f8b984aa1277717d5b1978f7a1b447aa64604f6dc74",
-    "core_sha256": "645e188b3ad3a3bc80d318060693a66d26a7ff1d8a1df8880092f78dd8bc7828",
+    "core_sha256": "dbf1cc4c04469e77292cf46b669d7189fd24f407180185266045010a96a81fc4",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "19ada1e8148c8348e244d1b3ce3dee32a69010ada1472a679ddf7126e2984718",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -309,11 +309,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
-      "sha256": "6e2836eeeb9ad9716a94e4400ccd5f1bc7a583120efd720f9c4a04536d79e4ca"
+      "sha256": "4eda41bd42885042ef6c1661b0a2ae2f14a30eebf063666295da08d554b840c9"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "645e188b3ad3a3bc80d318060693a66d26a7ff1d8a1df8880092f78dd8bc7828"
+      "sha256": "dbf1cc4c04469e77292cf46b669d7189fd24f407180185266045010a96a81fc4"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -1482,14 +1482,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-20T11:43:46Z",
-    "reviewed": "Josh decision card 20 Dec 2026 19:39 AWST: merge needs a different agent's exact-head APPROVE (shortened for core budget)",
+    "utc": "2026-12-20T13:18:53Z",
+    "reviewed": "Direction line: drop 'or needs another agent's approval' that clashed with the 20 Dec merge-needs-independent-approve rule",
     "recorded_changes": [
-      "source_master.sha256: bbe4ae02dd61 -> b1b99c664eda",
-      "source_master.core_sha256: 4dd50756da6b -> 645e188b3ad3",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: bbe4ae02dd61 -> b1b99c664eda",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 4dd50756da6b -> 645e188b3ad3",
-      "public_projection.reviewed_private_sections: {'core': '5a -> {'core': '49"
+      "source_master.core_sha256: 645e188b3ad3 -> dbf1cc4c0446",
+      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 6e2836eeeb9a -> 4eda41bd4288",
+      "C:\\Users\\joshs\\ai-rules\\core.md: 645e188b3ad3 -> dbf1cc4c0446"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
