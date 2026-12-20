@@ -85,7 +85,7 @@ class Tests(unittest.TestCase):
         # Approval for an older head no longer counts after a new push.
         self.assertEqual(d(pr=pr(head={"sha": "e" * 40, "repo": REPO})), "skip")
 
-    def test_only_a_different_identity_can_approve(self):
+    def test_author_cannot_approve_own_pr(self):
         """JOSA-935: the reviewer's GitHub identity must differ from the author's; declared names prove nothing."""
         d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
         approve = f"REVIEW: APPROVE {SHA}"
