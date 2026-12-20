@@ -41,10 +41,16 @@ NAMESPACE_RE = re.compile(r'[A-Za-z0-9_-]+')
 # {"memories": [...]} and {"items": [...]} envelopes are accepted; a documents payload is refused.
 LIST_PATH_TEMPLATE = '/ns/{namespace}/list/memories'
 LIST_PATH = LIST_PATH_TEMPLATE  # kept for callers/tests that match the route family
-# TODO-verify: the forget route below is still the older v3 document delete. The current docs list
-# DELETE /ns/{namespace}/memories (soft-delete facts by id); verify live before the first --apply.
+# Forget uses the v5 exact-ID route (the legacy /v3/documents/{id} route is retired by Supermemory on
+# 31 Dec 2026). Source: https://supermemory.ai/docs/v5/api-reference/content-management/forget-memories-by-id.md
+#   DELETE /ns/{namespace}/memories with JSON body {"ids": ["<memory id>"]} (1-500 ids); the namespace is in
+#   the URL, the id is in the body. A 200 reply is {count, errors[{id, error}], matches[{id, memory}]} and
+#   per-id failures are reported in errors[] with HTTP 200, so the caller must check them.
+# TODO-verify: the route and body are taken from the docs only; confirm live (one id, a throwaway memory in
+# the asked namespace) that it forgets exactly that memory and returns count 1 and no errors, then flip
+# ROUTES_VERIFIED in a reviewed commit that records the check. That live check is a separate PC step.
 FORGET_METHOD = 'DELETE'
-FORGET_PATH_PREFIX = '/v3/documents/'
+FORGET_PATH_TEMPLATE = '/ns/{namespace}/memories'
 # --apply stays refused until a live check confirms LIST_PATH returns memory-level ids in the asked
 # namespace and FORGET removes only that one item (DELETE on a document may remove several memories).
 # Flip this in a reviewed commit that records the live check.
@@ -300,9 +306,11 @@ def apply_plan(http, plan, namespace, max_n, log_path, now, entries):
             raise RetireError('a planned id is not a duplicate or replaced note under the current rules: refusing')
     done = 0
     for s in sels:
-        status, _ = http(FORGET_METHOD, FORGET_PATH_PREFIX + urllib.parse.quote(str(s['id']), safe=''))
+        status, resp = http(FORGET_METHOD, FORGET_PATH_TEMPLATE.format(namespace=namespace), {'ids': [str(s['id'])]})
         if not 200 <= status < 300:
             raise RetireError(f'forget failed for {s["id"]} (HTTP {status}); stopped after {done} forgotten')
+        if isinstance(resp, dict) and (resp.get('errors') or resp.get('count') == 0):
+            raise RetireError(f'forget reported an error for {s["id"]}; stopped after {done} forgotten')
         log_forget(log_path, {'id': s['id'], 'namespace': namespace, 'reason': s['reason'], 'kept_id': s['kept_id'],
                               'timestamp': now.isoformat(), 'sha256': s['sha256']})
         done += 1
