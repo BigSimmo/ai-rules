@@ -39,28 +39,68 @@ If any check fails it installs nothing and records `refused` with the reason in 
 
 Files installed (`INSTALL_SET` in `scripts/cloud-rules-manifest.py`): `core.md`, `hard-lines.md`, `working-rules.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`, `public/shared-working-rules.md`, `public/shared-context-and-memory.md`. Default destination `$CLOUD_RULES_TARGET_DIR/<repo path>` (`/opt/ai-rules`). Override single files with a `CLOUD_RULES_TARGETS` file of `<repo path> <absolute destination>` lines. Whole-file install only; managed blocks inside a host's own files (for example Hermes `SOUL.md`) stay with that host's own apply flow.
 
-Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold and forget rolled-back manifests). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
+Commands: no argument (pull), `--check` (verify, install nothing), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold, forget rolled-back manifests), `--force-reinstall` (see "Broken-canary test path"). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
 
 ### Receipt and staleness
 
-`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`, `waiting-canary`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
+`$STATE/receipt.json` (default `/var/lib/ai-rules-cloud/receipt.json`) holds `host`, `status` (`installed`, `unchanged`, `refused`, `fetch-failed`, `held`, `undone`, `rolled-back`, `waiting-canary`, `waiting-canary-overdue`, `config-error`, `rollback-failed`), `commit`, `manifest_sha256`, `checked_utc` (last successful or failed attempt), `installed_utc`, `files` (repo path, destination, sha256), `backup`, `verification` (merged PR numbers, signature state) and `last_error`.
 
 Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `STALE` and exits 0, 1 or 2 (no receipt). It is STALE when `checked_utc` is older than `CLOUD_RULES_MAX_AGE_HOURS` (default 2, against a 15 minute timer), when the last status is not `installed` or `unchanged`, or when a hold from `--undo` is active. Any agent or monitor can run it, or read the JSON, without the PC. Report host and `--status` line to Paperclip; do not send Telegram for staleness unless it persists past quiet hours.
 
+### Exit codes and new settings
+
+| Exit | Meaning |
+|---|---|
+| 0 | Installed, unchanged, held, or waiting for the canary within the allowed time |
+| 1 | Refused, fetch failed, rolled back, `rollback-failed`, or canary wait overdue (systemd `OnFailure` fires) |
+| 2 | `--status` only: no receipt |
+| 64 | Bad option or invalid `CLOUD_RULES_RING` |
+| 66 | `--undo` with no backup |
+| 70 | Cannot create the state directory |
+| 75 | Another run is active |
+| 78 | Configuration error (receipt status `config-error`; nothing fetched or installed) |
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CLOUD_RULES_UNIT_BUDGET` | 300 | Seconds the supervisor allows one run. Exit 78 unless `CLOUD_RULES_HEALTH_TIMEOUT` < budget - 60. The example unit sets `TimeoutStartSec` and this to the same value (health timeout + 180). If you raise the health timeout, raise both. |
+| `CLOUD_RULES_CANARY_MAX_WAIT_H` | 6 | Hours a `main`-ring host may wait on one manifest. Beyond it: exit 1, status `waiting-canary-overdue`. The first-seen time is kept in `$STATE/waiting-since` and restarts for a new manifest. |
+
+Configuration errors (exit 78, checked before any network call): non-numeric health timeout or budget; health timeout too close to the budget; `CLOUD_RULES_RING=canary` without `CLOUD_RULES_HEALTH_CMD`; `CLOUD_RULES_RING=main` with no canary URL, a non-https URL (unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1`), or a token file that is unreadable, empty or holds a quote, backslash or newline; `GITHUB_TOKEN` holding a quote, backslash or newline. `GITHUB_TOKEN` now reaches curl on stdin (`-K -`), never in the argument list.
+
+A canary that is merely slow (unreachable, soaking, on another manifest) is still a quiet wait, exit 0, until the max-wait limit.
+
+### Half-finished installs and checked restores
+
+Before swapping files the script records `$STATE/install-in-progress` (backup path and manifest) and removes it after the install is verified, just before the receipt. If a run is killed in between, the next run finds the marker, restores from the recorded backup (not from the half-swapped files), holds that manifest back until `--resume` or a new change, writes `rolled-back` and exits 1.
+
+Every restore (`--undo`, install failure, failed health check, interrupted install) checks each step and re-hashes each file against the hash recorded in the backup's `map.tsv` before the install. Any failure writes `rollback-failed`, holds updates, and exits 1. `--undo` returns that non-zero code. A rolled-back receipt is written only when the files are verified back.
+
 ### Canary health check and automatic roll-back
 
-Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
+Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds, which must stay under `CLOUD_RULES_UNIT_BUDGET` minus 60) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
+
+### Broken-canary test path
+
+To prove roll-back works on a host without a new rules commit, run a drill with a health check that always fails:
+
+```
+CLOUD_RULES_HEALTH_CMD='echo drill; false' cloud-rules-pull --force-reinstall
+cloud-rules-pull --status        # STALE, status rolled-back
+```
+
+`--force-reinstall` takes the normal path for current `main`: full verification, backup, install, health check, restore. Expect exit 1, receipt `rolled-back` with `health check failed`, and the files back as they were (compare hashes with the previous receipt's `files`). The drill does not add the manifest to the bad list, so the next normal run reinstalls `main` and the receipt returns to `installed`. A drill on a canary-ring host makes the fleet gate fail until that run, so announce it. `--force-reinstall` with a passing health check is a plain reinstall. `test-cloud-rules-pull.py` covers this path (`test_force_reinstall_proves_rollback_without_a_new_commit`).
 
 ### Canary ring and soak
 
 Set `CLOUD_RULES_RING` to `canary` or `main` (leave unset for no ring gating).
 Before installing, a `main`-ring host fetches `CLOUD_RULES_CANARY_STATUS_URL` (`--max-time 30`) and proceeds only if the canary receipt holds the same `manifest_sha256` with status `installed` or `unchanged`, `hold` false, and `installed_utc` at least `CLOUD_RULES_SOAK_MINUTES` old (default 30).
-If the canary is missing, unreachable, invalid, held, rolled back, on another manifest, or still soaking, the host installs nothing, writes status `waiting-canary` with the reason, and exits 0.
+If the canary is missing, unreachable, invalid, held, rolled back, on another manifest, or still soaking, the host installs nothing, writes status `waiting-canary` with the reason, and exits 0, until `CLOUD_RULES_CANARY_MAX_WAIT_H` (default 6) passes since that manifest was first seen; then it exits 1 with `waiting-canary-overdue`.
 `--status` treats `waiting-canary` like any non-installed status (`STALE`, exit 1).
 
+
 Canary fetch rules:
-- The URL must be `https`. Plain `http` is refused unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
-- If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A token with a quote, backslash or newline is refused (the host waits).
+- The URL must be `https`. Plain `http` is a configuration error (exit 78) unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
+- If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A missing, unreadable or empty token file, or a token with a quote, backslash or newline, is a configuration error (exit 78).
 - The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
 - `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
 - While a host waits (main differs from its installed files), each run does full verification, about 3-4 GitHub API calls. The quota-free path applies again once main matches the installed files.
@@ -87,8 +127,9 @@ The first install works only after this workflow has run on `main` (the status m
 A pull receipt on disk only shows what a host once wrote. The gate asks for proof from inside a live session: each agent reports its rules fingerprint to a hub, and the gate reads those reports.
 
 - For every required host it takes the newest report. A host fails if it has no report, the report did not come from a live session (a file does not count), it is held or not `installed`/`unchanged`, or the report is older than the allowed lag (default 2 hours).
-- A host on the wrong manifest fails once main's rules changed more than the allowed lag ago; inside that window it is only pending.
-- Exit 0 means all pass (and prints a `[PROOF]` line), 1 means at least one fail, 3 means nothing failed but some hosts are still pending.
+- A host on the wrong manifest fails once main's rules changed more than the allowed lag ago; inside that window it is only pending. Inside the window a stale report or a `waiting-canary` host is also pending; a held, refused, rolled-back or `waiting-canary-overdue` host fails at once.
+- `--changed-utc` (and `--now`) must carry `Z` or an offset; a naive time is rejected (exit 2), not read as local time. Reports with a naive `reported_utc` are ignored, so that host fails as having no report.
+- Exit 0 means all pass (and prints a `[PROOF]` line), 1 means at least one fail, 2 means bad arguments, 3 means nothing failed but some hosts are still pending.
 
 ## Hosts
 
