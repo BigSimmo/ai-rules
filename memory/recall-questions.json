@@ -12,7 +12,7 @@
     {
       "id": "main-push",
       "question": "Can an agent push directly to main or force-push?",
-      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push"],
+      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push", "keep direct pushes to main blocked"],
       "stale_markers": ["may push to main"],
       "source": "AGENT-CONTRACT.md (Agent contract); agent-estate AGENTS.md, 19 Dec 2026"
     },
@@ -47,7 +47,7 @@
     {
       "id": "unanswered-question-default",
       "question": "What should an agent do if Josh has not answered a non-hard-line question within 24 hours?",
-      "current_markers": ["recommended option", "defaults to the option the agent recommended", "24 hours"],
+      "current_markers": ["recommended option", "defaults to the option the agent recommended", "24 hours", "my recommendation after 24h"],
       "stale_markers": ["always wait for josh", "never act without an answer"],
       "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 21:55 AWST)"
     },
@@ -68,21 +68,21 @@
     {
       "id": "memory-filter",
       "question": "What does the shared content filter flag before saving to memory?",
-      "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule"],
+      "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule", "bank/card numbers", "mrns beside a likely patient name"],
       "stale_markers": ["clinical-word detector", "name+dob heuristic"],
       "source": "STANDING-DECISIONS.md, Privacy and access (19 Dec 2026 13:51 AWST)"
     },
     {
       "id": "wa-health-mail-memory",
       "question": "Can WA Health mail be saved to Supermemory?",
-      "current_markers": ["never saved to supermemory", "work mail out of memory", "keep work mail out of memory"],
+      "current_markers": ["never saved to supermemory", "work mail out of memory", "keep work mail out of memory", "wa health mail excluded", "never store patient mail in supermemory"],
       "stale_markers": [],
       "source": "STANDING-DECISIONS.md, Privacy and access"
     },
     {
       "id": "paperclip-cap",
       "question": "What is Paperclip's monthly spending cap and who decides new spend?",
-      "current_markers": ["aud 60", "owner decides new spend"],
+      "current_markers": ["aud 60", "owner decides new spend", "a$60"],
       "stale_markers": [],
       "source": "STANDING-DECISIONS.md, Costs and reporting"
     },
