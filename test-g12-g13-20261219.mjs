@@ -18,8 +18,9 @@ const known = new Set(['sam@example.test', 'pat@example.test']);
 const decide = (tool, input, opts = {}) => mailDecision({ tool_name: tool, tool_input: input }, { knownContacts: known, ...opts });
 const REPLY = 'mcp__Gmail__reply';
 
-test('G12: a reply in an existing thread passes; so does one naming only known people', () => {
-  assert.equal(decide(REPLY, { thread_id: 't1', body: 'Thanks' }), null);
+test('G12: a reply naming only known people passes; a reply naming nobody cannot be checked and asks', () => {
+  assert.ok(decide(REPLY, { thread_id: 't1', body: 'Thanks' }), 'no named recipients: thread may include someone new');
+  assert.ok(decide('mcp__Gmail__reply_all', { thread_id: 't1', body: 'Thanks' }), 'reply-all with no named recipients asks');
   assert.equal(decide(REPLY, { thread_id: 't1', to: ['Sam@Example.test'], cc: ['pat@example.test'], body: 'ok' }), null);
   assert.equal(decide('mcp__Microsoft_365__outlook_create_reply_draft', { id: 'm1', body: 'x' }), null); // drafts always passed
 });
@@ -59,7 +60,8 @@ test('G12: forwarding setup, plain sends, forwards and unknown tools still ask; 
 test('G12: away (host cannot ask) – an unknown reply is refused with a save-a-draft message; known passes', () => {
   const r = decide(REPLY, { cc: ['new.person@example.test'], body: 'x' }, { refused: true });
   assert.match(r.message, /save it as a draft/);
-  assert.equal(decide(REPLY, { body: 'x' }, { refused: true }), null);
+  assert.match(decide(REPLY, { body: 'x' }, { refused: true }).message, /save it as a draft/);
+  assert.equal(decide(REPLY, { to: ['sam@example.test'], body: 'x' }, { refused: true }), null);
 });
 
 test('G12 off-switch: HARDSTOPS_STRICT=1 asks on every reply and invite again', () => {

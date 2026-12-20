@@ -80,7 +80,11 @@ function refuseApi(rest, env = process.env) {
     if (hasBody) return "gh-agent: raw `gh api` writes (fields or --input) are refused; use a typed gh command.";
     return null;
   }
-  const path = String(endpoint ?? "").replace(/^https?:\/\/[^/]+\//i, "").replace(/[?#].*$/, "").replace(/^\/+|\/+$/g, "").toLowerCase();
+  let path = String(endpoint ?? "").replace(/^https?:\/\/[^/]+\//i, "").replace(/[?#].*$/, "").replace(/^\/+|\/+$/g, "").toLowerCase();
+  // Percent-encoded names (refs/heads/%6Dain, double-encoded too) are decoded before any check.
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/.test(path); i++) {
+    try { path = decodeURIComponent(path).toLowerCase(); } catch { return "gh-agent: a raw write with a malformed encoded path is refused."; }
+  }
   const isGraphql = path === "graphql";
   const effective = method ?? (isGraphql || hasBody ? "POST" : "GET");
   if (/^(?:GET|HEAD)$/.test(effective) && !isGraphql) return null;
@@ -112,8 +116,23 @@ function refuseApi(rest, env = process.env) {
   if (repoScoped && seg.length === 3) {
     return "gh-agent: writes to repository settings are refused.";
   }
-  if (repoScoped && /^(?:actions\/permissions|actions\/oidc|security_and_analysis|private-vulnerability-reporting|vulnerability-alerts|automated-security-fixes|transfer$|autolinks|keys|hooks|interaction-limits)/.test(rest3)) {
-    return "gh-agent: writes to repository settings are refused.";
+  if (repoScoped && /^(?:actions\/permissions|actions\/oidc|actions\/variables|security_and_analysis|private-vulnerability-reporting|vulnerability-alerts|automated-security-fixes|transfer$|autolinks|keys|hooks|interaction-limits|collaborators|invitations|environments|teams)/.test(rest3)) {
+    return "gh-agent: writes to repository settings, access or environments are refused.";
+  }
+  if (/(?:^|\/)secrets(?:\/|$)/.test(path)) {
+    return "gh-agent: writes to Actions, Dependabot or Codespaces secrets are refused.";
+  }
+  if (repoScoped && /^branches\/(.+)\/rename$/.test(rest3)) {
+    const name = rest3.replace(/^branches\//, "").replace(/\/rename$/, "");
+    if (PROTECTED_REF.test(name)) return "gh-agent: renaming a protected branch is refused.";
+  }
+  if (repoScoped && /^contents(?:\/|$)/.test(rest3)) {
+    // A contents write lands on the default branch unless it names another one: that is a push to main.
+    if (fields.some((f) => f === "@input")) return "gh-agent: a contents write from --input cannot be checked for its branch, so it is refused.";
+    const branch = fields.map((f) => /^branch=(.*)$/i.exec(f)?.[1]).find((v) => v !== undefined);
+    if (!branch || branch.startsWith("@") || PROTECTED_REF.test(branch.replace(/^refs\/heads\//i, "").toLowerCase())) {
+      return "gh-agent: a contents write must name a non-protected branch (`-f branch=<feature-branch>`); writing to main or the default branch is refused.";
+    }
   }
   if (repoScoped && /^pulls\/[^/]+\/merge$/.test(rest3)) {
     return "gh-agent: the merge endpoint is refused (cannot check here that review is satisfied); use `gh pr merge` after the review approval.";

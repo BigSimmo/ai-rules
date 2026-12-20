@@ -244,8 +244,9 @@ const EMAIL_RE = /[A-Z0-9._%+'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
 const RECIPIENT_KEY = /^(?:to|cc|bcc|reply_?to|recipients?|to_?recipients?|cc_?recipients?|bcc_?recipients?|attendees?|required_?attendees?|optional_?attendees?|invitees?|guests?|participants?)$/i;
 // A reply tool: `reply`, `reply_all`, `outlook_reply`, `reply_to_email`. Not send, forward or a draft tool.
 const NAME_REPLY = /^(?:[a-z0-9]+_)*reply(?:_?all)?(?:_(?:to_)?(?:e?mail|thread|message))?$/i;
-/** True when every address a reply or invite names is already known. No recipient fields on a reply = the thread's own participants. */
-function recipientsAllKnown(input, known, { replyWithoutRecipients }) {
+/** True when every address a reply or invite names is already known. A reply that names no recipient cannot be
+ *  checked (its thread may include someone new), so it still asks. */
+function recipientsAllKnown(input, known) {
   let named = false;
   for (const [key, value] of walk(input)) {
     if (!RECIPIENT_KEY.test(key) || !truthy(value)) continue;
@@ -255,7 +256,7 @@ function recipientsAllKnown(input, known, { replyWithoutRecipients }) {
     if (!found.length) return false; // a name with no address cannot be checked
     if (!found.every(a => known.has(normAddress(a)))) return false;
   }
-  return named || replyWithoutRecipients;
+  return named;
 }
 
 const isComposioTool = name => String(name).toLowerCase().includes('composio');
@@ -429,8 +430,7 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
   if (!strictMail() && !isComposioTool(toolName) && reasons.every(r => / sends an invitation to attendees$/.test(r)
         || (NAME_REPLY.test(toolName.split('__').at(-1) ?? '') && / sends mail$/.test(r)))) {
     const known = knownContacts instanceof Set ? knownContacts : loadKnownContacts();
-    const isReply = NAME_REPLY.test(toolName.split('__').at(-1) ?? '');
-    if (recipientsAllKnown(input, known, { replyWithoutRecipients: isReply })) return null;
+    if (recipientsAllKnown(input, known)) return null;
   }
 
   return { reasons, message: mailMessage(reasons, refused) };
