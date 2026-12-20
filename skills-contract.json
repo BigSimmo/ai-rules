@@ -367,7 +367,9 @@
         ".grok/skills/route-a-task/SKILL.md",
         "hermes-cloud-mirror/skills/josh-ops/route-a-task/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee"
+      ]
     },
     {
       "name": "snapshot-then-act",
