@@ -51,6 +51,13 @@ class CoreFacts(unittest.TestCase):
             self.assertIn(('.gemini/GEMINI.md', 'refused-symlink'), seed.seed(home, write=True))
             self.assertEqual((outside / 'GEMINI.md').read_bytes(), b'x\n')
 
+    def test_every_core_host_gets_core_facts(self):
+        blocks = json.loads((ROOT / 'sync-contract.json').read_text('utf8'))['blocks']
+        core_targets = {b['target'] for b in blocks if b['source'] in ('core.md', 'claude-core-import.md')}
+        fact_targets = {b['target'] for b in blocks if b['source'] == 'core-facts.md'}
+        self.assertTrue(core_targets)
+        self.assertEqual(core_targets - fact_targets, set())
+
     def test_core_says_read_facts_first(self):
         self.assertIn('read first', (ROOT / 'core-facts.md').read_text('utf8').splitlines()[0])
 

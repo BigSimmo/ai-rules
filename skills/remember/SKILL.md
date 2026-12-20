@@ -31,7 +31,7 @@ Run on Josh's explicit `/remember`, `$remember`, standalone filing prompt, filin
 
 ## 3. Search, Save and Verify
 
-Use the host's commissioned route and an explicit verified `namespace` where supported. Load only the tools needed. On hosted MCP use `search_memory` (query up to 1,000 characters), `add_memory` (up to 4,096 UTF-8 bytes) and `get_document(documentId, namespace)`. Omit `containerTag` (legacy, shut down 31 Dec 2026); the route namespace is `namespace`. Reuse the route's `conversation_id` if required.
+Use the host's commissioned route and an explicit verified `namespace` where supported. Load only the tools needed. On hosted MCP use `search_memory` (query up to 1,000 characters), `add_memory` (up to 4,096 UTF-8 bytes) and `get_document(documentId, namespace)`. Omit `containerTag` (legacy, shut down 31 Dec 2026); the route namespace is `namespace`. Reuse the route's `conversation_id` if required. A visible namespace setting is not permission to write there; if only a shared route is approved, hold project notes.
 
 1. **Check candidates.** Search likely duplicates by namespace and topic. Use the subject and verify ambiguous matches against the source. If search is unavailable, file clearly new eligible items and hold candidates whose prior write or duplicate status is uncertain.
 2. **Supersede, don't duplicate.** Before saving a decision, search for its older version. Save the new one with its date and `replaces: <short old wording>`, and list the replaced memory ID in the receipt so the retire tool can forget it.
