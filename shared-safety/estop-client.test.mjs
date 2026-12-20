@@ -89,6 +89,12 @@ test('isAgentStopped: empty agent id fails closed', () => {
   assert.equal(isAgentStopped(null, 'agent-a'), true);
 });
 
+test('isAgentStopped: missing global fields fail closed even on a raw object', () => {
+  assert.equal(isAgentStopped({ ok: true, agent_stops: CLEAR.agent_stops }, 'agent-a'), true);
+  assert.equal(isAgentStopped({ ok: true, stopped: false, agent_stops: CLEAR.agent_stops }, 'agent-a'), true);
+  assert.equal(isAgentStopped({ ok: true, stopped: false, corrupt: false, agent_stops: CLEAR.agent_stops }, 'agent-a'), false);
+});
+
 test('readEstop: 200 clear payload is not stopped', async () => {
   const calls = [];
   const state = await readEstop({

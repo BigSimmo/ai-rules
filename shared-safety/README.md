@@ -43,6 +43,11 @@ re-export the existing module. Do not vendor a second copy of the filter logic
 from this folder; keep using the canonical `patient-filter.mjs` (and its
 `sensitive-patterns.json`) that the gateway and hub already vendor.
 
+The re-export is `../patient-filter.mjs`, so a vendored `shared-safety/` folder
+must sit in the same parent directory as that filter. Importing `index.mjs`
+also loads the filter; import `estop-client.mjs` or `bearer.mjs` directly when
+only those helpers are needed.
+
 ## Bearer helper
 
 `bearerMatches(header, expected)` returns true only when the header is a Bearer
@@ -58,10 +63,13 @@ node scripts/check_shared_safety_vendor.mjs <path-to-other-checkout>
 node scripts/check_shared_safety_vendor.mjs <path-to-other-checkout> --strict
 ```
 
-The script looks for a vendored `shared-safety` folder (`shared-safety/`,
-`vendor/shared-safety/`, or `src/vendor/shared-safety/`) and reports whether
-`VERSION` and the runtime files match this tree. Default mode is report-only
-and exits 0. `--strict` exits 1 on mismatch or a missing copy.
+The script looks for `shared-safety/` at the other checkout's root and reports
+whether `VERSION` and the runtime files match this tree. Default mode is
+report-only and exits 0. `--strict` exits 1 on mismatch or a missing copy.
+
+Keep that folder at the checkout root, beside the already-vendored
+`patient-filter.mjs`, so the re-export can resolve. ESTOP and bearer helpers
+can be imported on their own if a nested vendor path is required later.
 
 ## Tests
 

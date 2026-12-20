@@ -32,16 +32,22 @@ test('matching vendored copy reports MATCH', () => {
   }
 });
 
-test('vendor/shared-safety and src/vendor/shared-safety are also recognised', () => {
-  for (const rel of [path.join('vendor', 'shared-safety'), path.join('src', 'vendor', 'shared-safety')]) {
-    const root = tempCheckout();
-    try {
-      copyVendor(root, rel);
-      assert.equal(compareVendor({ checkout: root }).match, true, rel);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+test('a nested vendor/shared-safety copy is not treated as the supported layout', () => {
+  const root = tempCheckout();
+  try {
+    copyVendor(root, path.join('vendor', 'shared-safety'));
+    const result = compareVendor({ checkout: root });
+    assert.equal(result.match, false);
+    assert.ok(result.mismatches.includes('vendored shared-safety folder not found'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('root shared-safety re-export can load the sibling canonical filter', async () => {
+  const mod = await import('../shared-safety/index.mjs');
+  assert.equal(typeof mod.readEstop, 'function');
+  assert.equal(typeof mod.checkPatientData, 'function');
 });
 
 test('changed VERSION or file is a mismatch', () => {

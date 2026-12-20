@@ -78,7 +78,11 @@ export function interpretEstopPayload(body) {
 export function isAgentStopped(state, agentId) {
   const obj = asObject(state);
   if (!obj) return true;
-  if (obj.stopped === true || obj.ok !== true || obj.corrupt === true) return true;
+  // Require explicit booleans so a raw or partial object cannot look clear.
+  if (typeof obj.ok !== 'boolean' || typeof obj.stopped !== 'boolean' || typeof obj.corrupt !== 'boolean') {
+    return true;
+  }
+  if (obj.stopped !== false || obj.ok !== true || obj.corrupt !== false) return true;
   const stops = parseAgentStops(obj.agent_stops);
   if (stops.corrupt || stops.ok !== true) return true;
   const id = typeof agentId === 'string' ? agentId.trim() : '';

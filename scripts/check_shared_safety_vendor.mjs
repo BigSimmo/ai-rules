@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SOURCE_DIR = path.resolve(HERE, '..', 'shared-safety');
-const CANDIDATES = ['shared-safety', path.join('vendor', 'shared-safety'), path.join('src', 'vendor', 'shared-safety')];
+// Supported vendor layout: shared-safety/ at the checkout root, beside the
+// already-vendored patient-filter.mjs. Nested vendor/ copies would break the
+// patient-filter re-export's relative import.
+const CANDIDATES = ['shared-safety'];
 
 function isRuntimeFile(name) {
   return name !== '.' && name !== '..' && !name.endsWith('.test.mjs');
