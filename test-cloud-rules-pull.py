@@ -472,9 +472,10 @@ class PullTests(unittest.TestCase):
         timeout = int(re.search(r'^TimeoutStartSec=(\d+)\s*$', unit, re.M).group(1))
         budget = int(re.search(r'CLOUD_RULES_UNIT_BUDGET=(\d+)', unit).group(1))
         self.assertEqual(timeout, budget)
-        self.assertGreaterEqual(timeout, 120 + 180)  # default health timeout + 180
+        self.assertGreaterEqual(timeout, 120 + 3 * 120 + 60)  # default health + two clones + fetch + 60
         self.publish()
-        for health, budget_env, code in (('120', None, 0), ('240', None, 78), ('239', None, 0), ('120', '180', 78), ('x', None, 78)):
+        # default git timeout is 120 and a first run can spend it three times, so health 120 fills budget 540 minus 60
+        for health, budget_env, code in (('120', None, 0), ('121', None, 78), ('240', None, 78), ('119', None, 0), ('120', '180', 78), ('x', None, 78)):
             shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
             extra = {'CLOUD_RULES_HEALTH_TIMEOUT': health}
             if budget_env: extra['CLOUD_RULES_UNIT_BUDGET'] = budget_env
@@ -482,6 +483,36 @@ class PullTests(unittest.TestCase):
             if code == 78:
                 self.assertEqual(self.receipt()['status'], 'config-error'); self.assertFalse((self.target / 'core.md').exists())
                 self.assertFalse((self.state / 'clone').exists())
+
+    def test_unit_budget_counts_health_git_timeout_and_margin(self):
+        # health alone still fits the old check (120 < 300 - 60), but health + git + 60 does not
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT='120', CLOUD_RULES_GIT_TIMEOUT='200', CLOUD_RULES_UNIT_BUDGET='300')
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'config-error')
+        self.assertFalse((self.target / 'core.md').exists()); self.assertFalse((self.state / 'clone').exists())
+        self.assertIn('GIT_TIMEOUT', r.stderr)
+
+    def test_zero_padded_timeouts_are_read_as_decimal(self):
+        # bash arithmetic treats a leading zero as octal, so 0300 + 01 would be 193 and slip past the budget
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT='0300', CLOUD_RULES_GIT_TIMEOUT='01', CLOUD_RULES_UNIT_BUDGET='300')
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'config-error')
+        self.assertFalse((self.target / 'core.md').exists()); self.assertFalse((self.state / 'clone').exists())
+        for health in ('008', '009'):  # invalid octal, valid decimal seconds that still fit the default budget
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT=health)
+            self.assertEqual(r.returncode, 0, (health, r.stderr)); self.assertEqual(self.receipt()['status'], 'installed', health)
+
+    def test_unit_budget_counts_sequential_clone_and_fetch_timeouts(self):
+        # one git timeout fits the old check, but a first run can spend two clone timeouts and then a fetch
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT='120', CLOUD_RULES_GIT_TIMEOUT='70', CLOUD_RULES_UNIT_BUDGET='300')
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'config-error')
+        self.assertFalse((self.target / 'core.md').exists()); self.assertFalse((self.state / 'clone').exists())
+        self.assertIn('GIT_TIMEOUT', r.stderr)
 
     def test_canary_ring_without_health_cmd_is_refused(self):
         self.publish()

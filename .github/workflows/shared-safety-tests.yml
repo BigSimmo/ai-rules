@@ -1,0 +1,32 @@
+name: Shared safety tests
+on:
+  pull_request:
+    paths:
+      - shared-safety/**
+      - scripts/check_shared_safety_vendor.mjs
+      - scripts/check_shared_safety_vendor.test.mjs
+      - patient-filter.mjs
+      - .github/workflows/shared-safety-tests.yml
+  push:
+    branches: [main]
+    paths:
+      - shared-safety/**
+      - scripts/check_shared_safety_vendor.mjs
+      - scripts/check_shared_safety_vendor.test.mjs
+      - patient-filter.mjs
+      - .github/workflows/shared-safety-tests.yml
+permissions:
+  contents: read
+jobs:
+  shared-safety-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Shared safety package tests
+        run: node --test shared-safety/*.test.mjs scripts/check_shared_safety_vendor.test.mjs

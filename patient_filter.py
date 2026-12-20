@@ -448,7 +448,7 @@ _CORE_ASSIGN_WORD_RE = re.compile(
 _CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
 _CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
 _CORE_ASSIGN_TAIL_RE = re.compile(
-    r'["\']?[\s\u00a0\u2000-\u200a\u202f\u3000]*[:=][\s\u00a0\u2000-\u200a\u202f\u3000]*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
+    r'(?:\\?["\'])?[\s\u00a0\u2000-\u200a\u202f\u3000]*[:=][\s\u00a0\u2000-\u200a\u202f\u3000]*(\\"[^"\\\n]*\\"|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
 )
 _CORE_AUTH_BEARER_RE = re.compile(r'\bAuthorization["\']?[ \t]*[:=][ \t]*["\']?Bearer[ \t]+["\']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["\']?', re.I | _A)
 _CORE_PROSE_PASSWORD_RE = re.compile(
@@ -457,8 +457,8 @@ _CORE_PROSE_PASSWORD_RE = re.compile(
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_RE = re.compile(
-    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
-    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|(?:\\?["\'])?[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
+    r'(\\"[^"\\\n]*\\"|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!passcode\b|pin\b)(?:\d+(?=[ \t]*\}(?:[\s,;}\]"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+))',
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
@@ -687,10 +687,15 @@ def _hit_spans(hits: list[_Hit], keep=lambda m: True) -> list[tuple[int, int]]:
     return [(h.start(), h.end()) for h in hits if h.end() > h.start() and keep(h)]
 
 
+def _unescape_json_quoted(val: str) -> str:
+    # A value inside escaped JSON text (\"4821\") is read as the plain quoted value ("4821").
+    return '"' + val[2:-2] + '"' if val.startswith('\\"') else val
+
+
 def _passcode_pin_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for m in _CORE_PASSCODE_PIN_RE.finditer(text):
-        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), m.group(5)):
+        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), _unescape_json_quoted(m.group(5))):
             continue
         start = m.start()
         if start > 0 and text[start - 1] in ('_', '-'):
@@ -718,7 +723,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
         + _hit_spans(_url_password_matches(text), lambda m: _is_secret_value(m.group(1), 3))
-        + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(_unescape_json_quoted(m.group(2))), 8))
         + _match_spans(_CORE_AUTH_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 8))
         + _match_spans(_CORE_PROSE_PASSWORD_RE, text, lambda m: _is_prose_password_value(bool(m.group(1)), m.group(2)))
         + _passcode_pin_spans(text)

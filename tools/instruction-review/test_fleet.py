@@ -78,6 +78,15 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual(entry["pending_revision"], REVISION)
         self.assertLessEqual(excluded.keys(), result.keys())
 
+    def test_retired_crosswalk_is_not_a_required_fleet_or_directory_entry(self):
+        result = fleet.inventory(REVISION)
+        retired = {"Crosswalk", "Crosswalk directory"}
+        self.assertTrue(retired.isdisjoint(fleet.ROUTES))
+        self.assertTrue(retired.isdisjoint(fleet.INVENTORY_ONLY))
+        self.assertTrue(retired.isdisjoint(result))
+        self.assertFalse(any("crosswalk" in name.lower() for name in result))
+        self.assertFalse(any("crosswalk" in str(row.get("route", "")).lower() for row in result.values()))
+
     def test_installed_requires_all_sections_and_current_readback(self):
         flags = {"josh-rules-core": "current", "codex-subagent-allocation": "current"}
         receipt = {

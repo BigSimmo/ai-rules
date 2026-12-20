@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "b1b99c664eda26bfb8b72f8b984aa1277717d5b1978f7a1b447aa64604f6dc74",
-    "core_sha256": "dbf1cc4c04469e77292cf46b669d7189fd24f407180185266045010a96a81fc4",
+    "sha256": "7ee4fab561db78e112dadf5235c86c20126d4f1ba451e87c6664d8d39fa373da",
+    "core_sha256": "f353df6db8057406f033abe656a426bf6f190620ba46553733f894f359d8f6e2",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "19ada1e8148c8348e244d1b3ce3dee32a69010ada1472a679ddf7126e2984718",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "b1b99c664eda26bfb8b72f8b984aa1277717d5b1978f7a1b447aa64604f6dc74"
+      "sha256": "7ee4fab561db78e112dadf5235c86c20126d4f1ba451e87c6664d8d39fa373da"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "dbf1cc4c04469e77292cf46b669d7189fd24f407180185266045010a96a81fc4"
+      "sha256": "f353df6db8057406f033abe656a426bf6f190620ba46553733f894f359d8f6e2"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -1164,7 +1164,7 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
     "reviewed_private_sections_sha256": {
-      "core": "49a5322fb5d5eac59415cfd6df13ca988f7cf9de62ac5b0e0ffc70532987e8db",
+      "core": "a3939de83f0a58eaa41cd419bd3b275968efc00e82fd7a8a80ab7c70c93f8e69",
       "detail": "19ada1e8148c8348e244d1b3ce3dee32a69010ada1472a679ddf7126e2984718"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
@@ -1482,12 +1482,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-20T13:18:53Z",
-    "reviewed": "Direction line: drop 'or needs another agent's approval' that clashed with the 20 Dec merge-needs-independent-approve rule",
+    "utc": "2026-12-20T14:32:51Z",
+    "reviewed": "Restored own-PR or owner-named merge limit in core.md and global-rules.md; public projection unchanged; reviewed by grok cloud agent",
     "recorded_changes": [
-      "source_master.core_sha256: 645e188b3ad3 -> dbf1cc4c0446",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 6e2836eeeb9a -> 4eda41bd4288",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 645e188b3ad3 -> dbf1cc4c0446"
+      "source_master.sha256: b1b99c664eda -> 7ee4fab561db",
+      "source_master.core_sha256: dbf1cc4c0446 -> f353df6db805",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b1b99c664eda -> 7ee4fab561db",
+      "C:\\Users\\joshs\\ai-rules\\core.md: dbf1cc4c0446 -> f353df6db805",
+      "public_projection.reviewed_private_sections: {'core': '49 -> {'core': 'a3"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

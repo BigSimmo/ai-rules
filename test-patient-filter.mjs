@@ -662,4 +662,83 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
   });
 }
 
+
+check('core secret filter catches PIN and passcode keys in serialised JSON text, including escaped quotes', () => {
+  const mustBlock = [
+    ['json pin string', '{"p' + 'in":"48' + '21"}'],
+    ['json pin number', '{"p' + 'in":48' + '21}'],
+    ['json pin escaped', '{\\"p' + 'in\\":\\"48' + '21\\"}'],
+    ['json passcode string', '{"pass' + 'code":"482' + '193"}'],
+    ['json passcode escaped', '{\\"pass' + 'code\\":\\"482' + '193\\"}'],
+    ['json prefixed pin', '{"user_p' + 'in":"48' + '21"}'],
+  ];
+  for (const [label, text] of mustBlock) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const mustPass = [
+    '{"pinned":true}',
+    '{"spin":"x"}',
+    '{"pinned":"1234"}',
+    '{"pin":"x"}',
+    '{"pin":null}',
+    '{"pin_count":"1234"}',
+  ];
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+});
+
+check('core secret filter keeps a closing brace inside a plain-text passcode or PIN (brace stops only a JSON number)', () => {
+  const blocked = [
+    ['brace inside passcode', 'pass' + 'code=ab}Cd' + '1234'],
+    ['brace then tail', 'pass' + 'code: hun' + 'ter2}tail'],
+    ['json pin number spaced', '{"p' + 'in": 48' + '21 }'],
+    ['json pin number then key', '{"p' + 'in":48' + '21,"x":1}'],
+  ];
+  for (const [label, text] of blocked) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const red1 = redactPatientData('pass' + 'code: hun' + 'ter2}tail', { tier: 'store_send', replacement: '[X]' });
+  assert.equal(red1.redacted, true);
+  assert.ok(!red1.text.includes('tail') && !red1.text.includes('}'), `whole value must be masked, got ${red1.text}`);
+  const red2 = redactPatientData('pass' + 'code=ab}Cd' + '1234', { tier: 'store_send', replacement: '[X]' });
+  assert.ok(!red2.text.includes('Cd1234'), `whole value must be masked, got ${red2.text}`);
+  const red3 = redactPatientData('{"p' + 'in":48' + '21}', { tier: 'store_send', replacement: '[X]' });
+  assert.ok(red3.text.endsWith('}') && !red3.text.includes('4821'), `JSON brace kept, number masked, got ${red3.text}`);
+});
+
+check('core secret filter catches password and other secret keys in serialised JSON text, including escaped quotes', () => {
+  const v = 'Made-Up-' + 'Value-1';
+  const mustBlock = [
+    ['json password plain', '{"pass' + 'word":"' + v + '"}'],
+    ['json password escaped', '{\\"pass' + 'word\\":\\"' + v + '\\"}'],
+    ['json password escaped, spaced', '{\\"pass' + 'word\\": \\"' + v + '\\", \\"x\\":1}'],
+    ['json prefixed password escaped', '{\\"db_pass' + 'word\\":\\"' + v + '\\"}'],
+    ['json api key escaped', '{\\"api_' + 'key\\":\\"' + v + '\\"}'],
+    ['json token escaped', '{\\"to' + 'ken\\":\\"' + v + '\\"}'],
+  ];
+  for (const [label, text] of mustBlock) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const mustPass = [
+    '{\\"pass' + 'word_hint\\":\\"' + v + '\\"}',
+    '{\\"pass' + 'word\\":\\"short\\"}',
+    '{\\"pass' + 'word\\":\\"changeme\\"}',
+    '{\\"pass' + 'word\\":\\"<redacted>\\"}',
+    '{\\"pass' + 'word\\":null}',
+    '{\\"pass' + 'word\\":\\"\\"}',
+    '{\\"next_page_to' + 'ken\\":\\"' + v + '\\"}',
+    '{"pass' + 'word_hint":"' + v + '"}',
+  ];
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
