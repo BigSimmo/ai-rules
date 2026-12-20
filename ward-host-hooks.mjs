@@ -382,7 +382,7 @@ const PROTECTED_MERGE_REPOS = new Set([
 const HARD_LINE_GUARDS = new Set([
   'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
   'shared-guard-adapter.mjs', 'safety-limits.mjs', 'safety-limits.json', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
-  'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs',
+  'memory-guard.mjs', 'browser-secret-guard.mjs',
   'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
   'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
   'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
@@ -415,7 +415,7 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /^hooks-src\//i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
-  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|safety-limits|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|estop)\.mjs$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|safety-limits|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|estop)\.mjs$/i,
   /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval)\.py$/i,
   /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
   /(?:^|\/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix|safety-limits)\.json$/i,

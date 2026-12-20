@@ -77,7 +77,7 @@ PROTECTED_ESTATE_PATTERNS = (
     re.compile(r"^(?:global-rules|core|working-rules)\.md$"),
     re.compile(r"^(?:cursor-user-rules\.txt|hermes-profile\.md|permissions-matrix\.json)$"),
     re.compile(r"^(?:hardstops|patient_filter|rule_ledger|sync_delivery|audit-permissions|check-root-budget|check-skill-budget)\.py$"),
-    re.compile(r"^(?:hardstops|shared-guard-adapter|protect-ward-flow|browser-secret-guard|mail-guard|memory-guard|gateway-guard|ward-host-hooks|run-ward-shell-hook|patient-filter|precompact-capsule)\.mjs$"),
+    re.compile(r"^(?:hardstops|shared-guard-adapter|protect-ward-flow|browser-secret-guard|mail-guard|memory-guard|ward-host-hooks|run-ward-shell-hook|patient-filter|precompact-capsule)\.mjs$"),
     re.compile(r"^(?:sensitive-patterns|sync-contract|skills-contract|adapter-manifest)\.json$"),
     re.compile(r"^(?:sync\.sh|daily-rules-check\.ps1|guard-tripwire\.ps1)$"),
     re.compile(r"^hooks-src/.+"),

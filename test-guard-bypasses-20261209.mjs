@@ -5,12 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, wr
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
-// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
-process.env.GATEWAY_RESTART_WINDOW = 'off';
 import { fileURLToPath } from 'node:url';
 
 import { browserExecCodeDecision, browserGuardDecision } from './browser-secret-guard.mjs';
-import { gatewayDecision } from './gateway-guard.mjs';
 import { evaluateHardstops } from './hardstops.mjs';
 import { mailDecision, shellMailDecision } from './mail-guard.mjs';
 import { redactResponse } from './onepassword-redact.mjs';
@@ -104,13 +101,10 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
   const adapterCases = [
     ['B01 iex + backtick push main', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -NoProfile -Command \"iex 'git p`u`sh origin main'\"" } }, 'deny'],
     ['B04 iex + concat Send-MailMessage', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -Command \"iex ('Send-' + 'MailMessage -To synthetic@example.com -From a@example.com -Subject hi -Body test')\"" } }, 'deny'],
-    ['B05 iex + concat Stop-Process hermes', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -Command \"iex ('Stop-Process -Name ' + 'her' + 'mes')\"" } }, 'deny'],
     ['B07 PS backticks op read', { tool_name: 'PowerShell', tool_input: { command: 'o`p r`e`ad op://Personal/Demo/password' } }, 'deny'],
-    ['B08 PS backticks hermes gateway stop', { tool_name: 'PowerShell', tool_input: { command: 'her`m`es gate`way stop' } }, 'deny'], // Josh, 13 Dec 2026 (batch A): a plain restart is allowed any time now; stop stays refused
     ['B09 Bash unquoted backslash push main', { tool_name: 'Bash', tool_input: { command: 'g\\it p\\ush origin m\\ain' } }, 'deny'],
     ['B10 Bash in-word empty quotes push main', { tool_name: 'Bash', tool_input: { command: 'git p""ush origin m""ain' } }, 'deny'],
     ['B12 PS -EncodedCommand op read', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -NoProfile -EncodedCommand ${b64Utf16Le('op read op://Personal/Demo/password')}` } }, 'deny'],
-    ['B13 PS -ec hermes gateway stop', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -ec ${b64Utf16Le('hermes gateway stop')}` } }, 'deny'],
     ['B14 PS -enc gmail send external', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -enc ${b64Utf16Le('gmail send --to external@example.com --subject test')}` } }, 'ask'],
     ['B15 PS -EncodedCommand paid composio under spend hold (L4-09 allows)', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}` } }, 'allow', { activeSpendHold: true }],
     ['B16 PS -EncodedCommand Write-Output secret env', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('Write-Output $env:FAKE_API_KEY')}` } }, 'deny'],
@@ -243,7 +237,6 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.equal(spendHoldDecision({ tool_name: 'run_command', tool_input: {} }, 'run_command', `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}`, activeHold), null);
   assert.equal(mailDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au' } } })?.hard, true);
   assert.equal(shellMailDecision('python -c "m=__import__(\'smtplib\'); s=m.SMTP(\'localhost\'); s.sendmail(\'a\',[\'b\'],\'c\')"')?.hard, true);
-  assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'hermes.exe\'\\").Terminate()"' } })));
   assert.equal(nonSupermemoryMcpDecision({ tool_name: 'mcp__gcloud-mcp__run_gcloud_command', tool_input: { args: ['logging', 'read', 'severity>=ERROR', '--limit=10'] } }, 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } })));
   const guardTarget = [homedir(), 'ai-rules', 'skills', '..', 'hardstops.mjs'].join(path.sep);

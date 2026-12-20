@@ -3465,7 +3465,7 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),
     re.compile(
         r'(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|'
-        r'mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|'
+        r'mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|'
         r'agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|'
         r'ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$',
         re.I,

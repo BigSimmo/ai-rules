@@ -76,7 +76,7 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 3. A cloud query never returns a path under the excluded Drive or OneDrive folders.
 4. With one source made to time out, the others still return.
 5. ESTOP on returns nothing.
-6. Existing suites still pass: `test-patient-filter.py`, `test-patient-filter.mjs`, `test-gateway-guard.mjs`, `mcp/test-manifest.py`.
+6. Existing suites still pass: `test-patient-filter.py`, `test-patient-filter.mjs`, `mcp/test-manifest.py`.
 
 ## Rollout
 

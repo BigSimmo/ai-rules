@@ -7,7 +7,7 @@
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs hardstops.mjs + protect-ward-flow.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-// gateway-guard.mjs, drive-write-guard.mjs and the cloud-only part of cloud-origin-shell-guard.mjs run only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip).
+// The cloud-only part of cloud-origin-shell-guard.mjs runs only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip). The gateway and Drive/OneDrive write guards were deleted (Josh, 19 Dec 2026).
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -1248,7 +1248,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1846,7 +1846,7 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
-  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
   /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval|file_tools_write_guards)\.py$/i,
   /(?:^|\/)[^/]*guard[^/]*\.(?:mjs|py)$/i,
   /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
@@ -3602,13 +3602,7 @@ if (isDirect) {
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
-        // Josh, 19 Dec 2026 (guard strip): Drive/OneDrive writes are allowed (drive-write-guard.mjs unwired; permanent purge stays a
-        // core delete check). HARDSTOPS_STRICT=1 wires it back.
-        if (!denyReason && strictHardstops()) {
-          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
-          const driveHit = checkDriveWriteGuard(payload);
-          if (driveHit?.reason) denyReason = driveHit.reason;
-        }
+        // Josh, 19 Dec 2026: Drive/OneDrive writes are allowed; permanent purge stays a core delete check.
         if (denyReason) {
           refuse(denyReason);
         } else {
@@ -3659,10 +3653,6 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        if (strictHardstops()) {
-          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
-          applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
-        }
         if (!denyReason) {
           const spendDetails = {};
           runNonVital('spend-hold', () => {
@@ -3753,11 +3743,7 @@ if (isDirect) {
             }
             if (denyReason) break;
           }
-          // Josh, 19 Dec 2026 (guard strip): stopping or restarting the Hermes gateway no longer asks (gateway-guard.mjs unwired);
-          // HARDSTOPS_STRICT=1 wires it back.
-          const needGateway = strictHardstops() && /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
-          const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
@@ -3766,10 +3752,6 @@ if (isDirect) {
             const rawShaped = JSON.stringify(shaped);
             applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
-            if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
-              if (denyReason) break;
-            }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }

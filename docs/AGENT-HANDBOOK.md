@@ -67,7 +67,7 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
 | Production and git | Agents may deploy and write to production (Josh, 19 Dec 2026; never push main directly, main changes only through PRs, Josh 19 Dec 09:44), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. The guard code matches this since PR 580 (`HARDSTOPS_STRICT=1` restores the old asks); irreversible infra deletes (any SQL DROP/TRUNCATE, DELETE with no WHERE, deleting a service, volume, project or repo), stopping the gateway, public repo creation and mutating gcloud still ask. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
 | Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
-| Irreversible deletes | Keep everything saved in Google Drive. Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*`, `drive-write-guard.mjs` |
+| Irreversible deletes | Keep everything saved in Google Drive. Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*` |
 | Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
 | Emergency stop | Any agent may set ESTOP; only Josh clears it. | `emergency_stop_holds.py`, Paperclip lease sidecar, OpenClaw ESTOP plugin |
 | Clinical sign-off | Only Josh. Agents never mark clinical review as done. | Rules; Paperclip `clinical` label (planned) |

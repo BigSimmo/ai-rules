@@ -165,10 +165,6 @@ async function main() {
       if (maskedInput) return emit("PreToolUse", { updatedInput: maskedInput });
     };
     if (check(verdictOf(protectDecision(raw, { overrideMode })))) return;
-    // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
-    const { gatewayDecision } = await import("./gateway-guard.mjs");
-    const gatewayVerdict = verdictOf(gatewayDecision(raw, { overrideMode }));
-    if (check(gatewayVerdict)) return;
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass, allowNonPersonalVaultMcp: hostName === "codex" });

@@ -94,7 +94,7 @@ OWNER_GATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:^|/)hardstops\.[^/]+$", re.IGNORECASE),
     re.compile(
         r"(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|"
-        r"mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|"
+        r"mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|"
         r"agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|"
         r"ward-provider-read-adapter|estop)\.mjs$",
         re.IGNORECASE,

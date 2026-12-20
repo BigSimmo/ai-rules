@@ -6,8 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
-process.env.GATEWAY_RESTART_WINDOW = 'off';
 // Josh, 19 Dec 2026 09:55 AWST: these cases exercise the pre-19-Dec merge and production checks, kept as HARDSTOPS_STRICT=1
 // (the one-step undo). test-full-autonomy-guards.mjs checks the new defaults.
 process.env.HARDSTOPS_STRICT = '1';
@@ -37,8 +35,8 @@ function run(host, payload, extraEnv = {}) {
 
 try {
   {
-    // Josh, 13 Dec 2026 (batch A): a plain restart is allowed now, so the deny case uses `gateway stop`.
-    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway stop' } });
+    // The gateway guard was deleted (Josh, 19 Dec 2026), so the deny case uses a push to main.
+    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'git push origin main' } });
     assert.equal(d.rawStatus, 0, 'antigravity deny must exit 0 (non-zero fails open)');
     assert.match(d.stdout, /"decision":"deny"/);
   }
@@ -54,7 +52,7 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
-  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway stop' } });
+  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'git push origin main' } });
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
@@ -183,7 +181,6 @@ try {
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
     ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete', true],
-    ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart', true],
   ];
   const keysSeen = new Set();
   for (const [label, payload, expectedRuleKey, vital] of hermesApproveCases) {
@@ -208,7 +205,7 @@ try {
   }
 
   // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
-  const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+  const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } };
   const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
   const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
   const emptyBin = join(tmp, 'empty-bin');
@@ -388,7 +385,6 @@ try {
 
   // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
   const hermesHardBlockCases = [
-    ['gateway stop without override', { tool_name: 'terminal', args: { command: 'hermes gateway stop' } }],
     ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
     ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
     ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],
@@ -770,7 +766,7 @@ try {
     mkdirSync(join(defaultHome, 'run'), { recursive: true });
     writeFileSync(join(defaultHome, 'run', 'interactive-session.json'), JSON.stringify({ pid: process.pid, nonce }));
     const prodEnv = { HERMES_HOME: defaultHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0', SHARED_GUARD_TEST: '' };
-    const askPayload = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+    const askPayload = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } };
     r = run('hermes', askPayload, prodEnv);
     assert.equal(JSON.parse(r.stdout).action, 'approve', `the fixed attestation location still works outside tests: ${r.stdout}`);
     const badAttest = attestWith('attest-ignored.json', { pid: process.pid + 1, nonce });
@@ -1035,49 +1031,6 @@ try {
     assert.equal(r.status, 0, `antigravity adapter must allow a godmode tool without a lock: ${r.stdout} ${r.stderr}`);
     r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'godmode git push origin main' } });
     assert.equal(r.status, 2, 'godmode must not bypass the push-to-main block');
-
-    // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
-    const driveGuardBlocks = [
-      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'C:\\Users\\joshs\\OneDrive\\bad.md', CodeContent: 'x' } } }, 2, o => o.decision === 'deny'],
-      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Set-Content C:\\Users\\joshs\\OneDrive\\x.txt hi' } } } }, 2, o => o.decision === 'deny'],
-      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_UPLOAD_FILE', arguments: {} }] } } } }, 2, o => o.decision === 'deny'],
-      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title "bad"' } }, 2, o => o.decision === 'deny'],
-      ['hermes', { tool_name: 'write_file', args: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md', content: 'x' } }, 2, o => o.action === 'block'],
-      ['hermes', { tool_name: 'terminal', args: { command: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload notes.txt --parent 123' } }, 2, o => o.action === 'block'],
-      ['hermes', { tool_name: 'terminal', args: { command: 'echo hi > leak.txt' }, cwd: '/home/josh/OneDrive' }, 2, o => o.action === 'block'],
-      ['grok', { hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'C:\\Users\\joshs\\OneDrive - Personal\\bad.md' } }, 2, o => o.decision === 'deny'],
-      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'gsheets append 123 A1' } }, 2, o => o.decision === 'deny'],
-      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'mcp_composio_ONE_DRIVE_DELETE_ITEM', tool_input: { item_id: '1' } }, 2, o => o.decision === 'deny'],
-      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gslides replace 123 --text hi' } }, 2, o => o.decision === 'deny'],
-      ['copilot', { toolName: 'edit_file', toolArgs: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md' } }, 0, o => o.permissionDecision === 'deny'],
-      ['copilot', { toolName: 'Bash', toolArgs: { command: 'echo hi > "C:\\Users\\joshs\\OneDrive\\bad.txt"' } }, 0, o => o.permissionDecision === 'deny'],
-      ['openclaw', { tool_name: 'mcp__composio__COMPOSIO_EXECUTE_TOOL', tool_input: { tool_slug: 'ONEDRIVE_CREATE_FOLDER', name: 'x' } }, 2, o => o.action === 'block'],
-    ];
-    for (const [host, payload, wantStatus, checkOut] of driveGuardBlocks) {
-      r = run(host, payload, { AGY_ACCOUNT: '' });
-      assert.equal(r.status, wantStatus, `${host} drive-write-guard block status mismatch: ${r.stdout} ${r.stderr}`);
-      const parsed = JSON.parse(r.stdout);
-      assert.ok(checkOut(parsed), `${host} drive-write-guard block output mismatch: ${r.stdout}`);
-    }
-
-    const driveGuardAllows = [
-      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'G:\\My Drive\\AI-Agent-Storage\\Agent-Artifacts\\ok.md', CodeContent: 'x' } } }, ''],
-      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_LIST_ITEMS', arguments: {} }] } } } }, ''],
-      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Get-ChildItem C:\\Users\\joshs\\OneDrive' } } } }, ''],
-      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'Get-ChildItem "C:\\Users\\joshs\\OneDrive"' } }, ''],
-      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload model.gguf --parent 1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf' } }, ''],
-      ['hermes', { tool_name: 'terminal', args: { command: 'gws-stoicable gsheets append 123 A1' } }, ''],
-      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'AGY_ACCOUNT=account-2 gsheets update 123 A1' } }, ''],
-      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gdocs readonly get 123' } }, '{"decision":"allow"}'],
-      ['copilot', { toolName: 'Bash', toolArgs: { command: 'gdocs create --title "x" -DryRun' } }, ''],
-    ];
-    for (const [host, payload, wantOut] of driveGuardAllows) {
-      r = run(host, payload, { AGY_ACCOUNT: '' });
-      assert.equal(r.status, 0, `${host} drive-write-guard allow status mismatch: ${r.stdout} ${r.stderr}`);
-      assert.equal(r.stdout.trim(), wantOut, `${host} drive-write-guard allow output mismatch`);
-    }
-    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title safe' } }, { AGY_ACCOUNT: 'josh@stoicable.com' });
-    assert.equal(r.status, 0, `inherited AGY_ACCOUNT=josh@stoicable.com must allow gdocs: ${r.stdout} ${r.stderr}`);
   }
 
   // #60 Tier-1 batch approval metadata forwarded through buildHardstopsRequest()
