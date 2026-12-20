@@ -564,6 +564,25 @@ class SyncTests(unittest.TestCase):
             with self.assertRaises(lcs.FailClosed):
                 self.run_sync()
 
+    def test_generation_pointer_that_is_a_directory_fails_closed(self):
+        root, old, fixed = self._gen_setup()
+        (root / "current_generation.json").mkdir()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_bad_env_cap_does_not_block_explicit_flags_or_help(self):
+        import io, os, contextlib
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"LIBRARY_SYNC_MAX_TOKENS": "invalid", "LIBRARY_SYNC_MONTHLY_TOKEN_CAP": "invalid"}):
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                lcs.main(["--help"])
+            self.assertEqual(cm.exception.code, 0)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = lcs.main(["--state-dir", str(self.base / "st2"), "--config", str(self.base / "missing.json")])
+            self.assertEqual(code, 3)
+            self.assertIn("fail_closed", out.getvalue())
+
     def test_token_caps_env_default_and_hard_ceiling(self):
         import os
         from unittest import mock

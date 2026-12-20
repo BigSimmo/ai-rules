@@ -566,8 +566,11 @@ def _pointer_generation_name(root: Path) -> str | None:
     """The folder name <root>/current_generation.json points to, or None if the pointer file doesn't exist.
     A pointer that exists but can't be read or names nothing usable stops the run (never guess past it)."""
     f = root / GENERATION_POINTER
-    if not _io(f).is_file():
+    fi = _io(f)
+    if not (fi.exists() or fi.is_symlink()):
         return None
+    if not fi.is_file():
+        raise FailClosed(f"{GENERATION_POINTER} exists but is not a readable file; nothing read")
     try:
         data = json.loads(_io(f).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -1757,8 +1760,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
-    ap.add_argument("--max-tokens", type=int, default=env_token_cap("LIBRARY_SYNC_MAX_TOKENS"), help="cost cap for one run (default 5M = the free monthly allowance, or env LIBRARY_SYNC_MAX_TOKENS; raise it only with josh's spend approval; never above the owner ceiling)")
-    ap.add_argument("--monthly-token-cap", type=int, default=env_token_cap("LIBRARY_SYNC_MONTHLY_TOKEN_CAP"),
+    ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default 5M = the free monthly allowance, or env LIBRARY_SYNC_MAX_TOKENS; raise it only with josh's spend approval; never above the owner ceiling)")
+    ap.add_argument("--monthly-token-cap", type=int, default=None,
                     help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above the owner ceiling)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
@@ -1769,6 +1772,14 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         ap.error(f"--workers must be 1 to {MAX_WORKERS}")
+    try:
+        if args.max_tokens is None:
+            args.max_tokens = env_token_cap("LIBRARY_SYNC_MAX_TOKENS")
+        if args.monthly_token_cap is None:
+            args.monthly_token_cap = env_token_cap("LIBRARY_SYNC_MONTHLY_TOKEN_CAP")
+    except FailClosed as e:
+        print(json.dumps({"ok": False, "fail_closed": str(e)}))
+        return 3
     for flag, val in (("--max-tokens", args.max_tokens), ("--monthly-token-cap", args.monthly_token_cap)):
         if not 1 <= val <= HARD_OWNER_TOKEN_CEILING:
             ap.error(f"{flag} must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
