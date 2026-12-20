@@ -3,7 +3,8 @@
 // approval never comes from the author's identity. Only `gh pr review|comment|view|diff|checks|list` is allowed.
 // If the reviewer App is not set up it fails; it never falls back to the agents App or to josh's login.
 //
-// Usage: node scripts/gh-reviewer.mjs pr review <n> -R o/r --comment --body "REVIEW: APPROVE <full head sha>"
+// Usage: node scripts/gh-reviewer.mjs pr review <n> -R o/r --comment --body $'REVIEW: APPROVE <full head sha>\nREVIEWER: <agent>'
+// The approval counts only if the PR body has `AUTHOR-AGENT: <agent>` and REVIEWER names a different agent.
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -86,18 +86,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(pr=pr(head={"sha": "e" * 40, "repo": REPO})), "skip")
 
     def test_author_cannot_approve_own_pr(self):
-        """JOSA-935: the reviewer's GitHub identity must differ from the author's; declared names prove nothing."""
+        """JOSA-935: the reviewer's GitHub identity must differ from the author's."""
         d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
-        approve = f"REVIEW: APPROVE {SHA}"
+        approve = f"REVIEW: APPROVE {SHA}\nREVIEWER: claude"
         agents, reviewer = "bigsimmo-agents[bot]", "bigsimmo-reviewer[bot]"
         bot = lambda login, **kw: {**comment(approve, "NONE", login), "user": {"login": login, "type": "Bot"}, **kw}
         by_agents = pr(user={"login": agents}, body="AUTHOR-AGENT: codex")
+        by_josh = pr(body="AUTHOR-AGENT: codex")
         # The author's own login never counts, whatever names it declares.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), [comment(approve + "\nREVIEWER: claude", login="bigsimmo")]), "skip")
+        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), [comment(approve, login="bigsimmo")]), "skip")
         self.assertEqual(d(by_agents, [bot(agents)]), "skip")
         # The reviewer App counts for PRs by the agents App or by josh, but not for its own PR.
         self.assertEqual(d(by_agents, [bot(reviewer)]), "merge")
-        self.assertEqual(d(pr(), [bot(reviewer)]), "merge")
+        self.assertEqual(d(by_josh, [bot(reviewer)]), "merge")
         self.assertEqual(d(pr(user={"login": reviewer}), [bot(reviewer)]), "skip")
         # A different trusted person counts. Other bots never do, even with a trusted association.
         self.assertEqual(d(by_agents, [comment(approve, "OWNER", "BigSimmo")]), "merge")
@@ -110,6 +111,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(by_agents, [bot(reviewer, state="APPROVED", commit_id="e" * 40)]), "skip")
         for state in ("DISMISSED", "CHANGES_REQUESTED", "PENDING"):
             self.assertEqual(d(by_agents, [bot(reviewer, state=state, commit_id=SHA)]), "skip", state)
+        # Any agent can use the reviewer App, so it must name a reviewer agent that is not the author agent.
+        says = lambda who: bot(reviewer, body=f"REVIEW: APPROVE {SHA}\n{who}")
+        self.assertEqual(d(by_agents, [says("REVIEWER: hermes-local\r\n")]), "merge")
+        for who in ("", "REVIEWER:", "REVIEWER: codex", "REVIEWER: Codex ", "REVIEWER: claude\nREVIEWER: codex",
+                    "by REVIEWER: claude"):
+            self.assertEqual(d(by_agents, [says(who)]), "skip", who)
+        for body in ("", None, "AUTHOR-AGENT:", "AUTHOR-AGENT: codex\nAUTHOR-AGENT: gemini"):
+            self.assertEqual(d(pr(user={"login": agents}, body=body), [bot(reviewer)]), "skip", body)
         # Author unknown: fail closed.
         self.assertEqual(d(pr(user=None), [bot(reviewer)]), "skip")
 

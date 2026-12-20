@@ -25,8 +25,12 @@ API = "https://api.github.com"
 APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
 # Independent review (JOSA-935, replaces the self-declared names of F35): an approval counts only when the GitHub
 # identity that posted it differs from the PR author's. Agents author as bigsimmo-agents[bot] and review as the
-# separate "BigSimmo reviewer" App (scripts/gh-reviewer). Names written in a PR body or comment prove nothing.
+# separate "BigSimmo reviewer" App (scripts/gh-reviewer).
+# Any agent on josh's PC can use that App, so its approval must also say who wrote it (`REVIEWER: <agent>`) and the PR
+# body must say who wrote the code (`AUTHOR-AGENT: <agent>`); the same or a missing name does not count. Names are
+# self-declared: this stops accidental self-review, not an agent that lies.
 REVIEWER_APP_LOGIN = "bigsimmo-reviewer[bot]"
+AGENT_NAME = r"[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*"
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -87,6 +91,12 @@ def parse_approval(body: str) -> str | None:
     return None
 
 
+def declared_agent(text: str | None, key: str) -> str | None:
+    """The agent named on a whole `<key>: <agent>` line, lowercased. None if missing or if two lines disagree."""
+    names = {n.lower() for n in re.findall(rf"(?m)^{key}:{AGENT_NAME}$", (text or "").replace("\r", ""))}
+    return names.pop() if len(names) == 1 else None
+
+
 def sha_matches(approved: str | None, head: str) -> bool:
     return bool(approved) and len(approved) >= 7 and bool(head) and head.lower().startswith(approved.lower())
 
@@ -99,12 +109,19 @@ def trusted_reviewer(item: dict) -> bool:
     return item.get("author_association") in TRUSTED_ASSOCIATIONS
 
 
-def approved_for_head(items: list[dict], head: str, author: str | None) -> bool:
-    """True only for a trusted `REVIEW: APPROVE <head>` comment or PR review by a different GitHub login."""
+def approved_for_head(items: list[dict], head: str, author: str | None, author_agent: str | None = None) -> bool:
+    """True only for a trusted `REVIEW: APPROVE <head>` comment or PR review by a different GitHub login.
+
+    Approvals by the reviewer App must also name a reviewer agent that differs from the PR's author agent.
+    """
     for c in items:
         login = ((c.get("user") or {}).get("login") or "").lower()
         if not author or not login or login == author.lower() or not trusted_reviewer(c):
             continue
+        if login == REVIEWER_APP_LOGIN:
+            reviewer_agent = declared_agent(c.get("body"), "REVIEWER")
+            if not author_agent or not reviewer_agent or reviewer_agent == author_agent:
+                continue
         # PR reviews carry a state and the commit they were made on; plain comments carry neither.
         if c.get("state") in ("DISMISSED", "CHANGES_REQUESTED", "PENDING"):
             continue
@@ -148,8 +165,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", f"label {HOLD_LABEL} present"
     if not (pr.get("user") or {}).get("login"):
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    if not approved_for_head(comments, head, (pr.get("user") or {}).get("login")):
-        return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
+    if not approved_for_head(comments, head, pr["user"]["login"], declared_agent(pr.get("body"), "AUTHOR-AGENT")):
+        return "skip", ("no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR; a "
+                        "reviewer App approval needs AUTHOR-AGENT in the PR body and a different REVIEWER in the review)")
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
