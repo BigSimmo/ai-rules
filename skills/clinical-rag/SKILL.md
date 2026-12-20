@@ -3,8 +3,8 @@ name: clinical-rag
 description: Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 metadata:
   owner: ai-rules
-  version: "2.0.0"
-  last-verified: "2026-12-17 antigravity: Decision 2A + Decision 1A parity"
+  version: "2.1.0"
+  last-verified: "2026-12-20 claude: v5 tool names, arguments, routes and outcome field checked against clinical-rag-mcp main"
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)
@@ -18,6 +18,7 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's clinical gui
 - **`BUCKET_3` (`67` sensitive/suspected/offline-only `read_umrn_and_name` collision docs) and `phi_flags != 0` records:** **100% PC-only (`:8748` / `:8746`) — NEVER served in the cloud (`:8743`, `/rag-private/mcp`, `/rag/mcp`, or `/mcp`) and NEVER uploaded to Cloudflare R2/AI Search, Colab, or Google Drive.**
 
 ## Tool Workflow (Progressive Disclosure)
+0. **v5 first (live 20 Dec 2026):** Call `v5_evidence` with the full question, write a claims proposal from its passages, then `v5_certify` with the same question and `k`. Give only its `shown_claims` with citations and say what its `gaps` leave open. `outcome: "partial"` means "check the source"; withheld claims and gaps stay unanswered, never filled from memory. Listed on the PC listener and on `/rag/mcp` and `/rag-private/mcp` (not yet on gateway `/mcp`). In the cloud v5 covers public `B1` passages only, so `B2` WA Health questions need the PC or the steps below. Use the steps below as the backup (v5 not listed, "not configured", timeout, `B2` in the cloud) and to read a cited section in full. Never rely on `answer_clinical_question` alone.
 1. **Search first:** Call `search_clinical_library` (gateway: `clinical_rag_search_clinical_library`) with focused clinical keywords (`query`), using `tables_only: true` for doses, titration schedules, or lab monitoring thresholds, plus optional `topic`, `population`, or `bucket_filter` (`all` or `public_only`).
 2. **Inspect exact structure:** Call `get_document_map` (gateway: `clinical_rag_get_document_map`) for a hit's `doc_id` to see sections, tables, and figures.
 3. **Read verbatim source:** Call `get_section_or_table` (gateway: `clinical_rag_get_section_or_table`) with **`section_query`** or **`table_id`** before summarizing doses, rules, or criteria. On PC/stdio/HTTP (`:8748`/`:8746`/`:8743`), use `section_query` (not `section_id`); the Cloudflare gateway `clinical_rag_get_section_or_table` accepts `section_query`, `section`, `heading`, and `section_id` as aliases.
@@ -25,10 +26,10 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's clinical gui
 5. **24/7 Edge Fallback & Direct Document Fetch:** When the PC tunnel is offline/busy or for direct R2/AI Search reads:
    - **Private (`B1+B2` clean, `/rag-private/mcp` or Owner OAuth):** `private_rag_search`, `private_rag_answer`, and `private_rag_get_document` (by `doc_id`, `item_id`, `key`, or `r2_key`, with `section`, `table_id`, or `table_index`).
    - **Public (`B1` only, `/rag/mcp` or public key):** `public_rag_search`, `public_rag_answer`, and `public_rag_get_document` (by `doc_id` or `r2_key`, with `section`, `table_id`, or `table_index`; fails closed on any WA Health, `B2`, or `B3` marker).
-6. **Grounded synthesis / status:** Use `answer_clinical_question` (gateway: `clinical_rag_answer_clinical_question`) for fail-closed verified extractive synthesis, and locally (`:8748`/`:8746`/stdio only) `list_library_status` for inventory, topics, overdue alerts, and sanitized `rag_gaps.jsonl`.
+6. **Grounded synthesis / status (backup; `v5_certify` is primary):** Use `answer_clinical_question` (gateway: `clinical_rag_answer_clinical_question`) for fail-closed verified extractive synthesis, and locally (`:8748`/`:8746`/stdio only) `list_library_status` for inventory, topics, overdue alerts, and sanitized `rag_gaps.jsonl`.
 
 ## Mandatory Clinical Safety & Citation Rules
-- **Decision 1A fail-closed verification (steer unverified/no-answer queries away from prose):** When `answer_clinical_question` returns `abstain: true`, `verified: false`, `answer_status: "refusal"`, or `NO_LOCAL_GUIDELINE_FOUND` / `"Not found in the library"`, treat abstention as no verified answer (never expose incidental hits as an answer and never generate unverified clinical prose from memory). Steer unverified or no-answer queries to `search_clinical_library` + `get_document_map` + `get_section_or_table` (`section_query` / `table_id`, or `private_rag_get_document` / `public_rag_get_document` on edge fallback) to read verbatim candidate passages directly, or state plainly that no verified local guideline covers the query.
+- **Decision 1A fail-closed verification (backup path; `v5_certify` is primary; steer unverified/no-answer queries away from prose):** When `answer_clinical_question` returns `abstain: true`, `verified: false`, `answer_status: "refusal"`, or `NO_LOCAL_GUIDELINE_FOUND` / `"Not found in the library"`, treat abstention as no verified answer (never expose incidental hits as an answer and never generate unverified clinical prose from memory). Steer unverified or no-answer queries to `search_clinical_library` + `get_document_map` + `get_section_or_table` (`section_query` / `table_id`, or `private_rag_get_document` / `public_rag_get_document` on edge fallback) to read verbatim candidate passages directly, or state plainly that no verified local guideline covers the query.
 - **Obey `agent_safety.banner_code` on every response:**
   - `OVERDUE_GUIDELINE_VERIFY_INTRANET`: Surface a prominent warning that the matched guideline's review date has passed and must be verified on the live WA Health intranet before clinical use (see `docs/OVERDUE_GUIDELINES_LEDGER.md` — overdue docs are retained and flagged, never silently dropped).
   - `NO_LOCAL_GUIDELINE_FOUND`: Stop and state plainly that no local guideline covers the query. Never guess or fill clinical gaps from memory.
