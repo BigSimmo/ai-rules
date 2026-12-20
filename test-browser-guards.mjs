@@ -38,7 +38,7 @@ writeFileSync(hermesAttest, JSON.stringify({ pid: process.pid, nonce: hermesNonc
 const HERMES_INHERITED_HEADLESS = Object.fromEntries(['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'].map(k => [k, '0']));
 const HERMES_INTERACTIVE_ENV = { ...HERMES_INHERITED_HEADLESS, HERMES_SESSION_PLATFORM: '', HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: hermesNonce, SHARED_GUARD_INTERACTIVE_ATTEST: hermesAttest, HERMES_INTERACTIVE: '1' };
 
-// Josh, 19 Dec 2026 (guard strip): the WA Health, webmail and government origin bans are gone; the port 9222 ban stays (core 5); browser profiles, 1Password retrieval and bank / 1Password pages stay refused.
+// Josh, 19 Dec 2026 (guard strip): the government origin ban is gone; WA Health and webmail stay refused (a browser send skips the mail guard); the port 9222 ban stays (core 5); browser profiles, 1Password retrieval and bank / 1Password pages stay refused.
 const SHELL_BLOCKS = [
   ['chrome-user-data', 'Get-Content "C:\\Users\\joshs\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies"'],
   ['edge-user-data', 'ls "C:\\Users\\joshs\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default"'],
@@ -50,6 +50,10 @@ const SENSITIVE_URLS = [
   ['westpac', 'https://www.westpac.com.au/'],
   ['commbank', 'https://www.commbank.com.au/'],
   ['1password-web', 'https://my.1password.com/'],
+  ['outlook-cloud-microsoft', 'https://outlook.cloud.microsoft/mail/'],
+  ['m365-cloud-microsoft', 'https://m365.cloud.microsoft/'],
+  ['yahoo-mail', 'https://mail.yahoo.com/'],
+  ['proton-mail', 'https://mail.proton.me/u/0/inbox'],
 ];
 
 let passed = 0;
