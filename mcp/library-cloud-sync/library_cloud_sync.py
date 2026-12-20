@@ -164,6 +164,9 @@ class Report:
     guarded_keys: set[str] = field(default_factory=set)
     guarded_pending: int = 0                                   # how many guarded hard-refusal deletes a run would do
     held_origins: set[str] = field(default_factory=set)        # catalogue ids refused only by the new tier tightening (B2 on public): held
+    josh_hold_origins: set[str] = field(default_factory=set)   # catalogue ids josh holds as they are (hold_doc_ids_file): never uploaded, never deleted
+    josh_hold_keys: set[str] = field(default_factory=set)
+    generation: str = ""                                       # clinical catalogue generation folder used this run ("" = the root itself)
     warnings: list[str] = field(default_factory=list)
     refreshed: int = 0                                         # unchanged items re-sent this run to add metadata
     refresh_left: int = 0
@@ -525,6 +528,37 @@ def load_excluded_doc_ids(src: dict[str, Any]) -> set[str]:
     return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
 
 
+def load_hold_doc_ids(src: dict[str, Any]) -> set[str]:
+    """Doc ids josh holds exactly as they are in the cloud copy (josh, 20 Dec 2026 16:49 AWST: leave the 63 re-labelled
+    BUCKET_3 items for now). One per line from a PC-only file; # lines are notes. A held id is neither uploaded nor deleted,
+    whatever its labels say, until josh takes it off the list. If the source names the file and it can't be read, the run stops."""
+    f = src.get("hold_doc_ids_file")
+    if not f:
+        return set()
+    fp = Path(os.path.expandvars(str(f)))
+    try:
+        lines = _io(fp).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        raise FailClosed("Hold list for the clinical source can't be read (hold_doc_ids_file)")
+    return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+
+
+def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
+    """The clinical pipeline writes each rebuild to <root>/<latest_generation_dir>/<UTC timestamp>_<hash>/ (since 18 Dec 2026).
+    Returns the newest such folder that holds the catalogue, or None when the source has no "latest_generation_dir" or the
+    catalogue is still at the root. Every clinical file (catalogue, router, manifests, chunks, Drive cache) is then read from
+    that one folder, so new and old labels are never mixed. Item ids stay tied to the configured root."""
+    sub = src.get("latest_generation_dir")
+    if not sub:
+        return None
+    store = src.get("store", "guidelines_catalog.sqlite")
+    gdir = root / str(sub)
+    if not _io(gdir).is_dir():
+        return None
+    gens = sorted((d for d in _io(gdir).iterdir() if d.is_dir() and (d / store).is_file()), key=lambda d: d.name)
+    return gens[-1] if gens else None
+
+
 FREE_MONTHLY_TOKENS = 5_000_000
 PERTH = dt.timezone(dt.timedelta(hours=8))  # Australia/Perth has no daylight saving; avoids needing tzdata on Windows
 
@@ -732,10 +766,15 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             meta[str(did)] = str(title or did)
         in_folder = source_folder_check(root, src, con, dcols, d_id, report)
         excluded_ids = load_excluded_doc_ids(src)
+        hold_ids = load_hold_doc_ids(src)
         approvals = load_owner_approvals(src)
         report.approvals = approvals
 
         def allowed_doc(did: str) -> bool:
+            if did in hold_ids:  # josh holds it as it is: not sent, not removed
+                report.skip("held_by_josh", Path(did))
+                report.josh_hold_origins.add(did)
+                return False
             if did in excluded_ids:
                 report.skip("excluded_by_josh", Path(did))
                 report.refused_origins.add(did)
@@ -1130,6 +1169,10 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         # location so every path below it, and each document's origin, is measured from the same place.
         configured, root = root, root.resolve()
         if kind == "rag_store":
+            gen = latest_generation(root, src)
+            if gen is not None:
+                root = gen.resolve()
+                report.generation = gen.name
             for did, title, text in rag_store_documents(root, src, report, route, grant):
                 if limit is not None and len(keep) >= limit:
                     break
@@ -1141,7 +1184,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 o = str(v.get("origin", ""))
                 if v.get("root_id") != rid:
                     continue
-                if o in report.refused_origins or o.split("#p")[0] in report.refused_origins:
+                if o in report.josh_hold_origins or o.split("#p")[0] in report.josh_hold_origins:
+                    report.josh_hold_keys.add(k)
+                elif o in report.refused_origins or o.split("#p")[0] in report.refused_origins:
                     report.refused_keys.add(k)
                 elif o in report.guarded_origins or o.split("#p")[0] in report.guarded_origins:
                     report.guarded_keys.add(k)
@@ -1386,7 +1431,7 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
             report.refreshed += 1
     report.unchanged = len(keep) - len(uploads)
     # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
-    deletes = [k for k, v in items.items() if k not in keep_keys and v.get("root_id") in readable]
+    deletes = [k for k, v in items.items() if k not in keep_keys and k not in report.josh_hold_keys and v.get("root_id") in readable]
     report.to_upload, report.to_delete = len(uploads), len(deletes)
     report.label_deletes_pending = sum(1 for k in deletes if k in report.label_refused_keys and k not in report.refused_keys)
     report.guarded_pending = sum(1 for k in deletes if k in report.guarded_keys)
@@ -1573,6 +1618,8 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "files_seen": report.seen,
         "included_by_source": report.included,
         "clinical_label_sources": report.label_sources,
+        "clinical_generation": report.generation,
+        "held_by_josh_in_cloud": len(report.josh_hold_keys),
         "redacted_documents": report.redacted,
         "skipped_by_reason": report.skipped,
         "missing_roots": len(report.missing_roots),
