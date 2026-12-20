@@ -62,6 +62,20 @@ test('forced worktree remove and whole-folder removal are allowed only after a s
   assert.equal(decide(`rm -rf ${wt}`, dir), null);
 });
 
+test('plain worktree remove of a clean detached worktree with unique commits needs a save (Codex, PR 721)', () => {
+  const dir = fresh('dw1'); const wt = `${root}/dw1-wt`;
+  git(dir, 'worktree', 'add', '-q', '--detach', wt);
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt}`, dir), null, 'detached on a commit main already has');
+  writeFileSync(`${wt}/n.txt`, 'n'); git(wt, 'add', 'n.txt'); git(wt, 'commit', '-qm', 'only here');
+  assert.match(decide(`git -C ${dir} worktree remove ${wt}`, dir), /SAVE FIRST/);
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt}`, dir), null);
+  const wt2 = `${root}/dw1-wt2`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'onbranch', wt2);
+  writeFileSync(`${wt2}/m.txt`, 'm'); git(wt2, 'add', 'm.txt'); git(wt2, 'commit', '-qm', 'branch keeps it');
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt2}`, dir), null, 'a branch still holds the commits');
+});
+
 test('hard stops stay: git worktree move, protected roots, main push, folder of checkouts', () => {
   const dir = fresh('h1'); assert.equal(saveCheckout(dir).ok, true);
   assert.match(decide(`git worktree move ${dir} ${root}/elsewhere`, dir), /BLOCKED/);

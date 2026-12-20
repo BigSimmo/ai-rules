@@ -2133,11 +2133,14 @@ export function lookupJobGranted(payload, { env = process.env, home = os.homedir
     const doc = JSON.parse(readFileSync(lookupJobsPath(env, home), 'utf8'));
     const entry = Array.isArray(doc?.jobs) ? doc.jobs.find(j => j && j.job_id === job) : null;
     const until = Date.parse(entry?.expires_at ?? '');
-    return Boolean(entry) && Number.isFinite(until) && until > now;
+    // A grant never lives longer than LOOKUP_GRANT_MAX_HOURS from now, whatever the file says (Codex, PR 721).
+    return Boolean(entry) && Number.isFinite(until) && until > now && until <= now + LOOKUP_GRANT_MAX_HOURS * 3600_000;
   } catch { return false; }
 }
-/** Records Josh's one yes for one job's lookups. Called by his approval route, never by an agent. Default life: 12 hours. */
-export function recordLookupJobGrant(jobId, { env = process.env, home = os.homedir(), now = Date.now(), hours = 12 } = {}) {
+export const LOOKUP_GRANT_MAX_HOURS = 12;
+/** Records Josh's one yes for one job's lookups. Called by his approval route, never by an agent. Life: 12 hours at most. */
+export function recordLookupJobGrant(jobId, { env = process.env, home = os.homedir(), now = Date.now(), hours = LOOKUP_GRANT_MAX_HOURS } = {}) {
+  if (!(Number.isFinite(hours) && hours > 0 && hours <= LOOKUP_GRANT_MAX_HOURS)) throw new Error(`lookup grant hours must be more than 0 and at most ${LOOKUP_GRANT_MAX_HOURS}`);
   const id = String(jobId ?? '').trim();
   if (!/^[\w.:@-]{1,160}$/.test(id)) throw new Error('lookup job id must be a task or session id');
   const file = lookupJobsPath(env, home);

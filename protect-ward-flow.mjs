@@ -1227,6 +1227,18 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
+    // Plain `git worktree remove` is scrubbed as reversible above (git refuses a dirty worktree), but a clean DETACHED
+    // worktree can still be the only reference to unpushed commits (Codex review of PR 721): check it here.
+    if (!structured && autosaveEnabled()) {
+      for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
+        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
+        const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
+        const dir = cDir ? absolutePath(cDir, base) : base;
+        const words = m[2].trim().split(/\s+/).filter(w => w && !w.startsWith('-'));
+        const target = words.length ? absolutePath(words[words.length - 1].replace(/^["']|["']$/g, ''), dir) : null;
+        if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
+      }
+    }
     if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
     // G4: `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and the no-autosave mode keep the plain block.
@@ -2430,6 +2442,17 @@ function needSave(reason, dir) {
   if (!autosaveEnabled() || !dir) return reason;
   return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Ignored files (such as .env) are not in a save, so removing a whole folder that still holds them stays blocked: move them out first. Only if that save fails, ask the user.`;
 }
+// True when the worktree's HEAD is detached and holds commits no branch, remote branch or fresh save has.
+// Unreadable state counts as at risk (fail closed).
+function detachedHeadAtRisk(dir) {
+  const branch = gitRead(dir, ['symbolic-ref', '--quiet', 'HEAD']);
+  if (branch && branch.trim()) return false;
+  const head = gitRead(dir, ['rev-parse', '--verify', '--quiet', 'HEAD'])?.trim();
+  if (!head) return true;
+  if (commitsSaved(dir, [head])) return false;
+  const count = gitRead(dir, ['rev-list', '--count', head, '--not', '--branches', '--remotes'])?.trim();
+  return count !== '0';
+}
 function branchSaved(dir, name) {
   const sha = gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${name.replace(/^refs\/heads\//, '')}`]);
   return !!sha && commitsSaved(dir, [sha.trim()]);
@@ -2462,6 +2485,12 @@ function gitDecision(args, cwd, envRepo = false) {
       // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
       const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
+    }
+    if (rest[0] === 'remove') {
+      // Git refuses a dirty worktree, but a clean DETACHED one can still be the only reference to unpushed commits
+      // (Codex review of PR 721). Its HEAD must be on a branch or remote, or in a fresh save.
+      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+      if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
     }
     return null;
   }

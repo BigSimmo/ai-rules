@@ -94,6 +94,12 @@ test('G13: one recorded yes covers read-only lookups for that job only, and expi
   assert.equal(lookupJobGranted({}, { env: e, now }), false);
   assert.equal(lookupJobGranted({ job_id: 'job-1' }, { env: e, now: now + 2 * 3600_000 }), false);
   assert.throws(() => recordLookupJobGrant('bad id; rm', { env: e }));
+  // 12 hours at most (Codex review of PR 721): a longer request is refused, and a hand-edited long grant is ignored.
+  assert.throws(() => recordLookupJobGrant('job-long', { env: e, now, hours: 48 }));
+  assert.throws(() => recordLookupJobGrant('job-long', { env: e, now, hours: 0 }));
+  recordLookupJobGrant('job-12', { env: e, now, hours: 12 });
+  assert.equal(lookupJobGranted({ job_id: 'job-12' }, { env: e, now }), true);
+  assert.equal(lookupJobGranted({ job_id: 'job-12' }, { env: e, now: now - 3600_000 }), false, 'expiry further than 12 h ahead is not trusted');
 });
 
 test('G13: changing or sharing a patient record always asks, grant or not; strict switch restores asking', () => {
