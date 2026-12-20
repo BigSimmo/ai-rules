@@ -43,10 +43,21 @@ if ($MaxTokens -gt 0) { $argList += @('--max-tokens', $MaxTokens) }
 # Each run writes its own file; last-run.json is replaced only once that run has finished.
 $out = Join-Path $logDir ("run-{0}-{1}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
 $p = Start-Process -FilePath $exe -ArgumentList ($argList -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput $out
+# Read the handle now: without it .NET can lose the exit code and ExitCode comes back empty,
+# which made a failed run (e.g. "catalogue not found", exit 3) look like success to Task Scheduler.
+$null = $p.Handle
 try { $p.PriorityClass = 'BelowNormal' } catch {}
 $p.WaitForExit()
-Get-Content $out
-Copy-Item -LiteralPath $out -Destination (Join-Path $logDir 'last-run.json') -Force
+$code = $p.ExitCode
+# An unknown exit code is a failure, never a success.
+if ($null -eq $code) { $code = 99 }
+if (Test-Path -LiteralPath $out) { Get-Content $out }
+if ($code -eq 0) {
+  Copy-Item -LiteralPath $out -Destination (Join-Path $logDir 'last-run.json') -Force
+} else {
+  # Keep last-run.json as the last good run; flag the failure where checks can see it.
+  Set-Content -LiteralPath (Join-Path $logDir 'last-failure.txt') -Value ("{0} exit={1} run={2}" -f (Get-Date -Format s), $code, (Split-Path -Leaf $out))
+}
 Get-ChildItem -LiteralPath $logDir -Filter 'run-*.json' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 10 | Remove-Item -Force -ErrorAction SilentlyContinue
-Add-Content (Join-Path $logDir 'runs.log') ("{0} exit={1}" -f (Get-Date -Format s), $p.ExitCode)
-exit $p.ExitCode
+Add-Content (Join-Path $logDir 'runs.log') ("{0} exit={1}" -f (Get-Date -Format s), $code)
+exit $code
