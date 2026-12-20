@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { refuseArgs, STRIPPED_ENV } from "./gh-agent-lib.mjs";
+import { refuseArgs, refuseReviewerArgs, STRIPPED_ENV } from "./gh-agent-lib.mjs";
 
 test("typed gh commands pass", () => {
   assert.equal(refuseArgs(["pr", "create", "--title", "x", "-F", "body.md"]), null);
@@ -60,4 +60,14 @@ test("token-exposing commands are refused", () => {
 test("enterprise and App variables are stripped from gh's environment", () => {
   assert.ok(STRIPPED_ENV.includes("GH_ENTERPRISE_TOKEN"));
   assert.ok(STRIPPED_ENV.includes("GITHUB_APP_KEY_FILE"));
+});
+
+test("gh-reviewer allows only PR review commands", () => {
+  for (const args of [["pr", "review", "5", "--approve", "-b", "ok"], ["pr", "comment", "5", "-F", "b.md"], ["pr", "diff", "5"]]) {
+    assert.equal(refuseReviewerArgs(args), null);
+  }
+  for (const args of [[], ["pr"], ["pr", "merge", "5"], ["pr", "create"], ["pr", "close", "5"], ["issue", "create"],
+    ["api", "repos/o/r"], ["-R", "o/r", "pr", "review", "5"], ["auth", "token"], ["repo", "delete", "o/r"]]) {
+    assert.match(refuseReviewerArgs(args) ?? "", /only `gh pr/, args.join(" "));
+  }
 });

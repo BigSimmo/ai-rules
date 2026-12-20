@@ -21,8 +21,8 @@ FILES = {
         "# Agent rules for this repo\n\n"
         "Shared rules: `core.md` in https://github.com/BigSimmo/ai-rules (read it first; this file only adds repo-specific notes).\n\n"
         "- Never push to the default branch or force-push. Work on a branch and open a PR.\n"
-        "- A PR is approved by a different agent than its author. The PR body says `AUTHOR-AGENT: <name>`; the\n"
-        "  reviewer comments `REVIEW: APPROVE <full head sha>` plus a line `REVIEWER: <name>`.\n"
+        "- A PR is approved by a different GitHub identity than its author. The reviewer posts\n"
+        "  `REVIEW: APPROVE <full head sha>` as the BigSimmo reviewer App (ai-rules `scripts/gh-reviewer`).\n"
         "- GitGuardian must pass. No keys, tokens or patient data in the repo or its history.\n"
         "- Hard lines (secrets, deletes, clinical, mail, spend, ESTOP) are unchanged; ask Josh once at those.\n"),
 }

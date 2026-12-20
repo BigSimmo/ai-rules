@@ -5,7 +5,7 @@ import { generateKeyPairSync, createVerify } from "node:crypto";
 import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeJwt, getToken, main, parseCredentialInput, credentialAnswers } from "./github-app-token.mjs";
+import { makeJwt, getToken, main, reviewerConfig, DEFAULTS, parseCredentialInput, credentialAnswers } from "./github-app-token.mjs";
 
 // Placeholder tokens, deliberately not shaped like real GitHub tokens.
 const FAKE = "fake-token-1";
@@ -85,4 +85,26 @@ test("check never prints the token", async () => {
   assert.doesNotMatch(printed, new RegExp(FAKE2));
   assert.match(printed, /repos visible: 7/);
   assert.doesNotMatch(readFileSync(c.cacheFile, "utf8"), /BEGIN/);
+});
+
+test("reviewer role never falls back to the agents App", async () => {
+  assert.throws(() => reviewerConfig({}), /not set up/);
+  assert.throws(() => reviewerConfig({ GITHUB_APP_ID: "1", GITHUB_APP_INSTALLATION_ID: "2" }), /not set up/);
+  const ok = { GITHUB_REVIEWER_APP_ID: "42", GITHUB_REVIEWER_APP_INSTALLATION_ID: "43" };
+  assert.equal(reviewerConfig(ok).appId, "42");
+  assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_ID: DEFAULTS.appId }), /must differ/);
+  assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_KEY_FILE: DEFAULTS.keyFile }), /must differ/);
+  assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_CACHE: DEFAULTS.cacheFile }), /must differ/);
+  await assert.rejects(main(["--role", "reviewer", "token"], { env: {} }), /not set up/);
+  await assert.rejects(main(["--role", "reviewer", "credential", "get"], { env: ok }), /no git credentials/);
+  await assert.rejects(main(["--role", "other", "token"]), /unknown role/);
+});
+
+test("reviewer role mints with the reviewer installation", async () => {
+  const calls = []; let printed = "";
+  const env = { GITHUB_REVIEWER_APP_ID: "42", GITHUB_REVIEWER_APP_INSTALLATION_ID: "43", GITHUB_REVIEWER_APP_CACHE: cfg().cacheFile };
+  assert.equal(await main(["--role", "reviewer", "token"],
+    { env, fetchImpl: fakeFetch(calls), readKey: () => pem, out: (s) => { printed += s; } }), 0);
+  assert.match(calls[0].url, /\/app\/installations\/43\/access_tokens$/);
+  assert.equal(printed, FAKE + "\n");
 });

@@ -23,11 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
 APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
-# Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
-# reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
-# F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
-AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
-REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
+# Independent review (JOSA-935, replaces the self-declared names of F35): an approval counts only when the GitHub
+# identity that posted it differs from the PR author's. Agents author as bigsimmo-agents[bot] and review as the
+# separate "BigSimmo reviewer" App (scripts/gh-reviewer). Names written in a PR body or comment prove nothing.
+REVIEWER_APP_LOGIN = "bigsimmo-reviewer[bot]"
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -92,31 +91,27 @@ def sha_matches(approved: str | None, head: str) -> bool:
     return bool(approved) and len(approved) >= 7 and bool(head) and head.lower().startswith(approved.lower())
 
 
-def declared_agent(text: str, regex: re.Pattern) -> str | None:
-    m = regex.search((text or "").replace("\r", ""))
-    return m.group(1).lower() if m else None
+def trusted_reviewer(item: dict) -> bool:
+    """The reviewer App, or a person with a trusted association. No other bot counts."""
+    user = item.get("user") or {}
+    if user.get("type") == "Bot" or (user.get("login") or "").lower().endswith("[bot]"):
+        return user.get("type") == "Bot" and user.get("login") == REVIEWER_APP_LOGIN
+    return item.get("author_association") in TRUSTED_ASSOCIATIONS
 
 
-def approved_for_head(comments: list[dict], head: str, author: str | None,
-                      author_agent: str | None = None) -> bool:
-    """True only for a trusted `REVIEW: APPROVE <head>` from a different party than the PR author.
-
-    Different login: accepted. Same login (the shared agent account): accepted only when the PR declares its
-    author agent, the comment declares a REVIEWER, and the two names differ. Anything else is self-approval.
-    """
-    for c in comments:
-        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+def approved_for_head(items: list[dict], head: str, author: str | None) -> bool:
+    """True only for a trusted `REVIEW: APPROVE <head>` comment or PR review by a different GitHub login."""
+    for c in items:
+        login = ((c.get("user") or {}).get("login") or "").lower()
+        if not author or not login or login == author.lower() or not trusted_reviewer(c):
             continue
-        user = c.get("user") or {}
-        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+        # PR reviews carry a state and the commit they were made on; plain comments carry neither.
+        if c.get("state") in ("DISMISSED", "CHANGES_REQUESTED", "PENDING"):
             continue
-        if not sha_matches(parse_approval(c.get("body", "")), head):
+        if c.get("commit_id") and c["commit_id"].lower() != head.lower():
             continue
-        if author and (user.get("login") or "").lower() == author.lower():
-            reviewer = declared_agent(c.get("body", ""), REVIEWER_RE)
-            if not author_agent or not reviewer or reviewer == author_agent.lower():
-                continue
-        return True
+        if sha_matches(parse_approval(c.get("body", "")), head):
+            return True
     return False
 
 
@@ -153,8 +148,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", f"label {HOLD_LABEL} present"
     if not (pr.get("user") or {}).get("login"):
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    if not approved_for_head(comments, head, (pr.get("user") or {}).get("login"),
-                             declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+    if not approved_for_head(comments, head, (pr.get("user") or {}).get("login")):
         return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
@@ -202,7 +196,8 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     comments = _paged(f"/repos/{repo}/issues/{number}/comments", token)
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
-    action, detail = decide(pr, files, comments, runs, statuses)
+    reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
+    action, detail = decide(pr, files, comments + reviews, runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     if dry_run:
         return action

@@ -85,30 +85,33 @@ class Tests(unittest.TestCase):
         # Approval for an older head no longer counts after a new push.
         self.assertEqual(d(pr=pr(head={"sha": "e" * 40, "repo": REPO})), "skip")
 
-    def test_author_cannot_approve_own_pr(self):
-        """F35 gate: made-up PR, author approves own head under every disguise; only an independent party merges."""
+    def test_only_a_different_identity_can_approve(self):
+        """JOSA-935: the reviewer's GitHub identity must differ from the author's; declared names prove nothing."""
         d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
-        own = lambda body: [comment(body, login="BigSimmo")]
         approve = f"REVIEW: APPROVE {SHA}"
-        # Same login, no declarations: self-approval.
-        self.assertEqual(d(pr(), own(approve)), "skip")
-        # Same login, reviewer declared but PR declares no author agent.
-        self.assertEqual(d(pr(), own(approve + "\nREVIEWER: codex")), "skip")
-        # Same login, same agent name on both sides (case-insensitive).
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: Codex"), own(approve + "\nREVIEWER: codex")), "skip")
-        # Same login, author declared but reviewer not.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve)), "skip")
-        # Same login, two different agents: independent.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve + "\nREVIEWER: claude")), "merge")
-        # Different login (second reviewer identity): independent without declarations.
-        self.assertEqual(d(pr(), [comment(approve, login="second-reviewer")]), "merge")
-        # Name on the next line is not a declaration.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT:\ncodex"), own(approve + "\nREVIEWER: claude")), "skip")
+        agents, reviewer = "bigsimmo-agents[bot]", "bigsimmo-reviewer[bot]"
+        bot = lambda login, **kw: {**comment(approve, "NONE", login), "user": {"login": login, "type": "Bot"}, **kw}
+        by_agents = pr(user={"login": agents}, body="AUTHOR-AGENT: codex")
+        # The author's own login never counts, whatever names it declares.
+        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), [comment(approve + "\nREVIEWER: claude", login="bigsimmo")]), "skip")
+        self.assertEqual(d(by_agents, [bot(agents)]), "skip")
+        # The reviewer App counts for PRs by the agents App or by josh, but not for its own PR.
+        self.assertEqual(d(by_agents, [bot(reviewer)]), "merge")
+        self.assertEqual(d(pr(), [bot(reviewer)]), "merge")
+        self.assertEqual(d(pr(user={"login": reviewer}), [bot(reviewer)]), "skip")
+        # A different trusted person counts. Other bots never do, even with a trusted association.
+        self.assertEqual(d(by_agents, [comment(approve, "OWNER", "BigSimmo")]), "merge")
+        for other in (agents, "github-actions[bot]", "cubic-dev-ai[bot]"):
+            self.assertEqual(d(pr(), [bot(other, author_association="COLLABORATOR")]), "skip", other)
+        # A person cannot pass as the App by name alone.
+        self.assertEqual(d(pr(), [comment(approve, "NONE", reviewer)]), "skip")
+        # PR reviews: must be on the current head and not dismissed or asking for changes.
+        self.assertEqual(d(by_agents, [bot(reviewer, state="COMMENTED", commit_id=SHA)]), "merge")
+        self.assertEqual(d(by_agents, [bot(reviewer, state="APPROVED", commit_id="e" * 40)]), "skip")
+        for state in ("DISMISSED", "CHANGES_REQUESTED", "PENDING"):
+            self.assertEqual(d(by_agents, [bot(reviewer, state=state, commit_id=SHA)]), "skip", state)
         # Author unknown: fail closed.
-        self.assertEqual(d(pr(user=None), [comment(approve)]), "skip")
-        # github-actions[bot] comments never count.
-        bot = {"body": approve, "author_association": "COLLABORATOR", "user": {"login": "github-actions[bot]", "type": "Bot"}}
-        self.assertEqual(d(pr(), [bot]), "skip")
+        self.assertEqual(d(pr(user=None), [bot(reviewer)]), "skip")
 
 
 if __name__ == "__main__":

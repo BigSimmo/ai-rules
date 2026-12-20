@@ -5,6 +5,8 @@ name: Agent-approved merge
 on:
   issue_comment:
     types: [created]
+  pull_request_review:   # the reviewer App may approve as a PR review instead of a comment
+    types: [submitted]
   workflow_run:
     workflows: ["Root file size budget"]
     types: [completed]
@@ -23,6 +25,7 @@ jobs:
     if: >-
       (github.event_name == 'issue_comment' && github.event.issue.pull_request
         && contains(github.event.comment.body, 'REVIEW: APPROVE'))
+      || (github.event_name == 'pull_request_review' && contains(github.event.review.body, 'REVIEW: APPROVE'))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         && github.event.workflow_run.event == 'pull_request')
       || github.event_name == 'schedule'
@@ -31,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: agent-approved-merge-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha || 'scan' }}
+      group: agent-approved-merge-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha || 'scan' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -45,12 +48,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.check_suite.head_sha }}
         run: |
           if [ "$EVENT_NAME" = "schedule" ]; then
             python -B scripts/agent_approved_merge.py --scan
-          elif [ "$EVENT_NAME" = "issue_comment" ]; then
+          elif [ "$EVENT_NAME" = "issue_comment" ] || [ "$EVENT_NAME" = "pull_request_review" ]; then
             python -B scripts/agent_approved_merge.py --pr "$PR_NUMBER"
           else
             python -B scripts/agent_approved_merge.py --sha "$HEAD_SHA"

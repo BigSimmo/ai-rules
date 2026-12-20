@@ -56,6 +56,17 @@ export function refuseArgs(args) {
   return null;
 }
 
+// The reviewer identity only reads PRs and posts reviews or comments. An allowlist: anything else is refused.
+const REVIEWER_PR_COMMANDS = new Set(["review", "comment", "view", "diff", "checks", "list"]);
+
+/** Extra check for gh-reviewer: `pr <command>` must come first, so no global flag can hide the subcommand. */
+export function refuseReviewerArgs(args) {
+  if (args[0] !== "pr" || !REVIEWER_PR_COMMANDS.has(args[1])) {
+    return `gh-reviewer: only \`gh pr ${[...REVIEWER_PR_COMMANDS].join("|")}\` is allowed (put \`pr <command>\` first).`;
+  }
+  return refuseArgs(args);
+}
+
 // Variables gh would prefer over GH_TOKEN, or App settings it has no need for.
 export const STRIPPED_ENV = [
   "GH_ENTERPRISE_TOKEN",
@@ -64,4 +75,8 @@ export const STRIPPED_ENV = [
   "GITHUB_APP_INSTALLATION_ID",
   "GITHUB_APP_KEY_FILE",
   "GITHUB_APP_CACHE",
+  "GITHUB_REVIEWER_APP_ID",
+  "GITHUB_REVIEWER_APP_INSTALLATION_ID",
+  "GITHUB_REVIEWER_APP_KEY_FILE",
+  "GITHUB_REVIEWER_APP_CACHE",
 ];
