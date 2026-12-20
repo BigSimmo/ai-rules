@@ -491,6 +491,27 @@ class StructuredPatientFilterTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
 
+    def test_brace_inside_plain_text_passcode_is_kept(self):
+        blocked = [
+            ("brace_inside_passcode", 'pass' + 'code=ab}Cd' + '1234'),
+            ("brace_then_tail", 'pass' + 'code: hun' + 'ter2}tail'),
+            ("json_pin_number_spaced", '{"p' + 'in": 48' + '21 }'),
+            ("json_pin_number_then_key", '{"p' + 'in":48' + '21,"x":1}'),
+        ]
+        for label, text in blocked:
+            with self.subTest(label=label):
+                res = pf.check_patient_data(text, tier="paperclip_write")
+                self.assertTrue(res["blocked"], f"must block {label}")
+                self.assertIn("secret", res["reasons"])
+        t1, _ = pf.redact_patient_data('pass' + 'code: hun' + 'ter2}tail', tier='store_send', replacement='[X]')
+        self.assertNotIn('tail', t1)
+        self.assertNotIn('}', t1)
+        t2, _ = pf.redact_patient_data('pass' + 'code=ab}Cd' + '1234', tier='store_send', replacement='[X]')
+        self.assertNotIn('Cd1234', t2)
+        t3, _ = pf.redact_patient_data('{"p' + 'in":48' + '21}', tier='store_send', replacement='[X]')
+        self.assertTrue(t3.endswith('}'))
+        self.assertNotIn('4821', t3)
+
     def test_password_and_secret_keys_in_serialised_json(self):
         v = 'Made-Up-' + 'Value-1'
         must_block = [

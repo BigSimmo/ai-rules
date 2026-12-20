@@ -690,6 +690,27 @@ check('core secret filter catches PIN and passcode keys in serialised JSON text,
   }
 });
 
+check('core secret filter keeps a closing brace inside a plain-text passcode or PIN (brace stops only a JSON number)', () => {
+  const blocked = [
+    ['brace inside passcode', 'pass' + 'code=ab}Cd' + '1234'],
+    ['brace then tail', 'pass' + 'code: hun' + 'ter2}tail'],
+    ['json pin number spaced', '{"p' + 'in": 48' + '21 }'],
+    ['json pin number then key', '{"p' + 'in":48' + '21,"x":1}'],
+  ];
+  for (const [label, text] of blocked) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const red1 = redactPatientData('pass' + 'code: hun' + 'ter2}tail', { tier: 'store_send', replacement: '[X]' });
+  assert.equal(red1.redacted, true);
+  assert.ok(!red1.text.includes('tail') && !red1.text.includes('}'), `whole value must be masked, got ${red1.text}`);
+  const red2 = redactPatientData('pass' + 'code=ab}Cd' + '1234', { tier: 'store_send', replacement: '[X]' });
+  assert.ok(!red2.text.includes('Cd1234'), `whole value must be masked, got ${red2.text}`);
+  const red3 = redactPatientData('{"p' + 'in":48' + '21}', { tier: 'store_send', replacement: '[X]' });
+  assert.ok(red3.text.endsWith('}') && !red3.text.includes('4821'), `JSON brace kept, number masked, got ${red3.text}`);
+});
+
 check('core secret filter catches password and other secret keys in serialised JSON text, including escaped quotes', () => {
   const v = 'Made-Up-' + 'Value-1';
   const mustBlock = [
