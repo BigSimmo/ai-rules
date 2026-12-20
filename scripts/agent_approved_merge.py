@@ -5,6 +5,12 @@ Standing decision (josh, 14 Dec 2026 05:38 AWST): agents may merge their own non
 checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Cloud sessions cannot make the
 merge call, so this runs in Actions with the built-in GITHUB_TOKEN. Fail closed: any doubt means no merge.
 
+Reviewer format (fail closed). Approve with a column-0 line `REVIEW: APPROVE <full head sha>` and nothing after it, or
+only an allow-listed note such as `(all findings fixed)` (see NOTE_PHRASES), plus a line `REVIEWER: <name>`. Put
+remarks on later lines: anything else after the sha makes the line a hold that blocks the merge. Any line that reads
+like `REVIEW: CHANGES` for the head, with or without a sha, also blocks, including in prose, quotes, unclosed fences and
+HTML comments; only a closed column-0 fenced block hides it. A condition written on a later line is not read.
+
 Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_REPOSITORY)
        agent_approved_merge.py --sha SHA [--dry-run] (workflow_run: finds open PRs whose head is SHA)
 """
@@ -16,32 +22,63 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
-# A verdict line: `REVIEW: APPROVE <sha>` or `REVIEW: CHANGES <sha>` (`REVIEWER:` also accepted), starting in column 0.
-# The sha must not run on into more hex. What follows the sha is checked by _clean_note() for APPROVE.
-VERDICT_RE = re.compile(r"^REVIEW(?:ER)?: (APPROVE|CHANGES) ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])(.*)$")
-# Text after an approving sha is allowed only as one short parenthesised note, e.g. `(claude-duet, all findings
-# fixed)`. A note that could attach a condition, retract the approval or carry another verdict turns the line into a
-# hold (it blocks, like CHANGES). Josh, 20 Dec 2026: an approval with conditions attached must not count.
-NOTE_RE = re.compile(r"[ \t]+\(([^()]{1,120})\)")
-NOTE_REFUSE_RE = re.compile(
-    r"review(?:er)?\s*:|\bchanges\b|n't\b|\b(?:once|after|when|whenever|if|unless|until|till|pending|provided|"
-    r"providing|assuming|assume|but|except|excepting|subject\s+to|conditional|conditionally|conditions?|only|not|no|"
-    r"yet|before|later|however|though|although|need|needs|must|should|todo|tbd|wip|hold|wait|blocker|blocking)\b",
-    re.I)
-FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})")
+# A clean approval line: `REVIEW: APPROVE <sha>` (`REVIEWER: APPROVE <sha>` also accepted), in column 0, ASCII only.
+# The sha must not run on into more hex. Only an allow-listed note (see _clean_note) may follow it.
+APPROVE_RE = re.compile(r"^REVIEW(?:ER)?: APPROVE ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])(.*)$")
+# Josh, 20 Dec 2026: an approval with conditions attached must not count. Text after an approving sha is an
+# allow-list, not a deny-list: nothing at all, or ` (item, item)` where each item is one of NOTE_PHRASES, `round N`
+# or the REVIEWER name the same comment declares. ASCII only. Anything else turns the line into a hold that blocks.
+NOTE_RE = re.compile(r"[ \t]+\(([ -'*-~]{1,120})\)")
+NOTE_PHRASES = frozenset({
+    "all findings fixed", "findings fixed", "re-review", "re-reviewed", "after-the-fact", "independent review",
+    "independent reviewer", "verified",
+})
+NOTE_ROUND_RE = re.compile(r"round [1-9][0-9]?")
+# Hold detection (fail closed). After _normalise(), a line that is not a clean approval line is a hold when it starts
+# with `review:` (any spacing, any case, any text after it); starts with `reviewer: approve...` followed by a sha
+# (a malformed or conditional approval); starts with `request(ed) changes` / `changes requested`; or contains
+# `review(er): (request) changes` anywhere. A `REVIEWER: <name> (free text)` line is not a hold: it declares no name.
+HOLD_START_RE = re.compile(
+    r"^(?:review\s*:|reviewer\s*:\s*approv\w*\b.*?(?<![0-9a-z])[0-9a-f]{6}|"
+    r"(?:request(?:ed|ing)?\s+changes|changes\s+requested)\b)")
+HOLD_ANY_RE = re.compile(r"review(?:er)?\s*:\s*(?:request(?:ed|ing)?\s+)?changes")
+HEX_TOKEN_RE = re.compile(r"(?<![0-9a-z])[0-9a-f]{6,40}(?![0-9a-z])")
+# Letters from other scripts that look like Latin ones, folded to Latin for hold detection only (approvals must be
+# plain ASCII anyway).
+CONFUSABLES = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+    "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u0501": "d", "\u051b": "q", "\u051d": "w",
+    "\u0410": "a", "\u0412": "b", "\u0415": "e", "\u041a": "k", "\u041c": "m", "\u041d": "h", "\u041e": "o",
+    "\u0420": "p", "\u0421": "c", "\u0422": "t", "\u0425": "x", "\u0406": "i", "\u0405": "s", "\u0408": "j",
+    "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c5": "u", "\u03b9": "i", "\u03ba": "k",
+    "\u0391": "a", "\u0392": "b", "\u0395": "e", "\u0396": "z", "\u0397": "h", "\u0399": "i", "\u039a": "k",
+    "\u039c": "m", "\u039d": "n", "\u039f": "o", "\u03a1": "p", "\u03a4": "t", "\u03a5": "y", "\u03a7": "x",
+})
+# CommonMark fences: 0-3 spaces of indent (a tab or 4+ spaces is an indented code line, not a fence), then 3+
+# backticks or tildes. A backtick fence's info string may not contain a backtick (that line is inline code).
+FENCE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 # Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
 # reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
 # F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
 AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
-# `REVIEWER: APPROVE` / `REVIEWER: CHANGES` on their own are verdict words, never a reviewer's name.
-NOT_REVIEWER_NAMES = frozenset({"approve", "changes"})
+# Words that read as a verdict or a retraction are never a reviewer's name (compared case-folded, . _ - removed).
+NOT_REVIEWER_NAMES = frozenset({
+    "approve", "approved", "approves", "approving", "approval", "lgtm", "sgtm", "change", "changes",
+    "changesrequested", "changerequested", "requestchanges", "requestedchanges", "requested", "request", "ok", "okay",
+    "yes", "no", "accept", "accepted", "pass", "passed", "fine", "good", "ship", "shipit", "merge", "merged", "reject",
+    "rejected", "block", "blocked", "blocking", "hold", "held", "done", "verified", "none", "null", "na", "retract",
+    "retracted", "withdraw", "withdrawn", "ignore", "ignored", "superseded", "void", "revoked", "cancelled", "canceled",
+})
+# Raw HTML blocks whose content GitHub does not show as plain text (CommonMark HTML block type 1).
+RAW_HTML_RE = re.compile(r"^ {0,3}<(script|pre|style|textarea)(?:[\s>]|$)")
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -93,59 +130,157 @@ def protected_paths(files: list[str]) -> list[str]:
     return sorted(hit)
 
 
-def visible_lines(body: str) -> list[str]:
-    """Lines outside fenced code blocks, with only trailing whitespace removed (indented lines stay indented).
+def _fence_open(line: str) -> tuple[str, int] | None:
+    """(char, length) when the line opens a CommonMark fenced code block, else None."""
+    m = FENCE_RE.match(line)
+    if not m:
+        return None
+    run, info = m.group(2), m.group(3)
+    if run[0] == "`" and "`" in info:
+        return None  # ```word``` on one line is inline code, not a fence
+    return run[0], len(run)
 
-    A fence opens on any line starting (after any spaces) with three or more backticks or tildes, and closes only on a
-    line of the same character, at least as long, indented at most three spaces, with nothing else on it. An
-    unclosed fence hides the rest of the comment (fail closed).
+
+def _fence_closes(line: str, fence: tuple[str, int]) -> bool:
+    m = FENCE_RE.match(line)
+    return bool(m) and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1] and m.group(3).strip() == ""
+
+
+def visible_lines(body: str) -> list[str]:
+    """Lines an approval or a REVIEWER declaration may come from, with only trailing whitespace removed.
+
+    Strict, because an approval must fail closed: lines inside fenced code (an unclosed fence hides the rest), inside
+    an HTML comment (`<!--` anywhere on a line hides from there until a line containing `-->`; unclosed hides the
+    rest) or inside a raw `<script>`, `<pre>`, `<style>` or `<textarea>` block are dropped.
     """
     out: list[str] = []
     fence: tuple[str, int] | None = None
+    raw_end: str | None = None
     for raw in (body or "").replace("\r", "").split("\n"):
         line = raw.rstrip()
-        m = FENCE_RE.match(line)
-        if fence is None:
-            if m:
-                fence = (m.group(2)[0], len(m.group(2)))
-                continue
-            out.append(line)
-        elif (m and len(m.group(1)) <= 3 and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1]
-              and line.strip() == m.group(2)):
-            fence = None
+        if fence is not None:
+            if _fence_closes(line, fence):
+                fence = None
+            continue
+        if raw_end is not None:
+            if raw_end in line.lower():
+                raw_end = None
+            continue
+        opened = _fence_open(line)
+        if opened:
+            fence = opened
+            continue
+        low = line.lower()
+        start = low.find("<!--")
+        if start != -1:
+            if "-->" not in low[start + 4:]:
+                raw_end = "-->"
+            continue  # a line with a comment in it is never a clean verdict line anyway
+        m = RAW_HTML_RE.match(low)
+        if m:
+            if f"</{m.group(1)}>" not in low:
+                raw_end = f"</{m.group(1)}>"
+            continue
+        out.append(line)
     return out
 
 
-def _clean_note(rest: str) -> bool:
-    """True when the text after an approving sha is empty or one short, unconditional parenthesised note."""
+def hold_lines(body: str) -> list[str]:
+    """Lines a hold (CHANGES) may come from. Lenient, because a hold must fail closed too: only a fenced block that
+    opens in column 0 and is properly closed is skipped. Unclosed fences, HTML comments and indentation hide nothing.
+    """
+    lines = [raw.rstrip() for raw in (body or "").replace("\r", "").split("\n")]
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        opened = _fence_open(lines[i]) if lines[i][:1] in ("`", "~") else None
+        if opened:
+            end = next((j for j in range(i + 1, len(lines)) if _fence_closes(lines[j], opened)), None)
+            if end is not None:
+                i = end + 1
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def _normalise(line: str) -> str:
+    """Fold a line for hold detection: NFKC, look-alike letters to Latin, invisible format characters removed, any
+    whitespace (NBSP included) to one space, markdown emphasis (* ` ~) removed and _ to a space, case-folded, and
+    leading punctuation (quotes, bullets, headings) stripped."""
+    text = unicodedata.normalize("NFKC", line).translate(CONFUSABLES)
+    text = "".join("" if unicodedata.category(ch) == "Cf" else (" " if ch.isspace() else ch) for ch in text)
+    text = re.sub(r"[*`~]", "", text).replace("_", " ")
+    text = re.sub(r" +", " ", text).casefold()
+    return re.sub(r"^[^0-9a-z]+", "", text).rstrip()
+
+
+def _clean_note(rest: str, reviewer: str | None) -> bool:
+    """True when the text after an approving sha is empty or an allow-listed note (see NOTE_RE)."""
     if rest == "":
         return True
     m = NOTE_RE.fullmatch(rest)
-    return bool(m) and not NOTE_REFUSE_RE.search(m.group(1))
+    if not m:
+        return False
+    for item in m.group(1).split(","):
+        item = re.sub(r"[ \t]+", " ", item.strip()).lower()
+        if not (item in NOTE_PHRASES or NOTE_ROUND_RE.fullmatch(item) or (reviewer and item == reviewer)):
+            return False
+    return True
 
 
-def parse_verdicts(body: str) -> list[tuple[str, str]]:
-    """Every verdict line in a comment as (verdict, lowercased sha); verdict is `approve` or `changes`.
+def _approval_sha(line: str, reviewer: str | None) -> str | None:
+    """The lowercased sha when the line is a clean approval line (any head), else None."""
+    m = APPROVE_RE.fullmatch(line)
+    if not m or not _clean_note(m.group(2), reviewer):
+        return None
+    return m.group(1).lower()
 
-    Only column-0 lines outside fenced code count. An APPROVE line with any trailing text other than a clean note
-    (see _clean_note) is a conditional or doubtful approval and is reported as `changes`, so it blocks.
-    """
-    out: list[tuple[str, str]] = []
-    for line in visible_lines(body):
-        m = VERDICT_RE.fullmatch(line)
-        if not m:
-            continue
-        word, sha, rest = m.group(1), m.group(2).lower(), m.group(3)
-        out.append(("approve" if word == "APPROVE" and _clean_note(rest) else "changes", sha))
-    return out
+
+def parse_approvals(body: str) -> list[str]:
+    """Every clean approval sha in a comment (lowercased). Only visible, column-0 lines count; see visible_lines."""
+    reviewer = declared_reviewer(body)
+    return [sha for sha in (_approval_sha(line, reviewer) for line in visible_lines(body)) if sha]
 
 
 def parse_approval(body: str) -> str | None:
-    """The sha of the first clean `REVIEW: APPROVE <sha>` line (lowercased), or None. See parse_verdicts."""
-    for verdict, sha in parse_verdicts(body):
-        if verdict == "approve":
-            return sha
-    return None
+    """The sha of the first clean approval line (lowercased), or None. See parse_approvals."""
+    shas = parse_approvals(body)
+    return shas[0] if shas else None
+
+
+def _is_hold_line(line: str, reviewer: str | None) -> bool:
+    """True for a line that reads as CHANGES, a malformed verdict or a conditional approval (see HOLD_START_RE).
+
+    A clean approval line or a valid REVIEWER line is never a hold, even indented or `>`-quoted (so quoting someone's
+    approval neither approves nor blocks); everything else that looks like a verdict is.
+    """
+    bare = re.sub(r"^[ \t>]+", "", line)
+    if _approval_sha(bare, reviewer) or _reviewer_name(bare):
+        return False
+    norm = _normalise(line)
+    return bool(HOLD_START_RE.match(norm) or HOLD_ANY_RE.search(norm))
+
+
+def holds_for_head(body: str, head: str) -> bool:
+    """True when the comment holds the merge for this head (fail closed).
+
+    A hold line (see _is_hold_line) counts for the head when it names a sha of 6+ hex digits that starts the head, or
+    names no other sha at all (a bare `REVIEW: CHANGES` blocks). It is read as being about another head only when it
+    names a sha that does not start the head: 12+ hex characters, or 7-11 with at least one digit (so a hex-looking
+    word such as `defaced` is not mistaken for a sha).
+    """
+    head = (head or "").lower()
+    reviewer = declared_reviewer(body)
+    for line in hold_lines(body):
+        if not _is_hold_line(line, reviewer):
+            continue
+        tokens = HEX_TOKEN_RE.findall(_normalise(line))
+        if any(head.startswith(t) for t in tokens):
+            return True
+        if not any(len(t) >= 12 or (len(t) >= 7 and re.search(r"[0-9]", t)) for t in tokens):
+            return True
+    return False
 
 
 def sha_matches(approved: str | None, head: str) -> bool:
@@ -157,12 +292,24 @@ def declared_agent(text: str, regex: re.Pattern) -> str | None:
     return m.group(1).lower() if m else None
 
 
+def _reviewer_name(line: str) -> str | None:
+    """The name on a valid `REVIEWER: <name>` line, or None. Names must start with a letter and must not read as a
+    verdict or a retraction (NOT_REVIEWER_NAMES, compared case-folded with . _ - removed)."""
+    m = REVIEWER_RE.fullmatch(line)
+    if not m:
+        return None
+    name = m.group(1).lower().strip("._-")
+    if not name[:1].isalpha() or re.sub(r"[._-]", "", name) in NOT_REVIEWER_NAMES:
+        return None
+    return name
+
+
 def declared_reviewer(body: str) -> str | None:
-    """The first `REVIEWER: <name>` line outside fenced code, ignoring the verdict words approve and changes."""
+    """The first valid `REVIEWER: <name>` line among the visible lines (see visible_lines and _reviewer_name)."""
     for line in visible_lines(body):
-        m = REVIEWER_RE.fullmatch(line)
-        if m and m.group(1).lower() not in NOT_REVIEWER_NAMES:
-            return m.group(1).lower()
+        name = _reviewer_name(line)
+        if name:
+            return name
     return None
 
 
@@ -170,13 +317,15 @@ def review_state(comments: list[dict], head: str, author: str | None,
                  author_agent: str | None = None) -> str:
     """Return `changes`, `approved` or `none` for the current head.
 
-    Trusted comments are read in order. Each reviewer (login plus declared REVIEWER name) has one verdict for the head:
-    their latest comment with a verdict line for it. Within one comment, any CHANGES (or conditional approval) for the
-    head beats an approval. If any reviewer's latest verdict is CHANGES, the merge is blocked.
+    Trusted comments are read in order. A reviewer is their login plus the REVIEWER name their comment declares.
+    - A comment that holds the head (holds_for_head) records CHANGES for its reviewer. Holds always count, whoever
+      posts them; eligibility rules apply to approvals only. A hold beats an approval in the same comment.
+    - A clean approval of the head records APPROVE for its reviewer only when it is eligible, and so clears only that
+      same reviewer's earlier CHANGES. An ineligible approval (self-approval) records nothing and overwrites nothing.
+    If any reviewer's latest record is CHANGES, the merge is blocked; otherwise any APPROVE record approves.
 
-    An approval counts only from a different party than the PR author. Different login: accepted. Same login (the
-    shared agent account): accepted only when the PR declares its author agent, the comment declares a REVIEWER, and
-    the two names differ. Anything else is self-approval.
+    Eligible: a different login than the PR author; or, on the same (shared agent) login, the PR declares its author
+    agent, the comment declares a REVIEWER, and the two names differ.
     """
     latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
@@ -185,21 +334,22 @@ def review_state(comments: list[dict], head: str, author: str | None,
         user = c.get("user") or {}
         if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
             continue
-        verdicts = {v for v, sha in parse_verdicts(c.get("body", "")) if sha_matches(sha, head)}
-        if not verdicts:
+        body = c.get("body") or ""
+        login = (user.get("login") or "").lower()
+        reviewer = declared_reviewer(body)
+        key = (login, reviewer)
+        if holds_for_head(body, head):
+            latest[key] = "changes"
             continue
-        key = ((user.get("login") or "").lower(), declared_reviewer(c.get("body", "")))
-        latest[key] = "changes" if "changes" in verdicts else "approve"
-    if any(v == "changes" for v in latest.values()):
-        return "changes"
-    for (login, reviewer), verdict in latest.items():
-        if verdict != "approve":
+        if not any(sha_matches(sha, head) for sha in parse_approvals(body)):
             continue
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
-                continue
-        return "approved"
-    return "none"
+                continue  # self-approval: ignored, and it never clears anyone's CHANGES
+        latest[key] = "approve"
+    if any(v == "changes" for v in latest.values()):
+        return "changes"
+    return "approved" if any(v == "approve" for v in latest.values()) else "none"
 
 
 def approved_for_head(comments: list[dict], head: str, author: str | None,

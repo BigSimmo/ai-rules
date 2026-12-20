@@ -49,15 +49,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.parse_approval(f"looks good\nREVIEW: APPROVE {SHA.upper()}\n"), SHA)
         self.assertIsNone(aam.parse_approval(f"please REVIEW: APPROVE {SHA}"))
         self.assertIsNone(aam.parse_approval("REVIEW: APPROVE abc12"))
-        # trailing text after the sha is allowed only as one short unconditional parenthesised note
-        self.assertEqual(aam.parse_approval(f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, all findings fixed)"), SHA[:8])
-        self.assertEqual(aam.parse_approval(f"REVIEW: APPROVE {SHA}\t(claude-duet)"), SHA)
+        # trailing text after the sha is allowed only as an allow-listed note; a name in it must be the declared REVIEWER
+        self.assertEqual(aam.parse_approval(
+            f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, all findings fixed)\nREVIEWER: claude-duet"), SHA[:8])
+        self.assertEqual(aam.parse_approval(f"REVIEW: APPROVE {SHA}\t(claude-duet)\nREVIEWER: claude-duet"), SHA)
+        self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA} (claude-duet)\nREVIEWER: codex"))
         self.assertEqual(aam.parse_approval(f"REVIEW: APPROVE {SHA}   \t"), SHA)
         self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA} \u2014 notes"))
         self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA}\u00a0(claude-duet)"))
         self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA})"))
         self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA}0000000000"))
-        self.assertTrue(aam.approved_for_head([comment(f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, ok)")], SHA, "BigSimmo"))
+        self.assertTrue(aam.approved_for_head([comment(f"REVIEWER: APPROVE {SHA[:8]} (verified)")], SHA, "BigSimmo"))
+        self.assertFalse(aam.approved_for_head([comment(f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, ok)")], SHA, "BigSimmo"))
         self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40 + " looks fine")], SHA, "BigSimmo"))
         self.assertTrue(aam.sha_matches(SHA[:7], SHA))
         self.assertTrue(aam.sha_matches(SHA, SHA))
@@ -79,10 +82,32 @@ class Tests(unittest.TestCase):
                 body = f"REVIEW: APPROVE {SHA} {tail}"
                 self.assertIsNone(aam.parse_approval(body))
                 self.assertFalse(aam.approved_for_head([comment(body)], SHA, "BigSimmo"))
-        # Word boundaries: harmless words that merely contain a condition word still pass.
-        for note in ("(claude-duet, all findings fixed)", "(beautiful work)", "(verified ifdef handling)", "(x)"):
+        # Round-2 review: deny-list misses. Every one is now a hold that blocks, even beside another clean approval.
+        clean = comment(f"REVIEW: APPROVE {SHA}", login="second-reviewer")
+        for note in ("(lgtm, please fix the test first)", "(approve iff CI passes)", "(lgtm, contingent on the test fix)",
+                     "(lgtm; requires #123 merged first)", "(approve, gated on JOSA-1200)", "(lgtm modulo the failing test)",
+                     "(lgtm, fix the test then merge)", "(lgtm, merge after #12)", "(LGTM w/ test fix)", "(retracted)",
+                     "(withdrawn, wrong PR)", "(ignore, superseded)", "(lgtm, do NOT merge yet)", "(lgtm, dependent on #9)",
+                     "(ok, on condition tests are fixed)", "(lgtm, un\u200bless CI fails)", "(lgtm, \u043ence fixed)",
+                     "(approve, as long as the test is fixed)", "(approve, so long as CI passes)",
+                     "(approve; tests still failing)", "(approve, test to be fixed in follow-up)", "(approve - blocked on CI)",
+                     "(approve, nit: must-fix test)", "(beautiful work)", "(verified ifdef handling)", "(x)",
+                     "(verified)\u200b", "(\uff56erified)", "(all\u00a0findings fixed)",
+                     "(verified, retracted)", "(round 0)", "(round 100)", "(verified,)"):
             with self.subTest(note=note):
-                self.assertTrue(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA} {note}")], SHA, "BigSimmo"))
+                body = f"REVIEW: APPROVE {SHA} {note}"
+                self.assertIsNone(aam.parse_approval(body))
+                self.assertEqual(aam.review_state([clean, comment(body)], SHA, "BigSimmo"), "changes")
+        # Allow-listed notes still approve.
+        for note in ("(all findings fixed)", "(re-review, round 2)", "(after-the-fact)", "(verified)",
+                     "(Independent Reviewer, all findings fixed)", "(claude-duet, all findings fixed, round 3)"):
+            with self.subTest(note=note):
+                body = f"REVIEW: APPROVE {SHA} {note}\nREVIEWER: claude-duet"
+                self.assertEqual(aam.parse_approval(body), SHA)
+                self.assertTrue(aam.approved_for_head([comment(body)], SHA, "BigSimmo"))
+        # A condition written on the next line is prose, not part of the verdict line (documented convention).
+        self.assertTrue(aam.approved_for_head(
+            [comment(f"REVIEW: APPROVE {SHA}\nOnce the test is fixed this is good.")], SHA, "BigSimmo"))
 
     def test_bare_verdict_is_not_a_reviewer_name(self):
         """Finding 2: `REVIEWER: APPROVE` with no sha is a verdict word, not a reviewer called `approve`."""
@@ -95,6 +120,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: APPROVE")), "skip")
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: CHANGES")), "skip")
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: APPROVE\nREVIEWER: claude")), "merge")
+        # Round 2: no word that reads as a verdict or a retraction is a name, whatever its case or punctuation.
+        for name in ("APPROVED", "LGTM", "approve.", "Approval", "CHANGES_REQUESTED", "changes-requested", "ok", "Yes",
+                     "request_changes", "l.g.t.m", "retracted", "1agent", "_approve_"):
+            with self.subTest(name=name):
+                self.assertIsNone(aam.declared_reviewer(f"REVIEWER: {name}"))
+                self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: {name}")), "skip")
+        self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet-gate-reviewer"), "claude-duet-gate-reviewer")
+        # A REVIEWER line with free text after the name declares nothing, and does not block either.
+        self.assertIsNone(aam.declared_reviewer("REVIEWER: claude-duet (independent; did not author this PR)"))
+        self.assertEqual(d([comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-duet (independent)",
+                                    login="second-reviewer")]), "merge")
 
     def test_changes_blocks_earlier_approval(self):
         """Finding 3: a CHANGES verdict for the head blocks unless that same reviewer later approves it."""
@@ -123,6 +159,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(d([comment(f"REVIEW: APPROVE {SHA}\nREVIEW: CHANGES {SHA}")])[0], "skip")
         # A conditional approval is a hold: it replaces the same reviewer's earlier clean approval.
         self.assertEqual(d([approve, comment(f"REVIEW: APPROVE {SHA} once CI is green")])[0], "skip")
+        # Round 2, finding 1: an ignored self-approval never overwrites a CHANGES with the same key.
+        p2 = pr(body="AUTHOR-AGENT: author-agent")
+        unnamed_ch = own(f"REVIEW: CHANGES {SHA}\nthe test is broken")
+        self.assertEqual(d([unnamed_ch, own(f"REVIEW: APPROVE {SHA}"), own(f"REVIEW: APPROVE {SHA}\nREVIEWER: z")], p2)[0],
+                         "skip")
+        named_ch = own(f"REVIEW: CHANGES {SHA}\nREVIEWER: a")
+        self.assertEqual(d([named_ch, own(f"REVIEW: APPROVE {SHA}\nREVIEWER: author-agent"),
+                            own(f"REVIEW: APPROVE {SHA}\nREVIEWER: z")], p2)[0], "skip")
+        # ...and CHANGES counts whoever posts it, the PR author's own login and name included.
+        self.assertEqual(d([own(f"REVIEW: APPROVE {SHA}\nREVIEWER: z"),
+                            own(f"REVIEW: CHANGES {SHA}\nREVIEWER: author-agent")], p2)[0], "skip")
+        self.assertEqual(d([named_ch, own(f"REVIEW: APPROVE {SHA}\nREVIEWER: a")], p2)[0], "merge")
         # CHANGES for an older head does not block the current head; untrusted CHANGES is ignored like untrusted approvals.
         self.assertEqual(d([comment("REVIEW: CHANGES " + "e" * 40), approve])[0], "merge")
         self.assertEqual(d([approve, comment(f"REVIEW: CHANGES {SHA}", "NONE")])[0], "merge")
@@ -143,6 +191,55 @@ class Tests(unittest.TestCase):
         self.assertTrue(aam.approved_for_head([comment(f"REVIEW: APPROVE {SHA}\n```\nREVIEW: CHANGES {SHA}\n```")],
                                               SHA, "BigSimmo"))
         self.assertIsNone(aam.declared_reviewer("```\nREVIEWER: claude\n```"))
+        # Quoting or indenting someone's approval neither approves nor blocks.
+        self.assertEqual(aam.review_state([comment(f"> REVIEW: APPROVE {SHA}\n> REVIEWER: x")], SHA, "BigSimmo"), "none")
+        self.assertEqual(aam.review_state([comment(f"REVIEW: APPROVE {SHA}", login="r2"),
+                                           comment(f"> REVIEW: APPROVE {SHA}\n  REVIEW: APPROVE {SHA}")],
+                                          SHA, "BigSimmo"), "approved")
+
+    def test_changes_near_misses_block(self):
+        """Round 2, finding 3: anything that reads as CHANGES for the head blocks (fail closed)."""
+        approve = comment(f"REVIEW: APPROVE {SHA}", login="second-reviewer")
+        for body in ("REVIEW: CHANGES", f"review: changes {SHA}", f"REVIEW: Changes {SHA}",
+                     f"REVIEW: REQUEST CHANGES {SHA}", f"REVIEW:  CHANGES {SHA}", f"**REVIEW: CHANGES {SHA}**",
+                     f" REVIEW: CHANGES {SHA}", f"REVIEW: CHANGES {SHA[:6]}", f"REVIEW: CHANGES\u00a0{SHA}",
+                     f"> REVIEW: CHANGES {SHA}", f"- REVIEW: CHANGES {SHA}", f"__REVIEW: CHANGES__ {SHA}",
+                     f"REVIEW:\u200b CHANGES {SHA}", f"\uff32\uff25\uff36\uff29\uff25\uff37: CHANGES {SHA}",
+                     f"R\u0415VIEW: CHANGES {SHA}", f"REVIEWER: CHANGES {SHA}", f"REVIEW: CHANGES REQUESTED {SHA}",
+                     "Request changes: the test is broken", "Changes requested", f"Verdict: REVIEW: CHANGES {SHA}",
+                     "REVIEW: hold until CI is green", f"REVIEW: APPROVE {SHA} once CI is green", "REVIEW: APPROVE",
+                     f"REVIEW: APPROVE {SHA}\u200b", f"REVIEWER: APPROVE {SHA} (lgtm)", f"REVIEW: APPROVED {SHA}",
+                     f"R\u0415VIEW: APPROVE {SHA}", f"REVIEW: APPROVE {SHA} {SHA}",
+                     # fences GitHub does not treat as fences
+                     f"    ```\nREVIEW: CHANGES {SHA}", f"\t```\nREVIEW: CHANGES {SHA}",
+                     f"```inline``` remark\nREVIEW: CHANGES {SHA}",
+                     # unclosed or indented fences and HTML comments never hide a hold
+                     f"```\nREVIEW: CHANGES {SHA}", f"  ```\nREVIEW: CHANGES {SHA}\n  ```",
+                     f"<!--\nREVIEW: CHANGES {SHA}\n-->"):
+            with self.subTest(body=body):
+                self.assertTrue(aam.holds_for_head(body, SHA))
+                self.assertEqual(aam.review_state([approve, comment(body + "\nREVIEWER: y")], SHA, "BigSimmo"), "changes")
+        # Not holds for this head: a CHANGES naming another head, a closed column-0 fence, plain prose.
+        for body in ("REVIEW: CHANGES " + "e" * 40, "REVIEW: CHANGES 9876543", f"```\nREVIEW: CHANGES {SHA}\n```",
+                     "Looks good to me.", "Review notes are below.", "REVIEWER: claude-duet (independent)",
+                     "REVIEWER: APPROVE", "the changes requested earlier are fixed"):
+            with self.subTest(body=body):
+                self.assertFalse(aam.holds_for_head(body, SHA))
+                self.assertEqual(aam.review_state([approve, comment(body)], SHA, "BigSimmo"), "approved")
+
+    def test_fences_and_html_comments_follow_commonmark(self):
+        """Round 2, findings 3 and 5: real fences hide approvals; non-fences and HTML comments are handled closed."""
+        for body in (f"<!--\nREVIEW: APPROVE {SHA}\nREVIEWER: x\n-->", f"<!--\nREVIEW: APPROVE {SHA}",
+                     f"text <!-- start\nREVIEW: APPROVE {SHA}\n-->", f"<pre>\nREVIEW: APPROVE {SHA}\n</pre>",
+                     f"<script>\nREVIEW: APPROVE {SHA}\n</script>"):
+            with self.subTest(body=body):
+                self.assertIsNone(aam.parse_approval(body))
+                self.assertEqual(aam.review_state([comment(body)], SHA, "BigSimmo"), "none")
+        # An indented ``` and an inline ```code``` line are not fences, so an approval below them is visible.
+        for body in (f"    ```\nREVIEW: APPROVE {SHA}", f"```inline``` remark\nREVIEW: APPROVE {SHA}",
+                     f"<!-- note -->\nREVIEW: APPROVE {SHA}"):
+            with self.subTest(body=body):
+                self.assertEqual(aam.parse_approval(body), SHA)
 
     def test_stale_or_untrusted_approval(self):
         self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40)], SHA, "BigSimmo"))
