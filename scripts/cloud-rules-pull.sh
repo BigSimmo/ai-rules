@@ -11,7 +11,7 @@
 #   cloud-rules-pull.sh --check    verify and report what would change; install nothing
 #   cloud-rules-pull.sh --status   print receipt age and lag; exit 0 fresh, 1 stale, 2 no receipt
 #   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates (an empty,
-#                                  truncated or invalid backup map.tsv is refused: rollback-failed, exit 1)
+#                                  truncated, incomplete or invalid backup map.tsv is refused: rollback-failed, exit 1)
 #   cloud-rules-pull.sh --resume   remove the hold left by --undo and forget rolled-back manifests
 #
 # Config (environment, or a file at $CLOUD_RULES_CONF, default /etc/ai-rules-cloud/pull.conf, sourced as shell):
@@ -30,7 +30,7 @@
 #                            reinstalled, and the next different manifest on main installs normally.
 #   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120; whole seconds above 0, since
 #                            timeout(1) would read 0 as no limit). The health command does not get
-#                            GITHUB_TOKEN, and Bearer or GitHub tokens in its output are redacted before it is
+#                            GITHUB_TOKEN, and Bearer (any case) or GitHub tokens in its output are redacted before it is
 #                            logged or stored in the receipt.
 #   CLOUD_RULES_GIT_TIMEOUT  seconds for each git clone/fetch (default 120; killed 10 s later if it ignores TERM)
 #   CLOUD_RULES_UNIT_BUDGET  seconds the supervisor (systemd TimeoutStartSec) allows one whole run (default 300).
@@ -81,6 +81,8 @@ HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
 UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-300}"
 CANARY_MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_H:-6}"
 GIT_TIMEOUT="${CLOUD_RULES_GIT_TIMEOUT:-120}"
+# a trailing slash (/opt/ai-rules/) would make destinations like /opt/ai-rules//core.md
+while [ "${TARGET_DIR%/}" != "$TARGET_DIR" ] && [ -n "${TARGET_DIR%/}" ]; do TARGET_DIR="${TARGET_DIR%/}"; done
 CLONE="$STATE/clone"
 RECEIPT="$STATE/receipt.json"
 MODE=pull; FORCE=0
@@ -116,16 +118,17 @@ import json, sys, datetime
 try:
     r = json.load(open(sys.argv[1])); limit = float(sys.argv[2])
     if not isinstance(r, dict): raise ValueError
-    r['checked_utc'], r['installed_utc'], r['host'], r['commit'], r['manifest_sha256']
+    t = lambda s: datetime.datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    n = datetime.datetime.now(datetime.timezone.utc)
+    # timestamps are parsed here too, so an invalid one reports STALE instead of a traceback
+    chk = (n - t(r['checked_utc'])).total_seconds() / 3600
+    ins = (n - t(r['installed_utc'])).total_seconds() / 3600
+    if not all(isinstance(r[k], str) for k in ('host', 'commit', 'manifest_sha256')): raise ValueError
 except Exception:
     print(f"STALE: receipt at {sys.argv[1]} is unreadable or incomplete"); sys.exit(1)
-t = lambda s: datetime.datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
-n = datetime.datetime.now(datetime.timezone.utc)
-chk = (n - t(r['checked_utc'])).total_seconds() / 3600
-ins = (n - t(r['installed_utc'])).total_seconds() / 3600
 hold = r.get('hold', False)
 stale = chk > limit or r.get('status') not in ('installed', 'unchanged') or hold
-print(f"{'STALE' if stale else 'FRESH'}: host={r['host']} commit={r['commit'][:12]} status={r['status']}"
+print(f"{'STALE' if stale else 'FRESH'}: host={r['host']} commit={r['commit'][:12]} status={r.get('status')}"
       f"{' HOLD(undo)' if hold else ''} last_check_age_h={chk:.1f} installed_age_h={ins:.1f} limit_h={limit:g} manifest={r['manifest_sha256'][:12]}")
 sys.exit(1 if stale else 0)
 PY
@@ -196,7 +199,9 @@ next_backup() { # path of a new backup dir; the sequence number, not the clock, 
 # ---------------------------------------------------------------- restore / undo
 # restore_backup DIR: put every file back from DIR, then re-hash each one. Returns non-zero on ANY failure.
 # map.tsv lines are "<dest>\t<had>\t<sha256 of dest before the install>"; older backups lack the hash and are
-# compared against their own backup copy instead.
+# compared against their own backup copy instead. map.check holds "<entries>\t<sha256 of map.tsv>", written before
+# map.tsv is renamed into place, so a map with a row missing (or changed) is refused. Only legacy wall-clock
+# backups (made before map.check existed) may lack it.
 map_problem() { # prints why DIR/map.tsv is not a complete, valid backup map; prints nothing when it is
   local map="$1/map.tsv" dest had want extra
   [ -s "$map" ] || { echo "backup map $map is empty"; return 0; }
@@ -208,6 +213,17 @@ map_problem() { # prints why DIR/map.tsv is not a complete, valid backup map; pr
     { [ -z "$want" ] || [[ "$want" =~ ^[0-9a-f]{64}$ ]]; } && [ -z "$extra" ] \
       || { echo "backup map $map has an invalid entry for $dest"; return 0; }
   done < "$map"
+  local n want_n want_sum
+  n=$(( $(wc -l < "$map") ))
+  if [ -f "$1/map.check" ]; then
+    IFS=$'\t' read -r want_n want_sum extra < "$1/map.check" || true
+    [[ "${want_n:-}" =~ ^[0-9]+$ ]] && [[ "${want_sum:-}" =~ ^[0-9a-f]{64}$ ]] && [ -z "${extra:-}" ] \
+      || { echo "backup map check $1/map.check is invalid"; return 0; }
+    [ "$n" = "$((10#$want_n))" ] || { echo "backup map $map has $n entries but the backup recorded $want_n (incomplete)"; return 0; }
+    [ "$(sha256sum "$map" | cut -d' ' -f1)" = "$want_sum" ] || { echo "backup map $map does not match its recorded hash"; return 0; }
+  elif [[ "${1##*/}" =~ ^s[0-9]{10}- ]]; then
+    echo "backup map $map has no map.check, so it cannot be shown to be complete"
+  fi
 }
 restore_backup() {
   local dir="$1" dest had want src got rc=0 prob
@@ -231,13 +247,15 @@ restore_backup() {
 }
 # rollback_or_die DIR WHY: restore and verify. On failure write status rollback-failed, hold updates, exit 1.
 rollback_or_die() {
-  if restore_backup "$1"; then rm -f "$STATE/install-in-progress"; return 0; fi
+  if restore_backup "$1"; then rm -f "$STATE/install-in-progress" "$STATE/install-unreceipted"; return 0; fi
   touch "$STATE/HOLD"
   write_receipt rollback-failed "" "" "" "$2: restore from $1 failed or did not verify; files may be broken; fix by hand"
   log "ROLLBACK FAILED ($2): restore from $1 did not verify; updates held"; exit 1
 }
 if [ "$MODE" = undo ]; then
-  last="$(list_backups | tail -1)"; [ -n "$last" ] && last="$STATE/backups/$last"
+  # a backup dir without map.tsv never finished (the map is renamed into place last), so no install followed it
+  last="$(list_backups | while read -r b; do [ -f "$STATE/backups/$b/map.tsv" ] && echo "$b"; done | tail -1)"
+  [ -n "$last" ] && last="$STATE/backups/$last"
   [ -n "$last" ] && [ -f "$last/map.tsv" ] || { log "no backup to restore"; exit 66; }
   rollback_or_die "$last" "undo"
   touch "$STATE/HOLD"
@@ -366,7 +384,8 @@ dest_for() { # repo path -> destination
   local d=""; [ -n "$TARGETS" ] && [ -f "$TARGETS" ] && d="$(awk -v p="$1" '$1==p{print $2}' "$TARGETS" | tail -1)"
   echo "${d:-$TARGET_DIR/$1}"
 }
-unsafe_path() { case "/$1/" in */../*|*/./*|//*) return 0 ;; esac; return 1; }
+# an empty segment (a//b) is unsafe too: map_problem refuses it, so such a backup could never be restored
+unsafe_path() { case "/$1/" in */../*|*/./*|*//*) return 0 ;; esac; return 1; }
 PLAN="$STAGE/plan.tsv"; : > "$PLAN"
 py - "$STAGE" <<'PY' > "$STAGE/files.list"
 import json, sys, subprocess
@@ -531,9 +550,32 @@ if [ "$changed" = 0 ] && [ "$PREV" = "$LOCAL_MANIFEST" ] && { [ "$PREVSTATUS" = 
   write_receipt verified-unchanged "$SHA" "$LOCAL_MANIFEST"; log "up to date at $SHA"; exit 0
 fi
 
+# an earlier run installed this manifest and passed its checks, but its receipt was not written (exit 1). Record
+# that install against ITS backup instead of backing up the new files again, so --undo still returns to the rules
+# from before it. Anything else (main moved on, files changed since) drops the record and installs normally.
+if [ -f "$STATE/install-unreceipted" ]; then
+  IFS=$'\t' read -r PBK PMAN PSHA < "$STATE/install-unreceipted" || true
+  # every planned file must still be on disk exactly as that install left it (changed is forced to 1 by a drill)
+  if [ -n "${PBK:-}" ] && [ "${PMAN:-}" = "$LOCAL_MANIFEST" ] && [ -f "$PBK/map.tsv" ] && [ -z "$(map_problem "$PBK")" ] \
+     && awk -F'\t' '{print $2 "\t" $3}' "$PLAN" | while IFS=$'\t' read -r dest new; do
+          [ -f "$dest" ] && [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$new" ] || exit 1; done; then
+    py - "$PLAN" > "$STAGE/files.json" <<'PY'
+import json, sys
+print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))
+PY
+    write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$PBK\",\"verification\":$VERIFICATION}" \
+      || { log "the install of manifest ${LOCAL_MANIFEST:0:12} is still unrecorded: the receipt could not be written"; exit 1; }
+    rm -f "$STATE/install-unreceipted" "$STATE/waiting-since"
+    log "recorded the earlier install of manifest ${LOCAL_MANIFEST:0:12} (its receipt was not written then); undo: $0 --undo restores $PBK"
+    [ "$FORCE" = 1 ] || exit 0
+  else
+    log "dropping the unrecorded install of manifest ${PMAN:0:12}: main or the installed files changed since"
+    rm -f "$STATE/install-unreceipted"
+  fi
+fi
 if [ "$RING" = main ]; then canary_gate; fi
 BK="$(next_backup)"
-{ mkdir -p "$BK/files" && : > "$BK/map.tsv"; } || { rm -rf "$BK"; fail "cannot create backup dir $BK; nothing installed"; }
+{ mkdir -p "$BK/files" && : > "$BK/map.tsv.tmp"; } || { rm -rf "$BK"; fail "cannot create backup dir $BK; nothing installed"; }
 while IFS=$'\t' read -r rel dest new had; do
   oldsha=""
   if [ "$had" = 1 ]; then
@@ -542,8 +584,12 @@ while IFS=$'\t' read -r rel dest new had; do
     oldsha="$(sha256sum "$dest" | cut -d' ' -f1)"
     [ "$(sha256sum "$BK/files/${dest#/}" | cut -d' ' -f1)" = "$oldsha" ] || { rm -rf "$BK"; fail "backup of $dest does not match; nothing installed"; }
   fi
-  printf '%s\t%s\t%s\n' "$dest" "$had" "$oldsha" >> "$BK/map.tsv" || { rm -rf "$BK"; fail "cannot write $BK/map.tsv; nothing installed"; }
+  printf '%s\t%s\t%s\n' "$dest" "$had" "$oldsha" >> "$BK/map.tsv.tmp" || { rm -rf "$BK"; fail "cannot write $BK/map.tsv; nothing installed"; }
 done < "$PLAN"
+# publish the map only when it is complete: map.check (entry count and hash) first, then rename map.tsv into place
+{ printf '%s\t%s\n' "$(( $(wc -l < "$BK/map.tsv.tmp") ))" "$(sha256sum "$BK/map.tsv.tmp" | cut -d' ' -f1)" > "$BK/map.check.tmp" \
+    && mv -f "$BK/map.check.tmp" "$BK/map.check" && mv -f "$BK/map.tsv.tmp" "$BK/map.tsv" \
+    && [ -z "$(map_problem "$BK")" ]; } || { rm -rf "$BK"; fail "cannot publish $BK/map.tsv; nothing installed"; }
 # marker: from here until the receipt is written, a crash leaves the files half-swapped. The third field is the
 # --force-reinstall flag, so recovery from an interrupted drill does not blacklist a good manifest.
 printf '%s\t%s\t%s\n' "$BK" "$LOCAL_MANIFEST" "$FORCE" > "$STATE/install-in-progress.tmp" && mv -f "$STATE/install-in-progress.tmp" "$STATE/install-in-progress" \
@@ -565,7 +611,7 @@ done < "$PLAN"
 if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
   if ! env -u GITHUB_TOKEN CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
        timeout -k 10 "$HEALTH_TIMEOUT" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
-    why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(sed -E 's/([Bb]earer)[[:space:]]+[^[:space:]]+/\1 [redacted]/g; s/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' "$STAGE/health.log" | tail -c 300 | tr '\n"\\' '   ')"
+    why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(sed -E 's/(bearer)[[:space:]]+[^[:space:]]+/\1 [redacted]/gI; s/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' "$STAGE/health.log" | tail -c 300 | tr '\n"\\' '   ')"
     rollback_or_die "$BK" "$why"
     # a --force-reinstall drill must not blacklist a manifest that is in fact good
     [ "$FORCE" = 1 ] || echo "$LOCAL_MANIFEST" >> "$STATE/bad-manifests"
@@ -581,7 +627,13 @@ PY
 list_backups | head -n -20 | while read -r old; do [ -n "$old" ] && rm -rf "${STATE:?}/backups/$old"; done
 # install fully done and verified: drop the marker BEFORE the receipt (a crash between the two leaves a complete
 # install and a stale receipt, which the next run reconciles; the reverse would roll back a good install)
+# install-unreceipted keeps this transaction (its backup) until the receipt is written, so a retry after a failed
+# receipt write records it instead of backing up the new files as if they were the previous ones
+printf '%s\t%s\t%s\n' "$BK" "$LOCAL_MANIFEST" "$SHA" > "$STATE/install-unreceipted.tmp" \
+  && mv -f "$STATE/install-unreceipted.tmp" "$STATE/install-unreceipted" \
+  || { rm -f "$STATE/install-unreceipted.tmp"; log "could not record the install transaction; a failed receipt write would not be reconciled"; }
 rm -f "$STATE/install-in-progress" "$STATE/waiting-since"
 write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$BK\",\"verification\":$VERIFICATION}" \
-  || { log "installed $SHA but the receipt could not be written"; exit 1; }
+  || { log "installed $SHA but the receipt could not be written; the next run records it against $BK"; exit 1; }
+rm -f "$STATE/install-unreceipted"
 log "installed $SHA (manifest ${LOCAL_MANIFEST:0:12}); undo: $0 --undo"

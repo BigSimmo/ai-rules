@@ -745,5 +745,95 @@ class PullTests(unittest.TestCase):
         self.assertEqual(self.receipt()['status'], 'installed')
 
 
+    # ---------------------------------------------------------------- JOSA-1283: Codex review of #685 at 1cf03e5
+    def test_undo_refuses_a_backup_map_with_a_row_removed(self):
+        self.publish(); self.run_sh(); self.v2(); self.assertEqual(self.run_sh().returncode, 0)
+        dest = self.target / 'core.md'
+        latest = sorted(self.state.glob('backups/s*'))[-1]
+        self.assertTrue((latest / 'map.check').exists()); self.assertFalse((latest / 'map.tsv.tmp').exists())
+        lines = (latest / 'map.tsv').read_text().splitlines(keepends=True); self.assertGreater(len(lines), 1)
+        good = ''.join(lines); check = (latest / 'map.check').read_text()
+        for label, text, chk in (('row removed', ''.join(l for l in lines if not l.startswith(f'{dest}\t')), check),
+                                 ('row removed, check removed', ''.join(lines[1:]), None),
+                                 ('row changed', good.replace(f'{dest}\t1\t', f'{dest}\t0\t'), check),
+                                 ('check invalid', good, 'twelve\tnot-a-hash\n')):
+            (self.state / 'HOLD').unlink(missing_ok=True)
+            (latest / 'map.tsv').write_text(text)
+            if chk is None: (latest / 'map.check').unlink(missing_ok=True)
+            else: (latest / 'map.check').write_text(chk)
+            r = self.run_sh('--undo'); self.assertEqual(r.returncode, 1, (label, r.stderr))
+            self.assertIn('backup map', r.stderr, label)
+            self.assertEqual(self.receipt()['status'], 'rollback-failed', label)
+            self.assertTrue((self.state / 'HOLD').exists(), label)
+            self.assertEqual(dest.read_text(), 'core v2\n', label)  # nothing restored from an incomplete map
+        # a backup that never finished (no map.tsv renamed into place) is not an install: --undo uses the last whole one
+        (latest / 'map.tsv').write_text(good); (latest / 'map.check').write_text(check)
+        unfinished = self.state / 'backups' / 's9999999999-29991231T000000Z'; (unfinished / 'files').mkdir(parents=True)
+        (unfinished / 'map.tsv.tmp').write_text(f'{dest}\t0\t\n')
+        r = self.run_sh('--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(dest.read_text(), 'rule text for core.md v1\n')
+        self.assertIn(latest.name, self.receipt()['last_error'])
+
+    def test_failed_receipt_write_is_reconciled_so_undo_returns_to_v1(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0); v2 = self.v2()
+        blocker = self.state / 'receipt.json.tmp'; blocker.mkdir()  # the receipt write fails after the install
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('receipt could not be written', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+        self.assertTrue((self.state / 'install-unreceipted').exists())
+        first_v2_backup = sorted(self.state.glob('backups/s*'))[-1].name
+        blocker.rmdir()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('recorded the earlier install', r.stderr)
+        rc = self.receipt(); self.assertEqual((rc['status'], rc['commit']), ('installed', v2))
+        self.assertTrue(rc['backup'].endswith(first_v2_backup), rc['backup'])
+        self.assertEqual(sorted(self.state.glob('backups/s*'))[-1].name, first_v2_backup)  # v2 was not backed up as "previous"
+        self.assertFalse((self.state / 'install-unreceipted').exists())
+        r = self.run_sh('--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        # a record that no longer matches main is dropped and the next install backs up what is on disk
+        self.run_sh('--resume'); blocker.mkdir(); self.assertEqual(self.run_sh().returncode, 1); blocker.rmdir()
+        (self.work / 'core.md').write_text('core v3\n'); git(self.work, 'commit', '-qam', 'v3'); self.publish()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('dropping the unrecorded install', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v3\n')
+        self.assertEqual(self.run_sh('--undo').returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+
+    def test_health_output_redaction_ignores_auth_scheme_case(self):
+        self.publish(); self.run_sh(); self.v2()
+        r = self.run_sh(CLOUD_RULES_HEALTH_CMD='echo "authorization: BEARER upper1secret"; echo "BeArEr mixed2secret"; '
+                                               'echo "bearer lower3secret"; false')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        err = self.receipt()['last_error']
+        for secret in ('upper1secret', 'mixed2secret', 'lower3secret'):
+            self.assertNotIn(secret, err); self.assertNotIn(secret, r.stderr)
+        self.assertIn('BEARER [redacted]', err); self.assertIn('BeArEr [redacted]', err)
+
+    def test_status_with_an_invalid_timestamp_is_stale_not_a_traceback(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        good = self.receipt()
+        for label, change in (('checked_utc text', {'checked_utc': 'not-a-time'}), ('checked_utc number', {'checked_utc': 5}),
+                              ('installed_utc text', {'installed_utc': '2026-13-45T99:00:00Z'}),
+                              ('checked_utc null', {'checked_utc': None}), ('commit number', {'commit': 12})):
+            (self.state / 'receipt.json').write_text(json.dumps(dict(good, **change)))
+            s = self.run_sh('--status'); self.assertEqual(s.returncode, 1, (label, s.stdout, s.stderr))
+            self.assertIn('STALE', s.stdout, label); self.assertNotIn('Traceback', s.stderr, label)
+
+    def test_trailing_slash_target_can_still_roll_back(self):
+        def run_at(target, **extra):
+            return subprocess.run(['bash', str(SH)], capture_output=True, text=True, cwd=self.tmp,
+                                  env=dict(self.env_for(**extra), CLOUD_RULES_TARGET_DIR=target))
+        self.publish(); self.assertEqual(run_at(f'{self.target}//').returncode, 0)
+        self.v2()
+        r = run_at(f'{self.target}/', CLOUD_RULES_HEALTH_CMD='false')
+        self.assertEqual(r.returncode, 1, r.stderr); self.assertEqual(self.receipt()['status'], 'rolled-back')
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertNotIn('//', (sorted(self.state.glob('backups/s*'))[-1] / 'map.tsv').read_text())
+        # a TARGETS destination with an empty segment is refused before anything is backed up or installed
+        targets = self.tmp / 'targets'; targets.write_text(f'core.md {self.tmp}/elsewhere//core.md\n')
+        before = len(list(self.state.glob('backups/s*'))); self.run_sh('--resume')  # forget the rolled-back manifest
+        r = self.run_sh(CLOUD_RULES_TARGETS=str(targets)); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'refused')
+        self.assertFalse((self.tmp / 'elsewhere').exists()); self.assertEqual(len(list(self.state.glob('backups/s*'))), before)
+
+
 if __name__ == '__main__':
     unittest.main()
