@@ -663,3 +663,30 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
 }
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
+
+check('core secret filter catches PIN and passcode keys in serialised JSON text, including escaped quotes', () => {
+  const mustBlock = [
+    ['json pin string', '{"p' + 'in":"48' + '21"}'],
+    ['json pin number', '{"p' + 'in":48' + '21}'],
+    ['json pin escaped', '{\\"p' + 'in\\":\\"48' + '21\\"}'],
+    ['json passcode string', '{"pass' + 'code":"482' + '193"}'],
+    ['json passcode escaped', '{\\"pass' + 'code\\":\\"482' + '193\\"}'],
+    ['json prefixed pin', '{"user_p' + 'in":"48' + '21"}'],
+  ];
+  for (const [label, text] of mustBlock) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const mustPass = [
+    '{"pinned":true}',
+    '{"spin":"x"}',
+    '{"pinned":"1234"}',
+    '{"pin":"x"}',
+    '{"pin":null}',
+    '{"pin_count":"1234"}',
+  ];
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+});

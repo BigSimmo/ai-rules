@@ -457,8 +457,8 @@ _CORE_PROSE_PASSWORD_RE = re.compile(
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_RE = re.compile(
-    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
-    r'("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)',
+    r'(?<![A-Za-z0-9])(passcode|pin(?:[ \t]+(?:code|number|no\.?))?)(?:[ \t]+is\b(?:[ \t]*([:=])[ \t]*|[ \t]+)|(?:\\?["\'])?[ \t]*([:=])[ \t]*|[ \t]*#[ \t]*(?:([:=])[ \t]*)?)'
+    r'(\\"[^"\\\n]*\\"|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|(?!passcode\b|pin\b)[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>}]+)',
     re.I | _A,
 )
 _CORE_PASSCODE_PIN_PREFIX_RE = re.compile(r'\b(?:[A-Za-z][A-Za-z0-9]{0,31}[_-]){1,4}\Z', _A)
@@ -687,10 +687,15 @@ def _hit_spans(hits: list[_Hit], keep=lambda m: True) -> list[tuple[int, int]]:
     return [(h.start(), h.end()) for h in hits if h.end() > h.start() and keep(h)]
 
 
+def _unescape_json_quoted(val: str) -> str:
+    # A value inside escaped JSON text (\"4821\") is read as the plain quoted value ("4821").
+    return '"' + val[2:-2] + '"' if val.startswith('\\"') else val
+
+
 def _passcode_pin_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for m in _CORE_PASSCODE_PIN_RE.finditer(text):
-        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), m.group(5)):
+        if m.end() <= m.start() or not _is_passcode_pin_value(m.group(1), bool(m.group(2) or m.group(3) or m.group(4)), _unescape_json_quoted(m.group(5))):
             continue
         start = m.start()
         if start > 0 and text[start - 1] in ('_', '-'):

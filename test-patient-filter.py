@@ -473,6 +473,24 @@ class StructuredPatientFilterTests(unittest.TestCase):
                 self.assertTrue(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
                 self.assertTrue(pf.check_patient_data(f"Patient: Jane Citizen {lead}-18ea-b0da-bf1e-ecc9a6d479d2")["blocked"])
 
+    def test_pin_passcode_keys_in_serialised_json(self):
+        must_block = [
+            ("json_pin_string", '{"p' + 'in":"48' + '21"}'),
+            ("json_pin_number", '{"p' + 'in":48' + '21}'),
+            ("json_pin_escaped", '{\\"p' + 'in\\":\\"48' + '21\\"}'),
+            ("json_passcode_string", '{"pass' + 'code":"482' + '193"}'),
+            ("json_passcode_escaped", '{\\"pass' + 'code\\":\\"482' + '193\\"}'),
+            ("json_prefixed_pin", '{"user_p' + 'in":"48' + '21"}'),
+        ]
+        for label, text in must_block:
+            with self.subTest(label=label):
+                res = pf.check_patient_data(text, tier="paperclip_write")
+                self.assertTrue(res["blocked"], f"must block {label}")
+                self.assertIn("secret", res["reasons"])
+        for text in ('{"pinned":true}', '{"spin":"x"}', '{"pinned":"1234"}', '{"pin":"x"}', '{"pin":null}', '{"pin_count":"1234"}'):
+            with self.subTest(text=text):
+                self.assertFalse(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
+
     def test_prose_secrets_and_false_positives(self):
         must_block = [
             ("prose_password_is", "pass" + "word is " + "Hun" + "ter2abc"),
