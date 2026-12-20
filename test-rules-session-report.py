@@ -56,6 +56,8 @@ class SessionReportTests(unittest.TestCase):
         for rel in ('curated-supermemory-saving.md', 'clinical-rag-agent-keys.md', 'core-facts.md',
                     'public/shared-working-rules.md', 'public/shared-context-and-memory.md'):
             (self.loaded / rel).write_text(f'text of {rel}\n')
+        (self.loaded / 'scripts').mkdir()
+        shutil.copy(MANIFEST, self.loaded / 'scripts' / 'cloud-rules-manifest.py')  # installed with the rules
         self.write_receipt()
         self.tokfile = self.tmp / 'token'; self.tokfile.write_text(TOKEN + '\n')
         self.url = f'http://127.0.0.1:{self.server.server_port}/api/checkin'
@@ -200,6 +202,27 @@ class SessionReportTests(unittest.TestCase):
         self.assertTrue(self.argv_log.exists(), 'curl wrapper was not used')
         self.assertNotIn(TOKEN, self.argv_log.read_text())
         self.assertIn('-K', self.argv_log.read_text().split())
+
+    def test_hashes_with_the_manifest_tool_installed_with_the_rules(self):
+        # a stale neighbouring checkout must not decide the hash: the loaded dir's own copy does
+        (self.loaded / 'scripts' / 'cloud-rules-manifest.py').write_text('print("' + 'e' * 64 + '")\n')
+        self.assertEqual(self.run_sh().returncode, 0)
+        self.assertEqual(json.loads(REQUESTS[0]['body'])['manifest_sha256'], 'e' * 64)
+
+    def test_manifest_tool_that_prints_no_hash_sends_nothing(self):
+        (self.loaded / 'scripts' / 'cloud-rules-manifest.py').write_text('print("not a hash")\n')
+        self.assertEqual(self.run_sh().returncode, 1)
+        self.assertEqual(REQUESTS, [])
+
+    def test_session_start_time_is_sent_when_given(self):
+        self.assertEqual(self.run_sh(RULES_SESSION_STARTED_UTC='2026-12-20T05:00:00Z').returncode, 0)
+        self.assertEqual(json.loads(REQUESTS[0]['body'])['session_started_utc'], '2026-12-20T05:00:00Z')
+        REQUESTS.clear()
+        self.assertEqual(self.run_sh('--session-started', '2026-12-20T06:00:00Z').returncode, 0)
+        self.assertEqual(json.loads(REQUESTS[0]['body'])['session_started_utc'], '2026-12-20T06:00:00Z')
+        REQUESTS.clear()
+        self.assertEqual(self.run_sh(RULES_SESSION_STARTED_UTC='20 Dec 05:00').returncode, 1)
+        self.assertEqual(REQUESTS, [])
 
 
 if __name__ == '__main__':

@@ -17,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Text rule files a host reads. Generated mirrors are included; hooks, guards and secrets are not.
+# This script is installed with them, so scripts/rules-session-report.sh hashes a session's loaded rules with
+# the copy that came from the same verified commit, not with a possibly stale neighbouring checkout.
 INSTALL_SET = [
     'core.md',
     'hard-lines.md',
@@ -26,7 +28,15 @@ INSTALL_SET = [
     'core-facts.md',
     'public/shared-working-rules.md',
     'public/shared-context-and-memory.md',
+    'scripts/cloud-rules-manifest.py',
 ]
+
+
+def check_paths(paths):
+    for p in paths:
+        parts = p.split('/')
+        if not p or p.startswith('/') or '\\' in p or any(x in ('', '.', '..') for x in parts):
+            raise ValueError(f'unsafe path in INSTALL_SET: {p!r}')
 
 
 def sha(data):
@@ -34,6 +44,7 @@ def sha(data):
 
 
 def build(root=ROOT):
+    check_paths(INSTALL_SET)
     files = [{'path': p, 'sha256': sha((root / p).read_bytes())} for p in sorted(INSTALL_SET)]
     canonical = '\n'.join(f"{f['path']}  {f['sha256']}" for f in files).encode()
     return {'schema': 1, 'files': files, 'manifest_sha256': hashlib.sha256(canonical).hexdigest()}
@@ -46,7 +57,7 @@ if __name__ == '__main__':
     a = ap.parse_args()
     try:
         m = build(a.root)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         print(f'manifest blocked: {e}', file=sys.stderr)
         sys.exit(2)
     print(m['manifest_sha256'] if a.hash else json.dumps(m, indent=2))
