@@ -2440,7 +2440,7 @@ function pathspecDiscards(dir, specs) {
 // READS saves and never writes, pushes or runs the save itself. HARDSTOPS_NO_AUTOSAVE=1 restores the plain block.
 function needSave(reason, dir) {
   if (!autosaveEnabled() || !dir) return reason;
-  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Ignored files (such as .env) are not in a save, so removing a whole folder that still holds them stays blocked: move them out first. Only if that save fails, ask the user.`;
+  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Ignored files (such as .env) and nested git repositories are not in a save, so removing a whole folder that still holds them stays blocked: move them out (or push the nested repository) first. Only if that save fails, ask the user.`;
 }
 // True when the worktree's HEAD is detached and holds commits no branch, remote branch or fresh save has.
 // Unreadable state counts as at risk (fail closed).

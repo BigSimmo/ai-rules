@@ -62,6 +62,18 @@ test('forced worktree remove and whole-folder removal are allowed only after a s
   assert.equal(decide(`rm -rf ${wt}`, dir), null);
 });
 
+test('a checkout holding a nested repository stays blocked after a save (Codex, PR 721)', () => {
+  const dir = fresh('n1'); const wt = `${root}/n1-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'n-branch', wt);
+  mkdirSync(`${wt}/deep/inner`, { recursive: true });
+  git(`${wt}/deep/inner`, 'init', '-q', '-b', 'main');
+  writeFileSync(`${wt}/deep/inner/x.txt`, 'only here'); git(`${wt}/deep/inner`, 'add', 'x.txt'); git(`${wt}/deep/inner`, 'commit', '-qm', 'nested');
+  writeFileSync(`${wt}/deep/inner/scratch.txt`, 'untracked');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.match(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), /SAVE FIRST/);
+  assert.match(decide(`rm -rf ${wt}`, dir), /BLOCKED/);
+});
+
 test('plain worktree remove of a clean detached worktree with unique commits needs a save (Codex, PR 721)', () => {
   const dir = fresh('dw1'); const wt = `${root}/dw1-wt`;
   git(dir, 'worktree', 'add', '-q', '--detach', wt);

@@ -128,11 +128,27 @@ export function unsavedIgnoredFiles(dir) {
   return out.split('\0').filter(Boolean).map(f => f.replace(/\/+$/, '')).filter(f => !REGENERABLE_IGNORED.test(f));
 }
 
-/** True when a whole worktree folder can go: its working copy is saved and nothing ignored would be lost. */
+/** Nested git repositories (populated submodules or embedded repos) inside the checkout. A save records only their
+ *  gitlink, not their commits or files, so their presence keeps whole-folder removal blocked (Codex, PR 721).
+ *  null when git cannot list them. */
+export function nestedRepositories(dir) {
+  const staged = git(dir, ['ls-files', '-s', '-z']);
+  const others = git(dir, ['ls-files', '--others', '--exclude-standard', '-z']); // an embedded repo is listed as 'path/'
+  if (staged === null || others === null) return null;
+  const top = git(dir, ['rev-parse', '--show-toplevel']) ?? dir;
+  const links = staged.split('\0').filter(l => l.startsWith('160000 ')).map(l => l.split('\t')[1]).filter(Boolean);
+  const dirs = others.split('\0').filter(f => f.endsWith('/')).map(f => f.replace(/\/+$/, ''));
+  return [...links, ...dirs].filter(rel => existsSync(path.join(top, rel, '.git')));
+}
+
+/** True when a whole worktree folder can go: its working copy is saved, nothing ignored would be lost, and it
+ *  holds no nested repository a save cannot hold. */
 export function worktreeRemovalSaved(dir) {
   if (!workingCopySaved(dir)) return false;
   const ignored = unsavedIgnoredFiles(dir);
-  return ignored !== null && ignored.length === 0;
+  if (ignored === null || ignored.length !== 0) return false;
+  const nested = nestedRepositories(dir);
+  return nested !== null && nested.length === 0;
 }
 
 /** True when the whole checkout (every local branch and the working copy) is saved or already on a remote,
