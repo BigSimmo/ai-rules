@@ -30,12 +30,12 @@ class FakeHttp:
             if self.fail_list:
                 return 500, {}
             return 200, {'memories': self.memories, 'pagination': {'totalPages': 1}}
-        if method == mr.FORGET_METHOD and path.startswith(mr.FORGET_PATH_PREFIX):
-            mid = path[len(mr.FORGET_PATH_PREFIX):]
+        if method == mr.FORGET_METHOD and path.startswith('/ns/') and path.endswith('/memories'):
+            mid = body['ids'][0]
             if mid in self.fail_forget_ids:
                 return 503, {}
             self.memories = [m for m in self.memories if m['id'] != mid]
-            return 200, {}
+            return 200, {'count': 1, 'errors': [], 'matches': [{'id': mid, 'memory': ''}]}
         return 404, {}
 
     def writes(self):
@@ -149,7 +149,8 @@ class TestDryRunAndApply(Base):
         self.dry(FakeHttp(self.data))
         http = FakeHttp(self.data)
         self.assertEqual(self.run_cli(http, '--apply', '--plan', self.plan), 0)
-        self.assertEqual([c[1] for c in http.writes()], [mr.FORGET_PATH_PREFIX + 'a'])
+        self.assertEqual([(c[0], c[1], c[2]) for c in http.writes()],
+                         [('DELETE', '/ns/josh_preferences/memories', {'ids': ['a']})])
         lines = [json.loads(l) for l in open(self.log)]
         self.assertEqual(len(lines), 1)
         rec = lines[0]
@@ -280,23 +281,34 @@ class TestScopeAndCapEnforcedInCode(Base):
         with self.assertRaises(mr.RetireError):
             mr.apply_plan(FakeHttp([]), {}, 'hermes', 5, self.log, NOW, [])
 
-    def test_forget_url_quotes_the_id(self):
+    def test_forget_id_goes_in_body_not_url(self):
         data = [mem('a', 'x y', 1), mem('b/../c?d', 'x y', 2), mem('c', 'x y', 3)]
         self.dry(FakeHttp(data))
         http = FakeHttp(data)
-        http.memories = [m for m in data]
         seen = []
         orig = http.__call__
         def spy(method, path, body=None):
             if method == mr.FORGET_METHOD:
-                seen.append(path)
+                seen.append((path, body))
             return orig(method, path, body)
         self.run_cli(spy, '--apply', '--plan', self.plan)
         self.assertTrue(seen)
-        for p in seen:
-            self.assertEqual(p.count('/'), mr.FORGET_PATH_PREFIX.count('/'))
-            self.assertNotIn('?', p)
-        self.assertIn(mr.FORGET_PATH_PREFIX + 'b%2F..%2Fc%3Fd', seen)
+        for p, b in seen:
+            self.assertEqual(p, '/ns/josh_preferences/memories')
+            self.assertEqual(list(b), ['ids'])
+        self.assertIn(['b/../c?d'], [b['ids'] for _, b in seen])
+
+    def test_forget_reported_error_stops(self):
+        data = [mem('a', 'x y', 1), mem('b', 'x y', 2)]
+        self.dry(FakeHttp(data))
+        http = FakeHttp(data)
+        orig = http.__call__
+        def spy(method, path, body=None):
+            if method == mr.FORGET_METHOD:
+                return 200, {'count': 0, 'errors': [{'id': body['ids'][0], 'error': 'missing'}], 'matches': []}
+            return orig(method, path, body)
+        self.assertNotEqual(self.run_cli(spy, '--apply', '--plan', self.plan), 0)
+        self.assertFalse(os.path.exists(self.log))
 
 
 class TestMemoryLevelList(Base):

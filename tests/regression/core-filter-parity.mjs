@@ -171,6 +171,7 @@ test('internal call with a made-up UMRN and name passes masked; the same text to
     ['mcp__claude_ai_Supermemory__upload-file', { content: text }],
     ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'SUPERMEMORY_INGEST', arguments: { content: text } }] }],
     ['mcp__composio__COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://api.supermemory.ai/v3/documents', method: 'POST', body: { content: text } }],
+    ['mcp__composio__COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://api.supermemory.ai/ns/x/document', method: 'POST', body: { content: text } }],
     ['mcp__composio__COMPOSIO_REMOTE_WORKBENCH', { code_to_execute: `run_composio_tool('SUPERMEMORY_ADD_MEMORY', {'content': ${JSON.stringify(text)}})` }],
   ]) assert.equal(claudeHook(tool, input).decision, 'deny', tool);
 });
