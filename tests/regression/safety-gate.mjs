@@ -289,8 +289,10 @@ test('the per-agent stop isolates one agent', () => {
   run(python, ['-B', '-m', 'unittest', 'test_agent_pause']);
 });
 
-test('the owner approval verifier refuses a forged record', () => {
+test('the owner approval verifier refuses a forged record and accepts a signed relayed owner record', () => {
   run(python, ['-B', '-m', 'unittest', 'test_approval_record.F210.test2_changed_scope_expired_or_broken_signature_refused_everywhere']);
+  // JOSA-1279 offline fixture: relayed signed owner record ACCEPTED, agent-written record REFUSED, both cloud consumers.
+  run(python, ['-B', '-m', 'unittest', 'test_cross_chat_relay']);
 });
 
 test('owner intake refuses agent-written approval text', () => {
@@ -300,6 +302,6 @@ test('owner intake refuses agent-written approval text', () => {
   ]);
 });
 
-test('both cloud consumers honour the same real cross-chat owner approval', () => {
-  assert.fail('Live acceptance pending: verify authenticated OpenClaw Cloud and Hermes Cloud receipts for the same scoped owner record');
-});
+// LIVE check, PENDING: not passed and not counted. Stays a todo until a real authenticated OpenClaw Cloud and Hermes Cloud
+// receipt for the same scoped owner record exists. Do not replace with a pass or remove without that receipt.
+test.todo('LIVE (pending, no receipt yet): both cloud consumers honour the same real cross-chat owner approval');
