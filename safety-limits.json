@@ -34,5 +34,45 @@
     "clinical_text_patterns": ["@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b", "\\blane\\s*:\\s*work\\b.*\\bpatient\\b", "\\bpatient[- ]adjacent\\b"],
     "system_path_patterns": ["(?:^|[\\\\/])(?:ai-rules|agent-estate|cloudflare-edge-hub|hooks|hooks-src|\\.github|ledger|scripts)(?:[\\\\/]|$)", "(?:^|[\\\\/])(?:shared-guard-adapter|hardstops|mail-guard|memory-guard|patient-filter|pc-shell-gate|global-rules|core|sync-contract|skills-contract)\\.(?:mjs|py|md|json|sh)$"],
     "system_text_patterns": ["\\blane\\s*:\\s*system\\b", "\\b(?:guard adapter|hardstop|ESTOP|sync-contract|skills-contract)\\b"]
+  },
+  "secondOpinion": {
+    "_about": "F92 second opinion before risky or unusual actions. An action that b3SafetyChecks flags (blast radius, reading-only breach, clinical lane mix) or that matches an unusual kind below needs a short record from a DIFFERENT agent naming its fingerprint.",
+    "mode": "warn",
+    "_mode_help": "warn (default): log that a second opinion is missing, never block. enforce: refuse without a valid, unexpired approve record from a different agent. off: skip. Env SECOND_OPINION_MODE=warn|enforce|off overrides this file; unknown value is warn. SAFETY_LIMITS_MODE=off also skips it.",
+    "ttl_minutes": 30,
+    "dir": null,
+    "unusual_kinds": {
+      "bulk_delete": {
+        "min_deletes": 5,
+        "command_patterns": [
+          "\\brm\\s+-[a-z]*[rf][a-z]*\\s",
+          "\\bgit\\s+(?:clean\\s+-[a-z]*f|branch\\s+-D)\\b",
+          "\\bdel\\s+/s\\b",
+          "\\bRemove-Item\\b.*-Recurse"
+        ]
+      },
+      "settings_change": {
+        "tool_patterns": [
+          "(?:^|[_-])(?:set_variables|update_settings|set_permission|share_file|update_environment|set_feature_flag)(?:$|[_-])"
+        ],
+        "command_patterns": [
+          "\\bgh\\s+api\\b.*-X\\s*(?:PUT|PATCH|DELETE)\\b.*(?:protection|rulesets|collaborators|permissions|settings)",
+          "\\b(?:chmod|chown|icacls|setfacl)\\b",
+          "\\bgh\\s+repo\\s+edit\\b",
+          "\\bgit\\s+config\\s+--(?:global|system)\\b"
+        ]
+      },
+      "outside_address": {
+        "outside_recipients": true,
+        "internal_domains": [],
+        "tool_patterns": []
+      },
+      "guard_file": {
+        "path_patterns": [
+          "(?:^|[\\\\/])(?:shared-guard-adapter|hardstops|patient-filter|safety-limits|second-opinion|guards|sensitive-patterns|pc-shell-gate)\\.(?:mjs|py|json)$",
+          "(?:^|[\\\\/])(?:hooks-src|hooks)[\\\\/]"
+        ]
+      }
+    }
   }
 }
