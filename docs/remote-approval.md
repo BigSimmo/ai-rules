@@ -86,7 +86,13 @@ unchanged.
    cooperative pattern matches, not a full parser, so a command written to dodge them (variables, aliases, a script
    file) would run unreviewed. Review afterwards with `admin.mjs status <id>` and the `approve_auto` log entries.
 
-5. **Production on, from any agent: deleted (19 Dec 2026, Josh).** There is no production window or `scripts/prod.mjs` any more; agents write to production directly and each write is logged.
+5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
+   chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`
+   (or the card-tap quote `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <option label>` for a card naming the scope; at most 2 hours; `--scope` for one service). The window is signed with the key file the guards and `/prod` use
+   (created on first use if missing; never printed or returned); his words are kept in the window and in `%LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl`.
+   Each yes opens one window and is never reused. Like every chat approval, it rests on the agent relaying Josh's
+   words honestly: the signature proves the window came from this route, not that Josh said the words (accepted risk,
+   Josh 13 Dec 2026). Off switch: create `%LOCALAPPDATA%\hermes\prod-chat-approvals.off`. Hardstops, ESTOP and per-migration approval still apply.
 
 ## Still Josh-only, by design
 

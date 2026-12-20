@@ -268,6 +268,91 @@ test('prod switch default (19 Dec 2026 guard strip): agents may run prod.mjs on/
   assert.match(run('rm C:/Users/joshs/AppData/Local/hermes/ESTOP') ?? '', /ESTOP|self-release/);
 });
 
+test('prod window: agents cannot run prod.mjs open or close; status stays allowed', t => {
+  strictProd(t);
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs open --for 24h', 'node ./scripts/prod.mjs open', 'cd repo && node scripts/prod.mjs open --scope all', 'node "C:\\Users\\joshs\\ai-rules\\scripts\\prod.mjs" open --for 2h', "node scripts/prod.mjs 'open'", 'powershell -Command "node scripts/prod.mjs open --for 24h"']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  assert.equal(run('node scripts/prod.mjs status'), null);
+  assert.equal(run('grep open scripts/prod.mjs'), null);
+});
+
+test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes stay allowed', t => {
+  strictProd(t);
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs on --for 24h', "node scripts/prod.mjs 'on'", 'node scripts/prod.mjs off --path C:/Users/joshs/Backups/x', 'x=1 node scripts/prod.mjs close']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  // Josh, 13 Dec 2026: switching production off early only makes things safer, so a plain off/close passes.
+  for (const cmd of ['node scripts/prod.mjs off', 'node scripts/prod.mjs close', 'node "C:\\x\\scripts\\prod.mjs" off', "node scripts/prod.mjs 'off'"]) {
+    assert.equal(run(cmd), null, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'grep -n on scripts/prod.mjs', 'grep on scripts/prod.mjs', 'node scripts/prod.mjs status --for 2h']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+});
+
+test('prod switch: indirect, quoted, reordered and variable invocations are refused; only literal status passes', t => {
+  strictProd(t);
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['a=on; node scripts/prod.mjs $a', 'node scripts/prod.mjs "$(echo on)"', 'node scripts/prod.mjs --for 2h on', 'node ./scripts/../scripts/prod.mjs ON',
+    "node scripts/prod.mjs o''n", 'cmd=prod.mjs; node scripts/$cmd on', 'p=prod; node scripts/${p}.mjs on', 'node scripts/pro*.mjs on', 'node scripts/prod.mjs `echo on`',
+    'bash -c "node scripts/prod.mjs on"', './scripts/prod.mjs on', 'node scripts/prod.mjs', 'node scripts/prod.mjs status; node scripts/prod.mjs on',
+    'node scripts/prod.mjs status node scripts/prod.mjs on', 'node scripts/prod.mjs status $x', 'x=1 node scripts/prod.mjs off', 'node "scripts/prod.mjs" "on"',
+    // cubic review, PR 283: inherited variable paths, substitutions inside read-only commands, quote concatenation.
+    'node scripts/$P on', 'node $SCRIPT off', 'echo $(node scripts/prod.mjs on)', 'cat `node scripts/prod.mjs on`', "node scripts/'prod'.mjs on", 'node "scripts/pr"od.mjs on']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'cd /x && node scripts/prod.mjs status', 'grep on scripts/prod.mjs', 'cat scripts/prod.mjs',
+    'git diff scripts/prod.mjs', 'git add scripts/prod.mjs', 'node --test test-prod-cli.mjs', 'sed -n 1,20p scripts/prod.mjs',
+    'node "scripts/prod.mjs" status', 'echo $(date)', 'node scripts/build.mjs on', 'node $HOME/x.mjs --check']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+});
+
+test('prod switch: a PowerShell restart whose -Reason mentions prod is not a prod switch (13 Dec 2026)', t => {
+  strictProd(t);
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  assert.equal(run('powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\hermes\\scripts\\Restart-HermesGateway.ps1" -Reason "load prod/admin plugins" -Announce'), null);
+  for (const cmd of ['p=prod; s=on; node scripts/${p}.mjs $s', 'node $env:X\\scripts\\prod.mjs on', 'node "$HOME/scripts/x.mjs" # prod', 'p=prod; s=on; tsx scripts/$p $s', 'p=prod; s=on; ts-node scripts/$p $s', 'p=prod; s=on; nodejs scripts/$p $s', 'powershell -File "$env:X\\scripts\\a.ps1" scripts/prod.mjs on',
+    'bash -c "node $P on"', 'powershell -Command "node $P on"', 'node -e "require(\'child_process\').execSync(\'node scripts/prod.mjs on\')"',
+    'node -e "process.getBuiltinModule(\'child_process\').execFileSync(\'node\', [\'scripts/prod.mjs\', \'on\'])"',
+    'bun -e "Bun.spawnSync([\'node\', \'scripts/prod.mjs\', \'on\'])"',
+    'timeout 10 node $P on',
+    'rg "a" foo | node scripts/prod.mjs on']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  for (const cmd of [
+    'rg -n "a\\|scripts/prod.mjs" foo.txt',
+    'powershell -Command "Write-Host $env:COMPUTERNAME on"',
+    'bash -c "echo $HOME off"',
+    '$js = "foo.mjs"; sqlite3 prod.db ".tables"',
+    'node -e "const p = \'prod.mjs\'; con.close()"',
+  ]) {
+    assert.equal(run(cmd), null, cmd);
+  }
+});
+
+test('prod switch: approve-in-chat is the agent route (Josh, 13 Dec 2026); tricks around it stay refused', t => {
+  strictProd(t);
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "Yes, switch production on" --where "Claude app, 13 Dec 06:20 AWST"',
+    "node scripts/prod.mjs approve-in-chat --quote 'yes go ahead, $5 is fine' --where 'Claude chat' --for 1h --scope railway",
+    'cd /x && node "scripts/prod.mjs" approve-in-chat --quote "ok" --where "chat"']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "$(node scripts/prod.mjs on)" --where x', 'node scripts/prod.mjs approve-in-chat --quote x --where y; node scripts/prod.mjs on',
+    'node scripts/prod.mjs approve-in-chat --quote x --where y && node scripts/prod.mjs open']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+});
+
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
   const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };

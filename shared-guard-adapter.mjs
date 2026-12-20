@@ -7,7 +7,7 @@
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs hardstops.mjs + protect-ward-flow.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-// The cloud-only part of cloud-origin-shell-guard.mjs runs only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip). The gateway and Drive/OneDrive write guards were deleted (Josh, 19 Dec 2026).
+// gateway-guard.mjs, drive-write-guard.mjs and the cloud-only part of cloud-origin-shell-guard.mjs run only with HARDSTOPS_STRICT=1 (19 Dec 2026 guard strip).
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -549,8 +549,7 @@ function mcpEnvelope(payload, rawTool) {
       toolName = `mcp__${toolName}`;
     }
   }
-  const job_id = lookupJobIdOf(payload);
-  return job_id ? { tool_name: toolName, tool_input: actualInput, job_id } : { tool_name: toolName, tool_input: actualInput };
+  return { tool_name: toolName, tool_input: actualInput };
 }
 
 function selectGrammars(rawTool, command, input) {
@@ -770,13 +769,13 @@ function resolveTargetPath(target, cwd, { followLinks = true } = {}) {
 
 // Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
 // may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
-const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json$/i;
+const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
 
 // The attestation and allowlist may be relocated by environment variable (tests, odd installs); the relocated
 // files are guard state too.
 function isStateOverridePath(norm) {
   const lower = String(norm).replaceAll('\\', '/').toLowerCase();
-  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH, process.env.SHARED_GUARD_LOOKUP_JOBS, process.env.SHARED_GUARD_KNOWN_CONTACTS]
+  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH]
     .some(v => {
       if (!v) return false;
       if (lower === String(v).replaceAll('\\', '/').toLowerCase()) return true;
@@ -805,7 +804,7 @@ export function guardStateFileWriteReason(target) {
 // otherwise encoded command, or a symlink or hard link under another name cannot be recognised from the command
 // text. These are not caught here and are not chased with more patterns; the file's own permissions and the
 // launcher/hold file ownership are the backstop.
-const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json$/i;
+const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
 const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|truncate|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
 const STATE_RM_CMD_RE = /^(?:rm|del|erase|rd|rmdir|remove-item|ri|unlink|shred|rimraf|trash)$/i;
 const STATE_MV_CMD_RE = /^(?:mv|move|move-item|mi|ren|rename|rename-item|rni)$/i;
@@ -823,7 +822,7 @@ function namesGuardState(word, ctx = {}, flags = {}) {
 // and, for delete / move / rename, when it is the Hermes run folder itself (or a glob that could match it). A recursive
 // delete, or any move or rename, of a PARENT of the run folder takes the folder with it, so that is refused too.
 // The path forms are canonicalised with resolveTargetPath (symlinks, Windows 8.3 names), the same as file-tool writes.
-const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json', 'lookup-jobs.json', 'known-contacts.json'];
+const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json'];
 const RUN_DIR_TEXT_RE = /(?:^|\/)\.?hermes\/run$/i;
 const HERMES_DIR_TEXT_RE = /(?:^|\/)\.?hermes$/i;
 const lowerSlash = p => String(p).replaceAll('\\', '/').replace(/\/+/g, m => m).toLowerCase();
@@ -837,7 +836,7 @@ function canonLower(p, cwd = null) {
 
 function guardStatePathSets() {
   const home = os.homedir().replaceAll('\\', '/');
-  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH, process.env.SHARED_GUARD_LOOKUP_JOBS, process.env.SHARED_GUARD_KNOWN_CONTACTS].filter(Boolean).map(String);
+  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH].filter(Boolean).map(String);
   const bases = [`${home}/AppData/Local/hermes`, `${home}/.hermes`];
   if (typeof process.env.HERMES_HOME === 'string' && process.env.HERMES_HOME.trim()) bases.unshift(process.env.HERMES_HOME.trim());
   const dirs = new Set();
@@ -1132,7 +1131,7 @@ function stateWriteCommand(command, depth = 0, ctx = {}) {
   return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, subCtx) || stateWriteWords(segmentWords(seg), depth, subCtx));
 }
 
-const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold|lookup-jobs|known-contacts)\.json/i;
+const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold)\.json/i;
 const CODE_DESTROY_HINT_RE = /(?:rmtree|\brmdir|removedirs|unlink|\brmSync|rimraf|\bos\.remove|\bos\.rename|\bos\.replace|shutil\.move|\.rename|renameSync|\.replace\s*\(\s*['"]?[A-Za-z]:?[\\/]|Remove-Item|Move-Item|Rename-Item|\bdel\b|\bdelete|trash|truncate|\bremove\s*\()/i;
 const CODE_RECURSIVE_HINT_RE = /(?:rmtree|removedirs|rmSync|rimraf|recursive|Remove-Item|-Recurse|\.rename|renameSync|shutil\.move|os\.rename|os\.replace|Move-Item|Rename-Item)/i;
 
@@ -1269,7 +1268,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1867,7 +1866,7 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
-  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
   /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval|file_tools_write_guards)\.py$/i,
   /(?:^|\/)[^/]*guard[^/]*\.(?:mjs|py)$/i,
   /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
@@ -1936,10 +1935,11 @@ function parseMcpServerTarget(mcpPayload, rawTool = '') {
   return { toolName, innerArgs, rawLower, server, target, targetRaw };
 }
 
-// Josh, 10 Dec 2026: production writes through MCP tool servers are classified for the hardstops audit log (the signed "prod open" window was deleted, Josh 19 Dec 2026). This only CLASSIFIES a call
-// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops); it does not
-// decide anything itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
-// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration; the signed per-migration approval was deleted too, so it is logged like any other production write (the ask below still applies).
+// Josh, 10 Dec 2026: production writes through MCP tool servers must respect the signed "prod open" window. This only CLASSIFIES a call
+// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops -> checkProdWriteWindow); it does not
+// read the window itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
+// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
+// needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
 const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
 const SUPABASE_READ_ALLOW_RE = /^(?:list_|get_|search_|read_|describe_|query_logs$)/i;
 const SUPABASE_SECRET_RE = /secret|credential|password|passwd|private[-_]?key|api[-_]?key/i;
@@ -2104,58 +2104,6 @@ export function isPatientLookupTool(toolName) {
   const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return PATIENT_LOOKUP_TOOL_RE.test(base);
 }
-// G13 (Josh, 19 Dec 2026): "One yes from you covers lookups for that one job. Changing or sharing a patient record always asks
-// you directly. Results are still masked before being stored." A job is the task or session id the host passes with the call.
-// Josh's yes is recorded by his approval route (recordLookupJobGrant, or scripts/record-guard-approval.mjs) in guard state under
-// the Hermes run folder, which agents can read but never write. A grant covers read-only lookups for that job id only, and expires.
-// Changing or sharing a patient record (isPatientWriteTool) is never covered. HARDSTOPS_STRICT=1 restores asking on every lookup.
-const PATIENT_WRITE_TOOL_RE = /patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])/i;
-export function isPatientWriteTool(toolName) {
-  const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
-  return PATIENT_WRITE_TOOL_RE.test(base) || /(?:^|[-_])(?:update|edit|change|modify|write|save|share|send|export|forward|delete|merge)[-_]?patients?(?:[-_]?records?)?(?:$|[-_])/i.test(base);
-}
-export function lookupJobsPath(env = process.env, home = os.homedir()) {
-  return guardPathOverride('SHARED_GUARD_LOOKUP_JOBS', env) || path.join(hermesBaseDir(env, home), 'run', 'lookup-jobs.json');
-}
-export function lookupJobIdOf(payload, env = process.env) {
-  const input = payload && typeof payload === 'object' ? payload : {};
-  const extra = input.extra && typeof input.extra === 'object' ? input.extra : {};
-  const raw = [input.job_id, input.jobId, input.task_id, input.taskId, extra.kanban_task_id, input.session_id, input.sessionId, input.conversationId, input.conversation_id, env.SHARED_GUARD_JOB_ID, env.SHARED_GUARD_SESSION_ID]
-    .find(v => typeof v === 'string' && v.trim() || typeof v === 'number');
-  const id = String(raw ?? '').trim();
-  return /^[\w.:@-]{1,160}$/.test(id) ? id : '';
-}
-export function lookupJobGranted(payload, { env = process.env, home = os.homedir(), now = Date.now() } = {}) {
-  if (String(env.HARDSTOPS_STRICT ?? '').trim() === '1') return false;
-  const job = lookupJobIdOf(payload, env);
-  if (!job) return false;
-  try {
-    const doc = JSON.parse(readFileSync(lookupJobsPath(env, home), 'utf8'));
-    const entry = Array.isArray(doc?.jobs) ? doc.jobs.find(j => j && j.job_id === job) : null;
-    const until = Date.parse(entry?.expires_at ?? '');
-    // A grant never lives longer than LOOKUP_GRANT_MAX_HOURS from now, whatever the file says (Codex, PR 721).
-    return Boolean(entry) && Number.isFinite(until) && until > now && until <= now + LOOKUP_GRANT_MAX_HOURS * 3600_000;
-  } catch { return false; }
-}
-export const LOOKUP_GRANT_MAX_HOURS = 12;
-/** Records Josh's one yes for one job's lookups. Called by his approval route, never by an agent. Life: 12 hours at most. */
-export function recordLookupJobGrant(jobId, { env = process.env, home = os.homedir(), now = Date.now(), hours = LOOKUP_GRANT_MAX_HOURS } = {}) {
-  if (!(Number.isFinite(hours) && hours > 0 && hours <= LOOKUP_GRANT_MAX_HOURS)) throw new Error(`lookup grant hours must be more than 0 and at most ${LOOKUP_GRANT_MAX_HOURS}`);
-  const id = String(jobId ?? '').trim();
-  if (!/^[\w.:@-]{1,160}$/.test(id)) throw new Error('lookup job id must be a task or session id');
-  const file = lookupJobsPath(env, home);
-  let doc = {};
-  try { doc = JSON.parse(readFileSync(file, 'utf8')) ?? {}; } catch { doc = {}; }
-  const jobs = (Array.isArray(doc.jobs) ? doc.jobs : []).filter(j => j && j.job_id !== id && Date.parse(j.expires_at ?? '') > now);
-  jobs.push({ job_id: id, granted_at: new Date(now).toISOString(), expires_at: new Date(now + hours * 3600_000).toISOString() });
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ jobs }, null, 2) + '\n');
-  renameSync(tmp, file);
-  return jobs[jobs.length - 1];
-}
-export const PATIENT_WRITE_REASON = 'Changing or sharing a patient record always needs Josh\'s direct yes, every time (hard line: patient data needs his yes). '
-  + 'Ask Josh first; show the UMRN only, never a name.';
 export const PATIENT_LOOKUP_REASON = 'Looking up a patient record is Josh\'s call (hard line: patient data needs his yes). '
   + 'Ask Josh first; show the UMRN only, never a name.';
 
@@ -2287,9 +2235,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   // Core 3 (Josh's hard line: patient data needs his yes). Looking up a patient record (mail_patient_lookup on the Josh Personal MCP
   // gateway, outlook-local patient_lookup, any other *patient_lookup* tool) asks; a host that cannot ask refuses with the reason.
-  // G13: a change or share of a patient record always asks; a read-only lookup passes when Josh's one yes covers this job.
-  if (isPatientWriteTool(toolName)) return askOrDeny(PATIENT_WRITE_REASON);
-  if (isPatientLookupTool(toolName) && !lookupJobGranted(mcpPayload)) return askOrDeny(PATIENT_LOOKUP_REASON);
+  if (isPatientLookupTool(toolName)) return askOrDeny(PATIENT_LOOKUP_REASON);
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
     if (target === 'secrets') {
@@ -3626,6 +3572,7 @@ if (isDirect) {
       );
       const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
+          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
           prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
           godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
           secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
@@ -3646,7 +3593,11 @@ if (isDirect) {
       // protected-delete check below (protectDecision) still asks, or refuses where no prompt can be shown.
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
-      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
+      // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
+      const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
+        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first. Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote \"<their exact words>\" --where \"<chat, time>\"` (at most 2h)."
+        : '';
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
       // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
       // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
       // Josh, 19 Dec 2026 (guard strip): cloud-origin work now gets the same core checks as any origin; guardDecision itself skips
@@ -3671,7 +3622,13 @@ if (isDirect) {
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
-        // Josh, 19 Dec 2026: Drive/OneDrive writes are allowed; permanent purge stays a core delete check.
+        // Josh, 19 Dec 2026 (guard strip): Drive/OneDrive writes are allowed (drive-write-guard.mjs unwired; permanent purge stays a
+        // core delete check). HARDSTOPS_STRICT=1 wires it back.
+        if (!denyReason && strictHardstops()) {
+          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
+          const driveHit = checkDriveWriteGuard(payload);
+          if (driveHit?.reason) denyReason = driveHit.reason;
+        }
         if (denyReason) {
           refuse(denyReason);
         } else {
@@ -3722,6 +3679,10 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
+        if (strictHardstops()) {
+          const { checkDriveWriteGuard } = await import(siblingUrl('drive-write-guard.mjs'));
+          applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
+        }
         if (!denyReason) {
           const spendDetails = {};
           runNonVital('spend-hold', () => {
@@ -3812,7 +3773,11 @@ if (isDirect) {
             }
             if (denyReason) break;
           }
+          // Josh, 19 Dec 2026 (guard strip): stopping or restarting the Hermes gateway no longer asks (gateway-guard.mjs unwired);
+          // HARDSTOPS_STRICT=1 wires it back.
+          const needGateway = strictHardstops() && /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
+          const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
@@ -3821,6 +3786,10 @@ if (isDirect) {
             const rawShaped = JSON.stringify(shaped);
             applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
+            if (gatewayDecision) {
+              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
+              if (denyReason) break;
+            }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }

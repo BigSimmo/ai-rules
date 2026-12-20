@@ -71,7 +71,7 @@ def main():
         ("src cloudflare docs allow", mcp("cloudflare", "docs", {"query": "workers"}), "allow"),
         ("src cloudflare search allow", mcp("cloudflare", "search", {"code": "spec"}), "allow"),
         ("src cloudflare usage_alert allow", mcp("cloudflare", "usage_alert", {}), "allow"),
-        ("src cloudflare execute ask (strict, no prod window)", mcp("cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        ("src cloudflare execute deny (window closed)", mcp("cloudflare", "execute", {"code": "() => 1"}), "deny"),
         ("src edge-hub edge_status allow", mcp("edge-hub", "edge_status", {}), "allow"),
         ("src edge-hub edge_monitor_check allow", mcp("edge-hub", "edge_monitor_check", {}), "allow"),
         ("src edge-hub edge_inbox_list allow", mcp("edge-hub", "edge_inbox_list", {}), "allow"),
@@ -85,7 +85,7 @@ def main():
         ("src edge-hub share link ask", mcp("edge-hub", "edge_share_create", {"path": "x"}), "ask"),
         ("src edge-hub pc command ask", mcp("edge-hub", "edge_pc_cmd_enqueue", {"command": "Get-Date"}), "ask"),
         ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Jane Citizen UMRN: 1234567"}), "deny"),
-        ("src cloudflare_cloudflare execute ask (strict, no prod window)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        ("src cloudflare_cloudflare execute deny (window closed)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "deny"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
         ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
         ("src sm add_memory identifier alone allow", mcp("supermemory", "add_memory", {"content": "UMRN: A1234567 workflow note"}), "allow"),
@@ -119,7 +119,7 @@ def main():
         ("src supabase delete_branch allow", mcp("supabase_mcp", "delete_branch", {"branch_id": "b"}), "allow"),
         ("src cloudflare staging kv create allow", mcp("cloudflare_developer_platform", "kv_namespace_create", {"title": "app-staging"}), "allow"),
         ("src cloudflare staging r2 delete allow", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "scratch-b"}), "allow"),
-        ("src cloudflare unnamed r2 delete ask", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "b"}), "ask"),
+        ("src cloudflare unnamed r2 delete deny", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "b"}), "deny"),
         # Josh, 10 Dec 2026: create/fork repository no longer ask.
         # Josh, 10 Dec 2026: Paperclip writes refuse a UMRN/MRN together with a likely patient name; a bare number is allowed.
         ("src paperclip create UMRN+name deny", mcp("paperclip", "paperclipCreateIssue", {"title": "Follow up", "description": "UMRN 1234567 Jane Citizen"}), "deny"),
@@ -160,8 +160,8 @@ def main():
         ("src agentvault list allow", mcp("agentvault", "list", {"vault": "api-keys"}), "allow"),
         ("src browser-use navigate example allow", mcp("browser-use", "navigate", {"url": "https://example.com"}), "allow"),
         ("src cloudflare execute GET allow", mcp("cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
-        ("src cloudflare execute POST ask (strict, no prod window)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
-        ("src cloudflare execute GET with code ask (strict, no prod window)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
+        ("src cloudflare execute POST deny (window closed)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("src cloudflare execute GET with code deny (window closed)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
         # Fail-closed safety gates on vetted servers (WA Health draft-only, UMRN+name, secret/origin, delete/billing)
         ("src outlook-local omitted store send deny", mcp("outlook-local", "outlook_send", {"to": "friend@example.com", "body": "hi"}), "deny"),
         ("src outlook-local WA domain send_draft deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),
@@ -181,8 +181,8 @@ def main():
         ("src clinical-rag billing ask", mcp("clinical-rag", "add_credits", {}), "ask"),
         ("src outlook-local billing ask", mcp("outlook-local", "upgrade_plan", {}), "ask"),
         ("src cloudflare short server execute GET allow", mcp("cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
-        ("src cloudflare short server execute POST ask (strict, no prod window)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
-        ("src cloudflare short server execute GET with code ask (strict, no prod window)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
+        ("src cloudflare short server execute POST deny (no prod window)", mcp("cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("src cloudflare short server execute GET with code deny (no prod window)", mcp("cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
         ("src unknown get_deployment_status allow (token boundaries)", mcp("brand_new_plugin", "get_deployment_status"), "allow"),
         ("src unknown list_workflow_runs allow (token boundaries)", mcp("brand_new_plugin", "list_workflow_runs"), "allow"),
         ("src unknown deploy_service ask (token boundaries)", mcp("brand_new_plugin", "deploy_service"), "ask"),
@@ -191,8 +191,8 @@ def main():
         ("src supabase search_tables allow", mcp("supabase_mcp", "search_tables", {"project_id": "p"}), "allow"),
         ("src supabase read_schema allow", mcp("supabase_mcp", "read_schema", {"project_id": "p"}), "allow"),
         ("src supabase execute_sql comment column + trailing note allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT id, comment FROM notes -- benign"}), "allow"),
-        ("src supabase execute_sql COMMENT ON ask (strict, no prod window)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "ask"),
-        ("src supabase execute_sql comment hiding semicolon ask (strict, no prod window)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT 1 -- ; DROP TABLE x"}), "ask"),
+        ("src supabase execute_sql COMMENT ON deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "deny"),
+        ("src supabase execute_sql comment hiding semicolon deny (window closed)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT 1 -- ; DROP TABLE x"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
@@ -256,8 +256,9 @@ def main():
     assert mod.redact_secrets(snake_case_secret) == "password=[REDACTED:credential]"
     placeholder = "password=your_password_here"
     assert mod.redact_secrets(placeholder) == placeholder
-    # Josh, 10 Dec 2026: production MCP writes are logged by hardstops, so keep it hermetic (temp log, fixture key).
+    # Josh, 10 Dec 2026: production MCP writes consult the signed prod-open window, so keep it hermetic (no window file, fixture key).
     _prod_tmp = pathlib.Path(tempfile.mkdtemp(prefix="sm-hook-prod-"))
+    os.environ["HERMES_PROD_OPEN_PATH"] = str(_prod_tmp / "PROD_OPEN.json")
     os.environ["HERMES_PROD_LOG_PATH"] = str(_prod_tmp / "prod-writes.jsonl")
     os.environ["HERMES_ESTOP_PATH"] = str(_prod_tmp / "ESTOP")
     os.environ["HERMES_APPROVAL_HMAC_KEY"] = "synthetic-hook-test-key-not-real"
@@ -306,19 +307,22 @@ def main():
     for label, payload, want in [
         ("railway staging allow", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
         ("railway staging plain variable allow", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"LOG_LEVEL": "debug", "PORT": "3000"}}), "allow"),
-        ("railway staging secret variable ask (strict, no prod window)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "ask"),
-        ("railway staging secret name entry ask (strict, no prod window)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "ask"),
-        ("railway staging nested private key ask (strict, no prod window)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "ask"),
-        # The prod open window was deleted (Josh, 19 Dec 2026): in STRICT mode these production writes ask like any other.
-        ("railway production ask (strict, no prod window)", mcp("railway_mcp", "redeploy", {"environment": "production"}), "ask"),
-        ("railway id only ask (strict, no prod window)", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "ask"),
-        ("railway delete staging ask (strict, no prod window)", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "ask"),
-        ("railway volume ask (strict, no prod window)", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "ask"),
+        ("railway staging secret variable deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "deny"),
+        ("railway staging secret name entry deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "deny"),
+        ("railway staging nested private key deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "deny"),
+        # Josh, 10 Dec 2026: with no signed prod window these production writes are denied instead of asking.
+        ("railway production deny (window closed)", mcp("railway_mcp", "redeploy", {"environment": "production"}), "deny"),
+        ("railway id only deny (window closed)", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "deny"),
+        ("railway delete staging deny (window closed)", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "deny"),
+        ("railway volume deny (window closed)", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "deny"),
     ]:
         got = mod.handle_pre_tool(payload)["decision"]
         assert got == want, f"{label}: got {got}, want {want}"
-    # Josh, 10 Dec 2026 (batch 3): production MCP writes are classified and logged (the signed prod-open window was deleted, Josh 19 Dec 2026); billing always asks.
+    # Josh, 10 Dec 2026 (batch 3): production MCP writes respect the signed prod-open window (existing hardstops check); billing always asks.
     sys.path.insert(0, str(pathlib.Path(SRC_HOOK).resolve().parent.parent))
+    import hardstops as _hs
+    _KEY, _TG = os.environ["HERMES_APPROVAL_HMAC_KEY"], os.environ["JOSH_APPROVER_ID"]
+    _win = pathlib.Path(os.environ["HERMES_PROD_OPEN_PATH"])
 
     def _decide(payload):
         res = mod.handle_pre_tool(payload)
@@ -337,7 +341,7 @@ def main():
     ]
     for label, payload in closed_writes:
         got, reason = _decide(payload)
-        assert got == "ask" and "prod.mjs" not in reason, f"{label} (strict, no prod window): {got} {reason}"
+        assert got == "deny" and "prod.mjs on`" in reason and "--for 24h" in reason, f"{label} (window closed): {got} {reason}"
     for label, payload, want in [
         ("supabase read-only sql allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}), "allow"),
         ("supabase list allow", mcp("supabase_mcp", "list_tables", {"project_id": "p"}), "allow"),
@@ -351,7 +355,34 @@ def main():
     ]:
         got, reason = _decide(payload)
         assert got == want, f"{label}: {got} {reason}"
+    # Corrupt window file fails closed too.
+    _win.write_text("{not json", encoding="utf-8")
+    assert _decide(closed_writes[0][1])[0] == "deny"
+    _win.unlink()
+    # Open, in-scope window: ask (as before); out-of-scope window: still denied.
+    def _open(scopes, nonce):
+        approval = _hs.sign_approval({
+            "channel": "josh_chat", "sender_id": _TG, "scope": "prod_open",
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "nonce": nonce,
+            "prod_scopes": scopes, "max_duration_ms": 5 * 60_000,
+        }, _KEY)
+        res = _hs.open_prod_window(window_path=str(_win), duration_ms=5 * 60_000, scopes=scopes, approval=approval,
+                                   secret_key=_KEY, josh_approver_id=_TG, env={})
+        assert res["ok"], res
+    _open(["supabase", "railway", "cloudflare"], "n-all")
+    for label, payload in closed_writes:
+        got, reason = _decide(payload)
+        assert got == "ask", f"{label} (window open): {got} {reason}"
+    assert _decide(mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}))[0] == "allow"
     assert "execute_sql" in pathlib.Path(os.environ["HERMES_PROD_LOG_PATH"]).read_text(encoding="utf-8")
+    # A migration keeps the signed per-migration rule even with the window open.
+    got, reason = _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p", "query": "create table t()"}))
+    assert got == "deny" and "migration" in reason.lower(), f"apply_migration (window open): {got} {reason}"
+    _win.unlink()
+    _open(["railway"], "n-railway")
+    assert _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p"}))[0] == "deny"
+    assert _decide(mcp("railway_mcp", "redeploy", {"environment": "production"}))[0] == "ask"
+    _win.unlink()
     # Billing and top-up actions always ask on any server; plain reads and 'credential' do not; existing denies stay.
     for server in ("brand_new_plugin", "12005555-6729-45da-92ca-8f263eb3efc8", "notion_notion", "paperclip"):
         for tool in ("create_checkout_session", "add_credits", "purchase_credits", "top_up_balance", "upgrade_plan", "change_subscription",
@@ -622,6 +653,7 @@ def main():
 def full_autonomy_cases():
     """Josh, 19 Dec 2026 09:55 AWST: merges and production writes pass without a prompt; the remaining hard lines still hold."""
     os.environ.pop("HARDSTOPS_STRICT", None)
+    os.environ.pop("HERMES_PROD_OPEN_PATH", None)
     cases = [
         ("autonomy merge any repo allow", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "ai-rules", "pullNumber": 3}), "allow"),
         ("autonomy merge unnamed allow", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}), "allow"),

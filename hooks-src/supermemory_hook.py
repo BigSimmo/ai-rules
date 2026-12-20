@@ -3471,7 +3471,7 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),
     re.compile(
         r'(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|'
-        r'mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|'
+        r'mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|'
         r'agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|'
         r'ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$',
         re.I,
@@ -3781,8 +3781,15 @@ def _load_hardstops_module():
     raise RuntimeError('hardstops.py not found')
 
 
+_PROD_OPEN_HINT = (
+    ' This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` '
+    'in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first.'
+    ' Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote "<their exact words>" --where "<chat, time>"` (at most 2h).'
+)
+
+
 def _prod_window_denial(op: dict, label: str, inner_args: dict) -> dict | None:
-    """None when hardstops allow this production write; otherwise a deny (an unusable check fails closed)."""
+    """None when the signed prod window is open and in scope; otherwise a deny (missing/invalid state fails closed)."""
     try:
         hs = _load_hardstops_module()
         env = os.environ
@@ -3802,11 +3809,11 @@ def _prod_window_denial(op: dict, label: str, inner_args: dict) -> dict | None:
             },
         )
     except Exception as exc:  # fail closed
-        return {'decision': 'deny', 'reason': f'BLOCKED: L1.15 production window check unavailable ({type(exc).__name__}); fail-closed.' }
+        return {'decision': 'deny', 'reason': f'BLOCKED: L1.15 production window check unavailable ({type(exc).__name__}); fail-closed.' + _PROD_OPEN_HINT}
     if verdict.get('allowed'):
         return None
     reason = str(verdict.get('reason') or 'BLOCKED: L1.15 production write refused.')
-    return {'decision': 'deny', 'reason': reason}
+    return {'decision': 'deny', 'reason': reason + (_PROD_OPEN_HINT if str(verdict.get('code', '')).startswith('PROD_WINDOW_') else '')}
 
 
 # Josh, 10 Dec 2026: billing and top-up actions always prompt; judged on the whole-word tokens of the tool or Composio slug name.

@@ -81,3 +81,14 @@ test('Edge Hub offline is an alert only by default; a cached or local active EST
   assert.ok(withStrict(undefined, () => estopDecision(send, opts)), 'local ESTOP is enforced by default');
   assert.match(withStrict(undefined, () => estopDecision({ tool_name: 'Bash', tool_input: { command: 'node scripts/estop.mjs release' } }, { estopPath: path.join(dir, 'none') })) ?? '', /self-release/);
 });
+
+test('prod.mjs on/open runs by default and is refused under HARDSTOPS_STRICT=1', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'strip-prod-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: path.join(dir, 'none') });
+  for (const c of ['node scripts/prod.mjs on', 'node scripts/prod.mjs open --for 2h']) {
+    const r = both(() => run(c));
+    assert.equal(r.dflt, null, c);
+    assert.match(r.strict ?? '', /production window/, c);
+  }
+});

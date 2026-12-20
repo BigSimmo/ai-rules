@@ -10,9 +10,11 @@ import {
   VITAL_ACTIONS,
   checkEstop,
   checkGodmodeLock,
+  closeProdWindow,
   computeEstopDigest,
   evaluateHardstops as evaluateHardstopsDefault,
   isSecretPrintCommand,
+  openProdWindow,
   signApproval,
   signGodmodeLock,
   validateTier1BatchApproval,
@@ -185,6 +187,87 @@ test('R102 untrusted-content taint refuses vital actions from mail/web/board/unt
   }
 });
 
+test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshApproverId: JOSH_ID,
+      env: cleanEnv,
+      now: BASE_NOW,
+    };
+
+    // (a) No window -> prod write refused
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+
+    // (e) Agent-issued prod open -> refused
+    const openApproval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
+      'AGENT_PROD_OPEN_DENIED',
+    );
+
+    // (b) Josh opens 5m window for railway -> in-scope allowed, out-of-scope refused
+    const opened = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: cleanEnv, now: BASE_NOW });
+    assert.equal(opened.ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway', actor: 'codex', summary: 'redeploy service' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'cloudflare', actor: 'codex' }, opts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
+    assert.match(readFileSync(logPath, 'utf8'), /redeploy service/);
+
+    // (f) DB migration refused inside open window without explicit per-migration OK
+    const migSqlSha = '1'.repeat(64);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migOk = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-1',
+      migration_id: '001-add-index',
+      sql_sha256: migSqlSha,
+      db_target: 'psychsift-prod',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migOk,
+    }, opts).allowed, true);
+
+    // (c) After 5m expiry -> refused again
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + 5 * 60_000 + 1 }).code, 'PROD_WINDOW_EXPIRED');
+
+    // (d) prod close ends open window at once (and agent cannot close it)
+    assert.equal(closeProdWindow({ windowPath, env: { CLAUDECODE: '1' } }).code, 'AGENT_PROD_CLOSE_DENIED');
+    assert.equal(closeProdWindow({ windowPath, env: cleanEnv }).ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Sensitive vital actions fail closed without signed Josh approval and pass when explicitly authorized', () => {
   const dir = makeTmpDir();
   try {
@@ -195,8 +278,6 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
     // must fail closed when invoked without authorization/receipt.
     for (const action of VITAL_ACTIONS) {
       if (action === 'rule_edit') continue;
-      // The prod open window and per-migration OK were deleted (Josh, 19 Dec 2026): production actions are logged, not gated, in every mode.
-      if (['prod_write', 'prod_deploy', 'db_migration'].includes(action)) continue;
       const bare = evaluateHardstops({ action }, opts);
       assert.equal(bare.allowed, false, `vital action "${action}" must fail closed without authorization`);
     }
@@ -232,6 +313,96 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
         'UNTRUSTED_TAINT_VITAL_ACTION',
       );
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('prod window `all` scope: any scope allowed, narrower approvals cannot open it, migrations still need their own OK', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const day = 24 * 3_600_000;
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
+    const mk = (nonce, scopes, ms = day) => signApproval({
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce, prod_scopes: scopes, max_duration_ms: ms,
+    }, SECRET);
+    const open = (approval, scopes, durationMs = day, wp = windowPath) => openProdWindow({ windowPath: wp, durationMs, scopes, approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW });
+
+    // An approval naming only railway cannot open `all` (or its `*` alias).
+    assert.equal(open(mk('a-1', ['railway']), ['all']).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(open(mk('a-2', ['railway']), ['*']).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // More than 24h is refused even with a matching approval.
+    assert.equal(open(mk('a-3', ['all'], 2 * day), ['all'], day + 1).code, 'PROD_OPEN_INVALID_DURATION');
+
+    // An approval naming `all` opens `all` (via `*`): any non-empty scope is allowed.
+    const opened = open(mk('a-4', ['all']), ['*']);
+    assert.equal(opened.ok, true);
+    assert.deepEqual(opened.window.scopes, ['all']);
+    for (const scope of ['supabase', 'railway', 'cloudflare', 'some-new-service']) {
+      assert.equal(evaluateHardstops({ action: 'prod_write', scope, actor: 'codex' }, opts).allowed, true, scope);
+    }
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: '' }, opts).allowed, false);
+
+    // A migration inside the `all` window still needs its own signed approval.
+    const sha = '2'.repeat(64);
+    const mig = { action: 'db_migration', scope: 'supabase', migrationId: 'm-1', sqlSha256: sha, dbTarget: 'psychsift-prod' };
+    assert.equal(evaluateHardstops(mig, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migOk = signApproval({ channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-all', migration_id: 'm-1', sql_sha256: sha, db_target: 'psychsift-prod' }, SECRET);
+    assert.equal(evaluateHardstops({ ...mig, migrationApproval: migOk }, opts).allowed, true);
+
+    // An expired `all` window refuses everything.
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + day + 1 }).code, 'PROD_WINDOW_EXPIRED');
+
+    // An `all` approval may open a narrower window; that window stays narrow.
+    const narrowPath = path.join(dir, 'NARROW.json');
+    assert.equal(open(mk('a-5', ['all']), ['railway'], day, narrowPath).ok, true);
+    const nopts = { ...opts, prodWindowPath: narrowPath };
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, nopts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'supabase' }, nopts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkProdWriteWindow fails closed when audit log write fails', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const blockingFile = path.join(dir, 'not-a-directory');
+    writeFileSync(blockingFile, 'blocker', 'utf8');
+    const badLogPath = path.join(blockingFile, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const openApproval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-log-fail',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: cleanEnv, now: BASE_NOW }).ok,
+      true,
+    );
+    const res = evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      actor: 'codex',
+      summary: 'should fail on audit log error',
+    }, {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: badLogPath,
+      secretKey: SECRET,
+      joshApproverId: JOSH_ID,
+      env: cleanEnv,
+      now: BASE_NOW,
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.code, 'PROD_AUDIT_LOG_WRITE_FAILED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -293,6 +464,55 @@ test('WA Health remains draft-only even with a correctly bound R52 receipt', () 
   assert.equal(send('draft-111', shaA, { draft_id: 'draft-111', sha256: shaA, approval: unbound }).code, 'WA_HEALTH_SEND_BLOCKED');
   // Request without a draft id or hash fails closed.
   assert.equal(evaluateHardstops({ toolName: 'outlook_send_draft', toolInput: { to: 'x@health.wa.gov.au' }, r52Receipt: good }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+});
+
+test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed approval', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
+    // Other target, wider duration, or extra target are all refused.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway', 'cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Editing the approved fields breaks the signature.
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, prod_scopes: ['cloudflare'] }, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, max_duration_ms: 24 * 3_600_000 }, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    // An approval with no bound targets or duration cannot open a window.
+    const unbound = signApproval({
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: unbound, durationMs: 60_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Exactly what Josh approved (or less) still opens with a fresh approval nonce.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
+    const secondApproval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1b',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: secondApproval, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before trusting active=false or expiry', () => {
@@ -369,6 +589,136 @@ test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before 
   }
 });
 
+test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sha256, and db_target', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshApproverId: JOSH_ID,
+      env: {},
+      now: BASE_NOW,
+    };
+    const openApproval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-bind',
+      prod_scopes: ['railway'],
+      max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW }).ok, true);
+
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const migApproval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-bind-1',
+      migration_id: 'add-index',
+      sql_sha256: shaA,
+      db_target: 'psychsift-prod',
+    }, SECRET);
+
+    // Exact match passes (both camelCase and snake_case toolInput, case-insensitive db_target).
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      toolInput: { migration_id: 'add-index', sql_sha256: shaA.toUpperCase(), db_target: 'PsychSift-Prod' },
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+
+    // Exact Codex repro: add-index approval MUST refuse drop-patients.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Different sql_sha256 or db_target MUST refuse.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaB,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'staging-db',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Missing request fields MUST fail closed.
+    for (const badReq of [
+      { sqlSha256: shaA, dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', sqlSha256: shaA },
+      { migrationId: 'add-index', sqlSha256: 'not-a-sha', dbTarget: 'psychsift-prod' },
+    ]) {
+      assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway', migrationApproval: migApproval, ...badReq }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    }
+
+    // Unbound approval (lacks migration_id/sql_sha256/db_target) MUST fail closed.
+    const unbound = signApproval({
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-unbound',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: unbound,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Post-signing tampering on approval MUST fail closed.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: { ...migApproval, migration_id: 'drop-patients' },
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // prod_write with isMigration: true also enforces binding.
+    assert.equal(evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      isMigration: true,
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS and bare Env: listings', () => {
   const dir = makeTmpDir();
   try {
@@ -439,14 +789,51 @@ test('Codex P1 (PR #226): Outlook default WA Health mailbox (omitted store & Exc
   }
 });
 
+test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or expiry', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'josh_chat',
+      sender_id: JOSH_ID,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'single-use-open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {} };
+
+    // First use opens cleanly.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW }).ok, true);
+    // Immediate replay is refused.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 1000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    // Explicit close followed by replay is refused and leaves window closed.
+    assert.equal(closeProdWindow({ windowPath, env: {} }).ok, true);
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 2000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW + 2000 }).code, 'PROD_WINDOW_CLOSED');
+    // Replay 30 days later is also refused.
+    const thirtyDaysLater = BASE_NOW + 30 * 24 * 3_600_000;
+    assert.equal(openProdWindow({ ...base, now: thirtyDaysLater }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+
+    // Corrupt nonce store fails closed even for a fresh approval.
+    writeFileSync(`${windowPath}.nonces.json`, '{corrupt-json', 'utf8');
+    const freshApproval = signApproval({ ...approval, nonce: 'fresh-after-corrupt' }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: freshApproval, now: thirtyDaysLater }).code, 'PROD_OPEN_NONCE_STORE_CORRUPT');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails closed for R52 and db_migration', () => {
   const dir = makeTmpDir();
   try {
     const shaA = 'a'.repeat(64);
     const shaB = 'b'.repeat(64);
     const estopPath = path.join(dir, 'ESTOP');
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
     const logPath = path.join(dir, 'prod-writes.jsonl');
-    const opts = { estopPath, prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
+    const opts = { estopPath, prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
 
     const r52Approval = signApproval({
       channel: 'josh_chat',
@@ -527,6 +914,11 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
     }
 
     // Same conflict check on db_migration metadata vs toolInput.
+    const openApproval = signApproval({
+      channel: 'josh_chat', sender_id: JOSH_ID, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-conflict', prod_scopes: ['railway'], max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW }).ok, true);
     const migApproval = signApproval({
       channel: 'josh_chat', sender_id: JOSH_ID, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z',
       nonce: 'mig-conflict-1', migration_id: 'add-index', sql_sha256: shaA, db_target: 'psychsift-prod',
@@ -899,7 +1291,7 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
   const dir = makeTmpDir();
   try {
     const logPath = path.join(dir, 'prod-writes.jsonl');
-    const opts = { estopPath: path.join(dir, 'ESTOP'), prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: path.join(dir, 'NO_WINDOW.json'), prodLogPath: logPath, secretKey: SECRET, joshApproverId: JOSH_ID, env: {}, now: BASE_NOW };
     const ev = (request, extra = {}) => evaluateHardstopsDefault(request, { ...opts, ...extra });
 
     // Now allowed without any window, signed approval or receipt.
@@ -941,8 +1333,7 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
     rmSync(opts.estopPath, { force: true });
 
     // One-step undo: HARDSTOPS_STRICT=1 brings the old checks back.
-    // The prod open window was deleted (Josh, 19 Dec 2026): production writes pass in STRICT mode too (they are logged).
-    assert.equal(ev({ action: 'prod_write', scope: 'railway' }, { env: { HARDSTOPS_STRICT: '1' } }).allowed, true);
+    assert.equal(ev({ action: 'prod_write', scope: 'railway' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'PROD_WINDOW_CLOSED');
     assert.equal(ev({ action: 'guard_edit' }, { env: { HARDSTOPS_STRICT: '1' } }).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -13,6 +13,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
+process.env.GATEWAY_RESTART_WINDOW = 'off';
 const RELAY = 'claude';
 const noGuard = () => null;
 

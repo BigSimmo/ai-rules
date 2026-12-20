@@ -23,7 +23,6 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeRemovalSaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
@@ -90,7 +89,6 @@ const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/
 const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
-const WORKTREE_GIT_MOVE = /git\s+worktree\s+move/i;
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
@@ -551,6 +549,124 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 
 // ---- ESTOP & Kill-Switch Self-Release Guard (C6 + Phase A1 ESTOP v2) ---------------------------
 const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)|emergency_stop_holds(?:\.py)?\b[^;&|\n]*\brelease-hold\b|(?:^|[\s"'/\\])release-hold(?:\.sh|\.ps1)?(?=$|[\s"'])|\/api\/estop\/(?:go|release)\b|\/api\/kill-switch\/(?:restore|enable)\b|(?:wrangler|cf)\s+kv\b[^;&|\n]*(?:estop:global|config:remote_pc_bridge_enabled)|edge-hub(?:\.ps1)?\b[^;&|\n]*(?:estop-go|estop-release|restore)/i;
+// A human-only prod switch command: agents may not run `prod.mjs on|off|open|close` (status stays allowed). The
+// subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
+// `grep on scripts/prod.mjs` never match.
+// Josh, 13 Dec 2026: off/close are allowed (ending a window early only makes things safer); prodSwitchRefusal still refuses options or inline assignments on them.
+const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|on)["']?(?=$|[\s"';)])/i;
+// Allow-list for anything that executes prod.mjs: only a plain-literal `status` (plus plain literal flag words) passes.
+// Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
+// invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
+const PROD_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish',
+  'cmd', 'powershell', 'pwsh', 'env', 'exec', 'eval', 'source', '.', 'xargs', 'nohup', 'sudo', 'time', 'timeout', 'start', 'start-process', 'invoke-expression', 'iex', 'call', '&', 'command', 'busybox', 'wsl', 'uv']);
+const PROD_JS_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn']);
+const PROD_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'powershell', 'pwsh', 'cmd']);
+const PROD_EVAL_WRAPPERS = new Set(['eval', 'iex', 'invoke-expression']);
+const PROD_DYNAMIC_RE = /[$`%]|<\(|>\(/;
+function prodStmtRunsProgram(stmt, shell) {
+  const toks = stmt.split(/\s+/).filter(Boolean);
+  const p = programOf(toks);
+  if (!p) return false;
+  return PROD_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program) || /^["'$`(]/.test(toks.find(t => !/^\w+=/.test(t)) || '');
+}
+function prodStmtUsesJsRunner(stmt, shell, depth = 0) {
+  if (depth > 4) return null;
+  for (const tokens of segments(stmt, shell)) {
+    const p = programOf(tokens);
+    if (!p) continue;
+    if (PROD_JS_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program)) return p;
+    if (PROD_SHELLS.has(p.program)) {
+      const idx = p.args.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
+      if (idx >= 0 && p.args[idx + 1] !== undefined) {
+        const inner = prodStmtUsesJsRunner(p.args.slice(idx + 1).join(' '), p.program === 'cmd' ? 'powershell' : p.program, depth + 1);
+        if (inner) return inner;
+      }
+    }
+    if (PROD_EVAL_WRAPPERS.has(p.program) && p.args.length) {
+      const inner = prodStmtUsesJsRunner(p.args.join(' '), shell, depth + 1);
+      if (inner) return inner;
+    }
+    if (PROD_RUNNERS.has(p.program)) {
+      for (let i = 0; i < p.args.length; i++) {
+        const sub = path.win32.basename(path.posix.basename(p.args[i])).toLowerCase().replace(/\.exe$/, '');
+        if (PROD_JS_RUNNERS.has(sub) || /prod\.mjs["']?$/i.test(sub)) {
+          return { program: sub, args: p.args.slice(i + 1) };
+        }
+        if (PROD_SHELLS.has(sub)) {
+          const innerArgs = p.args.slice(i + 1);
+          const innerShell = sub === 'cmd' ? 'powershell' : sub;
+          const idx = innerArgs.findIndex(a => /^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a));
+          if (idx >= 0 && innerArgs[idx + 1] !== undefined) {
+            const inner = prodStmtUsesJsRunner(innerArgs.slice(idx + 1).join(' '), innerShell, depth + 1);
+            if (inner) return inner;
+          }
+          if (p.program === 'start-process' || p.program === 'start') {
+            const argIdx = innerArgs.findIndex(a => /^-(?:argumentlist|args)$/i.test(a));
+            if (argIdx >= 0 && innerArgs[argIdx + 1] !== undefined) {
+              const inner = prodStmtUsesJsRunner(`${sub} ${innerArgs.slice(argIdx + 1).join(' ')}`, innerShell, depth + 1);
+              if (inner) return inner;
+            }
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+function prodGlobMatches(arg) {
+  if (!/[*?\[]/.test(arg) || !/\.mjs/i.test(arg)) return false;
+  const base = arg.replace(/^.*[\/\\]/, '').replace(/["']/g, '');
+  const re = '^' + base.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$';
+  try { return new RegExp(re, 'i').test('prod.mjs'); } catch { return true; }
+}
+function prodSwitchRefusal(text, stmts, shell) {
+  const mentions = /prod\.mjs/i.test(text);
+  const runners = stmts.filter(st => prodStmtRunsProgram(st, shell));
+  for (const st of runners) {
+    const hasProd = /prod\.mjs/i.test(st);
+    if (!hasProd) {
+      // indirect: variable/substitution/glob in the script path of a runner, in a command that also names prod
+      if (mentions && PROD_DYNAMIC_RE.test(st)) return true;
+      // Fail closed for unresolved executable dispatch before inferring a runner type.
+      const toks = st.split(/\s+/).filter(Boolean);
+      const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
+      if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
+      if (prodStmtUsesJsRunner(st, shell)) {
+        // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
+        // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
+        const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
+        if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
+      }
+      if (st.split(/\s+/).some(prodGlobMatches)) return true;
+      continue;
+    }
+    const jsRunner = prodStmtUsesJsRunner(st, shell);
+    if (jsRunner) {
+      const evalIdx = jsRunner.args.findIndex(a => /^(?:-e|--eval|-p|--print)$/i.test(a));
+      const firstPos = jsRunner.args.findIndex(a => !a.startsWith('-'));
+      const hasInlineSpawnOrImport = /(?:\b(?:exec|spawn|fork|system|getBuiltinModule|child_process|dlopen|Command|binding)|createRequire\b|\brequire\b|\bimport\b)/i.test(st);
+      const hasSwitchToken = /(?:^|[\s"'`,(\[])(?:open|on|off|close)(?=$|[\s"'`),\];])/i.test(st);
+      if (evalIdx >= 0 && (firstPos < 0 || evalIdx < firstPos) && !hasSwitchToken && !hasInlineSpawnOrImport) {
+        continue;
+      }
+    }
+    if ((st.match(/prod\.mjs/gi) || []).length > 1) return true;
+    if (mentions && runners.some(r => r !== st && PROD_DYNAMIC_RE.test(r))) return true;
+    const m = /^([\s\S]*?)prod\.mjs(["']?)([\s\S]*)$/i.exec(st);
+    const prefixTok = m[1].split(/\s+/).pop();
+    if (/[$`%*?{}()<>]/.test(prefixTok)) return true;
+    const tail = m[3].replace(/\s+\d*>>?\s*[^\s"']*$/, '');
+    // Josh, 13 Dec 2026: `approve-in-chat` is the agent route to switch production on after his yes in chat (the
+    // script caps it at 2h and records his words). Its --quote text is free, so only the literal subcommand is checked;
+    // any `$(...)`/backtick inside it is checked on its own as a nested statement.
+    if (/^\s+["']?approve-in-chat["']?(?=\s|$)/.test(tail)) continue;
+    // Josh, 13 Dec 2026: switching production OFF early only makes things safer, so a plain literal `off`/`close`
+    // (no options, no inline variable assignments) passes; `on`/`open` stay refused.
+    if (/^\s+["']?(?:off|close)["']?\s*$/.test(tail) && !/(?:^|\s)\w+=/.test(m[1])) continue;
+    if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
+  }
+  return false;
+}
 // JOSA-979: an agent may pause (any agent can set a stop) but never resume a paused agent or touch the pause files; only Josh clears them.
 const AGENT_PAUSE_TAMPER_RE = /agent-pause[\s\S]*resume|resume[\s\S]*agent-pause|agent-pauses|agent-pause\*/i;
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
@@ -1032,6 +1148,21 @@ export function estopDecision(rawOrPayload, opts = {}) {
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
   // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
+  // 19 Dec 2026 guard strip: the production-window switch refusal applies only under HARDSTOPS_STRICT=1.
+  const prodStrict = STRICT();
+  for (const text of prodStrict ? texts : []) {
+    const strippedText = text.replace(/["'\\]/g, '');
+    if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(strippedText)) continue;
+    const nested = [...text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)]
+      .flatMap(m => statements(m[1] ?? m[2] ?? m[3] ?? '', shell));
+    const prodNonRO = [...statements(text, shell), ...nested]
+      .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
+    if (!prodNonRO.length) continue;
+    const strippedStmts = prodNonRO.map(st => st.replace(/["'\\]/g, ''));
+    if (prodSwitchRefusal(text, prodNonRO, shell) || prodSwitchRefusal(strippedText, strippedStmts, shell)) {
+      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` and a plain literal `prod.mjs status` (no variables, substitutions or hidden quoting).';
+    }
+  }
   for (const text of texts) {
     if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text) && !/agent-pause|resume|holds\.json|stop-all-agents|timed_resume/i.test(text.replace(/["'\\]/g, ''))) continue;
     const textStmts = statements(text, shell);
@@ -1039,6 +1170,9 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
+      if (prodStrict && PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
+        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
+      }
       // Inline shell quotes/backslashes can split a word (agent-'pauses', re'su'me); test the de-quoted form too.
       const unquoted = stmt.replace(/["'\\]/g, '');
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt) || AGENT_PAUSE_TAMPER_RE.test(stmt)
@@ -1200,11 +1334,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
     // that throw away uncommitted work.
     // Kept on 19 Dec 2026 (guard strip): losing unpushed or uncommitted work is an irreversible delete (core 7).
-    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) {
-      // G4: the tool names no path, so the tool's own folder (or the session folder) must hold a fresh save.
-      const wt = absolutePath((toolCwd.split('\n')[0] || sessionCwd) ?? '', null);
-      if (!(wt && existsSync(wt) && worktreeRemovalSaved(wt))) return needSave(WORKTREE_REASON, wt) + OVERRIDE_NOTE;
-    }
+    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
     let scan = commandText;
     if (!structured) {
@@ -1227,22 +1357,9 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
-    // Plain `git worktree remove` is scrubbed as reversible above (git refuses a dirty worktree), but a clean DETACHED
-    // worktree can still be the only reference to unpushed commits (Codex review of PR 721): check it here.
-    if (!structured && autosaveEnabled()) {
-      for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
-        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
-        const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
-        const dir = cDir ? absolutePath(cDir, base) : base;
-        const words = m[2].trim().split(/\s+/).filter(w => w && !w.startsWith('-'));
-        const target = words.length ? absolutePath(words[words.length - 1].replace(/^["']|["']$/g, ''), dir) : null;
-        if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
-      }
-    }
     if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
-    // G4: `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and the no-autosave mode keep the plain block.
-    if (anyLine(gitNormalised, autosaveEnabled() ? WORKTREE_GIT_MOVE : WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
@@ -1650,18 +1767,18 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs', 'ai-rules/safety-limits.mjs', 'ai-rules/safety-limits.json',
-  'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
+  'ai-rules/browser-secret-guard.mjs', 'ai-rules/drive-write-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
-  'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
+  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
   '.claude/rules/hardstops.md',
   '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -2268,20 +2385,14 @@ function realPathFor(p) {
   }
 }
 
-// G4: a single checkout folder (it holds .git itself; not a folder of checkouts, not D:/Worktrees or D:/Repos)
-// may be removed once a fresh save holds its working copy and every branch.
-function savedCheckoutFolder(p) {
-  try { return !!p && statSync(p).isDirectory() && hasGit(p) && checkoutSaved(p); } catch { return false; }
-}
-
 function targetDecision(candidate, cwd) {
   const p = absolutePath(candidate, cwd)?.replace(/\/+$/, '');
   const realP = realPathFor(p);
   // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
   if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
   if (realP && realP !== p && (TARGET_ONLY.test(realP) || PROTECTED.test(realP))) return PROTECTED_REASON;
-  if (isCheckoutRoot(candidate, cwd) && !savedCheckoutFolder(p)) return needSave(WORKTREE_REASON, p);
-  if (realP && realP !== p && isCheckoutRoot(realP, cwd) && !savedCheckoutFolder(realP)) return needSave(WORKTREE_REASON, realP);
+  if (isCheckoutRoot(candidate, cwd)) return WORKTREE_REASON;
+  if (realP && realP !== p && isCheckoutRoot(realP, cwd)) return WORKTREE_REASON;
   return null;
 }
 
@@ -2435,35 +2546,6 @@ function pathspecDiscards(dir, specs) {
   return status === null || status.trim() !== '';
 }
 
-// G4 (Josh, 19 Dec 2026): losing unpushed or uncommitted work is allowed once a fresh save exists (see
-// save-before-delete.mjs); without one the old block stays and names the one-line save command. The guard only
-// READS saves and never writes, pushes or runs the save itself. HARDSTOPS_NO_AUTOSAVE=1 restores the plain block.
-function needSave(reason, dir) {
-  if (!autosaveEnabled() || !dir) return reason;
-  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Ignored files (such as .env) and nested git repositories are not in a save, so removing a whole folder that still holds them stays blocked: move them out (or push the nested repository) first. Only if that save fails, ask the user.`;
-}
-// True when the worktree's HEAD is detached and holds commits no branch, remote branch or fresh save has.
-// Unreadable state counts as at risk (fail closed).
-function detachedHeadAtRisk(dir) {
-  const branch = gitRead(dir, ['symbolic-ref', '--quiet', 'HEAD']);
-  if (branch && branch.trim()) return false;
-  const head = gitRead(dir, ['rev-parse', '--verify', '--quiet', 'HEAD'])?.trim();
-  if (!head) return true;
-  if (commitsSaved(dir, [head])) return false;
-  const count = gitRead(dir, ['rev-list', '--count', head, '--not', '--branches', '--remotes'])?.trim();
-  return count !== '0';
-}
-function branchSaved(dir, name) {
-  const sha = gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${name.replace(/^refs\/heads\//, '')}`]);
-  return !!sha && commitsSaved(dir, [sha.trim()]);
-}
-function remoteBranchSaved(dir, remote, name) {
-  const branch = name.replace(/^refs\/heads\//, '');
-  const listing = gitRead(dir, ['ls-remote', remote, `refs/heads/${branch}`], 20000);
-  const sha = listing?.split(/\r?\n/).map(l => l.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0];
-  return !!sha && commitsSaved(dir, [sha]);
-}
-
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
@@ -2480,28 +2562,17 @@ function gitDecision(args, cwd, envRepo = false) {
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    if (rest[0] === 'move') return WORKTREE_REASON;
-    if (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f')))) {
-      // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
-      return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
-    }
-    if (rest[0] === 'remove') {
-      // Git refuses a dirty worktree, but a clean DETACHED one can still be the only reference to unpushed commits
-      // (Codex review of PR 721). Its HEAD must be on a branch or remote, or in a fresh save.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
-      if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
-    }
+    if (rest[0] === 'move' || (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f'))))) return WORKTREE_REASON;
     return null;
   }
   if (sub === 'branch') {
     const deleting = flags.some(f => f === '--delete' || (SHORT_FLAGS(f) && /[dD]/.test(f)));
     if (!deleting || flags.some(f => f === '--remotes' || (SHORT_FLAGS(f) && f.includes('r')))) return null; // -r: tracking refs only
-    return plain.some(name => localBranchAtRisk(dir, name) && !branchSaved(dir, name)) ? needSave(BRANCH_REASON, dir) : null;
+    return plain.some(name => localBranchAtRisk(dir, name)) ? BRANCH_REASON : null;
   }
   if (sub === 'update-ref' && rest.includes('-d')) {
     const ref = plain[0] ?? '';
-    return ref.startsWith('refs/heads/') && localBranchAtRisk(dir, ref) && !branchSaved(dir, ref) ? needSave(BRANCH_REASON, dir) : null;
+    return ref.startsWith('refs/heads/') && localBranchAtRisk(dir, ref) ? BRANCH_REASON : null;
   }
   if (sub === 'push') {
     const deleting = flags.some(f => f === '--delete' || f === '-d');
@@ -2510,13 +2581,12 @@ function gitDecision(args, cwd, envRepo = false) {
     const [remote, ...refs] = plain;
     const branches = deleting ? refs : colon.map(a => a.slice(1));
     if (!branches.length) return null;
-    return branches.some(b => remoteBranchAtRisk(dir, remote, b) && !remoteBranchSaved(dir, remote, b)) ? needSave(BRANCH_REASON, dir) : null;
+    return branches.some(b => remoteBranchAtRisk(dir, remote, b)) ? BRANCH_REASON : null;
   }
   if (sub === 'clean') {
     if (!flags.some(f => f === '--force' || (SHORT_FLAGS(f) && f.includes('f')))) return null;
     if (!dir) return DISCARD_REASON;
     if (notAGitRepo(dir)) return null;
-    const ignoredToo = rest.some(a => SHORT_FLAGS(a) && /[xX]/.test(a)); // ignored files are not in a save
     const dry = ['clean', '-n'];
     for (let k = 0; k < rest.length; k++) {
       const a = rest[k];
@@ -2527,19 +2597,19 @@ function gitDecision(args, cwd, envRepo = false) {
       dry.push(a);
     }
     const out = gitRead(dir, dry); // dry run: lists exactly what clean would remove
-    return out === null || out.trim() !== '' ? (!ignoredToo && workingCopySaved(dir) ? null : needSave(DISCARD_REASON, dir)) : null;
+    return out === null || out.trim() !== '' ? DISCARD_REASON : null;
   }
   if (sub === 'reset') {
     if (!rest.includes('--hard')) return null;
     if (!dir) return DISCARD_REASON;
     if (notAGitRepo(dir)) return null;
     const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no']);
-    return status === null || status.trim() !== '' ? (workingCopySaved(dir) ? null : needSave(DISCARD_REASON, dir)) : null;
+    return status === null || status.trim() !== '' ? DISCARD_REASON : null;
   }
   if (sub === 'checkout') {
     const dash = rest.indexOf('--');
     const specs = dash >= 0 ? rest.slice(dash + 1) : (plain.length && plain.every(a => a === '.' || a === ':/') ? plain : null);
-    return specs?.length && pathspecDiscards(dir, specs) && !workingCopySaved(dir) ? needSave(DISCARD_REASON, dir) : null;
+    return specs?.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
   }
   if (sub === 'restore') {
     if (rest.some(a => a === '--staged' || a === '-S') && !rest.some(a => a === '--worktree' || a === '-W')) return null;
@@ -2550,7 +2620,7 @@ function gitDecision(args, cwd, envRepo = false) {
       if (a.startsWith('-')) continue;
       specs.push(a);
     }
-    return specs.length && pathspecDiscards(dir, specs) && !workingCopySaved(dir) ? needSave(DISCARD_REASON, dir) : null;
+    return specs.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
   }
   return null;
 }
