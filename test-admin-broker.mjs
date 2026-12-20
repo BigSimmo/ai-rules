@@ -332,7 +332,9 @@ t('auto mode holds core commands: Defender, firewall, accounts, disks, remote ac
     'Set-MpPreference -EnableControlledFolderAccess Disabled', 'Add-MpPreference -ControlledFolderAccessAllowedApplications C:\\x.exe',
     'Remove-MpPreference -AttackSurfaceReductionRules_Ids abc', 'New-NetFirewallRule -DisplayName x -LocalPort 22 -Protocol TCP -Action Allow',
     'Enable-NetFirewallRule -DisplayGroup "Remote Desktop"', 'netsh interface portproxy add v4tov4 listenport=2222 connectport=22',
-    'net1 user x /add', 'winget install AnyDesk.AnyDesk', 'choco install teamviewer -y']) {
+    'net1 user x /add', 'winget install AnyDesk.AnyDesk', 'choco install teamviewer -y',
+    'New-NetFirewallRule -DisplayName incoming -Direction Inbound -Action Allow; New-NetFirewallRule -DisplayName outgoing -Direction Outbound -Action Block',
+    'New-NetFirewallRule -DisplayName a -LocalPort 22 -Action Allow; New-NetFirewallRule -DisplayName b -Direction Outbound -Action Block']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = m.createRequest(c, { env: ea });
     if (!r.ok) continue; // refused outright by the vital hardstops is fine too
