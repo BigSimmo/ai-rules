@@ -116,6 +116,36 @@ def fetch_memories(http, namespace):
     raise RetireError('too many pages')
 
 
+def load_export(path, namespace):
+    """Memory-level export (e.g. saved from the Supermemory MCP list_memories tool): a JSON list, or
+    {"namespace": ..., "memories": [...]}, of {id, memory|text|content, createdAt}. Same checks as the API path."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise RetireError(f'cannot read export: {path}') from exc
+    if isinstance(data, dict):
+        if data.get('namespace') not in (None, namespace):
+            raise RetireError('export namespace differs from --namespace')
+        data = data.get('memories', data.get('results'))
+    if not isinstance(data, list) or not data:
+        raise RetireError('export has no memories')
+    out = []
+    for it in data:
+        text = next((it.get(k) for k in ('memory', 'text', 'content') if isinstance(it, dict) and isinstance(it.get(k), str)), None)
+        if not isinstance(it, dict) or not it.get('id') or text is None:
+            raise RetireError('unexpected memory shape in export')
+        tags = it.get('containerTags', it.get('namespace'))
+        if isinstance(tags, str):
+            tags = [tags]
+        if tags is not None and namespace not in tags:
+            raise RetireError('export item outside the asked namespace: refusing')
+        out.append({'id': str(it['id']), 'text': text, 'created': parse_time(it.get('createdAt') or it.get('created_at') or it.get('updatedAt'))})
+    if len({m['id'] for m in out}) != len(out):
+        raise RetireError('duplicate ids in export')
+    return out
+
+
 def load_map(path):
     try:
         with open(path, encoding='utf-8') as f:
@@ -231,6 +261,7 @@ def main(argv=None, http=None, now=None):
     ap.add_argument('--max', type=int, default=DEFAULT_MAX, dest='max_n', help='hard cap on forgets (default 50)')
     ap.add_argument('--map', default=DEFAULT_MAP)
     ap.add_argument('--log', default=DEFAULT_LOG)
+    ap.add_argument('--from-file', help='dry run from a memory-level export instead of the API (plan only; never applies)')
     args = ap.parse_args(argv)
     http = http or default_http
     now = now or datetime.now(timezone.utc)
@@ -245,7 +276,9 @@ def main(argv=None, http=None, now=None):
             n = apply_plan(http, plan, args.namespace, args.max_n, args.log, now, load_map(args.map))
             print(f'forgot {n} memories in {args.namespace}; log: {args.log}')
             return 0
-        memories = fetch_memories(http, args.namespace)
+        if args.from_file and args.apply:
+            raise RetireError('--from-file is for dry runs only')
+        memories = load_export(args.from_file, args.namespace) if args.from_file else fetch_memories(http, args.namespace)
         plan = build_plan(args.namespace, memories, load_map(args.map), args.max_n, now)
         out = args.out or os.path.join(DEFAULT_PLAN_DIR, f'retire-plan-{args.namespace}-{now.strftime("%Y%m%dT%H%M%SZ")}.json')
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
