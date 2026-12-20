@@ -1,0 +1,139 @@
+// G4 (Josh, 19 Dec 2026): save a copy first, then carry on. Synthetic repos in a temp folder; nothing is pushed.
+//   node --test test-g4-autosave.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { protectDecision } from './protect-ward-flow.mjs';
+import { saveCheckout, saveCommand } from './save-before-delete.mjs';
+
+const root = mkdtempSync(path.join(homedir(), 'g4-autosave-test-')).replaceAll('\\', '/');
+process.env.WARD_AUTOSAVE_DIR = `${root}/saves`;
+const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@invalid', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const decide = (command, cwd) => protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }));
+const fresh = name => {
+  const dir = `${root}/${name}`;
+  mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(`${dir}/a.txt`, 'one\n'); git(dir, 'add', 'a.txt'); git(dir, 'commit', '-qm', 'one');
+  return dir;
+};
+
+test('unpushed branch delete: blocked with the save command, allowed after a save, blocked again after new commits', () => {
+  const dir = fresh('b1');
+  git(dir, 'checkout', '-qb', 'feature'); writeFileSync(`${dir}/b.txt`, 'x'); git(dir, 'add', 'b.txt'); git(dir, 'commit', '-qm', 'two'); git(dir, 'checkout', '-q', 'main');
+  const blocked = decide('git branch -D feature', dir);
+  assert.match(blocked, /BLOCKED: this deletes a branch/);
+  assert.ok(blocked.includes(saveCommand(dir)), 'names the one-line save command');
+  assert.equal(saveCheckout(dir).ok, true);
+  assert.equal(decide('git branch -D feature', dir), null);
+  git(dir, 'checkout', '-q', 'feature'); writeFileSync(`${dir}/c.txt`, 'y'); git(dir, 'add', 'c.txt'); git(dir, 'commit', '-qm', 'three'); git(dir, 'checkout', '-q', 'main');
+  assert.match(decide('git branch -D feature', dir), /BLOCKED/, 'a save of an older tip does not cover new commits');
+});
+
+test('uncommitted work: reset --hard and clean -fd need a save of exactly that state', () => {
+  const dir = fresh('d1');
+  writeFileSync(`${dir}/a.txt`, 'changed\n'); writeFileSync(`${dir}/new.txt`, 'untracked\n');
+  assert.match(decide('git reset --hard', dir), /BLOCKED: this git command would throw away/);
+  assert.match(decide('git clean -fd', dir), /SAVE FIRST/);
+  assert.equal(saveCheckout(dir).ok, true);
+  assert.equal(decide('git reset --hard', dir), null);
+  assert.equal(decide('git clean -fd', dir), null);
+  writeFileSync(`${dir}/new.txt`, 'edited after the save\n');
+  assert.match(decide('git reset --hard', dir), /BLOCKED/, 'work changed after the save');
+});
+
+test('clean -x (ignored files are not in a save) stays blocked', () => {
+  const dir = fresh('x1'); writeFileSync(`${dir}/.gitignore`, 'ign.txt\n'); git(dir, 'add', '.gitignore'); git(dir, 'commit', '-qm', 'ig');
+  writeFileSync(`${dir}/ign.txt`, 'keep me');
+  assert.equal(saveCheckout(dir).ok, true);
+  assert.match(decide('git clean -fdx', dir), /BLOCKED/);
+});
+
+test('forced worktree remove and whole-folder removal are allowed only after a save', () => {
+  const dir = fresh('w1'); const wt = `${root}/w1-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'wt-branch', wt);
+  writeFileSync(`${wt}/scratch.txt`, 'uncommitted');
+  assert.match(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), /SAVE FIRST/);
+  assert.match(decide(`rm -rf ${wt}`, dir), /BLOCKED: this command deletes or moves a whole git worktree/);
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.equal(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), null);
+  assert.equal(decide(`rm -rf ${wt}`, dir), null);
+});
+
+test('a checkout holding a nested repository stays blocked after a save (Codex, PR 721)', () => {
+  const dir = fresh('n1'); const wt = `${root}/n1-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'n-branch', wt);
+  mkdirSync(`${wt}/deep/inner`, { recursive: true });
+  git(`${wt}/deep/inner`, 'init', '-q', '-b', 'main');
+  writeFileSync(`${wt}/deep/inner/x.txt`, 'only here'); git(`${wt}/deep/inner`, 'add', 'x.txt'); git(`${wt}/deep/inner`, 'commit', '-qm', 'nested');
+  writeFileSync(`${wt}/deep/inner/scratch.txt`, 'untracked');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.match(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), /SAVE FIRST/);
+  assert.match(decide(`rm -rf ${wt}`, dir), /BLOCKED/);
+});
+
+test('plain worktree remove of a clean detached worktree with unique commits needs a save (Codex, PR 721)', () => {
+  const dir = fresh('dw1'); const wt = `${root}/dw1-wt`;
+  git(dir, 'worktree', 'add', '-q', '--detach', wt);
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt}`, dir), null, 'detached on a commit main already has');
+  writeFileSync(`${wt}/n.txt`, 'n'); git(wt, 'add', 'n.txt'); git(wt, 'commit', '-qm', 'only here');
+  assert.match(decide(`git -C ${dir} worktree remove ${wt}`, dir), /SAVE FIRST/);
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt}`, dir), null);
+  const wt2 = `${root}/dw1-wt2`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'onbranch', wt2);
+  writeFileSync(`${wt2}/m.txt`, 'm'); git(wt2, 'add', 'm.txt'); git(wt2, 'commit', '-qm', 'branch keeps it');
+  assert.equal(decide(`git -C ${dir} worktree remove ${wt2}`, dir), null, 'a branch still holds the commits');
+});
+
+test('hard stops stay: git worktree move, protected roots, main push, folder of checkouts', () => {
+  const dir = fresh('h1'); assert.equal(saveCheckout(dir).ok, true);
+  assert.match(decide(`git worktree move ${dir} ${root}/elsewhere`, dir), /BLOCKED/);
+  assert.match(decide('rm -rf C:/Users/joshs/Backups/old', dir), /protected root/);
+});
+
+test('off switch: HARDSTOPS_NO_AUTOSAVE=1 ignores saves and blocks as before', () => {
+  const dir = fresh('o1'); writeFileSync(`${dir}/a.txt`, 'changed\n');
+  assert.equal(saveCheckout(dir).ok, true);
+  process.env.HARDSTOPS_NO_AUTOSAVE = '1';
+  try { const r = decide('git reset --hard', dir); assert.match(r, /BLOCKED/); assert.doesNotMatch(r, /SAVE FIRST/); }
+  finally { delete process.env.HARDSTOPS_NO_AUTOSAVE; }
+});
+
+test('a failed save keeps the block (not a repo)', () => {
+  const plain = `${root}/plain`; mkdirSync(plain);
+  assert.equal(saveCheckout(plain).ok, false);
+});
+
+test.after(() => rmSync(root, { recursive: true, force: true }));
+
+test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {
+  const dir = fresh('ig1'); const wt = `${root}/ig1-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'ig-branch', wt);
+  writeFileSync(`${wt}/.gitignore`, '.env\nnode_modules/\n'); git(wt, 'add', '.gitignore'); git(wt, 'commit', '-qm', 'ig');
+  mkdirSync(`${wt}/node_modules/pkg`, { recursive: true }); writeFileSync(`${wt}/node_modules/pkg/i.js`, '1');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.equal(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), null, 'regenerable ignored folders do not block');
+  writeFileSync(`${wt}/.env`, 'LOCAL_ONLY=1');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.match(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), /SAVE FIRST/);
+  assert.match(decide(`rm -rf ${wt}`, dir), /BLOCKED/);
+});
+
+test('a file staged at one version and edited again is saved at both versions (Codex P1, PR 721)', () => {
+  const dir = fresh('st1');
+  writeFileSync(`${dir}/a.txt`, 'staged version\n'); git(dir, 'add', 'a.txt');
+  writeFileSync(`${dir}/a.txt`, 'disk version\n');
+  const r = saveCheckout(dir);
+  assert.equal(r.ok, true);
+  const marker = JSON.parse(execFileSync('node', ['-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(r.marker)},'utf8'))`], { encoding: 'utf8' }));
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.indexTree}:a.txt`), 'staged version');
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.tree}:a.txt`), 'disk version');
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.snapshotCommit}^2:a.txt`), 'staged version', 'staged commit is reachable from the snapshot');
+  assert.equal(decide('git reset --hard', dir), null);
+  // Re-staging a different version after the save means the save no longer matches.
+  writeFileSync(`${dir}/a.txt`, 'staged again\n'); git(dir, 'add', 'a.txt'); writeFileSync(`${dir}/a.txt`, 'disk version\n');
+  assert.match(decide('git reset --hard', dir), /BLOCKED/);
+});

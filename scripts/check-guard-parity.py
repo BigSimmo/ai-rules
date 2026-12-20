@@ -26,6 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 GUARDS = [
     "run-ward-shell-hook.mjs",
     "protect-ward-flow.mjs",
+    "save-before-delete.mjs",
     "ward-host-hooks.mjs",
     "shared-guard-adapter.mjs",
     "safety-limits.mjs",
@@ -35,8 +36,6 @@ GUARDS = [
     "mail-guard.mjs",
     "memory-guard.mjs",
     "browser-secret-guard.mjs",
-    "gateway-guard.mjs",
-    "drive-write-guard.mjs",
     "patient-filter.mjs",
     "patient_filter.py",
     "cloud-dispatch-labels.mjs",

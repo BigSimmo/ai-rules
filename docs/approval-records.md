@@ -46,8 +46,6 @@ The admin broker no longer takes an unsigned chat quote as owner approval for a 
 
 Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester; the same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
 
-Production switch (JOSA-1147): `node scripts/prod.mjs approve-in-chat --record <path|json>` takes a signed v2 record (targets include `prod` or each `--scope` service, step `prod-on`, keys from `OWNER_APPROVAL_PUBKEYS_PATH`) and opens production for the shortest of `--for`, the record's expiry and 2h; the unsigned `--quote` route is unchanged for now. Python-made test vectors: `scripts/admin-broker/fixtures/owner-record-prod-python.json`.
-
 ## Telegram approvals for every agent: the notary (B4, edge-hub PR 99)
 
 The signing key lives only in the `josh-approval-notary` Worker (edge-platform `src/notaryWorker.ts`, config

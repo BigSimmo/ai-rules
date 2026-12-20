@@ -165,10 +165,6 @@ async function main() {
       if (maskedInput) return emit("PreToolUse", { updatedInput: maskedInput });
     };
     if (check(verdictOf(protectDecision(raw, { overrideMode })))) return;
-    // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
-    const { gatewayDecision } = await import("./gateway-guard.mjs");
-    const gatewayVerdict = verdictOf(gatewayDecision(raw, { overrideMode }));
-    if (check(gatewayVerdict)) return;
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass, allowNonPersonalVaultMcp: hostName === "codex" });
@@ -187,8 +183,10 @@ async function main() {
       // Core 1/5/7: a tool that runs a command elsewhere (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use
       // exec) gets the local shell's deletion guard and the hardstops (push to main, force-push, secret print, protected delete),
       // including the command a nested `ssh` / `gcloud ... ssh --command` runs.
-      const { isPatientLookupTool, PATIENT_LOOKUP_REASON, commandFromInput, nestedRemoteCommands } = await import("./shared-guard-adapter.mjs");
-      if (isPatientLookupTool(toolName) && check(gate(PATIENT_LOOKUP_REASON))) return;
+      const { isPatientLookupTool, isPatientWriteTool, lookupJobGranted, PATIENT_LOOKUP_REASON, PATIENT_WRITE_REASON, commandFromInput, nestedRemoteCommands } = await import("./shared-guard-adapter.mjs");
+      // G13: a change or share always asks; a read-only lookup passes under Josh's one yes for this job (HARDSTOPS_STRICT=1 undoes it).
+      if (isPatientWriteTool(toolName) && check(gate(PATIENT_WRITE_REASON))) return;
+      if (isPatientLookupTool(toolName) && !lookupJobGranted(payload) && check(gate(PATIENT_LOOKUP_REASON))) return;
       const remoteCmd = commandFromInput(cmdInput);
       if (remoteCmd) {
         const shaped = JSON.stringify({ ...(payload ?? {}), tool_name: "Bash", tool_input: { command: remoteCmd } });

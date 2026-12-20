@@ -157,165 +157,6 @@ class HardstopsTests(unittest.TestCase):
                 "UNTRUSTED_TAINT_VITAL_ACTION",
             )
 
-    def test_l1_15_prod_open_window_all_6_cases(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
-            clean_env = {}
-            opts = {
-                "estop_path": pathlib.Path(tmp) / "ESTOP",
-                "prod_window_path": win_path,
-                "prod_log_path": log_path,
-                "secret_key": SECRET,
-                "josh_approver_id": JOSH_ID,
-                "env": clean_env,
-                "now_ms": BASE_NOW,
-            }
-            # (a) closed
-            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
-
-            # (e) agent denied
-            approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat",
-                    "sender_id": JOSH_ID,
-                    "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z",
-                    "nonce": "p1",
-                    "prod_scopes": ["railway"],
-                    "max_duration_ms": 5 * 60_000,
-                },
-                SECRET,
-            )
-            self.assertEqual(
-                hardstops.open_prod_window(
-                    window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                    approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
-                    env={"HERMES_AGENT": "1"}, now_ms=BASE_NOW,
-                )["code"],
-                "AGENT_PROD_OPEN_DENIED",
-            )
-
-            # (b) open 5m -> in-scope allowed, out-of-scope refused
-            opened = hardstops.open_prod_window(
-                window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
-                env=clean_env, now_ms=BASE_NOW,
-            )
-            self.assertTrue(opened["ok"])
-            self.assertTrue(evaluate_strict({"action": "prod_write", "scope": "railway", "summary": "deploy"}, opts)["allowed"])
-            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "cloudflare"}, opts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
-
-            # (f) migration refused without per-migration OK
-            mig_sql_sha = "1" * 64
-            self.assertEqual(
-                evaluate_strict(
-                    {
-                        "action": "db_migration",
-                        "scope": "railway",
-                        "migrationId": "001-add-index",
-                        "sqlSha256": mig_sql_sha,
-                        "dbTarget": "psychsift-prod",
-                    },
-                    opts,
-                )["code"],
-                "MIGRATION_REQUIRES_EXPLICIT_OK",
-            )
-            mig_ok = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat",
-                    "sender_id": JOSH_ID,
-                    "scope": "db_migration",
-                    "timestamp": "2026-12-08T01:01:00Z",
-                    "nonce": "m1",
-                    "migration_id": "001-add-index",
-                    "sql_sha256": mig_sql_sha,
-                    "db_target": "psychsift-prod",
-                },
-                SECRET,
-            )
-            self.assertTrue(
-                evaluate_strict(
-                    {
-                        "action": "db_migration",
-                        "scope": "railway",
-                        "migrationId": "001-add-index",
-                        "sqlSha256": mig_sql_sha,
-                        "dbTarget": "psychsift-prod",
-                        "migrationApproval": mig_ok,
-                    },
-                    opts,
-                )["allowed"]
-            )
-
-            # (c) expired after 5m
-            self.assertEqual(
-                evaluate_strict({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + 5 * 60_000 + 1})["code"],
-                "PROD_WINDOW_EXPIRED",
-            )
-
-            # (d) prod close
-            self.assertEqual(hardstops.close_prod_window(window_path=win_path, env={"CODEX_CI": "1"})["code"], "AGENT_PROD_CLOSE_DENIED")
-            self.assertTrue(hardstops.close_prod_window(window_path=win_path, env=clean_env)["ok"])
-            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
-
-    def test_prod_window_all_scope(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            day = 24 * 3_600_000
-            opts = {
-                "estop_path": pathlib.Path(tmp) / "ESTOP",
-                "prod_window_path": win_path,
-                "prod_log_path": pathlib.Path(tmp) / "prod-writes.jsonl",
-                "secret_key": SECRET,
-                "josh_approver_id": JOSH_ID,
-                "env": {},
-                "now_ms": BASE_NOW,
-            }
-
-            def mk(nonce, scopes, ms=day):
-                return hardstops.sign_approval({
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z", "nonce": nonce, "prod_scopes": scopes, "max_duration_ms": ms,
-                }, SECRET)
-
-            def open_(approval, scopes, duration_ms=day, wp=win_path):
-                return hardstops.open_prod_window(
-                    window_path=wp, duration_ms=duration_ms, scopes=scopes, approval=approval,
-                    secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
-                )
-
-            self.assertEqual(open_(mk("a-1", ["railway"]), ["all"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_(mk("a-2", ["railway"]), ["*"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_(mk("a-3", ["all"], 2 * day), ["all"], day + 1)["code"], "PROD_OPEN_INVALID_DURATION")
-
-            opened = open_(mk("a-4", ["all"]), ["*"])
-            self.assertTrue(opened["ok"])
-            self.assertEqual(opened["window"]["scopes"], ["all"])
-            for scope in ("supabase", "railway", "cloudflare", "some-new-service"):
-                self.assertTrue(evaluate_strict({"action": "prod_write", "scope": scope}, opts)["allowed"], scope)
-            self.assertFalse(evaluate_strict({"action": "prod_write", "scope": ""}, opts)["allowed"])
-
-            sha = "2" * 64
-            mig = {"action": "db_migration", "scope": "supabase", "migrationId": "m-1", "sqlSha256": sha, "dbTarget": "psychsift-prod"}
-            self.assertEqual(evaluate_strict(mig, opts)["code"], "MIGRATION_REQUIRES_EXPLICIT_OK")
-            mig_ok = hardstops.sign_approval({
-                "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration", "timestamp": "2026-12-08T01:01:00Z",
-                "nonce": "mig-all", "migration_id": "m-1", "sql_sha256": sha, "db_target": "psychsift-prod",
-            }, SECRET)
-            self.assertTrue(evaluate_strict({**mig, "migrationApproval": mig_ok}, opts)["allowed"])
-
-            self.assertEqual(
-                evaluate_strict({"action": "prod_write", "scope": "railway"}, {**opts, "now_ms": BASE_NOW + day + 1})["code"],
-                "PROD_WINDOW_EXPIRED",
-            )
-
-            narrow = pathlib.Path(tmp) / "NARROW.json"
-            self.assertTrue(open_(mk("a-5", ["all"]), ["railway"], day, narrow)["ok"])
-            nopts = {**opts, "prod_window_path": narrow}
-            self.assertTrue(evaluate_strict({"action": "prod_write", "scope": "railway"}, nopts)["allowed"])
-            self.assertEqual(evaluate_strict({"action": "prod_write", "scope": "supabase"}, nopts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
-
     def test_sensitive_actions_fail_closed_without_signed_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
             opts = {
@@ -326,6 +167,9 @@ class HardstopsTests(unittest.TestCase):
             }
             for action in hardstops.VITAL_ACTIONS:
                 if action == "rule_edit":
+                    continue
+                # The prod open window and per-migration OK were deleted (Josh, 19 Dec 2026): production actions are logged, not gated.
+                if action in ("prod_write", "prod_deploy", "db_migration"):
                     continue
                 with self.subTest(vital_action=action):
                     self.assertFalse(evaluate_strict({"action": action}, opts)["allowed"])
@@ -372,46 +216,6 @@ class HardstopsTests(unittest.TestCase):
                         "UNTRUSTED_TAINT_VITAL_ACTION",
                     )
 
-    def test_prod_audit_log_write_error_fails_closed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            blocking_file = pathlib.Path(tmp) / "not-a-directory"
-            blocking_file.write_text("blocker", encoding="utf-8")
-            bad_log_path = blocking_file / "prod-writes.jsonl"
-            clean_env = {}
-            approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat",
-                    "sender_id": JOSH_ID,
-                    "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z",
-                    "nonce": "open-log-fail",
-                    "prod_scopes": ["railway"],
-                    "max_duration_ms": 5 * 60_000,
-                },
-                SECRET,
-            )
-            opened = hardstops.open_prod_window(
-                window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                approval=approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
-                env=clean_env, now_ms=BASE_NOW,
-            )
-            self.assertTrue(opened["ok"])
-            res = evaluate_strict(
-                {"action": "prod_write", "scope": "railway", "summary": "should fail on audit log error"},
-                {
-                    "estop_path": pathlib.Path(tmp) / "ESTOP",
-                    "prod_window_path": win_path,
-                    "prod_log_path": bad_log_path,
-                    "secret_key": SECRET,
-                    "josh_approver_id": JOSH_ID,
-                    "env": clean_env,
-                    "now_ms": BASE_NOW,
-                },
-            )
-            self.assertFalse(res["allowed"])
-            self.assertEqual(res["code"], "PROD_AUDIT_LOG_WRITE_FAILED")
-
     def test_codex_p1_expiry_is_signed(self):
         approval = hardstops.sign_approval(
             {
@@ -456,33 +260,6 @@ class HardstopsTests(unittest.TestCase):
             evaluate_strict({"toolName": "outlook_send_draft", "toolInput": {"to": "x@health.wa.gov.au"}, "r52Receipt": good}, opts)["code"],
             "WA_HEALTH_SEND_BLOCKED",
         )
-
-    def test_codex_p1_prod_open_bound_to_approval(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            base = {"channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open", "timestamp": "2026-12-08T01:00:00Z"}
-            approval = hardstops.sign_approval({**base, "nonce": "bind-1", "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000}, SECRET)
-            unbound = hardstops.sign_approval({**base, "nonce": "bind-2"}, SECRET)
-
-            def open_(approval_rec, duration_ms, scopes):
-                return hardstops.open_prod_window(
-                    window_path=win_path, duration_ms=duration_ms, scopes=scopes, approval=approval_rec,
-                    secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
-                )
-
-            self.assertEqual(open_(approval, 5 * 60_000, ["cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_(approval, 24 * 3_600_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_(approval, 5 * 60_000, ["railway", "cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_({**approval, "prod_scopes": ["cloudflare"]}, 5 * 60_000, ["cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_({**approval, "max_duration_ms": 24 * 3_600_000}, 24 * 3_600_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertEqual(open_(unbound, 60_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
-            self.assertFalse(win_path.exists())
-            self.assertTrue(open_(approval, 5 * 60_000, ["railway"])["ok"])
-            second_approval = hardstops.sign_approval(
-                {**base, "nonce": "bind-1b", "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000},
-                SECRET,
-            )
-            self.assertTrue(open_(second_approval, 60_000, ["Railway"])["ok"])
 
     def test_codex_p1_estop_v2_integrity_and_schema(self):
         import json
@@ -548,121 +325,6 @@ class HardstopsTests(unittest.TestCase):
             after_hardmax = hardstops._parse_estop_timestamp_ms("2026-12-15T03:31:00+08:00")
             self.assertTrue(hardstops.check_estop(estop_path, now_ms=before_hardmax)["blocked"])
             self.assertFalse(hardstops.check_estop(estop_path, now_ms=after_hardmax)["blocked"])
-
-    def test_codex_p1_db_migration_bound_to_identity_hash_target(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
-            opts = {
-                "estop_path": pathlib.Path(tmp) / "ESTOP",
-                "prod_window_path": win_path,
-                "prod_log_path": log_path,
-                "secret_key": SECRET,
-                "josh_approver_id": JOSH_ID,
-                "env": {},
-                "now_ms": BASE_NOW,
-            }
-            open_approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-bind",
-                    "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
-                },
-                SECRET,
-            )
-            self.assertTrue(
-                hardstops.open_prod_window(
-                    window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
-                    approval=open_approval, secret_key=SECRET, josh_approver_id=JOSH_ID,
-                    env={}, now_ms=BASE_NOW,
-                )["ok"]
-            )
-            sha_a, sha_b = "a" * 64, "b" * 64
-            mig_approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
-                    "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-bind-1",
-                    "migration_id": "add-index", "sql_sha256": sha_a, "db_target": "psychsift-prod",
-                },
-                SECRET,
-            )
-            self.assertTrue(
-                evaluate_strict(
-                    {
-                        "action": "db_migration", "scope": "railway",
-                        "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
-                        "migrationApproval": mig_approval,
-                    },
-                    opts,
-                )["allowed"]
-            )
-            self.assertTrue(
-                evaluate_strict(
-                    {
-                        "action": "db_migration", "scope": "railway",
-                        "toolInput": {"migration_id": "add-index", "sql_sha256": sha_a.upper(), "db_target": "PsychSift-Prod"},
-                        "migrationApproval": mig_approval,
-                    },
-                    opts,
-                )["allowed"]
-            )
-            # Codex repro: add-index approval must refuse drop-patients, wrong hash, or wrong target.
-            for bad_req in (
-                {"migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod"},
-                {"migrationId": "add-index", "sqlSha256": sha_b, "dbTarget": "psychsift-prod"},
-                {"migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "staging-db"},
-                {"sqlSha256": sha_a, "dbTarget": "psychsift-prod"},
-                {"migrationId": "add-index", "dbTarget": "psychsift-prod"},
-                {"migrationId": "add-index", "sqlSha256": sha_a},
-                {"migrationId": "add-index", "sqlSha256": "not-a-sha", "dbTarget": "psychsift-prod"},
-            ):
-                self.assertEqual(
-                    evaluate_strict(
-                        {"action": "db_migration", "scope": "railway", "migrationApproval": mig_approval, **bad_req},
-                        opts,
-                    )["code"],
-                    "MIGRATION_REQUIRES_EXPLICIT_OK",
-                )
-            unbound = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
-                    "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-unbound",
-                },
-                SECRET,
-            )
-            self.assertEqual(
-                evaluate_strict(
-                    {
-                        "action": "db_migration", "scope": "railway",
-                        "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
-                        "migrationApproval": unbound,
-                    },
-                    opts,
-                )["code"],
-                "MIGRATION_REQUIRES_EXPLICIT_OK",
-            )
-            self.assertEqual(
-                evaluate_strict(
-                    {
-                        "action": "db_migration", "scope": "railway",
-                        "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
-                        "migrationApproval": {**mig_approval, "migration_id": "drop-patients"},
-                    },
-                    opts,
-                )["code"],
-                "MIGRATION_REQUIRES_EXPLICIT_OK",
-            )
-            self.assertEqual(
-                evaluate_strict(
-                    {
-                        "action": "prod_write", "scope": "railway", "isMigration": True,
-                        "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
-                        "migrationApproval": mig_approval,
-                    },
-                    opts,
-                )["code"],
-                "MIGRATION_REQUIRES_EXPLICIT_OK",
-            )
 
     def test_signed_payload_matches_node_implementation(self):
         import json
@@ -769,77 +431,13 @@ class HardstopsTests(unittest.TestCase):
                 )["allowed"]
             )
 
-    def test_codex_p1_prod_open_replay_prevented(self):
-        import json
-        import shutil
-        import subprocess
-        with tempfile.TemporaryDirectory() as tmp:
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
-            estop_path = pathlib.Path(tmp) / "ESTOP"
-            approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "single-use-py-1",
-                    "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000,
-                },
-                SECRET,
-            )
-            kwargs = {
-                "window_path": win_path, "duration_ms": 5 * 60_000, "scopes": ["railway"],
-                "approval": approval, "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {},
-            }
-            self.assertTrue(hardstops.open_prod_window(now_ms=BASE_NOW, **kwargs)["ok"])
-            self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 1000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
-            self.assertTrue(hardstops.close_prod_window(window_path=win_path, env={})["ok"])
-            self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 2000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
-            self.assertEqual(
-                evaluate_strict(
-                    {"action": "prod_write", "scope": "railway"},
-                    {"estop_path": estop_path, "prod_window_path": win_path, "secret_key": SECRET, "josh_approver_id": JOSH_ID, "now_ms": BASE_NOW + 2000},
-                )["code"],
-                "PROD_WINDOW_CLOSED",
-            )
-            thirty_days_later = BASE_NOW + 30 * 24 * 3_600_000
-            self.assertEqual(hardstops.open_prod_window(now_ms=thirty_days_later, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
-
-            # Cross-runtime replay check: Node must also refuse the nonce consumed by Python.
-            node = shutil.which("node")
-            if node:
-                here = pathlib.Path(__file__).resolve().parent
-                js_script = (
-                    "import('./hardstops.mjs').then(m=>{"
-                    "const res=m.openProdWindow({windowPath:process.argv[1],durationMs:300000,scopes:['railway'],"
-                    "approval:JSON.parse(process.argv[2]),secretKey:process.argv[3],joshApproverId:process.argv[4],env:{},now:Number(process.argv[5])});"
-                    "process.stdout.write(JSON.stringify(res));"
-                    "})"
-                )
-                node_res = json.loads(
-                    subprocess.run(
-                        [node, "-e", js_script, str(win_path), json.dumps(approval), SECRET, JOSH_ID, str(thirty_days_later)],
-                        cwd=here, capture_output=True, text=True, check=True,
-                    ).stdout
-                )
-                self.assertFalse(node_res["ok"])
-                self.assertEqual(node_res["code"], "PROD_OPEN_APPROVAL_REPLAYED")
-
-            pathlib.Path(f"{win_path}.nonces.json").write_text("{corrupt-json", encoding="utf-8")
-            fresh_approval = hardstops.sign_approval({**approval, "nonce": "fresh-after-corrupt"}, SECRET)
-            self.assertEqual(
-                hardstops.open_prod_window(
-                    window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
-                    approval=fresh_approval, secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=thirty_days_later,
-                )["code"],
-                "PROD_OPEN_NONCE_STORE_CORRUPT",
-            )
-
     def test_codex_p1_r52_and_migration_metadata_conflicts_rejected(self):
         sha_a, sha_b = "a" * 64, "b" * 64
         with tempfile.TemporaryDirectory() as tmp:
             estop_path = pathlib.Path(tmp) / "ESTOP"
-            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
             log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
             opts = {
-                "estop_path": estop_path, "prod_window_path": win_path, "prod_log_path": log_path,
+                "estop_path": estop_path, "prod_log_path": log_path,
                 "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {}, "now_ms": BASE_NOW,
             }
             r52_approval = hardstops.sign_approval(
@@ -913,20 +511,6 @@ class HardstopsTests(unittest.TestCase):
                 with self.subTest(direct_req=direct_req):
                     self.assertEqual(evaluate_strict(direct_req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
 
-            open_approval = hardstops.sign_approval(
-                {
-                    "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "prod_open",
-                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-conflict",
-                    "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
-                },
-                SECRET,
-            )
-            self.assertTrue(
-                hardstops.open_prod_window(
-                    window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
-                    approval=open_approval, secret_key=SECRET, josh_approver_id=JOSH_ID, env={}, now_ms=BASE_NOW,
-                )["ok"]
-            )
             mig_approval = hardstops.sign_approval(
                 {
                     "channel": "josh_chat", "sender_id": JOSH_ID, "scope": "db_migration",
@@ -1196,7 +780,7 @@ class FullAutonomyTests(unittest.TestCase):
     def test_defaults_allow_and_hard_lines_block(self):
         with tempfile.TemporaryDirectory() as d:
             log = pathlib.Path(d) / "prod-writes.jsonl"
-            opts = {"estop_path": str(pathlib.Path(d) / "ESTOP"), "prod_window_path": str(pathlib.Path(d) / "NO_WINDOW.json"),
+            opts = {"estop_path": str(pathlib.Path(d) / "ESTOP"),
                     "prod_log_path": str(log), "secret_key": SECRET, "josh_approver_id": JOSH_ID, "env": {}, "now_ms": BASE_NOW}
 
             def ev(req, **extra):
@@ -1233,7 +817,8 @@ class FullAutonomyTests(unittest.TestCase):
             self.assertEqual(ev({"action": "prod_deploy", "scope": "railway"})["code"], "ESTOP_ACTIVE")
             pathlib.Path(opts["estop_path"]).unlink()
             strict_env = {"HARDSTOPS_STRICT": "1"}
-            self.assertEqual(ev({"action": "prod_write", "scope": "railway"}, env=strict_env)["code"], "PROD_WINDOW_CLOSED")
+            # The prod open window was deleted (Josh, 19 Dec 2026): production writes pass in STRICT mode too (they are logged).
+            self.assertTrue(ev({"action": "prod_write", "scope": "railway"}, env=strict_env)["allowed"])
             self.assertEqual(ev({"action": "guard_edit"}, env=strict_env)["code"], "SENSITIVE_ACTION_APPROVAL_REQUIRED")
 
 

@@ -5,17 +5,17 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 
 ## How to work
 1. **Answer first, plainly.** One option + why; number only Josh's steps.
-2. **Act.** Requests cover routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Ask at hard lines; keep other work moving. Keep routine work in the original chat. Act directly or coordinate it without asking the user to relay messages. Return verified results or a blocker there. Reuse valid decisions only within scope; never substitute a handoff for required approval.
+2. **Act.** Requests cover routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Ask at hard lines; keep other work moving. Keep routine work in the original chat: act or coordinate there without making the user relay; return verified results or a blocker. Reuse valid decisions only within scope; never substitute a handoff for required approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on non-trivial work.
 4. **Token-lean (§2a).** Search before reading; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; heavy public compute to Colab; no patient/work-mail data to Colab or delegates.
-5. **Josh's PC steps.** When he asks for his PC steps/checklist, or work waits on 2+ things only he can do at the PC, hand him one checklist window (`tools/pc-checklist`, §5), not a long chat list. No keys in the file.
+5. **Josh's PC steps.** When he asks, or work waits on 2+ things only he can do at the PC, hand him one checklist window (`tools/pc-checklist`, §5), not a chat list; no keys in it.
 
 <!-- INCLUDE:hard-lines.md -->
 
 ## Operations & memory
 - **Restarts (R87):** OpenClaw/Hermes graceful restarts when the task needs one, with a one-line notice to Josh; stopping a gateway is allowed when the task needs it (§5a).
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
-- **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders). **Paperclip is the only task ledger.** Record all tasks, asks of Josh, agent requests, status, handoffs and task discussion there. Use `Deferred` for parked work and `Lessons` for new lessons. Crosswalk is retired (do not use it). Notes go to Supermemory, secrets to 1Password, files to Drive; Notion = Docs-only (§6). Prefix ☁️/💼/💻.
+- **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders). **Paperclip is the only task ledger.** Record all tasks, asks of Josh, agent requests, status, handoffs and discussion there. `Deferred` = parked work, `Lessons` = new lessons. Crosswalk is retired (do not use it). Notes: Supermemory; secrets: 1Password; files: Drive; Notion = Docs-only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Merge only a PR your own task opened or one the owner names, once another agent approves its exact head, rule/guard edits included (`global-rules.md`, sync + `--check`).
 - Requested saves: use `vault-rule` (create only). Relay only non-secret metadata.
 - **Drive & saving:** Follow the Agent contract for the Google Drive save default and retention. Route files under the existing privacy and project boundaries (§7).
