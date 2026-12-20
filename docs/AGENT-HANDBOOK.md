@@ -143,10 +143,10 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Browsers & phone:** Never attach to Josh's personal Chrome/Edge profile or `:9222` (they hold his sign-ins). Phone links: Cloudflare HTTPS (`phonelink` -> `/p/<port>/` or `/cb`, §5).
 
 #### Operations & memory
-- **Restarts (R87):** OpenClaw/Hermes graceful restarts any time the task needs one (a quiet moment preferred, not required), with a one-line notice to Josh; stopping a gateway is allowed when the task needs it (§5a).
+- **Restarts (R87):** OpenClaw/Hermes graceful restarts when the task needs one, with a one-line notice to Josh; stopping a gateway is allowed when the task needs it (§5a).
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
 - **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders). **Paperclip is the only task ledger.** Record all tasks, asks of Josh, agent requests, status, handoffs and task discussion there. Use `Deferred` for parked work and `Lessons` for new lessons. Crosswalk is retired (do not use it). Notes go to Supermemory, secrets to 1Password, files to Drive; Notion = Docs-only (§6). Prefix ☁️/💼/💻.
-- **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Merge a green PR once another agent approves its exact head, rule/guard edits included (`global-rules.md`, sync + `--check`).
+- **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Merge only a PR your own task opened or one the owner names, once another agent approves its exact head, rule/guard edits included (`global-rules.md`, sync + `--check`).
 - Requested saves: use `vault-rule` (create only). Relay only non-secret metadata.
 - **Drive & saving:** Follow the Agent contract for the Google Drive save default and retention. Route files under the existing privacy and project boundaries (§7).
 - **Estate ledger:** Log rule/hook/MCP/task/cloud/script edits via `C:/Users/joshs/ai-rules/ledger/estate_ledger.py`.
