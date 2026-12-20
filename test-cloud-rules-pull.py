@@ -677,6 +677,73 @@ class PullTests(unittest.TestCase):
             r = self.run_sh(CLOUD_RULES_GIT_TIMEOUT=bad); self.assertEqual(r.returncode, 78, (bad, r.stderr))
         self.assertFalse((self.state / 'clone').exists())
 
+    # ---------------------------------------------------------------- JOSA-1267: four defects found in review of #685
+    def test_undo_refuses_an_empty_truncated_or_invalid_backup_map(self):
+        self.publish(); self.run_sh(); self.v2(); self.assertEqual(self.run_sh().returncode, 0)
+        dest = self.target / 'core.md'
+        bad_maps = (('empty', ''), ('blank line', '\n'), ('no trailing newline', f'{dest}\t0'),
+                    ('relative dest', 'core.md\t0\t\n'), ('dotted dest', f'{self.target}/x/../core.md\t0\t\n'),
+                    ('bad had flag', f'{dest}\t2\t\n'), ('bad hash', f'{dest}\t1\tnot-a-hash\n'),
+                    ('extra field', f'{dest}\t0\t\textra\n'))
+        for label, text in bad_maps:
+            (self.state / 'HOLD').unlink(missing_ok=True)
+            maps = sorted(self.state.glob('backups/*/map.tsv')); self.assertTrue(maps)
+            maps[-1].write_text(text)
+            r = self.run_sh('--undo'); self.assertEqual(r.returncode, 1, (label, r.stderr))
+            self.assertIn('backup map', r.stderr, label)
+            self.assertEqual(self.receipt()['status'], 'rollback-failed', label)
+            self.assertTrue((self.state / 'HOLD').exists(), label)
+            self.assertEqual(dest.read_text(), 'core v2\n', label)  # nothing restored from a bad map
+
+    def test_interrupted_force_reinstall_drill_is_not_blacklisted(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        started = self.tmp / 'health-started'
+        p = subprocess.Popen(['bash', str(SH), '--force-reinstall'],
+                             env=self.env_for(CLOUD_RULES_HEALTH_CMD=f'touch {started}; sleep 3'),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        marker = self.state / 'install-in-progress'
+        for _ in range(100):
+            if marker.exists() and started.exists(): break
+            time.sleep(0.1)
+        else:
+            os.killpg(p.pid, signal.SIGKILL); p.wait(); self.fail('drill never reached the health check')
+        self.assertEqual(marker.read_text().rstrip('\n').split('\t')[2], '1')  # the drill flag is recorded
+        os.killpg(p.pid, signal.SIGKILL); p.wait()
+        time.sleep(3.5)  # let the health command's own process group end so the lock frees
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('unfinished install', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertFalse(marker.exists())
+        rc = self.receipt(); self.assertEqual(rc['status'], 'rolled-back'); self.assertIn('drill', rc['last_error'])
+        m = crm.build(self.work)['manifest_sha256']
+        bad = self.state / 'bad-manifests'
+        self.assertFalse(bad.exists() and m in bad.read_text())  # a good manifest is not blacklisted by a drill
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr)  # the next normal pull works
+        self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_health_timeout_must_be_above_zero(self):
+        self.publish()
+        for bad in ('0', '00', '-1', '1.5', ' 5'):
+            shutil.rmtree(self.state, ignore_errors=True)
+            r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT=bad); self.assertEqual(r.returncode, 78, (bad, r.stderr))
+            self.assertEqual(self.receipt()['status'], 'config-error', bad)
+            self.assertFalse((self.state / 'clone').exists(), bad); self.assertFalse((self.target / 'core.md').exists(), bad)
+        r = self.run_sh(CLOUD_RULES_GIT_TIMEOUT='00'); self.assertEqual(r.returncode, 78, r.stderr)  # 0 means no limit to timeout(1)
+
+    def test_canary_url_needs_a_scheme_and_a_host(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']; self.set_canary(m)
+        for url, allow in (('https://', ''), ('https:///receipt.json', ''), ('https://:443/receipt.json', ''),
+                           ('https://user@/receipt.json', ''), ('https://example.invalid:notaport/r.json', ''),
+                           ('https://example.invalid/a b', ''), ('http://', '1'), ('ftp://example.invalid/r.json', '1'),
+                           ('example.invalid/receipt.json', '1')):
+            shutil.rmtree(self.state, ignore_errors=True)
+            r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_STATUS_URL=url, CLOUD_RULES_CANARY_ALLOW_HTTP=allow))
+            self.assertEqual(r.returncode, 78, (url, r.stderr)); self.assertEqual(self.receipt()['status'], 'config-error', url)
+            self.assertFalse((self.target / 'core.md').exists(), url); self.assertFalse((self.state / 'clone').exists(), url)
+            self.assertEqual(self.run_sh('--check', **self.ring_env(CLOUD_RULES_CANARY_STATUS_URL=url,
+                                                                    CLOUD_RULES_CANARY_ALLOW_HTTP=allow)).returncode, 78, url)
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)  # a real host still works
+        self.assertEqual(self.receipt()['status'], 'installed')
+
 
 if __name__ == '__main__':
     unittest.main()

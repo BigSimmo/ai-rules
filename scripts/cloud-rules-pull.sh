@@ -6,10 +6,12 @@
 #   cloud-rules-pull.sh            fetch, verify, install if main changed, write the receipt
 #   cloud-rules-pull.sh --force-reinstall  reinstall current main through the normal backup, health check and
 #                                  roll-back path even when nothing changed (drill: set a failing
-#                                  CLOUD_RULES_HEALTH_CMD to prove roll-back; the manifest is not blacklisted)
+#                                  CLOUD_RULES_HEALTH_CMD to prove roll-back; the manifest is not blacklisted,
+#                                  not even when the drill is interrupted and the next run rolls it back)
 #   cloud-rules-pull.sh --check    verify and report what would change; install nothing
 #   cloud-rules-pull.sh --status   print receipt age and lag; exit 0 fresh, 1 stale, 2 no receipt
-#   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates
+#   cloud-rules-pull.sh --undo     restore the previous files from the last backup and hold updates (an empty,
+#                                  truncated or invalid backup map.tsv is refused: rollback-failed, exit 1)
 #   cloud-rules-pull.sh --resume   remove the hold left by --undo and forget rolled-back manifests
 #
 # Config (environment, or a file at $CLOUD_RULES_CONF, default /etc/ai-rules-cloud/pull.conf, sourced as shell):
@@ -26,7 +28,8 @@
 #                            CLOUD_RULES_COMMIT and CLOUD_RULES_MANIFEST set. Non-zero exit or timeout = automatic
 #                            roll-back: the backup is restored, the manifest is remembered as bad and never
 #                            reinstalled, and the next different manifest on main installs normally.
-#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120). The health command does not get
+#   CLOUD_RULES_HEALTH_TIMEOUT seconds for the health check (default 120; whole seconds above 0, since
+#                            timeout(1) would read 0 as no limit). The health command does not get
 #                            GITHUB_TOKEN, and Bearer or GitHub tokens in its output are redacted before it is
 #                            logged or stored in the receipt.
 #   CLOUD_RULES_GIT_TIMEOUT  seconds for each git clone/fetch (default 120; killed 10 s later if it ignores TERM)
@@ -36,7 +39,8 @@
 #   CLOUD_RULES_CANARY_MAX_WAIT_H  hours a main-ring host may wait for the canary on one manifest (default 6);
 #                            beyond it the run exits 1 with status waiting-canary-overdue (so OnFailure fires)
 #   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating). canary needs HEALTH_CMD.
-#   CLOUD_RULES_CANARY_STATUS_URL  https URL returning the canary host's receipt JSON (required when RING=main)
+#   CLOUD_RULES_CANARY_STATUS_URL  https URL with a host, returning the canary host's receipt JSON (required when
+#                            RING=main; no host, a bad port or a space is a configuration error)
 #   CLOUD_RULES_CANARY_TOKEN_FILE  optional file holding a bearer token for that URL; sent through curl's stdin
 #                            config, never on the command line. A token containing a quote, backslash or
 #                            newline is refused.
@@ -82,7 +86,7 @@ RECEIPT="$STATE/receipt.json"
 MODE=pull; FORCE=0
 case "${1:-}" in
   "") ;; --force-reinstall) FORCE=1 ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
@@ -193,9 +197,23 @@ next_backup() { # path of a new backup dir; the sequence number, not the clock, 
 # restore_backup DIR: put every file back from DIR, then re-hash each one. Returns non-zero on ANY failure.
 # map.tsv lines are "<dest>\t<had>\t<sha256 of dest before the install>"; older backups lack the hash and are
 # compared against their own backup copy instead.
+map_problem() { # prints why DIR/map.tsv is not a complete, valid backup map; prints nothing when it is
+  local map="$1/map.tsv" dest had want extra
+  [ -s "$map" ] || { echo "backup map $map is empty"; return 0; }
+  [ -z "$(tail -c1 "$map")" ] || { echo "backup map $map is truncated (no final newline)"; return 0; }
+  while IFS=$'\t' read -r dest had want extra; do
+    case "/${dest#/}/" in *//*|*/../*|*/./*) echo "backup map $map has an empty or dotted destination"; return 0 ;; esac
+    [ "${dest#/}" != "$dest" ] || { echo "backup map $map has a relative destination: $dest"; return 0; }
+    case "$had" in 0|1) ;; *) echo "backup map $map has an invalid entry for $dest"; return 0 ;; esac
+    { [ -z "$want" ] || [[ "$want" =~ ^[0-9a-f]{64}$ ]]; } && [ -z "$extra" ] \
+      || { echo "backup map $map has an invalid entry for $dest"; return 0; }
+  done < "$map"
+}
 restore_backup() {
-  local dir="$1" dest had want src got rc=0
+  local dir="$1" dest had want src got rc=0 prob
   [ -f "$dir/map.tsv" ] || { log "no backup map in $dir"; return 66; }
+  # nothing is touched unless every line is valid: a bad line could delete or overwrite a file that is not ours
+  prob="$(map_problem "$dir")"; [ -z "$prob" ] || { log "restore failed: $prob"; return 1; }
   while IFS=$'\t' read -r dest had want; do
     src="$dir/files/${dest#/}"
     if [ "$had" = 1 ]; then
@@ -233,11 +251,15 @@ fi
 # receipt. If it is still here, the previous run died mid-install (killed, power loss): the files on disk are
 # not a trustworthy "previous", so roll back from the RECORDED backup instead of backing them up again.
 if [ "$MODE" = pull ] && [ -f "$STATE/install-in-progress" ]; then
-  IFS=$'\t' read -r IBK IMAN < "$STATE/install-in-progress" || true
+  IFS=$'\t' read -r IBK IMAN IDRILL < "$STATE/install-in-progress" || true
   log "found an unfinished install (backup ${IBK:-unknown}); rolling back before doing anything else"
   rollback_or_die "${IBK:-/nonexistent}" "interrupted install"
-  [ -n "${IMAN:-}" ] && echo "$IMAN" >> "$STATE/bad-manifests"
-  write_receipt rolled-back "" "" "" "interrupted install rolled back from ${IBK}; manifest ${IMAN:0:12} held back until --resume or a new change"
+  if [ "${IDRILL:-}" = 1 ]; then  # an interrupted --force-reinstall drill proves nothing about the manifest
+    write_receipt rolled-back "" "" "" "interrupted --force-reinstall drill rolled back from ${IBK}; manifest ${IMAN:0:12} not held back"
+  else
+    [ -n "${IMAN:-}" ] && echo "$IMAN" >> "$STATE/bad-manifests"
+    write_receipt rolled-back "" "" "" "interrupted install rolled back from ${IBK}; manifest ${IMAN:0:12} held back until --resume or a new change"
+  fi
   log "interrupted install rolled back; exiting 1 so the failure is visible"; exit 1
 fi
 
@@ -249,9 +271,12 @@ canary_token_problem() { # prints a problem, or nothing when the token file is f
   local t; t="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"
   case "$t" in ""|*\"*|*\\*|*$'\n'*|*$'\r'*) echo "canary token is empty or contains a quote, backslash or newline" ;; esac
 }
-case "$HEALTH_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_HEALTH_TIMEOUT must be whole seconds" ;; esac
+# timeout(1) treats 0 as "no limit", so 0 (or 00) is refused like a non-number
+case "$HEALTH_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_HEALTH_TIMEOUT must be whole seconds above 0" ;; *[1-9]*) ;;
+  *) config_error "CLOUD_RULES_HEALTH_TIMEOUT must be whole seconds above 0 (0 would mean no limit)" ;; esac
 case "$UNIT_BUDGET" in ""|*[!0-9]*) config_error "CLOUD_RULES_UNIT_BUDGET must be whole seconds" ;; esac
-case "$GIT_TIMEOUT" in ""|0|*[!0-9]*) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0" ;; esac
+case "$GIT_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0" ;; *[1-9]*) ;;
+  *) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0 (0 would mean no limit)" ;; esac
 [ "$HEALTH_TIMEOUT" -lt $((UNIT_BUDGET - 60)) ] \
   || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) must be below CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
 py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$CANARY_MAX_WAIT_H" 2>/dev/null \
@@ -261,6 +286,22 @@ case "${GITHUB_TOKEN:-}" in *\"*|*\\*|*$'\n'*|*$'\r'*) config_error "GITHUB_TOKE
 if [ "$RING" = main ]; then
   [ -n "$CANARY_URL" ] || config_error "CLOUD_RULES_RING=main needs CLOUD_RULES_CANARY_STATUS_URL"
   case "$CANARY_URL" in https://*) ;; http://*) [ "${CLOUD_RULES_CANARY_ALLOW_HTTP:-}" = 1 ] || config_error "CLOUD_RULES_CANARY_STATUS_URL must be https" ;; *) config_error "CLOUD_RULES_CANARY_STATUS_URL must be an https URL" ;; esac
+  # a URL with no host (a bare scheme) would only ever fail to fetch and leave the host waiting with exit 0
+  urlprob="$(py - "$CANARY_URL" <<'PY'
+import sys, urllib.parse
+url = sys.argv[1]
+if any(ord(c) <= 32 or ord(c) == 127 for c in url):
+    print("CLOUD_RULES_CANARY_STATUS_URL contains a space or control character"); sys.exit(0)
+try:
+    u = urllib.parse.urlsplit(url)
+    u.port  # raises ValueError on a bad port
+except ValueError:
+    print("CLOUD_RULES_CANARY_STATUS_URL has an invalid host or port"); sys.exit(0)
+if not u.hostname:
+    print("CLOUD_RULES_CANARY_STATUS_URL has no host")
+PY
+)" || urlprob="CLOUD_RULES_CANARY_STATUS_URL could not be checked"
+  [ -z "$urlprob" ] || config_error "$urlprob"
   tokprob="$(canary_token_problem)"; [ -z "$tokprob" ] || config_error "$tokprob"
 fi
 
@@ -503,8 +544,9 @@ while IFS=$'\t' read -r rel dest new had; do
   fi
   printf '%s\t%s\t%s\n' "$dest" "$had" "$oldsha" >> "$BK/map.tsv" || { rm -rf "$BK"; fail "cannot write $BK/map.tsv; nothing installed"; }
 done < "$PLAN"
-# marker: from here until the receipt is written, a crash leaves the files half-swapped
-printf '%s\t%s\n' "$BK" "$LOCAL_MANIFEST" > "$STATE/install-in-progress.tmp" && mv -f "$STATE/install-in-progress.tmp" "$STATE/install-in-progress" \
+# marker: from here until the receipt is written, a crash leaves the files half-swapped. The third field is the
+# --force-reinstall flag, so recovery from an interrupted drill does not blacklist a good manifest.
+printf '%s\t%s\t%s\n' "$BK" "$LOCAL_MANIFEST" "$FORCE" > "$STATE/install-in-progress.tmp" && mv -f "$STATE/install-in-progress.tmp" "$STATE/install-in-progress" \
   || { rm -f "$STATE/install-in-progress.tmp"; rm -rf "$BK"; fail "cannot write the install marker; nothing installed"; }
 while IFS=$'\t' read -r rel dest new had; do
   tmp=''

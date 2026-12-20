@@ -68,19 +68,19 @@ Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `
 | `CLOUD_RULES_GIT_TIMEOUT` | 120 | Seconds for each git clone or fetch (`timeout -k 10`). Must be a whole number above 0 (exit 78). |
 | `CLOUD_RULES_CANARY_MAX_WAIT_H` | 6 | Hours a `main`-ring host may wait on one manifest. Beyond it: exit 1, status `waiting-canary-overdue`. The first-seen time is kept in `$STATE/waiting-since` and restarts for a new manifest. |
 
-Configuration errors (exit 78, checked before any network call): non-numeric health timeout or budget; health timeout too close to the budget; `CLOUD_RULES_RING=canary` without `CLOUD_RULES_HEALTH_CMD`; `CLOUD_RULES_RING=main` with no canary URL, a non-https URL (unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1`), or a token file that is unreadable, empty or holds a quote, backslash or newline; `GITHUB_TOKEN` holding a quote, backslash or newline. `GITHUB_TOKEN` now reaches curl on stdin (`-K -`), never in the argument list, and is not passed to the health command.
+Configuration errors (exit 78, checked before any network call): non-numeric health timeout or budget, a health or git timeout of 0 (which `timeout` reads as no limit); health timeout too close to the budget; `CLOUD_RULES_RING=canary` without `CLOUD_RULES_HEALTH_CMD`; `CLOUD_RULES_RING=main` with no canary URL, a non-https URL (unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1`), a URL with no host, a bad port or a space, or a token file that is unreadable, empty or holds a quote, backslash or newline; `GITHUB_TOKEN` holding a quote, backslash or newline. `GITHUB_TOKEN` now reaches curl on stdin (`-K -`), never in the argument list, and is not passed to the health command.
 
 A canary that is merely slow (unreachable, soaking, on another manifest) is still a quiet wait, exit 0, until the max-wait limit.
 
 ### Half-finished installs and checked restores
 
-Before swapping files the script records `$STATE/install-in-progress` (backup path and manifest) and removes it after the install is verified, just before the receipt. If a run is killed in between, the next run finds the marker, restores from the recorded backup (not from the half-swapped files), holds that manifest back until `--resume` or a new change, writes `rolled-back` and exits 1.
+Before swapping files the script records `$STATE/install-in-progress` (backup path, manifest and the `--force-reinstall` flag) and removes it after the install is verified, just before the receipt. If a run is killed in between, the next run finds the marker, restores from the recorded backup (not from the half-swapped files), holds that manifest back until `--resume` or a new change, writes `rolled-back` and exits 1. An interrupted `--force-reinstall` drill is rolled back the same way but its manifest is not held back, so the next normal run reinstalls `main`.
 
-Every restore (`--undo`, install failure, failed health check, interrupted install) checks each step and re-hashes each file against the hash recorded in the backup's `map.tsv` before the install. Any failure writes `rollback-failed`, holds updates, and exits 1. `--undo` returns that non-zero code. A rolled-back receipt is written only when the files are verified back.
+Every restore (`--undo`, install failure, failed health check, interrupted install) checks each step and re-hashes each file against the hash recorded in the backup's `map.tsv` before the install. A `map.tsv` that is empty, lacks its final newline, or has a line that is not an absolute destination, a 0/1 flag and an optional sha256 is refused before any file is touched. Any failure writes `rollback-failed`, holds updates, and exits 1. `--undo` returns that non-zero code. A rolled-back receipt is written only when the files are verified back.
 
 ### Canary health check and automatic roll-back
 
-Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds, which must stay under `CLOUD_RULES_UNIT_BUDGET` minus 60) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. It runs under `timeout -k 10` without `GITHUB_TOKEN`; its output is cut to 300 bytes and `Bearer ...` and GitHub token patterns are redacted before it reaches the log or the receipt. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
+Set `CLOUD_RULES_HEALTH_CMD` (and optionally `CLOUD_RULES_HEALTH_TIMEOUT`, default 120 seconds, which must be above 0 and stay under `CLOUD_RULES_UNIT_BUDGET` minus 60) to a command that proves the agent still works with the new rules, ideally by asking the agent itself which manifest it runs. It runs after every install. It runs under `timeout -k 10` without `GITHUB_TOKEN`; its output is cut to 300 bytes and `Bearer ...` and GitHub token patterns are redacted before it reaches the log or the receipt. If it fails or times out, the previous files are restored, the receipt says `rolled-back` (so `--status` is STALE and the fleet check fails), and that manifest is never reinstalled. The next different change on `main` installs normally; `--resume` forgets the bad list.
 
 ### Broken-canary test path
 
@@ -103,7 +103,7 @@ If the canary is missing, unreachable, invalid, held, rolled back, on another ma
 
 
 Canary fetch rules:
-- The URL must be `https`. Plain `http` is a configuration error (exit 78) unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
+- The URL must be `https` and name a host (`https://` alone, a bad port or a space is exit 78). Plain `http` is a configuration error (exit 78) unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
 - If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A missing, unreadable or empty token file, or a token with a quote, backslash or newline, is a configuration error (exit 78).
 - The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
 - `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
