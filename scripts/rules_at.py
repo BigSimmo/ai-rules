@@ -96,8 +96,20 @@ def run(args: argparse.Namespace) -> int:
         raise RulesAtError("Uncommitted changes present; commit or move them first.")
     if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{args.branch}", check=False).strip():
         raise RulesAtError(f"Branch {args.branch!r} already exists.")
-    git(repo, "checkout", "-b", args.branch)
     restore = [n for s, n in rows if s in ("M", "D")]
+    tracked = set(git(repo, "ls-files", "-z", "--", *restore).split("\0"))
+    clash = []
+    for n in restore:
+        if n in tracked:
+            continue
+        parts = Path(n).parts
+        # The file itself, or a parent that is now a file, exists untracked or ignored.
+        if any((repo.joinpath(*parts[:i])).exists() and not repo.joinpath(*parts[:i]).is_dir()
+               for i in range(1, len(parts) + 1)) or (repo / n).exists():
+            clash.append(n)
+    if clash:
+        raise RulesAtError("Untracked or ignored files would be overwritten; move them first: " + ", ".join(clash))
+    git(repo, "checkout", "-b", args.branch)
     remove = [n for s, n in rows if s == "A"]
     if restore:
         git(repo, "checkout", rev, "--", *restore)

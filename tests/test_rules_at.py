@@ -76,6 +76,17 @@ class RulesAtTest(unittest.TestCase):
         git(self.repo, "branch", "taken")
         self.assertEqual(rules_at.main(["2026-12-15", "--branch", "taken", "--repo", r]), 2)
 
+    def test_refuses_untracked_or_ignored_files_at_restore_paths(self):
+        r = self.repo
+        (r / "skills/a.md").write_text("new work\n")  # recreated locally, untracked
+        self.assertEqual(rules_at.main(["2026-12-15", "--branch", "u1", "--repo", str(r)]), 2)
+        self.assertEqual((r / "skills/a.md").read_text(), "new work\n")
+        self.assertEqual(git(r, "branch", "--show-current").strip(), "main")
+        self.assertEqual(git(r, "branch", "--list", "u1").strip(), "")
+        (r / ".gitignore").write_text("skills/a.md\n")  # ignored variant
+        self.assertEqual(rules_at.main(["2026-12-15", "--branch", "u2", "--repo", str(r)]), 2)
+        self.assertEqual((r / "skills/a.md").read_text(), "new work\n")
+
     def test_commit_rev_and_bad_input(self):
         first = git(self.repo, "rev-list", "--max-parents=0", "HEAD").strip()
         self.assertEqual(rules_at.main([first[:10], "--repo", str(self.repo)]), 0)
