@@ -30,8 +30,9 @@ The JSON also carries `agent_stops`: `{ ok, corrupt, agents: [{ agent, ... }] }`
 
 - the global stop is active, or the global record is unreadable;
 - `agent_stops` is missing, `corrupt` is true, or `ok` is not true (everyone stopped);
-- `agentId` is empty;
+- `agentId` is empty, padded, or otherwise malformed;
 - `agentId` is listed in `agents`.
+A malformed id in the `agents` list is treated as a corrupt listing, so everyone is stopped.
 
 Pass a `fetch` implementation in tests. Production callers may omit it and use
 the runtime `fetch`.
@@ -44,9 +45,10 @@ from this folder; keep using the canonical `patient-filter.mjs` (and its
 `sensitive-patterns.json`) that the gateway and hub already vendor.
 
 The re-export is `../patient-filter.mjs`, so a vendored `shared-safety/` folder
-must sit in the same parent directory as that filter. Importing `index.mjs`
-also loads the filter; import `estop-client.mjs` or `bearer.mjs` directly when
-only those helpers are needed.
+must sit in the same parent directory as that filter and its
+`sensitive-patterns.json`. Consumers currently keep those files under
+`src/vendor/`. Importing `index.mjs` also loads the filter; import
+`estop-client.mjs` or `bearer.mjs` directly when only those helpers are needed.
 
 ## Bearer helper
 
@@ -63,13 +65,11 @@ node scripts/check_shared_safety_vendor.mjs <path-to-other-checkout>
 node scripts/check_shared_safety_vendor.mjs <path-to-other-checkout> --strict
 ```
 
-The script looks for `shared-safety/` at the other checkout's root and reports
-whether `VERSION` and the runtime files match this tree. Default mode is
-report-only and exits 0. `--strict` exits 1 on mismatch or a missing copy.
-
-Keep that folder at the checkout root, beside the already-vendored
-`patient-filter.mjs`, so the re-export can resolve. ESTOP and bearer helpers
-can be imported on their own if a nested vendor path is required later.
+The script looks for `shared-safety/` at the checkout root, `vendor/shared-safety/`,
+or `src/vendor/shared-safety/`. It reports whether `VERSION` and the runtime
+files match this tree, and whether the parent folder holds the same
+`patient-filter.mjs` and `sensitive-patterns.json` as this repository. Default
+mode is report-only and exits 0. `--strict` exits 1 on mismatch or a missing copy.
 
 ## Tests
 

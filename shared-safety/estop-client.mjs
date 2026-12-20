@@ -3,6 +3,12 @@
 // or missing required field is treated as stopped.
 
 export const ESTOP_PATH = '/api/estop';
+// Same shape the hub accepts for a per-agent stop id. Anything else fails closed.
+export const AGENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+export function isValidAgentId(value) {
+  return typeof value === 'string' && AGENT_ID_PATTERN.test(value);
+}
 
 const STOPPED = Object.freeze({
   stopped: true,
@@ -38,7 +44,7 @@ function parseAgentStops(raw) {
   const agents = [];
   for (const item of agentsIn) {
     const entry = asObject(item);
-    if (!entry || typeof entry.agent !== 'string' || !entry.agent) {
+    if (!entry || !isValidAgentId(entry.agent)) {
       return { ok: false, corrupt: true, agents: [] };
     }
     agents.push({
@@ -73,7 +79,8 @@ export function interpretEstopPayload(body) {
 /**
  * True when `agentId` must not act.
  * Global stop, unreadable state, `agent_stops.corrupt`, or `!agent_stops.ok` stops everyone.
- * A listed agent is stopped; an empty or missing agent id fails closed.
+ * A listed agent is stopped; a missing or malformed agent id fails closed.
+ * Ids are not trimmed: padding is malformed and therefore stopped.
  */
 export function isAgentStopped(state, agentId) {
   const obj = asObject(state);
@@ -85,9 +92,8 @@ export function isAgentStopped(state, agentId) {
   if (obj.stopped !== false || obj.ok !== true || obj.corrupt !== false) return true;
   const stops = parseAgentStops(obj.agent_stops);
   if (stops.corrupt || stops.ok !== true) return true;
-  const id = typeof agentId === 'string' ? agentId.trim() : '';
-  if (!id) return true;
-  return stops.agents.some((entry) => entry.agent === id);
+  if (!isValidAgentId(agentId)) return true;
+  return stops.agents.some((entry) => entry.agent === agentId);
 }
 
 async function readBody(res) {

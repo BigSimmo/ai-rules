@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compareVendor, SOURCE_DIR } from './check_shared_safety_vendor.mjs';
+import { compareVendor, SOURCE_DIR, SOURCE_ROOT } from './check_shared_safety_vendor.mjs';
 
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'check_shared_safety_vendor.mjs');
 
@@ -13,10 +13,17 @@ function tempCheckout() {
   return mkdtempSync(path.join(tmpdir(), 'shared-safety-vendor-'));
 }
 
+function copyFilterDeps(parent) {
+  mkdirSync(parent, { recursive: true });
+  copyFileSync(path.join(SOURCE_ROOT, 'patient-filter.mjs'), path.join(parent, 'patient-filter.mjs'));
+  copyFileSync(path.join(SOURCE_ROOT, 'sensitive-patterns.json'), path.join(parent, 'sensitive-patterns.json'));
+}
+
 function copyVendor(root, rel = 'shared-safety') {
   const dest = path.join(root, rel);
   mkdirSync(path.dirname(dest), { recursive: true });
   cpSync(SOURCE_DIR, dest, { recursive: true });
+  copyFilterDeps(path.dirname(dest));
   return dest;
 }
 
@@ -32,13 +39,27 @@ test('matching vendored copy reports MATCH', () => {
   }
 });
 
-test('a nested vendor/shared-safety copy is not treated as the supported layout', () => {
+test('src/vendor shared-safety with sibling patient-filter dependency reports MATCH', () => {
   const root = tempCheckout();
   try {
-    copyVendor(root, path.join('vendor', 'shared-safety'));
+    copyVendor(root, path.join('src', 'vendor', 'shared-safety'));
+    const result = compareVendor({ checkout: root });
+    assert.equal(result.match, true, result.mismatches.join('; '));
+    assert.equal(result.vendoredDir, path.join(root, 'src', 'vendor', 'shared-safety'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('src/vendor shared-safety without the parent patient-filter is a mismatch', () => {
+  const root = tempCheckout();
+  try {
+    const dest = path.join(root, 'src', 'vendor', 'shared-safety');
+    mkdirSync(path.dirname(dest), { recursive: true });
+    cpSync(SOURCE_DIR, dest, { recursive: true });
     const result = compareVendor({ checkout: root });
     assert.equal(result.match, false);
-    assert.ok(result.mismatches.includes('vendored shared-safety folder not found'));
+    assert.ok(result.mismatches.some((line) => line.includes('patient-filter dependency patient-filter.mjs')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

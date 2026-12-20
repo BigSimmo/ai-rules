@@ -8,10 +8,16 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SOURCE_DIR = path.resolve(HERE, '..', 'shared-safety');
-// Supported vendor layout: shared-safety/ at the checkout root, beside the
-// already-vendored patient-filter.mjs. Nested vendor/ copies would break the
-// patient-filter re-export's relative import.
-const CANDIDATES = ['shared-safety'];
+export const SOURCE_ROOT = path.resolve(HERE, '..');
+// Real consumer layout keeps vendored files under src/vendor. Also accept the
+// documented root and a plain vendor/ folder. The patient-filter re-export
+// resolves ../patient-filter.mjs, so that file must sit beside shared-safety/.
+export const CANDIDATES = [
+  'shared-safety',
+  path.join('vendor', 'shared-safety'),
+  path.join('src', 'vendor', 'shared-safety'),
+];
+export const FILTER_DEPENDENCIES = ['patient-filter.mjs', 'sensitive-patterns.json'];
 
 function isRuntimeFile(name) {
   return name !== '.' && name !== '..' && !name.endsWith('.test.mjs');
@@ -42,6 +48,25 @@ export function findVendoredDir(checkout) {
     if (existsSync(dir) && statSync(dir).isDirectory()) return dir;
   }
   return null;
+}
+
+function checkFilterDependency(vendoredDir, mismatches) {
+  const parent = path.dirname(vendoredDir);
+  for (const name of FILTER_DEPENDENCIES) {
+    const vendorFile = path.join(parent, name);
+    const sourceFile = path.join(SOURCE_ROOT, name);
+    if (!existsSync(vendorFile) || !statSync(vendorFile).isFile()) {
+      mismatches.push(`missing patient-filter dependency ${name} beside ${path.basename(parent) || parent}`);
+      continue;
+    }
+    if (!existsSync(sourceFile)) {
+      mismatches.push(`source ${name} missing`);
+      continue;
+    }
+    if (hashFile(sourceFile) !== hashFile(vendorFile)) {
+      mismatches.push(`changed patient-filter dependency ${name}`);
+    }
+  }
 }
 
 export function compareVendor({ sourceDir = SOURCE_DIR, checkout }) {
@@ -76,6 +101,7 @@ export function compareVendor({ sourceDir = SOURCE_DIR, checkout }) {
   for (const name of vendorFiles) {
     if (!sourceFiles.includes(name)) mismatches.push(`extra ${name}`);
   }
+  checkFilterDependency(vendoredDir, mismatches);
   return {
     match: mismatches.length === 0,
     sourceVersion,
