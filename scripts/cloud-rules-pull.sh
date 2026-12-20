@@ -33,9 +33,9 @@
 #                            GITHUB_TOKEN, and Bearer (any case) or GitHub tokens in its output are redacted before it is
 #                            logged or stored in the receipt.
 #   CLOUD_RULES_GIT_TIMEOUT  seconds for each git clone/fetch (default 120; killed 10 s later if it ignores TERM)
-#   CLOUD_RULES_UNIT_BUDGET  seconds the supervisor (systemd TimeoutStartSec) allows one whole run (default 300).
-#                            The run refuses to start (exit 78) unless HEALTH_TIMEOUT + GIT_TIMEOUT <= UNIT_BUDGET - 60,
-#                            so a slow fetch plus a slow health check cannot be killed mid-install by the supervisor.
+#   CLOUD_RULES_UNIT_BUDGET  seconds the supervisor (systemd TimeoutStartSec) allows one whole run (default 540).
+#                            The run refuses to start (exit 78) unless HEALTH_TIMEOUT + 3*GIT_TIMEOUT <= UNIT_BUDGET - 60,
+#                            so two clone attempts, the fetch and the health check cannot be killed mid-install.
 #   CLOUD_RULES_CANARY_MAX_WAIT_H  hours a main-ring host may wait for the canary on one manifest (default 6);
 #                            beyond it the run exits 1 with status waiting-canary-overdue (so OnFailure fires)
 #   CLOUD_RULES_RING         rollout ring: canary or main (unset = no canary gating). canary needs HEALTH_CMD.
@@ -83,7 +83,7 @@ RING="${CLOUD_RULES_RING:-}"
 CANARY_URL="${CLOUD_RULES_CANARY_STATUS_URL:-}"
 SOAK_MIN="${CLOUD_RULES_SOAK_MINUTES:-30}"
 HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
-UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-300}"
+UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-540}"
 CANARY_MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_H:-6}"
 GIT_TIMEOUT="${CLOUD_RULES_GIT_TIMEOUT:-120}"
 # warn (never the value) when a token file can be read by its group or by everyone; the run goes on as before
@@ -320,8 +320,9 @@ case "$GIT_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_GIT_TIMEOUT must b
   *) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0 (0 would mean no limit)" ;; esac
 # bash arithmetic treats a leading zero as octal, so 0300 would become 192 and 008 would abort the check
 HEALTH_TIMEOUT=$((10#$HEALTH_TIMEOUT)); GIT_TIMEOUT=$((10#$GIT_TIMEOUT)); UNIT_BUDGET=$((10#$UNIT_BUDGET))
-[ $((HEALTH_TIMEOUT + GIT_TIMEOUT)) -le $((UNIT_BUDGET - 60)) ] \
-  || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) + CLOUD_RULES_GIT_TIMEOUT ($GIT_TIMEOUT) must be at most CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
+# a first run can spend two clone timeouts (filtered clone, then a plain retry) and then a fetch timeout
+[ $((HEALTH_TIMEOUT + 3 * GIT_TIMEOUT)) -le $((UNIT_BUDGET - 60)) ] \
+  || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) + 3 * CLOUD_RULES_GIT_TIMEOUT ($GIT_TIMEOUT) must be at most CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
 py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$CANARY_MAX_WAIT_H" 2>/dev/null \
   || config_error "CLOUD_RULES_CANARY_MAX_WAIT_H must be a positive number of hours"
 case "${GITHUB_TOKEN:-}" in *\"*|*\\*|*$'\n'*|*$'\r'*) config_error "GITHUB_TOKEN contains a quote, backslash or newline" ;; esac
