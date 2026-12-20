@@ -66,6 +66,7 @@ Staleness is the receipt age: `cloud-rules-pull.sh --status` prints `FRESH` or `
 |---|---|---|
 | `CLOUD_RULES_UNIT_BUDGET` | 300 | Seconds the supervisor allows one run. Exit 78 unless `CLOUD_RULES_HEALTH_TIMEOUT` < budget - 60. The example unit sets `TimeoutStartSec` and this to the same value (health timeout + 180). If you raise the health timeout, raise both. |
 | `CLOUD_RULES_GIT_TIMEOUT` | 120 | Seconds for each git clone or fetch (`timeout -k 10`). Must be a whole number above 0 (exit 78). |
+| `GITHUB_TOKEN_FILE` | unset | Optional file holding a read-only GitHub token, used as `GITHUB_TOKEN` when that is not set (`GITHUB_TOKEN` wins). Keep it 0600. Sent to curl on stdin only, never in argv, the log or the receipt, and withheld from the health command. A missing, unreadable or empty file falls back to unauthenticated (60 API calls per hour per IP) with a log line; content with a quote, backslash or newline is exit 78. The Paperclip VM exhausts the unauthenticated limit, so set it there. |
 | `CLOUD_RULES_CANARY_MAX_WAIT_H` | 6 | Hours a `main`-ring host may wait on one manifest. Beyond it: exit 1, status `waiting-canary-overdue`. The first-seen time is kept in `$STATE/waiting-since` and restarts for a new manifest. |
 
 Configuration errors (exit 78, checked before any network call): non-numeric health timeout or budget, a health or git timeout of 0 (which `timeout` reads as no limit); health timeout too close to the budget; `CLOUD_RULES_RING=canary` without `CLOUD_RULES_HEALTH_CMD`; `CLOUD_RULES_RING=main` with no canary URL, a non-https URL (unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1`), a URL with no host, a bad port or a space, or a token file that is unreadable, empty or holds a quote, backslash or newline; `GITHUB_TOKEN` holding a quote, backslash or newline. `GITHUB_TOKEN` now reaches curl on stdin (`-K -`), never in the argument list, and is not passed to the health command.
@@ -106,6 +107,7 @@ Canary fetch rules:
 - The URL must be `https` and name a host (`https://` alone, a bad port or a space is exit 78). Plain `http` is a configuration error (exit 78) unless `CLOUD_RULES_CANARY_ALLOW_HTTP=1` (for tests). Redirects are not followed and the reply is capped at 64 KB.
 - If the canary needs a login, put a bearer token in a file and set `CLOUD_RULES_CANARY_TOKEN_FILE`. The token is passed to curl on stdin, so it never shows in process lists or logs. A missing, unreadable or empty token file, or a token with a quote, backslash or newline, is a configuration error (exit 78).
 - The canary receipt's `checked_utc` must be newer than `CLOUD_RULES_MAX_AGE_HOURS` (default 2). A missing, unreadable or old value means the canary is not checked often enough, so the host waits.
+- A canary URL that answers with an HTTP error (such as 401) and no token file set waits with a reason that names `CLOUD_RULES_CANARY_TOKEN_FILE`, so the receipt no longer says only "unreachable or failed". Add the setting to the host's `pull.conf` (the example conf lists it); an older conf without it is the usual cause.
 - `CLOUD_RULES_RING` must be empty, `canary` or `main`; anything else exits 64 before any network call.
 - While a host waits (main differs from its installed files), each run does full verification, about 3-4 GitHub API calls. The quota-free path applies again once main matches the installed files.
 - `--check` with `CLOUD_RULES_RING=main` consults the canary read-only and prints `would wait for canary: <reason>` or `would install`; it never writes `waiting-canary`.
@@ -149,6 +151,35 @@ An agent can run `scripts/rules-session-report.sh` from inside its own session t
 It hashes the rule files in the directory the session reads (`RULES_LOADED_DIR`), takes the commit, status and hold from the pull receipt, and sends one report to the Edge Hub check-in endpoint.
 Set `RULES_REPORT_URL`, `RULES_REPORT_TOKEN_FILE` and `RULES_REPORT_HOST`; the token is read from the file and handed to curl on stdin, so it never appears on a command line or in the log.
 It exits 0 when the hub accepts the report, 2 when there is no pull receipt or it has no commit yet, such as after a failed first pull (nothing is sent), and 1 for any other failure. It hashes with the `scripts/cloud-rules-manifest.py` installed with the rules in `--dir` (falling back to its own checkout's copy only when that is missing), so point `--dir` at the one directory the rules were installed into (hosts using `CLOUD_RULES_TARGETS` across several directories are not supported yet). Pass the session's start time with `--session-started 2026-12-20T05:00:00Z` (or `RULES_SESSION_STARTED_UTC`) to add `session_started_utc` to the report, so the hub can tell whether the session started after the last install; without it the report is unchanged.
+
+### Reporting from a live session (`--hook`)
+
+A timer or cron job is not an agent session, so a report sent from one would be false proof, and the fleet gate rejects reports that do not come from a live session. `rules-session-report.sh --hook` is for the agent's own session start:
+
+- It reads `RULES_REPORT_URL`, `RULES_REPORT_TOKEN_FILE` (a path) and `RULES_REPORT_HOST` from `$RULES_REPORT_CONF` (default `/etc/ai-rules-cloud/report.conf`; example in `docs/examples/ai-rules-session-report.conf`), sets `session_started_utc` to now, allows 45 seconds, and always exits 0, so a hub or network fault cannot block a session. A failure logs `session continues` and sends nothing.
+- Wire the one command `/usr/local/bin/rules-session-report --hook` into whichever of these the host really offers, then confirm a report appears on the hub from a real session: the agent's session-start hook, or the first step of the host's own native per-session job (for example the 15-minute agent job on Hermes Cloud, or an OpenClaw Cloud job that runs an agent turn). Per host: **Hermes Cloud** and **OpenClaw Cloud** use the agent's session-start hook or native job; **Paperclip VM** uses the heartbeat or run start of its agents. The exact setting names are host specific and have not been checked from this repo; confirm them on the host.
+- The 30 minute soak needs reports from live sessions across 30 minutes, so the host needs agent sessions that start at least that often (a 15 minute agent job does). If none do, the soak cannot pass and that is the correct result.
+
+### Delivering the rules to `SOUL.md` (`scripts/soul-managed-block.py`)
+
+Hermes Cloud and OpenClaw Cloud agents load rules from `SOUL.md`, which the pull never touches. The script writes the installed `core.md` between two marker lines in `SOUL.md` and changes nothing else:
+
+```
+<!-- BEGIN ai-rules managed block -->
+<!-- END ai-rules managed block -->
+```
+
+```
+soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md --dry-run   # show, write nothing
+soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md             # write; backup SOUL.md.ai-rules-bak-<n>
+soul-managed-block.py --soul SOUL.md --undo                                     # restore the newest backup (repeat to go further back)
+```
+
+Each marker must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically with its mode kept, SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. Run it after the pull, for example `ExecStartPost=` in a drop-in for `ai-rules-cloud-pull.service`; it is not part of the pull's own roll-back. This is optional and off until a host runs it.
+
+### Placing token files without recording the value
+
+All three token files (`GITHUB_TOKEN_FILE`, `CLOUD_RULES_CANARY_TOKEN_FILE`, `RULES_REPORT_TOKEN_FILE`) are read from disk and never taken from a command line. OpenClaw Cloud's command tool records its input, so a command that contains the token would put it in a job record. This repo has found no OpenClaw route that avoids that: do not send the value through that tool. Place each file from a session on the host that is not recorded (for example `install -m 0600 /dev/stdin /etc/ai-rules-cloud/canary-token`, typed at the console), or from a host secret store if the host provides one that writes a file; whether OpenClaw Cloud has such a store is not known from here.
 
 ## Not solved by this repo
 
