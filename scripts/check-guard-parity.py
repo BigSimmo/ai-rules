@@ -26,6 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 GUARDS = [
     "run-ward-shell-hook.mjs",
     "protect-ward-flow.mjs",
+    "save-before-delete.mjs",
     "ward-host-hooks.mjs",
     "shared-guard-adapter.mjs",
     "safety-limits.mjs",

@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
@@ -89,6 +90,7 @@ const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/
 const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
+const WORKTREE_GIT_MOVE = /git\s+worktree\s+move/i;
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
@@ -1334,7 +1336,11 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
     // that throw away uncommitted work.
     // Kept on 19 Dec 2026 (guard strip): losing unpushed or uncommitted work is an irreversible delete (core 7).
-    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) {
+      // G4: the tool names no path, so the tool's own folder (or the session folder) must hold a fresh save.
+      const wt = absolutePath((toolCwd.split('\n')[0] || sessionCwd) ?? '', null);
+      if (!(wt && existsSync(wt) && workingCopySaved(wt))) return needSave(WORKTREE_REASON, wt) + OVERRIDE_NOTE;
+    }
 
     let scan = commandText;
     if (!structured) {
@@ -1359,7 +1365,8 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     }
     if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
-    if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // G4: `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and the no-autosave mode keep the plain block.
+    if (anyLine(gitNormalised, autosaveEnabled() ? WORKTREE_GIT_MOVE : WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
@@ -2385,14 +2392,20 @@ function realPathFor(p) {
   }
 }
 
+// G4: a single checkout folder (it holds .git itself; not a folder of checkouts, not D:/Worktrees or D:/Repos)
+// may be removed once a fresh save holds its working copy and every branch.
+function savedCheckoutFolder(p) {
+  try { return !!p && statSync(p).isDirectory() && hasGit(p) && checkoutSaved(p); } catch { return false; }
+}
+
 function targetDecision(candidate, cwd) {
   const p = absolutePath(candidate, cwd)?.replace(/\/+$/, '');
   const realP = realPathFor(p);
   // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
   if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
   if (realP && realP !== p && (TARGET_ONLY.test(realP) || PROTECTED.test(realP))) return PROTECTED_REASON;
-  if (isCheckoutRoot(candidate, cwd)) return WORKTREE_REASON;
-  if (realP && realP !== p && isCheckoutRoot(realP, cwd)) return WORKTREE_REASON;
+  if (isCheckoutRoot(candidate, cwd) && !savedCheckoutFolder(p)) return needSave(WORKTREE_REASON, p);
+  if (realP && realP !== p && isCheckoutRoot(realP, cwd) && !savedCheckoutFolder(realP)) return needSave(WORKTREE_REASON, realP);
   return null;
 }
 
@@ -2546,6 +2559,24 @@ function pathspecDiscards(dir, specs) {
   return status === null || status.trim() !== '';
 }
 
+// G4 (Josh, 19 Dec 2026): losing unpushed or uncommitted work is allowed once a fresh save exists (see
+// save-before-delete.mjs); without one the old block stays and names the one-line save command. The guard only
+// READS saves and never writes, pushes or runs the save itself. HARDSTOPS_NO_AUTOSAVE=1 restores the plain block.
+function needSave(reason, dir) {
+  if (!autosaveEnabled() || !dir) return reason;
+  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Only if that save fails, ask the user.`;
+}
+function branchSaved(dir, name) {
+  const sha = gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${name.replace(/^refs\/heads\//, '')}`]);
+  return !!sha && commitsSaved(dir, [sha.trim()]);
+}
+function remoteBranchSaved(dir, remote, name) {
+  const branch = name.replace(/^refs\/heads\//, '');
+  const listing = gitRead(dir, ['ls-remote', remote, `refs/heads/${branch}`], 20000);
+  const sha = listing?.split(/\r?\n/).map(l => l.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0];
+  return !!sha && commitsSaved(dir, [sha]);
+}
+
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
@@ -2562,17 +2593,22 @@ function gitDecision(args, cwd, envRepo = false) {
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    if (rest[0] === 'move' || (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f'))))) return WORKTREE_REASON;
+    if (rest[0] === 'move') return WORKTREE_REASON;
+    if (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f')))) {
+      // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
+      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+      return target && existsSync(target) && workingCopySaved(target) ? null : needSave(WORKTREE_REASON, target);
+    }
     return null;
   }
   if (sub === 'branch') {
     const deleting = flags.some(f => f === '--delete' || (SHORT_FLAGS(f) && /[dD]/.test(f)));
     if (!deleting || flags.some(f => f === '--remotes' || (SHORT_FLAGS(f) && f.includes('r')))) return null; // -r: tracking refs only
-    return plain.some(name => localBranchAtRisk(dir, name)) ? BRANCH_REASON : null;
+    return plain.some(name => localBranchAtRisk(dir, name) && !branchSaved(dir, name)) ? needSave(BRANCH_REASON, dir) : null;
   }
   if (sub === 'update-ref' && rest.includes('-d')) {
     const ref = plain[0] ?? '';
-    return ref.startsWith('refs/heads/') && localBranchAtRisk(dir, ref) ? BRANCH_REASON : null;
+    return ref.startsWith('refs/heads/') && localBranchAtRisk(dir, ref) && !branchSaved(dir, ref) ? needSave(BRANCH_REASON, dir) : null;
   }
   if (sub === 'push') {
     const deleting = flags.some(f => f === '--delete' || f === '-d');
@@ -2581,12 +2617,13 @@ function gitDecision(args, cwd, envRepo = false) {
     const [remote, ...refs] = plain;
     const branches = deleting ? refs : colon.map(a => a.slice(1));
     if (!branches.length) return null;
-    return branches.some(b => remoteBranchAtRisk(dir, remote, b)) ? BRANCH_REASON : null;
+    return branches.some(b => remoteBranchAtRisk(dir, remote, b) && !remoteBranchSaved(dir, remote, b)) ? needSave(BRANCH_REASON, dir) : null;
   }
   if (sub === 'clean') {
     if (!flags.some(f => f === '--force' || (SHORT_FLAGS(f) && f.includes('f')))) return null;
     if (!dir) return DISCARD_REASON;
     if (notAGitRepo(dir)) return null;
+    const ignoredToo = rest.some(a => SHORT_FLAGS(a) && /[xX]/.test(a)); // ignored files are not in a save
     const dry = ['clean', '-n'];
     for (let k = 0; k < rest.length; k++) {
       const a = rest[k];
@@ -2597,19 +2634,19 @@ function gitDecision(args, cwd, envRepo = false) {
       dry.push(a);
     }
     const out = gitRead(dir, dry); // dry run: lists exactly what clean would remove
-    return out === null || out.trim() !== '' ? DISCARD_REASON : null;
+    return out === null || out.trim() !== '' ? (!ignoredToo && workingCopySaved(dir) ? null : needSave(DISCARD_REASON, dir)) : null;
   }
   if (sub === 'reset') {
     if (!rest.includes('--hard')) return null;
     if (!dir) return DISCARD_REASON;
     if (notAGitRepo(dir)) return null;
     const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no']);
-    return status === null || status.trim() !== '' ? DISCARD_REASON : null;
+    return status === null || status.trim() !== '' ? (workingCopySaved(dir) ? null : needSave(DISCARD_REASON, dir)) : null;
   }
   if (sub === 'checkout') {
     const dash = rest.indexOf('--');
     const specs = dash >= 0 ? rest.slice(dash + 1) : (plain.length && plain.every(a => a === '.' || a === ':/') ? plain : null);
-    return specs?.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
+    return specs?.length && pathspecDiscards(dir, specs) && !workingCopySaved(dir) ? needSave(DISCARD_REASON, dir) : null;
   }
   if (sub === 'restore') {
     if (rest.some(a => a === '--staged' || a === '-S') && !rest.some(a => a === '--worktree' || a === '-W')) return null;
@@ -2620,7 +2657,7 @@ function gitDecision(args, cwd, envRepo = false) {
       if (a.startsWith('-')) continue;
       specs.push(a);
     }
-    return specs.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
+    return specs.length && pathspecDiscards(dir, specs) && !workingCopySaved(dir) ? needSave(DISCARD_REASON, dir) : null;
   }
   return null;
 }
