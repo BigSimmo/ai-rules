@@ -22,12 +22,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
-APPROVE_RE = re.compile(r"^REVIEW(?:ER)?: APPROVE ([0-9a-fA-F]{7,40})(?:[ \t].*)?$")
+# A verdict line: `REVIEW: APPROVE <sha>` or `REVIEW: CHANGES <sha>` (`REVIEWER:` also accepted), starting in column 0.
+# The sha must not run on into more hex. What follows the sha is checked by _clean_note() for APPROVE.
+VERDICT_RE = re.compile(r"^REVIEW(?:ER)?: (APPROVE|CHANGES) ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])(.*)$")
+# Text after an approving sha is allowed only as one short parenthesised note, e.g. `(claude-duet, all findings
+# fixed)`. A note that could attach a condition, retract the approval or carry another verdict turns the line into a
+# hold (it blocks, like CHANGES). Josh, 20 Dec 2026: an approval with conditions attached must not count.
+NOTE_RE = re.compile(r"[ \t]+\(([^()]{1,120})\)")
+NOTE_REFUSE_RE = re.compile(
+    r"review(?:er)?\s*:|\bchanges\b|n't\b|\b(?:once|after|when|whenever|if|unless|until|till|pending|provided|"
+    r"providing|assuming|assume|but|except|excepting|subject\s+to|conditional|conditionally|conditions?|only|not|no|"
+    r"yet|before|later|however|though|although|need|needs|must|should|todo|tbd|wip|hold|wait|blocker|blocking)\b",
+    re.I)
+FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})")
 # Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
 # reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
 # F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
 AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
+# `REVIEWER: APPROVE` / `REVIEWER: CHANGES` on their own are verdict words, never a reviewer's name.
+NOT_REVIEWER_NAMES = frozenset({"approve", "changes"})
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
@@ -79,12 +93,58 @@ def protected_paths(files: list[str]) -> list[str]:
     return sorted(hit)
 
 
+def visible_lines(body: str) -> list[str]:
+    """Lines outside fenced code blocks, with only trailing whitespace removed (indented lines stay indented).
+
+    A fence opens on any line starting (after any spaces) with three or more backticks or tildes, and closes only on a
+    line of the same character, at least as long, indented at most three spaces, with nothing else on it. An
+    unclosed fence hides the rest of the comment (fail closed).
+    """
+    out: list[str] = []
+    fence: tuple[str, int] | None = None
+    for raw in (body or "").replace("\r", "").split("\n"):
+        line = raw.rstrip()
+        m = FENCE_RE.match(line)
+        if fence is None:
+            if m:
+                fence = (m.group(2)[0], len(m.group(2)))
+                continue
+            out.append(line)
+        elif (m and len(m.group(1)) <= 3 and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1]
+              and line.strip() == m.group(2)):
+            fence = None
+    return out
+
+
+def _clean_note(rest: str) -> bool:
+    """True when the text after an approving sha is empty or one short, unconditional parenthesised note."""
+    if rest == "":
+        return True
+    m = NOTE_RE.fullmatch(rest)
+    return bool(m) and not NOTE_REFUSE_RE.search(m.group(1))
+
+
+def parse_verdicts(body: str) -> list[tuple[str, str]]:
+    """Every verdict line in a comment as (verdict, lowercased sha); verdict is `approve` or `changes`.
+
+    Only column-0 lines outside fenced code count. An APPROVE line with any trailing text other than a clean note
+    (see _clean_note) is a conditional or doubtful approval and is reported as `changes`, so it blocks.
+    """
+    out: list[tuple[str, str]] = []
+    for line in visible_lines(body):
+        m = VERDICT_RE.fullmatch(line)
+        if not m:
+            continue
+        word, sha, rest = m.group(1), m.group(2).lower(), m.group(3)
+        out.append(("approve" if word == "APPROVE" and _clean_note(rest) else "changes", sha))
+    return out
+
+
 def parse_approval(body: str) -> str | None:
-    """A comment approves only if one whole line starts `REVIEW: APPROVE <hex sha>` (or `REVIEWER: APPROVE`); text after the sha is ignored. Returns the sha, lowercased."""
-    for line in (body or "").replace("\r", "").split("\n"):
-        m = APPROVE_RE.fullmatch(line.strip())
-        if m:
-            return m.group(1).lower()
+    """The sha of the first clean `REVIEW: APPROVE <sha>` line (lowercased), or None. See parse_verdicts."""
+    for verdict, sha in parse_verdicts(body):
+        if verdict == "approve":
+            return sha
     return None
 
 
@@ -97,27 +157,55 @@ def declared_agent(text: str, regex: re.Pattern) -> str | None:
     return m.group(1).lower() if m else None
 
 
-def approved_for_head(comments: list[dict], head: str, author: str | None,
-                      author_agent: str | None = None) -> bool:
-    """True only for a trusted `REVIEW: APPROVE <head>` from a different party than the PR author.
+def declared_reviewer(body: str) -> str | None:
+    """The first `REVIEWER: <name>` line outside fenced code, ignoring the verdict words approve and changes."""
+    for line in visible_lines(body):
+        m = REVIEWER_RE.fullmatch(line)
+        if m and m.group(1).lower() not in NOT_REVIEWER_NAMES:
+            return m.group(1).lower()
+    return None
 
-    Different login: accepted. Same login (the shared agent account): accepted only when the PR declares its
-    author agent, the comment declares a REVIEWER, and the two names differ. Anything else is self-approval.
+
+def review_state(comments: list[dict], head: str, author: str | None,
+                 author_agent: str | None = None) -> str:
+    """Return `changes`, `approved` or `none` for the current head.
+
+    Trusted comments are read in order. Each reviewer (login plus declared REVIEWER name) has one verdict for the head:
+    their latest comment with a verdict line for it. Within one comment, any CHANGES (or conditional approval) for the
+    head beats an approval. If any reviewer's latest verdict is CHANGES, the merge is blocked.
+
+    An approval counts only from a different party than the PR author. Different login: accepted. Same login (the
+    shared agent account): accepted only when the PR declares its author agent, the comment declares a REVIEWER, and
+    the two names differ. Anything else is self-approval.
     """
+    latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
         if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
             continue
         user = c.get("user") or {}
         if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
             continue
-        if not sha_matches(parse_approval(c.get("body", "")), head):
+        verdicts = {v for v, sha in parse_verdicts(c.get("body", "")) if sha_matches(sha, head)}
+        if not verdicts:
             continue
-        if author and (user.get("login") or "").lower() == author.lower():
-            reviewer = declared_agent(c.get("body", ""), REVIEWER_RE)
+        key = ((user.get("login") or "").lower(), declared_reviewer(c.get("body", "")))
+        latest[key] = "changes" if "changes" in verdicts else "approve"
+    if any(v == "changes" for v in latest.values()):
+        return "changes"
+    for (login, reviewer), verdict in latest.items():
+        if verdict != "approve":
+            continue
+        if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
                 continue
-        return True
-    return False
+        return "approved"
+    return "none"
+
+
+def approved_for_head(comments: list[dict], head: str, author: str | None,
+                      author_agent: str | None = None) -> bool:
+    """True only for an independent approval of the head with no standing CHANGES (see review_state)."""
+    return review_state(comments, head, author, author_agent) == "approved"
 
 
 def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
@@ -153,8 +241,11 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", f"label {HOLD_LABEL} present"
     if not (pr.get("user") or {}).get("login"):
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    if not approved_for_head(comments, head, (pr.get("user") or {}).get("login"),
-                             declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+    state = review_state(comments, head, (pr.get("user") or {}).get("login"),
+                         declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
+    if state == "changes":
+        return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
+    if state != "approved":
         return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
