@@ -20,6 +20,8 @@ During quiet hours (21:00–07:00 AWST), continue working and prepare drafts. Ho
 
 Send each job to where it can run. A job that needs the PC (local files, apps, mail, signed-in sessions) goes to a PC agent. Any other job goes to a cloud-run agent first whenever the PC is full or overloaded: all PC job slots taken, jobs waiting for a slot, or the PC's processor staying above 90%. Cloud-run agents, in order: OpenClaw Cloud once healthy, Claude Duet, Dot, Claude cloud threads, then Hermes Cloud. An agent launched by the PC worker counts as a PC agent until it runs off the PC. (Josh, 20 Dec 2026).
 
+Every new Paperclip task gets a project. Use Agent Ops when no better project fits. A task with no project is never offered to a worker and times out (found 20 Dec 2026).
+
 Give every phase a token and money estimate and stop for a check at 50% over either estimate. An estimate grants no spending authority. Give each phase gate one pass/fail test. Pause new feature builds until phase 1 passes. Park feature ideas and continue safety and hygiene work.
 
 ## Paperclip comments
