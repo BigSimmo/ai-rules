@@ -318,6 +318,8 @@ case "$HEALTH_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_HEALTH_TIMEOUT 
 case "$UNIT_BUDGET" in ""|*[!0-9]*) config_error "CLOUD_RULES_UNIT_BUDGET must be whole seconds" ;; esac
 case "$GIT_TIMEOUT" in ""|*[!0-9]*) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0" ;; *[1-9]*) ;;
   *) config_error "CLOUD_RULES_GIT_TIMEOUT must be whole seconds above 0 (0 would mean no limit)" ;; esac
+# bash arithmetic treats a leading zero as octal, so 0300 would become 192 and 008 would abort the check
+HEALTH_TIMEOUT=$((10#$HEALTH_TIMEOUT)); GIT_TIMEOUT=$((10#$GIT_TIMEOUT)); UNIT_BUDGET=$((10#$UNIT_BUDGET))
 [ $((HEALTH_TIMEOUT + GIT_TIMEOUT)) -le $((UNIT_BUDGET - 60)) ] \
   || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) + CLOUD_RULES_GIT_TIMEOUT ($GIT_TIMEOUT) must be at most CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
 py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$CANARY_MAX_WAIT_H" 2>/dev/null \
