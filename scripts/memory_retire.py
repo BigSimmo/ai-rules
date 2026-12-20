@@ -27,11 +27,17 @@ BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').r
 API_KEY_ENV = 'SUPERMEMORY_API_KEY'
 DEFAULT_NAMESPACE = 'josh_preferences'
 
-# TODO-verify: hooks-src/supermemory_hook.py and curated-memory/runtime/api_backend.py only use the
-# /ns/<ns>/document and /ns/<ns>/search routes; neither lists or forgets. The two routes below are the
-# publicly documented Supermemory v3 document routes (list = POST with containerTags; delete = DELETE by id).
-# Verify against a real account (dry run only needs LIST_PATH) before the first --apply.
-LIST_PATH = '/v3/documents/list'
+# Live fetch uses the memory-level list route (not the document list, whose items are documents and
+# made the dry run stop with "unexpected memory shape"). Source, Supermemory current API docs:
+#   https://supermemory.ai/docs/ingestion/document-operations  (POST /ns/{namespace}/list/{type},
+#   type = documents | chunks | memories; limit max 100, page, sort, order as query parameters)
+#   https://supermemory.ai/docs/llms.txt  (operations table)
+# Memory items carry {id, memory, ...}; pagination.totalPages / hasMore / nextCursor. Both the
+# {"memories": [...]} and {"items": [...]} envelopes are accepted; a documents payload is refused.
+LIST_PATH_TEMPLATE = '/ns/{namespace}/list/memories'
+LIST_PATH = LIST_PATH_TEMPLATE  # kept for callers/tests that match the route family
+# TODO-verify: the forget route below is still the older v3 document delete. The current docs list
+# DELETE /ns/{namespace}/memories (soft-delete facts by id); verify live before the first --apply.
 FORGET_METHOD = 'DELETE'
 FORGET_PATH_PREFIX = '/v3/documents/'
 # --apply stays refused until a live check confirms LIST_PATH returns memory-level ids in the asked
@@ -88,29 +94,56 @@ def default_http(method, path, body=None):
         raise RetireError(f'request failed: {type(exc).__name__}') from exc
 
 
+def _item_time(it):
+    system = it.get('system') if isinstance(it.get('system'), dict) else {}
+    return parse_time(it.get('createdAt') or it.get('created_at') or system.get('createdAt') or it.get('updatedAt'))
+
+
+def normalise_page(body, namespace):
+    """Normalise one memory-level list response into [{id, text, created}]. Refuses document-shaped payloads."""
+    if not isinstance(body, dict):
+        raise RetireError('list response is not an object')
+    items = None
+    for key in ('memories', 'items'):
+        if isinstance(body.get(key), list):
+            items = body[key]
+            break
+    if items is None or (not items and isinstance(body.get('documents'), list) and body['documents']):
+        if isinstance(body.get('documents'), list):
+            raise RetireError('list returned documents, not memory-level items: refusing (use the memories list route)')
+        raise RetireError('list response has no memories array')
+    out = []
+    for it in items:
+        if not isinstance(it, dict) or not it.get('id'):
+            raise RetireError('unexpected memory shape')
+        if 'memory' not in it and any(k in it for k in ('system', 'summary', 'title', 'docId', 'documentId')):
+            raise RetireError('list returned document-shaped items, not memory-level items: refusing')
+        text = next((it[k] for k in ('memory', 'content', 'text') if isinstance(it.get(k), str)), None)
+        if text is None:
+            raise RetireError('unexpected memory shape')
+        tags = it.get('containerTags', [it['containerTag']] if it.get('containerTag') else it.get('namespace'))
+        if isinstance(tags, str):
+            tags = [tags]
+        if tags is not None and (not isinstance(tags, list) or namespace not in tags):
+            raise RetireError('list returned an item outside the asked namespace: refusing')
+        out.append({'id': str(it['id']), 'text': text, 'created': _item_time(it)})
+    return out
+
+
 def fetch_memories(http, namespace):
-    """List every memory in the namespace. Any API problem raises (fail closed)."""
+    """List every memory in the namespace via the memory-level list route. Any API problem raises (fail closed)."""
     out, page = [], 1
+    path = LIST_PATH_TEMPLATE.format(namespace=namespace)
     while page <= MAX_PAGES:
-        status, body = http('POST', LIST_PATH, {
-            'containerTags': [namespace], 'limit': PAGE_SIZE, 'page': page, 'sort': 'createdAt', 'order': 'desc'})
+        status, body = http('POST', f'{path}?page={page}&limit={PAGE_SIZE}&sort=createdAt&order=desc', {})
         if status != 200 or not isinstance(body, dict):
             raise RetireError(f'list failed (HTTP {status})')
-        items = body.get('memories', body.get('documents'))
-        if not isinstance(items, list):
-            raise RetireError('list response has no memories array')
-        for it in items:
-            text = it.get('content', it.get('text')) if isinstance(it, dict) else None
-            if not isinstance(it, dict) or not it.get('id') or not isinstance(text, str):
-                raise RetireError('unexpected memory shape')
-            tags = it.get('containerTags', [it['containerTag']] if it.get('containerTag') else it.get('namespace'))
-            if isinstance(tags, str):
-                tags = [tags]
-            if not isinstance(tags, list) or namespace not in tags:
-                raise RetireError('list returned an item outside the asked namespace (or without one): refusing')
-            out.append({'id': str(it['id']), 'text': text, 'created': parse_time(it.get('createdAt') or it.get('created_at'))})
+        got = normalise_page(body, namespace)
+        out.extend(got)
         total = (body.get('pagination') or {}).get('totalPages', 1)
-        if page >= int(total or 1) or not items:
+        if page >= int(total or 1) or not got:
+            if len({m['id'] for m in out}) != len(out):
+                raise RetireError('duplicate ids in list')
             return out
         page += 1
     raise RetireError('too many pages')
