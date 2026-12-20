@@ -22,8 +22,8 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true
-# One run must outlast its health check, or systemd kills it mid-install. Keep this equal to
-# CLOUD_RULES_UNIT_BUDGET and at least CLOUD_RULES_HEALTH_TIMEOUT (default 120) + 180; the script refuses to
-# start (exit 78) when the health timeout is not below the budget minus 60.
+# One run must outlast its git fetch and health check, or systemd kills it mid-install. Keep this equal to
+# CLOUD_RULES_UNIT_BUDGET; the script refuses to start (exit 78) unless health timeout + git timeout is at
+# most the budget minus 60.
 Environment=CLOUD_RULES_UNIT_BUDGET=300
 TimeoutStartSec=300

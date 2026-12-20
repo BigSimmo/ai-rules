@@ -474,7 +474,8 @@ class PullTests(unittest.TestCase):
         self.assertEqual(timeout, budget)
         self.assertGreaterEqual(timeout, 120 + 180)  # default health timeout + 180
         self.publish()
-        for health, budget_env, code in (('120', None, 0), ('240', None, 78), ('239', None, 0), ('120', '180', 78), ('x', None, 78)):
+        # default git timeout is 120, so health 120 + git 120 equals budget 300 minus the 60 s margin
+        for health, budget_env, code in (('120', None, 0), ('121', None, 78), ('240', None, 78), ('119', None, 0), ('120', '180', 78), ('x', None, 78)):
             shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
             extra = {'CLOUD_RULES_HEALTH_TIMEOUT': health}
             if budget_env: extra['CLOUD_RULES_UNIT_BUDGET'] = budget_env
@@ -482,6 +483,15 @@ class PullTests(unittest.TestCase):
             if code == 78:
                 self.assertEqual(self.receipt()['status'], 'config-error'); self.assertFalse((self.target / 'core.md').exists())
                 self.assertFalse((self.state / 'clone').exists())
+
+    def test_unit_budget_counts_health_git_timeout_and_margin(self):
+        # health alone still fits the old check (120 < 300 - 60), but health + git + 60 does not
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_HEALTH_TIMEOUT='120', CLOUD_RULES_GIT_TIMEOUT='200', CLOUD_RULES_UNIT_BUDGET='300')
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'config-error')
+        self.assertFalse((self.target / 'core.md').exists()); self.assertFalse((self.state / 'clone').exists())
+        self.assertIn('GIT_TIMEOUT', r.stderr)
 
     def test_canary_ring_without_health_cmd_is_refused(self):
         self.publish()
