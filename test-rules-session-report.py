@@ -264,5 +264,28 @@ class SessionReportTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn('tok-wrong-synthetic', r.stderr + r.stdout)
 
 
+    # ---------------------------------------------------------------- PR 706 review follow-ups
+    def test_hook_exports_only_the_settings_it_needs_from_the_conf(self):
+        envlog = self.tmp / 'curl-env.log'; real = shutil.which('curl')
+        (self.bin / 'curl').write_text(f'#!/bin/bash\necho "stray=${{STRAY_SYNTHETIC_TOKEN:-unset}} url=${{RULES_REPORT_URL:-unset}}" >> "{envlog}"\n'
+                                       f'printf \'%s\\n\' "$@" >> "{self.argv_log}"\nexec "{real}" "$@"\n')
+        conf = self.hook_conf(STRAY_SYNTHETIC_TOKEN='stray-synthetic-value', CLOUD_RULES_STATE=str(self.state),
+                              RULES_LOADED_DIR=str(self.loaded))
+        r = self.run_hook(conf, CLOUD_RULES_STATE=str(self.tmp / 'not-this-one'), RULES_LOADED_DIR=str(self.tmp / 'nor-this'))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(len(REQUESTS), 1, r.stderr)  # conf paths reached the run
+        logged = envlog.read_text()
+        self.assertIn('stray=unset', logged); self.assertNotIn('stray-synthetic-value', logged)
+        self.assertIn(f'url={self.url}', logged)  # the needed settings are still exported
+        self.assertNotIn('stray-synthetic-value', r.stderr + r.stdout)
+
+    def test_group_or_world_readable_token_file_warns_without_the_value(self):
+        self.tokfile.chmod(0o644)
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(len(REQUESTS), 1)
+        self.assertIn('group- or world-readable', r.stderr); self.assertIn('644', r.stderr)
+        self.assertNotIn(TOKEN, r.stderr + r.stdout)
+        self.tokfile.chmod(0o600); REQUESTS.clear()
+        r = self.run_sh(); self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(len(REQUESTS), 1)
+        self.assertNotIn('group- or world-readable', r.stderr)
+
 if __name__ == '__main__':
     unittest.main()

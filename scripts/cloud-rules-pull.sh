@@ -52,7 +52,8 @@
 #   GITHUB_TOKEN_FILE        optional; file holding a read-only GitHub token, used as GITHUB_TOKEN when that is not set.
 #                            A missing, unreadable or empty file means unauthenticated (60 requests/hour) with a
 #                            log line that never shows the value. Content with a quote, backslash or newline is
-#                            refused (exit 78). Keep it 0600, owned by the pull user.
+#                            refused (exit 78). Keep it 0600, owned by the pull user; a group- or world-readable
+#                            file (this one or the canary token file) logs a warning, never the value.
 #   GITHUB_TOKEN             optional; passed to curl on stdin (-K -), never on the command line. A token containing
 #                            a quote, backslash or newline is refused (exit 78).
 # Exit codes: 0 ok/waiting, 1 refused / failed / rolled back / rollback-failed / canary overdue / receipt not
@@ -85,9 +86,17 @@ HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
 UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-300}"
 CANARY_MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_H:-6}"
 GIT_TIMEOUT="${CLOUD_RULES_GIT_TIMEOUT:-120}"
+# warn (never the value) when a token file can be read by its group or by everyone; the run goes on as before
+warn_token_file_mode() { # <setting name> <path>
+  local m; m="$(stat -c %a -- "$2" 2>/dev/null || stat -f %Lp -- "$2" 2>/dev/null)" || return 0
+  case "$m" in *[!0-7]*|"") return 0 ;; esac
+  [ $((8#$m & 8#044)) -eq 0 ] \
+    || echo "cloud-rules-pull: WARNING: $1 is group- or world-readable (mode $m); keep it 0600, owned by the user that reads it" >&2
+}
 # GITHUB_TOKEN_FILE: read once here; the value stays a shell-local variable (never exported, never logged)
 if [ -z "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_TOKEN_FILE:-}" ]; then
   if [ -f "$GITHUB_TOKEN_FILE" ] && [ -r "$GITHUB_TOKEN_FILE" ]; then
+    warn_token_file_mode GITHUB_TOKEN_FILE "$GITHUB_TOKEN_FILE"
     GITHUB_TOKEN="$(cat "$GITHUB_TOKEN_FILE")"
     [ -n "$GITHUB_TOKEN" ] || echo "cloud-rules-pull: GITHUB_TOKEN_FILE is empty; continuing unauthenticated" >&2
   else
@@ -101,7 +110,7 @@ RECEIPT="$STATE/receipt.json"
 MODE=pull; FORCE=0
 case "${1:-}" in
   "") ;; --force-reinstall) FORCE=1 ;; --check) MODE=check ;; --status) MODE=status ;; --undo) MODE=undo ;; --resume) MODE=resume ;;
-  -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
   *) echo "unknown option: $1" >&2; exit 64 ;;
 esac
 
@@ -299,6 +308,7 @@ config_error() { log "CONFIG ERROR: $*"; [ "$MODE" = check ] || write_receipt co
 canary_token_problem() { # prints a problem, or nothing when the token file is fine (or not used)
   [ -n "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ] || return 0
   [ -r "$CLOUD_RULES_CANARY_TOKEN_FILE" ] || { echo "canary token file is not readable"; return 0; }
+  warn_token_file_mode CLOUD_RULES_CANARY_TOKEN_FILE "$CLOUD_RULES_CANARY_TOKEN_FILE"
   local t; t="$(cat "$CLOUD_RULES_CANARY_TOKEN_FILE")"
   case "$t" in ""|*\"*|*\\*|*$'\n'*|*$'\r'*) echo "canary token is empty or contains a quote, backslash or newline" ;; esac
 }
