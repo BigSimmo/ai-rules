@@ -69,6 +69,8 @@ def load_questions(path) -> list[dict]:
             raise ValueError(f'question {qid}: stale_markers must be a list of strings')
         if not str(q.get('source') or '').strip():
             raise ValueError(f'question {qid}: source is required')
+        if 'lane' in q and q['lane'] not in ('personal', 'work', 'projects', 'system'):
+            raise ValueError(f'question {qid}: lane must be personal, work, projects or system')
         if pf is not None:
             blob = json.dumps(q, ensure_ascii=False)
             res = pf.check_core_content(blob)
