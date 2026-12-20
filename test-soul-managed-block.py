@@ -1,0 +1,112 @@
+"""Offline tests for scripts/soul-managed-block.py: managed-block write into SOUL.md with dry-run, backup and undo."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PY = ROOT / 'scripts' / 'soul-managed-block.py'
+BEGIN = '<!-- BEGIN ai-rules managed block -->'
+END = '<!-- END ai-rules managed block -->'
+
+
+class SoulTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.soul = self.tmp / 'SOUL.md'
+        self.src = self.tmp / 'core.md'
+        self.src.write_text('synthetic rule line 1\nsynthetic rule line 2\n')
+        self.head = '# Soul\nHand-written persona text.\n\n'
+        self.tail = '\n## After\nMore hand-written text, no trailing newline'
+        self.soul.write_text(f'{self.head}{BEGIN}\nold block text\n{END}{self.tail}')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_py(self, *args):
+        return subprocess.run([sys.executable, '-I', str(PY), *args], capture_output=True, text=True, timeout=30)
+
+    def apply(self, *extra):
+        return self.run_py('--soul', str(self.soul), '--source', str(self.src), *extra)
+
+    def backups(self):
+        return sorted(self.tmp.glob('SOUL.md.ai-rules-bak-*'))
+
+    def test_only_the_block_changes_and_the_rest_is_byte_identical(self):
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        want = f'{self.head}{BEGIN}\nsynthetic rule line 1\nsynthetic rule line 2\n{END}{self.tail}'
+        self.assertEqual(self.soul.read_text(), want)
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_dry_run_writes_nothing(self):
+        before = self.soul.read_bytes()
+        r = self.apply('--dry-run'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('would change', r.stdout)
+        self.assertEqual(self.soul.read_bytes(), before); self.assertEqual(self.backups(), [])
+
+    def test_second_apply_is_unchanged_and_makes_no_backup(self):
+        self.apply(); n = len(self.backups()); mtime = self.soul.stat().st_mtime_ns
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('unchanged', r.stdout)
+        self.assertEqual(len(self.backups()), n); self.assertEqual(self.soul.stat().st_mtime_ns, mtime)
+
+    def test_undo_restores_the_previous_file_and_steps_back(self):
+        original = self.soul.read_bytes()
+        self.apply(); self.src.write_text('synthetic rule v2\n'); self.apply()
+        self.assertEqual(len(self.backups()), 2)
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('synthetic rule line 1', self.soul.read_text())
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_bytes(), original)
+        r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 66, r.stderr)
+
+    def test_missing_markers_are_refused_unless_append_is_asked_for(self):
+        self.soul.write_text('# Soul\nno markers here\n')
+        before = self.soul.read_bytes()
+        r = self.apply(); self.assertEqual(r.returncode, 3, r.stderr); self.assertEqual(self.soul.read_bytes(), before)
+        r = self.apply('--append-if-missing'); self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.soul.read_text()
+        self.assertTrue(text.startswith('# Soul\nno markers here\n')); self.assertEqual(text.count(BEGIN), 1)
+        self.assertIn('synthetic rule line 2', text)
+
+    def test_broken_marker_layouts_are_refused_untouched(self):
+        for label, text in (('two begins', f'{BEGIN}\na\n{BEGIN}\nb\n{END}\n'), ('end first', f'{END}\n{BEGIN}\n'),
+                            ('begin only', f'x\n{BEGIN}\ny\n'), ('end only', f'x\n{END}\n'), ('two blocks', f'{BEGIN}\n{END}\n{BEGIN}\n{END}\n')):
+            self.soul.write_text(text); before = self.soul.read_bytes()
+            r = self.apply('--append-if-missing'); self.assertEqual(r.returncode, 1, (label, r.stderr))
+            self.assertEqual(self.soul.read_bytes(), before, label); self.assertEqual(self.backups(), [], label)
+
+    def test_source_that_would_break_the_markers_or_is_empty_is_refused(self):
+        before = self.soul.read_bytes()
+        for label, text in (('has end marker', f'x\n{END}\n'), ('has begin marker', f'{BEGIN}\n'), ('empty', ''), ('blank', '\n\n')):
+            self.src.write_text(text)
+            r = self.apply(); self.assertEqual(r.returncode, 1, (label, r.stderr)); self.assertEqual(self.soul.read_bytes(), before, label)
+        r = self.run_py('--soul', str(self.soul), '--source', str(self.tmp / 'missing.md')); self.assertEqual(r.returncode, 1)
+
+    def test_file_mode_is_kept_and_a_symlinked_soul_is_followed(self):
+        self.soul.chmod(0o640); self.apply(); self.assertEqual(self.soul.stat().st_mode & 0o777, 0o640)
+        real = self.tmp / 'real.md'; real.write_text(f'{BEGIN}\nold\n{END}\n')
+        link = self.tmp / 'link.md'; link.symlink_to(real)
+        r = self.run_py('--soul', str(link), '--source', str(self.src)); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(link.is_symlink()); self.assertIn('synthetic rule line 1', real.read_text())
+
+    def test_crlf_files_keep_their_line_endings_outside_the_block(self):
+        self.soul.write_bytes(f'# Soul\r\n{BEGIN}\r\nold\r\n{END}\r\nafter\r\n'.encode())
+        r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
+        data = self.soul.read_bytes()
+        self.assertTrue(data.startswith(b'# Soul\r\n')); self.assertTrue(data.endswith(f'{END}\r\nafter\r\n'.encode()))
+
+    def test_only_the_newest_ten_backups_are_kept(self):
+        for i in range(13):
+            self.src.write_text(f'synthetic rule {i}\n'); self.apply()
+        self.assertEqual(len(self.backups()), 10)
+
+    def test_missing_soul_file_is_refused_not_created(self):
+        r = self.run_py('--soul', str(self.tmp / 'nope.md'), '--source', str(self.src)); self.assertEqual(r.returncode, 1)
+        self.assertFalse((self.tmp / 'nope.md').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

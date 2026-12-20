@@ -3,6 +3,7 @@
 # Hashes the loaded rule files, reads the commit/status/hold from the pull receipt, and POSTs one
 # session report to the Edge Hub check-in endpoint. Needs only bash, curl and python3.
 #
+#   rules-session-report.sh --hook      session-start hook mode, see below
 #   rules-session-report.sh [--url URL] [--token-file FILE] [--host NAME] [--state DIR] [--dir DIR]
 #                           [--session-started UTC]
 #
@@ -17,10 +18,26 @@
 #                            so the hub can tell whether the session loaded the rules after the last install.
 # The loaded rules are hashed with the cloud-rules-manifest.py installed with them ($RULES_LOADED_DIR/scripts/),
 # falling back to this checkout's copy only when the loaded dir has none.
+# Hook mode (--hook): for an agent's own session-start hook or per-session job, so the report comes from a live
+#   session. Reads RULES_REPORT_URL, RULES_REPORT_TOKEN_FILE (a path, never the token) and RULES_REPORT_HOST from
+#   $RULES_REPORT_CONF (default /etc/ai-rules-cloud/report.conf, sourced as shell, optional), sets the session start to
+#   now, gives the report 45 s, and ALWAYS exits 0 so a hub or network fault never blocks the agent's session.
+#   Failures are logged ("session continues") and nothing is sent. Do not run it from a timer outside an agent session.
 # Exit: 0 report accepted (2xx); 2 receipt missing, unreadable or without a commit yet (nothing sent); 1 any other failure.
 set -uo pipefail
 
 log() { echo "rules-session-report: $*" >&2; }
+if [ "${1:-}" = --hook ]; then
+  shift
+  CONF="${RULES_REPORT_CONF:-/etc/ai-rules-cloud/report.conf}"
+  # shellcheck disable=SC1090
+  if [ -f "$CONF" ]; then set -a; . "$CONF"; set +a; else log "hook: no conf at $CONF; using the environment"; fi
+  [ -n "${RULES_SESSION_STARTED_UTC:-}" ] || RULES_SESSION_STARTED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  export RULES_SESSION_STARTED_UTC
+  timeout -k 5 45 bash "${BASH_SOURCE[0]}" "$@"; hrc=$?
+  [ "$hrc" = 0 ] || log "hook: report not sent (exit $hrc); session continues"
+  exit 0
+fi
 URL="${RULES_REPORT_URL:-}"; TOKEN_FILE="${RULES_REPORT_TOKEN_FILE:-}"; HOST="${RULES_REPORT_HOST:-}"
 STATE="${CLOUD_RULES_STATE:-/var/lib/ai-rules-cloud}"
 LOADED="${RULES_LOADED_DIR:-${CLOUD_RULES_TARGET_DIR:-/opt/ai-rules}}"
@@ -31,7 +48,7 @@ while [ $# -gt 0 ]; do
     --url) URL="${2:-}"; shift 2 ;; --token-file) TOKEN_FILE="${2:-}"; shift 2 ;; --host) HOST="${2:-}"; shift 2 ;;
     --state) STATE="${2:-}"; shift 2 ;; --dir) LOADED="${2:-}"; shift 2 ;;
     --session-started) STARTED="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n "2,27p" "$0"; exit 0 ;;
     *) log "unknown option: $1"; exit 1 ;;
   esac
 done

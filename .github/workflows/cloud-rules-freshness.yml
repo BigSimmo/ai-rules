@@ -33,6 +33,7 @@ jobs:
         run: |
           python -B test-cloud-rules-pull.py
           python -B test-rules-session-report.py
+          python -B test-soul-managed-block.py
           python -B test-rules-fleet-check.py
           python -B test-public-rules.py
           python -B test-freshness-paths.py

@@ -225,5 +225,44 @@ class SessionReportTests(unittest.TestCase):
         self.assertEqual(REQUESTS, [])
 
 
+    # ---------------------------------------------------------------- JOSA-1331 (a): session-start hook mode
+    def hook_conf(self, **kv):
+        conf = self.tmp / 'report.conf'
+        lines = {'RULES_REPORT_URL': self.url, 'RULES_REPORT_TOKEN_FILE': str(self.tokfile), 'RULES_REPORT_HOST': 'test-host'}
+        lines.update(kv)
+        conf.write_text(''.join(f'{k}={v}\n' for k, v in lines.items())); return conf
+
+    def run_hook(self, conf, **extra):
+        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', RULES_REPORT_ALLOW_HTTP='1', RULES_REPORT_CONF=str(conf),
+                   CLOUD_RULES_STATE=str(self.state), RULES_LOADED_DIR=str(self.loaded))
+        for k in ('RULES_REPORT_URL', 'RULES_REPORT_TOKEN_FILE', 'RULES_REPORT_HOST'):
+            env.pop(k, None)
+        env.update(extra)
+        return subprocess.run(['bash', str(SH), '--hook'], capture_output=True, text=True, env=env, timeout=60)
+
+    def test_hook_reads_the_conf_and_sends_a_session_start_time(self):
+        r = self.run_hook(self.hook_conf()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(REQUESTS), 1)
+        body = json.loads(REQUESTS[0]['body'])
+        self.assertEqual(body['source'], 'session'); self.assertEqual(body['host'], 'test-host')
+        self.assertRegex(body['session_started_utc'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+        self.assertNotIn(TOKEN, r.stderr + r.stdout); self.assertNotIn(TOKEN, self.argv_log.read_text())
+
+    def test_hook_never_fails_the_session(self):
+        for label, kw in (('no receipt', {'CLOUD_RULES_STATE': str(self.tmp / 'nostate')}),
+                          ('no conf', {'RULES_REPORT_CONF': str(self.tmp / 'missing.conf')})):
+            r = self.run_hook(self.hook_conf(), **kw)
+            self.assertEqual(r.returncode, 0, (label, r.stderr)); self.assertIn('session continues', r.stderr, label)
+        bad = self.tmp / 'badtok'; bad.write_text('bad"token')
+        r = self.run_hook(self.hook_conf(RULES_REPORT_TOKEN_FILE=str(bad))); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(REQUESTS, [])  # nothing was sent in any failing case
+        self.assertNotIn('bad"token', r.stderr)
+
+    def test_hook_does_not_leak_a_hub_rejection_token(self):
+        wrong = self.tmp / 'wrongtok'; wrong.write_text('tok-wrong-synthetic\n')
+        r = self.run_hook(self.hook_conf(RULES_REPORT_TOKEN_FILE=str(wrong)))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn('tok-wrong-synthetic', r.stderr + r.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

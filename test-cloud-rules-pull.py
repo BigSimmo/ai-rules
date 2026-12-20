@@ -100,7 +100,9 @@ class PullTests(unittest.TestCase):
 
     def env_for(self, **extra):
         extra = dict({'CLOUD_RULES_CANARY_ALLOW_HTTP': '1'}, **extra)
-        return dict(os.environ, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
+        # an ambient GITHUB_TOKEN/GITHUB_TOKEN_FILE (some hosts inject one) must not leak into the tests
+        base = {k: v for k, v in os.environ.items() if k not in ('GITHUB_TOKEN', 'GITHUB_TOKEN_FILE')}
+        return dict(base, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
                     CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
                     CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
 
@@ -833,6 +835,61 @@ class PullTests(unittest.TestCase):
         r = self.run_sh(CLOUD_RULES_TARGETS=str(targets)); self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(self.receipt()['status'], 'refused')
         self.assertFalse((self.tmp / 'elsewhere').exists()); self.assertEqual(len(list(self.state.glob('backups/s*'))), before)
+
+
+    # ---------------------------------------------------------------- JOSA-1331 (c): GITHUB_TOKEN_FILE
+    def _curl_spy(self):
+        bindir = self.tmp / 'bin'; bindir.mkdir(exist_ok=True); log = self.tmp / 'curl.args'
+        (bindir / 'curl').write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {log}\nexec {shutil.which('curl')} \"$@\"\n")
+        (bindir / 'curl').chmod(0o755)
+        return f"{bindir}{os.pathsep}{os.environ['PATH']}", log
+
+    def test_github_token_file_authenticates_and_never_reaches_argv_or_logs(self):
+        self.publish(); STUB['__auth'] = 'Bearer ghp_synthetic_file_456'
+        tok = self.tmp / 'ghtoken'; tok.write_text('ghp_synthetic_file_456\n'); tok.chmod(0o600)
+        path, log = self._curl_spy()
+        r = self.run_sh(PATH=path, GITHUB_TOKEN_FILE=str(tok)); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'installed')  # the API stub demanded the header
+        self.assertIn('-K', log.read_text().split())
+        for text in (log.read_text(), r.stderr, r.stdout, (self.state / 'receipt.json').read_text()):
+            self.assertNotIn('ghp_synthetic_file_456', text)
+
+    def test_github_token_file_missing_or_empty_falls_back_to_unauthenticated(self):
+        self.publish()  # the stub demands no header here, so an unauthenticated run installs
+        for label, make in (('missing', lambda: self.tmp / 'nope'), ('empty', lambda: (self.tmp / 'empty').write_text('') or self.tmp / 'empty')):
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            r = self.run_sh(GITHUB_TOKEN_FILE=str(make())); self.assertEqual(r.returncode, 0, (label, r.stderr))
+            self.assertEqual(self.receipt()['status'], 'installed', label)
+            self.assertIn('unauthenticated', r.stderr, label)
+
+    def test_github_token_file_with_unsafe_content_is_a_config_error_and_not_echoed(self):
+        self.publish()
+        for label, text in (('quote', 'ghp_synth"etic_789'), ('backslash', 'ghp_synth\\etic_789'), ('multiline', 'ghp_synthetic_789\nsecond')):
+            tok = self.tmp / 'bad'; tok.write_text(text)
+            r = self.run_sh(GITHUB_TOKEN_FILE=str(tok)); self.assertEqual(r.returncode, 78, (label, r.stderr))
+            self.assertNotIn('synth', r.stderr + r.stdout, label)
+
+    def test_github_token_env_wins_over_token_file(self):
+        self.publish(); STUB['__auth'] = 'Bearer ghp_synthetic_env_111'
+        tok = self.tmp / 'ghtoken'; tok.write_text('ghp_synthetic_file_222\n')
+        r = self.run_sh(GITHUB_TOKEN='ghp_synthetic_env_111', GITHUB_TOKEN_FILE=str(tok))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'installed')
+
+    def test_health_command_does_not_see_the_token_file_setting(self):
+        self.publish(); self.run_sh(); self.v2()
+        tok = self.tmp / 'ghtoken'; tok.write_text('ghp_synthetic_file_333\n')
+        r = self.run_sh(GITHUB_TOKEN_FILE=str(tok), CLOUD_RULES_HEALTH_CMD=f'echo "[${{GITHUB_TOKEN_FILE:-}}][${{GITHUB_TOKEN:-}}]" > {self.tmp}/h.out')
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual((self.tmp / 'h.out').read_text().strip(), '[][]')
+
+    # ---------------------------------------------------------------- JOSA-1331 (d): canary 401 hint
+    def test_canary_http_error_without_a_token_file_says_to_set_one(self):
+        self.publish(); self.set_canary(crm.build(self.work)['manifest_sha256']); CANARY_STUB['require_auth'] = 'Bearer synthetic-canary'
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertIn('CLOUD_RULES_CANARY_TOKEN_FILE', self.receipt()['last_error'])
+        tok = self.tmp / 'ctok'; tok.write_text('synthetic-canary\n'); tok.chmod(0o600)
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok))); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn('synthetic-canary', r.stderr)
 
 
 if __name__ == '__main__':

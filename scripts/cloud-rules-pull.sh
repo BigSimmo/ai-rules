@@ -49,6 +49,10 @@
 #   CLOUD_RULES_SOAK_MINUTES minutes the canary must hold the same manifest before RING=main installs (default 30),
 #                            measured on the canary's own clock as checked_utc - installed_utc; the clock
 #                            difference between the two hosts is logged
+#   GITHUB_TOKEN_FILE        optional; file holding a read-only GitHub token, used as GITHUB_TOKEN when that is not set.
+#                            A missing, unreadable or empty file means unauthenticated (60 requests/hour) with a
+#                            log line that never shows the value. Content with a quote, backslash or newline is
+#                            refused (exit 78). Keep it 0600, owned by the pull user.
 #   GITHUB_TOKEN             optional; passed to curl on stdin (-K -), never on the command line. A token containing
 #                            a quote, backslash or newline is refused (exit 78).
 # Exit codes: 0 ok/waiting, 1 refused / failed / rolled back / rollback-failed / canary overdue / receipt not
@@ -81,6 +85,15 @@ HEALTH_TIMEOUT="${CLOUD_RULES_HEALTH_TIMEOUT:-120}"
 UNIT_BUDGET="${CLOUD_RULES_UNIT_BUDGET:-300}"
 CANARY_MAX_WAIT_H="${CLOUD_RULES_CANARY_MAX_WAIT_H:-6}"
 GIT_TIMEOUT="${CLOUD_RULES_GIT_TIMEOUT:-120}"
+# GITHUB_TOKEN_FILE: read once here; the value stays a shell-local variable (never exported, never logged)
+if [ -z "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_TOKEN_FILE:-}" ]; then
+  if [ -f "$GITHUB_TOKEN_FILE" ] && [ -r "$GITHUB_TOKEN_FILE" ]; then
+    GITHUB_TOKEN="$(cat "$GITHUB_TOKEN_FILE")"
+    [ -n "$GITHUB_TOKEN" ] || echo "cloud-rules-pull: GITHUB_TOKEN_FILE is empty; continuing unauthenticated" >&2
+  else
+    echo "cloud-rules-pull: GITHUB_TOKEN_FILE is missing or unreadable; continuing unauthenticated" >&2
+  fi
+fi
 # a trailing slash (/opt/ai-rules/) would make destinations like /opt/ai-rules//core.md
 while [ "${TARGET_DIR%/}" != "$TARGET_DIR" ] && [ -n "${TARGET_DIR%/}" ]; do TARGET_DIR="${TARGET_DIR%/}"; done
 CLONE="$STATE/clone"
@@ -473,7 +486,10 @@ PY
   # the token goes to curl on stdin as a config line, so it never appears in argv or logs
   { [ -n "${_CANARY_TOK:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$_CANARY_TOK" || :; } \
     | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
-    || { unset _CANARY_TOK; canary_wait "canary status URL unreachable or failed"; }
+    || { crc=$?; unset _CANARY_TOK; hint=""
+         [ "$crc" = 22 ] && [ -z "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ] \
+           && hint=" (the URL answered with an HTTP error; if it needs a login, set CLOUD_RULES_CANARY_TOKEN_FILE)"
+         canary_wait "canary status URL unreachable or failed$hint"; }
   unset _CANARY_TOK
   CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" "$MAX_AGE_H" <<'PY'
 import datetime, json, math, sys
@@ -609,7 +625,7 @@ done < "$PLAN"
 # canary health check: a failing change rolls itself back. GITHUB_TOKEN is not passed to it, and tokens in its
 # output are redacted before they reach the log or the receipt.
 if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
-  if ! env -u GITHUB_TOKEN CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
+  if ! env -u GITHUB_TOKEN -u GITHUB_TOKEN_FILE CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
        timeout -k 10 "$HEALTH_TIMEOUT" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
     why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(sed -E 's/(bearer)[[:space:]]+[^[:space:]]+/\1 [redacted]/gI; s/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' "$STAGE/health.log" | tail -c 300 | tr '\n"\\' '   ')"
     rollback_or_die "$BK" "$why"
