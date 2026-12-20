@@ -554,7 +554,40 @@ def load_hold_doc_ids(src: dict[str, Any]) -> set[str]:
     return ids
 
 
-GENERATION_NAME = re.compile(r"^\d{8}T\d{6}Z_[0-9A-Fa-f]+$")
+# <UTC time>_<hash>, optionally followed by a "-<suffix>" for a repaired build (e.g. ..._14835b0fce9d-textrepair-20261220).
+GENERATION_NAME = re.compile(r"^\d{8}T\d{6}Z_[0-9A-Fa-f]+(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?$")
+GENERATION_POINTER = "current_generation.json"
+# The pointer is written by the release gate (never by hand). The live file (checked on the PC 20 Dec 2026) is an object
+# with string keys generation_id, index_generation_id, corpus_dir, switched_at_utc, previous_generation_id,
+# previous_corpus_dir, note; corpus_dir holds the full path of the live folder (e.g. the -textrepair one). corpus_dir is
+# read first, then generation_id, then older/other shapes. A bare JSON string also works. Only the final path component
+# is used. previous_* keys are never read.
+GENERATION_POINTER_KEYS = ("corpus_dir", "generation_id", "generation", "current_generation", "version", "name", "dir",
+                           "folder", "path", "version_dir")
+
+
+def _pointer_generation_name(root: Path) -> str | None:
+    """The folder name <root>/current_generation.json points to, or None if the pointer file doesn't exist.
+    A pointer that exists but can't be read or names nothing usable stops the run (never guess past it)."""
+    f = root / GENERATION_POINTER
+    fi = _io(f)
+    if not (fi.exists() or fi.is_symlink()):
+        return None
+    if not fi.is_file():
+        raise FailClosed(f"{GENERATION_POINTER} exists but is not a readable file; nothing read")
+    try:
+        data = json.loads(_io(f).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise FailClosed(f"{GENERATION_POINTER} exists but can't be read as JSON; nothing read")
+    val = data if isinstance(data, str) else None
+    if isinstance(data, dict):
+        val = next((data[k] for k in GENERATION_POINTER_KEYS if isinstance(data.get(k), str) and data[k].strip()), None)
+    if not isinstance(val, str) or not val.strip():
+        raise FailClosed(f"{GENERATION_POINTER} doesn't name a generation folder; nothing read")
+    name = re.split(r"[\\/]", val.strip().rstrip("\\/"))[-1]
+    if name in ("", ".", "..") or ":" in name:
+        raise FailClosed(f"{GENERATION_POINTER} names an unusable folder; nothing read")
+    return name
 
 
 def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
@@ -568,7 +601,15 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
     store = src.get("store", "guidelines_catalog.sqlite")
     gdir = root / str(sub)
     gens = []
-    if _io(gdir).is_dir():
+    pointed = _pointer_generation_name(root)
+    if pointed is not None:
+        # The release-gated pointer is the source of truth (the live search server follows it). Fail closed if it is stale.
+        pd = gdir / pointed
+        if not (_io(pd).is_dir() and _io(pd / store).is_file()):
+            raise FailClosed(f"{GENERATION_POINTER} names generation {pointed!r}, which has no folder with a catalogue under "
+                             f"{sub!r}; nothing read")
+        gens = [pd]
+    elif _io(gdir).is_dir():
         gens = sorted((d for d in _io(gdir).iterdir()
                        if d.is_dir() and GENERATION_NAME.match(d.name) and (d / store).is_file()), key=lambda d: d.name)
     if not gens:
@@ -586,6 +627,25 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
 
 
 FREE_MONTHLY_TOKENS = 5_000_000
+# Absolute ceiling for any cap set by flag or env: the owner's one-off spend limit (A$55, about US$36) at roughly US$0.75 per
+# million tokens beyond the free 5M is about 48M tokens; stay under it. A cap above this is refused, never silently clamped.
+HARD_OWNER_TOKEN_CEILING = 45_000_000
+
+
+def env_token_cap(var: str, default: int = FREE_MONTHLY_TOKENS) -> int:
+    """Default for --max-tokens / --monthly-token-cap: the environment variable `var` if set, else `default` (5M)."""
+    raw = os.environ.get(var, "").strip().replace("_", "").replace(",", "")
+    if not raw:
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        raise FailClosed(f"{var} must be a whole number of tokens")
+    if v <= 0:
+        raise FailClosed(f"{var} must be positive")
+    return v
+
+
 PERTH = dt.timezone(dt.timedelta(hours=8))  # Australia/Perth has no daylight saving; avoids needing tzdata on Windows
 
 
@@ -619,7 +679,8 @@ def load_owner_approvals(src: dict[str, Any] | None = None, today: dt.date | Non
     except OSError:
         if optional:
             return {}
-        raise FailClosed("Owner-approved exception list can't be read (owner_approved_doc_ids_file); the run stops so the approved "
+        raise FailClosed(f"Owner-approved exception list can't be read ({Path(os.path.expandvars(str(f))).name} at the configured "
+                         "owner_approved_doc_ids_file path); the run stops so the approved "
                          "documents are not deleted. Create the file, or set owner_approvals_optional: true on the clinical source")
     today = today or dt.date.today()
     out: dict[str, dict[str, str]] = {}
@@ -1703,9 +1764,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
-    ap.add_argument("--max-tokens", type=int, default=FREE_MONTHLY_TOKENS, help="cost cap for one run (default 5M = the free monthly allowance; raise it only with josh's spend approval)")
-    ap.add_argument("--monthly-token-cap", type=int, default=FREE_MONTHLY_TOKENS,
-                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance)")
+    ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default 5M = the free monthly allowance, or env LIBRARY_SYNC_MAX_TOKENS; raise it only with josh's spend approval; never above the owner ceiling)")
+    ap.add_argument("--monthly-token-cap", type=int, default=None,
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above the owner ceiling)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
@@ -1715,6 +1776,17 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         ap.error(f"--workers must be 1 to {MAX_WORKERS}")
+    try:
+        if args.max_tokens is None:
+            args.max_tokens = env_token_cap("LIBRARY_SYNC_MAX_TOKENS")
+        if args.monthly_token_cap is None:
+            args.monthly_token_cap = env_token_cap("LIBRARY_SYNC_MONTHLY_TOKEN_CAP")
+    except FailClosed as e:
+        print(json.dumps({"ok": False, "fail_closed": str(e)}))
+        return 3
+    for flag, val in (("--max-tokens", args.max_tokens), ("--monthly-token-cap", args.monthly_token_cap)):
+        if not 1 <= val <= HARD_OWNER_TOKEN_CEILING:
+            ap.error(f"{flag} must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
