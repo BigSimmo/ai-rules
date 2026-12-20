@@ -18,6 +18,8 @@ Take assignments and record handoffs and proof in Paperclip. If Paperclip is una
 
 During quiet hours (21:00–07:00 AWST), continue working and prepare drafts. Hold outgoing messages to the owner until quiet hours end.
 
+Hermes Cloud owns cloud mail: it reads, files and drafts (WA Health stays draft-only). Dot is the backup once it passes a live test. Grok Bot and Antigravity are full workers on demand, with the same hard lines as every agent. When they have no credits they are "parked": health checks skip them and show no red. One tap wakes them. Grok Bot also reviews when awake. (Josh, 19 Dec 2026).
+
 Send each job to where it can run. A job that needs the PC (local files, apps, mail, signed-in sessions) goes to a PC agent. Any other job goes to a cloud-run agent first whenever the PC is full or overloaded: all PC job slots taken, jobs waiting for a slot, or the PC's processor staying above 90%. Cloud-run agents, in order: OpenClaw Cloud once healthy, Claude Duet, Dot, Claude cloud threads, then Hermes Cloud. An agent launched by the PC worker counts as a PC agent until it runs off the PC. (Josh, 20 Dec 2026).
 
 Every new Paperclip task gets a project. Use Agent Ops when no better project fits. A task with no project is never offered to a worker and times out (found 20 Dec 2026).
@@ -36,4 +38,4 @@ Use Google Drive as the default save location wherever existing privacy and stor
 
 ## Recovery
 
-Back up the state each agent needs every night and prove an isolated restore each month. A shared backup counts when its coverage and restore receipt are mapped to that agent. Run a recovery drill and prove rollback before any migration.
+Back up the state each agent needs every night and prove an isolated restore each month. A shared backup counts when its coverage and restore receipt are mapped to that agent. Run a recovery drill and prove rollback before any migration. Wipe any copy a restore test unlocked within a day of the test passing and keep only the report (Josh, 19 Dec 2026).
