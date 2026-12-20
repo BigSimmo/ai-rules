@@ -25,6 +25,10 @@ The Tray Node Mode alert uses two independent signals: the saved `EnableNodeMode
 
 These Windows tools reuse installed Python, Node, MarkItDown, GitHub authentication, the native OpenClaw identity and Windows Task Scheduler. The existing five-minute Windows watchdog monitors local relay, desktop task and Tailscale health. Hosted integration checks also have their existing daily 09:00 Perth alert task; the separate watchdog does not schedule them. No Gateway, daemon, memory writer or dependency is added. The local source is this directory; runtime copies belong under `C:/Users/joshs/Tools/OpenClaw/Integrations/workflows`.
 
+## Gateway ESTOP guard plugin
+
+`estop-guard-plugin/` is the hosted-gateway guard (its own README has the detail). Its `hardstops.mjs` and `patient-filter.mjs` are byte copies of the repository-root files and must be copied with `cloud-intake.mjs` when the folder is deployed; its test fails when they differ.
+
 ## Applying a hosted rules update
 
 Since 19 Dec 2026 (Josh, full autonomy) any agent applies a merged managed rules block to the hosted OpenClaw `SOUL.md` itself. No approval sentence is needed. Take a backup of the live file first, note the one-step undo (put the backup back), apply only the managed core block from the merged PR, then run the health check and read the file back. Tell Josh in one line what changed.
@@ -112,7 +116,7 @@ After an authorised policy change, run `node openclaw/model-policy.mjs` from the
 
 The check looks for the excluded provider in agent overrides. It cannot establish the route an agent selected. Successful failover and restart persistence require separate verification.
 
-The collector also reads health/configuration/plugin/skill metadata and checks retrieval of an existing synthetic fixture in `openclaw_josh` using existing Supermemory credits. It returns no memory content, raw errors, credentials, device payloads or configuration. Native scopes and pairings stay unchanged. The monitor expects Supermemory automatic capture and recall to be enabled. An explicitly disabled setting produces a failed setting check. Missing or malformed current metadata produces an unverified setting check. Automatic saving and per-turn skill selection remain unverified coverage gaps. Browser Handoff and hosted updater recovery are outside this check.
+The collector also reads health/configuration/plugin/skill metadata and checks retrieval of an existing synthetic fixture in `openclaw_josh` (read from the plugin's `namespace` setting, or the legacy `containerTag`, whose routes shut down 31 Dec 2026) using existing Supermemory credits. It returns no memory content, raw errors, credentials, device payloads or configuration. Native scopes and pairings stay unchanged. The monitor expects Supermemory automatic capture and recall to be enabled. An explicitly disabled setting produces a failed setting check. Missing or malformed current metadata produces an unverified setting check. Automatic saving and per-turn skill selection remain unverified coverage gaps. Browser Handoff and hosted updater recovery are outside this check.
 
 The sole recurring Windows watchdog is **Hermes-Always-On-Watchdog** (current user, Interactive/Limited, `Run-HiddenPs1.vbs` -> `watchdog.ps1`, 5-minute trigger), which checks `http://127.0.0.1:18889/healthz`, `OpenClaw Desktop After Gateway`, and `Tailscale` service and alerts via `notify-josh.ps1`. The existing `OpenClaw Integration Health Alerts` task separately checks hosted integrations daily at 09:00 Perth. The legacy `OpenClaw Phone Gateway Health` task remains disabled; it is not another active alert route. Read current check results on demand with `workflows.py alerts --status` and `workflows.py health`.
 
