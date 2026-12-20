@@ -55,6 +55,8 @@ class CoreFacts(unittest.TestCase):
         blocks = json.loads((ROOT / 'sync-contract.json').read_text('utf8'))['blocks']
         core_targets = {b['target'] for b in blocks if b['source'] in ('core.md', 'claude-core-import.md')}
         fact_targets = {b['target'] for b in blocks if b['source'] == 'core-facts.md'}
+        # OpenClaw Local's workspace file carries the core block only (optional row, seeded separately).
+        core_targets -= {b['target'] for b in blocks if b.get('optional')}
         self.assertTrue(core_targets)
         self.assertEqual(core_targets - fact_targets, set())
 

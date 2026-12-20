@@ -78,6 +78,11 @@ def snapshots(revision, filenames, include_history=True):
     return versions
 
 
+class Targets(dict):
+    """Target -> blocks, plus the targets the contract marks optional."""
+    optional = frozenset()
+
+
 def source(fetch):
     delivery.safe_path(REPO)
     revision = remote_head()
@@ -105,8 +110,12 @@ def source(fetch):
             raw = delivery.compose_core_section(raw, lambda: protected)
         if delivery.normal(raw) != delivery.normal(versions[filename][0].encode()):
             raise ValueError('generated source mismatch')
-    targets = defaultdict(dict)
+    targets = Targets()
+    optional = set()
     for row in contract:
+        targets.setdefault(row['target'], {})
+        if row.get('optional'):
+            optional.add(row['target'])
         desired, *older = versions[row['source']]
         if row['source']=='core.md':
             boundary = delivery.normal(protected).decode()
@@ -114,6 +123,7 @@ def source(fetch):
                 raise ValueError('missing owner boundaries')
             older = [s for s in older if boundary in s.replace('\r\n','\n')]
         targets[row['target']][row['name']] = (desired, older)
+    targets.optional = frozenset(optional)
     return revision, targets
 
 
@@ -121,6 +131,8 @@ def inspect(home, targets):
     findings, changes = {}, []
     for rel, blocks in targets.items():
         p = home/rel
+        if rel in getattr(targets, 'optional', ()) and not os.path.lexists(p):
+            continue  # absent optional target: skipped, not unavailable
         try:
             delivery.safe_path(p)
             if p.stat().st_nlink != 1:

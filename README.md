@@ -48,6 +48,7 @@ The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below pr
 | Codex (desktop and CLI) | `~/.codex/AGENTS.md` | Core, Codex's own notes, the subagent rule and the memory policy |
 | Antigravity / Gemini | `~/.gemini/GEMINI.md` and `~/.gemini/config/GEMINI.md` | The `collaboration-policy` skill holds `working-rules.md` on demand |
 | Hermes | `~/AppData/Local/hermes/SOUL.md` | Core, memory policy and the pinned `hermes-profile.md` block |
+| OpenClaw Local | `~/.openclaw/workspace/AGENTS.md` | Core block only. Optional row: a missing file is skipped (`skipped: file not found`); a present file must already hold the markers |
 | Copilot CLI, Grok CLI | Their own global files (listed in `sync-contract.json`) | Core only (Grok also gets the memory policy) |
 | OpenCode, Trae, Command Code | None | Retired on 14 Nov 2026: no longer synced, tracked or checked |
 | Chat apps (Claude, ChatGPT, Gemini on web or phone) | `chat-preferences.md`, pasted into settings | |

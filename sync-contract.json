@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 24,
+  "expected_block_count": 25,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -26,6 +26,12 @@
       "name": "josh-rules-core",
       "source": "core.md",
       "target": ".grok/rules/josh-shared-core.md"
+    },
+    {
+      "name": "josh-rules-core",
+      "source": "core.md",
+      "target": ".openclaw/workspace/AGENTS.md",
+      "optional": true
     },
     {
       "name": "josh-rules-reference",

@@ -74,6 +74,28 @@ class InstructionRefreshTests(unittest.TestCase):
         self.assertEqual(findings["AGENTS.md"]["josh-rules-reference"], "conflict")
         self.assertEqual(replacements, [])
 
+    def test_absent_optional_target_is_skipped(self):
+        targets = refresh.Targets({".openclaw/workspace/AGENTS.md": {"b": ("x\n", [])}})
+        targets.optional = frozenset({".openclaw/workspace/AGENTS.md"})
+        findings, changes = refresh.inspect(self.home, targets)
+        self.assertNotIn(".openclaw/workspace/AGENTS.md", findings)
+        self.assertEqual(changes, [])
+
+    def test_present_malformed_optional_target_is_flagged(self):
+        rel = ".openclaw/workspace/AGENTS.md"
+        path = self.home / rel
+        path.parent.mkdir(parents=True)
+        path.write_text("no markers here\n", encoding="utf-8")
+        targets = refresh.Targets({rel: {"b": ("x\n", [])}})
+        targets.optional = frozenset({rel})
+        findings, _ = refresh.inspect(self.home, targets)
+        self.assertEqual(findings[rel], {"b": "missing"})
+
+    def test_absent_required_target_is_still_unavailable(self):
+        targets = refresh.Targets({"AGENTS.md": {"b": ("x\n", [])}})
+        findings, _ = refresh.inspect(self.home, targets)
+        self.assertEqual(findings["AGENTS.md"], {"b": "unavailable"})
+
     def make_changes(self, *names):
         changes = []
         for name in names:
