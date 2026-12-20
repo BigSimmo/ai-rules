@@ -304,7 +304,7 @@ async function b3SafetyChecks(payload, command, cwd) {
       const so = await import(new URL('./second-opinion.mjs', import.meta.url).href);
       const inp = inputOf(norm);
       const recips = ['to', 'cc', 'bcc'].flatMap(k => (Array.isArray(inp[k]) ? inp[k] : typeof inp[k] === 'string' ? inp[k].split(/[;,]/) : [])).map(x => String(x).trim()).filter(Boolean);
-      const action = { tool: suffix, command: command ?? commandOf(norm), input: inp, fileTargets: targets, isRemove: isFileRemoveTool(suffix), deleteCount: patchDeleteCount(norm), recipients: sendTool ? recips : [] };
+      const action = { tool: String(env.tool_name || rawToolName || suffix), cwd: typeof cwd === 'string' ? cwd : '', command: command ?? commandOf(norm), input: inp, fileTargets: targets, isRemove: isFileRemoveTool(suffix), deleteCount: patchDeleteCount(norm), recipients: sendTool ? recips : [] };
       const actor = String(payload.agent_id ?? payload.agentId ?? process.env.SECOND_OPINION_ACTOR ?? process.env.AGENT_ID ?? '');
       const r = so.assessSecondOpinion({ action, triggers: findings.map(f => f.code), actor });
       if (r.needed && !r.ok) {

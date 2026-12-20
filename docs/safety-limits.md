@@ -34,14 +34,18 @@ Warn mode by default. An action needs a **second-opinion record** from a differe
 
 **The record** is a small JSON file `<dir>/<fingerprint>.<reviewer>.json` with `fingerprint`, `verdict` (`approve` or `reject`), `reviewer`, `actor`, `created_at` and `expires_at` (default 30 minutes, `ttl_minutes`). `<dir>` is `SECOND_OPINION_DIR`, else `secondOpinion.dir`, else `hermes/run/second-opinion` under the guard state area. It is valid only if the fingerprint matches, the verdict is approve, it has not expired, and the reviewer is not the acting agent. The acting agent id comes from the payload `agent_id`, else `SECOND_OPINION_ACTOR` or `AGENT_ID`.
 
-**The fingerprint** is the sha256 of the normalised action: lower-case tool name, whitespace-collapsed command and key-sorted arguments. Any change to the action gives a new fingerprint, so an approval cannot be reused for a different action.
+**The fingerprint** is the sha256 of the normalised action: lower-case full tool name (including the `mcp__<server>__` prefix), the exact command text (only leading/trailing whitespace trimmed and CRLF turned into LF, so spacing inside quotes and newlines between statements count), the working directory the guard saw, and key-sorted arguments. The same command in another folder, or the same tool on another MCP server, gets a different fingerprint. Any change to the action gives a new fingerprint, so an approval cannot be reused for a different action.
 
 **Helper** (reports never contain secrets or patient-like text; they use the existing audit-digest and patient-filter redaction):
 
 ```
-node scripts/second_opinion.mjs request [--tool NAME] [--actor ID] <command text>   # prints fingerprint + plain-English summary; writes nothing
+node scripts/second_opinion.mjs request [--tool FULL_NAME] [--cwd DIR] [--input-json JSON] [--actor ID] <command text>   # prints fingerprint + plain-English summary; writes nothing
 node scripts/second_opinion.mjs record --fingerprint <hex> --verdict approve|reject --reviewer <id> --actor <id>   # refuses reviewer == actor
 ```
+
+Normal route: the reviewer copies the fingerprint the guard printed and records against it; `request` is only for reproducing that fingerprint from the same tool name, cwd and input.
+
+Before enforce: `outside_address.internal_domains` ships empty, so in warn mode every outbound mail or message is flagged; fill it with the real internal domains first or enforce will block all sends needing a record. The reviewer identity is self-declared (a flag or env value, not proven), so enforce also needs real agent identity from the host first.
 
 Limits to know: the record store is honour-based (an agent that can write files could forge a record), so enforce is a speed bump and an audit trail, not a lock; the agent id is whatever the host supplies; an unknown actor id cannot be compared, so records still need a named reviewer. Tune the unusual kinds on a week of warn logs before enforcing. Tests: `node test-second-opinion.mjs`.
 

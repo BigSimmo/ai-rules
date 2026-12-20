@@ -31,11 +31,11 @@ try {
     assert.equal(secondOpinionMode({}, { secondOpinion: { mode: 'enforce' } }), 'enforce');
     assert.equal(secondOpinionMode({}, {}), 'warn');
   });
-  t('fingerprint is stable under spacing, key order and tool case; changes with the action', () => {
+  t('fingerprint is stable under outer whitespace, key order and tool case; changes with the action', () => {
     const a = actionFingerprint({ tool: 'Send_Message', command: '', input: { to: 'x', body: 'y' } });
     assert.equal(a, actionFingerprint({ tool: 'send_message', command: '  ', input: { body: 'y', to: 'x' } }));
     assert.notEqual(a, actionFingerprint({ tool: 'send_message', input: { to: 'z', body: 'y' } }));
-    assert.equal(actionFingerprint(act), actionFingerprint({ tool: 'bash', command: 'rm -rf build/ dist/' }));
+    assert.equal(actionFingerprint(act), actionFingerprint({ ...act, command: `  ${act.command}  ` }));
     assert.match(a, /^[0-9a-f]{64}$/);
     assert.equal(normalizeAction({ tool: 'bash', command: 'x', input: { command: 'x' } }).args.command, undefined);
   });
@@ -83,6 +83,24 @@ try {
     assert.ok(!miss.reason.includes('nothing-recorded'), 'reason must not echo command text');
     assert.equal(assessSecondOpinion({ action: { tool: 'bash', command: 'rm -rf x' }, env: { SECOND_OPINION_MODE: 'off', SECOND_OPINION_DIR: tmp } }).needed, false);
   });
+  t('fingerprint keeps exact command text, tool identity and cwd', () => {
+    const fp = a => actionFingerprint({ tool: 'bash', ...a });
+    assert.notEqual(fp({ command: 'chmod 600 "a  b"' }), fp({ command: 'chmod 600 "a b"' }));
+    assert.notEqual(fp({ command: 'echo a\necho b' }), fp({ command: 'echo a echo b' }));
+    assert.equal(fp({ command: '  echo a\r\necho b \n' }), fp({ command: 'echo a\necho b' }), 'only outer whitespace and CRLF are normalised');
+    assert.notEqual(fp({ command: 'x', cwd: '/repo/a' }), fp({ command: 'x', cwd: '/repo/b' }));
+    assert.equal(fp({ command: 'x', cwd: 'C:\\repo\\a\\' }), fp({ command: 'x', cwd: 'C:/repo/a' }));
+    const mcp = server => actionFingerprint({ tool: `mcp__${server}__set_variables`, input: { k: 'v' }, cwd: '/r' });
+    assert.notEqual(mcp('staging'), mcp('production'));
+  });
+  t('request reproduces the guard fingerprint from --tool, --cwd and --input-json', () => {
+    const l = [];
+    main(['request', '--tool', 'mcp__staging__set_variables', '--cwd', '/r', '--input-json', '{"k":"v"}'], {}, s => l.push(s));
+    assert.ok(l.join('\n').includes(actionFingerprint({ tool: 'mcp__staging__set_variables', cwd: '/r', input: { k: 'v' } })));
+    const l2 = [];
+    main(['request', '--tool', 'mcp__production__set_variables', '--cwd', '/r', '--input-json', '{"k":"v"}'], {}, s => l2.push(s));
+    assert.notEqual(l.join('\n').split('\n')[0], l2.join('\n').split('\n')[0]);
+  });
   t('assess: an existing B3 finding alone triggers it', () => {
     const r = assessSecondOpinion({ action: { tool: 'write', command: '' }, triggers: ['blast-radius-warn'], actor: 'agent-a', env: { SECOND_OPINION_DIR: tmp } });
     assert.ok(r.needed && r.triggers.includes('blast-radius-warn'));
@@ -128,6 +146,11 @@ try {
     writeRecord({ fingerprint: adapterFp, verdict: 'approve', reviewer: 'agent-b', actor: 'agent-a', dir: adapterDir });
     const r = run(big, { SECOND_OPINION_MODE: 'enforce' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
+  });
+  t('adapter fingerprint differs by cwd', () => {
+    const fpOf = cwd => /Fingerprint ([0-9a-f]{64})/.exec(run({ ...big, cwd }).stderr)[1];
+    assert.notEqual(fpOf('/work/one'), fpOf('/work/two'));
+    assert.equal(fpOf('/work/one'), fpOf('/work/one'));
   });
   t('adapter off and an ordinary call are silent', () => {
     assert.doesNotMatch(run(big, { SECOND_OPINION_MODE: 'off' }).stderr, /second-opinion/);

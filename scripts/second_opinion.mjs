@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // F92 helper. Usage:
-//   node scripts/second_opinion.mjs request [--tool NAME] [--actor ID] <command text>   (or --file action.json with {tool,command,input})
+//   Normal route: copy the fingerprint the guard printed and use it with `record`. To reproduce it from the action instead:
+//   node scripts/second_opinion.mjs request [--tool FULL_NAME] [--cwd DIR] [--input-json JSON] [--actor ID] <command text>   (or --file action.json with {tool,command,cwd,input})
+//   --tool is the full tool name (e.g. mcp__server__name); --cwd the working directory the guard saw.
 //   node scripts/second_opinion.mjs record --fingerprint HEX --verdict approve|reject --reviewer ID --actor ID [--ttl-minutes N] [--dir DIR]
 // request prints the fingerprint and a plain-English summary with secrets and patient-like text removed. It writes nothing.
 // record refuses reviewer == actor. Actor comes from --actor or env SECOND_OPINION_ACTOR / AGENT_ID.
@@ -34,7 +36,7 @@ export function main(argv = process.argv.slice(2), env = process.env, out = s =>
   if (cmd === 'request') {
     const action = flags.file
       ? JSON.parse(readFileSync(String(flags.file), 'utf8'))
-      : { tool: flags.tool || 'bash', command: rest.join(' '), input: {} };
+      : { tool: flags.tool || 'bash', command: rest.join(' '), cwd: typeof flags.cwd === 'string' ? flags.cwd : '', input: flags['input-json'] ? JSON.parse(String(flags['input-json'])) : {} };
     if (!action.command && !action.tool) throw new Error('give a command, or --file with {tool,command,input}');
     out(`fingerprint: ${actionFingerprint(action)}`);
     out(`summary: ${summarize(action)}`);
@@ -50,7 +52,7 @@ export function main(argv = process.argv.slice(2), env = process.env, out = s =>
     out(`file: ${file}`);
     return 0;
   }
-  out('usage: second_opinion.mjs request <command> | record --fingerprint HEX --verdict approve|reject --reviewer ID --actor ID');
+  out('usage: second_opinion.mjs request [--tool NAME] [--cwd DIR] [--input-json JSON] <command> | record --fingerprint HEX --verdict approve|reject --reviewer ID --actor ID');
   return 2;
 }
 

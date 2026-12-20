@@ -34,18 +34,22 @@ const stable = v => {
   return v;
 };
 
-// Normalised action: lower-case tool name, whitespace-collapsed command, key-sorted args (the command is not repeated in args).
-export function normalizeAction({ tool = '', command = '', input = {} } = {}) {
+// Normalised action: lower-case FULL tool name (including any mcp__<server>__ prefix, so mcp__staging__x and mcp__production__x differ),
+// the EXACT command text (only leading/trailing whitespace trimmed and CRLF turned into LF: inner spacing and newlines change what a
+// shell does, so they change the fingerprint), the working directory (backslashes to slashes, trailing slash dropped) and key-sorted args
+// (the command is not repeated in args).
+export function normalizeAction({ tool = '', command = '', input = {}, cwd = '' } = {}) {
   const args = input && typeof input === 'object' ? { ...input } : {};
   delete args.command;
-  return { tool: String(tool ?? '').trim().toLowerCase(), command: String(command ?? '').replace(/\s+/g, ' ').trim(), args: stable(args) };
+  const dir = String(cwd ?? '').trim().replace(/\\/g, '/').replace(/(.)\/+$/, '$1');
+  return { tool: String(tool ?? '').trim().toLowerCase(), command: String(command ?? '').replace(/\r\n?/g, '\n').trim(), cwd: dir, args: stable(args) };
 }
 
 export function actionFingerprint(action) {
   return createHash('sha256').update(JSON.stringify(normalizeAction(action))).digest('hex');
 }
 
-// Which configured unusual kinds this action is. action = { tool, command, fileTargets, isRemove, deleteCount, recipients }.
+// Which configured unusual kinds this action is. action = { tool, command, cwd, fileTargets, isRemove, deleteCount, recipients }.
 export function unusualKinds(action = {}, cfg = loadSafetyConfig()) {
   const kinds = secondOpinionConfig(cfg).unusual_kinds;
   const tool = String(action.tool ?? '').toLowerCase();
@@ -118,6 +122,6 @@ export function assessSecondOpinion({ action, triggers = [], actor = '', env = p
   if (!all.length) return { needed: false, mode, triggers: [] };
   const fingerprint = actionFingerprint(action);
   const v = findValidApproval(fingerprint, { actor, now, dir: recordsDir(env, cfg) });
-  const reason = v.ok ? '' : `Second opinion needed (${all.join(', ')}): ${v.why}. Fingerprint ${fingerprint}; another agent can review with: node scripts/second_opinion.mjs request <action>, then record --verdict approve|reject.`;
+  const reason = v.ok ? '' : `Second opinion needed (${all.join(', ')}): ${v.why}. Fingerprint ${fingerprint}; another agent should copy the fingerprint the guard printed and record --verdict approve|reject (to reproduce it from the action: node scripts/second_opinion.mjs request --tool <full tool name> --cwd <dir> <command>).`;
   return { needed: true, mode, triggers: all, fingerprint, ok: v.ok, why: v.why ?? '', reason };
 }
