@@ -3,8 +3,8 @@ name: clinical-rag
 description: Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 metadata:
   owner: ai-rules
-  version: "2.0.0"
-  last-verified: "2026-12-17 antigravity: Decision 2A + Decision 1A parity"
+  version: "2.1.0"
+  last-verified: "2026-12-20 claude: v5 answer engine first"
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)
@@ -18,6 +18,7 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's clinical gui
 - **`BUCKET_3` (`67` sensitive/suspected/offline-only `read_umrn_and_name` collision docs) and `phi_flags != 0` records:** **100% PC-only (`:8748` / `:8746`) — NEVER served in the cloud (`:8743`, `/rag-private/mcp`, `/rag/mcp`, or `/mcp`) and NEVER uploaded to Cloudflare R2/AI Search, Colab, or Google Drive.**
 
 ## Tool Workflow (Progressive Disclosure)
+0. **v5 first (live 20 Dec 2026):** Call `v5_evidence` with the full question, write a claims proposal from its passages, then `v5_certify` with the same question and `k` (gateway: same names with the `clinical_rag_` prefix). Give only certified claims with their citations. `partial` means "check the source"; withheld claims and gaps stay unanswered, never filled from memory. Use the steps below as the backup (v5 not listed, "not configured", timeout) and to read a cited section in full. Never rely on `answer_clinical_question` alone.
 1. **Search first:** Call `search_clinical_library` (gateway: `clinical_rag_search_clinical_library`) with focused clinical keywords (`query`), using `tables_only: true` for doses, titration schedules, or lab monitoring thresholds, plus optional `topic`, `population`, or `bucket_filter` (`all` or `public_only`).
 2. **Inspect exact structure:** Call `get_document_map` (gateway: `clinical_rag_get_document_map`) for a hit's `doc_id` to see sections, tables, and figures.
 3. **Read verbatim source:** Call `get_section_or_table` (gateway: `clinical_rag_get_section_or_table`) with **`section_query`** or **`table_id`** before summarizing doses, rules, or criteria. On PC/stdio/HTTP (`:8748`/`:8746`/`:8743`), use `section_query` (not `section_id`); the Cloudflare gateway `clinical_rag_get_section_or_table` accepts `section_query`, `section`, `heading`, and `section_id` as aliases.
