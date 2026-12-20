@@ -356,8 +356,20 @@ class FromFile(unittest.TestCase):
                 'merge-deploy': [{'memory': 'merge any PR', 'isLatest': 'false'}],
                 'main-push': ['never push directly to main'],
             }),
+            ('null_is_latest.json', {
+                'merge-deploy': [{'memory': 'merge any PR', 'isLatest': None}],
+                'main-push': ['never push directly to main'],
+            }),
             ('malformed_is_error.json', {
                 'merge-deploy': [{'memory': 'merge any PR', 'isError': 'false'}],
+                'main-push': ['never push directly to main'],
+            }),
+            ('null_is_error.json', {
+                'merge-deploy': [{'memory': 'merge any PR', 'isError': None}],
+                'main-push': ['never push directly to main'],
+            }),
+            ('empty_error_obj.json', {
+                'merge-deploy': [{'memory': 'merge any PR', 'error': {}}],
                 'main-push': ['never push directly to main'],
             }),
             ('list_err.json', [

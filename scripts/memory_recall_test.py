@@ -82,9 +82,10 @@ HIT_TEXT_FIELDS = ('memory', 'content', 'text', 'chunk')
 
 
 def _check_error(obj: dict, label: str) -> None:
-    if obj.get('error'):
-        raise Unverified(f'{label}: {str(obj["error"])[:200]}')
-    if 'isError' in obj and obj['isError'] is not None:
+    if 'error' in obj and obj['error'] is not None:
+        detail = str(obj['error'])[:200] or 'present'
+        raise Unverified(f'{label}: {detail}')
+    if 'isError' in obj:
         if not isinstance(obj['isError'], bool):
             raise Unverified(f'{label}: non-boolean isError')
         if obj['isError']:
@@ -147,8 +148,7 @@ def extract_hits(raw, k: int, *, namespace: str | None = None, strict: bool = Fa
         if strict:
             _check_error(item, 'saved hit error')
             _check_namespace_tags(item, namespace)
-            is_latest = item.get('isLatest')
-            if is_latest is not None and not isinstance(is_latest, bool):
+            if 'isLatest' in item and not isinstance(item['isLatest'], bool):
                 raise Unverified('unexpected isLatest value (expected boolean)')
         if item.get('isLatest') is False:
             continue
