@@ -27,8 +27,7 @@ DEFAULT_REPOS: tuple[tuple[str, str], ...] = (
     ("BigSimmo/hermes-agent", "non-deploying"),
     ("BigSimmo/agent-estate", "non-deploying"),
     ("BigSimmo/openclaw-pc-integrations", "non-deploying"),
-    ("BigSimmo/openclaw-hermes-config-backups", "non-deploying"),
-    ("BigSimmo/openclaw-backups-enc", "non-deploying"),
+    ("BigSimmo/agent-backups", "non-deploying"),
 )
 
 GH_FIELDS = "number,title,url,headRefName,isDraft,author,autoMergeRequest,statusCheckRollup"
