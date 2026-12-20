@@ -49,6 +49,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.parse_approval(f"looks good\nREVIEW: APPROVE {SHA.upper()}\n"), SHA)
         self.assertIsNone(aam.parse_approval(f"please REVIEW: APPROVE {SHA}"))
         self.assertIsNone(aam.parse_approval("REVIEW: APPROVE abc12"))
+        # trailing text after the sha is allowed, but only after whitespace
+        self.assertEqual(aam.parse_approval(f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, all findings fixed)"), SHA[:8])
+        self.assertEqual(aam.parse_approval(f"REVIEW: APPROVE {SHA} \u2014 notes"), SHA)
+        self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA})"))
+        self.assertIsNone(aam.parse_approval(f"REVIEW: APPROVE {SHA}0000000000"))
+        self.assertTrue(aam.approved_for_head([comment(f"REVIEWER: APPROVE {SHA[:8]} (claude-duet, ok)")], SHA, "BigSimmo"))
+        self.assertFalse(aam.approved_for_head([comment("REVIEW: APPROVE " + "f" * 40 + " looks fine")], SHA, "BigSimmo"))
         self.assertTrue(aam.sha_matches(SHA[:7], SHA))
         self.assertTrue(aam.sha_matches(SHA, SHA))
         self.assertFalse(aam.sha_matches("0123457", SHA))
