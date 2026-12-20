@@ -69,7 +69,7 @@
       "id": "memory-filter",
       "question": "What does the shared content filter flag before saving to memory?",
       "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule", "bank/card numbers", "mrns beside a likely patient name"],
-      "stale_markers": ["clinical-word detector", "name+dob heuristic"],
+      "stale_markers": ["add a clinical-word detector", "use a clinical-word detector", "clinical-word detector flags", "name+dob heuristic"],
       "source": "STANDING-DECISIONS.md, Privacy and access (19 Dec 2026 13:51 AWST)"
     },
     {
