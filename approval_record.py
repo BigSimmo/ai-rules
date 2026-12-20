@@ -163,6 +163,10 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("unknown-hard-line", str(hard))
     if (hard or rec["risk"] == "hard_line") and rec["kind"] != "typed":
         raise Refused("hard-line-needs-typed-words")
+    if hard and rec["risk"] != "hard_line":
+        # A record signed as low risk never covers a request the agent classes as a hard line: the signer checked
+        # it against the low-risk rules only (e.g. a bare yes), so it cannot be used for something heavier.
+        raise Refused("hard-line-needs-hard-line-record")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
     if rec["kind"] == "card" and (not CARD_YES_RE.match(_norm(rec["card"].get("option"))) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):

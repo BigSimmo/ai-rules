@@ -61,11 +61,14 @@ class F210(unittest.TestCase):
         card_lowrisk_label = self.rec(rec_id="h2", targets=["wa-mail"], steps=["send"], risk="low", card=dict(CARD))
         typed = self.rec(rec_id="h3", kind="typed", words="Yes, send it, I approve.", card=None,
                          targets=["wa-mail"], steps=["send"], risk="hard_line")
+        typed_low = self.rec(rec_id="h4", kind="typed", words="Yes, send it, I approve.", card=None,
+                             targets=["wa-mail"], steps=["send"], risk="low")
         for a in ar.AGENTS:
             rq = dict(req, question=CARD["question"])
             self.assertEqual(self.handle(a, card, rq)["code"], "hard-line-needs-typed-words", a)
             self.assertEqual(self.handle(a, card_lowrisk_label, rq)["code"], "hard-line-needs-typed-words", a)  # no downgrade
             self.assertTrue(self.handle(a, typed, req)["ok"], a)
+            self.assertEqual(self.handle(a, typed_low, req)["code"], "hard-line-needs-hard-line-record", a)  # no downgrade
             print(f"[PROOF] agent={a} check=3 hard-line card refused, typed accepted")
 
     def test_estop_release_never_relays_and_replay_refused(self):

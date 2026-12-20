@@ -183,5 +183,7 @@ t('Python-made fixture: JS canonical bytes and Ed25519 check match approval_reco
   assert.equal(v.verifyOwnerApprovalV2({ ...fx.typed, words: 'yes, run it' }, fx.request, opts).reason, 'bad-signature');
   assert.equal(v.verifyOwnerApprovalV2(fx.typed, { ...fx.request, target: 'admin-request:other:000000000000' }, opts).reason, 'scope-mismatch');
   assert.ok(/[^\x00-\x7f]/.test(fx.typed.words), 'fixture words are non-ASCII, so ensure_ascii=False matters');
+  // A typed record signed as low risk never covers a request the agent classes as a hard line.
+  assert.equal(v.verifyOwnerApprovalV2(fx.typed, { ...fx.request, hard_line: 'secrets' }, opts).reason, 'hard-line-needs-hard-line-record');
 });
 console.log(`${pass} passed`);
