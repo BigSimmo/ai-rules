@@ -81,6 +81,16 @@ def load_questions(path) -> list[dict]:
 HIT_TEXT_FIELDS = ('memory', 'content', 'text', 'chunk')
 
 
+def _check_error(obj: dict, label: str) -> None:
+    if obj.get('error'):
+        raise Unverified(f'{label}: {str(obj["error"])[:200]}')
+    if 'isError' in obj and obj['isError'] is not None:
+        if not isinstance(obj['isError'], bool):
+            raise Unverified(f'{label}: non-boolean isError')
+        if obj['isError']:
+            raise Unverified(f'{label}: isError=true')
+
+
 def _check_namespace_tags(item: dict, namespace: str | None) -> None:
     if namespace is None:
         return
@@ -98,21 +108,15 @@ def extract_hits(raw, k: int, *, namespace: str | None = None, strict: bool = Fa
     if k < 1:
         raise Unverified('k must be at least 1')
     if isinstance(raw, dict):
-        if strict and (raw.get('error') or raw.get('isError')):
-            detail = raw.get('error') or 'isError=true'
-            raise Unverified(f'saved search error: {str(detail)[:200]}')
-        raw_ns = raw.get('namespace')
-        if namespace is not None and raw_ns is not None and raw_ns != namespace:
-            raise Unverified(f'result namespace {raw_ns!r} != {namespace!r}')
+        if strict:
+            _check_error(raw, 'saved search error')
+            _check_namespace_tags(raw, namespace)
         sc = raw.get('structuredContent')
         if isinstance(sc, dict) and any(key in sc for key in ('results', 'memories', 'error', 'isError')):
             raw = sc
-            if strict and (raw.get('error') or raw.get('isError')):
-                detail = raw.get('error') or 'isError=true'
-                raise Unverified(f'saved search error: {str(detail)[:200]}')
-            sc_ns = raw.get('namespace')
-            if namespace is not None and sc_ns is not None and sc_ns != namespace:
-                raise Unverified(f'result namespace {sc_ns!r} != {namespace!r}')
+            if strict:
+                _check_error(raw, 'saved search error')
+                _check_namespace_tags(raw, namespace)
         keys = ('results', 'memories', 'hits') if strict else ('results',)
         found_key = next((key for key in keys if key in raw), None)
         if found_key is None:
@@ -141,7 +145,11 @@ def extract_hits(raw, k: int, *, namespace: str | None = None, strict: bool = Fa
                 raise Unverified(f'unexpected hit type: {type(item).__name__}')
             continue
         if strict:
+            _check_error(item, 'saved hit error')
             _check_namespace_tags(item, namespace)
+            is_latest = item.get('isLatest')
+            if is_latest is not None and not isinstance(is_latest, bool):
+                raise Unverified('unexpected isLatest value (expected boolean)')
         if item.get('isLatest') is False:
             continue
         txt = next((item.get(f) for f in HIT_TEXT_FIELDS if isinstance(item.get(f), str) and item[f].strip()), None)
@@ -176,14 +184,15 @@ def load_saved_results(path, namespace: str, k: int) -> dict[str, list[str]]:
 
     payload = data
     if isinstance(data, dict):
+        has_ns_meta = any(f in data for f in ('namespace', 'containerTag', 'containerTags'))
         is_envelope = False
         if 'results' in data:
             res = data['results']
             siblings_meta = all(
-                key in ('meta', 'metadata') or not isinstance(v, (list, dict))
+                key in ('meta', 'metadata', 'containerTags') or not isinstance(v, (list, dict))
                 for key, v in data.items() if key != 'results'
             )
-            if 'namespace' in data:
+            if has_ns_meta:
                 is_envelope = True
             elif siblings_meta and isinstance(res, dict):
                 is_envelope = True
@@ -193,13 +202,12 @@ def load_saved_results(path, namespace: str, k: int) -> dict[str, list[str]]:
                     and any(f in res[0] for f in ('hits', 'results', 'memories', 'error', 'isError')))
             ):
                 is_envelope = True
-        elif 'namespace' in data:
+        elif has_ns_meta:
             raise Unverified('saved results envelope missing "results"')
 
         if is_envelope:
-            file_ns = data.get('namespace')
-            if file_ns is not None and file_ns != namespace:
-                raise Unverified(f'saved results namespace {file_ns!r} != {namespace!r}')
+            _check_error(data, 'saved results error')
+            _check_namespace_tags(data, namespace)
             payload = data['results']
             if not isinstance(payload, (dict, list)):
                 raise Unverified('saved results "results" must be an object or list')
@@ -230,12 +238,8 @@ def load_saved_results(path, namespace: str, k: int) -> dict[str, list[str]]:
             qid = qid.strip()
             if qid in out:
                 raise Unverified(f'duplicate question id in saved results: {qid}')
-            if entry.get('error') or entry.get('isError'):
-                detail = entry.get('error') or 'isError=true'
-                raise Unverified(f'saved error for {qid}: {str(detail)[:200]}')
-            entry_ns = entry.get('namespace')
-            if entry_ns is not None and entry_ns != namespace:
-                raise Unverified(f'question {qid} namespace {entry_ns!r} != {namespace!r}')
+            _check_error(entry, f'saved error for {qid}')
+            _check_namespace_tags(entry, namespace)
             raw_key = next((f for f in ('hits', 'results', 'memories') if f in entry), None)
             if raw_key is None:
                 raise Unverified(f'question {qid} missing hits/results/memories')

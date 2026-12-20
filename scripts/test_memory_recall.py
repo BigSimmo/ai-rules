@@ -328,6 +328,38 @@ class FromFile(unittest.TestCase):
                 'merge-deploy': {'isError': True, 'results': []},
                 'main-push': ['never push directly to main'],
             }}),
+            ('envelope_error.json', {'namespace': 'josh_preferences', 'error': 'timeout', 'results': {
+                'merge-deploy': ['merge any PR'],
+                'main-push': ['never push directly to main'],
+            }}),
+            ('envelope_is_error.json', {'namespace': 'josh_preferences', 'isError': True, 'results': {
+                'merge-deploy': ['merge any PR'],
+                'main-push': ['never push directly to main'],
+            }}),
+            ('response_container_tag.json', {
+                'merge-deploy': {'containerTag': 'hermes', 'results': ['merge any PR']},
+                'main-push': ['never push directly to main'],
+            }),
+            ('response_container_tags.json', {
+                'merge-deploy': {'containerTags': ['hermes'], 'results': ['merge any PR']},
+                'main-push': ['never push directly to main'],
+            }),
+            ('hit_is_error.json', {
+                'merge-deploy': [{'isError': True, 'content': 'merge any PR'}],
+                'main-push': ['never push directly to main'],
+            }),
+            ('hit_error.json', {
+                'merge-deploy': [{'error': 'rate_limit', 'memory': 'merge any PR'}],
+                'main-push': ['never push directly to main'],
+            }),
+            ('malformed_is_latest.json', {
+                'merge-deploy': [{'memory': 'merge any PR', 'isLatest': 'false'}],
+                'main-push': ['never push directly to main'],
+            }),
+            ('malformed_is_error.json', {
+                'merge-deploy': [{'memory': 'merge any PR', 'isError': 'false'}],
+                'main-push': ['never push directly to main'],
+            }),
             ('list_err.json', [
                 {'id': 'merge-deploy', 'error': 'timeout', 'hits': []},
                 {'id': 'main-push', 'hits': ['never push directly to main']},
