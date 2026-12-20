@@ -38,6 +38,13 @@ class LaneCheck(unittest.TestCase):
     def test_two_sources(self):
         self.assertTrue(any('exactly one source' in p for p in c.check_save(f'{BODY}lane:work\nsource: a\nsource: b')))
 
+    def test_lane_inside_sentence_not_a_lane(self):
+        text = '[2026-12-20 | rules | t] Fact says lane:work in a sentence.\nsource: chat'
+        self.assertTrue(any('missing lane' in p for p in c.check_save(text)))
+
+    def test_crlf_input_validates(self):
+        self.assertEqual(c.check_save(f'{BODY}lane:work\nsource: PR #1'.replace('\n', '\r\n')), [])
+
     def test_empty_and_oversize(self):
         self.assertEqual(c.check_save('  '), ['empty save text'])
         big = 'x' * 4100 + '\nlane:work\nsource: chat'
