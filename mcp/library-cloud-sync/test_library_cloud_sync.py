@@ -521,6 +521,61 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync(state=state)
 
+    def _gen_setup(self):
+        import shutil
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "Doc", B1, 0, [CLEAN])])
+        root = self.base / "clin"
+        self.config["sources"][0]["latest_generation_dir"] = "generations"
+        old = root / "generations" / "20261217T034529Z_14835b0fce9d"
+        fixed = root / "generations" / "20261217T034529Z_14835b0fce9d-textrepair-20261220"
+        old.mkdir(parents=True); fixed.mkdir(parents=True)
+        shutil.copy(root / "guidelines_catalog.sqlite", old / "guidelines_catalog.sqlite")
+        shutil.copy(root / "guidelines_catalog.sqlite", fixed / "guidelines_catalog.sqlite")
+        (root / "guidelines_catalog.sqlite").unlink()
+        return root, old, fixed
+
+    def test_generation_suffix_variant_name_is_accepted_and_newest(self):
+        root, old, fixed = self._gen_setup()
+        _, r = self.run_sync()
+        self.assertEqual(r.generation, fixed.name)
+
+    def test_generation_pointer_wins_over_newest_by_name(self):
+        root, old, fixed = self._gen_setup()
+        (root / "current_generation.json").write_text(json.dumps({"version": old.name}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.generation, old.name)
+        # a path-shaped value uses only its last component
+        (root / "current_generation.json").write_text(
+            json.dumps({"generation": "generations\\" + fixed.name}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.generation, fixed.name)
+
+    def test_generation_pointer_to_missing_folder_fails_closed(self):
+        root, old, fixed = self._gen_setup()
+        (root / "current_generation.json").write_text(json.dumps({"version": "20261230T000000Z_ffff"}), encoding="utf-8")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_generation_pointer_bad_json_or_traversal_fails_closed(self):
+        root, old, fixed = self._gen_setup()
+        for text in ("{not json", json.dumps({"other": 1}), json.dumps({"version": ".."})):
+            (root / "current_generation.json").write_text(text, encoding="utf-8")
+            with self.assertRaises(lcs.FailClosed):
+                self.run_sync()
+
+    def test_token_caps_env_default_and_hard_ceiling(self):
+        import os
+        from unittest import mock
+        self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_UNSET"), 5_000_000)
+        with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "25_000_000"}):
+            self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_CAP"), 25_000_000)
+        with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "abc"}):
+            with self.assertRaises(lcs.FailClosed):
+                lcs.env_token_cap("LIBRARY_SYNC_TEST_CAP")
+        with self.assertRaises(SystemExit):
+            lcs.main(["--state-dir", str(self.base / "st"), "--max-tokens", str(lcs.HARD_OWNER_TOKEN_CEILING + 1)])
+
     def test_rag_store_generation_dir_missing_fails_closed_unless_opted_in(self):
         self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
         self.config["sources"][0]["latest_generation_dir"] = "generations"

@@ -600,7 +600,7 @@ class ScreeningEncodingTests(unittest.TestCase):
 class MaxTokensDefaultTests(unittest.TestCase):
     def test_default_is_the_free_monthly_allowance(self):
         self.assertEqual(lcs.FREE_MONTHLY_TOKENS, 5_000_000)
-        self.assertIn('"--max-tokens", type=int, default=FREE_MONTHLY_TOKENS', Path(lcs.__file__).read_text(encoding="utf-8"))
+        self.assertIn('"--max-tokens", type=int, default=env_token_cap("LIBRARY_SYNC_MAX_TOKENS")', Path(lcs.__file__).read_text(encoding="utf-8"))
 
 
 class RouteConfigTests(unittest.TestCase):
