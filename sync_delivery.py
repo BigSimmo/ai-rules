@@ -201,7 +201,8 @@ def skills_plan(root,home,read,target,outputs,old=None,install_missing=False):
             data=target(p); have=sha(data)
             if have==want:
                 notes.append(('current',name,rel,key,want)); continue
-            if have==state.get(key) or have in sk.get('known_previous_sha256',[]):
+            legacy=[state.get(old_name+'|'+rel) for old_name in sk.get('legacy_names',[])]
+            if have==state.get(key) or have in legacy or have in sk.get('known_previous_sha256',[]):
                 outputs[p]=wanted.replace(NL,CRLF) if CRLF in data else wanted
                 notes.append(('deliver',name,rel,key,want)); continue
             notes.append(('CONFLICT',name,rel,key,have))

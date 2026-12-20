@@ -35,7 +35,7 @@
       "question": "Where do agents record tasks, handoffs and deferred work?",
       "current_markers": ["paperclip"],
       "stale_markers": ["use crosswalk for tasks", "crosswalk is the task", "tasks live in notion"],
-      "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 11:27 AWST, JOSA-869)"
+      "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 11:27 AWST, Paperclip-only ledger decision)"
     },
     {
       "id": "owner-todos",

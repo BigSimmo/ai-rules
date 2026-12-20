@@ -20,12 +20,17 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').rstrip('/')
 API_KEY_ENV = 'SUPERMEMORY_API_KEY'
 DEFAULT_NAMESPACE = 'josh_preferences'
+# Enforced in code, not configurable: retirement was approved for this one namespace and at most this many forgets per run.
+ALLOWED_NAMESPACE = 'josh_preferences'
+MAX_FORGETS = 50
+NAMESPACE_RE = re.compile(r'[A-Za-z0-9_-]+')
 
 # Live fetch uses the memory-level list route (not the document list, whose items are documents and
 # made the dry run stop with "unexpected memory shape"). Source, Supermemory current API docs:
@@ -58,6 +63,20 @@ DEFAULT_PLAN_DIR = os.path.join(ROOT, 'memory', 'plans')
 
 class RetireError(Exception):
     pass
+
+
+def check_namespace(namespace):
+    if not isinstance(namespace, str) or not NAMESPACE_RE.fullmatch(namespace):
+        raise RetireError('namespace must match [A-Za-z0-9_-]+')
+    if namespace != ALLOWED_NAMESPACE:
+        raise RetireError(f'refusing namespace {namespace!r}: only {ALLOWED_NAMESPACE} may be retired')
+
+
+def check_max(max_n):
+    if max_n < 1:
+        raise RetireError('--max must be at least 1')
+    if max_n > MAX_FORGETS:
+        raise RetireError(f'--max {max_n} is above the hard cap of {MAX_FORGETS}')
 
 
 def normalise(text):
@@ -132,6 +151,7 @@ def normalise_page(body, namespace):
 
 def fetch_memories(http, namespace):
     """List every memory in the namespace via the memory-level list route. Any API problem raises (fail closed)."""
+    check_namespace(namespace)
     out, page = [], 1
     path = LIST_PATH_TEMPLATE.format(namespace=namespace)
     while page <= MAX_PAGES:
@@ -227,6 +247,8 @@ def select(memories, entries):
 
 
 def build_plan(namespace, memories, entries, max_n, now):
+    check_namespace(namespace)
+    check_max(max_n)
     by_id = {m['id']: m for m in memories}
     sel = select(memories, entries)
     total = len(sel)
@@ -247,6 +269,8 @@ def log_forget(path, record):
 
 
 def apply_plan(http, plan, namespace, max_n, log_path, now, entries):
+    check_namespace(namespace)
+    check_max(max_n)
     if not ROUTES_VERIFIED:
         raise RetireError('--apply is disabled until the list/forget routes are verified live (see ROUTES_VERIFIED)')
     if plan.get('version') != 1 or not isinstance(plan.get('selections'), list):
@@ -276,7 +300,7 @@ def apply_plan(http, plan, namespace, max_n, log_path, now, entries):
             raise RetireError('a planned id is not a duplicate or replaced note under the current rules: refusing')
     done = 0
     for s in sels:
-        status, _ = http(FORGET_METHOD, FORGET_PATH_PREFIX + s['id'])
+        status, _ = http(FORGET_METHOD, FORGET_PATH_PREFIX + urllib.parse.quote(str(s['id']), safe=''))
         if not 200 <= status < 300:
             raise RetireError(f'forget failed for {s["id"]} (HTTP {status}); stopped after {done} forgotten')
         log_forget(log_path, {'id': s['id'], 'namespace': namespace, 'reason': s['reason'], 'kept_id': s['kept_id'],
@@ -291,7 +315,7 @@ def main(argv=None, http=None, now=None):
     ap.add_argument('--apply', action='store_true', help='forget the ids in --plan (needs a plan from a dry run)')
     ap.add_argument('--plan', help='plan file written by a dry run (required with --apply)')
     ap.add_argument('--out', help='where a dry run writes its plan (default memory/plans/, git-ignored)')
-    ap.add_argument('--max', type=int, default=DEFAULT_MAX, dest='max_n', help='hard cap on forgets (default 50)')
+    ap.add_argument('--max', type=int, default=DEFAULT_MAX, dest='max_n', help='hard cap on forgets (default 50, never above 50)')
     ap.add_argument('--map', default=DEFAULT_MAP)
     ap.add_argument('--log', default=DEFAULT_LOG)
     ap.add_argument('--from-file', help='dry run from a memory-level export instead of the API (plan only; never applies)')
@@ -299,8 +323,8 @@ def main(argv=None, http=None, now=None):
     http = http or default_http
     now = now or datetime.now(timezone.utc)
     try:
-        if args.max_n < 1:
-            raise RetireError('--max must be at least 1')
+        check_namespace(args.namespace)
+        check_max(args.max_n)
         if args.from_file and args.apply:
             raise RetireError('--from-file is for dry runs only')
         if args.apply:

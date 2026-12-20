@@ -207,6 +207,22 @@ class SkillsDelivery(unittest.TestCase):
         self.assertEqual(self.t1.read_bytes(),b'v3'+NL); self.assertEqual(self.t2.read_bytes(),b'v3'+NL)
         self.t1.write_bytes(b'agent edit after delivery'+NL); self.src.write_bytes(b'v4'+NL); self.run_skills()
         self.assertEqual(self.t1.read_bytes(),b'agent edit after delivery'+NL); self.assertEqual(self.t2.read_bytes(),b'v4'+NL)
+    def test_install_recorded_under_a_legacy_entry_name_is_an_upgrade_not_a_conflict(self):
+        # Synthetic record: the entry was once delivered as 'x-old'; its recorded hash is not in known_previous_sha256.
+        self.contract['skills'][0]['legacy_names']=['x-old']; (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
+        old=b'old unified-away copy'+NL
+        self.t1.write_bytes(old)
+        (self.root/'skills-delivery-state.json').write_text(json.dumps({'x-old|a/skills/x/SKILL.md':d.sha(old)}))
+        self.t2.write_bytes(b'unrecorded local edit'+NL)
+        notes=[n for n in d.skills_plan(self.root,self.home,lambda p:p.read_bytes(),lambda p:p.read_bytes(),{}) if n[2] in ('a/skills/x/SKILL.md','b/skills/x/SKILL.md')]
+        self.assertEqual([(n[0],n[2]) for n in notes],[('deliver','a/skills/x/SKILL.md'),('CONFLICT','b/skills/x/SKILL.md')])
+        self.assertEqual(self.run_skills(),1)
+        self.assertEqual(self.t1.read_bytes(),b'v2'+NL)
+    def test_without_legacy_names_the_old_key_is_a_conflict(self):
+        old=b'old unified-away copy'+NL; self.t1.write_bytes(old)
+        (self.root/'skills-delivery-state.json').write_text(json.dumps({'x-old|a/skills/x/SKILL.md':d.sha(old)}))
+        n=[n for n in d.skills_plan(self.root,self.home,lambda p:p.read_bytes(),lambda p:p.read_bytes(),{}) if n[2]=='a/skills/x/SKILL.md']
+        self.assertEqual(n[0][0],'CONFLICT')
     def test_check_writes_nothing(self):
         self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'other'+NL)
         d.run(self.root,self.home,'skills',True)

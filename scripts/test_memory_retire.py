@@ -247,6 +247,58 @@ class TestReviewGuards(Base):
 
 
 
+class TestScopeAndCapEnforcedInCode(Base):
+    def test_other_namespace_refused_dry_and_apply_with_no_calls(self):
+        for ns in ('hermes', 'other_ns'):
+            http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+            self.assertEqual(self.dry(http, '--namespace', ns), 2)
+            self.assertEqual(self.run_cli(http, '--apply', '--plan', self.plan, '--namespace', ns), 2)
+            self.assertEqual(http.calls, [])
+            self.assertFalse(os.path.exists(self.plan))
+
+    def test_namespace_must_be_url_safe(self):
+        for ns in ('josh_preferences/../x', 'josh_preferences?x=1', 'josh preferences', '', 'josh_preferences\n'):
+            http = FakeHttp([])
+            self.assertEqual(self.dry(http, '--namespace', ns), 2)
+            self.assertEqual(http.calls, [])
+        with self.assertRaises(mr.RetireError):
+            mr.fetch_memories(FakeHttp([]), 'a/b')
+
+    def test_max_above_50_refused_and_50_allowed(self):
+        http = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        self.assertEqual(self.dry(http, '--max', '51'), 2)
+        self.assertEqual(self.run_cli(http, '--apply', '--plan', self.plan, '--max', '1000'), 2)
+        self.assertEqual(http.calls, [])
+        self.assertEqual(self.dry(http, '--max', '50'), 0)
+        self.assertEqual(self.dry(FakeHttp([]), '--max', '0'), 2)
+
+    def test_build_and_apply_enforce_independently_of_cli(self):
+        with self.assertRaises(mr.RetireError):
+            mr.build_plan('josh_preferences', [], [], 51, NOW)
+        with self.assertRaises(mr.RetireError):
+            mr.build_plan('hermes', [], [], 5, NOW)
+        with self.assertRaises(mr.RetireError):
+            mr.apply_plan(FakeHttp([]), {}, 'hermes', 5, self.log, NOW, [])
+
+    def test_forget_url_quotes_the_id(self):
+        data = [mem('a', 'x y', 1), mem('b/../c?d', 'x y', 2), mem('c', 'x y', 3)]
+        self.dry(FakeHttp(data))
+        http = FakeHttp(data)
+        http.memories = [m for m in data]
+        seen = []
+        orig = http.__call__
+        def spy(method, path, body=None):
+            if method == mr.FORGET_METHOD:
+                seen.append(path)
+            return orig(method, path, body)
+        self.run_cli(spy, '--apply', '--plan', self.plan)
+        self.assertTrue(seen)
+        for p in seen:
+            self.assertEqual(p.count('/'), mr.FORGET_PATH_PREFIX.count('/'))
+            self.assertNotIn('?', p)
+        self.assertIn(mr.FORGET_PATH_PREFIX + 'b%2F..%2Fc%3Fd', seen)
+
+
 class TestMemoryLevelList(Base):
     def test_live_fetch_uses_memories_route_and_normalises_shapes(self):
         items = [{'id': 'a', 'memory': 'same note', 'createdAt': '2026-12-01T00:00:00Z'},
