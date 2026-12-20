@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Weekly memory recall test: does Supermemory return Josh's CURRENT rules first?
 
-For each question in memory/recall-questions.json, search the namespace and check
-that a hit containing a current marker ranks above every hit containing a stale marker.
+For each question in memory/recall-questions.json, search the namespace (or read saved
+search results with --from-file) and check that a hit containing a current marker ranks
+above every hit containing a stale marker.
 
-Exit codes: 0 all pass, 1 any fail, 2 unverified (no key, or API errors).
+Exit codes: 0 all pass, 1 any fail, 2 unverified (no key, API errors, or invalid input).
 Stdlib only. The API key is read from the SUPERMEMORY_API_KEY environment variable.
 Endpoint: POST {SUPERMEMORY_API_URL or https://api.supermemory.ai}/ns/<namespace>/search
 (the same endpoint and body shape hooks-src/supermemory_hook.py uses).
@@ -77,6 +78,173 @@ def load_questions(path) -> list[dict]:
     return out
 
 
+HIT_TEXT_FIELDS = ('memory', 'content', 'text', 'chunk')
+
+
+def _check_namespace_tags(item: dict, namespace: str | None) -> None:
+    if namespace is None:
+        return
+    for field in ('containerTags', 'containerTag', 'namespace'):
+        val = item.get(field)
+        if val is None:
+            continue
+        tags = [val] if isinstance(val, str) else val
+        if not isinstance(tags, list) or namespace not in tags:
+            raise Unverified(f'hit outside namespace {namespace!r}')
+
+
+def extract_hits(raw, k: int, *, namespace: str | None = None, strict: bool = False) -> list[str]:
+    """Normalise ranked hit texts from an API/MCP search response or hit list, sliced to top-k."""
+    if k < 1:
+        raise Unverified('k must be at least 1')
+    if isinstance(raw, dict):
+        if strict and (raw.get('error') or raw.get('isError')):
+            detail = raw.get('error') or 'isError=true'
+            raise Unverified(f'saved search error: {str(detail)[:200]}')
+        raw_ns = raw.get('namespace')
+        if namespace is not None and raw_ns is not None and raw_ns != namespace:
+            raise Unverified(f'result namespace {raw_ns!r} != {namespace!r}')
+        sc = raw.get('structuredContent')
+        if isinstance(sc, dict) and any(key in sc for key in ('results', 'memories', 'error', 'isError')):
+            raw = sc
+            if strict and (raw.get('error') or raw.get('isError')):
+                detail = raw.get('error') or 'isError=true'
+                raise Unverified(f'saved search error: {str(detail)[:200]}')
+            sc_ns = raw.get('namespace')
+            if namespace is not None and sc_ns is not None and sc_ns != namespace:
+                raise Unverified(f'result namespace {sc_ns!r} != {namespace!r}')
+        keys = ('results', 'memories', 'hits') if strict else ('results',)
+        found_key = next((key for key in keys if key in raw), None)
+        if found_key is None:
+            if strict:
+                raise Unverified('result object missing "results", "memories", or "hits"')
+            items = []
+        else:
+            items = raw[found_key]
+            if items is None and not strict:
+                items = []
+        if not isinstance(items, list):
+            raise Unverified('results must be a list')
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise Unverified('hits must be a list or search response object')
+
+    texts = []
+    for item in items:
+        if isinstance(item, str):
+            if item.strip():
+                texts.append(item.strip())
+            continue
+        if not isinstance(item, dict):
+            if strict:
+                raise Unverified(f'unexpected hit type: {type(item).__name__}')
+            continue
+        if strict:
+            _check_namespace_tags(item, namespace)
+        if item.get('isLatest') is False:
+            continue
+        txt = next((item.get(f) for f in HIT_TEXT_FIELDS if isinstance(item.get(f), str) and item[f].strip()), None)
+        if txt:
+            texts.append(txt.strip())
+        elif strict and not any(isinstance(item.get(f), str) for f in HIT_TEXT_FIELDS):
+            raise Unverified('unexpected hit shape (missing memory/content/text/chunk)')
+    return texts[:k]
+
+
+def _no_dup_pairs(pairs):
+    obj = {}
+    for key, val in pairs:
+        if key in obj:
+            raise Unverified(f'duplicate JSON key in saved results: {key}')
+        obj[key] = val
+    return obj
+
+
+def load_saved_results(path, namespace: str, k: int) -> dict[str, list[str]]:
+    """Load saved per-question search results (MCP or API export) and normalise hits."""
+    if k < 1:
+        raise Unverified('k must be at least 1')
+    if not str(path).strip():
+        raise Unverified('empty --from-file path')
+    try:
+        data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'), object_pairs_hook=_no_dup_pairs)
+    except Unverified:
+        raise
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise Unverified(f'cannot read saved results ({type(exc).__name__})') from None
+
+    payload = data
+    if isinstance(data, dict):
+        is_envelope = False
+        if 'results' in data:
+            res = data['results']
+            siblings_meta = all(
+                key in ('meta', 'metadata') or not isinstance(v, (list, dict))
+                for key, v in data.items() if key != 'results'
+            )
+            if 'namespace' in data:
+                is_envelope = True
+            elif siblings_meta and isinstance(res, dict):
+                is_envelope = True
+            elif siblings_meta and isinstance(res, list) and (
+                not res
+                or (isinstance(res[0], dict) and 'id' in res[0]
+                    and any(f in res[0] for f in ('hits', 'results', 'memories', 'error', 'isError')))
+            ):
+                is_envelope = True
+        elif 'namespace' in data:
+            raise Unverified('saved results envelope missing "results"')
+
+        if is_envelope:
+            file_ns = data.get('namespace')
+            if file_ns is not None and file_ns != namespace:
+                raise Unverified(f'saved results namespace {file_ns!r} != {namespace!r}')
+            payload = data['results']
+            if not isinstance(payload, (dict, list)):
+                raise Unverified('saved results "results" must be an object or list')
+
+    if isinstance(payload, dict):
+        if not payload:
+            raise Unverified('saved results file is empty')
+        out = {}
+        for qid, raw_hits in payload.items():
+            if not isinstance(qid, str) or not qid.strip():
+                raise Unverified('saved results contains an empty question id')
+            key = qid.strip()
+            if key in out:
+                raise Unverified(f'duplicate question id in saved results: {key}')
+            out[key] = extract_hits(raw_hits, k, namespace=namespace, strict=True)
+        return out
+
+    if isinstance(payload, list):
+        if not payload:
+            raise Unverified('saved results file is empty')
+        out = {}
+        for i, entry in enumerate(payload):
+            if not isinstance(entry, dict):
+                raise Unverified(f'saved result entry {i} is not an object')
+            qid = entry.get('id')
+            if not isinstance(qid, str) or not qid.strip():
+                raise Unverified(f'saved result entry {i} missing question id')
+            qid = qid.strip()
+            if qid in out:
+                raise Unverified(f'duplicate question id in saved results: {qid}')
+            if entry.get('error') or entry.get('isError'):
+                detail = entry.get('error') or 'isError=true'
+                raise Unverified(f'saved error for {qid}: {str(detail)[:200]}')
+            entry_ns = entry.get('namespace')
+            if entry_ns is not None and entry_ns != namespace:
+                raise Unverified(f'question {qid} namespace {entry_ns!r} != {namespace!r}')
+            raw_key = next((f for f in ('hits', 'results', 'memories') if f in entry), None)
+            if raw_key is None:
+                raise Unverified(f'question {qid} missing hits/results/memories')
+            out[qid] = extract_hits(entry[raw_key], k, namespace=namespace, strict=True)
+        return out
+
+    raise Unverified('saved results must be a JSON object or list')
+
+
 def search(api_key: str, namespace: str, query: str, k: int, timeout: float = TIMEOUT_SEC) -> list[str]:
     """Return memory texts in rank order. Raises Unverified on any API error."""
     url = f'{BASE_URL}/ns/{urllib.parse.quote(namespace, safe="")}/search'
@@ -95,16 +263,7 @@ def search(api_key: str, namespace: str, query: str, k: int, timeout: float = TI
         raise Unverified(type(exc).__name__) from None
     if not isinstance(parsed, dict):
         raise Unverified('non_dict_json')
-    texts = []
-    for item in parsed.get('results') or []:
-        if not isinstance(item, dict) or item.get('isLatest') is False:
-            continue
-        txt = item.get('memory')
-        if not (isinstance(txt, str) and txt.strip()):
-            txt = next((item.get(f) for f in ('content', 'text') if isinstance(item.get(f), str) and item[f].strip()), None)
-        if txt:
-            texts.append(txt.strip())
-    return texts[:k]
+    return extract_hits(parsed, k, strict=False)
 
 
 def _has(text: str, markers) -> bool:
@@ -123,12 +282,13 @@ def evaluate(hits: list[str], current_markers, stale_markers) -> tuple[str, str]
     return 'PASS', f'current hit at rank {cur_idx + 1}'
 
 
-def run(questions, namespace, k, api_key, search_fn=None) -> dict:
-    search_fn = search_fn or search
+def _score(questions, namespace: str, k: int, fetch_hits) -> dict:
+    if k < 1:
+        return {'status': 'UNVERIFIED', 'reason': 'k must be at least 1', 'namespace': namespace, 'k': k, 'results': []}
     results = []
     for q in questions:
         try:
-            hits = search_fn(api_key, namespace, q['question'], k)
+            hits = fetch_hits(q)
         except Unverified as exc:
             return {'status': 'UNVERIFIED', 'reason': str(exc), 'namespace': namespace, 'k': k, 'results': results}
         status, reason = evaluate(hits, q['current_markers'], q.get('stale_markers', []))
@@ -137,6 +297,24 @@ def run(questions, namespace, k, api_key, search_fn=None) -> dict:
     failed = sum(r['status'] == 'FAIL' for r in results)
     return {'status': 'FAIL' if failed else 'PASS', 'namespace': namespace, 'k': k,
             'passed': len(results) - failed, 'failed': failed, 'total': len(results), 'results': results}
+
+
+def run(questions, namespace, k, api_key, search_fn=None) -> dict:
+    search_fn = search_fn or search
+    return _score(questions, namespace, k, lambda q: search_fn(api_key, namespace, q['question'], k))
+
+
+def run_from_file(questions, path, namespace: str, k: int) -> dict:
+    """Score saved per-question search results through the same scorer as live API runs."""
+    try:
+        by_id = load_saved_results(path, namespace, k)
+    except Unverified as exc:
+        return {'status': 'UNVERIFIED', 'reason': str(exc), 'namespace': namespace, 'k': k, 'results': []}
+    missing = [q['id'] for q in questions if q['id'] not in by_id]
+    if missing:
+        return {'status': 'UNVERIFIED', 'reason': f'missing saved results for: {", ".join(missing)}',
+                'namespace': namespace, 'k': k, 'results': []}
+    return _score(questions, namespace, k, lambda q: by_id[q['id']])
 
 
 def format_table(report: dict) -> str:
@@ -153,8 +331,13 @@ def main(argv=None) -> int:
     ap.add_argument('-k', type=int, default=3)
     ap.add_argument('--questions', default=str(DEFAULT_QUESTIONS))
     ap.add_argument('--out', default='./memory-recall-report.json')
+    ap.add_argument('--from-file', help='score saved JSON of search results per question (no API call or key needed)')
     ap.add_argument('--dry-run', action='store_true', help='list questions without calling the API')
     args = ap.parse_args(argv)
+
+    if args.k < 1:
+        print('Argument error: -k must be at least 1', file=sys.stderr)
+        return EXIT_UNVERIFIED
 
     try:
         questions = load_questions(args.questions)
@@ -167,12 +350,17 @@ def main(argv=None) -> int:
         print(f'{len(questions)} questions (dry run, no API call)')
         return EXIT_PASS
 
-    api_key = os.environ.get(KEY_ENV, '').strip()
-    if not api_key:
-        report = {'status': 'UNVERIFIED', 'reason': f'{KEY_ENV} not set', 'namespace': args.namespace, 'k': args.k, 'results': []}
+    if args.from_file is not None:
+        report = run_from_file(questions, args.from_file, args.namespace, args.k)
     else:
-        report = run(questions, args.namespace, args.k, api_key)
-    pathlib.Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        api_key = os.environ.get(KEY_ENV, '').strip()
+        if not api_key:
+            report = {'status': 'UNVERIFIED', 'reason': f'{KEY_ENV} not set', 'namespace': args.namespace, 'k': args.k, 'results': []}
+        else:
+            report = run(questions, args.namespace, args.k, api_key)
+    out_path = pathlib.Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     print(format_table(report))
     return {'PASS': EXIT_PASS, 'FAIL': EXIT_FAIL}.get(report['status'], EXIT_UNVERIFIED)
 

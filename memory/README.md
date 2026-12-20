@@ -8,12 +8,41 @@ Run it weekly (the Sunday review is a good slot):
 
 ```
 SUPERMEMORY_API_KEY=... python3 scripts/memory_recall_test.py
-python3 scripts/memory_recall_test.py --dry-run     # list questions, no API call
+python3 scripts/memory_recall_test.py --from-file results.json   # score saved MCP/API results, no key
+python3 scripts/memory_recall_test.py --dry-run                  # list questions, no API call
 ```
 
-Options: `--namespace` (default `josh_preferences`), `-k` (default 3), `--questions`, `--out` (default `./memory-recall-report.json`, gitignored). The key comes only from the `SUPERMEMORY_API_KEY` environment variable. Offline tests: `python3 scripts/test_memory_recall.py`.
+Options: `--namespace` (default `josh_preferences`), `-k` (default 3), `--questions`, `--from-file`, `--out` (default `./memory-recall-report.json`, gitignored). The key comes only from the `SUPERMEMORY_API_KEY` environment variable (not needed with `--from-file`). Offline tests: `python3 scripts/test_memory_recall.py`.
 
-Exit codes: `0` all pass, `1` any fail, `2` unverified (key missing, API error or bad question file). Unverified is not a pass.
+Exit codes: `0` all pass, `1` any fail, `2` unverified (key missing, API error, bad question file, or invalid/incomplete `--from-file` input). Unverified is not a pass.
+
+### Scoring saved results (`--from-file`)
+
+Cloud sessions (using Supermemory MCP `search_memory` with `searchMode: "memories"`) and PC runs (using the REST API) share one scorer via `--from-file <results.json>`. Save the ranked results for every question in `memory/recall-questions.json` to a local JSON file outside git, then run:
+
+```
+python3 scripts/memory_recall_test.py --from-file results.json --namespace josh_preferences
+```
+
+Recommended file shape (keyed by question `id`):
+
+```json
+{
+  "namespace": "josh_preferences",
+  "results": {
+    "merge-deploy": [
+      {"memory": "Agents may merge any green PR once checks pass and a reviewer approves."}
+    ],
+    "main-push": [
+      "Never push directly to main."
+    ]
+  }
+}
+```
+
+Also accepted: `"results"` as a list of `{"id": "<question-id>", "hits"|"results"|"memories": [...]}` objects, or a bare mapping/list without the outer envelope. Each question's value may be a list of hit strings, a list of Supermemory result objects (`memory`, `content`, `text`, or `chunk`, skipping `isLatest: false`), or a raw API/MCP response object (`{"results": [...]}` / `{"memories": [...]}` / `{"structuredContent": {"results": [...]}}`).
+
+The scorer applies the same `isLatest: false` filter and top-`k` slice as the live API path and writes the same report JSON. It fails closed with exit `2` (`UNVERIFIED`) if the file cannot be read, names another `--namespace`, omits any question, repeats an `id`, records a per-question `error`, or has an unexpected hit shape. Keep saved result files out of git.
 
 ### What FAIL means
 
