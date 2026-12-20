@@ -92,6 +92,9 @@ def main():
         if not found:
             die('no backup to restore', 66)
         _, newest = found[-1]
+        if a.dry_run:
+            print(f'would restore {real} from {os.path.basename(newest)} and delete that backup (dry run, nothing written)')
+            return
         with open(newest, 'rb') as f:
             old = f.read()
         write_atomic(real, old, mode)

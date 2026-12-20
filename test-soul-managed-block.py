@@ -62,6 +62,15 @@ class SoulTests(unittest.TestCase):
         self.assertEqual(self.soul.read_bytes(), original)
         r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 66, r.stderr)
 
+    def test_undo_dry_run_changes_nothing_and_keeps_the_backup(self):
+        self.apply()
+        soul_before = self.soul.read_bytes(); baks = self.backups(); baks_bytes = [b.read_bytes() for b in baks]
+        self.assertEqual(len(baks), 1)
+        r = self.run_py('--soul', str(self.soul), '--undo', '--dry-run'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('would restore', r.stdout)
+        self.assertEqual(self.soul.read_bytes(), soul_before)
+        self.assertEqual(self.backups(), baks); self.assertEqual([b.read_bytes() for b in self.backups()], baks_bytes)
+
     def test_missing_markers_are_refused_unless_append_is_asked_for(self):
         self.soul.write_text('# Soul\nno markers here\n')
         before = self.soul.read_bytes()
