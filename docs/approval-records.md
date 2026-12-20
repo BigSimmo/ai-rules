@@ -10,7 +10,7 @@ claude-cli, dot, grok-bot, antigravity.
 
 Refused: bad or unknown signature, scope or step mismatch, expired (24 h maximum), a card whose question differs, a
 hard line (clinical sign-off, WA Health send, patient data, secrets, new spend, unrecoverable delete) approved by tap
-only (the agent's own classifier decides; a record cannot downgrade itself), clearing an emergency stop (Josh-only),
+only, or by a record signed as low risk (the agent's own classifier decides; a record cannot downgrade itself), clearing an emergency stop (Josh-only),
 replay of the same record id for the same target and step.
 
 Hub: `hub_scan` re-verifies every refusal an agent logged, as of the refusal time. If the record was valid, the agent
@@ -47,3 +47,24 @@ The admin broker no longer takes an unsigned chat quote as owner approval for a 
 Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester; the same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
 
 Production switch (JOSA-1147): `node scripts/prod.mjs approve-in-chat --record <path|json>` takes a signed v2 record (targets include `prod` or each `--scope` service, step `prod-on`, keys from `OWNER_APPROVAL_PUBKEYS_PATH`) and opens production for the shortest of `--for`, the record's expiry and 2h; the unsigned `--quote` route is unchanged for now. Python-made test vectors: `scripts/admin-broker/fixtures/owner-record-prod-python.json`.
+
+## Telegram approvals for every agent: the notary (B4, edge-hub PR 99)
+
+The signing key lives only in the `josh-approval-notary` Worker (cloudflare-edge-hub `src/notaryWorker.ts`, config
+`notary/wrangler.jsonc`), never on the PC or in an agent. Every agent with a Telegram bot can take and route Josh's
+approvals through it:
+
+1. Point the bot at the notary instead of `api.telegram.org` (Hermes: `platforms.telegram.extra.base_url`). The bot
+   must poll (`getUpdates`); webhook bots are not seen. The bot id must be listed in the notary's `NOTARY_BOTS`.
+2. Ask in his private chat, in plain text (no spoilers, quotes, previews, text links or pre blocks), with
+   `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
+   (add ` hard=<class>` for a hard line). Name the action in the question.
+3. He replies to that message. Only a reply to the ask counts, within 10 minutes of being sent; a hard line needs
+   typed words that name the action. Editing the yes or replying "no" withdraws it.
+4. Fetch the record from the hub: `GET /api/approvals?target=<target>&step=<step>`, then verify it with your own
+   verifier (`approval_record.verify` or `owner-record.mjs`) and your own hard-line classifier before acting. A
+   missing record means no approval: ask again or wait; never act on the chat text itself.
+
+Approvals in Claude or Codex chats are not stamped by the notary; they keep the existing route. Button taps are not
+signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
+tracked in JOSA-993.
