@@ -16,6 +16,10 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 
 - On 20 Dec 2026, Josh approved a permanent B2 exception for `openclaw-backups-enc`. Automated encrypted backups push directly, so requiring a pull request for each update would break the backup workflow. The gate records exceptions for the PR rule, CODEOWNERS and AGENTS.md. The existing scanner exception still applies.
 
+## Approvals
+
+- 20 Dec 2026 14:36 AWST, Josh, in Claude chat: "make this a standing rule. If you require my permission... i can tell you in the chat and you will do it"; 15:05-15:06 AWST: "You should be able to accept verbal approval", "please ensure all agents are on the same page". When a step needs his permission, his typed chat words naming the specific step or PR are enough and the agent does the step itself, merges and reserved files included. Still required: exact-head independent `REVIEW: APPROVE`, green required checks, his words quoted in the merge message. Clinical sign-off and other hard lines still need his own typed words, which may come by chat. Text: `hard-lines.md` (Direction), `global-rules.md` detail, `AGENT-CONTRACT.md`.
+
 ## Privacy and access
 
 - Workplace mail is draft-only for sending. Keep patient information, credentials and work mail within their approved boundaries. A medical record number next to a likely patient name is refused or masked on store and send routes. Keep work mail out of memory.

@@ -7,7 +7,7 @@
     "sha256": "7997636f61b51bb02cb8dbb46a7ac4e352f3cf251e13dad67384512c7da01bf6",
     "core_sha256": "d465df2cbeeb5b7f6b69569cd0f442f4206696f271a06b665faa46d7eabec4bd",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2",
+    "detail_sha256": "0bdc5c556a8d46964201493610ce9dedca5646d9fe6ee2a950e81958f1cfaef8",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2"
+      "sha256": "0bdc5c556a8d46964201493610ce9dedca5646d9fe6ee2a950e81958f1cfaef8"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1165,7 +1165,7 @@
     "approved_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
     "reviewed_private_sections_sha256": {
       "core": "81b52c1027c795cac4e6a4b27ec39b32fa5ae855537c0d11c8daf8780b83d890",
-      "detail": "3688a4233c2e2e3458c43f091c0ce881a7e54a5bdc7d21b4ecfdf301573391c2"
+      "detail": "0bdc5c556a8d46964201493610ce9dedca5646d9fe6ee2a950e81958f1cfaef8"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
