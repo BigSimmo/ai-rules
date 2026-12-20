@@ -21,7 +21,7 @@ RULE_TEXT = [
 HARD_LINE_GUARDS = [
     # Guard & hook code
     'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
-    'shared-guard-adapter.mjs', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
+    'shared-guard-adapter.mjs', 'safety-limits.mjs', 'safety-limits.json', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
     'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'drive-write-guard.mjs',
     'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
     'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',

@@ -28,6 +28,8 @@ GUARDS = [
     "protect-ward-flow.mjs",
     "ward-host-hooks.mjs",
     "shared-guard-adapter.mjs",
+    "safety-limits.mjs",
+    "safety-limits.json",
     "hardstops.mjs",
     "hardstops.py",
     "mail-guard.mjs",
