@@ -5,7 +5,7 @@
 // absolute paths back into the original is outside what a copy can protect; read the command first.) After the run the
 // script re-hashes the original and reports if it differs from before. Exit: 0 ran, 1 the command failed or the original
 // changed, 2 usage error. Use it before any change over the blast-radius caps in safety-limits.json.
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, lstatSync, existsSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, lstatSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,7 +22,7 @@ export function snapshot(root, { skipNodeModules = true } = {}) {
       const full = path.join(dir, name);
       const st = lstatSync(full);
       if (st.isDirectory()) walk(full);
-      else if (st.isSymbolicLink()) out.set(path.relative(root, full).split(path.sep).join('/'), 'symlink');
+      else if (st.isSymbolicLink()) out.set(path.relative(root, full).split(path.sep).join('/'), `symlink:${readlinkSync(full)}`);
       else out.set(path.relative(root, full).split(path.sep).join('/'), createHash('sha256').update(readFileSync(full)).digest('hex'));
     }
   };
@@ -37,10 +37,33 @@ export function diffSnapshots(before, after) {
   return { added: added.sort(), modified: modified.sort(), deleted: deleted.sort() };
 }
 
+// A symlink whose target is absolute or resolves outside the target folder would let the copied command reach the live
+// original (or anything else). Refuse the run rather than guess; the copy only protects what stays inside it.
+export function assertNoEscapingSymlinks(root, { skipNodeModules = true } = {}) {
+  const real = path.resolve(root);
+  const walk = dir => {
+    for (const name of readdirSync(dir)) {
+      if (SKIP.has(name) || (skipNodeModules && name === 'node_modules')) continue;
+      const full = path.join(dir, name);
+      const st = lstatSync(full);
+      if (st.isDirectory()) walk(full);
+      else if (st.isSymbolicLink()) {
+        const link = readlinkSync(full);
+        const rel = path.relative(real, path.resolve(path.dirname(full), link));
+        if (path.isAbsolute(link) || path.win32.isAbsolute(link) || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+          throw new Error(`unsafe symlink ${path.relative(real, full).split(path.sep).join('/')} points outside the target; remove it or run on a folder without it`);
+        }
+      }
+    }
+  };
+  walk(real);
+}
+
 export function dryRun({ target, argv, keep = false, skipNodeModules = true }) {
   const root = path.resolve(target);
   if (!existsSync(root) || !lstatSync(root).isDirectory()) throw new Error('target is not a directory');
   if (!argv?.length) throw new Error('no command given after --');
+  assertNoEscapingSymlinks(root, { skipNodeModules });
   const originalBefore = snapshot(root, { skipNodeModules });
   const parent = mkdtempSync(path.join(tmpdir(), 'dry-run-copy-'));
   const copy = path.join(parent, path.basename(root) || 'target');
