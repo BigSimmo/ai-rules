@@ -33,10 +33,10 @@ export const DEFAULTS = {
   cacheFile: join(homedir(), ".cache", "github-app-agents", "token.json"),
   api: "https://api.github.com",
 };
-// App ID and installation ID are not secret. They stay empty until the App exists, so the role fails closed.
+// App ID and installation ID are not secret. Without its key file the role fails; it never uses the agents App.
 export const REVIEWER_DEFAULTS = {
-  appId: "",
-  installationId: "",
+  appId: "6309367",
+  installationId: "195149780",
   keyFile: join(homedir(), ".ssh", "agents", "github-app-reviewer.pem"),
   cacheFile: join(homedir(), ".cache", "github-app-reviewer", "token.json"),
 };

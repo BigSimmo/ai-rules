@@ -88,14 +88,18 @@ test("check never prints the token", async () => {
 });
 
 test("reviewer role never falls back to the agents App", async () => {
-  assert.throws(() => reviewerConfig({}), /not set up/);
-  assert.throws(() => reviewerConfig({ GITHUB_APP_ID: "1", GITHUB_APP_INSTALLATION_ID: "2" }), /not set up/);
+  for (const env of [{}, { GITHUB_APP_ID: "1", GITHUB_APP_INSTALLATION_ID: "2" }]) {
+    const c = reviewerConfig(env);
+    assert.deepEqual([c.appId, c.installationId], ["6309367", "195149780"]);
+    assert.notEqual(c.keyFile, DEFAULTS.keyFile);
+    assert.notEqual(c.cacheFile, DEFAULTS.cacheFile);
+  }
   const ok = { GITHUB_REVIEWER_APP_ID: "42", GITHUB_REVIEWER_APP_INSTALLATION_ID: "43" };
   assert.equal(reviewerConfig(ok).appId, "42");
   assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_ID: DEFAULTS.appId }), /must differ/);
   assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_KEY_FILE: DEFAULTS.keyFile }), /must differ/);
   assert.throws(() => reviewerConfig({ ...ok, GITHUB_REVIEWER_APP_CACHE: DEFAULTS.cacheFile }), /must differ/);
-  await assert.rejects(main(["--role", "reviewer", "token"], { env: {} }), /not set up/);
+  await assert.rejects(main(["--role", "reviewer", "token"], { env: { GITHUB_APP_ID: "6309367" } }), /must differ/);
   await assert.rejects(main(["--role", "reviewer", "credential", "get"], { env: ok }), /no git credentials/);
   await assert.rejects(main(["--role", "other", "token"]), /unknown role/);
 });
