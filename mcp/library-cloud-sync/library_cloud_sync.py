@@ -557,9 +557,13 @@ def load_hold_doc_ids(src: dict[str, Any]) -> set[str]:
 # <UTC time>_<hash>, optionally followed by a "-<suffix>" for a repaired build (e.g. ..._14835b0fce9d-textrepair-20261220).
 GENERATION_NAME = re.compile(r"^\d{8}T\d{6}Z_[0-9A-Fa-f]+(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?$")
 GENERATION_POINTER = "current_generation.json"
-# The pointer is written by the release gate (never by hand). Its exact shape isn't documented in this repo, so accept a JSON
-# object naming the folder under one of these keys (a bare JSON string also works). Only the final path component is used.
-GENERATION_POINTER_KEYS = ("generation", "current_generation", "version", "name", "dir", "folder", "path", "version_dir")
+# The pointer is written by the release gate (never by hand). The live file (checked on the PC 20 Dec 2026) is an object
+# with string keys generation_id, index_generation_id, corpus_dir, switched_at_utc, previous_generation_id,
+# previous_corpus_dir, note; corpus_dir holds the full path of the live folder (e.g. the -textrepair one). corpus_dir is
+# read first, then generation_id, then older/other shapes. A bare JSON string also works. Only the final path component
+# is used. previous_* keys are never read.
+GENERATION_POINTER_KEYS = ("corpus_dir", "generation_id", "generation", "current_generation", "version", "name", "dir",
+                           "folder", "path", "version_dir")
 
 
 def _pointer_generation_name(root: Path) -> str | None:

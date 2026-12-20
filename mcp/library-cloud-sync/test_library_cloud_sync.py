@@ -551,6 +551,16 @@ class SyncTests(unittest.TestCase):
         _, r = self.run_sync()
         self.assertEqual(r.generation, fixed.name)
 
+    def test_generation_pointer_real_release_gate_shape_uses_corpus_dir(self):
+        root, old, fixed = self._gen_setup()
+        (root / "current_generation.json").write_text(json.dumps({
+            "generation_id": old.name, "index_generation_id": "x", "switched_at_utc": "2026-12-20T09:47:00Z",
+            "corpus_dir": "C:\\synthetic\\catalogue\\generations\\" + fixed.name,
+            "previous_generation_id": old.name, "previous_corpus_dir": "C:\\synthetic\\" + old.name, "note": "synthetic"}),
+            encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.generation, fixed.name)
+
     def test_generation_pointer_to_missing_folder_fails_closed(self):
         root, old, fixed = self._gen_setup()
         (root / "current_generation.json").write_text(json.dumps({"version": "20261230T000000Z_ffff"}), encoding="utf-8")
