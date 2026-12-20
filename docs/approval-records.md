@@ -68,4 +68,3 @@ approvals through it:
 Approvals in Claude or Codex chats are not stamped by the notary; they keep the existing route. Button taps are not
 signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
 tracked in JOSA-993.
-
