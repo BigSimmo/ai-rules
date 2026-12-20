@@ -22,7 +22,7 @@ Give every phase a token and money estimate and stop for a check at 50% over eit
 
 ## Paperclip comments
 
-Use task comments for work and the agent lounge for general conversation. Read comments mentioning your agent and the five most recent comments, with duplicates removed. Use a bounded read and the triggering comment where needed. Leave the full history untouched.
+In Paperclip or any task text, name a token by its 1Password item; never write the word Bearer followed by a token or variable name (it trips the dispatch guard). Use task comments for work and the agent lounge for general conversation. Read comments mentioning your agent and the five most recent comments, with duplicates removed. Use a bounded read and the triggering comment where needed. Leave the full history untouched.
 
 ## Tools
 
