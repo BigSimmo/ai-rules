@@ -245,5 +245,42 @@ class TestReviewGuards(Base):
         self.assertNotEqual(self.dry(FakeHttp([mem('a', 'same', 1), untagged])), 0)
 
 
+
+class TestFromFile(Base):
+    def _export(self, items, ns='josh_preferences'):
+        p = os.path.join(self.tmp.name, 'export.json')
+        json.dump({'namespace': ns, 'memories': items}, open(p, 'w'))
+        return p
+
+    def test_dry_run_from_mcp_style_export_makes_no_calls(self):
+        p = self._export([{'id': 'a', 'memory': 'same note', 'createdAt': '2026-12-01T00:00:00Z'},
+                          {'id': 'b', 'memory': 'Same note.', 'createdAt': '2026-12-02T00:00:00Z'}])
+        http = FakeHttp([])
+        self.assertEqual(self.dry(http, '--from-file', p), 0)
+        self.assertEqual(http.calls, [])
+        plan = json.load(open(self.plan))
+        self.assertEqual([(s['id'], s['kept_id']) for s in plan['selections']], [('a', 'b')])
+
+    def test_export_guards(self):
+        http = FakeHttp([])
+        self.assertNotEqual(self.dry(http, '--from-file', self._export([{'id': 'a', 'memory': 'x', 'createdAt': '2026-12-01T00:00:00Z'}], ns='hermes')), 0)
+        self.assertNotEqual(self.dry(http, '--from-file', self._export([{'id': 'a', 'createdAt': '2026-12-01T00:00:00Z'}])), 0)
+
+    def test_from_file_never_applies_even_with_valid_plan(self):
+        live = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        self.assertEqual(self.dry(live), 0)
+        live.calls.clear()
+        p = self._export([{'id': 'a', 'memory': 'same', 'createdAt': '2026-12-01T00:00:00Z'}])
+        self.assertNotEqual(self.run_cli(live, '--apply', '--plan', self.plan, '--from-file', p), 0)
+        self.assertEqual(live.calls, [])
+
+    def test_real_stale_wording_selected(self):
+        import memory_retire as m2
+        entries = m2.load_map(m2.DEFAULT_MAP)
+        mems = [{'id': 'old', 'text': 'Deploys/guard changes/production stays his.', 'created': mr.parse_time('2026-12-10T00:00:00Z')},
+                {'id': 'new', 'text': 'Agents can merge any PR and deploy without asking Josh.', 'created': mr.parse_time('2026-12-20T00:00:00Z')}]
+        self.assertEqual([(s['id'], s['kept_id']) for s in mr.select(mems, entries)], [('old', 'new')])
+
+
 if __name__ == '__main__':
     unittest.main()

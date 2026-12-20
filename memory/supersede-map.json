@@ -3,7 +3,7 @@
   "entries": [
     {
       "id": "merge-deploy-authority",
-      "stale_markers": ["deploys stay his", "deploys stay josh", "guard changes stay his", "merging stays with josh", "merges stay his"],
+      "stale_markers": ["production stays his", "josh keeps deployment merges", "deploys stay his", "deploys stay josh", "guard changes stay his", "merging stays with josh", "merges stay his"],
       "current_markers": ["agents can merge any pr", "merge any pr and deploy without asking"],
       "source": "Josh, 19 Dec 2026 09:55 AWST (agent-estate AGENTS.md: 'agents can merge any PR and deploy without asking me. Keep main pushes blocked.'); AGENT-CONTRACT.md"
     },
