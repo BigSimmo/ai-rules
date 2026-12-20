@@ -7,7 +7,7 @@ export const ESTOP_PATH = '/api/estop';
 export const AGENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 export function isValidAgentId(value) {
-  return typeof value === 'string' && AGENT_ID_PATTERN.test(value);
+  return typeof value === 'string' && AGENT_ID_PATTERN.exec(value) !== null;
 }
 
 const STOPPED = Object.freeze({
