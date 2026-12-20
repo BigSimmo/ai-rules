@@ -50,7 +50,7 @@ Production switch (JOSA-1147): `node scripts/prod.mjs approve-in-chat --record <
 
 ## Telegram approvals for every agent: the notary (B4, edge-hub PR 99)
 
-The signing key lives only in the `josh-approval-notary` Worker (cloudflare-edge-hub `src/notaryWorker.ts`, config
+The signing key lives only in the `josh-approval-notary` Worker (edge-platform `src/notaryWorker.ts`, config
 `notary/wrangler.jsonc`), never on the PC or in an agent. Every agent with a Telegram bot can take and route Josh's
 approvals through it:
 

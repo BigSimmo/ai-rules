@@ -12,7 +12,7 @@ metadata:
 
 Run GitHub PR operations natively from **Hermes Cloud** (`/opt/data/bin/pr-engine`, `/opt/data/pr-mirrors/`, `/opt/data/pr-worktrees/`) or locally via `pr-engine` and the canonical **`pr`** skill (`/pr`). Zero PC dependency is required.
 
-Active repos: `BigSimmo/ai-rules`, `BigSimmo/PsychSift`, `BigSimmo/Ward-Flow`, `BigSimmo/caring-contacts`, `BigSimmo/Communication`, `BigSimmo/Medications`, `BigSimmo/cloudflare-edge-hub`, `BigSimmo/hermes-agent`, `BigSimmo/agent-estate`.
+Active repos: `BigSimmo/ai-rules`, `BigSimmo/PsychSift`, `BigSimmo/Ward-Flow`, `BigSimmo/caring-contacts`, `BigSimmo/Communication`, `BigSimmo/Medications`, `BigSimmo/edge-platform`, `BigSimmo/hermes-agent`, `BigSimmo/agent-estate`.
 
 1. Read the repository's current instructions first and keep products separate (never mix PsychSift, Ward Flow, or Caring Contacts; never send PHI or secrets).
 2. Use `pr-engine` in an isolated PR worktree (`pr-engine workspace <owner/repo> <num>`): fix CI / `pr-engine rerun-flakes`, merge `origin/<base>` via `pr-engine sync-conflict` (never force-push, never push directly to `main`), and offload heavy builds via `pr-engine cloud-run`.

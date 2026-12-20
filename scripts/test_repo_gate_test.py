@@ -46,8 +46,8 @@ FULL_RULESET = _ruleset(
 
 class RulesetExceptionTests(unittest.TestCase):
     def test_backup_repo_exceptions_cover_only_approved_checks(self):
-        self.assertIn("openclaw-backups-enc", rg.EXCEPTIONS)
-        repo_excs = rg.EXCEPTIONS["openclaw-backups-enc"]
+        self.assertIn("agent-backups", rg.EXCEPTIONS)
+        repo_excs = rg.EXCEPTIONS["agent-backups"]
         self.assertEqual(
             set(repo_excs.keys()),
             {"ruleset: missing pull_request", "ruleset: scanner not required", "CODEOWNERS", "agent rules file"},
@@ -56,16 +56,16 @@ class RulesetExceptionTests(unittest.TestCase):
             self.assertTrue(reason.strip())
 
     def test_excepted_repo_passes_missing_pr_and_scanner_with_reason_shown(self):
-        ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [BACKUP_RULESET])
+        ok, detail, reason = rg.evaluate_rulesets("agent-backups", [BACKUP_RULESET])
         self.assertTrue(ok)
         self.assertIsNotNone(reason)
-        self.assertEqual(reason, rg.EXCEPTIONS["openclaw-backups-enc"]["ruleset: missing pull_request"])
+        self.assertEqual(reason, rg.EXCEPTIONS["agent-backups"]["ruleset: missing pull_request"])
         self.assertIn("missing pull_request", detail)
         self.assertIn(f"scanner '{rg.SCANNER_CHECK}' not required", detail)
 
-        line = rg.format_result("openclaw-backups-enc", "ruleset", ok, detail, reason)
+        line = rg.format_result("agent-backups", "ruleset", ok, detail, reason)
         self.assertTrue(line.startswith(f"PASS (exception: {reason})"))
-        self.assertIn("openclaw-backups-enc: ruleset", line)
+        self.assertIn("agent-backups: ruleset", line)
 
     def test_different_repo_with_same_ruleset_still_fails(self):
         for repo in ("example-other-repo", "ai-rules"):
@@ -81,21 +81,21 @@ class RulesetExceptionTests(unittest.TestCase):
 
     def test_excepted_repo_missing_deletion_still_fails(self):
         rs = _ruleset(rules=[{"type": "non_fast_forward"}])
-        ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [rs])
+        ok, detail, reason = rg.evaluate_rulesets("agent-backups", [rs])
         self.assertFalse(ok)
         self.assertIsNone(reason)
         self.assertIn("missing deletion", detail)
 
     def test_excepted_repo_missing_non_fast_forward_still_fails(self):
         rs = _ruleset(rules=[{"type": "deletion"}])
-        ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [rs])
+        ok, detail, reason = rg.evaluate_rulesets("agent-backups", [rs])
         self.assertFalse(ok)
         self.assertIsNone(reason)
         self.assertIn("missing non_fast_forward", detail)
 
     def test_excepted_repo_missing_both_deletion_and_non_fast_forward_still_fails(self):
         rs = _ruleset(rules=[])
-        ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [rs])
+        ok, detail, reason = rg.evaluate_rulesets("agent-backups", [rs])
         self.assertFalse(ok)
         self.assertIsNone(reason)
         self.assertIn("missing deletion", detail)
@@ -124,38 +124,38 @@ class RulesetExceptionTests(unittest.TestCase):
         ]
         for label, rulesets, expected in cases:
             with self.subTest(case=label):
-                ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", rulesets)
+                ok, detail, reason = rg.evaluate_rulesets("agent-backups", rulesets)
                 self.assertFalse(ok)
                 self.assertIsNone(reason)
                 self.assertIn(expected, detail)
 
     def test_excepted_repo_full_ruleset_passes_without_exception_label(self):
-        ok, detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [FULL_RULESET])
+        ok, detail, reason = rg.evaluate_rulesets("agent-backups", [FULL_RULESET])
         self.assertTrue(ok)
         self.assertEqual(detail, "ok")
         self.assertIsNone(reason)
-        line = rg.format_result("openclaw-backups-enc", "ruleset", ok, detail, reason)
-        self.assertEqual(line, "PASS  openclaw-backups-enc: ruleset (ok)")
+        line = rg.format_result("agent-backups", "ruleset", ok, detail, reason)
+        self.assertEqual(line, "PASS  agent-backups: ruleset (ok)")
 
     def test_excepted_repo_passes_when_one_of_multiple_rulesets_matches(self):
         tag_rs = _ruleset(target="tag", rules=[])
-        ok, _detail, reason = rg.evaluate_rulesets("openclaw-backups-enc", [tag_rs, BACKUP_RULESET])
+        ok, _detail, reason = rg.evaluate_rulesets("agent-backups", [tag_rs, BACKUP_RULESET])
         self.assertTrue(ok)
-        self.assertEqual(reason, rg.EXCEPTIONS["openclaw-backups-enc"]["ruleset: missing pull_request"])
+        self.assertEqual(reason, rg.EXCEPTIONS["agent-backups"]["ruleset: missing pull_request"])
 
     def test_check_repo_and_main_report_approved_backup_exceptions(self):
         def fake_gh(path: str):
-            if path == f"repos/{rg.OWNER}/openclaw-backups-enc":
+            if path == f"repos/{rg.OWNER}/agent-backups":
                 return 0, {"visibility": "private"}
-            if path == f"repos/{rg.OWNER}/openclaw-backups-enc/rulesets":
+            if path == f"repos/{rg.OWNER}/agent-backups/rulesets":
                 return 0, [{"id": 101}]
-            if path == f"repos/{rg.OWNER}/openclaw-backups-enc/rulesets/101":
+            if path == f"repos/{rg.OWNER}/agent-backups/rulesets/101":
                 return 0, BACKUP_RULESET
             return 1, "not found"
 
-        expected_reason = rg.EXCEPTIONS["openclaw-backups-enc"]["ruleset: missing pull_request"]
+        expected_reason = rg.EXCEPTIONS["agent-backups"]["ruleset: missing pull_request"]
         with mock.patch.object(rg, "gh", side_effect=fake_gh):
-            rows = rg.check_repo("openclaw-backups-enc")
+            rows = rg.check_repo("agent-backups")
         by_name = {name: (good, why, exc) for name, good, why, exc in rows}
         self.assertEqual(by_name["private"][0], True)
         self.assertIsNone(by_name["private"][2])
@@ -171,12 +171,12 @@ class RulesetExceptionTests(unittest.TestCase):
             mock.patch.object(rg, "ruleset_exception_test", return_value=(True, "ok")),
             contextlib.redirect_stdout(buf),
         ):
-            rc = rg.main(["--repos", "openclaw-backups-enc"])
+            rc = rg.main(["--repos", "agent-backups"])
         out = buf.getvalue()
         self.assertEqual(rc, 0)
-        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: ruleset", out)
-        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: CODEOWNERS (missing)", out)
-        self.assertIn("PASS (exception: josh 20 Dec)  openclaw-backups-enc: agent rules file (AGENTS.md missing)", out)
+        self.assertIn("PASS (exception: josh 20 Dec)  agent-backups: ruleset", out)
+        self.assertIn("PASS (exception: josh 20 Dec)  agent-backups: CODEOWNERS (missing)", out)
+        self.assertIn("PASS (exception: josh 20 Dec)  agent-backups: agent rules file (AGENTS.md missing)", out)
 
 
 class OwnerDecisionExceptionTests(unittest.TestCase):
