@@ -453,6 +453,101 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(client.deletes), 4)
         self.assertEqual(len(state["items"]), 1)
 
+    def test_rag_store_hold_list_neither_uploads_nor_deletes(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 5)
+        # d1 and d2 re-labelled B3; josh holds d1 as it is (20 Dec 2026), d2 is not held.
+        self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i in (1, 2) else B1, 0, [CLEAN + str(i)])
+                             for i in range(5)] + [("d9", "New", B1, 0, [CLEAN + "9"])])
+        hold = self.base / "hold.txt"
+        hold.write_text("# Josh: leave in cloud\nd1\nd9\n", encoding="utf-8")
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        origins = sorted(v["origin"] for v in state["items"].values())
+        self.assertEqual(origins, ["d0", "d1", "d3", "d4"])  # d1 held in place, d2 removed, d9 held out (not sent)
+        self.assertEqual(len(client.deletes), 1)
+        self.assertEqual(r.skipped.get("held_by_josh"), 2)
+        self.assertEqual(len(r.josh_hold_keys), 1)
+
+    def test_rag_store_hold_list_unreadable_fails_closed(self):
+        self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
+        self.config["sources"][0]["hold_doc_ids_file"] = str(self.base / "missing-hold.txt")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_rag_store_reads_newest_generation_with_stable_ids(self):
+        import shutil
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "Doc", B1, 0, [CLEAN])])
+        state, _ = self.run_sync(apply=True)
+        (key,) = state["items"]
+        rid = state["items"][key]["root_id"]
+        root = self.base / "clin"
+        self.config["sources"][0]["latest_generation_dir"] = "generations"
+        # The pipeline moves the catalogue into dated generation folders; an older one holds a stale B3 label.
+        old = root / "generations" / "20261201T000000Z_aaaa"
+        new = root / "generations" / "20261217T034529Z_bbbb"
+        old.mkdir(parents=True); new.mkdir(parents=True)
+        shutil.copy(root / "guidelines_catalog.sqlite", new / "guidelines_catalog.sqlite")
+        (root / "guidelines_catalog.sqlite").rename(old / "guidelines_catalog.sqlite")
+        import sqlite3
+        con = sqlite3.connect(old / "guidelines_catalog.sqlite")
+        con.execute("UPDATE documents SET privacy_bucket='BUCKET_3_PATIENT'"); con.commit(); con.close()
+        # A stale top-level router must not be mixed in; the generation has its own.
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": "BUCKET_2_X", "phi_flags": 0}]}), encoding="utf-8")
+        (new / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}]}), encoding="utf-8")
+        (root / "backup-copy").mkdir()  # not a generation name: never chosen
+        shutil.copy(old / "guidelines_catalog.sqlite", root / "backup-copy" / "guidelines_catalog.sqlite")
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(r.generation, new.name)
+        self.assertEqual((client.uploads, client.deletes), ([], []))
+        self.assertEqual(list(state["items"]), [key])
+        self.assertEqual(state["items"][key]["root_id"], rid)
+        # A label file the root has but the generation lacks stops the run.
+        (new / "guidelines_router.json").unlink()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
+        (new / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}]}), encoding="utf-8")
+        # Rolled back to an older generation than last synced: the run stops.
+        shutil.rmtree(new)
+        shutil.copy(root / "guidelines_router.json", old / "guidelines_router.json")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
+
+    def test_rag_store_generation_dir_missing_fails_closed_unless_opted_in(self):
+        self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
+        self.config["sources"][0]["latest_generation_dir"] = "generations"
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+        self.config["sources"][0]["generation_fallback_to_root"] = True
+        _, r = self.run_sync()
+        self.assertEqual((r.generation, r.included), ("", {"clinical_library": 1}))
+
+    def test_rag_store_hold_list_empty_fails_closed_and_keeps_dropped_ids(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        state, _ = self.run_sync(apply=True)
+        hold = self.base / "hold.txt"
+        hold.write_text("# only a note\n", encoding="utf-8")
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
+        # A held id that has left the catalogue is still not deleted.
+        hold.write_text("d4\n", encoding="utf-8")
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(4)])
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(len(state["items"]), 5)
+
     def make_folder_catalogue(self, docs):
         """Catalogue with a source_path column; docs = (doc_id, title, bucket, source_path, text)."""
         import sqlite3

@@ -1,5 +1,15 @@
 {
   "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document except the clinical RAG catalogue, where Josh's Drive folder decides (14 Dec 2026). Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
+  "route": "private",
+  "_route_note": "josh-private-library serves the private route only (Decision 2A, 19 Dec 2026).",
+  "cloud_grants": {
+    "private": {
+      "granted_on": "2026-12-20",
+      "granted_by": "josh",
+      "expires_on": null,
+      "_note": "josh, 20 Dec 2026 16:50 AWST in his Claude chat: 'Ok fix all of these issues please' / 'and ensure it is live in cloudflare cloud with new updated RAG'."
+    }
+  },
   "sources": [
     {
       "source": "library",
@@ -43,7 +53,11 @@
         "id_field": "doc_id",
         "path_field": "rel_path"
       },
-      "exclude_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\exclude-doc-ids.txt"
+      "exclude_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\exclude-doc-ids.txt",
+      "latest_generation_dir": "generations",
+      "hold_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\hold-doc-ids.txt",
+      "_generation_note": "Since 18 Dec 2026 the pipeline writes each rebuild to generations/<UTC time>_<hash>/; every clinical file is read from the newest one that has the catalogue. Item ids stay tied to root.",
+      "_hold_note": "josh, 20 Dec 2026 16:49 AWST: leave the 63 items re-labelled BUCKET_3 in the private cloud copy for now. Ids in the PC-only hold file are neither uploaded nor deleted; the run stops if the file can't be read."
     }
   ]
 }
