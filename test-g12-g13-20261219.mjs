@@ -136,3 +136,34 @@ test('G13/G12: the grant files are guard state an agent cannot write, by file to
     assert.match(guardStateShellWriteReason(`echo {} > ${target}`) ?? '', /guard state/, f);
   }
 });
+
+test('G12/G13: record-guard-approval refuses without Josh\'s signed approval bound to that job or address', async () => {
+  const { checkApproval, approvalScopes } = await import('./scripts/record-guard-approval.mjs');
+  const { signApproval } = await import('./hardstops.mjs');
+  const key = 'fixture-hmac-key-not-a-secret';
+  const cfg = { secretKey: key, joshApproverId: 'josh-fixture' };
+  const base = { channel: 'josh_chat', sender_id: 'josh-fixture', timestamp: '2026-12-20T12:00:00Z', nonce: 'n1',
+    expires_at: new Date(Date.now() + 3600_000).toISOString() };
+  const job = approvalScopes('lookup-job', ['job-1']);
+  assert.equal(checkApproval(null, job, cfg), 'approval_missing_or_malformed');
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_lookup_job:job-1' }, key), job, cfg), null);
+  // Wrong job, unsigned, forged key, no expiry, wildcard, missing verifier config: all refused.
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_lookup_job:job-2' }, key), job, cfg), 'approval_scope_mismatch');
+  assert.equal(checkApproval({ ...base, scope: 'guard_lookup_job:job-1' }, job, cfg), 'approval_signature_invalid');
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_lookup_job:job-1' }, 'agent-made-key'), job, cfg), 'approval_signature_invalid');
+  assert.equal(checkApproval(signApproval({ ...base, expires_at: '', scope: 'guard_lookup_job:job-1' }, key), job, cfg), 'approval_needs_expiry');
+  assert.equal(checkApproval(signApproval({ ...base, scope: '*' }, key), job, cfg), 'approval_scope_too_broad');
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_lookup_job:job-1' }, key), job, {}), 'verifier_config_missing');
+  // Every address needs its own scope.
+  const two = approvalScopes('mail-contact', ['a@example.org', 'B@example.org']);
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_mail_contact:a@example.org' }, key), two, cfg), 'approval_scope_mismatch');
+  assert.equal(checkApproval(signApproval({ ...base, scope: 'guard_mail_contact:a@example.org,guard_mail_contact:b@example.org' }, key), two, cfg), null);
+});
+
+test('G12/G13: the script itself refuses with no approval file and writes nothing', () => {
+  const r = spawnSync(process.execPath, [here('./scripts/record-guard-approval.mjs'), 'lookup-job', 'job-x'], { env: env(), encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  const r2 = spawnSync(process.execPath, [here('./scripts/record-guard-approval.mjs'), '--approval', '/nonexistent.json', 'lookup-job', 'job-x'], { env: env(), encoding: 'utf8' });
+  assert.equal(r2.status, 3);
+  assert.match(r2.stderr, /Refused/);
+});

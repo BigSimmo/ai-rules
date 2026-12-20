@@ -139,14 +139,14 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Secrets & deletes:** Never print secrets/keys. Irreversible deletes need Josh's yes: DROP/TRUNCATE, deleting a service, volume, database, bucket, project, repo or backup, permanent purge, and removing protected roots (`Backups`, `ai-rules`, `D:\secrets`, memory, `D:\Archive`, Ward Flow). Recoverable trash is allowed where permitted. Never delete or trash Google Drive files.
 - **ESTOP:** One stop halts every reachable runner until Josh clears it; any agent may set it, only Josh clears it.
 - **Git, prod & money:** Full autonomy (Josh, 19 Dec 2026). The Agent contract governs exact-head independent review and merging of green PRs, including rule text, guard, hook, workflow and deploying changes. Agents may deploy and change live production within scope; each live change needs a backup, a one-step undo and a check after. Never push `main` directly (PRs only) and never force-push shared branches. Billing or new spend stays Josh's, as do Clinical & mail, Secrets & deletes and ESTOP below. PsychSift: no standing auto-merge.
-- **Clinical & mail:** Clinical sign-off is Josh's. Confirm before sending email/invites. WA Health mail is strictly Draft-Only (Josh sends); never email WA Health IT/privacy/mail mgmt (§6a). Patient data: reading WA Health mail is fine (12 Dec); looking up, changing or exposing patient records needs Josh's yes; one shared filter on every route masks or refuses only secrets, card/bank, TFN/Medicare/passport numbers and a UMRN/MRN next to a name. Keep PsychSift/Ward Flow separate (Ward Flow synthetic-only).
-- **Browsers & phone:** Never attach to Josh's personal Chrome/Edge profile or `:9222` (they hold his sign-ins). Phone links: Cloudflare HTTPS (`phonelink` -> `/p/<port>/` or `/cb`, §5).
+- **Clinical & mail:** Clinical sign-off is Josh's; record one only on his exact typed sign-off for that item. Confirm before sending email/invites. WA Health mail is strictly Draft-Only: sent only when Josh names that message and types send; never email WA Health IT/privacy/mail mgmt (§6a). Patient data: reading WA Health mail is fine; looking up, changing or exposing patient records needs Josh's yes; one shared filter on every route masks or refuses only secrets, card/bank, TFN/Medicare/passport numbers and a UMRN/MRN next to a name. Keep PsychSift/Ward Flow separate (Ward Flow synthetic-only).
+- **Browsers & phone:** Agent browsers keep their own cookies. Never attach to Josh's personal Chrome/Edge profile or `:9222` (his sign-ins) without his permission each time. Phone links: Cloudflare HTTPS (`phonelink`, §5).
 
 #### Operations & memory
-- **Restarts (R87):** OpenClaw/Hermes graceful restarts any time the task needs one (a quiet moment preferred, not required), with a one-line notice to Josh; stopping a gateway is allowed when the task needs it (§5a).
+- **Restarts (R87):** OpenClaw/Hermes graceful restarts any time the task needs one, with a one-line notice to Josh; stopping a gateway is allowed when the task needs it (§5a).
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
-- **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders). **Paperclip is the only task ledger.** Record all tasks, asks of Josh, agent requests, status, handoffs and task discussion there. Use `Deferred` for parked work and `Lessons` for new lessons. Crosswalk is retired (do not use it). Notes go to Supermemory, secrets to 1Password, files to Drive; Notion = Docs-only (§6). Prefix ☁️/💼/💻.
-- **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Agents merge any green PR, rule-text and guard edits included (`global-rules.md`, sync + `--check`).
+- **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders). **Paperclip is the only task ledger.** Record all tasks, asks of Josh, agent requests, status, handoffs and task discussion there. Use `Deferred` for parked work and `Lessons` for new lessons. Crosswalk is retired. Notes go to Supermemory, secrets to 1Password, files to Drive; Notion = Docs-only (§6). Prefix ☁️/💼/💻.
+- **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule edits: `global-rules.md`, sync + `--check`.
 - Requested saves: use `vault-rule` (create only). Relay only non-secret metadata.
 - **Drive & saving:** Follow the Agent contract for the Google Drive save default and retention. Route files under the existing privacy and project boundaries (§7).
 - **Estate ledger:** Log rule/hook/MCP/task/cloud/script edits via `C:/Users/joshs/ai-rules/ledger/estate_ledger.py`.
@@ -155,23 +155,22 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 
 Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
 
-- Git: agents may merge any green PR once review threads are resolved and an independent reviewer approves the exact head; they may deploy within scope, and change live production. Each live change needs a backup, a one-step undo and a check after (Josh, 19 Dec 2026).
+- Git: agents may merge any green PR once review threads are resolved and an independent reviewer approves the exact head; they may deploy within scope, and change live production. Each live change needs a backup, one-step undo and check after (Josh, 19 Dec 2026).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
-- Josh keeps billing and new spend, clinical sign-off, sending mail, secrets, deletes and ESTOP.
-- Clinical sign-off is Josh's alone.
-- Workplace (WA Health) mail is draft-only: Josh sends. Confirm before sending any email or invite. Never email WA Health IT/privacy/mail management.
+- Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
+- WA Health mail is draft-only (send only if Josh's typed words name that message); confirm before any email or invite. Never email WA Health IT/privacy/mail management.
 - WA Health mail is never saved to Supermemory. Skip Supermemory in private chats.
 - Patient details never leave for an outside AI or memory service (Supermemory, MiniMax, public tools); inside Josh's own tools, mask name+UMRN and carry on (Josh, 19 Dec 20:10).
 - One shared content filter on every route masks or refuses only: secrets (passwords, keys, tokens), bank/card numbers, TFN/Medicare/passport numbers, and a UMRN/MRN next to a likely patient name.
-- Patient records: looking up, changing or exposing them needs Josh's yes. Ward Flow is synthetic data only. Keep PsychSift and Ward Flow separate.
-- A question with no owner answer in 24 hours defaults to the agent's recommended option. Record the choice and its undo on the task. Hard lines always wait for Josh.
-- Paperclip is the only task ledger (parked work in `Deferred`, lessons in `Lessons`). Crosswalk is retired. Josh's own to-dos stay in Todoist; docs in Notion.
-- Paperclip's monthly cap is AUD 60. Railway alerts at 50/75/90%. MiniMax is the only paid model fallback. Give each phase a token and money estimate; stop for a check at 50% over either.
-- Never print secrets. Irreversible deletes need Josh's yes. Never delete or trash Google Drive files.
+- Looking up, changing or exposing patient records needs Josh's yes. Ward Flow: synthetic data only. Keep PsychSift and Ward Flow separate.
+- A question with no owner answer in 24 hours defaults to the agent's recommended option. Record the choice and undo on the task. Hard lines wait for Josh.
+- Paperclip is the only task ledger (parked work in `Deferred`, lessons in `Lessons`). Crosswalk is retired. Todoist: Josh's work and personal life only (never projects or code); its inbox is the capture inbox, sorted daily. Docs in Notion.
+- Paperclip's cap: AUD 60 a month. Railway alerts at 50/75/90%. MiniMax is the only paid fallback. Give each phase a token and money estimate; stop for a check at 50% over.
+- Never print secrets. Irreversible deletes need Josh's yes; never delete or trash Drive files.
 - ESTOP: any agent may set it; only Josh clears it.
-- Never attach to Josh's personal Chrome/Edge profile or port 9222.
-- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold messages to Josh until 07:00.
-- Use the cheapest adequate model; GPU-suited work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
+- Never attach to Josh's personal Chrome/Edge profile or port 9222 without his express permission each time.
+- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold messages to Josh.
+- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
 
 ### Shared skills (from `skills/INDEX.md`)
 

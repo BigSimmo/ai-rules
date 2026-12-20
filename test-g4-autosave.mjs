@@ -82,3 +82,32 @@ test('a failed save keeps the block (not a repo)', () => {
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));
+
+test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {
+  const dir = fresh('ig1'); const wt = `${root}/ig1-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'ig-branch', wt);
+  writeFileSync(`${wt}/.gitignore`, '.env\nnode_modules/\n'); git(wt, 'add', '.gitignore'); git(wt, 'commit', '-qm', 'ig');
+  mkdirSync(`${wt}/node_modules/pkg`, { recursive: true }); writeFileSync(`${wt}/node_modules/pkg/i.js`, '1');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.equal(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), null, 'regenerable ignored folders do not block');
+  writeFileSync(`${wt}/.env`, 'LOCAL_ONLY=1');
+  assert.equal(saveCheckout(wt).ok, true);
+  assert.match(decide(`git -C ${dir} worktree remove --force ${wt}`, dir), /SAVE FIRST/);
+  assert.match(decide(`rm -rf ${wt}`, dir), /BLOCKED/);
+});
+
+test('a file staged at one version and edited again is saved at both versions (Codex P1, PR 721)', () => {
+  const dir = fresh('st1');
+  writeFileSync(`${dir}/a.txt`, 'staged version\n'); git(dir, 'add', 'a.txt');
+  writeFileSync(`${dir}/a.txt`, 'disk version\n');
+  const r = saveCheckout(dir);
+  assert.equal(r.ok, true);
+  const marker = JSON.parse(execFileSync('node', ['-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(r.marker)},'utf8'))`], { encoding: 'utf8' }));
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.indexTree}:a.txt`), 'staged version');
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.tree}:a.txt`), 'disk version');
+  assert.equal(git(dir, 'cat-file', '-p', `${marker.snapshotCommit}^2:a.txt`), 'staged version', 'staged commit is reachable from the snapshot');
+  assert.equal(decide('git reset --hard', dir), null);
+  // Re-staging a different version after the save means the save no longer matches.
+  writeFileSync(`${dir}/a.txt`, 'staged again\n'); git(dir, 'add', 'a.txt'); writeFileSync(`${dir}/a.txt`, 'disk version\n');
+  assert.match(decide('git reset --hard', dir), /BLOCKED/);
+});

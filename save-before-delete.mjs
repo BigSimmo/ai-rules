@@ -61,6 +61,21 @@ export function workingTree(dir) {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
+// Tree id of the staged changes (the real index), read from a copy so the real index is never rewritten.
+// null when the index cannot be written as a tree (for example an unfinished merge), so no save counts.
+export function indexTree(dir) {
+  const info = repoInfo(dir);
+  if (!info) return null;
+  const real = git(info.top, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (!real) return null;
+  const tmp = mkdtempSync(path.join(tmpdir(), 'autosave-idx-'));
+  try {
+    const copy = path.join(tmp, 'index');
+    if (existsSync(real)) writeFileSync(copy, readFileSync(real));
+    return git(info.top, ['write-tree'], { env: { GIT_INDEX_FILE: copy } });
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
 function listHeads(bundle, dir) {
   const out = git(dir, ['bundle', 'list-heads', bundle]);
   if (out === null) return null;
@@ -96,13 +111,34 @@ export function workingCopySaved(dir) {
   if (!autosaveEnabled()) return false;
   const tree = workingTree(dir);
   if (!tree) return false;
+  const staged = indexTree(dir);
+  if (!staged) return false;
   const head = git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  return freshMarkers(dir).some(m => m.tree === tree && (m.head ?? null) === (head ?? null));
+  return freshMarkers(dir).some(m => m.tree === tree && m.indexTree === staged && (m.head ?? null) === (head ?? null));
 }
 
-/** True when the whole checkout (every local branch and the working copy) is saved or already on a remote. */
-export function checkoutSaved(dir) {
+// Ignored folders that a build or install recreates; anything else ignored (.env, local notes, data) is not in a
+// save, so removing the whole folder stays blocked while it exists.
+const REGENERABLE_IGNORED = /(?:^|\/)(?:node_modules|\.next|\.turbo|\.cache|dist|build|out|coverage|target|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.venv|venv|\.tox|\.gradle)(?:\/|$)/;
+
+/** Ignored files a save does not hold and a rebuild would not bring back. null when git cannot list them. */
+export function unsavedIgnoredFiles(dir) {
+  const out = git(dir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
+  if (out === null) return null;
+  return out.split('\0').filter(Boolean).map(f => f.replace(/\/+$/, '')).filter(f => !REGENERABLE_IGNORED.test(f));
+}
+
+/** True when a whole worktree folder can go: its working copy is saved and nothing ignored would be lost. */
+export function worktreeRemovalSaved(dir) {
   if (!workingCopySaved(dir)) return false;
+  const ignored = unsavedIgnoredFiles(dir);
+  return ignored !== null && ignored.length === 0;
+}
+
+/** True when the whole checkout (every local branch and the working copy) is saved or already on a remote,
+ *  and no ignored file a save cannot hold would be lost. */
+export function checkoutSaved(dir) {
+  if (!worktreeRemovalSaved(dir)) return false;
   const heads = git(dir, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads']);
   if (heads === null) return false;
   const tips = heads.split(/\r?\n/).filter(Boolean).map(l => l.split(' ')[0]);
@@ -122,9 +158,15 @@ export function saveCheckout(dir) {
   if (!info) return { ok: false, error: 'not a git repository' };
   const tree = workingTree(info.top);
   if (!tree) return { ok: false, error: 'could not snapshot the working copy' };
+  const staged = indexTree(info.top);
+  if (!staged) return { ok: false, error: 'could not snapshot the staged changes (finish or abort any merge first)' };
   const head = git(info.top, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   const ident = { GIT_AUTHOR_NAME: 'autosave', GIT_AUTHOR_EMAIL: 'autosave@invalid', GIT_COMMITTER_NAME: 'autosave', GIT_COMMITTER_EMAIL: 'autosave@invalid' };
-  const commit = git(info.top, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', 'autosave snapshot'], { env: ident });
+  // The staged version is kept as its own commit (second parent of the snapshot), so a file staged at one
+  // version and edited again on disk can be restored at both versions.
+  const indexCommit = git(info.top, ['commit-tree', staged, ...(head ? ['-p', head] : []), '-m', 'autosave staged changes'], { env: ident });
+  if (!indexCommit) return { ok: false, error: 'could not record the staged changes' };
+  const commit = git(info.top, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-p', indexCommit, '-m', 'autosave snapshot'], { env: ident });
   if (!commit) return { ok: false, error: 'could not create the snapshot commit' };
   const ref = `refs/autosave/snap-${tree.slice(0, 12)}`;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -137,7 +179,7 @@ export function saveCheckout(dir) {
     if (git(info.top, ['bundle', 'create', bundle, ...refs], { timeout: 300_000 }) === null) return { ok: false, error: 'git bundle failed' };
   } finally { git(info.top, ['update-ref', '-d', ref]); }
   const marker = bundle.replace(/\.bundle$/, '.json');
-  writeFileSync(marker, JSON.stringify({ v: 1, savedAt: Date.now(), top: info.top, head: head ?? null, tree, snapshotCommit: commit, bundle }, null, 2));
+  writeFileSync(marker, JSON.stringify({ v: 1, savedAt: Date.now(), top: info.top, head: head ?? null, tree, indexTree: staged, indexCommit, snapshotCommit: commit, bundle }, null, 2));
   if (!listHeads(bundle, info.top)?.includes(commit)) return { ok: false, error: 'the saved bundle did not verify' };
   return { ok: true, bundle, marker };
 }

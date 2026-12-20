@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved } from './save-before-delete.mjs';
+import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeRemovalSaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
@@ -1203,7 +1203,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) {
       // G4: the tool names no path, so the tool's own folder (or the session folder) must hold a fresh save.
       const wt = absolutePath((toolCwd.split('\n')[0] || sessionCwd) ?? '', null);
-      if (!(wt && existsSync(wt) && workingCopySaved(wt))) return needSave(WORKTREE_REASON, wt) + OVERRIDE_NOTE;
+      if (!(wt && existsSync(wt) && worktreeRemovalSaved(wt))) return needSave(WORKTREE_REASON, wt) + OVERRIDE_NOTE;
     }
 
     let scan = commandText;
@@ -2428,7 +2428,7 @@ function pathspecDiscards(dir, specs) {
 // READS saves and never writes, pushes or runs the save itself. HARDSTOPS_NO_AUTOSAVE=1 restores the plain block.
 function needSave(reason, dir) {
   if (!autosaveEnabled() || !dir) return reason;
-  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Only if that save fails, ask the user.`;
+  return `${reason} SAVE FIRST (then re-run the same command, no approval needed): ${saveCommand(dir)} . It copies every branch and the uncommitted files into Backups. Ignored files (such as .env) are not in a save, so removing a whole folder that still holds them stays blocked: move them out first. Only if that save fails, ask the user.`;
 }
 function branchSaved(dir, name) {
   const sha = gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${name.replace(/^refs\/heads\//, '')}`]);
@@ -2461,7 +2461,7 @@ function gitDecision(args, cwd, envRepo = false) {
     if (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f')))) {
       // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
       const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
-      return target && existsSync(target) && workingCopySaved(target) ? null : needSave(WORKTREE_REASON, target);
+      return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
     }
     return null;
   }

@@ -95,6 +95,10 @@ function refuseApi(rest, env = process.env) {
     }
     return null;
   }
+  // gh fills `{branch}` from the local checkout, so the real target cannot be checked here.
+  if (/\{branch\}|%7bbranch%7d/.test(path)) {
+    return "gh-agent: raw writes with a `{branch}` placeholder are refused; name the branch.";
+  }
   const seg = path.split("/");
   const repoScoped = seg[0] === "repos" && seg.length >= 3;
   const rest3 = seg.slice(3).join("/");

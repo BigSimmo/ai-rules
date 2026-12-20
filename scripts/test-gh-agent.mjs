@@ -52,6 +52,8 @@ test("branch-rule, merge and repo-delete writes stay refused", () => {
     ["api", "-X", "POST", "repos/o/r/merges", "-f", "base=main", "-f", "head=x"],
     ["api", "-X", "PATCH", "repos/o/r/git/refs/heads/main", "-f", "sha=abc", "-F", "force=true"],
     ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/main"],
+    ["api", "-X", "PATCH", "repos/{owner}/{repo}/git/refs/heads/{branch}", "-f", "sha=abc", "-F", "force=true"],
+    ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/{branch}"],
     ["api", "-X", "POST", "repos/o/r/git/refs", "-f", "ref=refs/heads/main", "-f", "sha=abc"],
     ["api", "-X", "PUT", "repos/o/r/actions/permissions", "-F", "enabled=false"],
     ["api", "graphql", "-f", "query=mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"],

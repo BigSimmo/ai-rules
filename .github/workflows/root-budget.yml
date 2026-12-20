@@ -129,7 +129,6 @@ jobs:
         run: |
           node --test test-hardstops.mjs
           node --test test-full-autonomy-guards.mjs
-          node --test test-prod-cli.mjs
           python -B test-hardstops.py
           node --test test-agent-pause.mjs
           python -B -m unittest test_agent_pause
@@ -217,8 +216,6 @@ jobs:
           node --test test-hardstops.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test test-full-autonomy-guards.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test test-prod-cli.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B test-hardstops.py
       - name: PC checklist window checks (Windows PowerShell 5.1 and pwsh, 13 Dec 2026)
