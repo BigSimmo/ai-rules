@@ -26,7 +26,7 @@ class FakeHttp:
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
-        if path == mr.LIST_PATH and method == 'POST':
+        if path.startswith('/ns/') and '/list/memories' in path and method == 'POST':
             if self.fail_list:
                 return 500, {}
             return 200, {'memories': self.memories, 'pagination': {'totalPages': 1}}
@@ -39,7 +39,7 @@ class FakeHttp:
         return 404, {}
 
     def writes(self):
-        return [c for c in self.calls if c[0] != 'POST' or c[1] != mr.LIST_PATH]
+        return [c for c in self.calls if c[0] != 'POST' or '/list/memories' not in c[1]]
 
 
 SUP_MAP = [{
@@ -241,9 +241,39 @@ class TestReviewGuards(Base):
         other = dict(mem('b', 'same', 2), containerTags=['hermes'])
         http = FakeHttp([mem('a', 'same', 1), other])
         self.assertNotEqual(self.dry(http), 0)
-        untagged = {'id': 'c', 'content': 'same', 'createdAt': '2026-12-03T00:00:00Z'}
-        self.assertNotEqual(self.dry(FakeHttp([mem('a', 'same', 1), untagged])), 0)
+        # Memory-level items from the namespace-scoped route carry no tags; the namespace is in the path.
+        untagged = {'id': 'c', 'memory': 'same', 'createdAt': '2026-12-03T00:00:00Z'}
+        self.assertEqual(self.dry(FakeHttp([mem('a', 'same', 1), untagged])), 0)
 
+
+
+class TestMemoryLevelList(Base):
+    def test_live_fetch_uses_memories_route_and_normalises_shapes(self):
+        items = [{'id': 'a', 'memory': 'same note', 'createdAt': '2026-12-01T00:00:00Z'},
+                 {'id': 'b', 'memory': 'Same note.', 'system': {'createdAt': '2026-12-02T00:00:00Z'}}]
+        http = FakeHttp(items)
+        self.assertEqual(self.dry(http), 0)
+        method, path, _ = http.calls[0]
+        self.assertEqual((method, path.split('?')[0]), ('POST', '/ns/josh_preferences/list/memories'))
+        self.assertEqual([s['id'] for s in json.load(open(self.plan))['selections']], ['a'])
+        got = mr.normalise_page({'items': items}, 'josh_preferences')
+        self.assertEqual([m['id'] for m in got], ['a', 'b'])
+        self.assertEqual(got[1]['text'], 'Same note.')
+
+    def test_document_shaped_payload_refused_clearly(self):
+        docs = {'documents': [{'id': 'd1', 'title': 'Notes', 'summary': 's', 'system': {'createdAt': '2026-12-01T00:00:00Z'}}],
+                'pagination': {'totalPages': 1}}
+        with self.assertRaisesRegex(mr.RetireError, 'documents, not memory-level'):
+            mr.normalise_page(docs, 'josh_preferences')
+        with self.assertRaisesRegex(mr.RetireError, 'document-shaped'):
+            mr.normalise_page({'memories': docs['documents']}, 'josh_preferences')
+        http = FakeHttp([])
+        http.__class__ = type('DocHttp', (FakeHttp,), {'__call__': lambda self, m, p, b=None: (200, docs)})
+        self.assertNotEqual(self.dry(http), 0)
+        self.assertFalse(os.path.exists(self.plan))
+
+    def test_routes_still_unverified_by_default(self):
+        self.assertIs(self._rv, False)
 
 
 class TestFromFile(Base):
