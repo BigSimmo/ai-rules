@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import re
+import signal
+import time
 import unittest
 from pathlib import Path
 
@@ -40,6 +43,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = json.dumps(body).encode()
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(data); return
         prefix = f'/repos/{REPO}/'
+        if STUB.get('__auth') and self.headers.get('Authorization') != STUB['__auth']:
+            self.send_response(401); self.end_headers(); return
         body = STUB.get(path[len(prefix):]) if path.startswith(prefix) else None
         if body is None:
             self.send_response(404); self.end_headers(); return
@@ -93,12 +98,17 @@ class PullTests(unittest.TestCase):
         STUB[f'commits/{sha}/status'] = {'statuses': [{'context': 'cloud-rules/manifest', 'state': 'success', 'description': f'manifest {m}'}]}
         return sha
 
-    def run_sh(self, *args, **extra):
+    def env_for(self, **extra):
         extra = dict({'CLOUD_RULES_CANARY_ALLOW_HTTP': '1'}, **extra)
-        env = dict(os.environ, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
-                   CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
-                   CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
-        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=env)
+        return dict(os.environ, **extra, CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO, CLOUD_RULES_REMOTE=str(self.work),
+                    CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}', CLOUD_RULES_STATE=str(self.state),
+                    CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost')
+
+    def run_sh(self, *args, **extra):
+        return subprocess.run(['bash', str(SH), *args], capture_output=True, text=True, env=self.env_for(**extra))
+
+    def v2(self, text='core v2\n'):
+        (self.work / 'core.md').write_text(text); git(self.work, 'commit', '-qam', 'v2'); return self.publish()
 
     def receipt(self):
         return json.loads((self.state / 'receipt.json').read_text())
@@ -284,7 +294,7 @@ class PullTests(unittest.TestCase):
 
         (self.work / 'core.md').write_text('core v3\n'); git(self.work, 'commit', '-qam', 'v3'); v3 = self.publish()
         CANARY_STUB.clear()
-        r = self.run_sh(CLOUD_RULES_RING='canary')
+        r = self.run_sh(CLOUD_RULES_RING='canary', CLOUD_RULES_HEALTH_CMD='true')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.target / 'core.md').read_text(), 'core v3\n')
         self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v3))
@@ -336,9 +346,9 @@ class PullTests(unittest.TestCase):
 
         # canary URL unset when RING=main
         r = self.run_sh(CLOUD_RULES_RING='main')
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.returncode, 78, r.stderr)
         self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
-        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertEqual(self.receipt()['status'], 'config-error')
 
     def test_canary_token_file_authenticates_and_is_validated(self):
         self.publish(); m = crm.build(self.work)['manifest_sha256']
@@ -354,10 +364,11 @@ class PullTests(unittest.TestCase):
             shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
             tok.write_text(bad + '\n'); CANARY_STUB['hits'] = 0
             r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok)))
-            self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary', repr(bad))
+            self.assertEqual(r.returncode, 78, r.stderr); self.assertEqual(self.receipt()['status'], 'config-error', repr(bad))
             self.assertEqual(CANARY_STUB['hits'], 0, repr(bad)); self.assertFalse((self.target / 'core.md').exists())
         r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(self.tmp / 'missing')))
-        self.assertEqual(self.receipt()['status'], 'waiting-canary'); self.assertEqual(CANARY_STUB['hits'], 0)
+        self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'config-error'); self.assertEqual(CANARY_STUB['hits'], 0)
 
     def test_quota_free_path_survives_waiting_canary(self):
         self.publish(); self.assertEqual(self.run_sh().returncode, 0)  # v1, ring unset
@@ -375,7 +386,7 @@ class PullTests(unittest.TestCase):
     def test_canary_url_must_be_https_unless_allowed(self):
         self.publish(); m = crm.build(self.work)['manifest_sha256']; self.set_canary(m)
         r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_ALLOW_HTTP=''))
-        self.assertEqual(r.returncode, 0, r.stderr); self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertEqual(r.returncode, 78, r.stderr); self.assertEqual(self.receipt()['status'], 'config-error')
         self.assertFalse((self.target / 'core.md').exists())
 
     def test_canary_receipt_checked_utc_must_be_fresh(self):
@@ -452,6 +463,132 @@ class PullTests(unittest.TestCase):
         r = self.run_sh('--check', **self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('would install', r.stderr); self.assertNotIn('would wait', r.stderr)
         self.assertFalse((self.state / 'receipt.json').exists()); self.assertFalse((self.target / 'core.md').exists())
+
+    # ---- B9: fail-safe pull ------------------------------------------------------------------------------------
+    def test_unit_timeout_leaves_room_for_the_health_check(self):
+        unit = (ROOT / 'docs' / 'examples' / 'ai-rules-cloud-pull.service').read_text()
+        timeout = int(re.search(r'^TimeoutStartSec=(\d+)\s*$', unit, re.M).group(1))
+        budget = int(re.search(r'CLOUD_RULES_UNIT_BUDGET=(\d+)', unit).group(1))
+        self.assertEqual(timeout, budget)
+        self.assertGreaterEqual(timeout, 120 + 180)  # default health timeout + 180
+        self.publish()
+        for health, budget_env, code in (('120', None, 0), ('240', None, 78), ('239', None, 0), ('120', '180', 78), ('x', None, 78)):
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            extra = {'CLOUD_RULES_HEALTH_TIMEOUT': health}
+            if budget_env: extra['CLOUD_RULES_UNIT_BUDGET'] = budget_env
+            r = self.run_sh(**extra); self.assertEqual(r.returncode, code, (health, budget_env, r.stderr))
+            if code == 78:
+                self.assertEqual(self.receipt()['status'], 'config-error'); self.assertFalse((self.target / 'core.md').exists())
+                self.assertFalse((self.state / 'clone').exists())
+
+    def test_canary_ring_without_health_cmd_is_refused(self):
+        self.publish()
+        r = self.run_sh(CLOUD_RULES_RING='canary'); self.assertEqual(r.returncode, 78, r.stderr)
+        self.assertIn('HEALTH_CMD', r.stderr); self.assertFalse((self.target / 'core.md').exists())
+        self.assertEqual(self.run_sh('--check', CLOUD_RULES_RING='canary').returncode, 78)
+
+    def test_interrupted_install_is_rolled_back_from_the_recorded_backup(self):
+        self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        v2 = self.v2()
+        p = subprocess.Popen(['bash', str(SH)], env=self.env_for(CLOUD_RULES_HEALTH_CMD='sleep 3'), stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        marker = self.state / 'install-in-progress'
+        for _ in range(100):
+            if marker.exists() and (self.target / 'core.md').read_text() == 'core v2\n': break
+            time.sleep(0.1)
+        else:
+            os.killpg(p.pid, signal.SIGKILL); p.wait(); self.fail('install never started')
+        os.killpg(p.pid, signal.SIGKILL); p.wait()  # the supervisor killed the run mid-install
+        time.sleep(3.5)  # timeout(1) runs the health command in its own group: let it end so the lock frees
+        self.assertTrue(marker.exists())
+        r = self.run_sh(); self.assertEqual(r.returncode, 1, r.stderr); self.assertIn('unfinished install', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')  # NOT backed up as "previous"
+        self.assertFalse(marker.exists())
+        rc = self.receipt(); self.assertEqual(rc['status'], 'rolled-back'); self.assertIn('interrupted', rc['last_error'])
+        m2 = crm.build(self.work)['manifest_sha256']
+        self.assertIn(m2, (self.state / 'bad-manifests').read_text())
+        self.assertEqual(self.run_sh().returncode, 1)  # still held back until --resume or a new change
+        self.run_sh('--resume'); self.assertEqual(self.run_sh().returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n'); self.assertEqual(self.receipt()['commit'], v2)
+
+    def test_failed_restore_is_never_reported_as_rolled_back(self):
+        self.publish(); self.run_sh(); self.v2()
+        for label, damage in (('missing backup copy', '-delete'), ('corrupt backup copy', "-exec sh -c 'echo x >> \"$1\"' _ {} \\;")):
+            shutil.rmtree(self.state, ignore_errors=True); shutil.rmtree(self.target, ignore_errors=True)
+            self.run_sh(); (self.work / 'core.md').write_text(f'core v2 {label}\n'); git(self.work, 'commit', '-qam', label); self.publish()
+            health = f'find {self.state}/backups -name core.md {damage}; false'
+            r = self.run_sh(CLOUD_RULES_HEALTH_CMD=health); self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn('ROLLBACK FAILED', r.stderr, label)
+            rc = self.receipt(); self.assertEqual(rc['status'], 'rollback-failed', label)
+            self.assertTrue((self.state / 'HOLD').exists(), label)
+            self.assertEqual(self.run_sh('--status').returncode, 1)
+
+    def test_undo_checks_every_step_and_the_exit_code(self):
+        self.publish(); self.run_sh(); self.v2()
+        self.assertEqual(self.run_sh().returncode, 0)
+        self.assertEqual(self.run_sh('--undo').returncode, 0); self.assertEqual(self.receipt()['status'], 'undone')  # a clean undo works
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.run_sh('--resume'); self.assertEqual(self.run_sh().returncode, 0)
+        self.assertEqual((self.target / 'core.md').read_text(), 'core v2\n')
+        copies = list(self.state.glob('backups/*/files/**/core.md')); self.assertTrue(copies)
+        for f in copies: f.unlink()
+        r = self.run_sh('--undo'); self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertIn('restore failed', r.stderr); self.assertEqual(self.receipt()['status'], 'rollback-failed')
+        self.assertTrue((self.state / 'HOLD').exists())
+
+    def test_waiting_canary_becomes_overdue_and_fails(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']
+        CANARY_STUB.clear()  # canary 404: ordinary waiting
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        since = self.state / 'waiting-since'; first = since.read_text().split()
+        self.assertEqual(first[0], m)
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)  # first-seen time is kept
+        self.assertEqual(since.read_text().split(), first)
+        since.write_text(f'{m} {int(time.time()) - 7 * 3600}\n')
+        r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('waiting-canary-overdue', r.stderr)
+        rc = self.receipt(); self.assertEqual(rc['status'], 'waiting-canary-overdue'); self.assertFalse((self.target / 'core.md').exists())
+        self.assertEqual(self.run_sh('--status').returncode, 1)
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_MAX_WAIT_H='8')); self.assertEqual(r.returncode, 0, r.stderr)  # limit is configurable
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertEqual(self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_MAX_WAIT_H='0')).returncode, 78)
+        self.set_canary(m, age_minutes=60)  # canary catches up: installs and forgets the wait
+        self.assertEqual(self.run_sh(**self.ring_env()).returncode, 0)
+        self.assertEqual(self.receipt()['status'], 'installed'); self.assertFalse(since.exists())
+
+    def test_overdue_clock_restarts_for_a_new_manifest(self):
+        self.publish(); m = crm.build(self.work)['manifest_sha256']; CANARY_STUB.clear()
+        self.run_sh(**self.ring_env()); (self.state / 'waiting-since').write_text(f'{m} {int(time.time()) - 9 * 3600}\n')
+        self.v2(); r = self.run_sh(**self.ring_env()); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+
+    def test_force_reinstall_proves_rollback_without_a_new_commit(self):
+        v1 = self.publish(); self.assertEqual(self.run_sh().returncode, 0)
+        self.assertEqual(self.run_sh().returncode, 0); self.assertEqual(self.receipt()['status'], 'unchanged')
+        (self.target / 'core.md').write_text('marker: previous good state\n')  # what a rollback must put back
+        # drift would normally be repaired; force + failing health proves the restore path instead
+        r = self.run_sh('--force-reinstall', CLOUD_RULES_HEALTH_CMD='echo canary says no; false'); self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('rolled back', r.stderr)
+        self.assertEqual((self.target / 'core.md').read_text(), 'marker: previous good state\n')
+        self.assertEqual(self.receipt()['status'], 'rolled-back'); self.assertEqual(self.run_sh('--status').returncode, 1)
+        self.assertFalse((self.state / 'bad-manifests').exists())  # the drill does not blacklist a good manifest
+        self.assertFalse((self.state / 'install-in-progress').exists())
+        r = self.run_sh('--force-reinstall', CLOUD_RULES_HEALTH_CMD='true'); self.assertEqual(r.returncode, 0, r.stderr)  # same path, passing
+        self.assertEqual((self.target / 'core.md').read_text(), 'rule text for core.md v1\n')
+        self.assertEqual((self.receipt()['status'], self.receipt()['commit']), ('installed', v1))
+
+    def test_github_token_goes_to_curl_on_stdin_not_argv(self):
+        self.publish(); STUB['__auth'] = 'Bearer ghp_synthetic123'
+        bindir = self.tmp / 'bin'; bindir.mkdir(); log = self.tmp / 'curl.args'
+        real = shutil.which('curl')
+        (bindir / 'curl').write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$@" >> {log}\nexec {real} "$@"\n'); (bindir / 'curl').chmod(0o755)
+        path = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+        r = self.run_sh(PATH=path, GITHUB_TOKEN='ghp_synthetic123'); self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'installed')  # the API stub demanded the header
+        self.assertIn('-K', log.read_text().split()); self.assertNotIn('ghp_synthetic123', log.read_text())
+        self.assertNotIn('ghp_synthetic123', r.stderr)
+        r = self.run_sh(GITHUB_TOKEN='bad"token'); self.assertEqual(r.returncode, 78, r.stderr)
 
 
 if __name__ == '__main__':
