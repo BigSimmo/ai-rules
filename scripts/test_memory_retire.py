@@ -265,9 +265,14 @@ class TestFromFile(Base):
         http = FakeHttp([])
         self.assertNotEqual(self.dry(http, '--from-file', self._export([{'id': 'a', 'memory': 'x', 'createdAt': '2026-12-01T00:00:00Z'}], ns='hermes')), 0)
         self.assertNotEqual(self.dry(http, '--from-file', self._export([{'id': 'a', 'createdAt': '2026-12-01T00:00:00Z'}])), 0)
-        p = self._export([{'id': 'a', 'memory': 'x', 'createdAt': '2026-12-01T00:00:00Z'}])
-        self.assertNotEqual(self.run_cli(http, '--apply', '--plan', p, '--from-file', p), 0)
-        self.assertEqual(http.calls, [])
+
+    def test_from_file_never_applies_even_with_valid_plan(self):
+        live = FakeHttp([mem('a', 'same', 1), mem('b', 'same', 2)])
+        self.assertEqual(self.dry(live), 0)
+        live.calls.clear()
+        p = self._export([{'id': 'a', 'memory': 'same', 'createdAt': '2026-12-01T00:00:00Z'}])
+        self.assertNotEqual(self.run_cli(live, '--apply', '--plan', self.plan, '--from-file', p), 0)
+        self.assertEqual(live.calls, [])
 
     def test_real_stale_wording_selected(self):
         import memory_retire as m2

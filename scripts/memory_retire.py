@@ -268,6 +268,8 @@ def main(argv=None, http=None, now=None):
     try:
         if args.max_n < 1:
             raise RetireError('--max must be at least 1')
+        if args.from_file and args.apply:
+            raise RetireError('--from-file is for dry runs only')
         if args.apply:
             if not args.plan:
                 raise RetireError('--apply requires --plan <file from a dry run>')
@@ -276,8 +278,6 @@ def main(argv=None, http=None, now=None):
             n = apply_plan(http, plan, args.namespace, args.max_n, args.log, now, load_map(args.map))
             print(f'forgot {n} memories in {args.namespace}; log: {args.log}')
             return 0
-        if args.from_file and args.apply:
-            raise RetireError('--from-file is for dry runs only')
         memories = load_export(args.from_file, args.namespace) if args.from_file else fetch_memories(http, args.namespace)
         plan = build_plan(args.namespace, memories, load_map(args.map), args.max_n, now)
         out = args.out or os.path.join(DEFAULT_PLAN_DIR, f'retire-plan-{args.namespace}-{now.strftime("%Y%m%dT%H%M%SZ")}.json')
