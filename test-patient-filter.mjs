@@ -662,7 +662,6 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
   });
 }
 
-console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
 
 check('core secret filter catches PIN and passcode keys in serialised JSON text, including escaped quotes', () => {
   const mustBlock = [
@@ -690,3 +689,35 @@ check('core secret filter catches PIN and passcode keys in serialised JSON text,
     assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
   }
 });
+
+check('core secret filter catches password and other secret keys in serialised JSON text, including escaped quotes', () => {
+  const v = 'Made-Up-' + 'Value-1';
+  const mustBlock = [
+    ['json password plain', '{"pass' + 'word":"' + v + '"}'],
+    ['json password escaped', '{\\"pass' + 'word\\":\\"' + v + '\\"}'],
+    ['json password escaped, spaced', '{\\"pass' + 'word\\": \\"' + v + '\\", \\"x\\":1}'],
+    ['json prefixed password escaped', '{\\"db_pass' + 'word\\":\\"' + v + '\\"}'],
+    ['json api key escaped', '{\\"api_' + 'key\\":\\"' + v + '\\"}'],
+    ['json token escaped', '{\\"to' + 'ken\\":\\"' + v + '\\"}'],
+  ];
+  for (const [label, text] of mustBlock) {
+    const res = checkPatientData(text, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, true, `must block ${label}`);
+    assert.ok(res.reasons.includes('secret'), `expected secret reason for ${label}, got ${res.reasons}`);
+  }
+  const mustPass = [
+    '{\\"pass' + 'word_hint\\":\\"' + v + '\\"}',
+    '{\\"pass' + 'word\\":\\"short\\"}',
+    '{\\"pass' + 'word\\":\\"changeme\\"}',
+    '{\\"pass' + 'word\\":\\"<redacted>\\"}',
+    '{\\"pass' + 'word\\":null}',
+    '{\\"pass' + 'word\\":\\"\\"}',
+    '{\\"next_page_to' + 'ken\\":\\"' + v + '\\"}',
+    '{"pass' + 'word_hint":"' + v + '"}',
+  ];
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+});
+
+console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

@@ -448,7 +448,7 @@ _CORE_ASSIGN_WORD_RE = re.compile(
 _CORE_ASSIGN_WORD_MAX = 17  # the longest secret word ("secret_access_key")
 _CORE_ASSIGN_NAME_RUN_RE = re.compile(r'[A-Za-z0-9_-]+', _A)
 _CORE_ASSIGN_TAIL_RE = re.compile(
-    r'["\']?[\s\u00a0\u2000-\u200a\u202f\u3000]*[:=][\s\u00a0\u2000-\u200a\u202f\u3000]*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
+    r'(?:\\?["\'])?[\s\u00a0\u2000-\u200a\u202f\u3000]*[:=][\s\u00a0\u2000-\u200a\u202f\u3000]*(\\"[^"\\\n]*\\"|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\[[^\]\r\n]{1,64}\](?=[.,;:?)\]]*(?:[\s"\'`<>]|\Z))|[^\s\u00a0\u2000-\u200a\u202f\u3000,;"\'`<>]+)', re.I | _A,
 )
 _CORE_AUTH_BEARER_RE = re.compile(r'\bAuthorization["\']?[ \t]*[:=][ \t]*["\']?Bearer[ \t]+["\']?([A-Za-z0-9._~+/=-]{8,})(?![A-Za-z0-9._~+/=-])["\']?', re.I | _A)
 _CORE_PROSE_PASSWORD_RE = re.compile(
@@ -723,7 +723,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _match_spans(_CORE_JWT_RE, text)
         + _match_spans(_CORE_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 16))
         + _hit_spans(_url_password_matches(text), lambda m: _is_secret_value(m.group(1), 3))
-        + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(m.group(2)), 8))
+        + _hit_spans(_assign_matches(text), lambda m: not _CORE_NOT_SECRET_NAME_RE.search(m.group(1)) and _is_secret_value(_unquote(_unescape_json_quoted(m.group(2))), 8))
         + _match_spans(_CORE_AUTH_BEARER_RE, text, lambda m: _is_secret_value(m.group(1), 8))
         + _match_spans(_CORE_PROSE_PASSWORD_RE, text, lambda m: _is_prose_password_value(bool(m.group(1)), m.group(2)))
         + _passcode_pin_spans(text)

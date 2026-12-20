@@ -491,6 +491,35 @@ class StructuredPatientFilterTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
 
+    def test_password_and_secret_keys_in_serialised_json(self):
+        v = 'Made-Up-' + 'Value-1'
+        must_block = [
+            ("json_password_plain", '{"pass' + 'word":"' + v + '"}'),
+            ("json_password_escaped", '{\\"pass' + 'word\\":\\"' + v + '\\"}'),
+            ("json_password_escaped_spaced", '{\\"pass' + 'word\\": \\"' + v + '\\", \\"x\\":1}'),
+            ("json_prefixed_password_escaped", '{\\"db_pass' + 'word\\":\\"' + v + '\\"}'),
+            ("json_api_key_escaped", '{\\"api_' + 'key\\":\\"' + v + '\\"}'),
+            ("json_token_escaped", '{\\"to' + 'ken\\":\\"' + v + '\\"}'),
+        ]
+        for label, text in must_block:
+            with self.subTest(label=label):
+                res = pf.check_patient_data(text, tier="paperclip_write")
+                self.assertTrue(res["blocked"], f"must block {label}")
+                self.assertIn("secret", res["reasons"])
+        must_pass = [
+            '{\\"pass' + 'word_hint\\":\\"' + v + '\\"}',
+            '{\\"pass' + 'word\\":\\"short\\"}',
+            '{\\"pass' + 'word\\":\\"changeme\\"}',
+            '{\\"pass' + 'word\\":\\"<redacted>\\"}',
+            '{\\"pass' + 'word\\":null}',
+            '{\\"pass' + 'word\\":\\"\\"}',
+            '{\\"next_page_to' + 'ken\\":\\"' + v + '\\"}',
+            '{"pass' + 'word_hint":"' + v + '"}',
+        ]
+        for text in must_pass:
+            with self.subTest(text=text):
+                self.assertFalse(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
+
     def test_prose_secrets_and_false_positives(self):
         must_block = [
             ("prose_password_is", "pass" + "word is " + "Hun" + "ter2abc"),
