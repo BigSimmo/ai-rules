@@ -540,7 +540,13 @@ def load_hold_doc_ids(src: dict[str, Any]) -> set[str]:
         lines = _io(fp).read_text(encoding="utf-8-sig").splitlines()
     except OSError:
         raise FailClosed("Hold list for the clinical source can't be read (hold_doc_ids_file)")
-    return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+    ids = {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+    if not ids:  # a truncated or half-synced file must not silently release the held items to deletion
+        raise FailClosed("Hold list for the clinical source is empty (hold_doc_ids_file); remove the setting if nothing is held")
+    return ids
+
+
+GENERATION_NAME = re.compile(r"^\d{8}T\d{6}Z_[0-9A-Fa-f]+$")
 
 
 def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
@@ -553,10 +559,22 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
         return None
     store = src.get("store", "guidelines_catalog.sqlite")
     gdir = root / str(sub)
-    if not _io(gdir).is_dir():
-        return None
-    gens = sorted((d for d in _io(gdir).iterdir() if d.is_dir() and (d / store).is_file()), key=lambda d: d.name)
-    return gens[-1] if gens else None
+    gens = []
+    if _io(gdir).is_dir():
+        gens = sorted((d for d in _io(gdir).iterdir()
+                       if d.is_dir() and GENERATION_NAME.match(d.name) and (d / store).is_file()), key=lambda d: d.name)
+    if not gens:
+        if src.get("generation_fallback_to_root") is True:
+            return None
+        raise FailClosed("No clinical generation folder with a catalogue found (latest_generation_dir); nothing read from the old root")
+    gen = gens[-1]
+    # Every label file the root still has must also be in the generation, or the run would silently lose a screening source.
+    names = [src.get("router", "guidelines_router.json"), src.get("chunks", "guidelines_chunks.parquet")]
+    names += [lf["path"] for lf in src.get("label_files", DEFAULT_LABEL_FILES)]
+    missing = [n for n in names if _io(root / n).is_file() and not _io(gen / n).is_file()]
+    if missing:
+        raise FailClosed("Newest clinical generation lacks label files the root has: " + ", ".join(missing))
+    return gen
 
 
 FREE_MONTHLY_TOKENS = 5_000_000
@@ -767,13 +785,13 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         in_folder = source_folder_check(root, src, con, dcols, d_id, report)
         excluded_ids = load_excluded_doc_ids(src)
         hold_ids = load_hold_doc_ids(src)
+        report.josh_hold_origins |= hold_ids - excluded_ids  # held even if the id has left the catalogue
         approvals = load_owner_approvals(src)
         report.approvals = approvals
 
         def allowed_doc(did: str) -> bool:
-            if did in hold_ids:  # josh holds it as it is: not sent, not removed
+            if did in hold_ids and did not in excluded_ids:  # josh holds it as it is: not sent, not removed (an exclusion still wins)
                 report.skip("held_by_josh", Path(did))
-                report.josh_hold_origins.add(did)
                 return False
             if did in excluded_ids:
                 report.skip("excluded_by_josh", Path(did))
@@ -1171,6 +1189,10 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         if kind == "rag_store":
             gen = latest_generation(root, src)
             if gen is not None:
+                seen_gens = state.setdefault("clinical_generations", {})
+                if seen_gens.get(rid, "") > gen.name:
+                    raise FailClosed("Newest clinical generation is older than the one last synced (rolled back?); nothing read")
+                seen_gens[rid] = gen.name
                 root = gen.resolve()
                 report.generation = gen.name
             for did, title, text in rag_store_documents(root, src, report, route, grant):

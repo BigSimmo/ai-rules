@@ -496,21 +496,57 @@ class SyncTests(unittest.TestCase):
         import sqlite3
         con = sqlite3.connect(old / "guidelines_catalog.sqlite")
         con.execute("UPDATE documents SET privacy_bucket='BUCKET_3_PATIENT'"); con.commit(); con.close()
-        # A stale top-level manifest must not be mixed in either.
+        # A stale top-level router must not be mixed in; the generation has its own.
         (root / "guidelines_router.json").write_text(json.dumps({"documents": [
             {"doc_id": "d1", "privacy_bucket": "BUCKET_2_X", "phi_flags": 0}]}), encoding="utf-8")
+        (new / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}]}), encoding="utf-8")
+        (root / "backup-copy").mkdir()  # not a generation name: never chosen
+        shutil.copy(old / "guidelines_catalog.sqlite", root / "backup-copy" / "guidelines_catalog.sqlite")
         client = FakeClient()
         state, r = self.run_sync(state=state, apply=True, client=client)
         self.assertEqual(r.generation, new.name)
         self.assertEqual((client.uploads, client.deletes), ([], []))
         self.assertEqual(list(state["items"]), [key])
         self.assertEqual(state["items"][key]["root_id"], rid)
+        # A label file the root has but the generation lacks stops the run.
+        (new / "guidelines_router.json").unlink()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
+        (new / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}]}), encoding="utf-8")
+        # Rolled back to an older generation than last synced: the run stops.
+        shutil.rmtree(new)
+        shutil.copy(root / "guidelines_router.json", old / "guidelines_router.json")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
 
-    def test_rag_store_without_generation_folder_uses_root(self):
+    def test_rag_store_generation_dir_missing_fails_closed_unless_opted_in(self):
         self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
         self.config["sources"][0]["latest_generation_dir"] = "generations"
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+        self.config["sources"][0]["generation_fallback_to_root"] = True
         _, r = self.run_sync()
         self.assertEqual((r.generation, r.included), ("", {"clinical_library": 1}))
+
+    def test_rag_store_hold_list_empty_fails_closed_and_keeps_dropped_ids(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        state, _ = self.run_sync(apply=True)
+        hold = self.base / "hold.txt"
+        hold.write_text("# only a note\n", encoding="utf-8")
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state)
+        # A held id that has left the catalogue is still not deleted.
+        hold.write_text("d4\n", encoding="utf-8")
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(4)])
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(len(state["items"]), 5)
 
     def make_folder_catalogue(self, docs):
         """Catalogue with a source_path column; docs = (doc_id, title, bucket, source_path, text)."""
