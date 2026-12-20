@@ -107,11 +107,11 @@ export function assessLaneMix({ paths = [], texts = [] } = {}, cfg = loadSafetyC
 }
 
 // Counts from a guard payload where they are cheaply known. Unknown counts stay 0, so a missing count never warns.
-export function planFromCall({ fileTargets = [], isRemove = false, input = {} } = {}) {
+export function planFromCall({ fileTargets = [], isRemove = false, deleteCount = 0, input = {} } = {}) {
   const recips = k => (Array.isArray(input[k]) ? input[k].length : typeof input[k] === 'string' && input[k].trim() ? input[k].split(/[;,]/).filter(s => s.trim()).length : 0);
   return {
     files: fileTargets.length,
-    deletes: isRemove ? fileTargets.length : 0,
+    deletes: Math.max(isRemove ? fileTargets.length : 0, Number.isFinite(deleteCount) ? deleteCount : 0),
     messages: recips('to') + recips('cc') + recips('bcc') || 0,
     repos: 0,
   };

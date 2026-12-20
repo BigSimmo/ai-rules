@@ -1,7 +1,7 @@
 // B3 safety tests (F99 F100 F41 F133 F132). Synthetic data only. Run: node test-safety-limits.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,18 @@ try {
     assert.ok(existsSync(path.join(root, 'gone.txt')) && !existsSync(path.join(root, 'new.txt')));
     assert.equal(r.copyPath, null);
   });
+  t('dry run refuses absolute and escaping symlinks and never touches the external target', () => {
+    const ext = path.join(tmp, 'external.txt'); writeFileSync(ext, 'before');
+    for (const [name, dest] of [['abs-root', ext], ['rel-root', path.join('..', 'external.txt')]]) {
+      const r2 = path.join(tmp, name); mkdirSync(r2); symlinkSync(dest, path.join(r2, 'linked.txt'));
+      assert.throws(() => dryRun({ target: r2, argv: [process.execPath, '-e', "require('fs').writeFileSync('linked.txt','after')"] }), /unsafe symlink/);
+      assert.equal(readFileSync(ext, 'utf8'), 'before');
+    }
+  });
+  t('dry run allows a symlink that stays inside the target', () => {
+    const r3 = path.join(tmp, 'inner'); mkdirSync(r3); writeFileSync(path.join(r3, 'a.txt'), 'a'); symlinkSync('a.txt', path.join(r3, 'l.txt'));
+    assert.equal(dryRun({ target: r3, argv: [process.execPath, '-e', '0'] }).originalUntouched, true);
+  });
   t('dry run rejects missing target and empty command', () => {
     assert.throws(() => dryRun({ target: path.join(tmp, 'nope'), argv: ['x'] }));
     assert.throws(() => dryRun({ target: root, argv: [] }));
@@ -120,6 +132,25 @@ try {
   t('adapter warns for a write in a reading-untrusted turn', () => {
     const r = run({ tool_name: 'Write', reading_untrusted_content: true, tool_input: { file_path: `${WP}/ok.txt`, content: 'x' } });
     assert.equal(r.status, 0, r.stderr); assert.match(r.stderr, /SAFETY WARN reading-only-breach/);
+  });
+  t('apply_patch Delete File entries count toward the delete cap', () => {
+    const del = { tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n' + Array.from({ length: 21 }, (_, i) => `*** Delete File: ${WP}/d${i}.txt`).join('\n') + '\n*** End Patch' } };
+    const r = run(del, { SAFETY_LIMITS_MODE: 'enforce' });
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr + r.stdout, /deletes 21 > cap 20/);
+    assert.equal(planFromCall({ fileTargets: ['a'], deleteCount: 21 }).deletes, 21);
+  });
+  t('reading-only covers every adapter file-write alias', () => {
+    for (const tool of ['write_to_file', 'replace_file_content', 'append_file', 'create_file', 'str_replace_based_edit_tool']) {
+      const r = run({ tool_name: tool, reading_untrusted_content: true, tool_input: { file_path: `${WP}/ok.txt`, content: 'x' } }, { SAFETY_LIMITS_MODE: 'enforce' });
+      assert.equal(r.status, 2, `${tool}: ${r.stderr}`); assert.match(r.stderr + r.stdout, /Reading-only/);
+    }
+  });
+  t('wrapped MCP envelope is judged by its inner tool and arguments', () => {
+    const wrapped = { tool_name: 'call_mcp_tool', reading_untrusted_content: true, tool_input: { ServerName: 'filesystem', ToolName: 'write_file', Arguments: { path: `${WP}/ok.txt`, content: 'x' } } };
+    const r = run(wrapped, { SAFETY_LIMITS_MODE: 'enforce' });
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr + r.stdout, /Reading-only/);
+    const calm = run({ ...wrapped, reading_untrusted_content: false }, { SAFETY_LIMITS_MODE: 'enforce' });
+    assert.doesNotMatch(calm.stderr, /SAFETY/);
   });
   t('adapter ordinary call is untouched', () => {
     const r = run({ tool_name: 'Write', tool_input: { file_path: `${WP}/ok.txt`, content: 'x' } });
