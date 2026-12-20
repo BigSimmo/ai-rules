@@ -41,7 +41,7 @@ State is written with `umask 077`; the state dir itself and `receipt.json` (0644
 
 Files installed (`INSTALL_SET` in `scripts/cloud-rules-manifest.py`): `core.md`, `hard-lines.md`, `working-rules.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`, `core-facts.md`, `public/shared-working-rules.md`, `public/shared-context-and-memory.md`, and `scripts/cloud-rules-manifest.py` itself, so a session hashes its rules with the tool from the same verified commit. Repo paths must be relative with no `.`, `..` or empty (`a//b`) parts and every destination must be absolute without them (trailing slashes on `CLOUD_RULES_TARGET_DIR` are dropped); anything else is refused. Default destination `$CLOUD_RULES_TARGET_DIR/<repo path>` (`/opt/ai-rules`). Override single files with a `CLOUD_RULES_TARGETS` file of `<repo path> <absolute destination>` lines. Whole-file install only; managed blocks inside a host's own files (for example Hermes `SOUL.md`) stay with that host's own apply flow.
 
-Commands: no argument (pull), `--check` (verify, install nothing, write no receipt), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold, forget rolled-back manifests), `--force-reinstall` (see "Broken-canary test path"). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf`; see `docs/examples/ai-rules-cloud-pull.conf`.
+Commands: no argument (pull), `--check` (verify, install nothing, write no receipt), `--status`, `--undo` (restore the last backup and hold updates), `--resume` (lift the hold, forget rolled-back manifests), `--force-reinstall` (see "Broken-canary test path"). Config comes from the environment or `/etc/ai-rules-cloud/pull.conf` (or the file named by `CLOUD_RULES_CONF`); see `docs/examples/ai-rules-cloud-pull.conf`. The conf file is sourced after the environment is read, so any setting it contains wins over the same variable set on the command line. To override a setting the conf sets, point `CLOUD_RULES_CONF` at an edited temporary copy.
 
 ### Receipt and staleness
 
@@ -90,6 +90,16 @@ To prove roll-back works on a host without a new rules commit, run a drill with 
 ```
 CLOUD_RULES_HEALTH_CMD='echo drill; false' cloud-rules-pull --force-reinstall
 cloud-rules-pull --status        # STALE, status rolled-back
+```
+
+This one-line form works only when the host's conf file does not set `CLOUD_RULES_HEALTH_CMD`, because the conf is sourced after the environment and its value wins. On a host whose conf sets it (canary hosts must), run the drill against a temporary copy and leave the real conf unchanged:
+
+```
+tmp=$(mktemp) && sed '/^CLOUD_RULES_HEALTH_CMD=/d' /etc/ai-rules-cloud/pull.conf > "$tmp" \
+  && echo "CLOUD_RULES_HEALTH_CMD='echo drill; false'" >> "$tmp"
+CLOUD_RULES_CONF="$tmp" cloud-rules-pull --force-reinstall
+cloud-rules-pull --status        # STALE, status rolled-back
+rm -f "$tmp"
 ```
 
 `--force-reinstall` takes the normal path for current `main`: full verification, backup, install, health check, restore. Expect exit 1, receipt `rolled-back` with `health check failed`, and the files back as they were (compare hashes with the previous receipt's `files`). The drill does not add the manifest to the bad list, so the next normal run reinstalls `main` and the receipt returns to `installed`. A drill on a canary-ring host makes the fleet gate fail until that run, so announce it. `--force-reinstall` with a passing health check is a plain reinstall. `test-cloud-rules-pull.py` covers this path (`test_force_reinstall_proves_rollback_without_a_new_commit`).
