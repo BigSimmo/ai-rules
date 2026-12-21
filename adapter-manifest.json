@@ -1164,7 +1164,7 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "fd979d9ca06fb27d0d709044ac8f9276824ba1f6e4aae7e458c8c99de92108c8",
     "reviewed_private_sections_sha256": {
-      "core": "32192dde53ae2d5207220a5c4345305ba090f7618ef81ceecde019556353a173",
+      "core": "2aea8d7f504c5133d170b1c2e7a16922188f726b05d38960b82db48a7307d46a",
       "detail": "0c688dfa682aefef08714ad9c6fbc162eff93ec4f2a5531a160d10c4c38be1c7"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
