@@ -4,7 +4,7 @@ description: "Quick start for sending heavy compute (OCR, embeddings, index rebu
 metadata:
   owner: ai-rules
   version: "1.0.0"
-  last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), stopped, usage back to 0 active assignments"
+  last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), session stopped, usage back to 0 active assignments; cascade stepping seen on a refused L4 run"
 ---
 
 # Skill: Colab offload quick start
@@ -34,13 +34,16 @@ Run it on the PC (machine-targeted shell for cloud agents).
    ```
 2. Run the script. It rents a GPU VM, runs the script, then stops the VM itself:
    ```
-   colab.cmd run --gpu T4 --timeout 120 D:\Temp\<job>\script.py [args] > D:\Temp\<job>\out.txt
+   colab.cmd run --gpu L4 --timeout 120 D:\Temp\<job>\script.py [args] > D:\Temp\<job>\out.txt
    ```
-   - GPUs: `T4 L4 G4 A100 H100` (never pass any other string). No `--gpu` means CPU.
+   - Start with `--gpu L4`, the default tier. On a capacity refusal or HTTP 503 the wrapper steps down on its own
+     (stronger-first `L4 -> G4 -> A100 -> H100 -> T4`, see colab-operator) and prints `Retrying with cascade tier ...`.
+     Add `--no-auto-fallback` only to pin one tier. Valid GPUs: `T4 L4 G4 A100 H100` (never any other string).
+     No `--gpu` means CPU.
    - `--timeout` is seconds without output (default 30). Raise it for slow installs or model loads.
    - `[colab] ...` status lines go to stderr. The script's stdout is the result.
-3. Verify (proof from the 21 Dec 2026 test): the script printed `Tesla T4, 15360 MiB` and
-   `torch ... cuda_available True`, the log ended with `Session terminated.`.
+3. Verify the GPU really ran: print `nvidia-smi` and `torch.cuda.is_available()` from the script. The 21 Dec 2026 test
+   (run with `--gpu T4`) printed `Tesla T4, 15360 MiB` and `cuda_available True`, and the log ended with `Session terminated.`.
 
 ## Where outputs go
 
@@ -59,6 +62,8 @@ Run it on the PC (machine-targeted shell for cloud agents).
   guard because that JSON contains a session token. For multi-step jobs use the MCP tools, not raw `new`.
 - If you did create a session by hand, stop it by name or endpoint: `colab.cmd stop -s <name-or-endpoint>`
   (the endpoint is the `gpu-...` id shown by `colab.cmd sessions`).
+- While another agent's GPU batch is live, a second run can be refused on every tier ("Allocation refused" then 503s). That is
+  capacity, not a bug: wait for the other job to finish, then retry. Check `colab.cmd usage` first.
 - Colab can take up to about a minute to show a stopped session as released. If `sessions` still lists
   one right after `Session terminated.`, wait 60 s and recheck before calling it a leak. A new run in that
   window may be refused ("Allocation refused (precondition failed)"); wait and retry.
