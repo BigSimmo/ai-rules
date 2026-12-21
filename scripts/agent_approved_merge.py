@@ -175,10 +175,11 @@ TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
-TOP_RISK_CODE_WORDS = ("guard", "protect")
+TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
 DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
-CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.S)
+# Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
+CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1(.*?)-->", re.S)
 
 
 def top_risk_paths(files: list[str]) -> list[str]:
@@ -227,7 +228,7 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         return False
     # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
     try:
-        state = json.loads(latest[1])
+        state = json.loads(latest[1].strip())
     except ValueError:
         return False
     if not isinstance(state, dict):

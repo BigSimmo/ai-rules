@@ -356,7 +356,7 @@ class Tests(unittest.TestCase):
             return {"body": f"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {_j.dumps(st)} -->\n",
                     "author_association": "NONE", "user": {"login": login, "type": typ}, "updated_at": when}
         d = lambda files, c, p=None: aam.decide(p or ap, files, c, GREEN, {})
-        mid = ["docs/a.md", ".github/workflows/a.yml", "core.md", ".githooks/pre-commit"]
+        mid = ["docs/a.md", ".github/workflows/a.yml", "core.md"]
         # Middle level: clean bot review of the head + self-review merges; either alone does not.
         self.assertEqual(d(mid, selfc + [bot()]), ("merge", "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"))
         self.assertEqual(d(mid, [bot()])[0], "skip")
@@ -398,7 +398,10 @@ class Tests(unittest.TestCase):
         # A newer unreadable state beats an older clean one; approval enforcement modules are top level.
         newer = bot(when="2026-12-21T11:00:00Z"); newer["body"] = "<!-- codex-review-state:v1 {not json} -->"
         self.assertEqual(d(mid, selfc + [bot(), newer])[0], "skip")
-        for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py", "protect-ward-flow.mjs", "memory-guard.mjs"):
+        broken = bot(when="2026-12-21T12:00:00Z"); broken["body"] = '<!-- codex-review-state:v1 {"code_review": -->'
+        self.assertEqual(d(mid, selfc + [bot(), broken])[0], "skip")
+        for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py", "protect-ward-flow.mjs", "memory-guard.mjs",
+                  ".githooks/pre-commit", ".githooks/pre-push"):
             self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
 
 if __name__ == "__main__":
