@@ -303,33 +303,30 @@ class Tests(unittest.TestCase):
         sr = lambda body, assoc="COLLABORATOR", login="BigSimmo": comment(body, assoc, login)
         selfc = [sr(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli")]
         d = lambda files, c, p=None: aam.decide(p or ap, files, c, GREEN, {})
-        # Low risk: the author agent's own self-review is enough; nothing at all is not.
-        self.assertEqual(d(["docs/a.md", "scripts/foo.py", "skills/x/SKILL.md"], selfc), ("merge", "SELF-REVIEW: PASS"))
-        self.assertEqual(d(["docs/a.md"], [])[0], "skip")
-        # An outside approval does not replace the low-risk self-review (Codex review, 21 Dec 2026).
-        self.assertEqual(d(["docs/a.md"], OKC)[0], "skip")
-        self.assertEqual(d(["docs/a.md"], OKC + selfc), ("merge", "SELF-REVIEW: PASS"))
-        # Bound to the declared author agent: no AUTHOR-AGENT, no REVIEWER, or a different agent name all fail.
-        self.assertEqual(d(["docs/a.md"], selfc, pr())[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: codex")])[0], "skip")
-        # Author's login, trusted, exact full head sha, nothing after it, not in a fence.
-        ok = "\nREVIEWER: claude-cli"
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", login="reviewer-bot")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", "NONE")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA[:12]}{ok}")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {'e' * 40}{ok}")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA} if ok{ok}")])[0], "skip")
-        self.assertEqual(d(["docs/a.md"], [sr(f"```\nSELF-REVIEW: PASS {SHA}\n```{ok}")])[0], "skip")
+        # Low risk (item 23): green checks merge with no SELF-REVIEW line, with or without one or an approval.
+        low = ("merge", "LOW-RISK: green checks")
+        self.assertEqual(d(["docs/a.md", "scripts/foo.py", "skills/x/SKILL.md"], []), low)
+        self.assertEqual(d(["docs/a.md"], selfc), low)
+        self.assertEqual(d(["docs/a.md"], OKC), low)
+        self.assertEqual(d(["docs/a.md"], [], pr()), low)
+        # Ordinary words are not high risk any more (item 22): deploy docs, tokens, send, policy, gateway, hooks docs.
+        for f in ("docs/deploy-steps.md", "token-habits.md", "scripts/rotate-token.mjs", "docs/send-to-local.md",
+                  "docs/policy-notes.md", "docs/gateway-setup.md", "scripts/check-scope.py", "SKILL-INSTALLATION.md",
+                  "curated-memory/runtime/memory_ops.py", "docs/authoring.md", "docs/release-notes.md"):
+            self.assertEqual(aam.high_risk_paths([f]), [], f)
+            self.assertEqual(d(["docs/a.md", f], []), low, f)
+        # A standing CHANGES blocks low-risk PRs; only whole path tokens count (guards, not "safeguarding").
+        self.assertEqual(aam.high_risk_paths(["docs/safeguarding.md", "docs/tokenizer.md"]), [])
+        self.assertEqual(aam.high_risk_paths(["docs/guards.md"]), ["docs/guards.md"])
         # A standing CHANGES still blocks a self-reviewed low-risk PR.
         self.assertEqual(d(["docs/a.md"], selfc + [comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
         # High risk: self-review is not enough; an independent approval is, and the merge records that verdict.
         for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
                   "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
-                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/deploy-steps.md",
+                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/guard-notes.md",
                   "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md",
-                  "native-memory-hook.py", "curated-memory/runtime/memory_ops.py", ".githooks/pre-commit",
-                  "pc-shell-gate.mjs", "scripts/check-scope.py"):
+                  ".githooks/pre-commit",
+                  "pc-shell-gate.mjs", "agent-contract.md"):
             self.assertEqual(d(["docs/a.md", f], selfc)[0], "skip", f)
             self.assertEqual(d(["docs/a.md", f], OKC), ("merge", "REVIEW: APPROVE"), f)
         # Words inside other words do not make a key file.
@@ -372,19 +369,25 @@ class Tests(unittest.TestCase):
         # A standing CHANGES still blocks.
         self.assertEqual(d(mid, selfc + [bot(), comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
         # Top level never passes on the bot; an agent approval still does (any non-author agent).
-        for f in ("scripts/estop.mjs", "patient-filter.mjs", "docs/privacy.md", "skills/secret-scan/SKILL.md",
-                  "pc/keys/a.json", "clinical/x.md", "docs/deploy-steps.md", "hard-lines.md", "rotate-token.mjs"):
+        for f in ("scripts/estop.mjs", "patient-filter.mjs", "skills/secret-scan/SKILL.md",
+                  "pc/keys/a.json", "hard-lines.md", "scripts/patient-filter.py", "scripts/redact.py"):
             self.assertEqual(d(["docs/a.md", f], selfc + [bot()])[0], "skip", f)
             self.assertEqual(d(["docs/a.md", f], OKC)[0], "merge", f)
         # RISK: top lifts a middle PR to the top level.
         tp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: top\n")
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
         self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml", "docs/guard-notes.md"]), [])
+        self.assertEqual(aam.top_risk_paths(["sensitive-patterns.json"]), ["sensitive-patterns.json"])
+        self.assertEqual(aam.top_risk_paths(["pc-monitor/protected.json"]), ["pc-monitor/protected.json"])
+        self.assertTrue(aam.high_risk_paths(["pc-monitor/protected.json"]))
+        for f in ("pc-monitor/approve.mjs", "hermes-pc-control/approve-cloud.ps1"):
+            self.assertEqual(aam.top_risk_paths([f]), [f])
+            self.assertEqual(aam.high_risk_paths([f]), [f])
         # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
         self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
         self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")
-        for f in ("scripts/install.sh", "pc/owner-approval.mjs", "vm/guard-proxy.mjs", "certs/a.pem",
-                  "hermes-pc-control/owner_approval.py", "emergency_stop_holds.py", "hooks/hardstops.mjs", "skill_install.py",
+        for f in ("pc/owner-approval.mjs", "vm/guard-proxy.mjs", "certs/a.pem",
+                  "hermes-pc-control/owner_approval.py", "emergency_stop_holds.py", "hooks/hardstops.mjs",
                   "pc-shell-gate.mjs", "shared-guard-adapter.mjs", "cloud-origin-shell-guard.mjs"):
             self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
         # A security review still running on the head holds the PR; malformed bot JSON never counts as clean.
@@ -419,6 +422,43 @@ class Tests(unittest.TestCase):
                    {"user": codex, "commit_id": "b" * 40}, {"user": {"login": "someone"}, "commit_id": "c" * 40}]
         self.assertEqual(aam.review_rounds(comments, reviews), 4)
         self.assertEqual(aam.review_rounds([], []), 0)
+
+    def test_josh_words_may_link_his_chat_message(self):
+        """Item 27: JOSH-WORDS carries an AWST time or a claude.ai link to his message."""
+        body = "AUTHOR-AGENT: claude-cli"
+        me = dict(assoc="OWNER", login="BigSimmo")
+        selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
+        def ok(tail):
+            over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "go ahead on PR 9" ({tail})', **me)
+            return aam.decide(pr(body=body), ["scripts/estop.mjs"], [over, selfrev], GREEN, {})[0]
+        self.assertEqual(ok("https://claude.ai/chat/abc-123"), "merge")
+        self.assertEqual(ok("21 Dec 2026 20:40 AWST"), "merge")
+        self.assertEqual(ok("https://evil.example/x"), "skip")
+        self.assertEqual(ok("yesterday"), "skip")
+
+    def test_agents_app_bot_review_counts(self):
+        """Trust fix: bigsimmo-agents[bot] (CONTRIBUTOR) is a trusted non-author reviewer; look-alikes are not."""
+        files = ["scripts/estop.mjs"]
+        def bot(login="bigsimmo-agents[bot]", typ="Bot", assoc="CONTRIBUTOR", body=None):
+            return {"body": body or f"REVIEW: APPROVE {SHA}\nREVIEWER: codex",
+                    "author_association": assoc, "user": {"login": login, "type": typ}}
+        d = lambda c, p=None: aam.decide(p or pr(body="AUTHOR-AGENT: claude-cli"), files, c, GREEN, {})
+        self.assertEqual(d([bot()]), ("merge", "REVIEW: APPROVE"))
+        for bad in (bot(login="bigsimmo-agents"), bot(typ="User"), bot(assoc="NONE"), bot(login="evil[bot]"),
+                    bot(login="bigsimmo-agents[bot]x")):
+            self.assertEqual(d([bad])[0], "skip", bad["user"])
+        # Never the PR's own agent: the bot's approval of a PR authored by codex is a self-approval.
+        self.assertEqual(d([bot()], pr(body="AUTHOR-AGENT: codex"))[0], "skip")
+        # The shared App must name a REVIEWER: a bare approval could be the author agent itself.
+        self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")], pr(body="AUTHOR-AGENT: codex"))[0], "skip")
+        self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")])[0], "skip")
+        # No AUTHOR-AGENT on the PR: the App cannot prove it is not the author agent.
+        self.assertEqual(d([bot()], pr(body=""))[0], "skip")
+        # A bot CHANGES hold still blocks.
+        self.assertEqual(d([bot(), bot(body=f"REVIEW: CHANGES {SHA}\nREVIEWER: codex")])[0], "skip")
+        # It cannot declare risk, self-review or override.
+        self.assertTrue(aam.trusted_commenter(bot()))
+        self.assertFalse(aam.declared_high_risk("", [bot(body="RISK: high")]))
 
     def test_review_cap_note_never_changes_decision(self):
         note = aam.review_cap_note(5)
@@ -467,7 +507,7 @@ class Tests(unittest.TestCase):
         low = pr(head={"sha": new, "repo": REPO}, body="AUTHOR-AGENT: claude-thread")
         selfc = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-thread", login="BigSimmo")
         dl = lambda same: aam.decide(low, ["docs/x.md"], [selfc], GREEN, {}, same)[0]
-        self.assertEqual(dl(()), "skip")
+        self.assertEqual(dl(()), "merge")  # low risk needs no self-review any more (item 23)
         self.assertEqual(dl([SHA]), "merge")
         # A clean Codex state for an earlier same-diff head never counts (security review is per head).
         codex = {"body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed",'
