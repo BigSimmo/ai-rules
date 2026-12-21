@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "71a3c91c4adf5ca907afbac824b3e4521db0dcaea8148106b30c1a4a6de19144"
+      "sha256": "a8a56bd7e832162b4887c0454fa516c06dbbec6acf38988910a51794979d9520"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1490,17 +1490,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-21T15:19:41Z",
-    "reviewed": "Batch 2 privacy wording merged onto main after PR 766",
+    "utc": "2026-12-21T15:31:26Z",
+    "reviewed": "Remaining Colab no-patient wording aligned with batch 2",
     "recorded_changes": [
-      "source_master.sha256: 7b2aaea48185 -> 851f16c6a64f",
-      "source_master.core_sha256: 36eca5093907 -> 188dfbfc8773",
-      "source_master.detail_sha256: eddb4fd5cc15 -> 90f7ddafff5c",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 7b2aaea48185 -> 851f16c6a64f",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 0cd42fc42eb4 -> e19cfdbc9ff6",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 36eca5093907 -> 188dfbfc8773",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: eddb4fd5cc15 -> 90f7ddafff5c",
-      "public_projection.reviewed_private_sections: {'core': '72 -> {'core': 'cb"
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 71a3c91c4adf -> a8a56bd7e832"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
