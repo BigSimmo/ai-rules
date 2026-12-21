@@ -430,5 +430,45 @@ class Tests(unittest.TestCase):
                          aam.decide(pr(), files, many[:1], GREEN, {"statuses": []})[0])
 
 
+    def test_carry_over_same_diff_heads(self):
+        new = "e" * 40
+        p = pr(head={"sha": new, "repo": REPO})
+        d = lambda c, same=(): aam.decide(p, ["core.md"], c, GREEN, {}, same)[0]
+        self.assertEqual(d(OKC), "skip")                       # old approval, no carry-over
+        self.assertEqual(d(OKC, [SHA]), "merge")               # same diff: approval carries over
+        self.assertEqual(d(OKC, ["f" * 40]), "skip")           # a different same-diff sha does not help
+        self.assertEqual(d(OKC, ["nothex"]), "skip")
+        hold = comment(f"REVIEW: CHANGES {SHA}", login="other-bot")
+        self.assertEqual(d(OKC + [hold], [SHA]), "skip")       # a hold on the same-diff head carries over too
+        low = pr(head={"sha": new, "repo": REPO}, body="AUTHOR-AGENT: claude-thread")
+        selfc = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-thread", login="BigSimmo")
+        dl = lambda same: aam.decide(low, ["docs/x.md"], [selfc], GREEN, {}, same)[0]
+        self.assertEqual(dl(()), "skip")
+        self.assertEqual(dl([SHA]), "merge")
+
+    def test_diff_signature_and_same_diff_heads(self):
+        a = {"filename": "a.py", "status": "modified", "sha": "1", "patch": "@@ -1 +1 @@\n-x\n+y"}
+        b = {"filename": "b.md", "status": "added", "sha": "2", "patch": "@@ +1 @@\n+z"}
+        sig = aam.diff_signature
+        self.assertEqual(sig([a, b]), sig([b, a]))
+        self.assertNotEqual(sig([a, b]), sig([a, dict(b, sha="3")]))
+        self.assertNotEqual(sig([a]), sig([dict(a, patch="@@ -2 +2 @@\n-x\n+y")]))
+        self.assertIsNone(sig([{"filename": "x.png", "status": "modified", "sha": "4"}]))
+        self.assertIsNone(sig([dict(a, filename=f"f{i}") for i in range(300)]))
+        self.assertIsNone(sig(None))
+        head, old, other = "e" * 40, SHA, "c" * 40
+        table = {head: [a], old: [a], other: [dict(a, sha="9")]}
+        def compare(sha):
+            if sha not in table:
+                raise RuntimeError("404")
+            return table[sha]
+        cited = aam.cited_shas([comment(f"REVIEW: APPROVE {old}"), comment(f"REVIEW: CHANGES {other}"),
+                                comment(f"REVIEW: APPROVE {'d' * 40}"),
+                                comment(f"REVIEW: APPROVE {'b' * 40}", assoc="NONE")],
+                               [{"author_association": "MEMBER", "commit_id": old}])
+        self.assertEqual(sorted(cited), sorted([old, other, "d" * 40]))
+        self.assertEqual(aam.same_diff_heads(head, "base", cited, compare), [old])
+        self.assertEqual(aam.same_diff_heads(head, "", cited, compare), [])
+
 if __name__ == "__main__":
     unittest.main()
