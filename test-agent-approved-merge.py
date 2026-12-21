@@ -317,7 +317,9 @@ class Tests(unittest.TestCase):
         for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
                   "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
                   "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/deploy-steps.md",
-                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md"):
+                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md",
+                  "native-memory-hook.py", "curated-memory/runtime/memory_ops.py", ".githooks/pre-commit",
+                  "pc-shell-gate.mjs", "scripts/check-scope.py"):
             self.assertEqual(d(["docs/a.md", f], selfc), "skip", f)
             self.assertEqual(d(["docs/a.md", f], OKC), "merge", f)
         # Words inside other words do not make a key file.

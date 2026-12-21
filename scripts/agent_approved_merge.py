@@ -113,7 +113,7 @@ PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
 HIGH_RISK_WORDS = (
     "phi", "patient", "clinical", "privacy", "redact", "sensitive", "secret", "credential", "token", "onepassword",
     "agentvault", "signer", "approv", "deploy", "release", "permission", "safety", "auth", "hard-line", "hardline",
-    "mail-", "send",
+    "mail-", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
 )
 # Path segments (split on / . _ -) that mark key material without catching words like "monkey" or "keyboard".
 HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
