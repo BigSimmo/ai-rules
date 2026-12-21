@@ -1,0 +1,25 @@
+--- a/scripts/local-mcp-hub.mjs
++++ b/scripts/local-mcp-hub.mjs
+@@ -1263,4 +1263,8 @@
+-const SEARCH_SUPERMEMORY_URL = 'https://api.supermemory.ai/v4/search';
+-
+-async function searchMemory(body, { timeoutMs = 10_000 } = {}) {
++const SEARCH_SUPERMEMORY_BASE_URL = 'https://api.supermemory.ai';
++
++async function searchMemory({ namespace, q, limit, searchMode }, { timeoutMs = 10_000, signal } = {}) {
++  if (typeof namespace !== 'string' || !/^[a-zA-Z0-9_:-]{1,100}$/.test(namespace)) {
++    throw new Error('Supermemory search requires a valid namespace');
++  }
++  const url = new URL(`/ns/${encodeURIComponent(namespace)}/search`, SEARCH_SUPERMEMORY_BASE_URL);
+   let key;
+@@ -1275,7 +1279,7 @@
+   }
+-  const res = await fetch(SEARCH_SUPERMEMORY_URL, {
++  const res = await fetch(url, {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json', Authorization: /^Bearer\s/i.test(key) ? key : `Bearer ${key}`, 'User-Agent': 'search-everywhere/1.0' },
+-    body: JSON.stringify(body),
+-    signal: AbortSignal.timeout(timeoutMs),
++    body: JSON.stringify({ query: q, limit, searchMode, threshold: 0.6, rerank: 'none', rewriteQuery: false }),
++    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+   });

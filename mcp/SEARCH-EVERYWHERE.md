@@ -106,3 +106,9 @@ Josh picked three saved searches. They run daily at 7:30 AM AWST (scheduled task
 
 When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node mcp/search-everywhere/saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
 
+
+## Local hub Supermemory v5 cutover
+
+The Search Everywhere adapter already supplies one namespace per search. The installed Codex hub in `%USERPROFILE%\.codex\scripts\local-mcp-hub.mjs` owns the HTTP request. Apply [the hub patch](search-everywhere/local-hub-supermemory-v5.patch) to the installed script at cutover. It sends `POST /ns/{namespace}/search`, supplies `query` in the request body, and pins the previous memories mode, threshold and ranking defaults. The configured namespaces and credential source stay the same.
+
+For the approved rollout, back up the installed script and record its SHA-256. From a staging directory containing a copy at `scripts/local-mcp-hub.mjs`, run `git apply --check <absolute-patch-path>`, `git apply <absolute-patch-path>`, and `node --check scripts/local-mcp-hub.mjs`. Install that checked copy and restart only the local MCP hub using its existing launcher. Confirm that `/search` still advertises `search_everywhere` and rerun the focused adapter and mocked transport checks. An authenticated recall check requires the approved synthetic destination. For rollback, restore the backup and restart the same hub.
