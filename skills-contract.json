@@ -490,6 +490,20 @@
         "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
         "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6"
       ]
+    },
+    {
+      "name": "colab-offload",
+      "source": "skills/colab-offload/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/colab-offload/SKILL.md",
+        ".claude/skills/colab-offload/SKILL.md",
+        ".codex/skills/colab-offload/SKILL.md",
+        ".gemini/config/skills/colab-offload/SKILL.md",
+        ".grok/skills/colab-offload/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/colab-offload/SKILL.md",
+        "hermes-cloud-mirror/skills/colab-offload/SKILL.md"
+      ]
     }
   ]
 }
