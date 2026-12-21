@@ -504,6 +504,7 @@ class Batch(unittest.TestCase):
         sections['hard-lines'] = '## Authority & hard lines\n- Hard rule.\n'
         sections['core'] = '# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n'
         sections['codex-subagent'] = old + NL
+        sections['cursor'] = '## Cursor\n- Never use Cursor cloud agents.\n'
         master = ''.join(
             f'<!-- BEGIN:global-rules-{sec} -->\n{body}<!-- END:global-rules-{sec} -->\n'
             for sec, body in sections.items()
@@ -525,7 +526,7 @@ class Batch(unittest.TestCase):
         self.assertIn('(applied)', body)
         self.assertNotIn('could not be placed automatically', body)
         target = root / self.rb.APPLY_TARGETS['codex-subagent-rule.md']
-        updated = self.rb.apply_hunk(target.read_text(encoding='utf-8'), [old], [new])
+        updated = self.rb.apply_source_hunk(target.read_text(encoding='utf-8'), 'codex-subagent-rule.md', [old], [new])
         self.assertIsNotNone(updated)
         target.write_text(updated, encoding='utf-8')
         self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
@@ -533,6 +534,35 @@ class Batch(unittest.TestCase):
         self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
         self.assertEqual((root / 'codex-subagent-rule.md').read_text(encoding='utf-8'), new + NL)
         self.assertEqual(delivery.run(root, root, 'local', check=True), 0)
+
+    def test_stale_codex_subagent_proposal_does_not_edit_another_section(self):
+        """A Codex hunk must not land in another section just because that line is unique there."""
+        root = self.tmp / 'root'; root.mkdir()
+        stale = 'Use Luna for proven simple checks.'
+        current = 'Use Luna for proven simple checks and cheap lookups.'
+        master = NL.join([
+            '<!-- BEGIN:global-rules-detail -->',
+            stale,
+            '<!-- END:global-rules-detail -->',
+            '<!-- BEGIN:global-rules-codex-subagent -->',
+            current,
+            '<!-- END:global-rules-codex-subagent -->',
+            '',
+        ])
+        (root / 'global-rules.md').write_text(master, encoding='utf-8')
+        self.rb.ROOT = root
+        diff = NL.join(['--- a', '+++ b', '@@', '-' + stale, '+Use Terra for visual checks.'])
+        (self.props / 'stale.md').write_text(NL.join([
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '- Block: codex-subagent-allocation (source `codex-subagent-rule.md`)', '- Edit id: stale',
+            '', '```diff', diff, '```', ''
+        ]), encoding='utf-8')
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        body = self.rb.apply(dry=True)
+        self.assertIn('could not be placed automatically', body)
+        self.assertNotIn('(applied)', body)
+        self.assertIsNone(self.rb.apply_source_hunk(master, 'codex-subagent-rule.md', [stale], ['Use Terra for visual checks.']))
+        self.assertEqual((root / 'global-rules.md').read_text(encoding='utf-8'), master)
 
 
 if __name__ == '__main__':

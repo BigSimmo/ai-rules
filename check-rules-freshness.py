@@ -11,7 +11,7 @@ import os
 import sys
 import subprocess
 from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
-from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section, contract, marker as expected_marker
+from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section, compose_cursor_user_rules, contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
@@ -93,7 +93,10 @@ def generation_checks(root, master, read):
         checks.append({'path': str(root / filename),
             'matches_source_section': matches_sec})
     for dest, src in DERIVED_COPIES.items():
-        matches_copy = normal(read(root / dest)) == normal(generated[src])
+        wanted = generated[src]
+        if dest == 'cursor-user-rules.txt':
+            wanted = compose_cursor_user_rules(wanted, master)
+        matches_copy = normal(read(root / dest)) == normal(wanted)
         checks.append({'path': str(root / dest),
             'matches_source_section': matches_copy})
     for section, filename in [('public', 'public/shared-working-rules.md'),

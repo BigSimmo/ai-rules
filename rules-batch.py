@@ -45,6 +45,8 @@ REPLY = re.compile(r'^\s*(approve|reject)\s+(all|\d+(?:\s*(?:,|and|&)\s*\d+)*)\s
 APPLY_TARGETS = {'core.md': 'global-rules.md', 'working-rules.md': 'global-rules.md', 'curated-supermemory-saving.md': 'global-rules.md',
                  'global-rules.md': 'global-rules.md', 'codex-subagent-rule.md': 'global-rules.md',
                  'claude-core-import.md': 'claude-core-import.md'}
+# Generated copies whose hunks must stay inside one canonical global-rules.md section.
+APPLY_SECTIONS = {'codex-subagent-rule.md': 'codex-subagent'}
 
 
 def now():
@@ -388,6 +390,25 @@ def apply_hunk(text, removed, added, before=None):
     return None
 
 
+def apply_source_hunk(text, source, removed, added, before=None):
+    """Apply a proposal hunk. Codex subagent edits stay inside the canonical section markers."""
+    section = APPLY_SECTIONS.get(source)
+    if not section:
+        return apply_hunk(text, removed, added, before)
+    begin = f'<!-- BEGIN:global-rules-{section} -->'
+    end = f'<!-- END:global-rules-{section} -->'
+    raw_lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(raw_lines) if line.rstrip('\r\n') == begin]
+    ends = [i for i, line in enumerate(raw_lines) if line.rstrip('\r\n') == end]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        return None
+    inner = ''.join(raw_lines[starts[0] + 1:ends[0]])
+    updated = apply_hunk(inner, removed, added, before)
+    if updated is None:
+        return None
+    return ''.join(raw_lines[:starts[0] + 1]) + updated + ''.join(raw_lines[ends[0]:])
+
+
 def known_manifest_rel_paths(manifest_path):
     """Repo-relative POSIX paths declared in adapter-manifest.json (plus source_files)."""
     known = {'global-rules.md', 'core.md', 'working-rules.md'}
@@ -522,7 +543,7 @@ def apply(dry=False):
         if target is None or target.parent != base.resolve() or not target.exists():
             manual.append(i); continue  # unknown source: never written automatically
         text = target.read_text(encoding='utf-8')
-        new = apply_hunk(text, i['removed'], i['added'], i.get('before'))
+        new = apply_source_hunk(text, i['source'], i['removed'], i['added'], i.get('before'))
         if new is None:
             manual.append(i); continue
         if not dry:

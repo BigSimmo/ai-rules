@@ -28,7 +28,7 @@ The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below pr
   `hermes-profile.md`, `AGENT-CONTRACT.md`, and the approved public projection) between
   `BEGIN`/`END` markers.
 - **`sync.sh` generates every copy** (all derived rule files above plus `cursor-user-rules.txt`
-  from `core.md`) and copies the managed blocks into each tool's own instruction file between that
+  from `core.md` and the Cursor-only section) and copies the managed blocks into each tool's own instruction file between that
   file's markers. Text outside the markers (each tool's own notes) is never touched. Never edit
   generated files or managed blocks directly.
 - **Codex's subagent allocation guide** (`codex-subagent-allocation.md`) is the on-demand reference

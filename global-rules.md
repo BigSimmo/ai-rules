@@ -482,3 +482,8 @@ Use Google Drive as the default save location wherever existing privacy and stor
 
 Back up the state each agent needs every night and prove an isolated restore each month. A shared backup counts when its coverage and restore receipt are mapped to that agent. Run a recovery drill and prove rollback before any migration. Wipe any copy a restore test unlocked within a day of the test passing and keep only the report (Josh, 19 Dec 2026).
 <!-- END:global-rules-agent-contract -->
+
+<!-- BEGIN:global-rules-cursor -->
+## Cursor
+- Never use Cursor cloud agents.
+<!-- END:global-rules-cursor -->

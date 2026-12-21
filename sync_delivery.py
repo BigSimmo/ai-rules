@@ -17,6 +17,7 @@ DERIVED_RULES = {
 DERIVED_COPIES = {
     'cursor-user-rules.txt': 'core.md',
 }
+CURSOR_SECTION = 'cursor'
 HARD_LINES_INCLUDE = b'<!-- INCLUDE:hard-lines.md -->'
 
 
@@ -35,6 +36,15 @@ def compose_core_section(core_bytes, read_hard_lines):
     newline = b'\r\n' if lines[idx].endswith(b'\r\n') else b'\n'
     inlined = hard_lines.replace(b'\n', newline) + newline
     return b''.join(lines[:idx]) + inlined + b''.join(lines[idx + 1:])
+
+def compose_cursor_user_rules(core_bytes, master):
+    """Cursor paste text is the shared core plus the Cursor-only restriction section."""
+    lines, a, b = span(master, f'<!-- BEGIN:global-rules-{CURSOR_SECTION} -->'.encode(),
+                       f'<!-- END:global-rules-{CURSOR_SECTION} -->'.encode())
+    extra = normal(b''.join(lines[a + 1:b]))
+    if not extra.strip():
+        raise ValueError('SECTION EMPTY')
+    return normal(core_bytes) + b'\n\n' + extra + b'\n'
 
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
@@ -118,7 +128,8 @@ def plan(root,home,scope,install_missing=False,managed=None):
             if not wanted.strip(): raise ValueError('HARD LINES EMPTY' if section=='hard-lines' else 'SECTION EMPTY')
             p=root/filename; target(p); outputs[p]=wanted
         for dest,src in DERIVED_COPIES.items():
-            p=root/dest; target(p); outputs[p]=outputs[root/src]
+            p=root/dest; target(p)
+            outputs[p]=compose_cursor_user_rules(outputs[root/src], master) if dest=='cursor-user-rules.txt' else outputs[root/src]
     if scope not in ('local','skills'):
         mapping=contract(root, read(root/'sync-contract.json'))
         for row in mapping['blocks']:

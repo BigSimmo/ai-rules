@@ -95,7 +95,7 @@ sections = {key: f'NEW {key.upper()}' for key in DERIVED_RULES}
 sections.update({'core': 'NEW CORE', 'detail': 'NEW DETAIL', 'curated': 'NEW MEMORY'})
 (source / 'global-rules.md').write_text('\n'.join(
     f'<!-- BEGIN:global-rules-{key} -->\n{body}\n<!-- END:global-rules-{key} -->'
-    for key, body in sections.items()) + '\n', encoding='utf-8')
+    for key, body in sections.items()) + '\n<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n', encoding='utf-8')
 for fname in (*DERIVED_RULES.values(), *DERIVED_COPIES.keys()):
     p = source / fname
     if not p.exists():
@@ -115,7 +115,8 @@ assert all(p.read_bytes() == b for p, b in installed), 'local check changed inst
 r = run('--local')
 assert r.returncode == 0, r.stdout + r.stderr
 assert [p.read_text(encoding='utf-8') for p in private] == [
-    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n', 'NEW CORE\n']
+    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n',
+    'NEW CORE\n\nNever use Cursor cloud agents.\n']
 assert public.read_text(encoding='utf-8') == 'PRESERVE PUBLIC\n', 'local scope changed public output'
 assert all(p.read_bytes() == b for p, b in installed), 'local generation changed installed files'
 assert run('--check', '--local').returncode == 0

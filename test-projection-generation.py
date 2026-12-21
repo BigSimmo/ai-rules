@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 
-from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section
+from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section, compose_cursor_user_rules
 
 
 SOURCE = Path(__file__).with_name("check-rules-freshness.py")
@@ -16,6 +16,7 @@ namespace = {
     "DERIVED_RULES": DERIVED_RULES,
     "DERIVED_COPIES": DERIVED_COPIES,
     "compose_core_section": compose_core_section,
+    "compose_cursor_user_rules": compose_cursor_user_rules,
 }
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
 generation_checks = namespace["generation_checks"]
@@ -44,9 +45,16 @@ class ProjectionChecks(unittest.TestCase):
                 f"<!-- END:global-rules-{section} -->\n",
             ))
             self.write(filename, body)
-        for dest, src in DERIVED_COPIES.items():
-            self.write(dest, (self.root / src).read_text(encoding="utf-8"))
+        master.extend((
+            "<!-- BEGIN:global-rules-cursor -->\n",
+            "Never use Cursor cloud agents.\n",
+            "<!-- END:global-rules-cursor -->\n",
+        ))
         self.write("global-rules.md", "".join(master))
+        for dest, src in DERIVED_COPIES.items():
+            core = (self.root / src).read_bytes()
+            text = compose_cursor_user_rules(core, (self.root / "global-rules.md").read_bytes()).decode("utf-8") if dest == "cursor-user-rules.txt" else core.decode("utf-8")
+            self.write(dest, text)
         self.write(GENERATOR, "def run(root, check=False):\n    assert check\n    return 0\n")
 
     def write(self, relative, text):

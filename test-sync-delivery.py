@@ -102,9 +102,9 @@ with sync_delivery.lock(Path(sys.argv[1])):
         mapping=d.contract(ROOT); (root/'sync-contract.json').write_text(json.dumps(mapping))
         for source in ({r['source'] for r in mapping['blocks']} | set(d.DERIVED_RULES.values())):
             (root/source).write_bytes(b'NEW '+source.encode()+b'\n')
-        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{section} -->\n'.encode()+(root/source).read_bytes()+f'<!-- END:global-rules-{section} -->\n'.encode() for section,source in d.DERIVED_RULES.items()))
+        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{section} -->\n'.encode()+(root/source).read_bytes()+f'<!-- END:global-rules-{section} -->\n'.encode() for section,source in d.DERIVED_RULES.items())+b'<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n')
         for dest,src in d.DERIVED_COPIES.items():
-            (root/dest).write_bytes((root/src).read_bytes())
+            (root/dest).write_bytes(d.compose_cursor_user_rules((root/src).read_bytes(), (root/'global-rules.md').read_bytes()) if dest=='cursor-user-rules.txt' else (root/src).read_bytes())
         for row in mapping['blocks']:
             target=home/row['target'];target.parent.mkdir(parents=True,exist_ok=True)
             previous=target.read_bytes() if target.exists() else b'OUTSIDE\r\n'
@@ -130,8 +130,9 @@ with sync_delivery.lock(Path(sys.argv[1])):
         (root/'sync-contract.json').write_text(json.dumps(mapping)); (root/'core.md').write_bytes(b'CORE\n')
         for f in d.DERIVED_RULES.values():
             if f!='core.md': (root/f).write_bytes(b'X\n')
-        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{k} -->\n'.encode()+(root/f).read_bytes()+f'<!-- END:global-rules-{k} -->\n'.encode() for k,f in d.DERIVED_RULES.items()))
-        for dest,src in d.DERIVED_COPIES.items(): (root/dest).write_bytes((root/src).read_bytes())
+        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{k} -->\n'.encode()+(root/f).read_bytes()+f'<!-- END:global-rules-{k} -->\n'.encode() for k,f in d.DERIVED_RULES.items())+b'<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n')
+        for dest,src in d.DERIVED_COPIES.items():
+            (root/dest).write_bytes(d.compose_cursor_user_rules((root/src).read_bytes(), (root/'global-rules.md').read_bytes()) if dest=='cursor-user-rules.txt' else (root/src).read_bytes())
         (home/'req').mkdir()
         (home/'req/AGENTS.md').write_bytes(d.marker('josh-rules-core','core.md')+b'\nOLD\n<!-- END:josh-rules-core -->\n')
         _,items,notes=d.plan(root,home,'all')
@@ -350,9 +351,9 @@ class DeliveredHashesTests(unittest.TestCase):
             (self.root/source).write_bytes(b'CONTENT '+source.encode()+NL)
         (self.root/'global-rules.md').write_bytes(b''.join(
             f'<!-- BEGIN:global-rules-{sec} -->\n{sec.upper()}\n<!-- END:global-rules-{sec} -->\n'.encode()
-            for sec in d.DERIVED_RULES))
+            for sec in d.DERIVED_RULES)+b'<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n')
         for dest,src in d.DERIVED_COPIES.items():
-            (self.root/dest).write_bytes((self.root/src).read_bytes())
+            (self.root/dest).write_bytes(d.compose_cursor_user_rules((self.root/src).read_bytes(), (self.root/'global-rules.md').read_bytes()) if dest=='cursor-user-rules.txt' else (self.root/src).read_bytes())
         for row in mapping['blocks']:
             target=self.home/row['target']; target.parent.mkdir(parents=True,exist_ok=True)
             prev=target.read_bytes() if target.exists() else b''
@@ -387,6 +388,7 @@ class HardLinesCompositionTests(unittest.TestCase):
         sections = {sec: f'{sec.upper()}\n'.encode() for sec in d.DERIVED_RULES}
         sections['hard-lines'] = b'## Authority & hard lines\n- Hard rule.\n'
         sections['core'] = b'# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n'
+        sections['cursor'] = b'## Cursor\n- Never use Cursor cloud agents.\n'
         if overrides:
             sections.update(overrides)
         parts = []
@@ -408,7 +410,9 @@ class HardLinesCompositionTests(unittest.TestCase):
         expected_core = b'# Core\n\n## Authority & hard lines\n- Hard rule.\n\n## Ops\n- Op.\n'
         self.assertEqual((self.root/'hard-lines.md').read_bytes(),b'## Authority & hard lines\n- Hard rule.\n')
         self.assertEqual((self.root/'core.md').read_bytes(),expected_core)
-        self.assertEqual((self.root/'cursor-user-rules.txt').read_bytes(),expected_core)
+        self.assertEqual((self.root/'cursor-user-rules.txt').read_bytes(),
+                         d.compose_cursor_user_rules(expected_core, (self.root/'global-rules.md').read_bytes()))
+        self.assertIn(b'Never use Cursor cloud agents.', (self.root/'cursor-user-rules.txt').read_bytes())
         for sec, fname in d.DERIVED_RULES.items():
             if sec not in ('hard-lines', 'core'):
                 self.assertEqual((self.root/fname).read_bytes(), f'{sec.upper()}\n'.encode())

@@ -95,10 +95,15 @@ class RulesWatch(unittest.TestCase):
             (self.repo / filename).write_bytes((content + '\n').encode('utf-8'))
             parts.append(f'<!-- BEGIN:global-rules-{name} -->\n{content}\n<!-- END:global-rules-{name} -->\n')
             added.append(filename)
-        for dest, src in DERIVED_COPIES.items():
-            (self.repo / dest).write_bytes((self.repo / src).read_bytes())
-            added.append(dest)
+        parts.append('<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n')
         (self.repo / 'global-rules.md').write_bytes(''.join(parts).encode('utf-8'))
+        from sync_delivery import compose_cursor_user_rules
+        for dest, src in DERIVED_COPIES.items():
+            data = (self.repo / src).read_bytes()
+            if dest == 'cursor-user-rules.txt':
+                data = compose_cursor_user_rules(data, (self.repo / 'global-rules.md').read_bytes())
+            (self.repo / dest).write_bytes(data)
+            added.append(dest)
         self.git('add', *added)
         self.git('commit', '-qm', 'Publish fixture rules')
 
