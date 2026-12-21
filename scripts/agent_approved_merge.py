@@ -171,7 +171,7 @@ TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "
                   "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
                   "emergency-stop", "hardstop", "hard-stop",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
-                  "shell-gate", "shell-guard", "guard-adapter", "shared-guard")
+                  "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
@@ -179,7 +179,7 @@ TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
 DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 # Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
-CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1(.*?)-->", re.S)
+CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
 
 
 def top_risk_paths(files: list[str]) -> list[str]:
@@ -218,13 +218,16 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         if user.get("login") != CODEX_BOT or user.get("type") != "Bot":
             continue
         # The bot appends its state marker last; take the last match so text the bot quotes can't stand in for it.
-        matches = CODEX_STATE_RE.findall(c.get("body") or "")
-        if not matches:
+        # The newest marker prefix is chosen before its end is checked, so a truncated newest state fails closed.
+        body = c.get("body") or ""
+        starts = list(CODEX_STATE_PREFIX_RE.finditer(body))
+        if not starts:
             continue
+        end = body.find("-->", starts[-1].end())
         when = c.get("updated_at") or c.get("created_at") or ""
         if latest is None or when >= latest[0]:
-            latest = (when, matches[-1])
-    if latest is None:
+            latest = (when, None if end < 0 else body[starts[-1].end():end])
+    if latest is None or latest[1] is None:
         return False
     # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
     try:
