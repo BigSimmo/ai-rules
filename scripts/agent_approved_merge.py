@@ -173,6 +173,10 @@ TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
+# Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
+# (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
+TOP_RISK_CODE_WORDS = ("guard", "protect")
+DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.S)
 
@@ -183,7 +187,8 @@ def top_risk_paths(files: list[str]) -> list[str]:
     for f in files:
         low = f.lower()
         dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
-        if any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
+        if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
             hit.append(f)
     return sorted(hit)
 

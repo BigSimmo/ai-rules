@@ -379,7 +379,7 @@ class Tests(unittest.TestCase):
         # RISK: top lifts a middle PR to the top level.
         tp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: top\n")
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
-        self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml"]), [])
+        self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml", "docs/guard-notes.md"]), [])
         # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
         self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
         self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")
@@ -398,7 +398,7 @@ class Tests(unittest.TestCase):
         # A newer unreadable state beats an older clean one; approval enforcement modules are top level.
         newer = bot(when="2026-12-21T11:00:00Z"); newer["body"] = "<!-- codex-review-state:v1 {not json} -->"
         self.assertEqual(d(mid, selfc + [bot(), newer])[0], "skip")
-        for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py"):
+        for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py", "protect-ward-flow.mjs", "memory-guard.mjs"):
             self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
 
 if __name__ == "__main__":
