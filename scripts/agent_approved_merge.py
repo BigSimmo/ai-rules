@@ -541,6 +541,7 @@ def review_state(comments: list[dict], head: str, author: str | None,
     Eligible: a different login than the PR author; or, on the same (shared agent) login, the PR declares its author
     agent, the comment declares a REVIEWER, and the two names differ.
     """
+    heads = [head] if isinstance(head, str) else list(head)
     latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
         if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
@@ -552,10 +553,10 @@ def review_state(comments: list[dict], head: str, author: str | None,
         login = (user.get("login") or "").lower()
         reviewer = declared_reviewer(body)
         key = (login, reviewer)
-        if holds_for_head(body, head):
+        if any(holds_for_head(body, h) for h in heads):
             latest[key] = "changes"
             continue
-        if not any(sha_matches(sha, head) for sha in parse_approvals(body)):
+        if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in heads):
             continue
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
@@ -592,9 +593,15 @@ def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
-def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict) -> tuple[str, str]:
-    """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline."""
+def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict,
+           same_diff: tuple[str, ...] | list[str] = ()) -> tuple[str, str]:
+    """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline.
+
+    same_diff: earlier heads whose PR diff against the current base is byte-for-byte the same (see same_diff_heads).
+    Their verdicts (approvals, self-reviews and holds) count as if posted for the current head; Codex states do not.
+    """
     head = (pr.get("head") or {}).get("sha", "")
+    heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
     if pr.get("state") != "open":
         return "skip", "PR not open"
     if pr.get("draft"):
@@ -605,7 +612,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", f"label {HOLD_LABEL} present"
     if not (pr.get("user") or {}).get("login"):
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    state = review_state(comments, head, (pr.get("user") or {}).get("login"),
+    state = review_state(comments, heads, (pr.get("user") or {}).get("login"),
                          declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
     if state == "changes":
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
@@ -622,13 +629,15 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if risky:
         if state == "approved":
             verdict = "REVIEW: APPROVE"
-        elif owner_override_for_head(comments, head, author) and self_reviewed_for_head(
-                comments, head, author, author_agent):
+        elif (any(owner_override_for_head(comments, h, author) for h in heads)
+              and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha")
-        elif codex_clean_for_head(comments, head) and self_reviewed_for_head(comments, head, author, author_agent):
+        # A Codex state never carries over (its security review is per head): only the exact head's clean state counts.
+        elif (codex_clean_for_head(comments, head)
+              and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"
         else:
             return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
@@ -636,7 +645,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
                             "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
         # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
-        if not self_reviewed_for_head(comments, head, author, author_agent):
+        if not any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads):
             return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
                             "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
         verdict = "SELF-REVIEW: PASS"
@@ -680,6 +689,76 @@ def review_cap_note(rounds: int) -> str:
             "PR without further pushes here. This note only flags; it does not change whether the PR merges.")
 
 
+# Carry-over (Josh, 21 Dec 2026 21:00 AWST: "fix the issue that means push needs a fresh approval... this is causing
+# repeated cycles"). A verdict for an earlier head S counts at the current head H when the PR's diff against the
+# current base is identical at both: same files, status, resulting blob and patch text. An identical patch plus an
+# identical result means an identical starting text, so what was reviewed is exactly what would merge. A missing patch
+# (binary or huge file), 300+ files or any API error fails closed to exact-head only. Holds carry over too.
+def diff_signature(files) -> str | None:
+    if not isinstance(files, list) or len(files) >= 300:
+        return None
+    rows = []
+    for f in files:
+        if not isinstance(f.get("patch"), str) and f.get("status") not in ("removed", "renamed"):
+            return None
+        rows.append("\0".join([f.get("filename") or "", f.get("previous_filename") or "", f.get("status") or "",
+                                f.get("sha") or "", f.get("patch") or ""]))
+    return "\1".join(sorted(rows))
+
+
+def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
+    """Full shas named by trusted verdict lines (approvals, self-reviews, holds) and trusted formal reviews."""
+    out: list[str] = []
+    def add(sha):
+        sha = (sha or "").lower()
+        if re.fullmatch(r"[0-9a-f]{40}", sha) and sha not in out:
+            out.append(sha)
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        body = c.get("body") or ""
+        for sha in parse_approvals(body):
+            add(sha)
+        for line in visible_lines(body):
+            m = SELF_REVIEW_RE.fullmatch(line) or OWNER_OVERRIDE_RE.fullmatch(line)
+            if m:
+                add(m.group(1))
+        for line in hold_lines(body):
+            for t in HEX_TOKEN_RE.findall(_normalise(line)):
+                add(t)
+    for r in reviews or []:
+        if r.get("author_association") in TRUSTED_ASSOCIATIONS:
+            add(r.get("commit_id"))
+    return out
+
+
+def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:
+    """Cited shas (at most the last 10) whose diff vs base equals the head's. compare(sha) -> files list or raises.
+
+    Any failed or unreadable compare returns [] (no carry-over at all), so a hold can never be dropped selectively.
+    """
+    def sig(sha):
+        try:
+            return diff_signature(compare(sha))
+        except Exception:  # noqa: BLE001 - any API error leaves the sha out (fail closed)
+            return None
+    head = (head or "").lower()
+    cands = [s for s in cited if s != head][-10:]
+    if not head or not base or not cands:
+        return []
+    want = sig(head)
+    if not want:
+        return []
+    out = []
+    for s in cands:
+        got = sig(s)
+        if got is None:
+            return []  # an inconclusive compare disables carry-over entirely: it might hide a hold on that sha
+        if got == want:
+            out.append(s)
+    return out
+
+
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
 def _call(method: str, path: str, token: str, body: dict | None = None):
@@ -715,9 +794,15 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     comments = _paged(f"/repos/{repo}/issues/{number}/comments", token)
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
-    action, detail = decide(pr, files, comments, runs, statuses)
+    reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
+    base = (pr.get("base") or {}).get("sha", "")
+    same = same_diff_heads(head, base, cited_shas(comments, reviews),
+                           lambda sha: _call("GET", f"/repos/{repo}/compare/{base}...{sha}", token).get("files"))
+    if same:
+        print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")
+    action, detail = decide(pr, files, comments, runs, statuses, same)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
-    rounds = review_rounds(comments, _paged(f"/repos/{repo}/pulls/{number}/reviews", token))
+    rounds = review_rounds(comments, reviews)
     flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
         REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
     if flag:
