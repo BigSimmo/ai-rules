@@ -120,8 +120,10 @@ const HIDDEN_RE = [
 // Josh, 19 Dec 2026 (guard strip): guard, hook, tripwire, settings and scheduled-task commands are no longer refused
 // here (guard changes go via PR and deploy). Still refused, because elevation would let them undo a core line: the
 // ESTOP and its state files, this helper's own install and state (AgentAdminBroker, so it cannot widen itself), and the
-// admin/prod approval keys (secrets).
-const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents/i;
+// admin/prod approval keys (secrets). The installer and the source folder it copies from (scripts\admin-broker in the
+// agent-editable ai-rules checkout) are refused too (21 Dec 2026): run elevated, the installer would make unreviewed local
+// code the admin-only copy. Josh runs install-admin-broker.ps1 himself from an Administrator window.
+const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents|install-admin-broker|admin-broker[\\/]|run-broker\.cmd/i;
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
