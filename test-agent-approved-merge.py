@@ -3,6 +3,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("aam", ROOT / "scripts" / "agent_approved_merge.py")
@@ -428,6 +429,88 @@ class Tests(unittest.TestCase):
         files = ["docs/a.md"]
         self.assertEqual(aam.decide(pr(), files, many, GREEN, {"statuses": []})[0],
                          aam.decide(pr(), files, many[:1], GREEN, {"statuses": []})[0])
+
+    def _stub_process_io(self, files, comments, reviews=None, fail_on_reviews=False):
+        paged_paths = []
+
+        def fake_call(method, path, token, body=None):
+            if method != "GET":
+                raise AssertionError(f"unexpected write {method} {path}")
+            if path.endswith("/status"):
+                return {"statuses": []}
+            if "/pulls/" in path and path.rsplit("/", 1)[-1].isdigit():
+                return pr(body="AUTHOR-AGENT: grokbot")
+            raise AssertionError(f"unexpected GET {path}")
+
+        def fake_paged(path, token, key=None):
+            paged_paths.append(path)
+            if path.endswith("/files"):
+                return [{"filename": name} for name in files]
+            if path.endswith("/comments"):
+                return comments
+            if path.endswith("/check-runs"):
+                return GREEN
+            if path.endswith("/reviews"):
+                if fail_on_reviews:
+                    raise AssertionError("dry run must not fetch pull request reviews")
+                return reviews or []
+            raise AssertionError(f"unexpected paged GET {path}")
+
+        return paged_paths, fake_call, fake_paged
+
+    def test_dry_run_skips_reviews_api_and_keeps_decide_result(self):
+        files = ["docs/a.md"]
+        comments = [comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: grokbot", login="BigSimmo")]
+        expected = aam.decide(pr(body="AUTHOR-AGENT: grokbot"), files, comments, GREEN, {"statuses": []})[0]
+        self.assertEqual(expected, "merge")
+        paged_paths, fake_call, fake_paged = self._stub_process_io(files, comments, fail_on_reviews=True)
+        with patch.object(aam, "_call", fake_call), patch.object(aam, "_paged", fake_paged):
+            self.assertEqual(aam.process("o/r", 1, "tok", True), expected)
+        self.assertFalse(any(path.endswith("/reviews") for path in paged_paths))
+        self.assertTrue(any(path.endswith("/files") for path in paged_paths))
+        self.assertTrue(any(path.endswith("/comments") for path in paged_paths))
+
+    def test_live_mode_still_fetches_reviews_without_changing_decide(self):
+        files = ["docs/a.md"]
+        comments = [comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: grokbot", login="BigSimmo")]
+        expected = aam.decide(pr(body="AUTHOR-AGENT: grokbot"), files, comments, GREEN, {"statuses": []})[0]
+        self.assertEqual(expected, "merge")
+        writes = []
+
+        paged_paths, fake_call, fake_paged = self._stub_process_io(files, comments, reviews=[])
+
+        def live_call(method, path, token, body=None):
+            if method == "GET":
+                return fake_call(method, path, token, body)
+            writes.append((method, path, body))
+            return {}
+
+        with patch.object(aam, "_call", live_call), patch.object(aam, "_paged", fake_paged):
+            self.assertEqual(aam.process("o/r", 1, "tok", False), expected)
+        self.assertTrue(any(path.endswith("/reviews") for path in paged_paths))
+        self.assertEqual(writes[0][0], "PUT")
+        self.assertTrue(writes[0][1].endswith("/merge"))
+
+    def test_live_mode_still_flags_review_cap_after_decide(self):
+        files = ["docs/a.md"]
+        comments = [comment(f"REVIEW: CHANGES {SHA}") for _ in range(3)]
+        expected = aam.decide(pr(body="AUTHOR-AGENT: grokbot"), files, comments, GREEN, {"statuses": []})[0]
+        self.assertEqual(expected, "skip")
+        writes = []
+        paged_paths, fake_call, fake_paged = self._stub_process_io(files, comments, reviews=[])
+
+        def live_call(method, path, token, body=None):
+            if method == "GET":
+                return fake_call(method, path, token, body)
+            writes.append((method, path, body))
+            return {}
+
+        with patch.object(aam, "_call", live_call), patch.object(aam, "_paged", fake_paged):
+            self.assertEqual(aam.process("o/r", 1, "tok", False), expected)
+        self.assertTrue(any(path.endswith("/reviews") for path in paged_paths))
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][0], "POST")
+        self.assertIn(aam.REVIEW_CAP_MARKER, writes[0][2]["body"])
 
 
 if __name__ == "__main__":

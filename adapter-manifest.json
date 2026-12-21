@@ -1497,7 +1497,7 @@
       "source_master.detail_sha256: f5bd017b872e -> 0c688dfa682a",
       "C:\\Users\\joshs\\ai-rules\\global-rules.md: 1e2e3e1326fb -> c705f7b14568",
       "C:\\Users\\joshs\\ai-rules\\working-rules.md: f5bd017b872e -> 0c688dfa682a",
-      "public_projection.reviewed_private_sections: {'core': '32 -> {'core': '32"
+      "public_projection.reviewed_private_sections.detail: f5bd017b872e -> 0c688dfa682a"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

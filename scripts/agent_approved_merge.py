@@ -686,14 +686,13 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
     action, detail = decide(pr, files, comments, runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
+    if dry_run:
+        return action
     rounds = review_rounds(comments, _paged(f"/repos/{repo}/pulls/{number}/reviews", token))
     flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
         REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
     if flag:
         print(f"PR #{number}: review cap passed ({rounds} rounds)")
-    if dry_run:
-        return action
-    if flag:
         _call("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": review_cap_note(rounds)})
     if action == "needs_josh":
         marker = f"{MARKER}{head} -->"
