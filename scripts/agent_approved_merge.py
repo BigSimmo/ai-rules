@@ -12,10 +12,12 @@ checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact he
 merge call, so this runs in Actions with the built-in GITHUB_TOKEN. Fail closed: any doubt means no merge.
 
 Reviewer format (fail closed). Approve with a column-0 line `REVIEW: APPROVE <full head sha>` and nothing after it, or
-only an allow-listed note such as `(all findings fixed)` (see NOTE_PHRASES), plus a line `REVIEWER: <name>`. Put
-remarks on later lines: anything else after the sha makes the line a hold that blocks the merge. Any line that reads
-like `REVIEW: CHANGES` for the head, with or without a sha, also blocks, including in prose, quotes, unclosed fences and
-HTML comments; only a closed column-0 fenced block hides it. A condition written on a later line is not read.
+only an allow-listed note such as `(all findings fixed)` (see NOTE_PHRASES), plus a line `REVIEWER: <name>`. Marker
+keywords are matched case-insensitively. Declaration lines (`AUTHOR-AGENT`, `REVIEWER`, `RISK: high` / `RISK: top`) may
+carry trailing text after the name or risk word. Put remarks on later lines: anything else after an approving sha
+makes the line a hold that blocks the merge. Any line that reads like `REVIEW: CHANGES` for the head, with or without
+a sha, also blocks, including in prose, quotes, unclosed fences and HTML comments; only a closed column-0 fenced
+block hides it. A condition written on a later line is not read.
 
 Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_REPOSITORY)
        agent_approved_merge.py --sha SHA [--dry-run] (workflow_run: finds open PRs whose head is SHA)
@@ -36,8 +38,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.github.com"
 # A clean approval line: `REVIEW: APPROVE <sha>` (`REVIEWER: APPROVE <sha>` also accepted), in column 0, ASCII only.
-# The sha must not run on into more hex. Only an allow-listed note (see _clean_note) may follow it.
-APPROVE_RE = re.compile(r"^REVIEW(?:ER)?: APPROVE ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])(.*)$")
+# Matched case-insensitively. The sha must not run on into more hex. Only an allow-listed note (see _clean_note)
+# may follow it; any other trailing text is a hold.
+APPROVE_RE = re.compile(r"^REVIEW(?:ER)?: APPROVE ([0-9a-fA-F]{7,40})(?![0-9a-fA-F])(.*)$", re.I)
 # Josh, 20 Dec 2026: an approval with conditions attached must not count. Text after an approving sha is an
 # allow-list, not a deny-list: nothing at all, or ` (item, item)` where each item is one of NOTE_PHRASES, `round N`
 # or the REVIEWER name the same comment declares. ASCII only. Anything else turns the line into a hold that blocks.
@@ -50,7 +53,8 @@ NOTE_ROUND_RE = re.compile(r"round [1-9][0-9]?")
 # Hold detection (fail closed). After _normalise(), a line that is not a clean approval line is a hold when it starts
 # with `review:` (any spacing, any case, any text after it); starts with `reviewer: approve...` followed by a sha
 # (a malformed or conditional approval); starts with `request(ed) changes` / `changes requested`; or contains
-# `review(er): (request) changes` anywhere. A `REVIEWER: <name> (free text)` line is not a hold: it declares no name.
+# `review(er): (request) changes` anywhere. A bare `REVIEWER: <name>` line is not a hold; trailing remarks still are
+# if they themselves read as CHANGES or a conditional approval.
 HOLD_START_RE = re.compile(
     r"^(?:review\s*:|reviewer\s*:\s*approv\w*\b.*?(?<![0-9a-z])[0-9a-f]{6}|"
     r"(?:request(?:ed|ing)?\s+changes|changes\s+requested)\b)")
@@ -73,8 +77,9 @@ FENCE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 # Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
 # reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
 # F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
-AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
-REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
+# Case-insensitive; the name is the first token, and trailing text on the same line is ignored.
+AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)(?![A-Za-z0-9._-]).*$", re.I | re.M)
+REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)(?![A-Za-z0-9._-])(.*)$", re.I)
 # Words that read as a verdict or a retraction are never a reviewer's name (compared case-folded, . _ - removed).
 NOT_REVIEWER_NAMES = frozenset({
     "approve", "approved", "approves", "approving", "approval", "lgtm", "sgtm", "change", "changes",
@@ -191,9 +196,9 @@ def high_risk_paths(files: list[str]) -> list[str]:
     return sorted(hit)
 
 
-SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})$")
-RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high[ \t]*$", re.I)
-RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
+SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})(.*)$", re.I)
+RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high\b.*$", re.I)
+RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top\b.*$", re.I)
 
 # Two levels (Josh, 21 Dec 2026 18:02 AWST card "Two levels"): the top level always needs a reviewer agent's
 # REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
@@ -252,7 +257,7 @@ def top_risk_paths(files: list[str]) -> list[str]:
 
 
 def declared_top_risk(body: str, comments: list[dict]) -> bool:
-    """A column-0 `RISK: top` line in the PR body or a trusted comment puts the PR in the top level."""
+    """A column-0 `RISK: top` line, any case, with optional trailing text, puts the PR in the top level."""
     if any(RISK_TOP_RE.fullmatch(line) for line in visible_lines(body or "")):
         return True
     return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
@@ -314,8 +319,9 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
 def declared_high_risk(body: str, comments: list[dict]) -> bool:
     """True when the PR body or any trusted comment has a column-0 `RISK: high` line.
 
-    Path lists miss behaviour risk (code that deletes branches, reassigns live jobs). Anyone trusted, the author
-    or a reviewer, can raise a PR to high risk this way; nothing lowers it (risk-based review, 21 Dec 2026).
+    Matched case-insensitively; trailing text after `high` still raises the risk. Path lists miss behaviour risk
+    (code that deletes branches, reassigns live jobs). Anyone trusted, the author or a reviewer, can raise a PR to
+    high risk this way; nothing lowers it (risk-based review, 21 Dec 2026).
     """
     if any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(body or "")):
         return True
@@ -360,7 +366,8 @@ def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
     Only counts for low-risk PRs (see decide). Every agent shares one GitHub login, so the login alone cannot show
     which agent self-reviewed: the PR body must declare `AUTHOR-AGENT: <name>` and the same comment must declare
     `REVIEWER: <that name>`, from the author's own trusted login. Strict like approvals: visible lines only, full
-    40-character sha, nothing after it, so an older head's self-review never carries over to a new push.
+    40-character sha, so an older head's self-review never carries over to a new push. The marker is matched
+    case-insensitively; after the sha only an allow-listed note may follow (same fail-closed rule as APPROVE).
     """
     if not author or not head or not author_agent:
         return False
@@ -370,11 +377,12 @@ def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
         if ((c.get("user") or {}).get("login") or "").lower() != author.lower():
             continue
         body = c.get("body") or ""
-        if (declared_reviewer(body) or "").lower() != author_agent.lower():
+        reviewer = declared_reviewer(body)
+        if (reviewer or "").lower() != author_agent.lower():
             continue
         for line in visible_lines(body):
             m = SELF_REVIEW_RE.fullmatch(line)
-            if m and m.group(1).lower() == head.lower():
+            if m and m.group(1).lower() == head.lower() and _self_review_rest_ok(m.group(2), reviewer):
                 return True
     return False
 
@@ -478,6 +486,11 @@ def _clean_note(rest: str, reviewer: str | None) -> bool:
     return True
 
 
+def _self_review_rest_ok(rest: str, reviewer: str | None) -> bool:
+    """True when text after a self-review sha is empty or an allow-listed note (see _clean_note)."""
+    return rest == "" or rest.isspace() or _clean_note(rest, reviewer)
+
+
 def _approval_sha(line: str, reviewer: str | None) -> str | None:
     """The lowercased sha when the line is a clean approval line (any head), else None."""
     m = APPROVE_RE.fullmatch(line)
@@ -501,12 +514,21 @@ def parse_approval(body: str) -> str | None:
 def _is_hold_line(line: str, reviewer: str | None) -> bool:
     """True for a line that reads as CHANGES, a malformed verdict or a conditional approval (see HOLD_START_RE).
 
-    A clean approval line or a valid REVIEWER line is never a hold, even indented or `>`-quoted (so quoting someone's
-    approval neither approves nor blocks); everything else that looks like a verdict is.
+    A clean approval line is never a hold, even indented or `>`-quoted (so quoting someone's approval neither
+    approves nor blocks). A REVIEWER line with no trailing text is likewise not a hold. Trailing remarks on a
+    REVIEWER line are checked as their own verdict, so both `REVIEWER: claude REVIEW: CHANGES <sha>` and
+    `REVIEWER: claude REVIEW: APPROVE <sha> once CI is green` still block.
     """
     bare = re.sub(r"^[ \t>]+", "", line)
-    if _approval_sha(bare, reviewer) or _reviewer_name(bare):
+    if _approval_sha(bare, reviewer):
         return False
+    m = REVIEWER_RE.fullmatch(bare)
+    if m and _reviewer_name(bare):
+        rest = m.group(2).strip()
+        if rest == "":
+            return False
+        if _is_hold_line(rest, reviewer):
+            return True
     norm = _normalise(line)
     return bool(HOLD_START_RE.match(norm) or HOLD_ANY_RE.search(norm))
 
@@ -542,8 +564,9 @@ def declared_agent(text: str, regex: re.Pattern) -> str | None:
 
 
 def _reviewer_name(line: str) -> str | None:
-    """The name on a valid `REVIEWER: <name>` line, or None. Names must start with a letter and must not read as a
-    verdict or a retraction (NOT_REVIEWER_NAMES, compared case-folded with . _ - removed)."""
+    """The name on a valid `REVIEWER: <name>` line, or None. The marker is case-insensitive and trailing text after
+    the name is ignored. Names must start with a letter and must not read as a verdict or a retraction
+    (NOT_REVIEWER_NAMES, compared case-folded with . _ - removed)."""
     m = REVIEWER_RE.fullmatch(line)
     if not m:
         return None
@@ -699,7 +722,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
 # (a pull request review by the Codex bot) on a distinct commit.
 REVIEW_CAP_ROUNDS = 2
 REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
-VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b")
+VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b", re.I)
 
 
 def review_rounds(comments: list[dict], reviews: list[dict]) -> int:

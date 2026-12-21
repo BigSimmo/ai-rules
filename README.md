@@ -33,9 +33,9 @@ The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below pr
   and the full procedure in `codex-subagent-allocation.md`, opened only for non-routine routing
   decisions.
 - **Project rules** (each repository's `AGENTS.md`/`CLAUDE.md`) stay with their projects and keep
-  their own safeguards. The shared public block in those repositories comes from
-  `public/shared-working-rules.md` through `sync.sh --repos`, delivered by a pull request in each
-  repository.
+  their own safeguards. The shared block in those repositories is a short pointer to `ai-rules`
+  `core.md` (`public/shared-working-rules.md`) through `sync.sh --repos`, delivered by a pull
+  request in each repository.
 - **Size budget.** The rules repository's managed startup contribution must stay within 24,000 bytes per generated source and destination, counting the managed content synced
   into each destination (`check-root-budget.py`, also run in CI). Keep startup text short and put situational
   detail in `working-rules.md`.
@@ -52,7 +52,7 @@ The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below pr
 | Copilot CLI, Grok CLI | Their own global files (listed in `sync-contract.json`) | Core only (Grok also gets the memory policy) |
 | OpenCode, Trae, Command Code | None | Retired on 14 Nov 2026: no longer synced, tracked or checked |
 | Chat apps (Claude, ChatGPT, Gemini on web or phone) | `chat-preferences.md`, pasted into settings | |
-| Cloud sessions (Claude Code on the web, Codex Cloud) | The selected repository's own `AGENTS.md` | Local files don't reach the cloud; the repository's public block does |
+| Cloud sessions (Claude Code on the web, Codex Cloud) | The selected repository's own `AGENTS.md` | Points to `ai-rules` `core.md` (item 41, 21 Dec 2026); `docs/agents/shared-context-and-memory.md` stays synced in each repo |
 
 Loading evidence for each tool is recorded in `adapter-manifest.json`. A matching file proves the
 copy, not that a fresh session loaded or followed it. New sessions pick up changes; open sessions
