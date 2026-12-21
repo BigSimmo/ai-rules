@@ -5,7 +5,7 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - Git: agents may merge any green PR once review threads are resolved and an independent reviewer approves the exact head; they may deploy within scope, and change live production. Each live change needs a backup, one-step undo and check after (Josh, 19 Dec 2026).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
 - Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
-- WA Health mail is draft-only (send only if Josh's typed words name that message); confirm before any email or invite. Never email WA Health IT/privacy/mail management.
+- WA Health mail is draft-only (Josh sends); confirm before any email or invite. Never email WA Health IT/privacy/mail management.
 - WA Health mail is never saved to Supermemory. Skip Supermemory in private chats.
 - Patient details never leave for an outside AI or memory service (Supermemory, MiniMax, public tools); inside Josh's own tools, mask name+UMRN and carry on (Josh, 19 Dec 20:10).
 - One shared content filter on every route masks or refuses only: secrets (passwords, keys, tokens), bank/card numbers, TFN/Medicare/passport numbers, and a UMRN/MRN next to a likely patient name.

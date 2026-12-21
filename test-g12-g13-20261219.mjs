@@ -120,7 +120,8 @@ const hook = (tool, payloadExtra = {}, extraEnv = {}) => {
 };
 const adapter = (tool, payloadExtra = {}, extraEnv = {}) => {
   const r = spawnSync(process.execPath, [here('./shared-guard-adapter.mjs'), 'antigravity'], {
-    input: JSON.stringify({ tool_name: tool, tool_input: { umrn: 'A1234567' }, ...payloadExtra }), env: env(extraEnv), encoding: 'utf8', timeout: 60_000,
+    // Interactive adapter: set the mode explicitly so a headless worker's inherited flag cannot turn the expected ask into deny.
+    input: JSON.stringify({ tool_name: tool, tool_input: { umrn: 'A1234567' }, ...payloadExtra }), env: env({ HERMES_HEADLESS_NO_ASK: '0', ...extraEnv }), encoding: 'utf8', timeout: 60_000,
   });
   const m = /"decision":"(\w+)"/.exec(r.stdout);
   return { decision: m ? m[1] : 'allow', out: r.stdout + r.stderr };
