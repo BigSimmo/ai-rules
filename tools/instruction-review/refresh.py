@@ -97,17 +97,19 @@ def source(fetch):
     if delivery.normal(mapping) != delivery.normal((CONFIG/'sync-contract.json').read_bytes()):
         raise ValueError('delivery mapping changed')
     contract = delivery.contract(CONFIG, mapping)['blocks']
-    versions = snapshots(revision, sorted({x['source'] for x in contract}))
+    versions = snapshots(revision, sorted({x['source'] for x in contract} | set(delivery.DERIVED_RULES.values())))
     master = published['global-rules.md'][0].encode()
     protected = published['hard-lines.md'][0].encode()
     if delivery.normal(protected) != delivery.normal((CONFIG/'hard-lines.md').read_bytes()):
         raise ValueError('protected source changed')
+    generated = {}
     for section, filename in delivery.DERIVED_RULES.items():
         lines, a, b = delivery.span(master, f'<!-- BEGIN:global-rules-{section} -->'.encode(),
                                    f'<!-- END:global-rules-{section} -->'.encode())
         raw = b''.join(lines[a+1:b])
         if section == 'core':
-            raw = delivery.compose_core_section(raw, lambda: protected)
+            raw = delivery.compose_core_section(raw, lambda: generated['hard-lines.md'])
+        generated[filename] = raw
         if delivery.normal(raw) != delivery.normal(versions[filename][0].encode()):
             raise ValueError('generated source mismatch')
     targets = Targets()

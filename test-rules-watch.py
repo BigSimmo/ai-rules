@@ -84,17 +84,27 @@ class RulesWatch(unittest.TestCase):
         ).stdout.strip()
 
     def commit_source(self, core):
-        source = {
-            'core': ('core.md', core),
-            'detail': ('working-rules.md', 'Detailed rules.'),
-            'curated': ('curated-supermemory-saving.md', 'Curated rules.'),
-        }
+        from sync_delivery import DERIVED_COPIES, DERIVED_RULES
+        source = {sec: (fname, f'Fixture {sec}.') for sec, fname in DERIVED_RULES.items()}
+        source['core'] = ('core.md', core)
+        source['detail'] = ('working-rules.md', 'Detailed rules.')
+        source['curated'] = ('curated-supermemory-saving.md', 'Curated rules.')
         parts = []
+        added = ['global-rules.md']
         for name, (filename, content) in source.items():
             (self.repo / filename).write_bytes((content + '\n').encode('utf-8'))
             parts.append(f'<!-- BEGIN:global-rules-{name} -->\n{content}\n<!-- END:global-rules-{name} -->\n')
+            added.append(filename)
+        parts.append('<!-- BEGIN:global-rules-cursor -->\nNever use Cursor cloud agents.\n<!-- END:global-rules-cursor -->\n')
         (self.repo / 'global-rules.md').write_bytes(''.join(parts).encode('utf-8'))
-        self.git('add', 'core.md', 'global-rules.md', 'working-rules.md', 'curated-supermemory-saving.md')
+        from sync_delivery import compose_cursor_user_rules
+        for dest, src in DERIVED_COPIES.items():
+            data = (self.repo / src).read_bytes()
+            if dest == 'cursor-user-rules.txt':
+                data = compose_cursor_user_rules(data, (self.repo / 'global-rules.md').read_bytes())
+            (self.repo / dest).write_bytes(data)
+            added.append(dest)
+        self.git('add', *added)
         self.git('commit', '-qm', 'Publish fixture rules')
 
     def merge_source(self, branch, core):

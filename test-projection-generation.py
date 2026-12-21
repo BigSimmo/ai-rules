@@ -5,18 +5,24 @@ import tempfile
 import unittest
 
 
+from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section, compose_cursor_user_rules
+
+
 SOURCE = Path(__file__).with_name("check-rules-freshness.py")
 HELPERS = {"normal", "between", "generation_checks"}
 tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in HELPERS]
-namespace = {"compose_core_section": lambda body, read_hard_lines: body}
+namespace = {
+    "DERIVED_RULES": DERIVED_RULES,
+    "DERIVED_COPIES": DERIVED_COPIES,
+    "compose_core_section": compose_core_section,
+    "compose_cursor_user_rules": compose_cursor_user_rules,
+}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
 generation_checks = namespace["generation_checks"]
 
 SECTIONS = {
-    "core": "core.md",
-    "detail": "working-rules.md",
-    "curated": "curated-supermemory-saving.md",
+    **DERIVED_RULES,
     "public": "public/shared-working-rules.md",
     "cloud": "public/shared-context-and-memory.md",
 }
@@ -39,7 +45,16 @@ class ProjectionChecks(unittest.TestCase):
                 f"<!-- END:global-rules-{section} -->\n",
             ))
             self.write(filename, body)
+        master.extend((
+            "<!-- BEGIN:global-rules-cursor -->\n",
+            "Never use Cursor cloud agents.\n",
+            "<!-- END:global-rules-cursor -->\n",
+        ))
         self.write("global-rules.md", "".join(master))
+        for dest, src in DERIVED_COPIES.items():
+            core = (self.root / src).read_bytes()
+            text = compose_cursor_user_rules(core, (self.root / "global-rules.md").read_bytes()).decode("utf-8") if dest == "cursor-user-rules.txt" else core.decode("utf-8")
+            self.write(dest, text)
         self.write(GENERATOR, "def run(root, check=False):\n    assert check\n    return 0\n")
 
     def write(self, relative, text):
@@ -79,6 +94,11 @@ class ProjectionChecks(unittest.TestCase):
     def test_generator_nonzero_return_remains_critical(self):
         self.write(GENERATOR, "def run(root, check=False):\n    return 1\n")
         self.assertEqual(self.failed(), {GENERATOR})
+
+    def test_derived_copy_mismatch_is_flagged(self):
+        self.write("cursor-user-rules.txt", "stale cursor copy\n")
+        self.write("core-facts.md", "hand-edited facts\n")
+        self.assertEqual(self.failed(), {"cursor-user-rules.txt", "core-facts.md"})
 
     def test_live_public_projection_is_short_pointer_to_core(self):
         from repository_rule_targets import validate_pointer
