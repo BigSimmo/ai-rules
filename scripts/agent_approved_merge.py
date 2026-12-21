@@ -204,6 +204,8 @@ TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
+# The canonical patient-filter/secret pattern spec loaded by patient-filter.mjs and patient_filter.py.
+TOP_RISK_BASENAMES = frozenset({"sensitive-patterns.json"})
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
 TOP_RISK_CODE_WORDS = ("guard", "protect")  # registered hooks are matched by name via HOOKS.md
@@ -244,7 +246,7 @@ def top_risk_paths(files: list[str]) -> list[str]:
             hit.append(f)
             continue
         code_guard = not low.endswith(DOC_SUFFIXES) and path_has_word(f, TOP_RISK_CODE_WORDS)
-        if code_guard or path_has_word(f, TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(path_tokens(f)):
+        if code_guard or base in TOP_RISK_BASENAMES or path_has_word(f, TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(path_tokens(f)):
             hit.append(f)
     return sorted(hit)
 
@@ -594,8 +596,8 @@ def review_state(comments: list[dict], head: str, author: str | None,
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
                 continue  # self-approval: ignored, and it never clears anyone's CHANGES
-        if login in TRUSTED_REVIEWER_BOTS and author_agent and reviewer == author_agent.lower():
-            continue  # the agents App never approves its own agent's PR
+        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or (author_agent and reviewer == author_agent.lower())):
+            continue  # the shared agents App must name a REVIEWER, and never its own agent
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
         return "changes"

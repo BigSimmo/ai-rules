@@ -377,6 +377,7 @@ class Tests(unittest.TestCase):
         tp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: top\n")
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
         self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml", "docs/guard-notes.md"]), [])
+        self.assertEqual(aam.top_risk_paths(["sensitive-patterns.json"]), ["sensitive-patterns.json"])
         # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
         self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
         self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")
@@ -443,6 +444,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(d([bad])[0], "skip", bad["user"])
         # Never the PR's own agent: the bot's approval of a PR authored by codex is a self-approval.
         self.assertEqual(d([bot()], pr(body="AUTHOR-AGENT: codex"))[0], "skip")
+        # The shared App must name a REVIEWER: a bare approval could be the author agent itself.
+        self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")], pr(body="AUTHOR-AGENT: codex"))[0], "skip")
+        self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")])[0], "skip")
         # A bot CHANGES hold still blocks.
         self.assertEqual(d([bot(), bot(body=f"REVIEW: CHANGES {SHA}\nREVIEWER: codex")])[0], "skip")
         # It cannot declare risk, self-review or override.
