@@ -122,8 +122,8 @@ const HIDDEN_RE = [
 // ESTOP and its state files, this helper's own install and state (AgentAdminBroker, so it cannot widen itself), and the
 // admin/prod approval keys (secrets). The installer and the source folder it copies from (scripts\admin-broker in the
 // agent-editable ai-rules checkout) are refused too (21 Dec 2026): run elevated, the installer would make unreviewed local
-// code the admin-only copy. Josh runs install-admin-broker.ps1 himself from an Administrator window.
-const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents|install-admin-broker|admin-broker[\\/]|run-broker\.cmd/i;
+// code the admin-only copy. The folder itself (e.g. Remove-Item ...\\admin-broker) is matched as well as paths under it. Josh runs install-admin-broker.ps1 himself from an Administrator window.
+const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents|install-admin-broker|admin-broker(?![\w-])|run-broker\.cmd/i;
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
