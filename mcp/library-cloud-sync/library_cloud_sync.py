@@ -1281,7 +1281,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c.content_sha = body_sha(c, piece)
             prev = items.get(c.key)
             if prev and prev.get("fp") != fp and same_outcome_after_rescreen(
-                    prev, c, legacy_same_source=mode in ("skip", "off") and prev.get("src_sha") == src_sha):
+                    prev, c, legacy_same_source=mode in ("skip", "off") and prev.get("src_sha") == src_sha
+                    # the old copy must also have been sent whole: its stored fp ends with the mode it was sent in
+                    and str(prev.get("fp", "")).rsplit(":", 1)[-1] in ("skip", "off")):
                 c.unchanged_text = True
                 c.md_sha = prev.get("md_sha", c.md_sha)
                 report.rescreen_updates[c.key] = {"fp": fp, "content_sha": c.content_sha, "src_sha": src_sha}

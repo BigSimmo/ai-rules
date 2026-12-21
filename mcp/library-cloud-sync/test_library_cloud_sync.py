@@ -373,12 +373,26 @@ class SyncTests(unittest.TestCase):
         state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
         self.assertEqual((r.uploaded, r.deleted, r.rescreened_in_place, len(client.uploads)), (0, 0, 2, 2))
         self.assertTrue(all(v["fp"].startswith(lcs.screen_fingerprint()) for v in state["items"].values()))
-        # Old catalogue record (no content hash): same source text in skip mode is bridged the same way.
-        self._old_spec(state)
+        # Old catalogue record (no content hash), sent whole under skip: same source text is bridged the same way.
         for v in state["items"].values():
             v.pop("content_sha", None)
+            v["fp"] = "old:skip"
         state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
         self.assertEqual((r.uploaded, r.rescreened_in_place), (0, 2))
+
+    def test_catalogue_old_record_sent_in_redact_then_mode_switched_to_skip_is_resent(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "SOP", B1, 0, [CLEAN])])
+        self.config["sources"][0]["patient_match"] = "redact"
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self.assertTrue(all(v["fp"].endswith(":redact") for v in state["items"].values()))
+        for v in state["items"].values():
+            v.pop("content_sha", None)  # legacy record; the cloud copy may be the masked text
+            v["fp"] = "old:redact"
+        self.config["sources"][0]["patient_match"] = "skip"
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (1, 0))
 
     def test_catalogue_redact_mode_old_record_is_resent_not_bridged(self):
         B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
