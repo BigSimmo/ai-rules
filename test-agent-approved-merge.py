@@ -474,11 +474,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.decide(pr(), ["core.md"],
                                     [comment(f"review: approve {SHA}", login="second-reviewer")],
                                     GREEN, {})[0], "merge")
-        # Trailing text on a REVIEWER line still declares the name, but must not hide a CHANGES verdict.
+        # Trailing text on a REVIEWER line still declares the name, but must not hide a CHANGES verdict
+        # or a conditional approval.
         hold = f"REVIEWER: claude REVIEW: CHANGES {SHA}"
         self.assertEqual(aam.declared_reviewer(hold), "claude")
         self.assertTrue(aam.holds_for_head(hold, SHA))
         self.assertEqual(aam.review_state([approve, comment(hold)], SHA, "BigSimmo"), "changes")
+        cond = f"REVIEW: APPROVE {SHA}\nREVIEWER: claude REVIEW: APPROVE {SHA} once CI is green"
+        self.assertEqual(aam.declared_reviewer(cond), "claude")
+        self.assertTrue(aam.holds_for_head(cond, SHA))
+        self.assertEqual(aam.decide(pr(body="AUTHOR-AGENT: codex"), ["core.md"],
+                                    [comment(cond, login="BigSimmo")], GREEN, {})[0], "skip")
 
     def test_josh_words_may_link_his_chat_message(self):
         """Item 27: JOSH-WORDS carries an AWST time or a claude.ai link to his message."""

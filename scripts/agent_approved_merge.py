@@ -516,14 +516,19 @@ def _is_hold_line(line: str, reviewer: str | None) -> bool:
 
     A clean approval line is never a hold, even indented or `>`-quoted (so quoting someone's approval neither
     approves nor blocks). A REVIEWER line with no trailing text is likewise not a hold. Trailing remarks on a
-    REVIEWER line still go through hold detection, so `REVIEWER: claude REVIEW: CHANGES <sha>` still blocks.
+    REVIEWER line are checked as their own verdict, so both `REVIEWER: claude REVIEW: CHANGES <sha>` and
+    `REVIEWER: claude REVIEW: APPROVE <sha> once CI is green` still block.
     """
     bare = re.sub(r"^[ \t>]+", "", line)
     if _approval_sha(bare, reviewer):
         return False
     m = REVIEWER_RE.fullmatch(bare)
-    if m and _reviewer_name(bare) and m.group(2).strip() == "":
-        return False
+    if m and _reviewer_name(bare):
+        rest = m.group(2).strip()
+        if rest == "":
+            return False
+        if _is_hold_line(rest, reviewer):
+            return True
     norm = _normalise(line)
     return bool(HOLD_START_RE.match(norm) or HOLD_ANY_RE.search(norm))
 
