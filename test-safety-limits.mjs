@@ -119,6 +119,89 @@ try {
   });
   // Adapter wiring: WARN by default, enforce on switch, never blocks an ordinary call.
   const run = (payload, env = {}) => spawnSync(process.execPath, [ADAPTER, 'grok'], { input: JSON.stringify(payload), encoding: 'utf8', env: { ...process.env, HOME: 'C:/Users/fixture-agent', USERPROFILE: 'C:/Users/fixture-agent', SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: path.join(tmp, 'g.log'), HARDSTOPS_STRICT: '', SAFETY_LIMITS_MODE: '', ...env } });
+  const laneLog = path.join(tmp, 'f133.log');
+  const runLane = (payload, mode) => run(payload, {
+    SAFETY_LIMITS_MODE: mode,
+    SECOND_OPINION_MODE: 'off',
+    SHARED_GUARD_LOG: laneLog,
+  });
+  const laneDecision = (result) => `${result.stdout}\n${result.stderr}`;
+  t('F133 blocks a single patch spanning both lanes', () => {
+    const clinical = `*** Add File: ${WP}/PsychSift/F133-CLINICAL-PATCH.txt\n+Synthetic fixture.`;
+    const system = `*** Add File: ${WP}/scripts/F133-SYSTEM-PATCH.txt\n+Synthetic fixture.`;
+    const check = (...changes) => runLane({
+      tool_name: 'apply_patch',
+      tool_input: { input: ['*** Begin Patch', ...changes, '*** End Patch'].join('\n') },
+    }, 'enforce');
+    for (const change of [clinical, system]) {
+      const allowed = check(change);
+      assert.equal(allowed.status, 0, laneDecision(allowed));
+      assert.doesNotMatch(laneDecision(allowed), /clinical-lane-mix/);
+    }
+    const blocked = check(clinical, system);
+    assert.equal(blocked.status, 2);
+    assert.match(laneDecision(blocked), /SAFETY BLOCK clinical-lane-mix/);
+    assert.doesNotMatch(laneDecision(blocked), /F133-(?:CLINICAL|SYSTEM)-PATCH/);
+    assert.doesNotMatch(readFileSync(laneLog, 'utf8'), /F133-(?:CLINICAL|SYSTEM)-PATCH/);
+  });
+  t('F133 memory save warns or blocks on mixed lanes without echoing fixture content', () => {
+    const marker = 'F133_SYNTHETIC_MEMORY';
+    const payload = {
+      tool_name: 'call_mcp_tool',
+      tool_input: {
+        ServerName: 'memory', ToolName: 'save_memory',
+        Arguments: { text: `Patient-adjacent fixture. Lane: system. ${marker}` },
+      },
+    };
+    const warn = runLane(payload, 'warn');
+    assert.equal(warn.status, 0);
+    assert.match(laneDecision(warn), /SAFETY WARN clinical-lane-mix/);
+    const enforce = runLane(payload, 'enforce');
+    assert.equal(enforce.status, 2);
+    assert.match(laneDecision(enforce), /SAFETY BLOCK clinical-lane-mix/);
+    const receipt = readFileSync(laneLog, 'utf8');
+    assert.match(receipt, /safety-warn-clinical-lane-mix/);
+    assert.match(receipt, /safety-block-clinical-lane-mix/);
+    assert.ok(![laneDecision(warn), laneDecision(enforce), receipt].some((output) => output.includes(marker)));
+
+    for (const text of ['Patient-adjacent fixture.', 'Lane: system. Fixture only.']) {
+      const singleLane = { ...payload, tool_input: { ...payload.tool_input, Arguments: { text } } };
+      const allowed = runLane(singleLane, 'enforce');
+      assert.equal(allowed.status, 0, laneDecision(allowed));
+      assert.doesNotMatch(laneDecision(allowed), /clinical-lane-mix/);
+    }
+  });
+  t('F133 commit checks the staged paths and ignores unstaged files', () => {
+    const repo = path.join(tmp, 'f133-repo');
+    const clinical = 'PsychSift/F133-CLINICAL-FIXTURE.txt';
+    const system = 'scripts/F133-SYSTEM-FIXTURE.txt';
+    mkdirSync(repo);
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    };
+    git('init', '--quiet');
+    for (const fixture of [clinical, system]) {
+      const file = path.join(repo, fixture);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'Synthetic fixture only.\n');
+    }
+    const payload = { tool_name: 'execute', tool_input: { command: 'git commit -m fixture', cwd: repo } };
+    git('add', '--', system);
+    const allowed = runLane(payload, 'enforce');
+    assert.equal(allowed.status, 0, laneDecision(allowed));
+    assert.doesNotMatch(laneDecision(allowed), /clinical-lane-mix/);
+
+    git('add', '--', clinical);
+    const blocked = runLane(payload, 'enforce');
+    assert.equal(blocked.status, 2);
+    assert.match(laneDecision(blocked), /SAFETY BLOCK clinical-lane-mix/);
+    const receipt = readFileSync(laneLog, 'utf8');
+    for (const fixture of [clinical, system]) {
+      assert.ok(!laneDecision(blocked).includes(path.basename(fixture)));
+      assert.ok(!receipt.includes(path.basename(fixture)));
+    }
+  });
   const big = { tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n' + Array.from({ length: 51 }, (_, i) => `*** Add File: ${WP}/f${i}.txt\n+x`).join('\n') + '\n*** End Patch' } };
   t('adapter warns (does not block) over the file cap', () => {
     const r = run(big);
