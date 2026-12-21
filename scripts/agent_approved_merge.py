@@ -733,7 +733,10 @@ def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
 
 
 def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:
-    """Cited shas (at most the last 10) whose diff vs base equals the head's. compare(sha) -> files list or raises."""
+    """Cited shas (at most the last 10) whose diff vs base equals the head's. compare(sha) -> files list or raises.
+
+    Any failed or unreadable compare returns [] (no carry-over at all), so a hold can never be dropped selectively.
+    """
     def sig(sha):
         try:
             return diff_signature(compare(sha))
@@ -746,7 +749,14 @@ def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str
     want = sig(head)
     if not want:
         return []
-    return [s for s in cands if sig(s) == want]
+    out = []
+    for s in cands:
+        got = sig(s)
+        if got is None:
+            return []  # an inconclusive compare disables carry-over entirely: it might hide a hold on that sha
+        if got == want:
+            out.append(s)
+    return out
 
 
 # ---- GitHub I/O -------------------------------------------------------------------------------------------

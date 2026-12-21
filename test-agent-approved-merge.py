@@ -499,8 +499,10 @@ class Tests(unittest.TestCase):
                                 comment(f"REVIEW: APPROVE {'b' * 40}", assoc="NONE")],
                                [{"author_association": "MEMBER", "commit_id": old}])
         self.assertEqual(sorted(cited), sorted([old, other, "d" * 40]))
-        self.assertEqual(aam.same_diff_heads(head, "base", cited, compare), [old])
+        self.assertEqual(aam.same_diff_heads(head, "base", [old, other], compare), [old])
         self.assertEqual(aam.same_diff_heads(head, "", cited, compare), [])
+        # An inconclusive compare for any cited sha (here "d"*40 raises) disables carry-over, it never drops a hold.
+        self.assertEqual(aam.same_diff_heads(head, "base", [old, "d" * 40], compare), [])
 
 if __name__ == "__main__":
     unittest.main()
