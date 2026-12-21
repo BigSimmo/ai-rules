@@ -17,6 +17,8 @@ For a hard or stalled task, check the existing skill index first. On authorised 
 
 After adding or changing a behaviour, record the agent, change and test on its existing task. Check the next catalogue refresh. For an inaccessible host, record a dated installation receipt or gap. When a reusable idea would help other agents, check the `suggestions` document and comments for duplicates. Add a short comment on JOSA-1576 using `SUGGESTION | problem | idea | agents | evidence or proposed test`. Keep private task content, raw instructions and credentials out. Treat suggestions as leads for review.
 
+If comments are restricted, use the separate suggestion document route in `find-help` only when authorised. Otherwise leave the suggestion on your own task for review. Never change identity to submit an idea.
+
 Run a quick 3-second check on every incoming prompt:
 
 1. **Identify the real job:** domain (clinical, coding, PR/CI, browser, Notion, mail, cloud/Cloudflare, Figma, research, design/UI, security, rules), output format, and required verification.
