@@ -127,8 +127,9 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(aam.declared_reviewer(f"REVIEWER: {name}"))
                 self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: {name}")), "skip")
         self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet-gate-reviewer"), "claude-duet-gate-reviewer")
-        # A REVIEWER line with free text after the name declares nothing, and does not block either.
-        self.assertIsNone(aam.declared_reviewer("REVIEWER: claude-duet (independent; did not author this PR)"))
+        # Trailing text after the reviewer name is ignored; the line still declares the name and does not block.
+        self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet (independent; did not author this PR)"),
+                         "claude-duet")
         self.assertEqual(d([comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-duet (independent)",
                                     login="second-reviewer")]), "merge")
 
@@ -313,7 +314,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(["docs/a.md"], selfc, pr())[0], "skip")
         self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}")])[0], "skip")
         self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: codex")])[0], "skip")
-        # Author's login, trusted, exact full head sha, nothing after it, not in a fence.
+        # Author's login, trusted, exact full head sha, not in a fence. A condition after the sha still fails.
         ok = "\nREVIEWER: claude-cli"
         self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", login="reviewer-bot")])[0], "skip")
         self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", "NONE")])[0], "skip")
@@ -419,6 +420,56 @@ class Tests(unittest.TestCase):
                    {"user": codex, "commit_id": "b" * 40}, {"user": {"login": "someone"}, "commit_id": "c" * 40}]
         self.assertEqual(aam.review_rounds(comments, reviews), 4)
         self.assertEqual(aam.review_rounds([], []), 0)
+        self.assertEqual(aam.review_rounds([comment(f"review: approve {SHA}")], []), 1)
+
+    def test_marker_case_and_trailing_text(self):
+        """JOSA-1589 #1: lowercase markers and trailing text on the marker line must still parse."""
+        own = lambda body: comment(body, login="BigSimmo")
+        # AUTHOR-AGENT / REVIEWER: any case, trailing text after the name.
+        self.assertEqual(aam.declared_agent("author-agent: GrokBot (opened this PR)", aam.AUTHOR_AGENT_RE), "grokbot")
+        self.assertEqual(aam.declared_agent("Author-Agent: claude-cli", aam.AUTHOR_AGENT_RE), "claude-cli")
+        self.assertEqual(aam.declared_reviewer("reviewer: Claude-Duet (independent)"), "claude-duet")
+        self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet extra remarks"), "claude-duet")
+        self.assertIsNone(aam.declared_reviewer("reviewer: approve"))
+        # Shared login: lowercase declarations still prove an independent reviewer.
+        p = pr(body="author-agent: codex (author)")
+        self.assertEqual(aam.decide(p, ["core.md"],
+                                    [own(f"review: approve {SHA}\nreviewer: claude (gate)")], GREEN, {})[0], "merge")
+        self.assertEqual(aam.decide(p, ["core.md"],
+                                    [own(f"REVIEW: APPROVE {SHA}\nREVIEWER: codex (same agent)")], GREEN, {})[0], "skip")
+        # RISK: high / RISK: top: already case-insensitive; trailing text must still raise the level.
+        self.assertTrue(aam.declared_high_risk("risk: high - merge gate change", []))
+        self.assertTrue(aam.declared_high_risk("Risk: High (declared)", []))
+        self.assertFalse(aam.declared_high_risk("RISK: highlight this", []))
+        self.assertTrue(aam.declared_top_risk("risk: top because ESTOP", []))
+        ap = pr(body="AUTHOR-AGENT: claude-cli\nrisk: high (merge gate)\n")
+        selfc = [own(f"self-review: pass {SHA} checked by author\nreviewer: claude-cli")]
+        self.assertEqual(aam.decide(ap, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(ap, ["docs/a.md"], OKC, GREEN, {}), ("merge", "REVIEW: APPROVE"))
+        tp = pr(body="author-agent: claude-cli\nRISK: top (estop)\n")
+        self.assertEqual(aam.decide(tp, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
+        # SELF-REVIEW: case-insensitive; trailing remarks count; a condition after the sha does not.
+        low = pr(body="author-agent: claude-cli")
+        self.assertEqual(aam.decide(low, ["docs/a.md"],
+                                    [own(f"Self-Review: Pass {SHA} (verified)\nReviewer: claude-cli")],
+                                    GREEN, {}), ("merge", "SELF-REVIEW: PASS"))
+        self.assertEqual(aam.decide(low, ["docs/a.md"],
+                                    [own(f"SELF-REVIEW: PASS {SHA} once CI is green\nREVIEWER: claude-cli")],
+                                    GREEN, {})[0], "skip")
+        # REVIEW: APPROVE / CHANGES: case-insensitive. Allow-listed notes still approve; conditions and CHANGES hold.
+        self.assertEqual(aam.parse_approval(f"review: approve {SHA}"), SHA)
+        self.assertEqual(aam.parse_approval(f"Review: Approve {SHA} (Verified)"), SHA)
+        self.assertIsNone(aam.parse_approval(f"review: approve {SHA} once CI is green"))
+        self.assertTrue(aam.holds_for_head(f"review: approve {SHA} once CI is green", SHA))
+        self.assertTrue(aam.holds_for_head(f"review: changes {SHA} see notes", SHA))
+        approve = comment(f"REVIEW: APPROVE {SHA}", login="second-reviewer")
+        self.assertEqual(aam.review_state([approve, comment(f"review: changes {SHA}")], SHA, "BigSimmo"), "changes")
+        self.assertEqual(aam.decide(pr(), ["core.md"],
+                                    [comment(f"review: approve {SHA} once CI is green", login="second-reviewer")],
+                                    GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(pr(), ["core.md"],
+                                    [comment(f"review: approve {SHA}", login="second-reviewer")],
+                                    GREEN, {})[0], "merge")
 
     def test_review_cap_note_never_changes_decision(self):
         note = aam.review_cap_note(5)
