@@ -168,7 +168,7 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
                   "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines")
+                  "hardline", "hard-lines", "owner-approval", "guard-proxy", ".pem")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.S)
@@ -207,25 +207,34 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         user = c.get("user") or {}
         if user.get("login") != CODEX_BOT or user.get("type") != "Bot":
             continue
-        m = CODEX_STATE_RE.search(c.get("body") or "")
-        if not m:
+        # The bot appends its state marker last; take the last match so text the bot quotes can't stand in for it.
+        matches = CODEX_STATE_RE.findall(c.get("body") or "")
+        if not matches:
             continue
         try:
-            state = json.loads(m.group(1))
+            state = json.loads(matches[-1])
         except ValueError:
+            continue
+        if not isinstance(state, dict):
             continue
         when = c.get("updated_at") or c.get("created_at") or ""
         if latest is None or when >= latest[0]:
             latest = (when, state)
     if latest is None:
         return False
-    code = latest[1].get("code_review") or {}
-    sec = latest[1].get("security_review") or {}
-    if (code.get("commit_sha") or "").lower() != head.lower() or code.get("status") != "completed":
+    code = latest[1].get("code_review")
+    sec = latest[1].get("security_review")
+    code = code if isinstance(code, dict) else {}
+    sec = sec if isinstance(sec, dict) else {}
+    code_sha = code.get("commit_sha") if isinstance(code.get("commit_sha"), str) else ""
+    sec_sha = sec.get("commit_sha") if isinstance(sec.get("commit_sha"), str) else ""
+    if code_sha.lower() != head.lower() or code.get("status") != "completed":
         return False
     if code.get("has_unresolved_findings") is not False:
         return False
-    if (sec.get("commit_sha") or "").lower() == head.lower() and sec.get("has_unresolved_findings") is not False:
+    # A security review on this head must have finished clean; one still running or failed holds the PR.
+    if sec_sha.lower() == head.lower() and (sec.get("status") != "completed"
+                                             or sec.get("has_unresolved_findings") is not False):
         return False
     return True
 
@@ -536,13 +545,15 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
-    risky = high_risk_paths(files)
+    # The top level is worked out first: a top path or `RISK: top` is always high risk, even when no high-risk
+    # path matched (for example scripts/install.sh).
+    top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
+    risky = high_risk_paths(files) or top
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
     author = (pr.get("user") or {}).get("login")
     author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
     if risky:
-        top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
         if state == "approved":
             verdict = "REVIEW: APPROVE"
         elif top:

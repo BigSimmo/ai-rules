@@ -380,6 +380,19 @@ class Tests(unittest.TestCase):
         tp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: top\n")
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
         self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml"]), [])
+        # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
+        self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
+        self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")
+        for f in ("scripts/install.sh", "pc/owner-approval.mjs", "vm/guard-proxy.mjs", "certs/a.pem"):
+            self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
+        # A security review still running on the head holds the PR; malformed bot JSON never counts as clean.
+        self.assertEqual(d(mid, selfc + [bot(sec={"commit_sha": SHA, "has_unresolved_findings": False,
+                                                  "status": "running"})])[0], "skip")
+        bad = bot(); bad["body"] = '<!-- codex-review-state:v1 {"code_review": "x"} -->'
+        self.assertEqual(d(mid, selfc + [bad])[0], "skip")
+        # Only the last marker in a bot comment counts (an earlier quoted clean marker does not).
+        two = bot(unresolved=True); two["body"] = bot()["body"] + two["body"]
+        self.assertEqual(d(mid, selfc + [two])[0], "skip")
 
 if __name__ == "__main__":
     unittest.main()
