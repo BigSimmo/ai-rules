@@ -17,6 +17,9 @@ remarks on later lines: anything else after the sha makes the line a hold that b
 like `REVIEW: CHANGES` for the head, with or without a sha, also blocks, including in prose, quotes, unclosed fences and
 HTML comments; only a closed column-0 fenced block hides it. A condition written on a later line is not read.
 
+Review cap (JOSA-1589 #2): after two review rounds the merge bot may post one flag comment. The cap is flag-only:
+it never blocks or allows a merge, and a standing `REVIEW: CHANGES` still blocks exactly as before.
+
 Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_REPOSITORY)
        agent_approved_merge.py --sha SHA [--dry-run] (workflow_run: finds open PRs whose head is SHA)
 """
@@ -579,6 +582,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
     state = review_state(comments, head, (pr.get("user") or {}).get("login"),
                          declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
+    # Flag-only review cap: round count is not consulted here. A standing CHANGES still blocks after round 2.
     if state == "changes":
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
     if not files or len(files) >= 3000:
@@ -649,6 +653,13 @@ def review_cap_note(rounds: int) -> str:
             "PR without further pushes here. This note only flags; it does not change whether the PR merges.")
 
 
+def review_cap_should_flag(rounds: int, comments: list[dict], action: str) -> bool:
+    """True when the bot should post the one flag comment. Never used by decide(); never blocks a merge."""
+    if action == "merge" or rounds <= REVIEW_CAP_ROUNDS:
+        return False
+    return not any(REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
+
+
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
 def _call(method: str, path: str, token: str, body: dict | None = None):
@@ -687,8 +698,7 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     action, detail = decide(pr, files, comments, runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     rounds = review_rounds(comments, _paged(f"/repos/{repo}/pulls/{number}/reviews", token))
-    flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
-        REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
+    flag = review_cap_should_flag(rounds, comments, action)
     if flag:
         print(f"PR #{number}: review cap passed ({rounds} rounds)")
     if dry_run:

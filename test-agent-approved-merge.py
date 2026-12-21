@@ -424,10 +424,47 @@ class Tests(unittest.TestCase):
         note = aam.review_cap_note(5)
         self.assertTrue(note.startswith(aam.REVIEW_CAP_MARKER))
         self.assertNotRegex(note, r"(?m)^REVIEW(ER)?: ")
+        self.assertFalse(aam.holds_for_head(note, SHA))
         many = [comment(f"REVIEW: APPROVE {SHA}") for _ in range(6)] + [comment(note)]
         files = ["docs/a.md"]
         self.assertEqual(aam.decide(pr(), files, many, GREEN, {"statuses": []})[0],
                          aam.decide(pr(), files, many[:1], GREEN, {"statuses": []})[0])
+
+    def test_review_cap_flags_after_round_two_without_blocking(self):
+        """JOSA-1589 #2: exceeding two rounds flags; the merge decision ignores the round count."""
+        two = [comment(f"REVIEW: CHANGES {SHA}"), comment(f"REVIEW: APPROVE {SHA}")]
+        three = two + [comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: grokbot")]
+        self.assertEqual(aam.review_rounds(two, []), 2)
+        self.assertEqual(aam.review_rounds(three, []), 3)
+        self.assertFalse(aam.review_cap_should_flag(2, two, "skip"))
+        self.assertTrue(aam.review_cap_should_flag(3, three, "skip"))
+        self.assertFalse(aam.review_cap_should_flag(3, three, "merge"))
+        flagged = three + [comment(aam.review_cap_note(3))]
+        self.assertFalse(aam.review_cap_should_flag(3, flagged, "skip"))
+        # An approved, green PR still merges after more than two rounds.
+        approved = [comment(f"REVIEW: APPROVE {SHA}") for _ in range(4)]
+        self.assertGreater(aam.review_rounds(approved, []), aam.REVIEW_CAP_ROUNDS)
+        self.assertEqual(aam.decide(pr(), ["core.md"], approved, GREEN, {"statuses": []})[0], "merge")
+        self.assertEqual(aam.decide(pr(), ["docs/a.md"], approved, GREEN, {"statuses": []})[0],
+                         aam.decide(pr(), ["docs/a.md"], approved[:1], GREEN, {"statuses": []})[0])
+
+    def test_changes_still_blocks_after_review_cap(self):
+        """Safety-hole CHANGES still blocks after round 2; the cap never loosens that hold."""
+        comments = [
+            comment(f"REVIEW: CHANGES {SHA}"),
+            comment(f"REVIEW: APPROVE {SHA}"),
+            comment(f"REVIEW: CHANGES {SHA}\nREVIEWER: grokbot"),
+        ]
+        self.assertGreater(aam.review_rounds(comments, []), aam.REVIEW_CAP_ROUNDS)
+        action, detail = aam.decide(pr(), ["core.md"], comments, GREEN, {"statuses": []})
+        self.assertEqual(action, "skip")
+        self.assertIn("CHANGES", detail)
+        # Low-risk self-review also stays blocked by a standing CHANGES after the cap.
+        selfc = [comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", login="BigSimmo")]
+        low = pr(body="AUTHOR-AGENT: claude-cli")
+        held = selfc + comments
+        self.assertGreater(aam.review_rounds(held, []), aam.REVIEW_CAP_ROUNDS)
+        self.assertEqual(aam.decide(low, ["docs/a.md"], held, GREEN, {"statuses": []})[0], "skip")
 
 
 if __name__ == "__main__":
