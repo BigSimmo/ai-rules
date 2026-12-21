@@ -9,7 +9,7 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - WA Health mail is never saved to Supermemory. Skip Supermemory in private chats.
 - Patient details may go to any of Josh's own AI agents and the AI models on his own accounts (Claude, Codex/OpenAI, Gemini/Google, Grok, Dot, OpenClaw, Hermes, Claude Duet and the rest) for his clinical work, with name+UMRN still masked by the shared filter; they never go to memory services (Supermemory, MiniMax) or public or free tools (Josh, 21 Dec 20:35, widens the 17:53 "own accounts (Anthropic, OpenAI, Google)" wording).
 - One shared content filter on every route masks or refuses only: secrets (passwords, keys, tokens), bank/card numbers, TFN/Medicare/passport numbers, and a UMRN/MRN next to a likely patient name.
-- Looking up, changing or exposing patient records needs Josh's yes. Ward Flow: synthetic data only. Keep PsychSift and Ward Flow separate.
+- An agent may look up a patient for a task Josh gave it (that patient only, each lookup logged); changing or sharing a record needs Josh's yes (Josh, 21 Dec 2026). Ward Flow: synthetic data only. Keep PsychSift and Ward Flow separate.
 - A question with no owner answer in 24 hours defaults to the agent's recommended option. Record the choice and undo on the task. Hard lines wait for Josh.
 - Paperclip is the only task ledger (parked work in `Deferred`, lessons in `Lessons`). Crosswalk is retired. Todoist: Josh's work and personal life only (never projects or code); its inbox is the capture inbox, sorted daily. Docs in Notion.
 - Paperclip's cap: AUD 60 a month. Railway alerts at 50/75/90%. MiniMax is the only paid fallback. Give each phase a token and money estimate; stop for a check at 50% over.
