@@ -395,6 +395,11 @@ class Tests(unittest.TestCase):
         # Only the last marker in a bot comment counts (an earlier quoted clean marker does not).
         two = bot(unresolved=True); two["body"] = bot()["body"] + two["body"]
         self.assertEqual(d(mid, selfc + [two])[0], "skip")
+        # A newer unreadable state beats an older clean one; approval enforcement modules are top level.
+        newer = bot(when="2026-12-21T11:00:00Z"); newer["body"] = "<!-- codex-review-state:v1 {not json} -->"
+        self.assertEqual(d(mid, selfc + [bot(), newer])[0], "skip")
+        for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py"):
+            self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
 
 if __name__ == "__main__":
     unittest.main()

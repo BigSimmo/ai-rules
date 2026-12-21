@@ -168,7 +168,7 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
                   "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines", "owner-approval", "guard-proxy", ".pem",
+                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
                   "emergency-stop", "hardstop", "hard-stop",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard")
@@ -215,17 +215,19 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         matches = CODEX_STATE_RE.findall(c.get("body") or "")
         if not matches:
             continue
-        try:
-            state = json.loads(matches[-1])
-        except ValueError:
-            continue
-        if not isinstance(state, dict):
-            continue
         when = c.get("updated_at") or c.get("created_at") or ""
         if latest is None or when >= latest[0]:
-            latest = (when, state)
+            latest = (when, matches[-1])
     if latest is None:
         return False
+    # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
+    try:
+        state = json.loads(latest[1])
+    except ValueError:
+        return False
+    if not isinstance(state, dict):
+        return False
+    latest = (latest[0], state)
     code = latest[1].get("code_review")
     sec = latest[1].get("security_review")
     code = code if isinstance(code, dict) else {}
