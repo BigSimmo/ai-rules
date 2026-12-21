@@ -86,6 +86,19 @@ NOT_REVIEWER_NAMES = frozenset({
 # Raw HTML blocks whose content GitHub does not show as plain text (CommonMark HTML block type 1).
 RAW_HTML_RE = re.compile(r"^ {0,3}<(script|pre|style|textarea)(?:[\s>]|$)")
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# The BigSimmo agents GitHub App posts the codex agent's reviews; GitHub reports it as CONTRIBUTOR, so the
+# association test alone ignores it. This one exact login counts as a trusted reviewer (every other untrusted
+# association or login stays ignored). It is a reviewer only: it is never the PR author's own agent.
+TRUSTED_REVIEWER_BOTS = frozenset({"bigsimmo-agents[bot]"})
+
+
+def trusted_commenter(c: dict) -> bool:
+    """A comment from a trusted association, or from the one trusted agents App (exact login, type Bot)."""
+    if c.get("author_association") in TRUSTED_ASSOCIATIONS:
+        return True
+    user = c.get("user") or {}
+    return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
+            and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
@@ -106,20 +119,39 @@ PROTECTED_NAMES = frozenset({
     "agent_approved_merge.py", "test-agent-approved-merge.py", "check-rules-approval.py",
     "estate_ledger.py", "STANDING-DECISIONS.md", "AGENT-CONTRACT.md",
 })
-PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
+PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")  # whole path tokens, see path_has_word
 # Risk-based review (Josh, 21 Dec 2026 17:09 AWST: "only require a review for high risk PRs to prevent this
-# backlog"). A PR is high risk when it touches any protected path above, or a path naming one of these areas:
-# privacy and patient data, clinical content, keys and secrets, approvals and deploys. High-risk PRs still need an
-# independent `REVIEW: APPROVE <sha>`; every other PR may merge on green checks plus its author's own
-# `SELF-REVIEW: PASS <sha>`. Matched as a substring of the lower-cased path (fail closed: false positives only add
-# a review).
+# backlog"; narrowed 21 Dec 2026 22:22 AWST, friction item 22). A PR is high risk when it touches a protected path
+# above, or a path naming the real safety surface: guards and hard stops, ESTOP, the patient filter and PHI
+# redaction, secrets and keys, approval files and signers, hooks registered in HOOKS.md, core rule text, workflows
+# and this merge bot. Words match WHOLE path tokens (split on / . _ -), plus a plural "s", never loose substrings,
+# so token-habits.md, deploy-steps.md, send-to-local, gateway or policy docs are ordinary. Fail closed only inside
+# this list. High-risk PRs need an independent `REVIEW: APPROVE <sha>` (or Codex-clean + self-review, or owner
+# override + self-review); every other PR merges on green checks and resolved threads.
 HIGH_RISK_WORDS = (
-    "phi", "patient", "clinical", "privacy", "redact", "sensitive", "secret", "credential", "token", "onepassword",
-    "agentvault", "signer", "approv", "deploy", "release", "permission", "safety", "auth", "hard-line", "hardline",
-    "mail-", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
+    "phi", "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault", "signer",
+    "approval", "approver", "owner-approval", "hard-line", "hardline", "hard-stop", "hardstop", "emergency-stop",
+    "estop", "guard", "guard-proxy", "privacy", "clinical",
 )
-# Path segments (split on / . _ -) that mark key material without catching words like "monkey" or "keyboard".
+# Path segments that mark key material without catching words like "monkey" or "keyboard".
 HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
+HIGH_RISK_BASENAMES = frozenset({"core.md", "global-rules.md", "hard-lines.md", "agent-contract.md"})
+_TOKEN_SPLIT_RE = re.compile(r"[/._-]+")
+
+
+def path_tokens(path: str) -> list[str]:
+    return [t for t in _TOKEN_SPLIT_RE.split(path.lower()) if t]
+
+
+def path_has_word(path: str, words, tokens: list[str] | None = None) -> bool:
+    """True when any word (a dash-joined phrase) equals consecutive whole path tokens, optionally plural."""
+    tokens = path_tokens(path) if tokens is None else tokens
+    for word in words:
+        parts = word.lower().split("-")
+        for i in range(len(tokens) - len(parts) + 1):
+            if all(tokens[i + j] in (parts[j], parts[j] + "s") for j in range(len(parts))):
+                return True
+    return False
 
 
 def _load(name: str, rel: str):
@@ -138,7 +170,7 @@ def protected_paths(files: list[str]) -> list[str]:
         low = f.lower()
         base = f.rsplit("/", 1)[-1]
         if (f.startswith(PROTECTED_PREFIXES) or base in PROTECTED_NAMES
-                or any(w in low for w in PROTECTED_WORDS)):
+                or path_has_word(f, PROTECTED_WORDS)):
             hit.add(f)
     try:
         ledger = _load("estate_ledger", "ledger/estate_ledger.py")
@@ -150,11 +182,11 @@ def protected_paths(files: list[str]) -> list[str]:
 
 
 def high_risk_paths(files: list[str]) -> list[str]:
-    """Every changed path that needs an independent reviewer: protected_paths() plus HIGH_RISK_WORDS/SEGMENTS."""
+    """Every changed path that needs a review: protected_paths() plus whole-token HIGH_RISK_WORDS/SEGMENTS."""
     hit = set(protected_paths(files))
     for f in files:
-        low = f.lower()
-        if any(w in low for w in HIGH_RISK_WORDS) or HIGH_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        if (f.lower().rsplit("/", 1)[-1] in HIGH_RISK_BASENAMES or path_has_word(f, HIGH_RISK_WORDS)
+                or HIGH_RISK_SEGMENTS & set(path_tokens(f))):
             hit.add(f)
     return sorted(hit)
 
@@ -166,16 +198,15 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # Two levels (Josh, 21 Dec 2026 18:02 AWST card "Two levels"): the top level always needs a reviewer agent's
 # REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
 # plus the author's self-review.
-TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
-                  "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
-                  "emergency-stop", "hardstop", "hard-stop",
+TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line", "hardline", "phi",
+                  "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault",
+                  "signer", "approval", "approver", "owner-approval", "guard-proxy",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
-TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
+TOP_RISK_CODE_WORDS = ("guard", "protect")  # registered hooks are matched by name via HOOKS.md
 DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 # Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
@@ -183,6 +214,7 @@ CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
 
 
 HOOK_REGISTRY = "HOOKS.md"
+HOOK_DIRS = (".githooks/", "hooks-src/", "hooks-samples/", ".claude/hooks/", ".codex/hooks/")
 _HOOK_FILE_RE = re.compile(r"[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|py|ps1|sh)\b")
 
 
@@ -201,18 +233,18 @@ def registered_hook_names() -> set[str]:
 
 
 def top_risk_paths(files: list[str]) -> list[str]:
-    """Changed paths at the top level: ESTOP, patient filter/privacy, keys/secrets, clinical, deploy, hard lines."""
+    """Changed paths at the top level: ESTOP, hard stops, patient filter/PHI, keys/secrets, guard code, hooks, hard lines."""
     hit = []
     hooks = registered_hook_names()
     for f in files:
         low = f.lower()
-        dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
         base = low.rsplit("/", 1)[-1]
-        if low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES)):
+        if (low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES))
+                or (low.startswith(HOOK_DIRS) and not low.endswith(DOC_SUFFIXES))):
             hit.append(f)
             continue
-        code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
-        if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        code_guard = not low.endswith(DOC_SUFFIXES) and path_has_word(f, TOP_RISK_CODE_WORDS)
+        if code_guard or path_has_word(f, TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(path_tokens(f)):
             hit.append(f)
     return sorted(hit)
 
@@ -296,7 +328,8 @@ def declared_high_risk(body: str, comments: list[dict]) -> bool:
 # the same comment. It replaces only the agent review: green checks, the author's own self-review and resolved threads
 # are still required, and a standing REVIEW: CHANGES still blocks. Never write one without Josh's own words.
 OWNER_OVERRIDE_RE = re.compile(r"^OWNER-OVERRIDE: ([0-9a-fA-F]{40})$")
-JOSH_WORDS_RE = re.compile(r'^JOSH-WORDS: "[^"]{3,}" \(.+AWST\)$')
+JOSH_WORDS_RE = re.compile(
+    r'^JOSH-WORDS: "[^"]{3,}" \((?:.+AWST|https://claude\.ai/[^\s()]+)\)$')  # a time, or a link to his chat message
 
 
 def owner_override_for_head(comments: list[dict], head: str, author: str | None) -> bool:
@@ -544,7 +577,7 @@ def review_state(comments: list[dict], head: str, author: str | None,
     heads = [head] if isinstance(head, str) else list(head)
     latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
-        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+        if not trusted_commenter(c):
             continue
         user = c.get("user") or {}
         if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
@@ -561,6 +594,8 @@ def review_state(comments: list[dict], head: str, author: str | None,
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
                 continue  # self-approval: ignored, and it never clears anyone's CHANGES
+        if login in TRUSTED_REVIEWER_BOTS and author_agent and reviewer == author_agent.lower():
+            continue  # the agents App never approves its own agent's PR
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
         return "changes"
@@ -644,11 +679,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
                             + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
                             "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
-        # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
-        if not any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads):
-            return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
-                            "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
-        verdict = "SELF-REVIEW: PASS"
+        # Low risk (Josh, 21 Dec 2026 22:22 AWST, friction item 23): green checks and resolved threads are enough. A
+        # standing REVIEW: CHANGES was already handled above; no SELF-REVIEW line is needed.
+        verdict = "LOW-RISK: green checks"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
     # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
