@@ -641,10 +641,11 @@ def approved_for_head(comments: list[dict], head: str, author: str | None,
 def chronological(comments: list[dict], reviews: list[dict]) -> list[dict]:
     """Issue comments and PR reviews as one list, oldest first (review_state treats the last entry as current).
 
-    Comments sort by created_at, reviews by submitted_at (ISO 8601 UTC, so strings compare correctly). A missing time
-    sorts first; ties keep comments before reviews, then the API order (sorted() is stable).
+    Comments sort by updated_at (an edit keeps created_at), falling back to created_at; reviews sort by submitted_at
+    (ISO 8601 UTC, so strings compare correctly). A missing time sorts first; ties keep comments before reviews, then
+    the API order (sorted() is stable).
     """
-    stamped = [((c.get("created_at") or "", 0), c) for c in comments]
+    stamped = [((c.get("updated_at") or c.get("created_at") or "", 0), c) for c in comments]
     stamped += [((r.get("submitted_at") or "", 1), r) for r in reviews]
     return [item for _, item in sorted(stamped, key=lambda t: t[0])]
 

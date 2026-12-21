@@ -349,6 +349,30 @@ class Tests(unittest.TestCase):
         order = aam.chronological([approve_c, hold], [review, later_review])
         self.assertEqual([o["body"] for o in order], [approve_body, changes_body, approve_body, changes_body])
 
+    def test_edited_verdicts_are_ordered_by_update_time(self):
+        """Codex P1 on #746: an edit keeps created_at, so the later updated_at must decide the order."""
+        by_agents = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: codex")
+        approve_body = f"REVIEW: APPROVE {SHA}\nREVIEWER: claude"
+        changes_body = f"REVIEW: CHANGES {SHA}\nREVIEWER: claude"
+        review = app(approve_body, state="COMMENTED", commit_id=SHA, submitted_at="2026-12-21T02:00:00Z")
+        edited_hold = app(changes_body, created_at="2026-12-21T01:00:00Z", updated_at="2026-12-21T03:00:00Z")
+        d = lambda items: aam.decide(by_agents, ["core.md"], items, GREEN, {})[0]
+        # Sorting by created_at would put the edited CHANGES first, then the older approval would clear it.
+        self.assertEqual(d([edited_hold, review]), "merge")
+        self.assertEqual(d(aam.chronological([edited_hold], [review])), "skip")
+        # Reverse: an earlier CHANGES edited into an approval after a later hold must clear only that reviewer's hold.
+        later_hold = app(changes_body, state="COMMENTED", commit_id=SHA, submitted_at="2026-12-21T02:00:00Z")
+        edited_approve = app(approve_body, created_at="2026-12-21T01:00:00Z", updated_at="2026-12-21T03:00:00Z")
+        self.assertEqual(d(aam.chronological([edited_approve], [later_hold])), "merge")
+
+    def test_merge_workflow_stays_on_default_branch_events(self):
+        """Codex P1 on #746: pull_request_review runs the PR merge-ref workflow, so it must not hold merge authority."""
+        text = (ROOT / ".github" / "workflows" / "agent-approved-merge.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"(?m)^  pull_request_review:")
+        self.assertNotIn("github.event.review", text)
+        self.assertIn("issue_comment:", text)
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", text)
+
     def test_risk_based_review(self):
         """Josh, 21 Dec 2026: only high-risk PRs need an independent reviewer; low-risk ones need a self-review."""
         ap = pr(body="AUTHOR-AGENT: claude-cli\nsummary")

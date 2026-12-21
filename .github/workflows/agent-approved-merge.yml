@@ -3,11 +3,12 @@ name: Agent-approved merge
 # low-risk PRs need only the author's `SELF-REVIEW: PASS <full sha>`; both need green checks. Two levels (21 Dec
 # 18:02): non-top high-risk PRs may pass on a clean automatic Codex review of the head plus the self-review. Runs the script from
 # the default branch only; PR code is never checked out or executed.
+# Privileged merge stays on default-branch events. pull_request_review runs the PR merge ref's workflow YAML, so a PR
+# could rewrite this file and merge itself. Formal PR reviews are still fetched and judged when a default-branch
+# event runs (issue comment, checks, schedule).
 on:
   issue_comment:
     types: [created, edited]   # edited: the automatic Codex review updates its state comment in place
-  pull_request_review:   # the reviewer App may approve as a PR review instead of a comment
-    types: [submitted]
   workflow_run:
     workflows: ["Root file size budget"]
     types: [completed]
@@ -30,9 +31,6 @@ jobs:
           || contains(github.event.comment.body, 'SELF-REVIEW: PASS')
           || (github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
             && contains(github.event.comment.body, 'codex-review-state'))))
-      || (github.event_name == 'pull_request_review'
-        && (contains(github.event.review.body, 'REVIEW: APPROVE')
-          || contains(github.event.review.body, 'REVIEWER: APPROVE')))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         && github.event.workflow_run.event == 'pull_request')
       || github.event_name == 'schedule'
@@ -41,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: agent-approved-merge-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha || 'scan' }}
+      group: agent-approved-merge-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha || 'scan' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -55,12 +53,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.check_suite.head_sha }}
         run: |
           if [ "$EVENT_NAME" = "schedule" ]; then
             python -B scripts/agent_approved_merge.py --scan
-          elif [ "$EVENT_NAME" = "issue_comment" ] || [ "$EVENT_NAME" = "pull_request_review" ]; then
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
             python -B scripts/agent_approved_merge.py --pr "$PR_NUMBER"
           else
             python -B scripts/agent_approved_merge.py --sha "$HEAD_SHA"
