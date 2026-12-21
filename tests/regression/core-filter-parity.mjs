@@ -151,7 +151,7 @@ test('HARDSTOPS_STRICT=1 still restores the older store_send screen (one-step un
   assert.equal(pf.checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, false);
 });
 
-// Owner's decision, 19 Dec 2026 20:10 AWST, restated 21 Dec 17:53: mask and pass inside and to his own AI accounts;
+// Owner's decision, 19 Dec 2026 20:10 AWST, restated 21 Dec 17:53, widened 20:35: mask and pass inside and to all his own AI agents;
 // block only when patient details leave for an outside memory service (or a public tool).
 test('internal call with a made-up UMRN and name passes masked; the same text to an outside memory service is blocked', () => {
   const text = 'Review note for Jane Citizen UMRN A1234567 (made-up test data)';
