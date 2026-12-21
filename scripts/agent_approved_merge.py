@@ -168,7 +168,8 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
                   "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines", "owner-approval", "guard-proxy", ".pem")
+                  "hardline", "hard-lines", "owner-approval", "guard-proxy", ".pem",
+                  "emergency-stop", "hardstop", "hard-stop")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.S)
@@ -179,7 +180,8 @@ def top_risk_paths(files: list[str]) -> list[str]:
     hit = []
     for f in files:
         low = f.lower()
-        if any(w in low for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
+        if any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
             hit.append(f)
     return sorted(hit)
 

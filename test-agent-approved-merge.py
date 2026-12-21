@@ -383,7 +383,8 @@ class Tests(unittest.TestCase):
         # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
         self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
         self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")
-        for f in ("scripts/install.sh", "pc/owner-approval.mjs", "vm/guard-proxy.mjs", "certs/a.pem"):
+        for f in ("scripts/install.sh", "pc/owner-approval.mjs", "vm/guard-proxy.mjs", "certs/a.pem",
+                  "hermes-pc-control/owner_approval.py", "emergency_stop_holds.py", "hooks/hardstops.mjs", "skill_install.py"):
             self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
         # A security review still running on the head holds the PR; malformed bot JSON never counts as clean.
         self.assertEqual(d(mid, selfc + [bot(sec={"commit_sha": SHA, "has_unresolved_findings": False,
