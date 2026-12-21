@@ -111,15 +111,57 @@ PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
 # backlog"). A PR is high risk when it touches any protected path above, or a path naming one of these areas:
 # privacy and patient data, clinical content, keys and secrets, approvals and deploys. High-risk PRs still need an
 # independent `REVIEW: APPROVE <sha>`; every other PR may merge on green checks plus its author's own
-# `SELF-REVIEW: PASS <sha>`. Matched as a substring of the lower-cased path (fail closed: false positives only add
-# a review).
+# `SELF-REVIEW: PASS <sha>`. Words match whole path tokens (split on / . _ -), not loose substrings, so ordinary
+# docs such as token-habits or SKILL-INSTALLATION are not pulled in (JOSA-1589 #4). Genuine high-risk code stays
+# matched, including same-stem forms such as approval, hooks, permissions and deployment.
 HIGH_RISK_WORDS = (
     "phi", "patient", "clinical", "privacy", "redact", "sensitive", "secret", "credential", "token", "onepassword",
     "agentvault", "signer", "approv", "deploy", "release", "permission", "safety", "auth", "hard-line", "hardline",
-    "mail-", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
+    "mail", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
 )
 # Path segments (split on / . _ -) that mark key material without catching words like "monkey" or "keyboard".
 HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
+DOC_SUFFIXES = (".md", ".txt", ".rst")
+PATH_TOKEN_RE = re.compile(r"[/._-]+")
+# Same-stem forms kept after dropping substring matching. Unrelated longer words (tokenizer, author, oauth as
+# "auth", gateway, installation as a loose "install" substring) must not match unless listed here.
+RISK_WORD_FORMS = {
+    "approv": frozenset({
+        "approv", "approve", "approved", "approves", "approving", "approval", "approvals", "approver",
+    }),
+    "hook": frozenset({"hook", "hooks", "githooks"}),
+    "token": frozenset({"token", "tokens"}),
+    "secret": frozenset({"secret", "secrets"}),
+    "credential": frozenset({"credential", "credentials"}),
+    "permission": frozenset({"permission", "permissions"}),
+    "limit": frozenset({"limit", "limits"}),
+    "signer": frozenset({"signer", "signers"}),
+    "patient": frozenset({"patient", "patients"}),
+    "hardstop": frozenset({"hardstop", "hardstops"}),
+    "hardline": frozenset({"hardline", "hardlines"}),
+    "release": frozenset({"release", "releases", "released"}),
+    "deploy": frozenset({"deploy", "deploys", "deployed", "deployer", "deployment", "deployments"}),
+    "install": frozenset({"install", "installs", "installed", "installer", "installation", "installations"}),
+    "gate": frozenset({"gate", "gates"}),
+    "send": frozenset({"send", "sends", "sender"}),
+    "policy": frozenset({"policy", "policies"}),
+    "scope": frozenset({"scope", "scopes"}),
+    "auth": frozenset({
+        "auth", "authentication", "authenticate", "authenticated", "authorization", "authorize", "authorized",
+    }),
+    "guard": frozenset({"guard", "guards"}),
+    "protect": frozenset({"protect", "protects", "protected", "protection"}),
+    "enforce": frozenset({"enforce", "enforced", "enforcement"}),
+    "redact": frozenset({"redact", "redacts", "redacted", "redaction"}),
+}
+# Ordinary documentation is not escalated solely by these operational names. The same names still escalate code.
+# Content-class words (privacy, clinical, secrets, approvals, auth/oauth, hooks, gates) still escalate docs.
+DOC_OPERATIONAL_WORDS = frozenset({
+    "token", "tokens", "send", "sends", "sender",
+    "deploy", "deploys", "deployed", "deployer", "deployment", "deployments",
+    "install", "installs", "installed", "installer", "installation", "installations",
+    "release", "releases", "released",
+})
 
 
 def _load(name: str, rel: str):
@@ -149,12 +191,77 @@ def protected_paths(files: list[str]) -> list[str]:
     return sorted(hit)
 
 
+def path_tokens(path: str) -> list[str]:
+    """Lower-cased path tokens split on /, ., _ and -."""
+    return [token for token in PATH_TOKEN_RE.split(path.lower()) if token]
+
+
+def _is_doc_path(path: str) -> bool:
+    return path.lower().endswith(DOC_SUFFIXES)
+
+
+def _forms_for_part(part: str) -> frozenset[str]:
+    return RISK_WORD_FORMS.get(part, frozenset({part, part + "s"} if not part.endswith("s") else {part}))
+
+
+def _token_matches_part(token: str, part: str) -> bool:
+    return token in _forms_for_part(part)
+
+
+def word_matches_path(path: str, word: str, tokens: list[str] | None = None) -> bool:
+    """True when `word` matches a whole path token or consecutive tokens, including listed same-stem forms."""
+    tokens = path_tokens(path) if tokens is None else tokens
+    raw = word.lower().strip()
+    if raw.startswith("."):
+        raw = raw[1:]
+    if raw.endswith("-") and "-" not in raw[:-1]:
+        raw = raw[:-1]
+    parts = [part for part in re.split(r"[-_]+", raw) if part]
+    if not parts or not tokens:
+        return False
+    width = len(parts)
+    for index in range(len(tokens) - width + 1):
+        window = tokens[index:index + width]
+        if all(_token_matches_part(window[offset], parts[offset]) for offset in range(width)):
+            return True
+    return False
+
+
+def _word_is_doc_operational(word: str) -> bool:
+    raw = word.lower().strip().lstrip(".")
+    if raw.endswith("-") and "-" not in raw[:-1]:
+        raw = raw[:-1]
+    parts = [part for part in re.split(r"[-_]+", raw) if part]
+    if len(parts) != 1:
+        return False
+    forms = _forms_for_part(parts[0])
+    return bool(forms & DOC_OPERATIONAL_WORDS) or parts[0] in DOC_OPERATIONAL_WORDS
+
+
+def path_matches_risk_words(path: str, words: tuple[str, ...]) -> bool:
+    """True when any risk word matches the path. Operational words do not escalate ordinary docs by themselves."""
+    tokens = path_tokens(path)
+    doc = _is_doc_path(path)
+    for word in words:
+        if not word_matches_path(path, word, tokens):
+            continue
+        if doc and _word_is_doc_operational(word):
+            continue
+        return True
+    return False
+
+
+# Root rule text is already protected by exact path; copies under other folders stay high-risk by basename.
+HIGH_RISK_BASENAMES = frozenset({"core.md", "global-rules.md"})
+
+
 def high_risk_paths(files: list[str]) -> list[str]:
     """Every changed path that needs an independent reviewer: protected_paths() plus HIGH_RISK_WORDS/SEGMENTS."""
     hit = set(protected_paths(files))
     for f in files:
-        low = f.lower()
-        if any(w in low for w in HIGH_RISK_WORDS) or HIGH_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        base = f.rsplit("/", 1)[-1]
+        if (base in HIGH_RISK_BASENAMES or path_matches_risk_words(f, HIGH_RISK_WORDS)
+                or HIGH_RISK_SEGMENTS & set(path_tokens(f))):
             hit.add(f)
     return sorted(hit)
 
@@ -168,7 +275,7 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
                   "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
+                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", "pem",
                   "emergency-stop", "hardstop", "hard-stop",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
@@ -176,7 +283,6 @@ TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
 TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
-DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 # Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
 CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
@@ -206,13 +312,13 @@ def top_risk_paths(files: list[str]) -> list[str]:
     hooks = registered_hook_names()
     for f in files:
         low = f.lower()
-        dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
         base = low.rsplit("/", 1)[-1]
         if low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES)):
             hit.append(f)
             continue
-        code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
-        if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        code_guard = not _is_doc_path(f) and path_matches_risk_words(f, TOP_RISK_CODE_WORDS)
+        if (code_guard or path_matches_risk_words(f, TOP_RISK_WORDS)
+                or TOP_RISK_SEGMENTS & set(path_tokens(f))):
             hit.append(f)
     return sorted(hit)
 

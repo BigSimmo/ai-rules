@@ -326,7 +326,7 @@ class Tests(unittest.TestCase):
         # High risk: self-review is not enough; an independent approval is, and the merge records that verdict.
         for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
                   "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
-                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/deploy-steps.md",
+                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "scripts/deploy.sh",
                   "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md",
                   "native-memory-hook.py", "curated-memory/runtime/memory_ops.py", ".githooks/pre-commit",
                   "pc-shell-gate.mjs", "scripts/check-scope.py"):
@@ -373,7 +373,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(mid, selfc + [bot(), comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
         # Top level never passes on the bot; an agent approval still does (any non-author agent).
         for f in ("scripts/estop.mjs", "patient-filter.mjs", "docs/privacy.md", "skills/secret-scan/SKILL.md",
-                  "pc/keys/a.json", "clinical/x.md", "docs/deploy-steps.md", "hard-lines.md", "rotate-token.mjs"):
+                  "pc/keys/a.json", "clinical/x.md", "scripts/deploy.sh", "hard-lines.md", "rotate-token.mjs"):
             self.assertEqual(d(["docs/a.md", f], selfc + [bot()])[0], "skip", f)
             self.assertEqual(d(["docs/a.md", f], OKC)[0], "merge", f)
         # RISK: top lifts a middle PR to the top level.
@@ -419,6 +419,65 @@ class Tests(unittest.TestCase):
                    {"user": codex, "commit_id": "b" * 40}, {"user": {"login": "someone"}, "commit_id": "c" * 40}]
         self.assertEqual(aam.review_rounds(comments, reviews), 4)
         self.assertEqual(aam.review_rounds([], []), 0)
+
+    def test_ordinary_docs_are_not_high_risk_from_loose_substrings(self):
+        """JOSA-1589 #4: whole path tokens, not substrings, decide high-risk review for ordinary docs."""
+        ordinary_docs = (
+            "token-habits-cheat-sheet.md",
+            "docs/tokenizer-notes.md",
+            "docs/token-saving.md",
+            "skills/hermes/josh-ops/send-to-local/SKILL.md",
+            "docs/sender-display.md",
+            "docs/hooked-notes.md",
+            "docs/gateway-setup.md",
+            "docs/delegate-notes.md",
+            "docs/deploy-steps.md",
+            "docs/deployment-notes.md",
+            "docs/record-deploy.md",
+            "SKILL-INSTALLATION.md",
+            "docs/installation-notes.md",
+            "docs/release-notes.md",
+            "docs/stale-lock-release.md",
+            "docs/author-guide.md",
+            "docs/a.md",
+        )
+        for path in ordinary_docs:
+            with self.subTest(path=path):
+                self.assertEqual(aam.high_risk_paths([path]), [], path)
+                self.assertEqual(aam.top_risk_paths([path]), [], path)
+        # Real high-risk and top-level paths stay strict, including code whose names use the same words.
+        high_risk = (
+            "rotate-token.mjs", "scripts/send-mail.py", "native-memory-hook.py", "pc-shell-gate.mjs",
+            "scripts/deploy.sh", "scripts/deployment.yml", "release-rules.ps1", "scripts/auth.py",
+            "scripts/oauth-login.py", "skills/mcp-oauth-repair/SKILL.md", "docs/oauth-overview.md",
+            "approval_record.py", "docs/privacy.md", "docs/phi-notes.md",
+            "clinical/x.md", "skills/secret-scan/SKILL.md", "mail-guard.mjs", ".github/workflows/a.yml",
+            ".github/CODEOWNERS", "CODEOWNERS", "hooks-src/prompt-perfector.mjs", ".githooks/pre-commit",
+            "HOOKS.md", "hard-lines.md", "working-rules.md", "scripts/agent_approved_merge.py",
+            "core.md", "global-rules.md", "archive/backup-token-economy-20261003T135509Z/core.md",
+        )
+        for path in high_risk:
+            with self.subTest(path=path):
+                self.assertEqual(aam.high_risk_paths([path]), [path], path)
+        top_risk = (
+            "scripts/estop.mjs", "patient-filter.mjs", "docs/privacy.md", "skills/secret-scan/SKILL.md",
+            "pc/keys/a.json", "clinical/x.md", "scripts/deploy.sh", "scripts/install.sh", "skill_install.py",
+            "rotate-token.mjs", "hard-lines.md", "pc-shell-gate.mjs", "protect-ward-flow.mjs",
+            "native-memory-hook.py", "HOOKS.md", "certs/a.pem", "scripts/oauth-login.py",
+            "skills/mcp-oauth-repair/SKILL.md",
+        )
+        for path in top_risk:
+            with self.subTest(path=path):
+                self.assertEqual(aam.top_risk_paths([path]), [path], path)
+        # A low-risk ordinary-doc PR can merge on self-review; a real deploy script still cannot.
+        ap = pr(body="AUTHOR-AGENT: claude-cli\nsummary")
+        selfc = [comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", login="BigSimmo")]
+        self.assertEqual(
+            aam.decide(ap, ["token-habits-cheat-sheet.md", "docs/author-guide.md", "SKILL-INSTALLATION.md"],
+                       selfc, GREEN, {}),
+            ("merge", "SELF-REVIEW: PASS"))
+        self.assertEqual(aam.decide(ap, ["scripts/deploy.sh"], selfc, GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(ap, ["scripts/deploy.sh"], OKC, GREEN, {}), ("merge", "REVIEW: APPROVE"))
 
     def test_review_cap_note_never_changes_decision(self):
         note = aam.review_cap_note(5)
