@@ -23,6 +23,15 @@ def comment(body, assoc="COLLABORATOR", login="reviewer-bot"):
     return {"body": body, "author_association": assoc, "user": {"login": login, "type": "User"}}
 
 
+AGENTS = "bigsimmo-agents[bot]"
+REVIEWER_APP = "bigsimmo-reviewer[bot]"
+
+
+def app(body, login=REVIEWER_APP, **kw):
+    """A comment or review from a bot account (the reviewer App by default)."""
+    return {**comment(body, "NONE", login), "user": {"login": login, "type": "Bot"}, **kw}
+
+
 GREEN = [{"name": "root-budget", "status": "completed", "conclusion": "success"}]
 OKC = [comment(f"REVIEW: APPROVE {SHA}")]
 
@@ -114,8 +123,8 @@ class Tests(unittest.TestCase):
         self.assertIsNone(aam.declared_reviewer("REVIEWER: APPROVE"))
         self.assertIsNone(aam.declared_reviewer("REVIEWER: changes"))
         self.assertEqual(aam.declared_reviewer("REVIEWER: APPROVE\nREVIEWER: claude"), "claude")
-        own = lambda body: [comment(body, login="BigSimmo")]
-        p = pr(body="AUTHOR-AGENT: codex")
+        own = lambda body: [app(body)]
+        p = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: codex")
         d = lambda c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: APPROVE")), "skip")
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: CHANGES")), "skip")
@@ -148,9 +157,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(d([approve, other(f"REVIEW: CHANGES {SHA}")])[0], "skip")
         self.assertEqual(d([other(f"REVIEW: CHANGES {SHA}"), approve])[0], "skip")
         self.assertEqual(d([other(f"REVIEW: CHANGES {SHA}"), approve, other(f"REVIEW: APPROVE {SHA}")])[0], "merge")
-        # On the shared login, the reviewer is login plus REVIEWER name: only the same name clears its own CHANGES.
-        p = pr(body="AUTHOR-AGENT: codex")
-        own = lambda body: comment(body, login="BigSimmo")
+        # On the reviewer App, the reviewer is login plus REVIEWER name: only the same name clears its own CHANGES.
+        p = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: codex")
+        own = lambda body: app(body)
         ch = own(f"REVIEW: CHANGES {SHA}\nREVIEWER: claude")
         self.assertEqual(d([ch, own(f"REVIEW: APPROVE {SHA}\nREVIEWER: claude")], p)[0], "merge")
         self.assertEqual(d([ch, own(f"REVIEW: APPROVE {SHA}\nREVIEWER: gemini")], p)[0], "skip")
@@ -160,7 +169,7 @@ class Tests(unittest.TestCase):
         # A conditional approval is a hold: it replaces the same reviewer's earlier clean approval.
         self.assertEqual(d([approve, comment(f"REVIEW: APPROVE {SHA} once CI is green")])[0], "skip")
         # Round 2, finding 1: an ignored self-approval never overwrites a CHANGES with the same key.
-        p2 = pr(body="AUTHOR-AGENT: author-agent")
+        p2 = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: author-agent")
         unnamed_ch = own(f"REVIEW: CHANGES {SHA}\nthe test is broken")
         self.assertEqual(d([unnamed_ch, own(f"REVIEW: APPROVE {SHA}"), own(f"REVIEW: APPROVE {SHA}\nREVIEWER: z")], p2)[0],
                          "skip")
@@ -273,29 +282,44 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(pr=pr(head={"sha": "e" * 40, "repo": REPO})), "skip")
 
     def test_author_cannot_approve_own_pr(self):
-        """F35 gate: made-up PR, author approves own head under every disguise; only an independent party merges."""
+        """JOSA-935 / JOSA-1556: an approval counts only from a different GitHub login than the PR author."""
         d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
-        own = lambda body: [comment(body, login="BigSimmo")]
         approve = f"REVIEW: APPROVE {SHA}"
-        # Same login, no declarations: self-approval.
-        self.assertEqual(d(pr(), own(approve)), "skip")
-        # Same login, reviewer declared but PR declares no author agent.
-        self.assertEqual(d(pr(), own(approve + "\nREVIEWER: codex")), "skip")
-        # Same login, same agent name on both sides (case-insensitive).
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: Codex"), own(approve + "\nREVIEWER: codex")), "skip")
-        # Same login, author declared but reviewer not.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve)), "skip")
-        # Same login, two different agents: independent.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), own(approve + "\nREVIEWER: claude")), "merge")
-        # Different login (second reviewer identity): independent without declarations.
+        by_agents = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: codex")
+        # The same login never counts, whatever REVIEWER name it declares (this used to merge on the shared login).
+        for body in (approve, approve + "\nREVIEWER: claude", approve + "\nREVIEWER: codex"):
+            self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), [comment(body, login="BigSimmo")]), "skip", body)
+            self.assertEqual(d(pr(body="AUTHOR-AGENT: codex"), [comment(body, login="bigsimmo")]), "skip", body)
+            self.assertEqual(d(by_agents, [app(body, login=AGENTS)]), "skip", body)
+        # A reviewer literally named "approve" on the author's own login does not count.
+        self.assertEqual(d(pr(), [comment(approve + "\nREVIEWER: approve", login="BigSimmo")]), "skip")
+        self.assertEqual(d(pr(user={"login": "approve"}), [comment(approve, login="approve")]), "skip")
+        # A different login counts without declarations, for a person...
         self.assertEqual(d(pr(), [comment(approve, login="second-reviewer")]), "merge")
-        # Name on the next line is not a declaration.
-        self.assertEqual(d(pr(body="AUTHOR-AGENT:\ncodex"), own(approve + "\nREVIEWER: claude")), "skip")
+        # ...and for the reviewer App, which must also name a different reviewer agent than the PR's author agent.
+        self.assertEqual(d(by_agents, [app(approve + "\nREVIEWER: claude")]), "merge")
+        for who in ("", "REVIEWER: codex", "REVIEWER: Codex", "REVIEWER: approve"):
+            self.assertEqual(d(by_agents, [app(approve + "\n" + who)]), "skip", who)
+        for body in ("", None, "AUTHOR-AGENT:\ncodex"):
+            self.assertEqual(d(pr(user={"login": AGENTS}, body=body), [app(approve + "\nREVIEWER: claude")]), "skip", body)
+        # The App cannot approve its own PR; other bots never count, even with a trusted association.
+        self.assertEqual(d(pr(user={"login": REVIEWER_APP}), [app(approve + "\nREVIEWER: claude")]), "skip")
+        for other in (AGENTS, "github-actions[bot]", "cubic-dev-ai[bot]"):
+            self.assertEqual(d(pr(), [app(approve, login=other, author_association="COLLABORATOR")]), "skip", other)
+        # A person cannot pass as the App by name alone.
+        self.assertEqual(d(by_agents, [comment(approve + "\nREVIEWER: claude", "NONE", REVIEWER_APP)]), "skip")
+        # PR reviews: on the current head, not dismissed or pending; CHANGES_REQUESTED blocks.
+        r = lambda **kw: app(approve + "\nREVIEWER: claude", **kw)
+        self.assertEqual(d(by_agents, [r(state="COMMENTED", commit_id=SHA)]), "merge")
+        self.assertEqual(d(by_agents, [r(state="APPROVED", commit_id="e" * 40)]), "skip")
+        for state in ("DISMISSED", "PENDING"):
+            self.assertEqual(d(by_agents, [r(state=state, commit_id=SHA)]), "skip", state)
+        self.assertEqual(d(by_agents, [app("needs work", state="CHANGES_REQUESTED", commit_id=SHA), r()]), "skip")
+        self.assertEqual(d(by_agents, [app("needs work", state="CHANGES_REQUESTED", commit_id="e" * 40), r()]), "merge")
+        self.assertEqual(d(by_agents, [app("needs work", state="CHANGES_REQUESTED", commit_id=SHA),
+                                       app("ok", state="DISMISSED", commit_id=SHA), r()]), "skip")
         # Author unknown: fail closed.
-        self.assertEqual(d(pr(user=None), [comment(approve)]), "skip")
-        # github-actions[bot] comments never count.
-        bot = {"body": approve, "author_association": "COLLABORATOR", "user": {"login": "github-actions[bot]", "type": "Bot"}}
-        self.assertEqual(d(pr(), [bot]), "skip")
+        self.assertEqual(d(pr(user=None), [app(approve + "\nREVIEWER: claude")]), "skip")
 
 
 if __name__ == "__main__":

@@ -64,9 +64,13 @@ CONFUSABLES = str.maketrans({
 # CommonMark fences: 0-3 spaces of indent (a tab or 4+ spaces is an indented code line, not a fence), then 3+
 # backticks or tildes. A backtick fence's info string may not contain a backtick (that line is inline code).
 FENCE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
-# Independent review (F35, JOSA-1012): every agent shares one GitHub login, so the login cannot tell author from
-# reviewer. Names are self-declared (honour-system convention, not a security boundary; a second GitHub identity,
-# F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
+# Independent review (F35 JOSA-1012, then JOSA-935/JOSA-1556): an approval counts only when the GitHub login that
+# posted it differs from the PR author's. The same login never counts, whatever REVIEWER name it declares. Agents
+# author as bigsimmo-agents[bot] and review as the separate "BigSimmo reviewer" App (scripts/gh-reviewer). Any agent on
+# josh's PC can use that App, so its approval must also say who wrote it (`REVIEWER: <agent>`) and the PR body must say
+# who wrote the code (`AUTHOR-AGENT: <agent>`); the same or a missing name does not count. Those names are
+# self-declared: they stop accidental self-review, not an agent that lies.
+REVIEWER_APP_LOGIN = "bigsimmo-reviewer[bot]"
 AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)[ \t]*$", re.M)
 # Words that read as a verdict or a retraction are never a reviewer's name (compared case-folded, . _ - removed).
@@ -324,28 +328,45 @@ def review_state(comments: list[dict], head: str, author: str | None,
       same reviewer's earlier CHANGES. An ineligible approval (self-approval) records nothing and overwrites nothing.
     If any reviewer's latest record is CHANGES, the merge is blocked; otherwise any APPROVE record approves.
 
-    Eligible: a different login than the PR author; or, on the same (shared agent) login, the PR declares its author
-    agent, the comment declares a REVIEWER, and the two names differ.
+    Eligible: a different login than the PR author, and an author known to differ. Bots other than the reviewer App
+    never count. The reviewer App also needs the PR's AUTHOR-AGENT and a different declared REVIEWER. Items may be
+    issue comments or PR reviews: a DISMISSED or PENDING review is ignored, a CHANGES_REQUESTED review holds (when it
+    is on the current head), and a review made on another commit cannot approve the head.
     """
     latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
-        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
-            continue
         user = c.get("user") or {}
+        # The reviewer App is trusted by identity (its association on the repo is not reliable); anyone else needs one.
+        is_app = user.get("type") == "Bot" and user.get("login") == REVIEWER_APP_LOGIN
+        if not is_app and c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
         if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
             continue
         body = c.get("body") or ""
         login = (user.get("login") or "").lower()
         reviewer = declared_reviewer(body)
         key = (login, reviewer)
+        state, commit = c.get("state"), (c.get("commit_id") or "").lower()
+        if state in ("DISMISSED", "PENDING"):
+            continue
+        if state == "CHANGES_REQUESTED" and (not commit or commit == head.lower()):
+            latest[key] = "changes"
+            continue
         if holds_for_head(body, head):
             latest[key] = "changes"
             continue
         if not any(sha_matches(sha, head) for sha in parse_approvals(body)):
             continue
-        if author and login == author.lower():
+        if commit and commit != head.lower():
+            continue
+        # Self-approval or a bot that is not the reviewer App: ignored, and it never clears anyone's CHANGES.
+        if not author or not login or login == author.lower():
+            continue
+        if user.get("type") == "Bot" or login.endswith("[bot]"):
+            if login != REVIEWER_APP_LOGIN or user.get("type") != "Bot":
+                continue
             if not author_agent or not reviewer or reviewer == author_agent.lower():
-                continue  # self-approval: ignored, and it never clears anyone's CHANGES
+                continue
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
         return "changes"
@@ -396,7 +417,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if state == "changes":
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
     if state != "approved":
-        return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
+        return "skip", "no independent REVIEW: APPROVE for the current head sha (author's own login cannot approve; the reviewer App needs AUTHOR-AGENT in the PR body and a different REVIEWER)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
@@ -443,7 +464,8 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     comments = _paged(f"/repos/{repo}/issues/{number}/comments", token)
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
-    action, detail = decide(pr, files, comments, runs, statuses)
+    reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
+    action, detail = decide(pr, files, comments + reviews, runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     if dry_run:
         return action

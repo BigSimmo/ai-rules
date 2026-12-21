@@ -5,6 +5,7 @@
 //   node github-app-token.mjs token              print an installation token (valid <= 1 h, cached, refreshed early)
 //   node github-app-token.mjs credential get     git credential helper (github.com only); other actions are no-ops
 //   node github-app-token.mjs check              mint a token and print the app slug + token expiry (never the token)
+//   node github-app-token.mjs --role reviewer token|check    same, as the separate "BigSimmo reviewer" App
 //
 // git:  git config --global credential.https://github.com.helper "!node <path>/github-app-token.mjs credential"
 //       (on Windows use forward slashes in <path>: git runs "!" helpers through sh, e.g. C:/Users/x/ai-rules/scripts/...)
@@ -14,6 +15,11 @@
 // GITHUB_APP_KEY_FILE (default ~/.ssh/agents/github-app-agents.pem), GITHUB_APP_CACHE (default
 // ~/.cache/github-app-agents/token.json). The private key comes from 1Password (Agent API Keys, "GitHub App – agents")
 // and must never be printed, committed or passed through chat.
+//
+// Reviewer role (JOSA-935): reviews must come from a different GitHub identity than the author's. It has its own
+// settings (GITHUB_REVIEWER_APP_ID, GITHUB_REVIEWER_APP_INSTALLATION_ID, GITHUB_REVIEWER_APP_KEY_FILE,
+// GITHUB_REVIEWER_APP_CACHE), never falls back to the agents App, and serves no git credentials (it cannot push).
+// Its key is the 1Password item "GitHub App – reviewer" in Agent API Keys.
 import { createSign } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,6 +32,13 @@ export const DEFAULTS = {
   keyFile: join(homedir(), ".ssh", "agents", "github-app-agents.pem"),
   cacheFile: join(homedir(), ".cache", "github-app-agents", "token.json"),
   api: "https://api.github.com",
+};
+// App ID and installation ID are not secret. Without its key file the role fails; it never uses the agents App.
+export const REVIEWER_DEFAULTS = {
+  appId: "6309367",
+  installationId: "195149780",
+  keyFile: join(homedir(), ".ssh", "agents", "github-app-reviewer.pem"),
+  cacheFile: join(homedir(), ".cache", "github-app-reviewer", "token.json"),
 };
 const REFRESH_MARGIN_MS = 10 * 60 * 1000;
 
@@ -48,6 +61,25 @@ export function config(env = process.env) {
     // Only an https API URL may receive the JWT.
     api: /^https:\/\//.test(env.GITHUB_API_URL || "") ? env.GITHUB_API_URL : DEFAULTS.api,
   };
+}
+
+export function reviewerConfig(env = process.env) {
+  const cfg = {
+    appId: env.GITHUB_REVIEWER_APP_ID || REVIEWER_DEFAULTS.appId,
+    installationId: env.GITHUB_REVIEWER_APP_INSTALLATION_ID || REVIEWER_DEFAULTS.installationId,
+    keyFile: env.GITHUB_REVIEWER_APP_KEY_FILE || REVIEWER_DEFAULTS.keyFile,
+    cacheFile: env.GITHUB_REVIEWER_APP_CACHE || REVIEWER_DEFAULTS.cacheFile,
+    api: config(env).api,
+  };
+  if (!cfg.appId || !cfg.installationId) {
+    throw new Error("reviewer App is not set up (GITHUB_REVIEWER_APP_ID and GITHUB_REVIEWER_APP_INSTALLATION_ID)");
+  }
+  const agents = config(env);
+  if (cfg.appId === DEFAULTS.appId || cfg.appId === agents.appId || cfg.keyFile === agents.keyFile
+      || cfg.cacheFile === agents.cacheFile) {
+    throw new Error("reviewer App must differ from the agents App (app ID, key file and cache)");
+  }
+  return cfg;
 }
 
 const cacheKey = (cfg) => `${cfg.api}|${cfg.appId}|${cfg.installationId}`;
@@ -111,6 +143,15 @@ async function readStdin() {
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
+  if (argv[0] === "--role") {
+    const role = argv[1];
+    if (role !== "agents" && role !== "reviewer") throw new Error(`unknown role: ${role ?? "(missing)"}`);
+    argv = argv.slice(2);
+    if (role === "reviewer") {
+      if (argv[0] === "credential") throw new Error("the reviewer role serves no git credentials");
+      deps = { ...deps, cfg: deps.cfg || reviewerConfig(deps.env) };
+    }
+  }
   const [cmd, action] = argv;
   const out = deps.out || ((s) => process.stdout.write(s));
   if (cmd === "token") {
@@ -136,7 +177,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     out(`ok: app token valid until ${t.expires_at}; installation repos visible: ${j.total_count ?? "unknown (HTTP " + res.status + ")"}\n`);
     return res.ok ? 0 : 1;
   }
-  process.stderr.write("usage: github-app-token.mjs token | credential get | check\n");
+  process.stderr.write("usage: github-app-token.mjs [--role agents|reviewer] token | credential get | check\n");
   return 2;
 }
 
