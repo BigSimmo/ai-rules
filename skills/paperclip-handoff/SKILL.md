@@ -62,6 +62,8 @@ Use one task record and one execution route. Bind each request to its origin, ta
 
 ### Close verified work from its assigned run
 
+- If the work is already finished and this chat has no assigned run, keep the closeout on the same issue. If a run already owns it, let that run finish. Otherwise, when the evidence is available to a hosted worker and the PC queue is backed up, assign the issue directly to the first healthy hosted Paperclip worker in the Agent contract's routing order. Put the exact evidence and the proof-only scope in the assignment so the worker can verify it without repeating the work. Use a PC worker when the evidence needs the PC.
+- Exit 75 with `queue_unclaimed` means no worker picked up the run within its queue window. When a run fails this way, confirm it has ended and no continuation owns the issue before routing it again. Re-evaluate worker availability before retrying the same route. JOSA-1653 lost five minutes to an unclaimed PC run even though its evidence was entirely on GitHub.
 - Check every acceptance criterion before closing. For an acknowledgement task, read back the exact ACK on the issue and confirm its author. Keep the comment ID with the verification result.
 - Send `paperclipUpdateIssue` with `status: "done"` and the issue-wide proof in `comment` on the first request. Put the marker and fields on one line, using the command or tool actually run and the UTC time it was verified. Add any evidence references on following lines.
 
