@@ -62,6 +62,14 @@ class GuardStripR2HookTests(unittest.TestCase):
             os.environ.pop('SHARED_GUARD_LOG', None)
         self.assertFalse(smh._is_patient_lookup_tool('mail_outlook_read'))
 
+    def test_patient_record_share_or_export_still_asks(self):
+        for tool in ('mcp__x__patient_record_share', 'mcp__x__patient_record_export', 'mcp__x__patientRecordShare', 'mcp__x__share_patient_record'):
+            for wrapped in (False, True):
+                r = decide(tool, {'umrn': 'A1234567'}, wrapped=wrapped)
+                self.assertEqual(r.get('decision'), 'ask', (tool, wrapped))
+                self.assertIn('patient data needs his yes', r.get('reason', ''))
+        self.assertFalse(smh._is_patient_write_tool('mcp__outlook-local__patient_lookup'))
+
     def test_mail_rules_that_forward_ask(self):
         self.assertEqual(decide('mcp__Josh_Personal_MCP__mail_rule_create', {'instruction': 'forward bills to a@example.com'})['decision'], 'ask')
         self.assertEqual(decide('mcp__Josh_Personal_MCP__mail_rule_update', {'rule_id': 'r', 'actions': [{'redirect': 'a@health.wa.gov.au'}]})['decision'], 'deny')

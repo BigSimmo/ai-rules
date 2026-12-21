@@ -4023,6 +4023,19 @@ def _log_patient_lookup(tool_name: object) -> None:
         pass
 
 
+_PATIENT_WRITE_TOOL_RE = re.compile(r'patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])', re.I)
+_PATIENT_WRITE_VERB_FIRST_RE = re.compile(r'(?:^|[-_])(?:update|edit|change|modify|write|save|share|send|export|forward|delete|merge)[-_]?patients?(?:[-_]?records?)?(?:$|[-_])', re.I)
+_PATIENT_WRITE_REASON = ("Changing or sharing a patient record always needs Josh's direct yes, every time (hard line: patient data needs his yes). "
+                         'Ask Josh first; show the UMRN only, never a name.')
+
+
+def _is_patient_write_tool(name: object) -> bool:
+    """Mirror of isPatientWriteTool in shared-guard-adapter.mjs: a change or share of a patient record always asks."""
+    base = str(name or '').split('__')[-1]
+    base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
+    return bool(_PATIENT_WRITE_TOOL_RE.search(base) or _PATIENT_WRITE_VERB_FIRST_RE.search(base))
+
+
 def _is_patient_lookup_tool(name: object) -> bool:
     base = str(name or '').split('__')[-1]
     base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
@@ -4189,6 +4202,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     # Core 3 (Josh's hard line: patient data needs his yes): looking up a patient record asks; headless hosts refuse it
     # (_finalize_pre_tool_decision). Mirrors isPatientLookupTool in shared-guard-adapter.mjs.
+    if _is_patient_write_tool(raw_target) or _is_patient_write_tool(target) or _is_patient_write_tool(tool_name):
+        return {'decision': 'ask', 'reason': _PATIENT_WRITE_REASON}
     if _is_patient_lookup_tool(raw_target) or _is_patient_lookup_tool(target) or _is_patient_lookup_tool(tool_name):
         # Josh, 21 Dec 2026 (privacy batch, item 5): a lookup is allowed and logged; HARDSTOPS_STRICT=1 restores asking.
         if _strict():
