@@ -410,6 +410,25 @@ class Tests(unittest.TestCase):
         tail = bot(); tail["body"] = bot()["body"] + '\n<!-- codex-review-state:v1 {"code_review"'
         self.assertEqual(d(mid, selfc + [tail])[0], "skip")
         self.assertNotEqual(d(mid, selfc + [bot()])[0], "skip")
+    def test_review_rounds_counts_verdicts_and_codex_commits(self):
+        comments = [comment(f"REVIEW: CHANGES {SHA}"), comment("REVIEW: APPROVE " + SHA + "\nREVIEWER: grokbot"),
+                    comment("looks fine, REVIEW: APPROVE later"), comment("SELF-REVIEW: PASS " + SHA),
+                    comment(aam.REVIEW_CAP_MARKER + "\nREVIEW: CHANGES quoted")]
+        codex = {"login": aam.CODEX_BOT, "type": "Bot"}
+        reviews = [{"user": codex, "commit_id": "a" * 40}, {"user": codex, "commit_id": "a" * 40},
+                   {"user": codex, "commit_id": "b" * 40}, {"user": {"login": "someone"}, "commit_id": "c" * 40}]
+        self.assertEqual(aam.review_rounds(comments, reviews), 4)
+        self.assertEqual(aam.review_rounds([], []), 0)
+
+    def test_review_cap_note_never_changes_decision(self):
+        note = aam.review_cap_note(5)
+        self.assertTrue(note.startswith(aam.REVIEW_CAP_MARKER))
+        self.assertNotRegex(note, r"(?m)^REVIEW(ER)?: ")
+        many = [comment(f"REVIEW: APPROVE {SHA}") for _ in range(6)] + [comment(note)]
+        files = ["docs/a.md"]
+        self.assertEqual(aam.decide(pr(), files, many, GREEN, {"statuses": []})[0],
+                         aam.decide(pr(), files, many[:1], GREEN, {"statuses": []})[0])
+
 
 if __name__ == "__main__":
     unittest.main()
