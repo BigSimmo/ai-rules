@@ -1,6 +1,6 @@
 name: Agent-approved merge
-# Standing decision 14 Dec 2026 05:38 AWST (docs/STANDING-DECISIONS.md): a separate reviewer agent's
-# `REVIEW: APPROVE <sha>` comment plus green checks lets Actions merge non-protected PRs. Runs the script from
+# Risk-based review (Josh, 21 Dec 2026): high-risk PRs need a separate reviewer agent's `REVIEW: APPROVE <sha>`;
+# low-risk PRs need only the author's `SELF-REVIEW: PASS <full sha>`; both need green checks. Runs the script from
 # the default branch only; PR code is never checked out or executed.
 on:
   issue_comment:
@@ -23,7 +23,8 @@ jobs:
     if: >-
       (github.event_name == 'issue_comment' && github.event.issue.pull_request
         && (contains(github.event.comment.body, 'REVIEW: APPROVE')
-          || contains(github.event.comment.body, 'REVIEWER: APPROVE')))
+          || contains(github.event.comment.body, 'REVIEWER: APPROVE')
+          || contains(github.event.comment.body, 'SELF-REVIEW: PASS')))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         && github.event.workflow_run.event == 'pull_request')
       || github.event_name == 'schedule'

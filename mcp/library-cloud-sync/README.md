@@ -88,3 +88,7 @@ Free each month: 5 million ingestion tokens, 10 GB storage, 1,000 searches of ea
 - `search_everywhere` (edge hub) does not use the copy yet; the gateway tool does.
 
 Tests: `python -I -m pytest mcp/library-cloud-sync` (made-up data only; includes `test_route_matrix.py`).
+
+## Screening rules changed, text did not
+
+A change to `sensitive-patterns.json` (or the script's screening rules) changes the screening fingerprint, so every document is re-screened **locally**. That alone no longer means a re-upload. Each record now also keeps `content_sha`, a hash of what the cloud copy says without its per-run `Synced:` stamp. If a re-screened document still passes with the same text and the same `screening` label, only the record's fingerprint is refreshed (reported as `rescreened_same_outcome_not_resent`; no upload, no cost). If the text changed, the label changed, redaction differs, or the document is now blocked, it is handled exactly as before (re-send, or delete). A record with no `content_sha` is re-sent as before, except a document whose source is provably unchanged (same file stamp, or same catalogue text hash) in skip/off mode, where the old copy was the whole unmasked text.

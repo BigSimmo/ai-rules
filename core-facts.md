@@ -2,7 +2,7 @@
 
 Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
 
-- Git: agents may merge any green PR once review threads are resolved and an independent reviewer approves the exact head; they may deploy within scope, and change live production. Each live change needs a backup, one-step undo and check after (Josh, 19 Dec 2026).
+- Git: merge green PRs once threads are resolved; high-risk PRs (guards, privacy, clinical, keys, approvals, deploys) need an independent `REVIEW: APPROVE`, others the author's `SELF-REVIEW: PASS <sha>` (21 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
 - Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
 - WA Health mail is draft-only (Josh sends); confirm before any email or invite. Never email WA Health IT/privacy/mail management.

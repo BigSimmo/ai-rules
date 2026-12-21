@@ -55,7 +55,11 @@ t('agents are refused the admin key file by hardstops', () => {
 t('helper, ESTOP and approval-key changes are refused; guard, hook and tripwire commands are filed', () => {
   const env2 = { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker-strip-1') };
   for (const c of ['Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs',
-    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP', 'powershell -File C:\\x\\stop-all-agents.ps1 -Release', 'Get-Content C:\\x\\admin-approval.key']) {
+    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP', 'powershell -File C:\\x\\stop-all-agents.ps1 -Release', 'Get-Content C:\\x\\admin-approval.key',
+    'powershell -ExecutionPolicy Bypass -File C:\\Users\\joshs\\ai-rules\\scripts\\admin-broker\\install-admin-broker.ps1',
+    '& .\\scripts\\admin-broker\\install-admin-broker.ps1 -NoChatApprovals', 'Copy-Item C:\\x\\admin-core.mjs C:\\Users\\joshs\\ai-rules\\scripts\\admin-broker\\',
+    'cmd /d /c C:\\x\\run-broker.cmd', 'Remove-Item -Recurse C:\\Users\\joshs\\ai-rules\\scripts\\admin-broker',
+    'Rename-Item C:/Users/joshs/ai-rules/scripts/admin-broker old', 'icacls "C:\\Users\\joshs\\ai-rules\\scripts\\admin-broker" /grant Everyone:F']) {
     assert.equal(m.createRequest(c, { env: env2 }).ok, false, c);
   }
   for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
