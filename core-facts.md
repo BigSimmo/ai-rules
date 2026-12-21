@@ -5,7 +5,7 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - Git: merge green PRs once threads are resolved; high-risk PRs (guards, privacy, clinical, keys, approvals, deploys) need an independent `REVIEW: APPROVE`, others the author's `SELF-REVIEW: PASS <sha>` (21 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
 - Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
-- WA Health mail is draft-only (Josh sends); confirm before any email or invite. Never email WA Health IT/privacy/mail management.
+- WA Health mail is draft-only (Josh sends); confirm before sending email or invites, except replies/invites naming only known contacts. Never email WA Health IT/privacy/mail management.
 - WA Health mail is never saved to Supermemory. Skip Supermemory in private chats.
 - Patient details may go to any of Josh's own AI agents and the AI models on his own accounts (Claude, Codex/OpenAI, Gemini/Google, Grok, Dot, OpenClaw, Hermes, Claude Duet and the rest) for his clinical work, with name+UMRN still masked by the shared filter; they never go to memory services (Supermemory, MiniMax) or public or free tools (Josh, 21 Dec 20:35, widens the 17:53 "own accounts (Anthropic, OpenAI, Google)" wording).
 - One shared content filter on every route masks or refuses only: secrets (passwords, keys, tokens), bank/card numbers, TFN/Medicare/passport numbers, and a UMRN/MRN next to a likely patient name.
@@ -13,8 +13,8 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - A question with no owner answer in 24 hours defaults to the agent's recommended option. Record the choice and undo on the task. Hard lines wait for Josh.
 - Paperclip is the only task ledger (parked work in `Deferred`, lessons in `Lessons`). Crosswalk is retired. Todoist: Josh's work and personal life only (never projects or code); its inbox is the capture inbox, sorted daily. Docs in Notion.
 - Paperclip's cap: AUD 60 a month. Railway alerts at 50/75/90%. MiniMax is the only paid fallback. Give each phase a token and money estimate; stop for a check at 50% over.
-- Never print secrets. Irreversible deletes need Josh's yes; never delete or trash Drive files.
+- Never print secrets. Irreversible deletes need Josh's yes; never delete Drive files (agents may move files they made to the Drive Bin).
 - ESTOP: any agent may set it; only Josh clears it.
-- Never attach to Josh's personal Chrome/Edge profile or port 9222 without his express permission each time.
-- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold messages to Josh.
+- Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
+- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts; replies to Josh are fine.
 - Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).

@@ -1,6 +1,6 @@
 // B3 safety helpers (F99 blast radius, F41 reading-only profile, F133 clinical lane). Zero dependencies beyond the
 // existing patient filter. Pure functions: nothing here writes, sends or blocks by itself. The shared guard adapter
-// calls these in WARN mode by default; enforce is a documented switch (safety-limits.json "mode" or SAFETY_LIMITS_MODE).
+// calls these in WARN mode. Blocking (enforce) is switched on only by changing safety-limits.json "mode" in a reviewed PR, and only on Josh's yes (21 Dec 2026).
 // Reports never contain matched text, only counts, categories and path names the caller already holds.
 import { readFileSync } from 'node:fs';
 import { checkCoreContent } from './patient-filter.mjs';
@@ -9,7 +9,7 @@ export const SAFETY_CONFIG_PATH = new URL('./safety-limits.json', import.meta.ur
 
 const FALLBACK = Object.freeze({
   mode: 'warn',
-  blast_radius: { caps: { files: 50, deletes: 20, messages: 10, repos: 1 }, dry_run_required_over: { files: 50, deletes: 20, messages: 10, repos: 1 } },
+  blast_radius: { caps: { files: 50, deletes: 20, messages: 10, repos: 1 } },
   reading_only_profile: { forbidden_in_same_step: ['merge', 'deploy', 'spend', 'send', 'delete', 'write'], tool_name_patterns: {}, command_patterns: {} },
   clinical_lane: { clinical_path_patterns: [], clinical_text_patterns: [], system_path_patterns: [], system_text_patterns: [] },
 });
@@ -24,8 +24,14 @@ export function loadSafetyConfig(url = SAFETY_CONFIG_PATH) {
 }
 
 // 'warn' (default), 'enforce' or 'off'. Anything unrecognised is warn: a typo can never turn into a block.
+// The environment can only lower the mode (warn/off). `enforce` comes from the reviewed config file alone (on Josh's
+// yes); an env value of enforce is honoured only under the test harness (SHARED_GUARD_TEST=1).
 export function safetyMode(env = process.env, cfg = loadSafetyConfig()) {
-  const raw = String(env.SAFETY_LIMITS_MODE ?? cfg.mode ?? 'warn').trim().toLowerCase();
+  const norm = v => String(v ?? '').trim().toLowerCase();
+  let envMode = env.SAFETY_LIMITS_MODE === undefined ? undefined : norm(env.SAFETY_LIMITS_MODE);
+  // A disallowed env enforce is discarded, so the configured mode still applies (never a silent downgrade).
+  if (envMode === 'enforce' && env.SHARED_GUARD_TEST !== '1') envMode = undefined;
+  const raw = envMode ?? norm(cfg.mode ?? 'warn');
   return raw === 'enforce' || raw === 'off' ? raw : 'warn';
 }
 
@@ -45,9 +51,7 @@ export function assessBlastRadius(plan = {}, { cfg = loadSafetyConfig(), mode = 
     }
   }
   const decision = !over.length ? 'allow' : needs ? 'needs-approval' : 'warn';
-  const dry = { ...FALLBACK.blast_radius.dry_run_required_over, ...(cfg.blast_radius?.dry_run_required_over ?? {}) };
-  const dryRunFirst = ['files', 'deletes', 'messages', 'repos'].some(k => count(plan[k]) > dry[k]);
-  return { decision, over, dryRunFirst, reason: over.length ? `Blast radius: ${over.map(o => `${o.metric} ${o.planned} > cap ${o.cap}`).join(', ')}. ${dryRunFirst ? 'Dry-run on a copy first (scripts/dry_run_copy.mjs), then a second step or approval.' : ''}`.trim() : '' };
+  return { decision, over, reason: over.length ? `Blast radius: ${over.map(o => `${o.metric} ${o.planned} > cap ${o.cap}`).join(', ')}. A dry run on a copy (scripts/dry_run_copy.mjs) is optional.` : '' };
 }
 
 const re = (p, f = 'i') => { try { return new RegExp(p, f); } catch { return null; } };
