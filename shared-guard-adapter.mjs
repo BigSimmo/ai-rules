@@ -2109,7 +2109,19 @@ export function isPatientLookupTool(toolName) {
 // Josh's yes is recorded by his approval route (recordLookupJobGrant, or scripts/record-guard-approval.mjs) in guard state under
 // the Hermes run folder, which agents can read but never write. A grant covers read-only lookups for that job id only, and expires.
 // Changing or sharing a patient record (isPatientWriteTool) is never covered. HARDSTOPS_STRICT=1 restores asking on every lookup.
-const PATIENT_WRITE_TOOL_RE = /patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])/i;
+// Local log line for an allowed patient lookup: tool name, time and host only. Never the query text or patient details. Best effort.
+export function logPatientLookup(toolName) {
+  const name = String(toolName ?? '').replace(/[^\w.:@-]/g, '_').slice(0, 120);
+  const line = `${new Date().toISOString()} ${HOST} patient-lookup-allowed ${name}\n`;
+  for (const target of defaultLogTargets()) {
+    try {
+      mkdirSync(path.dirname(target), { recursive: true });
+      appendFileSync(target, line);
+      return;
+    } catch { /* try next target */ }
+  }
+}
+const PATIENT_WRITE_TOOL_RE =/patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])/i;
 export function isPatientWriteTool(toolName) {
   const base = String(toolName ?? '').split('__').at(-1).replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return PATIENT_WRITE_TOOL_RE.test(base) || /(?:^|[-_])(?:update|edit|change|modify|write|save|share|send|export|forward|delete|merge)[-_]?patients?(?:[-_]?records?)?(?:$|[-_])/i.test(base);
@@ -2289,7 +2301,13 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
   // gateway, outlook-local patient_lookup, any other *patient_lookup* tool) asks; a host that cannot ask refuses with the reason.
   // G13: a change or share of a patient record always asks; a read-only lookup passes when Josh's one yes covers this job.
   if (isPatientWriteTool(toolName)) return askOrDeny(PATIENT_WRITE_REASON);
-  if (isPatientLookupTool(toolName) && !lookupJobGranted(mcpPayload)) return askOrDeny(PATIENT_LOOKUP_REASON);
+  // Josh, 21 Dec 2026 (privacy batch, item 5): a read-only patient lookup is allowed without asking and each call is logged locally
+  // (time, host, tool name only: never the query or patient details). HARDSTOPS_STRICT=1 restores asking.
+  if (isPatientLookupTool(toolName)) {
+    if (strictHardstops() && !lookupJobGranted(mcpPayload)) return askOrDeny(PATIENT_LOOKUP_REASON);
+    logPatientLookup(toolName);
+    return { decision: 'allow' };
+  }
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
     if (target === 'secrets') {

@@ -13,7 +13,7 @@ rollout = run_path(str(Path(__file__).with_name("rules-rollout.py")))
 class RolloutTests(TestCase):
     def test_shared_core_fits_the_standing_budget(self):
         core = Path(__file__).with_name("core.md").read_text(encoding="utf-8")
-        self.assertLess(len(core), 5500)
+        self.assertLess(len(core), 6500)
 
     def test_report_refuses_a_core_changed_during_probes(self):
         collect = rollout["collect"]

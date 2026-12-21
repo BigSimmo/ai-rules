@@ -53,7 +53,8 @@ NOTE_ROUND_RE = re.compile(r"round [1-9][0-9]?")
 # Hold detection (fail closed). After _normalise(), a line that is not a clean approval line is a hold when it starts
 # with `review:` (any spacing, any case, any text after it); starts with `reviewer: approve...` followed by a sha
 # (a malformed or conditional approval); starts with `request(ed) changes` / `changes requested`; or contains
-# `review(er): (request) changes` anywhere. A `REVIEWER: <name>` line, with or without trailing text, is not a hold.
+# `review(er): (request) changes` anywhere. A bare `REVIEWER: <name>` line is not a hold; trailing remarks still are
+# if they themselves read as CHANGES or a conditional approval.
 HOLD_START_RE = re.compile(
     r"^(?:review\s*:|reviewer\s*:\s*approv\w*\b.*?(?<![0-9a-z])[0-9a-f]{6}|"
     r"(?:request(?:ed|ing)?\s+changes|changes\s+requested)\b)")
@@ -90,6 +91,19 @@ NOT_REVIEWER_NAMES = frozenset({
 # Raw HTML blocks whose content GitHub does not show as plain text (CommonMark HTML block type 1).
 RAW_HTML_RE = re.compile(r"^ {0,3}<(script|pre|style|textarea)(?:[\s>]|$)")
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# The BigSimmo agents GitHub App posts the codex agent's reviews; GitHub reports it as CONTRIBUTOR, so the
+# association test alone ignores it. This one exact login counts as a trusted reviewer (every other untrusted
+# association or login stays ignored). It is a reviewer only: it is never the PR author's own agent.
+TRUSTED_REVIEWER_BOTS = frozenset({"bigsimmo-agents[bot]"})
+
+
+def trusted_commenter(c: dict) -> bool:
+    """A comment from a trusted association, or from the one trusted agents App (exact login, type Bot)."""
+    if c.get("author_association") in TRUSTED_ASSOCIATIONS:
+        return True
+    user = c.get("user") or {}
+    return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
+            and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
@@ -110,20 +124,39 @@ PROTECTED_NAMES = frozenset({
     "agent_approved_merge.py", "test-agent-approved-merge.py", "check-rules-approval.py",
     "estate_ledger.py", "STANDING-DECISIONS.md", "AGENT-CONTRACT.md",
 })
-PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
+PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")  # whole path tokens, see path_has_word
 # Risk-based review (Josh, 21 Dec 2026 17:09 AWST: "only require a review for high risk PRs to prevent this
-# backlog"). A PR is high risk when it touches any protected path above, or a path naming one of these areas:
-# privacy and patient data, clinical content, keys and secrets, approvals and deploys. High-risk PRs still need an
-# independent `REVIEW: APPROVE <sha>`; every other PR may merge on green checks plus its author's own
-# `SELF-REVIEW: PASS <sha>`. Matched as a substring of the lower-cased path (fail closed: false positives only add
-# a review).
+# backlog"; narrowed 21 Dec 2026 22:22 AWST, friction item 22). A PR is high risk when it touches a protected path
+# above, or a path naming the real safety surface: guards and hard stops, ESTOP, the patient filter and PHI
+# redaction, secrets and keys, approval files and signers, hooks registered in HOOKS.md, core rule text, workflows
+# and this merge bot. Words match WHOLE path tokens (split on / . _ -), plus a plural "s", never loose substrings,
+# so token-habits.md, deploy-steps.md, send-to-local, gateway or policy docs are ordinary. Fail closed only inside
+# this list. High-risk PRs need an independent `REVIEW: APPROVE <sha>` (or Codex-clean + self-review, or owner
+# override + self-review); every other PR merges on green checks and resolved threads.
 HIGH_RISK_WORDS = (
-    "phi", "patient", "clinical", "privacy", "redact", "sensitive", "secret", "credential", "token", "onepassword",
-    "agentvault", "signer", "approv", "deploy", "release", "permission", "safety", "auth", "hard-line", "hardline",
-    "mail-", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
+    "phi", "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault", "signer",
+    "approve", "approval", "approver", "owner-approval", "hard-line", "hardline", "hard-stop", "hardstop", "emergency-stop",
+    "estop", "guard", "guard-proxy", "privacy", "clinical",
 )
-# Path segments (split on / . _ -) that mark key material without catching words like "monkey" or "keyboard".
+# Path segments that mark key material without catching words like "monkey" or "keyboard".
 HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
+HIGH_RISK_BASENAMES = frozenset({"core.md", "global-rules.md", "hard-lines.md", "agent-contract.md", "protected.json"})
+_TOKEN_SPLIT_RE = re.compile(r"[/._-]+")
+
+
+def path_tokens(path: str) -> list[str]:
+    return [t for t in _TOKEN_SPLIT_RE.split(path.lower()) if t]
+
+
+def path_has_word(path: str, words, tokens: list[str] | None = None) -> bool:
+    """True when any word (a dash-joined phrase) equals consecutive whole path tokens, optionally plural."""
+    tokens = path_tokens(path) if tokens is None else tokens
+    for word in words:
+        parts = word.lower().split("-")
+        for i in range(len(tokens) - len(parts) + 1):
+            if all(tokens[i + j] in (parts[j], parts[j] + "s") for j in range(len(parts))):
+                return True
+    return False
 
 
 def _load(name: str, rel: str):
@@ -142,7 +175,7 @@ def protected_paths(files: list[str]) -> list[str]:
         low = f.lower()
         base = f.rsplit("/", 1)[-1]
         if (f.startswith(PROTECTED_PREFIXES) or base in PROTECTED_NAMES
-                or any(w in low for w in PROTECTED_WORDS)):
+                or path_has_word(f, PROTECTED_WORDS)):
             hit.add(f)
     try:
         ledger = _load("estate_ledger", "ledger/estate_ledger.py")
@@ -154,11 +187,11 @@ def protected_paths(files: list[str]) -> list[str]:
 
 
 def high_risk_paths(files: list[str]) -> list[str]:
-    """Every changed path that needs an independent reviewer: protected_paths() plus HIGH_RISK_WORDS/SEGMENTS."""
+    """Every changed path that needs a review: protected_paths() plus whole-token HIGH_RISK_WORDS/SEGMENTS."""
     hit = set(protected_paths(files))
     for f in files:
-        low = f.lower()
-        if any(w in low for w in HIGH_RISK_WORDS) or HIGH_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        if (f.lower().rsplit("/", 1)[-1] in HIGH_RISK_BASENAMES or path_has_word(f, HIGH_RISK_WORDS)
+                or HIGH_RISK_SEGMENTS & set(path_tokens(f))):
             hit.add(f)
     return sorted(hit)
 
@@ -170,16 +203,17 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top\b.*$", re.I)
 # Two levels (Josh, 21 Dec 2026 18:02 AWST card "Two levels"): the top level always needs a reviewer agent's
 # REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
 # plus the author's self-review.
-TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
-                  "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
-                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
-                  "emergency-stop", "hardstop", "hard-stop",
+TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line", "hardline", "phi",
+                  "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault",
+                  "signer", "approve", "approval", "approver", "owner-approval", "guard-proxy",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
+# The canonical patient-filter/secret pattern spec loaded by patient-filter.mjs and patient_filter.py.
+TOP_RISK_BASENAMES = frozenset({"sensitive-patterns.json", "protected.json"})  # protected.json = pc-monitor protected-target list
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
-TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
+TOP_RISK_CODE_WORDS = ("guard", "protect")  # registered hooks are matched by name via HOOKS.md
 DOC_SUFFIXES = (".md", ".txt", ".rst")
 CODEX_BOT = "chatgpt-codex-connector[bot]"
 # Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
@@ -187,6 +221,7 @@ CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
 
 
 HOOK_REGISTRY = "HOOKS.md"
+HOOK_DIRS = (".githooks/", "hooks-src/", "hooks-samples/", ".claude/hooks/", ".codex/hooks/")
 _HOOK_FILE_RE = re.compile(r"[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|py|ps1|sh)\b")
 
 
@@ -205,18 +240,18 @@ def registered_hook_names() -> set[str]:
 
 
 def top_risk_paths(files: list[str]) -> list[str]:
-    """Changed paths at the top level: ESTOP, patient filter/privacy, keys/secrets, clinical, deploy, hard lines."""
+    """Changed paths at the top level: ESTOP, hard stops, patient filter/PHI, keys/secrets, guard code, hooks, hard lines."""
     hit = []
     hooks = registered_hook_names()
     for f in files:
         low = f.lower()
-        dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
         base = low.rsplit("/", 1)[-1]
-        if low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES)):
+        if (low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES))
+                or (low.startswith(HOOK_DIRS) and not low.endswith(DOC_SUFFIXES))):
             hit.append(f)
             continue
-        code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
-        if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+        code_guard = not low.endswith(DOC_SUFFIXES) and path_has_word(f, TOP_RISK_CODE_WORDS)
+        if code_guard or base in TOP_RISK_BASENAMES or path_has_word(f, TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(path_tokens(f)):
             hit.append(f)
     return sorted(hit)
 
@@ -293,6 +328,35 @@ def declared_high_risk(body: str, comments: list[dict]) -> bool:
     return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
                and any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(c.get("body") or ""))
                for c in comments)
+
+
+# Owner override (Josh, 21 Dec 2026 20:39 AWST: "I can override to agent review if i state in the chat"). When Josh
+# says in his Claude chat that a named PR may skip the outside agent review, the author agent records it on the PR as a
+# column-0 `OWNER-OVERRIDE: <full head sha>` line with a `JOSH-WORDS: "<his exact words>" (<date time> AWST)` line in
+# the same comment. It replaces only the agent review: green checks, the author's own self-review and resolved threads
+# are still required, and a standing REVIEW: CHANGES still blocks. Never write one without Josh's own words.
+OWNER_OVERRIDE_RE = re.compile(r"^OWNER-OVERRIDE: ([0-9a-fA-F]{40})$")
+JOSH_WORDS_RE = re.compile(
+    r'^JOSH-WORDS: "[^"]{3,}" \((?:.+AWST|https://claude\.ai/[^\s()]+)\)$')  # a time, or a link to his chat message
+
+
+def owner_override_for_head(comments: list[dict], head: str, author: str | None) -> bool:
+    """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words."""
+    if not author or not head:
+        return False
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        if ((c.get("user") or {}).get("login") or "").lower() != author.lower():
+            continue
+        lines = visible_lines(c.get("body") or "")
+        if not any(JOSH_WORDS_RE.fullmatch(line) for line in lines):
+            continue
+        for line in lines:
+            m = OWNER_OVERRIDE_RE.fullmatch(line)
+            if m and m.group(1).lower() == head.lower():
+                return True
+    return False
 
 
 def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
@@ -530,9 +594,10 @@ def review_state(comments: list[dict], head: str, author: str | None,
     Eligible: a different login than the PR author; or, on the same (shared agent) login, the PR declares its author
     agent, the comment declares a REVIEWER, and the two names differ.
     """
+    heads = [head] if isinstance(head, str) else list(head)
     latest: dict[tuple[str, str | None], str] = {}
     for c in comments:
-        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+        if not trusted_commenter(c):
             continue
         user = c.get("user") or {}
         if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
@@ -541,14 +606,16 @@ def review_state(comments: list[dict], head: str, author: str | None,
         login = (user.get("login") or "").lower()
         reviewer = declared_reviewer(body)
         key = (login, reviewer)
-        if holds_for_head(body, head):
+        if any(holds_for_head(body, h) for h in heads):
             latest[key] = "changes"
             continue
-        if not any(sha_matches(sha, head) for sha in parse_approvals(body)):
+        if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in heads):
             continue
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
                 continue  # self-approval: ignored, and it never clears anyone's CHANGES
+        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
+            continue  # the shared agents App must name a REVIEWER, and never its own agent
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
         return "changes"
@@ -581,9 +648,15 @@ def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
-def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict) -> tuple[str, str]:
-    """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline."""
+def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict,
+           same_diff: tuple[str, ...] | list[str] = ()) -> tuple[str, str]:
+    """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline.
+
+    same_diff: earlier heads whose PR diff against the current base is byte-for-byte the same (see same_diff_heads).
+    Their verdicts (approvals, self-reviews and holds) count as if posted for the current head; Codex states do not.
+    """
     head = (pr.get("head") or {}).get("sha", "")
+    heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
     if pr.get("state") != "open":
         return "skip", "PR not open"
     if pr.get("draft"):
@@ -594,7 +667,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", f"label {HOLD_LABEL} present"
     if not (pr.get("user") or {}).get("login"):
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    state = review_state(comments, head, (pr.get("user") or {}).get("login"),
+    state = review_state(comments, heads, (pr.get("user") or {}).get("login"),
                          declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
     if state == "changes":
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
@@ -611,21 +684,24 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if risky:
         if state == "approved":
             verdict = "REVIEW: APPROVE"
+        elif (any(owner_override_for_head(comments, h, author) for h in heads)
+              and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
+            verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha")
-        elif codex_clean_for_head(comments, head) and self_reviewed_for_head(comments, head, author, author_agent):
+        # A Codex state never carries over (its security review is per head): only the exact head's clean state counts.
+        elif (codex_clean_for_head(comments, head)
+              and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"
         else:
             return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
                             + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
                             "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
-        # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
-        if not self_reviewed_for_head(comments, head, author, author_agent):
-            return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
-                            "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
-        verdict = "SELF-REVIEW: PASS"
+        # Low risk (Josh, 21 Dec 2026 22:22 AWST, friction item 23): green checks and resolved threads are enough. A
+        # standing REVIEW: CHANGES was already handled above; no SELF-REVIEW line is needed.
+        verdict = "LOW-RISK: green checks"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
     # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
@@ -666,6 +742,76 @@ def review_cap_note(rounds: int) -> str:
             "PR without further pushes here. This note only flags; it does not change whether the PR merges.")
 
 
+# Carry-over (Josh, 21 Dec 2026 21:00 AWST: "fix the issue that means push needs a fresh approval... this is causing
+# repeated cycles"). A verdict for an earlier head S counts at the current head H when the PR's diff against the
+# current base is identical at both: same files, status, resulting blob and patch text. An identical patch plus an
+# identical result means an identical starting text, so what was reviewed is exactly what would merge. A missing patch
+# (binary or huge file), 300+ files or any API error fails closed to exact-head only. Holds carry over too.
+def diff_signature(files) -> str | None:
+    if not isinstance(files, list) or len(files) >= 300:
+        return None
+    rows = []
+    for f in files:
+        if not isinstance(f.get("patch"), str) and f.get("status") not in ("removed", "renamed"):
+            return None
+        rows.append("\0".join([f.get("filename") or "", f.get("previous_filename") or "", f.get("status") or "",
+                                f.get("sha") or "", f.get("patch") or ""]))
+    return "\1".join(sorted(rows))
+
+
+def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
+    """Full shas named by trusted verdict lines (approvals, self-reviews, holds) and trusted formal reviews."""
+    out: list[str] = []
+    def add(sha):
+        sha = (sha or "").lower()
+        if re.fullmatch(r"[0-9a-f]{40}", sha) and sha not in out:
+            out.append(sha)
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        body = c.get("body") or ""
+        for sha in parse_approvals(body):
+            add(sha)
+        for line in visible_lines(body):
+            m = SELF_REVIEW_RE.fullmatch(line) or OWNER_OVERRIDE_RE.fullmatch(line)
+            if m:
+                add(m.group(1))
+        for line in hold_lines(body):
+            for t in HEX_TOKEN_RE.findall(_normalise(line)):
+                add(t)
+    for r in reviews or []:
+        if r.get("author_association") in TRUSTED_ASSOCIATIONS:
+            add(r.get("commit_id"))
+    return out
+
+
+def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:
+    """Cited shas (at most the last 10) whose diff vs base equals the head's. compare(sha) -> files list or raises.
+
+    Any failed or unreadable compare returns [] (no carry-over at all), so a hold can never be dropped selectively.
+    """
+    def sig(sha):
+        try:
+            return diff_signature(compare(sha))
+        except Exception:  # noqa: BLE001 - any API error leaves the sha out (fail closed)
+            return None
+    head = (head or "").lower()
+    cands = [s for s in cited if s != head][-10:]
+    if not head or not base or not cands:
+        return []
+    want = sig(head)
+    if not want:
+        return []
+    out = []
+    for s in cands:
+        got = sig(s)
+        if got is None:
+            return []  # an inconclusive compare disables carry-over entirely: it might hide a hold on that sha
+        if got == want:
+            out.append(s)
+    return out
+
+
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
 def _call(method: str, path: str, token: str, body: dict | None = None):
@@ -701,9 +847,15 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     comments = _paged(f"/repos/{repo}/issues/{number}/comments", token)
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
-    action, detail = decide(pr, files, comments, runs, statuses)
+    reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
+    base = (pr.get("base") or {}).get("sha", "")
+    same = same_diff_heads(head, base, cited_shas(comments, reviews),
+                           lambda sha: _call("GET", f"/repos/{repo}/compare/{base}...{sha}", token).get("files"))
+    if same:
+        print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")
+    action, detail = decide(pr, files, comments, runs, statuses, same)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
-    rounds = review_rounds(comments, _paged(f"/repos/{repo}/pulls/{number}/reviews", token))
+    rounds = review_rounds(comments, reviews)
     flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
         REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
     if flag:

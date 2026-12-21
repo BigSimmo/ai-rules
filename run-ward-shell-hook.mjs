@@ -183,10 +183,14 @@ async function main() {
       // Core 1/5/7: a tool that runs a command elsewhere (SSH run_command, Sprites exec, Composio remote bash/workbench, browser-use
       // exec) gets the local shell's deletion guard and the hardstops (push to main, force-push, secret print, protected delete),
       // including the command a nested `ssh` / `gcloud ... ssh --command` runs.
-      const { isPatientLookupTool, isPatientWriteTool, lookupJobGranted, PATIENT_LOOKUP_REASON, PATIENT_WRITE_REASON, commandFromInput, nestedRemoteCommands } = await import("./shared-guard-adapter.mjs");
+      const { isPatientLookupTool, isPatientWriteTool, lookupJobGranted, logPatientLookup, strictHardstops, PATIENT_LOOKUP_REASON, PATIENT_WRITE_REASON, commandFromInput, nestedRemoteCommands } = await import("./shared-guard-adapter.mjs");
       // G13: a change or share always asks; a read-only lookup passes under Josh's one yes for this job (HARDSTOPS_STRICT=1 undoes it).
       if (isPatientWriteTool(toolName) && check(gate(PATIENT_WRITE_REASON))) return;
-      if (isPatientLookupTool(toolName) && !lookupJobGranted(payload) && check(gate(PATIENT_LOOKUP_REASON))) return;
+      // 21 Dec 2026 (privacy batch, item 5): a lookup is allowed and logged (tool name only); HARDSTOPS_STRICT=1 restores asking.
+      if (isPatientLookupTool(toolName)) {
+        if (strictHardstops() && !lookupJobGranted(payload) && check(gate(PATIENT_LOOKUP_REASON))) return;
+        if (!strictHardstops()) logPatientLookup(toolName);
+      }
       const remoteCmd = commandFromInput(cmdInput);
       if (remoteCmd) {
         const shaped = JSON.stringify({ ...(payload ?? {}), tool_name: "Bash", tool_input: { command: remoteCmd } });

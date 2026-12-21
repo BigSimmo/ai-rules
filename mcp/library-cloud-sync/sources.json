@@ -1,5 +1,6 @@
 {
   "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document except the clinical RAG catalogue, where Josh's Drive folder decides (14 Dec 2026). Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
+  "_freeze": "ONLY JOSH ADDS (Josh, 21 Dec 2026 21:57-21:59 AWST): the cloud copy keeps what it holds now; a document reaches it only if Josh puts it in RAG\\_Inbox, uploads it on the dashboard, or tells an agent to send that file. No automatic drops into RAG\\_Inbox; never enable a source, relabel or re-bucket a document to admit it. See README.",
   "route": "private",
   "_route_note": "josh-private-library serves the private route only (Decision 2A, 19 Dec 2026).",
   "cloud_grants": {
@@ -15,6 +16,10 @@
       "source": "library",
       "kind": "folder",
       "root": "G:\\My Drive\\Health WA\\Library",
+   "exclude": [
+    "_moved-from-RAG-inbox-20261221",
+    "_moved-from-RAG-inbox-20261221/*"
+   ],
       "_note": "Non-patient WA Health documents filed from mail by mail_drive_docs.py. ON: Josh chose option 1 (14 Dec 2026 02:01 AWST, full clinical library + Health WA Library). The patient filter still screens every document.",
       "enabled": false,
       "_disabled_note": "OFF (Josh, 21 Dec 2026 17:06 AWST decision card 'Yes, inbox only'): documents reach the cloud only through G:\\My Drive\\RAG\\_Inbox -> intake -> release gate -> catalogue."

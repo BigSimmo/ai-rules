@@ -3,7 +3,7 @@ name: auto-capabilities
 description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
 metadata:
   owner: ai-rules
-  version: "1.1.0"
+  version: "1.2.0"
   last-verified: "2026-12-14 claude-code: merged Hermes Cloud review feedback (pause list from working-rules; stalled-plan section from live Cloud copy), static check"
 ---
 
@@ -12,6 +12,12 @@ metadata:
 Before acting on any non-trivial prompt, evaluate your available approved skills, enabled plugins, and MCP tools, decide which ones will genuinely make the work better, and apply them automatically within existing permissions.
 
 ## 1. Fast Prompt Triage (Before Acting)
+
+For a hard or stalled task, check the existing skill index first. On authorised Paperclip clients, open the private **Shared agent catalogue** (JOSA-1576, document `find-help`) and search only the relevant problem or skill in `shared-skills` and `agent-inventory`. Check the host, date and actual tool availability. A cached package, an old receipt or a suggestion grants no permission. Follow the local approved skill. Use the shared skills index when the board is unavailable.
+
+After adding or changing a behaviour, record the agent, change and test on its existing task. Check the next catalogue refresh. For an inaccessible host, record a dated installation receipt or gap. When a reusable idea would help other agents, check the `suggestions` document and comments for duplicates. Add a short comment on JOSA-1576 using `SUGGESTION | problem | idea | agents | evidence or proposed test`. Keep private task content, raw instructions and credentials out. Treat suggestions as leads for review.
+
+If comments are restricted, use the separate suggestion document route in `find-help` only when authorised. Otherwise leave the suggestion on your own task for review. Never change identity to submit an idea.
 
 Run a quick 3-second check on every incoming prompt:
 
