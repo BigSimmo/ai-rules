@@ -136,8 +136,9 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(aam.declared_reviewer(f"REVIEWER: {name}"))
                 self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: {name}")), "skip")
         self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet-gate-reviewer"), "claude-duet-gate-reviewer")
-        # A REVIEWER line with free text after the name declares nothing, and does not block either.
-        self.assertIsNone(aam.declared_reviewer("REVIEWER: claude-duet (independent; did not author this PR)"))
+        # Trailing text after the reviewer name is ignored; the line still declares the name and does not block.
+        self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet (independent; did not author this PR)"),
+                         "claude-duet")
         self.assertEqual(d([comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-duet (independent)",
                                     login="second-reviewer")]), "merge")
 
@@ -498,6 +499,74 @@ class Tests(unittest.TestCase):
                    {"user": codex, "commit_id": "b" * 40}, {"user": {"login": "someone"}, "commit_id": "c" * 40}]
         self.assertEqual(aam.review_rounds(comments, reviews), 4)
         self.assertEqual(aam.review_rounds([], []), 0)
+        self.assertEqual(aam.review_rounds([comment(f"review: approve {SHA}")], []), 1)
+
+    def test_marker_case_and_trailing_text(self):
+        """JOSA-1589 #1: lowercase markers and trailing text on the marker line must still parse."""
+        own = lambda body: comment(body, login="BigSimmo")
+        # AUTHOR-AGENT / REVIEWER: any case, trailing text after the name.
+        self.assertEqual(aam.declared_agent("author-agent: GrokBot (opened this PR)", aam.AUTHOR_AGENT_RE), "grokbot")
+        self.assertEqual(aam.declared_agent("Author-Agent: claude-cli", aam.AUTHOR_AGENT_RE), "claude-cli")
+        self.assertEqual(aam.declared_reviewer("reviewer: Claude-Duet (independent)"), "claude-duet")
+        self.assertEqual(aam.declared_reviewer("REVIEWER: claude-duet extra remarks"), "claude-duet")
+        self.assertIsNone(aam.declared_reviewer("reviewer: approve"))
+        # Lowercase declarations still parse. A different login counts; the same login never does (PR #746).
+        p = pr(body="author-agent: codex (author)")
+        self.assertEqual(aam.decide(p, ["core.md"],
+                                    [comment(f"review: approve {SHA}\nreviewer: claude (gate)",
+                                             login="second-reviewer")], GREEN, {})[0], "merge")
+        self.assertEqual(aam.decide(p, ["core.md"],
+                                    [own(f"review: approve {SHA}\nreviewer: claude (gate)")], GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(p, ["core.md"],
+                                    [own(f"REVIEW: APPROVE {SHA}\nREVIEWER: codex (same agent)")], GREEN, {})[0], "skip")
+        by_agents = pr(user={"login": AGENTS}, body="author-agent: codex (author)")
+        self.assertEqual(aam.decide(by_agents, ["core.md"],
+                                    [app(f"review: approve {SHA}\nreviewer: claude (gate)")], GREEN, {})[0], "merge")
+        # RISK: high / RISK: top: already case-insensitive; trailing text must still raise the level.
+        self.assertTrue(aam.declared_high_risk("risk: high - merge gate change", []))
+        self.assertTrue(aam.declared_high_risk("Risk: High (declared)", []))
+        self.assertFalse(aam.declared_high_risk("RISK: highlight this", []))
+        self.assertTrue(aam.declared_top_risk("risk: top because ESTOP", []))
+        ap = pr(body="AUTHOR-AGENT: claude-cli\nrisk: high (merge gate)\n")
+        selfc = [own(f"self-review: pass {SHA} (verified)\nreviewer: claude-cli")]
+        self.assertEqual(aam.decide(ap, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(ap, ["docs/a.md"], OKC, GREEN, {}), ("merge", "REVIEW: APPROVE"))
+        tp = pr(body="author-agent: claude-cli\nRISK: top (estop)\n")
+        self.assertEqual(aam.decide(tp, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
+        # SELF-REVIEW: case-insensitive; allow-listed notes count; any other suffix does not.
+        # Low-risk PRs no longer need a self-review (item 23), so these checks call the parser directly.
+        self.assertTrue(aam.self_reviewed_for_head(
+            [own(f"Self-Review: Pass {SHA} (verified)\nReviewer: claude-cli")], SHA, "BigSimmo", "claude-cli"))
+        for suffix in (" once CI is green", " (but fix the failing test first)", " (do not merge)",
+                       " checked by author", " if ok"):
+            with self.subTest(suffix=suffix):
+                self.assertFalse(aam.self_reviewed_for_head(
+                    [own(f"SELF-REVIEW: PASS {SHA}{suffix}\nREVIEWER: claude-cli")], SHA, "BigSimmo", "claude-cli"))
+        # REVIEW: APPROVE / CHANGES: case-insensitive. Allow-listed notes still approve; conditions and CHANGES hold.
+        self.assertEqual(aam.parse_approval(f"review: approve {SHA}"), SHA)
+        self.assertEqual(aam.parse_approval(f"Review: Approve {SHA} (Verified)"), SHA)
+        self.assertIsNone(aam.parse_approval(f"review: approve {SHA} once CI is green"))
+        self.assertTrue(aam.holds_for_head(f"review: approve {SHA} once CI is green", SHA))
+        self.assertTrue(aam.holds_for_head(f"review: changes {SHA} see notes", SHA))
+        approve = comment(f"REVIEW: APPROVE {SHA}", login="second-reviewer")
+        self.assertEqual(aam.review_state([approve, comment(f"review: changes {SHA}")], SHA, "BigSimmo"), "changes")
+        self.assertEqual(aam.decide(pr(), ["core.md"],
+                                    [comment(f"review: approve {SHA} once CI is green", login="second-reviewer")],
+                                    GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(pr(), ["core.md"],
+                                    [comment(f"review: approve {SHA}", login="second-reviewer")],
+                                    GREEN, {})[0], "merge")
+        # Trailing text on a REVIEWER line still declares the name, but must not hide a CHANGES verdict
+        # or a conditional approval.
+        hold = f"REVIEWER: claude REVIEW: CHANGES {SHA}"
+        self.assertEqual(aam.declared_reviewer(hold), "claude")
+        self.assertTrue(aam.holds_for_head(hold, SHA))
+        self.assertEqual(aam.review_state([approve, comment(hold)], SHA, "BigSimmo"), "changes")
+        cond = f"REVIEW: APPROVE {SHA}\nREVIEWER: claude REVIEW: APPROVE {SHA} once CI is green"
+        self.assertEqual(aam.declared_reviewer(cond), "claude")
+        self.assertTrue(aam.holds_for_head(cond, SHA))
+        self.assertEqual(aam.decide(pr(body="AUTHOR-AGENT: codex"), ["core.md"],
+                                    [comment(cond, login="BigSimmo")], GREEN, {})[0], "skip")
 
     def test_josh_words_may_link_his_chat_message(self):
         """Item 27: JOSH-WORDS carries an AWST time or a claude.ai link to his message."""

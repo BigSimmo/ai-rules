@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from repository_rule_targets import run, BEGIN, END, PROJECT_BEGIN, PROJECT_END
+from repository_rule_targets import run, BEGIN, END, PROJECT_BEGIN, PROJECT_END, POINTER_MAX_BYTES
 
 
 class RepositoryRulesTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class RepositoryRulesTests(unittest.TestCase):
         self.repo.mkdir()
         (self.repo/'docs/agents').mkdir(parents=True)
         (self.root/'public').mkdir()
-        self.core = b'synthetic public rules\n'
+        self.core = b'# Shared working rules\n\nSee ai-rules core.md for shared rules.\n'
         self.memory = b'synthetic context guidance\n'
         self.agents = b'owner prefix\n'+BEGIN+b'\n'+self.core+END+b'\nowner suffix\n'
         (self.root/'public/shared-working-rules.md').write_bytes(self.core)
@@ -150,6 +150,28 @@ class RepositoryRulesTests(unittest.TestCase):
             self.save()
             with self.assertRaisesRegex(ValueError, 'prior-output'):
                 self.check(False)
+
+    def test_replaces_legacy_full_copy_with_short_pointer_preserving_markers(self):
+        target = self.repo / 'AGENTS.md'
+        legacy = b'# Shared working rules\n\n' + (b'1. Legacy copied rule text.\n' * 120)
+        target.write_bytes(b'owner prefix\n' + BEGIN + b'\n' + legacy + END + b'\nowner suffix\n')
+        self.assertEqual(self.check(True), 1)
+        self.assertEqual(self.check(False), 0)
+        self.assertEqual(target.read_bytes(), self.agents)
+        self.assertEqual(self.check(True), 0)
+
+    def test_rejects_full_copy_or_non_pointer_source(self):
+        target = self.repo / 'AGENTS.md'
+        before = target.read_bytes()
+        for bad, pattern in [
+            (b'# Shared working rules\n\nSee ai-rules core.md.\n' + (b'x' * POINTER_MAX_BYTES), 'short pointer'),
+            (b'synthetic rules without target reference\n', 'point to ai-rules core.md'),
+        ]:
+            (self.root / 'public/shared-working-rules.md').write_bytes(bad)
+            for check in (True, False):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    self.check(check)
+            self.assertEqual(target.read_bytes(), before)
 
 
 if __name__ == '__main__':

@@ -9,6 +9,15 @@ on:
   schedule:
     - cron: "17 3 * * *"   # 11:17 AWST daily
   workflow_dispatch:
+  # Merges made by the merge bot use GITHUB_TOKEN, which never fires `push`, so without this the merged
+  # commit gets no `cloud-rules/manifest` status and cloud hosts refuse to install it (21 Dec 2026, c86e6365).
+  # workflow_run runs on the default branch's latest commit, so the status lands on the new main head.
+  workflow_run:
+    workflows: ["Agent-approved merge"]
+    types: [completed]
+concurrency:
+  group: cloud-rules-freshness-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
   statuses: write
