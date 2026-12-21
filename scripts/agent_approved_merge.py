@@ -290,6 +290,34 @@ def declared_high_risk(body: str, comments: list[dict]) -> bool:
                for c in comments)
 
 
+# Owner override (Josh, 21 Dec 2026 20:39 AWST: "I can override to agent review if i state in the chat"). When Josh
+# says in his Claude chat that a named PR may skip the outside agent review, the author agent records it on the PR as a
+# column-0 `OWNER-OVERRIDE: <full head sha>` line with a `JOSH-WORDS: "<his exact words>" (<date time> AWST)` line in
+# the same comment. It replaces only the agent review: green checks, the author's own self-review and resolved threads
+# are still required, and a standing REVIEW: CHANGES still blocks. Never write one without Josh's own words.
+OWNER_OVERRIDE_RE = re.compile(r"^OWNER-OVERRIDE: ([0-9a-fA-F]{40})$")
+JOSH_WORDS_RE = re.compile(r'^JOSH-WORDS: "[^"]{3,}" \(.+AWST\)$')
+
+
+def owner_override_for_head(comments: list[dict], head: str, author: str | None) -> bool:
+    """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words."""
+    if not author or not head:
+        return False
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        if ((c.get("user") or {}).get("login") or "").lower() != author.lower():
+            continue
+        lines = visible_lines(c.get("body") or "")
+        if not any(JOSH_WORDS_RE.fullmatch(line) for line in lines):
+            continue
+        for line in lines:
+            m = OWNER_OVERRIDE_RE.fullmatch(line)
+            if m and m.group(1).lower() == head.lower():
+                return True
+    return False
+
+
 def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
                            author_agent: str | None = None) -> bool:
     """True when the PR's declared author agent posted its own column-0 `SELF-REVIEW: PASS <full head sha>`.
@@ -601,6 +629,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if risky:
         if state == "approved":
             verdict = "REVIEW: APPROVE"
+        elif owner_override_for_head(comments, head, author) and self_reviewed_for_head(
+                comments, head, author, author_agent):
+            verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha")

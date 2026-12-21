@@ -429,6 +429,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.decide(pr(), files, many, GREEN, {"statuses": []})[0],
                          aam.decide(pr(), files, many[:1], GREEN, {"statuses": []})[0])
 
+    def test_owner_override_replaces_agent_review_only(self):
+        body = "AUTHOR-AGENT: claude-cli"
+        files = ["scripts/estop.mjs"]  # top level
+        me = dict(assoc="OWNER", login="BigSimmo")
+        selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
+        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
+        st = {"statuses": []}
+        self.assertEqual(aam.decide(pr(body=body), files, [selfrev], GREEN, st)[0], "skip")
+        self.assertEqual(aam.decide(pr(body=body), files, [over, selfrev], GREEN, st),
+                         ("merge", "OWNER-OVERRIDE + SELF-REVIEW: PASS"))
+        # needs the self-review too, Josh's words, the exact head, the author's login and green checks
+        self.assertEqual(aam.decide(pr(body=body), files, [over], GREEN, st)[0], "skip")
+        bare = comment(f"OWNER-OVERRIDE: {SHA}", **me)
+        self.assertEqual(aam.decide(pr(body=body), files, [bare, selfrev], GREEN, st)[0], "skip")
+        old = comment(f'OWNER-OVERRIDE: {"1" * 40}\nJOSH-WORDS: "skip it" (21 Dec 2026 20:40 AWST)', **me)
+        self.assertEqual(aam.decide(pr(body=body), files, [old, selfrev], GREEN, st)[0], "skip")
+        other = comment(over["body"], assoc="COLLABORATOR", login="someone-else")
+        self.assertEqual(aam.decide(pr(body=body), files, [other, selfrev], GREEN, st)[0], "skip")
+        red = [{"name": "root-budget", "status": "completed", "conclusion": "failure"}]
+        self.assertEqual(aam.decide(pr(body=body), files, [over, selfrev], red, st)[0], "skip")
+        # a standing changes verdict still blocks
+        hold = comment(f"REVIEW: CHANGES {SHA}")
+        self.assertEqual(aam.decide(pr(body=body), files, [over, selfrev, hold], GREEN, st)[0], "skip")
+
 
     def test_carry_over_same_diff_heads(self):
         new = "e" * 40
