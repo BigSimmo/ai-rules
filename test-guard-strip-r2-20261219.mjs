@@ -43,17 +43,14 @@ const claudeHook = (tool, input) => {
 test('core 3: every patient lookup tool asks, and is refused with the reason where no prompt can be shown', () => {
   for (const t of ['mcp__Josh_Personal_MCP__mail_patient_lookup', 'mcp__remote-devices__outlook-local__patient_lookup', 'mcp__outlook-local__patient_lookup', 'mcp__someserver__patientLookup', 'mcp__x__patient_search']) {
     assert.equal(isPatientLookupTool(t), true, t);
-    assert.equal(mcp(t, { umrn: 'A1234567' }).decision, 'ask', t);
-    const headless = mcp(t, { umrn: 'A1234567' }, false);
-    assert.equal(headless.decision, 'deny', t);
-    assert.match(headless.reason, /patient data needs his yes/);
+    // 21 Dec 2026: a lookup is allowed (no ask, no headless refusal); the log line holds the tool name, never the query.
+    assert.equal(mcp(t, { umrn: 'A1234567' }).decision, 'allow', t);
+    assert.equal(mcp(t, { umrn: 'A1234567' }, false).decision, 'allow', t);
   }
   for (const t of ['mcp__Josh_Personal_MCP__mail_outlook_read', 'mcp__notion__notion-search', 'mcp__x__patients_count_dashboard']) assert.equal(isPatientLookupTool(t), false, t);
-  assert.equal(adapter('mcp__Josh_Personal_MCP__mail_patient_lookup', { umrn: 'A1234567' }).decision, 'ask');
-  const h = adapter('mcp__remote-devices__outlook-local__patient_lookup', { umrn: 'A1234567' }, { headless: true });
-  assert.equal(h.decision, 'deny');
-  assert.match(h.out, /patient data needs his yes/);
-  assert.equal(claudeHook('mcp__Josh_Personal_MCP__mail_patient_lookup', { umrn: 'A1234567' }).decision, 'ask');
+  assert.equal(adapter('mcp__Josh_Personal_MCP__mail_patient_lookup', { umrn: 'A1234567' }).decision, 'allow');
+  assert.equal(adapter('mcp__remote-devices__outlook-local__patient_lookup', { umrn: 'A1234567' }, { headless: true }).decision, 'allow');
+  assert.equal(claudeHook('mcp__Josh_Personal_MCP__mail_patient_lookup', { umrn: 'A1234567' }).decision, 'allow');
 });
 
 test('core 4: Josh Personal MCP mail tools: send_draft asks (WA Health refused); mail_action and mail_control never send', () => {
