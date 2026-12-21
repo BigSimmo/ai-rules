@@ -78,7 +78,7 @@ FENCE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 # F51, is the real fix) and the PR body is read at merge time. The PR body declares `AUTHOR-AGENT: <name>`; the approval comment declares `REVIEWER: <name>`.
 # Case-insensitive; the name is the first token, and trailing text on the same line is ignored.
 AUTHOR_AGENT_RE = re.compile(r"^AUTHOR-AGENT:[ \t]*([A-Za-z0-9._-]+)(?![A-Za-z0-9._-]).*$", re.I | re.M)
-REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)(?![A-Za-z0-9._-]).*$", re.I)
+REVIEWER_RE = re.compile(r"^REVIEWER:[ \t]*([A-Za-z0-9._-]+)(?![A-Za-z0-9._-])(.*)$", re.I)
 # Words that read as a verdict or a retraction are never a reviewer's name (compared case-folded, . _ - removed).
 NOT_REVIEWER_NAMES = frozenset({
     "approve", "approved", "approves", "approving", "approval", "lgtm", "sgtm", "change", "changes",
@@ -164,12 +164,6 @@ def high_risk_paths(files: list[str]) -> list[str]:
 
 
 SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})(.*)$", re.I)
-# Condition words after a self-review sha keep the line from counting (fail closed), matching approval holds.
-SELF_REVIEW_CONDITION_RE = re.compile(
-    r"\b(?:if|iff|once|when|unless|until|after|before|provided|assuming|pending|except|"
-    r"subject\s+to|as\s+long\s+as|so\s+long\s+as|contingent|conditional)\b",
-    re.I,
-)
 RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high\b.*$", re.I)
 RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top\b.*$", re.I)
 
@@ -309,7 +303,7 @@ def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
     which agent self-reviewed: the PR body must declare `AUTHOR-AGENT: <name>` and the same comment must declare
     `REVIEWER: <that name>`, from the author's own trusted login. Strict like approvals: visible lines only, full
     40-character sha, so an older head's self-review never carries over to a new push. The marker is matched
-    case-insensitively; trailing remarks after the sha may follow, but a condition after the sha does not count.
+    case-insensitively; after the sha only an allow-listed note may follow (same fail-closed rule as APPROVE).
     """
     if not author or not head or not author_agent:
         return False
@@ -429,10 +423,8 @@ def _clean_note(rest: str, reviewer: str | None) -> bool:
 
 
 def _self_review_rest_ok(rest: str, reviewer: str | None) -> bool:
-    """True when text after a self-review sha is empty, an allow-listed note, or a non-conditional remark."""
-    if rest == "" or rest.isspace() or _clean_note(rest, reviewer):
-        return True
-    return not SELF_REVIEW_CONDITION_RE.search(rest)
+    """True when text after a self-review sha is empty or an allow-listed note (see _clean_note)."""
+    return rest == "" or rest.isspace() or _clean_note(rest, reviewer)
 
 
 def _approval_sha(line: str, reviewer: str | None) -> str | None:
@@ -458,11 +450,15 @@ def parse_approval(body: str) -> str | None:
 def _is_hold_line(line: str, reviewer: str | None) -> bool:
     """True for a line that reads as CHANGES, a malformed verdict or a conditional approval (see HOLD_START_RE).
 
-    A clean approval line or a valid REVIEWER line is never a hold, even indented or `>`-quoted (so quoting someone's
-    approval neither approves nor blocks); everything else that looks like a verdict is.
+    A clean approval line is never a hold, even indented or `>`-quoted (so quoting someone's approval neither
+    approves nor blocks). A REVIEWER line with no trailing text is likewise not a hold. Trailing remarks on a
+    REVIEWER line still go through hold detection, so `REVIEWER: claude REVIEW: CHANGES <sha>` still blocks.
     """
     bare = re.sub(r"^[ \t>]+", "", line)
-    if _approval_sha(bare, reviewer) or _reviewer_name(bare):
+    if _approval_sha(bare, reviewer):
+        return False
+    m = REVIEWER_RE.fullmatch(bare)
+    if m and _reviewer_name(bare) and m.group(2).strip() == "":
         return False
     norm = _normalise(line)
     return bool(HOLD_START_RE.match(norm) or HOLD_ANY_RE.search(norm))

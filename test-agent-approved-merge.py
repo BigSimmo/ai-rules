@@ -443,19 +443,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(aam.declared_high_risk("RISK: highlight this", []))
         self.assertTrue(aam.declared_top_risk("risk: top because ESTOP", []))
         ap = pr(body="AUTHOR-AGENT: claude-cli\nrisk: high (merge gate)\n")
-        selfc = [own(f"self-review: pass {SHA} checked by author\nreviewer: claude-cli")]
+        selfc = [own(f"self-review: pass {SHA} (verified)\nreviewer: claude-cli")]
         self.assertEqual(aam.decide(ap, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
         self.assertEqual(aam.decide(ap, ["docs/a.md"], OKC, GREEN, {}), ("merge", "REVIEW: APPROVE"))
         tp = pr(body="author-agent: claude-cli\nRISK: top (estop)\n")
         self.assertEqual(aam.decide(tp, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
-        # SELF-REVIEW: case-insensitive; trailing remarks count; a condition after the sha does not.
+        # SELF-REVIEW: case-insensitive; allow-listed notes count; any other suffix does not.
         low = pr(body="author-agent: claude-cli")
         self.assertEqual(aam.decide(low, ["docs/a.md"],
                                     [own(f"Self-Review: Pass {SHA} (verified)\nReviewer: claude-cli")],
                                     GREEN, {}), ("merge", "SELF-REVIEW: PASS"))
-        self.assertEqual(aam.decide(low, ["docs/a.md"],
-                                    [own(f"SELF-REVIEW: PASS {SHA} once CI is green\nREVIEWER: claude-cli")],
-                                    GREEN, {})[0], "skip")
+        for suffix in (" once CI is green", " (but fix the failing test first)", " (do not merge)",
+                       " checked by author"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(aam.decide(low, ["docs/a.md"],
+                                            [own(f"SELF-REVIEW: PASS {SHA}{suffix}\nREVIEWER: claude-cli")],
+                                            GREEN, {})[0], "skip")
         # REVIEW: APPROVE / CHANGES: case-insensitive. Allow-listed notes still approve; conditions and CHANGES hold.
         self.assertEqual(aam.parse_approval(f"review: approve {SHA}"), SHA)
         self.assertEqual(aam.parse_approval(f"Review: Approve {SHA} (Verified)"), SHA)
@@ -470,6 +473,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.decide(pr(), ["core.md"],
                                     [comment(f"review: approve {SHA}", login="second-reviewer")],
                                     GREEN, {})[0], "merge")
+        # Trailing text on a REVIEWER line still declares the name, but must not hide a CHANGES verdict.
+        hold = f"REVIEWER: claude REVIEW: CHANGES {SHA}"
+        self.assertEqual(aam.declared_reviewer(hold), "claude")
+        self.assertTrue(aam.holds_for_head(hold, SHA))
+        self.assertEqual(aam.review_state([approve, comment(hold)], SHA, "BigSimmo"), "changes")
 
     def test_review_cap_note_never_changes_decision(self):
         note = aam.review_cap_note(5)
