@@ -80,9 +80,9 @@ class SyncTests(unittest.TestCase):
         return p
 
     def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text,
-                 allow_label_deletes=False):
+                 allow_label_deletes=False, synced_at="2026-12-13T06:00:00+00:00"):
         state = state if state is not None else {"items": {}}
-        state["synced_at"] = "2026-12-13T06:00:00+00:00"
+        state["synced_at"] = synced_at
         report = lcs.Report()
         cfg = {**self.config, "cloud_grants": GRANT}  # explicit current private grant (Decision 2A)
         keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
@@ -260,6 +260,137 @@ class SyncTests(unittest.TestCase):
         client = FakeClient()
         state, r = self.run_sync(state, apply=True, client=client)
         self.assertEqual((r.deleted, state["items"]), (1, {}))
+
+    # ---- spec change vs text change: re-screen locally, re-send only when the outcome differs
+
+    LATER = "2026-12-20T06:00:00+00:00"
+
+    def _old_spec(self, state):
+        for v in state["items"].values():
+            v["fp"] = "old"  # as if sensitive-patterns.json changed since the upload
+
+    def test_spec_change_same_text_same_outcome_sends_nothing_and_updates_record(self):
+        self.write("a.md", CLEAN)
+        self.write("b.md", CLEAN + " b")
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        before = {k: dict(v) for k, v in state["items"].items()}
+        self.assertTrue(all(v.get("content_sha") for v in before.values()))
+        self._old_spec(state)
+        # Dry run (later day, so the "Synced:" stamp differs): nothing to send, nothing changed yet.
+        state, r = self.run_sync(state, synced_at=self.LATER)
+        self.assertEqual((r.to_upload, r.to_delete, r.rescreened_in_place, r.tokens_to_upload), (0, 0, 2, 0))
+        self.assertTrue(all(v["fp"] == "old" for v in state["items"].values()))
+        # Apply: no upload, no delete, record refreshed in place (same item id and stored copy hash).
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.deleted, len(client.uploads), client.deletes), (0, 0, 2, []))
+        fp = lcs.screen_fingerprint()
+        for k, v in state["items"].items():
+            self.assertEqual(v["fp"], fp)
+            self.assertEqual((v["item_id"], v["md_sha"], v["meta"]), (before[k]["item_id"], before[k]["md_sha"], before[k]["meta"]))
+        # And the next run does not even read the files again.
+        read: list[Path] = []
+        spy = lambda q: (read.append(q), lcs.extract_text(q))[1]
+        state, r = self.run_sync(state, extractor=spy, synced_at=self.LATER)
+        self.assertEqual((read, r.to_upload), ([], 0))
+
+    def test_spec_change_that_now_blocks_a_document_still_deletes_it(self):
+        self.write("a.md", CLEAN + " NEWLYFLAGGED")
+        self.write("b.md", CLEAN + " b")
+        self.write("c.md", CLEAN + " c")
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 3)
+        self._old_spec(state)
+        client = FakeClient()
+        real = lcs._blocked
+        # The new spec flags one document's text (the mock stands in for the changed patterns file).
+        with mock.patch.object(lcs, "_blocked", side_effect=lambda v: ["new_rule"] if "NEWLYFLAGGED" in v else real(v)):
+            state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.deleted, r.uploaded, r.rescreened_in_place, len(client.uploads)), (1, 0, 2, 0))
+        self.assertEqual(len(state["items"]), 2)
+        self.assertFalse(any(v["origin"] == "a.md" for v in state["items"].values()))
+
+    def test_spec_change_blocks_every_document_deletes_all_never_stays_public(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        self._old_spec(state)
+        client = FakeClient()
+        with mock.patch.object(lcs, "_blocked", return_value=["new_rule"]):
+            state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.deleted, r.uploaded, r.rescreened_in_place, state["items"]), (1, 0, 0, {}))
+
+    def test_text_change_still_uploads(self):
+        p = self.write("a.md", CLEAN)
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self._old_spec(state)
+        p.write_text(CLEAN + " A new sentence about dosing intervals.", encoding="utf-8")
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (1, 0))
+        self.assertEqual(len(client.uploads), 2)
+        self.assertEqual(next(iter(state["items"].values()))["fp"], lcs.screen_fingerprint())
+
+    def test_spec_change_with_label_change_uploads_with_new_label(self):
+        self.write("a.md", CLEAN)
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self._old_spec(state)
+        for v in state["items"].values():
+            v["meta"] = {"screening": "c:B1:0"}  # recorded label differs from the label now decided
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (1, 0))
+        self.assertEqual(client.uploads[-1][1]["screening"], "f:pf")
+
+    def test_record_without_content_hash_falls_back_to_resend_when_source_changed(self):
+        p = self.write("a.md", CLEAN)
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self._old_spec(state)
+        for v in state["items"].values():
+            v.pop("content_sha", None)
+            v["mtime"] = 1  # no content hash and the file's stamp differs: cannot prove "unchanged", so send as before
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (1, 0))
+
+    def test_old_record_with_unchanged_file_stamp_is_bridged_once(self):
+        self.write("a.md", CLEAN)
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self._old_spec(state)
+        for v in state["items"].values():
+            v.pop("content_sha", None)  # a record written before this field existed; file untouched, whole text passes again
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (0, 1))
+        self.assertTrue(all(v.get("content_sha") for v in state["items"].values()))
+
+    def test_catalogue_spec_change_same_text_same_label_sends_nothing(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "SOP", B1, 0, [CLEAN]), ("d2", "Plain", B1, 0, [CLEAN + " two"])])
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self.assertEqual(len(client.uploads), 2)
+        self._old_spec(state)
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.deleted, r.rescreened_in_place, len(client.uploads)), (0, 0, 2, 2))
+        self.assertTrue(all(v["fp"].startswith(lcs.screen_fingerprint()) for v in state["items"].values()))
+        # Old catalogue record (no content hash): same source text in skip mode is bridged the same way.
+        self._old_spec(state)
+        for v in state["items"].values():
+            v.pop("content_sha", None)
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (0, 2))
+
+    def test_catalogue_redact_mode_old_record_is_resent_not_bridged(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "SOP", B1, 0, [CLEAN])])
+        self.config["sources"][0]["patient_match"] = "redact"
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        self._old_spec(state)
+        for v in state["items"].values():
+            v.pop("content_sha", None)  # cannot know whether the old copy was masked: send again
+        state, r = self.run_sync(state, apply=True, client=client, synced_at=self.LATER)
+        self.assertEqual((r.uploaded, r.rescreened_in_place), (1, 0))
 
     def test_two_roots_same_relative_path_get_different_keys(self):
         other = self.base / "Other"

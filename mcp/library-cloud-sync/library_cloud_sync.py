@@ -137,6 +137,8 @@ class Candidate:
     admission: dict[str, Any] | None = None   # privacy record may_publish() judges at upload time (None = refused)
     meta: dict[str, str] = field(default_factory=dict)   # extra cloud metadata: the single `screening` field
     refresh: bool = False        # unchanged content re-sent only to add metadata (--refresh-metadata)
+    content_sha: str = ""        # hash of the cloud copy WITHOUT its "Synced:" stamp: changes only when what is sent changes
+    unchanged_text: bool = False  # re-screened under new rules, same text and same label as the cloud copy: no re-upload
 
 
 @dataclass
@@ -176,6 +178,8 @@ class Report:
     redacted: int = 0                                          # documents sent with flagged spans masked
     admissions: dict[str, dict[str, Any]] = field(default_factory=dict)  # catalogue id -> admission record
     admission_refused: int = 0                                 # candidates stopped by may_publish at the upload sink
+    rescreen_updates: dict[str, dict[str, Any]] = field(default_factory=dict)  # key -> record fields to refresh in place (new rules passed, nothing to send)
+    rescreened_in_place: int = 0                               # documents re-screened under new rules with the same outcome: record updated, not re-sent
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -1180,6 +1184,28 @@ def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> 
     return parts
 
 
+def body_sha(c: Candidate, text: str) -> str:
+    """Hash of exactly what the cloud copy says, minus the run's "Synced:" stamp (which differs every run)."""
+    return hashlib.sha256(build_markdown(c, text, "-").encode("utf-8")).hexdigest()
+
+
+def same_outcome_after_rescreen(prev: dict[str, Any] | None, c: Candidate, legacy_same_source: bool) -> bool:
+    """True when a document re-screened under NEW rules still sends the same text with the same label as its cloud copy.
+
+    Then only the record's screening fingerprint needs updating; nothing is re-sent. Anything else (text changed, now redacted
+    differently, label changed) returns False and is handled as before. A record with no content hash falls back to the old
+    behaviour (re-send) unless `legacy_same_source` is True: the caller's proof that the source is unchanged AND the old copy
+    was the unmasked whole text (skip/off modes only), so the same whole text passing again is the same outcome."""
+    if not prev or c.refresh or not prev.get("md_sha") or not c.content_sha:
+        return False
+    stored = prev.get("content_sha")
+    if not (stored == c.content_sha if stored else legacy_same_source):
+        return False
+    stored_meta = prev.get("meta") or {}
+    # An item with no label at all is a legacy item; a missing label is not a change (see plan()); --refresh-metadata adds it.
+    return stored_meta == c.meta or not stored_meta
+
+
 def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -1252,6 +1278,13 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c.key = safe_key(name, o, t, rid)
             c._fp, c._src_sha = fp, src_sha  # type: ignore[attr-defined]
             c.refresh = refresh_this
+            c.content_sha = body_sha(c, piece)
+            prev = items.get(c.key)
+            if prev and prev.get("fp") != fp and same_outcome_after_rescreen(
+                    prev, c, legacy_same_source=mode in ("skip", "off") and prev.get("src_sha") == src_sha):
+                c.unchanged_text = True
+                c.md_sha = prev.get("md_sha", c.md_sha)
+                report.rescreen_updates[c.key] = {"fp": fp, "content_sha": c.content_sha, "src_sha": src_sha}
             keep.append(c)
         report.include(name)
 
@@ -1385,6 +1418,15 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
             c._size = st.st_size         # type: ignore[attr-defined]
             c._fp = fingerprint          # type: ignore[attr-defined]
+            c._src_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()  # type: ignore[attr-defined]
+            c.content_sha = body_sha(c, text)
+            same = items.get(c.key)
+            if same and same.get("fp") != fingerprint and same_outcome_after_rescreen(
+                    same, c, legacy_same_source=same.get("mtime") == c._mtime and same.get("size") == c._size):
+                c.unchanged_text = True
+                c.md_sha = same.get("md_sha", c.md_sha)
+                report.rescreen_updates[c.key] = {"fp": fingerprint, "content_sha": c.content_sha, "src_sha": c._src_sha,
+                                                  "mtime": c._mtime, "size": c._size}
             keep.append(c)
             report.include(name)
         # A root that suddenly yields nothing (unmounted, empty Drive placeholder) never empties its part of the copy.
@@ -1533,7 +1575,9 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     keep_keys = {c.key for c in keep}
     # Only a changed text means upload again. A missing metadata field on an item already in the cloud is NOT a change (the
     # gateway reads such items as legacy); --refresh-metadata N re-sends at most N of them per run, within --max-tokens.
-    uploads = [c for c in keep if c.markdown and not c.refresh and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    uploads = [c for c in keep if c.markdown and not c.refresh and not c.unchanged_text and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    # A document re-screened under new rules whose text and label are unchanged is not re-sent (apply() refreshes its record).
+    report.rescreened_in_place = sum(1 for c in keep if c.unchanged_text)
     spent = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN)
     for c in keep:
         if c.markdown and c.refresh:
@@ -1558,6 +1602,12 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
           route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
           monthly_cap: int = FREE_MONTHLY_TOKENS, now: dt.datetime | None = None) -> None:
     items = state.setdefault("items", {})
+    # Re-screened under the new rules, same text, same label: refresh the record in place (no upload, no cost).
+    if report.rescreen_updates:
+        for k, upd in report.rescreen_updates.items():
+            if k in items:
+                items[k].update(upd)
+        save_state(state_path, state)
     # Last gate before anything leaves the PC: every upload must pass may_publish for this route (fails closed).
     admitted = []
     for c in uploads:
@@ -1660,7 +1710,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
-                    "src_sha": getattr(c, "_src_sha", ""), "meta": dict(c.meta),
+                    "src_sha": getattr(c, "_src_sha", ""), "content_sha": c.content_sha, "meta": dict(c.meta),
                 }
                 report.uploaded += 1
                 by_month = state.setdefault("tokens_by_month", {})
@@ -1747,6 +1797,7 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "owner_approved_deletes_held": report.owner_holds,
         "deletes_suppressed_no_route_or_grant": report.deletes_suppressed,
         "metadata_refreshed": report.refreshed,
+        "rescreened_same_outcome_not_resent": report.rescreened_in_place,
         "warnings": report.warnings,
         "owner_approved_exceptions_loaded": sum(1 for v in report.approvals.values() if "private" in v),
         "refused_at_upload_gate": report.admission_refused,
