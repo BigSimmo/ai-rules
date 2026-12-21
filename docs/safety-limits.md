@@ -32,7 +32,7 @@ Run `node test-safety-limits.mjs` from the repository root. The offline regressi
 | Wrapped MCP memory save | A mixed save warns in warn mode and blocks in enforce mode. Either lane alone is allowed. |
 | Diagnostics and receipts | Mixed operations report a decision without echoing fixture paths or content. |
 
-[JOSA-1009](https://paperclip.joshsimpson.me/JOSA/issues/JOSA-1009) tracks live library delivery separately. For a local gateway check, run `node --test tests/delivery.test.ts` in `BigSimmo/josh-mcp-gateway`. Its synthetic tests exercise the strict setting, missing and unknown labels, tier restrictions, and allowed labelled controls. Live acceptance still requires the deployed revision and a synthetic readback of all four cases on that revision.
+JOSA-1009 tracks live library delivery separately. For a local gateway check, run `node --test tests/delivery.test.ts` in `BigSimmo/josh-mcp-gateway`. Its synthetic tests exercise the strict setting, missing and unknown labels, tier restrictions, and allowed labelled controls. Live acceptance still requires the deployed revision and a synthetic readback of all four cases on that revision.
 
 ## F92 second opinion before risky or unusual actions
 
