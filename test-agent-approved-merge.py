@@ -378,6 +378,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
         self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml", "docs/guard-notes.md"]), [])
         self.assertEqual(aam.top_risk_paths(["sensitive-patterns.json"]), ["sensitive-patterns.json"])
+        for f in ("pc-monitor/approve.mjs", "hermes-pc-control/approve-cloud.ps1"):
+            self.assertEqual(aam.top_risk_paths([f]), [f])
+            self.assertEqual(aam.high_risk_paths([f]), [f])
         # RISK: top on an otherwise low-risk PR, and a top path that is not a high-risk path, both need an approval.
         self.assertEqual(d(["docs/a.md"], selfc, tp)[0], "skip")
         self.assertEqual(d(["docs/a.md"], OKC, tp)[0], "merge")

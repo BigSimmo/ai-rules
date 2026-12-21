@@ -130,7 +130,7 @@ PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")  # whole path 
 # override + self-review); every other PR merges on green checks and resolved threads.
 HIGH_RISK_WORDS = (
     "phi", "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault", "signer",
-    "approval", "approver", "owner-approval", "hard-line", "hardline", "hard-stop", "hardstop", "emergency-stop",
+    "approve", "approval", "approver", "owner-approval", "hard-line", "hardline", "hard-stop", "hardstop", "emergency-stop",
     "estop", "guard", "guard-proxy", "privacy", "clinical",
 )
 # Path segments that mark key material without catching words like "monkey" or "keyboard".
@@ -200,7 +200,7 @@ RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
 # plus the author's self-review.
 TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line", "hardline", "phi",
                   "patient-filter", "redact", "redaction", "secret", "credential", "onepassword", "agentvault",
-                  "signer", "approval", "approver", "owner-approval", "guard-proxy",
+                  "signer", "approve", "approval", "approver", "owner-approval", "guard-proxy",
                   # Enforcement modules that carry ESTOP or hard-line checks under generic names.
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
