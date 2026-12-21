@@ -493,8 +493,9 @@ class Batch(unittest.TestCase):
         self.assertEqual(refresh_cmds, [])
 
     def test_codex_subagent_batch_proposal_updates_canonical_section_and_survives_local_sync(self):
-        """Approved Codex subagent hunks edit global-rules.md, then local delivery keeps them."""
+        """Approved Codex subagent hunks edit only global-rules-codex-subagent, and local delivery keeps them."""
         self.assertEqual(self.rb.APPLY_TARGETS['codex-subagent-rule.md'], 'global-rules.md')
+        self.assertEqual(self.rb.APPLY_SECTIONS['codex-subagent-rule.md'], 'global-rules-codex-subagent')
         spec = importlib.util.spec_from_file_location('sync_delivery', HERE / 'sync_delivery.py')
         delivery = importlib.util.module_from_spec(spec); spec.loader.exec_module(delivery)
         root = self.tmp / 'root'; root.mkdir()
@@ -503,6 +504,7 @@ class Batch(unittest.TestCase):
         sections = {sec: f'{sec.upper()}\n' for sec in delivery.DERIVED_RULES}
         sections['hard-lines'] = '## Authority & hard lines\n- Hard rule.\n'
         sections['core'] = '# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n'
+        sections['detail'] = 'Detail intro.\n' + old + NL
         sections['codex-subagent'] = old + NL
         master = ''.join(
             f'<!-- BEGIN:global-rules-{sec} -->\n{body}<!-- END:global-rules-{sec} -->\n'
@@ -525,14 +527,62 @@ class Batch(unittest.TestCase):
         self.assertIn('(applied)', body)
         self.assertNotIn('could not be placed automatically', body)
         target = root / self.rb.APPLY_TARGETS['codex-subagent-rule.md']
-        updated = self.rb.apply_hunk(target.read_text(encoding='utf-8'), [old], [new])
+        updated = self.rb.apply_section_hunk(
+            target.read_text(encoding='utf-8'), 'global-rules-codex-subagent', [old], [new]
+        )
         self.assertIsNotNone(updated)
         target.write_text(updated, encoding='utf-8')
-        self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
         self.assertEqual(delivery.run(root, root, 'local'), 0)
-        self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
         self.assertEqual((root / 'codex-subagent-rule.md').read_text(encoding='utf-8'), new + NL)
+        # Identical line in detail section must stay untouched.
+        self.assertIn(old, (root / 'working-rules.md').read_text(encoding='utf-8'))
+        self.assertNotIn(new, (root / 'working-rules.md').read_text(encoding='utf-8'))
         self.assertEqual(delivery.run(root, root, 'local', check=True), 0)
+
+    def test_stale_codex_subagent_proposal_does_not_edit_another_section(self):
+        """A stale Codex proposal whose removed line exists only in detail falls back to manual."""
+        wt_root = self.tmp / 'wt_stale'; wt_root.mkdir()
+        self.rb.WORKTREE_ROOT = wt_root
+        stale_line = 'Use Luna for proven simple checks.'
+        current_codex_line = 'Use Luna for simple verified checks.'
+        replacement = 'Use Luna for simple checks and fast scans.'
+        master = (
+            '<!-- BEGIN:global-rules-detail -->\n'
+            f'Detail guidance.\n{stale_line}\n'
+            '<!-- END:global-rules-detail -->\n'
+            '<!-- BEGIN:global-rules-codex-subagent -->\n'
+            f'{current_codex_line}\n'
+            '<!-- END:global-rules-codex-subagent -->\n'
+        )
+        root = self.tmp / 'root_stale'; root.mkdir()
+        (root / 'global-rules.md').write_text(master, encoding='utf-8')
+        self.rb.ROOT = root
+        diff = NL.join(['--- a', '+++ b', '@@', '-' + stale_line, '+' + replacement])
+        (self.props / 'stale.md').write_text(NL.join([
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '- Block: codex-subagent-allocation (source `codex-subagent-rule.md`)', '- Edit id: stale',
+            '', '```diff', diff, '```', ''
+        ]), encoding='utf-8')
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        dry_body = self.rb.apply(dry=True)
+        self.assertIn('could not be placed automatically', dry_body)
+        self.assertNotIn('(applied)', dry_body)
+        # Non-dry apply must also leave global-rules.md untouched and route the item to manual.
+        wt = wt_root / f"ai-rules-rules-batch-{self.rb.current()['id']}"
+        wt.mkdir()
+        (wt / 'global-rules.md').write_text(master, encoding='utf-8')
+        keep = self.rb.subprocess.run
+        self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
+        def fake_run(cmd, **kw):
+            if 'rev-parse' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'b' * 40})()
+            if cmd[0] == 'gh' and 'create' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'https://example.invalid/pr/101\n', 'stderr': ''})()
+            return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()
+        self.rb.subprocess.run = fake_run
+        out = self.rb.apply()
+        self.assertIn('0 applied, 1 to place by hand', out)
+        self.assertEqual((wt / 'global-rules.md').read_text(encoding='utf-8'), master)
 
 
 if __name__ == '__main__':

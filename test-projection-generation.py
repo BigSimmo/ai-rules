@@ -104,6 +104,25 @@ class ProjectionChecks(unittest.TestCase):
         self.assertEqual(namespace["normal"](public_bytes), namespace["normal"](wanted))
         validate_pointer(public_bytes)
 
+    def test_live_cursor_rules_matches_composed_core(self):
+        # cursor-user-rules.txt is generated from core.md (which inlines hard-lines.md).
+        # The older "No Cursor cloud" hard-line wording was superseded on 19 Dec 2026
+        # (docs/STANDING-DECISIONS.md, commit e09b1d15 / PR #593).
+        repo_root = SOURCE.parent
+        master = (repo_root / "global-rules.md").read_bytes()
+        hard_lines, _ = namespace["between"](
+            master, b"<!-- BEGIN:global-rules-hard-lines -->", b"<!-- END:global-rules-hard-lines -->"
+        )
+        core_raw, _ = namespace["between"](
+            master, b"<!-- BEGIN:global-rules-core -->", b"<!-- END:global-rules-core -->"
+        )
+        composed_core = compose_core_section(core_raw, lambda: hard_lines)
+        cursor_bytes = (repo_root / "cursor-user-rules.txt").read_bytes()
+        core_bytes = (repo_root / "core.md").read_bytes()
+        self.assertEqual(namespace["normal"](core_bytes), namespace["normal"](composed_core))
+        self.assertEqual(namespace["normal"](cursor_bytes), namespace["normal"](composed_core))
+        self.assertNotIn(b"Never use Cursor cloud agents", cursor_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
