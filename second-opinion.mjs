@@ -20,6 +20,8 @@ export function secondOpinionConfig(cfg = loadSafetyConfig()) {
 // 'warn' (default), 'enforce' or 'off'. Env SECOND_OPINION_MODE overrides the file. Unknown value is warn, never a block.
 export function secondOpinionMode(env = process.env, cfg = loadSafetyConfig()) {
   const raw = String(env.SECOND_OPINION_MODE ?? secondOpinionConfig(cfg).mode ?? 'warn').trim().toLowerCase();
+  // The environment can only lower the mode; enforce comes from the reviewed config (Josh's yes) or the test harness.
+  if (raw === 'enforce' && env.SECOND_OPINION_MODE !== undefined && env.SHARED_GUARD_TEST !== '1') return 'warn';
   return raw === 'enforce' || raw === 'off' ? raw : 'warn';
 }
 

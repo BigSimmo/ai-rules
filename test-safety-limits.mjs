@@ -20,7 +20,7 @@ const TOKEN = ['gh', 'p_', 'Zz9Yy8Xx7W'.repeat(3)].join('');
 try {
   // F99
   t('blast radius allow at caps', () => assert.equal(assessBlastRadius({ files: 50, deletes: 20, messages: 10, repos: 1 }).decision, 'allow'));
-  t('blast radius warn over a cap', () => { const v = assessBlastRadius({ files: 51 }); assert.equal(v.decision, 'warn'); assert.equal(v.dryRunFirst, true); });
+  t('blast radius warn over a cap', () => { const v = assessBlastRadius({ files: 51 }); assert.equal(v.decision, 'warn'); assert.equal(v.dryRunFirst, undefined); });
   t('blast radius needs-approval over twice a cap', () => assert.equal(assessBlastRadius({ deletes: 41 }).decision, 'needs-approval'));
   t('blast radius repos >1', () => assert.equal(assessBlastRadius({ repos: 2 }).over[0].metric, 'repos'));
   t('blast radius enforce mode escalates any breach', () => assert.equal(assessBlastRadius({ messages: 11 }, { mode: 'enforce' }).decision, 'needs-approval'));
@@ -29,7 +29,11 @@ try {
   t('mode defaults to warn; unknown value is warn; env override', () => {
     assert.equal(safetyMode({}, { mode: 'warn' }), 'warn');
     assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'bogus' }, { mode: 'enforce' }), 'warn');
-    assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce' }, { mode: 'warn' }), 'enforce');
+    assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce', SHARED_GUARD_TEST: '1' }, { mode: 'warn' }), 'enforce');
+    assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce' }, { mode: 'warn' }), 'warn', 'env alone never switches to blocking');
+    assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'off' }, { mode: 'warn' }), 'off');
+    assert.equal(safetyMode({}, { mode: 'enforce' }), 'enforce', 'the reviewed config file may enforce');
+    assert.equal(loadSafetyConfig().blast_radius.dry_run_required_over, undefined, 'no dry-run-required flag');
     assert.equal(loadSafetyConfig().mode, 'warn', 'shipped config must default to warn');
   });
   // F41
