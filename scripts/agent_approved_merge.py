@@ -157,6 +157,20 @@ def high_risk_paths(files: list[str]) -> list[str]:
 
 
 SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})$")
+RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high[ \t]*$", re.I)
+
+
+def declared_high_risk(body: str, comments: list[dict]) -> bool:
+    """True when the PR body or any trusted comment has a column-0 `RISK: high` line.
+
+    Path lists miss behaviour risk (code that deletes branches, reassigns live jobs). Anyone trusted, the author
+    or a reviewer, can raise a PR to high risk this way; nothing lowers it (risk-based review, 21 Dec 2026).
+    """
+    if any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(body or "")):
+        return True
+    return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
+               and any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(c.get("body") or ""))
+               for c in comments)
 
 
 def self_reviewed_for_head(comments: list[dict], head: str, author: str | None) -> bool:
@@ -448,6 +462,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "file list empty or truncated"
     if state != "approved":
         risky = high_risk_paths(files)
+        if not risky and declared_high_risk(pr.get("body", ""), comments):
+            risky = ["RISK: high declared"]
         if risky:
             return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
                             + ") needs an independent REVIEW: APPROVE for the current head sha")

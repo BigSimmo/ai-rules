@@ -324,6 +324,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(d(["docs/a.md", f], OKC), "merge", f)
         # Words inside other words do not make a key file.
         self.assertEqual(aam.high_risk_paths(["docs/monkey-keyboard.md"]), [])
+        # RISK: high (PR body or any trusted comment, column 0) raises a low-risk PR to high risk.
+        hp = pr()
+        hp["body"] = (hp.get("body") or "") + "\nRISK: high\n"
+        self.assertEqual(aam.decide(hp, ["docs/a.md"], selfc, GREEN, {})[0], "skip")
+        self.assertEqual(aam.decide(hp, ["docs/a.md"], OKC, GREEN, {})[0], "merge")
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("RISK: high")]), "skip")
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("RISK: high", "NONE")]), "merge")
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("> RISK: high")]), "merge")
 
 
 if __name__ == "__main__":
