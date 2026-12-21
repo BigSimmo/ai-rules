@@ -37,7 +37,7 @@
       "host_binding": "hybrid",
       "local_endpoint": "http://127.0.0.1:8748/health (local shim); http://127.0.0.1:8746/clinical-rag (Codex hub); http://127.0.0.1:8743/mcp (Cloudflare tunnel)",
       "cloud_endpoint": "https://mcp.joshsimpson.me/rag-private/mcp",
-      "patient_data_boundary": "4,000+ verified non-patient docs (phi_flags: 0, incl. WA Health SOPs & MHA 2014 forms) unified as BUCKET_1_PUBLIC_LITERATURE_COLAB_OK across local and authorized cloud routes; BUCKET_3 and phi_flags != 0 remain 100% PC-only; store_send patient_filter.py active on cloud",
+      "patient_data_boundary": "4,000+ verified non-patient docs (phi_flags: 0, incl. WA Health SOPs & MHA 2014 forms) unified as BUCKET_1_PUBLIC_LITERATURE_COLAB_OK across local and authorized cloud routes; BUCKET_3 private RAG library files are not required to stay PC-only (Josh, 21 Dec 2026, 21:12 AWST); phi_flags != 0 and identifiable patient PHI stay off public routes; store_send patient_filter.py active on cloud",
       "credential_ref": "1Password: Agent API Keys / Clinical RAG agent key - <agent> (private)",
       "notes": "Q258 immutable keep list. Single unified CPU engine serves :8748 (local) and :8743 (tunnel); Claude Code, Codex, and Antigravity use :8746/clinical-rag hub proxy. Never spawn extra local copies."
     },
