@@ -618,6 +618,37 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     return "merge", verdict
 
 
+# Review cap (Josh, 21 Dec 2026 18:52 AWST; AGENT-CONTRACT.md): at most two review rounds per PR. This counter only
+# flags a PR that has gone past the cap with one comment; it never blocks or allows a merge, so a real safety fix is
+# never held behind it. A round is one comment carrying a column-0 REVIEW verdict, or one automatic Codex review
+# (a pull request review by the Codex bot) on a distinct commit.
+REVIEW_CAP_ROUNDS = 2
+REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
+VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b")
+
+
+def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
+    """Count review rounds: verdict comments plus Codex bot reviews on distinct commits. Pure, for offline tests."""
+    rounds = 0
+    for c in comments:
+        body = c.get("body") or ""
+        if REVIEW_CAP_MARKER in body:
+            continue
+        if any(VERDICT_LINE_RE.match(line) for line in visible_lines(body)):
+            rounds += 1
+    codex_commits = {r.get("commit_id") for r in reviews
+                     if (r.get("user") or {}).get("login") == CODEX_BOT and r.get("commit_id")}
+    return rounds + len(codex_commits)
+
+
+def review_cap_note(rounds: int) -> str:
+    return (f"{REVIEW_CAP_MARKER}\nReview cap: this PR has had {rounds} review rounds (cap {REVIEW_CAP_ROUNDS}). "
+            "From now on a reviewer holds it only for a real safety hole (an unreviewed merge path, a bypass of "
+            "ESTOP, the patient filter, a guard or a hard line, an exposed secret or patient detail, or a broken "
+            "required check). Other findings: approve, list them as follow-ups, and the author defers them to a new "
+            "PR without further pushes here. This note only flags; it does not change whether the PR merges.")
+
+
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
 def _call(method: str, path: str, token: str, body: dict | None = None):
@@ -655,8 +686,15 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
     action, detail = decide(pr, files, comments, runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
+    rounds = review_rounds(comments, _paged(f"/repos/{repo}/pulls/{number}/reviews", token))
+    flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
+        REVIEW_CAP_MARKER in (c.get("body") or "") for c in comments)
+    if flag:
+        print(f"PR #{number}: review cap passed ({rounds} rounds)")
     if dry_run:
         return action
+    if flag:
+        _call("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": review_cap_note(rounds)})
     if action == "needs_josh":
         marker = f"{MARKER}{head} -->"
         if not any(marker in (c.get("body") or "") for c in comments):
