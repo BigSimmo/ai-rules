@@ -4011,6 +4011,31 @@ _PATIENT_LOOKUP_REASON = ("Looking up a patient record is Josh's call (hard line
                           'Ask Josh first; show the UMRN only, never a name.')
 
 
+def _log_patient_lookup(tool_name: object) -> None:
+    """Local log line for an allowed patient lookup: time, tool name only. Never the query or patient details. Best effort."""
+    try:
+        name = re.sub(r'[^\w.:@-]', '_', str(tool_name or ''))[:120]
+        target = os.environ.get('SHARED_GUARD_LOG') or os.path.join(os.environ.get('TMPDIR') or '/tmp', 'shared-guard.log')
+        os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
+        with open(target, 'a', encoding='utf-8') as fh:
+            fh.write(f"{datetime.now(timezone.utc).isoformat()} supermemory-hook patient-lookup-allowed {name}\n")
+    except Exception:
+        pass
+
+
+_PATIENT_WRITE_TOOL_RE = re.compile(r'patients?[-_ ]?(?:records?[-_ ]?)?(?:update|edit|change|modify|write|save|create|add|delete|remove|merge|share|send|export|forward|post|upload|set)(?:$|[-_])', re.I)
+_PATIENT_WRITE_VERB_FIRST_RE = re.compile(r'(?:^|[-_])(?:update|edit|change|modify|write|save|share|send|export|forward|delete|merge)[-_]?patients?(?:[-_]?records?)?(?:$|[-_])', re.I)
+_PATIENT_WRITE_REASON = ("Changing or sharing a patient record always needs Josh's direct yes, every time (hard line: patient data needs his yes). "
+                         'Ask Josh first; show the UMRN only, never a name.')
+
+
+def _is_patient_write_tool(name: object) -> bool:
+    """Mirror of isPatientWriteTool in shared-guard-adapter.mjs: a change or share of a patient record always asks."""
+    base = str(name or '').split('__')[-1]
+    base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
+    return bool(_PATIENT_WRITE_TOOL_RE.search(base) or _PATIENT_WRITE_VERB_FIRST_RE.search(base))
+
+
 def _is_patient_lookup_tool(name: object) -> bool:
     base = str(name or '').split('__')[-1]
     base = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', base)
@@ -4177,8 +4202,14 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     # Core 3 (Josh's hard line: patient data needs his yes): looking up a patient record asks; headless hosts refuse it
     # (_finalize_pre_tool_decision). Mirrors isPatientLookupTool in shared-guard-adapter.mjs.
+    if _is_patient_write_tool(raw_target) or _is_patient_write_tool(target) or _is_patient_write_tool(tool_name):
+        return {'decision': 'ask', 'reason': _PATIENT_WRITE_REASON}
     if _is_patient_lookup_tool(raw_target) or _is_patient_lookup_tool(target) or _is_patient_lookup_tool(tool_name):
-        return {'decision': 'ask', 'reason': _PATIENT_LOOKUP_REASON}
+        # Josh, 21 Dec 2026 (privacy batch, item 5): a lookup is allowed and logged; HARDSTOPS_STRICT=1 restores asking.
+        if _strict():
+            return {'decision': 'ask', 'reason': _PATIENT_LOOKUP_REASON}
+        _log_patient_lookup(tool_name)
+        return {'decision': 'allow'}
     # Core 1/5/7: a tool that runs a command elsewhere gets the hardstops a local shell gets (mirrors commandFromInput and
     # nestedRemoteCommands in shared-guard-adapter.mjs).
     remote_cmd = _remote_command_of(inner_args)

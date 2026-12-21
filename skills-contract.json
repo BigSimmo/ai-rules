@@ -459,7 +459,9 @@
         "6b196c12bd7aaed39315aa129310aa23930135373c83cbee3e05fdbebd70a73a",
         "ce4c90cbc8ce7d7cd424e477c587053d7ee1246a53b0e078af8d11ce49539c14",
         "e7104fcc9658f8a9e97fa378e84894727ba688d3608efa717770c6559f20932c",
-        "770c8354bd8eb3959696ea6f1e6512f9684a3b73db065beee4f75b8c037077c2"
+        "770c8354bd8eb3959696ea6f1e6512f9684a3b73db065beee4f75b8c037077c2",
+        "26b3719fd358a1921a237292b46ccdbd7d4bea55c2b40a223a4ea0ffd7d792aa",
+        "f0f75b9c66e668e3f6e055aef866c8468897b585226cdb0de6f57afd5bf4fa36"
       ]
     },
     {
@@ -495,7 +497,23 @@
         "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
         "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6",
         "f5b5dec1a303a45eed1022eeeb4975e27781862c80f235e88e63d3cec502ac77",
-        "5157d918e0dfa5ee42ff57b977ae6d200852fadc1328128d4bbf7e9f32825627"
+        "5157d918e0dfa5ee42ff57b977ae6d200852fadc1328128d4bbf7e9f32825627",
+        "570502d4cf86639e02cec9131d06c7fedc581ea09a54b56c39473d09c89a2c9f",
+        "04e2d01b8065c28f80470067dc837cccf0e4be6bef844b529d015c33bd01999c"
+      ]
+    },
+    {
+      "name": "colab-offload",
+      "source": "skills/colab-offload/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/colab-offload/SKILL.md",
+        ".claude/skills/colab-offload/SKILL.md",
+        ".codex/skills/colab-offload/SKILL.md",
+        ".gemini/config/skills/colab-offload/SKILL.md",
+        ".grok/skills/colab-offload/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/colab-offload/SKILL.md",
+        "hermes-cloud-mirror/skills/colab-offload/SKILL.md"
       ]
     }
   ]

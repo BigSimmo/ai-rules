@@ -14,6 +14,21 @@ END = b'<!-- END:shared-cloud-working-rules -->'
 PROJECT_BEGIN = b'<!-- BEGIN:project-context-and-memory -->'
 PROJECT_END = b'<!-- END:project-context-and-memory -->'
 CONTEXT_OUTPUT = 'public/shared-context-and-memory.md'
+POINTER_MAX_BYTES = 1024
+POINTER_REQUIRED_TOKENS = (b'ai-rules', b'core.md')
+
+
+def validate_pointer(core):
+    """Repository AGENTS.md holds a short pointer to ai-rules core.md, never a full rule copy."""
+    body = normal(core)
+    if not body.strip():
+        raise ValueError('empty public rule source')
+    if len(body) > POINTER_MAX_BYTES:
+        raise ValueError(f'shared rules block must be a short pointer (<= {POINTER_MAX_BYTES} bytes), not a full copy')
+    lower = body.lower()
+    if any(token not in lower for token in POINTER_REQUIRED_TOKENS):
+        raise ValueError('shared rules block must point to ai-rules core.md')
+    return body
 
 
 def repository_previous_hashes(projection):
@@ -66,7 +81,8 @@ def declared_repositories(manifest, allowed=None):
 
 def collect_targets(manifest, core, memory, *, read=lambda p: p.read_bytes(), allowed=None):
     plans, skipped = [], []
-    if not core.strip() or not memory.strip():
+    core = validate_pointer(core)
+    if not memory.strip():
         raise ValueError('empty public rule source')
     for entry in declared_repositories(manifest, allowed):
         repo = Path(entry['path'])
