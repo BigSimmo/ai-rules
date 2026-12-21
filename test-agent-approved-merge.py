@@ -342,5 +342,44 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(["docs/a.md"], selfc + [comment("RISK: high", "NONE")])[0], "merge")
         self.assertEqual(d(["docs/a.md"], selfc + [comment("> RISK: high")])[0], "merge")
 
+    def test_two_levels(self):
+        """Josh, 21 Dec 2026 18:02 AWST: middle-level high-risk PRs may pass on a clean automatic Codex review."""
+        import json as _j
+        ap = pr(body="AUTHOR-AGENT: claude-cli\nsummary")
+        selfc = [comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", login="BigSimmo")]
+        def bot(commit=SHA, unresolved=False, status="completed", login="chatgpt-codex-connector[bot]", typ="Bot",
+                sec=None, when="2026-12-21T10:00:00Z"):
+            st = {"code_review": {"commit_sha": commit, "has_any_findings": unresolved,
+                                  "has_unresolved_findings": unresolved, "status": status},
+                  "security_review": sec or {"commit_sha": None, "has_any_findings": None,
+                                             "has_unresolved_findings": None, "status": None}}
+            return {"body": f"<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {_j.dumps(st)} -->\n",
+                    "author_association": "NONE", "user": {"login": login, "type": typ}, "updated_at": when}
+        d = lambda files, c, p=None: aam.decide(p or ap, files, c, GREEN, {})
+        mid = ["docs/a.md", ".github/workflows/a.yml", "core.md", ".githooks/pre-commit"]
+        # Middle level: clean bot review of the head + self-review merges; either alone does not.
+        self.assertEqual(d(mid, selfc + [bot()]), ("merge", "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"))
+        self.assertEqual(d(mid, [bot()])[0], "skip")
+        self.assertEqual(d(mid, selfc)[0], "skip")
+        # Stale head, findings, still running, impostor login or non-Bot, unresolved security review: no.
+        for c in (bot(commit="e" * 40), bot(unresolved=True), bot(status="running"),
+                  bot(login="chatgpt-codex-connector"), bot(typ="User"),
+                  bot(sec={"commit_sha": SHA, "has_unresolved_findings": True, "status": "completed"})):
+            self.assertEqual(d(mid, selfc + [c])[0], "skip", c["body"][-120:])
+        # The latest state comment wins: a later state with findings overrides an earlier clean one.
+        later = bot(unresolved=True, when="2026-12-21T11:00:00Z")
+        self.assertEqual(d(mid, selfc + [bot(), later])[0], "skip")
+        # A standing CHANGES still blocks.
+        self.assertEqual(d(mid, selfc + [bot(), comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
+        # Top level never passes on the bot; an agent approval still does (any non-author agent).
+        for f in ("scripts/estop.mjs", "patient-filter.mjs", "docs/privacy.md", "skills/secret-scan/SKILL.md",
+                  "pc/keys/a.json", "clinical/x.md", "docs/deploy-steps.md", "hard-lines.md", "rotate-token.mjs"):
+            self.assertEqual(d(["docs/a.md", f], selfc + [bot()])[0], "skip", f)
+            self.assertEqual(d(["docs/a.md", f], OKC)[0], "merge", f)
+        # RISK: top lifts a middle PR to the top level.
+        tp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: top\n")
+        self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
+        self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml"]), [])
+
 if __name__ == "__main__":
     unittest.main()

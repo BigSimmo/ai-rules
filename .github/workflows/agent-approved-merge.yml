@@ -1,10 +1,11 @@
 name: Agent-approved merge
 # Risk-based review (Josh, 21 Dec 2026): high-risk PRs need a separate reviewer agent's `REVIEW: APPROVE <sha>`;
-# low-risk PRs need only the author's `SELF-REVIEW: PASS <full sha>`; both need green checks. Runs the script from
+# low-risk PRs need only the author's `SELF-REVIEW: PASS <full sha>`; both need green checks. Two levels (21 Dec
+# 18:02): non-top high-risk PRs may pass on a clean automatic Codex review of the head plus the self-review. Runs the script from
 # the default branch only; PR code is never checked out or executed.
 on:
   issue_comment:
-    types: [created]
+    types: [created, edited]   # edited: the automatic Codex review updates its state comment in place
   workflow_run:
     workflows: ["Root file size budget"]
     types: [completed]
@@ -24,7 +25,9 @@ jobs:
       (github.event_name == 'issue_comment' && github.event.issue.pull_request
         && (contains(github.event.comment.body, 'REVIEW: APPROVE')
           || contains(github.event.comment.body, 'REVIEWER: APPROVE')
-          || contains(github.event.comment.body, 'SELF-REVIEW: PASS')))
+          || contains(github.event.comment.body, 'SELF-REVIEW: PASS')
+          || (github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+            && contains(github.event.comment.body, 'codex-review-state'))))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         && github.event.workflow_run.event == 'pull_request')
       || github.event_name == 'schedule'

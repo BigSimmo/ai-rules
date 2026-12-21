@@ -4,6 +4,8 @@
 Risk-based review (Josh, 21 Dec 2026): high-risk PRs (high_risk_paths) need a separate reviewer agent's
 `REVIEW: APPROVE <sha>`; low-risk PRs merge on green checks plus the author agent's `SELF-REVIEW: PASS <full sha>`
 (with `REVIEWER: <AUTHOR-AGENT name>`); an outside approval does not replace it on a low-risk PR.
+Two levels (Josh, 21 Dec 2026 18:02 AWST): top-level PRs (top_risk_paths or `RISK: top`) always need an agent's
+REVIEW: APPROVE; other high-risk PRs may pass on a clean automatic Codex review of the head plus the self-review.
 
 Standing decision (josh, 14 Dec 2026 05:38 AWST): agents may merge their own non-deploying PRs once required
 checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Cloud sessions cannot make the
@@ -159,6 +161,73 @@ def high_risk_paths(files: list[str]) -> list[str]:
 
 SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})$")
 RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high[ \t]*$", re.I)
+RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
+
+# Two levels (Josh, 21 Dec 2026 18:02 AWST card "Two levels"): the top level always needs a reviewer agent's
+# REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
+# plus the author's self-review.
+TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
+                  "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
+                  "hardline", "hard-lines")
+TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
+CODEX_BOT = "chatgpt-codex-connector[bot]"
+CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.S)
+
+
+def top_risk_paths(files: list[str]) -> list[str]:
+    """Changed paths at the top level: ESTOP, patient filter/privacy, keys/secrets, clinical, deploy, hard lines."""
+    hit = []
+    for f in files:
+        low = f.lower()
+        if any(w in low for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+            hit.append(f)
+    return sorted(hit)
+
+
+def declared_top_risk(body: str, comments: list[dict]) -> bool:
+    """A column-0 `RISK: top` line in the PR body or a trusted comment puts the PR in the top level."""
+    if any(RISK_TOP_RE.fullmatch(line) for line in visible_lines(body or "")):
+        return True
+    return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
+               and any(RISK_TOP_RE.fullmatch(line) for line in visible_lines(c.get("body") or ""))
+               for c in comments)
+
+
+def codex_clean_for_head(comments: list[dict], head: str) -> bool:
+    """True when the automatic Codex review's latest state comment says the exact head has no unresolved findings.
+
+    Only the real GitHub App account counts (login chatgpt-codex-connector[bot], type Bot: `[bot]` logins cannot be
+    taken by people or other apps). The code review must be completed on the full head sha with
+    has_unresolved_findings false, and a security review on that head must not have unresolved findings either.
+    """
+    if not head:
+        return False
+    latest = None
+    for c in comments:
+        user = c.get("user") or {}
+        if user.get("login") != CODEX_BOT or user.get("type") != "Bot":
+            continue
+        m = CODEX_STATE_RE.search(c.get("body") or "")
+        if not m:
+            continue
+        try:
+            state = json.loads(m.group(1))
+        except ValueError:
+            continue
+        when = c.get("updated_at") or c.get("created_at") or ""
+        if latest is None or when >= latest[0]:
+            latest = (when, state)
+    if latest is None:
+        return False
+    code = latest[1].get("code_review") or {}
+    sec = latest[1].get("security_review") or {}
+    if (code.get("commit_sha") or "").lower() != head.lower() or code.get("status") != "completed":
+        return False
+    if code.get("has_unresolved_findings") is not False:
+        return False
+    if (sec.get("commit_sha") or "").lower() == head.lower() and sec.get("has_unresolved_findings") is not False:
+        return False
+    return True
 
 
 def declared_high_risk(body: str, comments: list[dict]) -> bool:
@@ -470,15 +539,24 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     risky = high_risk_paths(files)
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
+    author = (pr.get("user") or {}).get("login")
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
     if risky:
-        if state != "approved":
+        top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
+        if state == "approved":
+            verdict = "REVIEW: APPROVE"
+        elif top:
+            return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
+                            + ") needs an independent agent REVIEW: APPROVE for the current head sha")
+        elif codex_clean_for_head(comments, head) and self_reviewed_for_head(comments, head, author, author_agent):
+            verdict = "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"
+        else:
             return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
-                            + ") needs an independent REVIEW: APPROVE for the current head sha")
-        verdict = "REVIEW: APPROVE"
+                            + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
+                            "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
         # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
-        if not self_reviewed_for_head(comments, head, (pr.get("user") or {}).get("login"),
-                                      declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+        if not self_reviewed_for_head(comments, head, author, author_agent):
             return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
                             "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
         verdict = "SELF-REVIEW: PASS"
