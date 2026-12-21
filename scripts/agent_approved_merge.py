@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Merge a PR from GitHub Actions when a separate reviewer agent approved the exact head sha.
+"""Merge a PR from GitHub Actions when its review requirement is met for the exact head sha.
+
+Risk-based review (Josh, 21 Dec 2026): high-risk PRs (high_risk_paths) need a separate reviewer agent's
+`REVIEW: APPROVE <sha>`; low-risk PRs merge on green checks plus the author agent's `SELF-REVIEW: PASS <full sha>`
+(with `REVIEWER: <AUTHOR-AGENT name>`); an outside approval does not replace it on a low-risk PR.
 
 Standing decision (josh, 14 Dec 2026 05:38 AWST): agents may merge their own non-deploying PRs once required
 checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Cloud sessions cannot make the
@@ -98,9 +102,22 @@ PROTECTED_NAMES = frozenset({
     "claude-core-import.md", "rules-approval-signers", "CODEOWNERS",
     # The merge gate and the classifiers it relies on must never auto-merge their own changes.
     "agent_approved_merge.py", "test-agent-approved-merge.py", "check-rules-approval.py",
-    "estate_ledger.py", "STANDING-DECISIONS.md",
+    "estate_ledger.py", "STANDING-DECISIONS.md", "AGENT-CONTRACT.md",
 })
 PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
+# Risk-based review (Josh, 21 Dec 2026 17:09 AWST: "only require a review for high risk PRs to prevent this
+# backlog"). A PR is high risk when it touches any protected path above, or a path naming one of these areas:
+# privacy and patient data, clinical content, keys and secrets, approvals and deploys. High-risk PRs still need an
+# independent `REVIEW: APPROVE <sha>`; every other PR may merge on green checks plus its author's own
+# `SELF-REVIEW: PASS <sha>`. Matched as a substring of the lower-cased path (fail closed: false positives only add
+# a review).
+HIGH_RISK_WORDS = (
+    "phi", "patient", "clinical", "privacy", "redact", "sensitive", "secret", "credential", "token", "onepassword",
+    "agentvault", "signer", "approv", "deploy", "release", "permission", "safety", "auth", "hard-line", "hardline",
+    "mail-", "send", "hook", "gate", "enforce", "policy", "memory_ops", "scope", "limit",
+)
+# Path segments (split on / . _ -) that mark key material without catching words like "monkey" or "keyboard".
+HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
 
 
 def _load(name: str, rel: str):
@@ -128,6 +145,59 @@ def protected_paths(files: list[str]) -> list[str]:
         # The ledger list is an extra layer; the lists above already cover the rule/guard classification.
         pass
     return sorted(hit)
+
+
+def high_risk_paths(files: list[str]) -> list[str]:
+    """Every changed path that needs an independent reviewer: protected_paths() plus HIGH_RISK_WORDS/SEGMENTS."""
+    hit = set(protected_paths(files))
+    for f in files:
+        low = f.lower()
+        if any(w in low for w in HIGH_RISK_WORDS) or HIGH_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+            hit.add(f)
+    return sorted(hit)
+
+
+SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})$")
+RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high[ \t]*$", re.I)
+
+
+def declared_high_risk(body: str, comments: list[dict]) -> bool:
+    """True when the PR body or any trusted comment has a column-0 `RISK: high` line.
+
+    Path lists miss behaviour risk (code that deletes branches, reassigns live jobs). Anyone trusted, the author
+    or a reviewer, can raise a PR to high risk this way; nothing lowers it (risk-based review, 21 Dec 2026).
+    """
+    if any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(body or "")):
+        return True
+    return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
+               and any(RISK_HIGH_RE.fullmatch(line) for line in visible_lines(c.get("body") or ""))
+               for c in comments)
+
+
+def self_reviewed_for_head(comments: list[dict], head: str, author: str | None,
+                           author_agent: str | None = None) -> bool:
+    """True when the PR's declared author agent posted its own column-0 `SELF-REVIEW: PASS <full head sha>`.
+
+    Only counts for low-risk PRs (see decide). Every agent shares one GitHub login, so the login alone cannot show
+    which agent self-reviewed: the PR body must declare `AUTHOR-AGENT: <name>` and the same comment must declare
+    `REVIEWER: <that name>`, from the author's own trusted login. Strict like approvals: visible lines only, full
+    40-character sha, nothing after it, so an older head's self-review never carries over to a new push.
+    """
+    if not author or not head or not author_agent:
+        return False
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        if ((c.get("user") or {}).get("login") or "").lower() != author.lower():
+            continue
+        body = c.get("body") or ""
+        if (declared_reviewer(body) or "").lower() != author_agent.lower():
+            continue
+        for line in visible_lines(body):
+            m = SELF_REVIEW_RE.fullmatch(line)
+            if m and m.group(1).lower() == head.lower():
+                return True
+    return False
 
 
 def _fence_open(line: str) -> tuple[str, int] | None:
@@ -395,17 +465,30 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
                          declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
     if state == "changes":
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
-    if state != "approved":
-        return "skip", "no independent REVIEW: APPROVE for the current head sha (author cannot approve own PR)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
+    risky = high_risk_paths(files)
+    if not risky and declared_high_risk(pr.get("body", ""), comments):
+        risky = ["RISK: high declared"]
+    if risky:
+        if state != "approved":
+            return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
+                            + ") needs an independent REVIEW: APPROVE for the current head sha")
+        verdict = "REVIEW: APPROVE"
+    else:
+        # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
+        if not self_reviewed_for_head(comments, head, (pr.get("user") or {}).get("login"),
+                                      declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+            return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
+                            "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
+        verdict = "SELF-REVIEW: PASS"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
     # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
     ok, why = checks_green(check_runs, statuses)
     if not ok:
         return "skip", why
-    return "merge", head
+    return "merge", verdict
 
 
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
@@ -455,7 +538,7 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     elif action == "merge":
         _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
               {"merge_method": "merge", "sha": head,
-               "commit_title": f"Merge pull request #{number} (agent-approved, REVIEW: APPROVE {head[:12]})"})
+               "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
         print(f"merged #{number}")
     return action
 
