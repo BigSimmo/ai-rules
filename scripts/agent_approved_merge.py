@@ -4,6 +4,8 @@
 Risk-based review (Josh, 21 Dec 2026): high-risk PRs (high_risk_paths) need a separate reviewer agent's
 `REVIEW: APPROVE <sha>`; low-risk PRs merge on green checks plus the author agent's `SELF-REVIEW: PASS <full sha>`
 (with `REVIEWER: <AUTHOR-AGENT name>`); an outside approval does not replace it on a low-risk PR.
+Two levels (Josh, 21 Dec 2026 18:02 AWST): top-level PRs (top_risk_paths or `RISK: top`) always need an agent's
+REVIEW: APPROVE; other high-risk PRs may pass on a clean automatic Codex review of the head plus the self-review.
 
 Standing decision (josh, 14 Dec 2026 05:38 AWST): agents may merge their own non-deploying PRs once required
 checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Cloud sessions cannot make the
@@ -159,6 +161,120 @@ def high_risk_paths(files: list[str]) -> list[str]:
 
 SELF_REVIEW_RE = re.compile(r"^SELF-REVIEW: PASS ([0-9a-fA-F]{40})$")
 RISK_HIGH_RE = re.compile(r"^RISK:[ \t]*high[ \t]*$", re.I)
+RISK_TOP_RE = re.compile(r"^RISK:[ \t]*top[ \t]*$", re.I)
+
+# Two levels (Josh, 21 Dec 2026 18:02 AWST card "Two levels"): the top level always needs a reviewer agent's
+# REVIEW: APPROVE; every other high-risk PR may instead pass on a clean automatic Codex review of the exact head
+# plus the author's self-review.
+TOP_RISK_WORDS = ("estop", "phi", "patient", "privacy", "redact", "sensitive", "secret", "credential", "token",
+                  "onepassword", "agentvault", "signer", "clinical", "deploy", "install", "release", "hard-line",
+                  "hardline", "hard-lines", "owner-approval", "approv", "guard-proxy", ".pem",
+                  "emergency-stop", "hardstop", "hard-stop",
+                  # Enforcement modules that carry ESTOP or hard-line checks under generic names.
+                  "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
+TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
+# Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
+# (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
+TOP_RISK_CODE_WORDS = ("guard", "protect", "hook")
+DOC_SUFFIXES = (".md", ".txt", ".rst")
+CODEX_BOT = "chatgpt-codex-connector[bot]"
+# Any state marker counts, well-formed or not, so a malformed newest state fails closed instead of being skipped.
+CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
+
+
+HOOK_REGISTRY = "HOOKS.md"
+_HOOK_FILE_RE = re.compile(r"[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|py|ps1|sh)\b")
+
+
+def registered_hook_names() -> set[str]:
+    """Basenames of every script the hook registry (HOOKS.md on the default branch) names: hooks whatever their name.
+
+    The workflow checks out the default branch, so a PR cannot drop its own file from this list; HOOKS.md itself is
+    top level too. If the registry cannot be read the set is empty and the word rules still apply.
+    """
+    path = Path(__file__).resolve().parent.parent / HOOK_REGISTRY
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {m.group(0).lower() for m in _HOOK_FILE_RE.finditer(text)}
+
+
+def top_risk_paths(files: list[str]) -> list[str]:
+    """Changed paths at the top level: ESTOP, patient filter/privacy, keys/secrets, clinical, deploy, hard lines."""
+    hit = []
+    hooks = registered_hook_names()
+    for f in files:
+        low = f.lower()
+        dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
+        base = low.rsplit("/", 1)[-1]
+        if low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES)):
+            hit.append(f)
+            continue
+        code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
+        if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
+            hit.append(f)
+    return sorted(hit)
+
+
+def declared_top_risk(body: str, comments: list[dict]) -> bool:
+    """A column-0 `RISK: top` line in the PR body or a trusted comment puts the PR in the top level."""
+    if any(RISK_TOP_RE.fullmatch(line) for line in visible_lines(body or "")):
+        return True
+    return any(c.get("author_association") in TRUSTED_ASSOCIATIONS
+               and any(RISK_TOP_RE.fullmatch(line) for line in visible_lines(c.get("body") or ""))
+               for c in comments)
+
+
+def codex_clean_for_head(comments: list[dict], head: str) -> bool:
+    """True when the automatic Codex review's latest state comment says the exact head has no unresolved findings.
+
+    Only the real GitHub App account counts (login chatgpt-codex-connector[bot], type Bot: `[bot]` logins cannot be
+    taken by people or other apps). The code review must be completed on the full head sha with
+    has_unresolved_findings false, and a security review on that head must not have unresolved findings either.
+    """
+    if not head:
+        return False
+    latest = None
+    for c in comments:
+        user = c.get("user") or {}
+        if user.get("login") != CODEX_BOT or user.get("type") != "Bot":
+            continue
+        # The bot appends its state marker last; take the last match so text the bot quotes can't stand in for it.
+        # The newest marker prefix is chosen before its end is checked, so a truncated newest state fails closed.
+        body = c.get("body") or ""
+        starts = list(CODEX_STATE_PREFIX_RE.finditer(body))
+        if not starts:
+            continue
+        end = body.find("-->", starts[-1].end())
+        when = c.get("updated_at") or c.get("created_at") or ""
+        if latest is None or when >= latest[0]:
+            latest = (when, None if end < 0 else body[starts[-1].end():end])
+    if latest is None or latest[1] is None:
+        return False
+    # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
+    try:
+        state = json.loads(latest[1].strip())
+    except ValueError:
+        return False
+    if not isinstance(state, dict):
+        return False
+    latest = (latest[0], state)
+    code = latest[1].get("code_review")
+    sec = latest[1].get("security_review")
+    code = code if isinstance(code, dict) else {}
+    sec = sec if isinstance(sec, dict) else {}
+    code_sha = code.get("commit_sha") if isinstance(code.get("commit_sha"), str) else ""
+    sec_sha = sec.get("commit_sha") if isinstance(sec.get("commit_sha"), str) else ""
+    if code_sha.lower() != head.lower() or code.get("status") != "completed":
+        return False
+    if code.get("has_unresolved_findings") is not False:
+        return False
+    # A security review on this head must have finished clean; one still running or failed holds the PR.
+    if sec_sha.lower() == head.lower() and (sec.get("status") != "completed"
+                                             or sec.get("has_unresolved_findings") is not False):
+        return False
+    return True
 
 
 def declared_high_risk(body: str, comments: list[dict]) -> bool:
@@ -467,18 +583,29 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
-    risky = high_risk_paths(files)
+    # The top level is worked out first: a top path or `RISK: top` is always high risk, even when no high-risk
+    # path matched (for example scripts/install.sh).
+    top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
+    risky = high_risk_paths(files) or top
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
+    author = (pr.get("user") or {}).get("login")
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
     if risky:
-        if state != "approved":
+        if state == "approved":
+            verdict = "REVIEW: APPROVE"
+        elif top:
+            return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
+                            + ") needs an independent agent REVIEW: APPROVE for the current head sha")
+        elif codex_clean_for_head(comments, head) and self_reviewed_for_head(comments, head, author, author_agent):
+            verdict = "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"
+        else:
             return "skip", ("high-risk PR (" + ", ".join(risky[:3]) + (", ..." if len(risky) > 3 else "")
-                            + ") needs an independent REVIEW: APPROVE for the current head sha")
-        verdict = "REVIEW: APPROVE"
+                            + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
+                            "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
         # Low risk: the author's own self-review is the required evidence (an outside approval does not replace it).
-        if not self_reviewed_for_head(comments, head, (pr.get("user") or {}).get("login"),
-                                      declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)):
+        if not self_reviewed_for_head(comments, head, author, author_agent):
             return "skip", ("low-risk PR: needs AUTHOR-AGENT: <name> in the body and that agent's "
                             "SELF-REVIEW: PASS <full head sha> + REVIEWER: <name> comment")
         verdict = "SELF-REVIEW: PASS"
