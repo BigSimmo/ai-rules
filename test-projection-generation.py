@@ -80,6 +80,18 @@ class ProjectionChecks(unittest.TestCase):
         self.write(GENERATOR, "def run(root, check=False):\n    return 1\n")
         self.assertEqual(self.failed(), {GENERATOR})
 
+    def test_live_public_projection_is_short_pointer_to_core(self):
+        from repository_rule_targets import validate_pointer
+
+        repo_root = SOURCE.parent
+        master = (repo_root / "global-rules.md").read_bytes()
+        public_bytes = (repo_root / OUTPUT_PUBLIC).read_bytes()
+        wanted, _ = namespace["between"](
+            master, b"<!-- BEGIN:global-rules-public -->", b"<!-- END:global-rules-public -->"
+        )
+        self.assertEqual(namespace["normal"](public_bytes), namespace["normal"](wanted))
+        validate_pointer(public_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
