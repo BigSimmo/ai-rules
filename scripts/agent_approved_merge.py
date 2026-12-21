@@ -629,8 +629,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if risky:
         if state == "approved":
             verdict = "REVIEW: APPROVE"
-        elif owner_override_for_head(comments, head, author) and self_reviewed_for_head(
-                comments, head, author, author_agent):
+        elif (any(owner_override_for_head(comments, h, author) for h in heads)
+              and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
@@ -720,7 +720,7 @@ def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
         for sha in parse_approvals(body):
             add(sha)
         for line in visible_lines(body):
-            m = SELF_REVIEW_RE.fullmatch(line)
+            m = SELF_REVIEW_RE.fullmatch(line) or OWNER_OVERRIDE_RE.fullmatch(line)
             if m:
                 add(m.group(1))
         for line in hold_lines(body):
