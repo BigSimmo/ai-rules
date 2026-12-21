@@ -61,3 +61,7 @@ activation. File equality is not model compliance or deployment evidence.
 ## Rollout amendment - 11 October 2026
 
 Josh authorised cloud rollout to the four main repositories and bounded hosted verification. The approved selection now includes adaptive task handling, context checkpoints and explicit Supermemory/Basic Memory scope. Product names are public vocabulary; machine paths, personal identifiers, credentials and unreviewed bytes remain prohibited. The exact approved hash allowlist applies to both outputs. All sources and existing outputs are validated before generation. Local generation remains separate from repository delivery, merge and fresh hosted behaviour.
+
+## Pointer amendment - 21 December 2026 (friction item 41)
+
+`public/shared-working-rules.md` (and the `<!-- BEGIN/END:shared-cloud-working-rules -->` block synced into repository `AGENTS.md` files) is now a short pointer to `ai-rules` `core.md` rather than a copied rule summary. `repository_rule_targets.py` keeps the markers and rejects oversized or non-pointer sources. `public/shared-context-and-memory.md` remains the synced repository context reference.

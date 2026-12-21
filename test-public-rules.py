@@ -243,7 +243,7 @@ class MaintenanceUpgradeTests(unittest.TestCase):
             root = Path(directory); (root/'public').mkdir()
             shutil.copyfile(Path(__file__).with_name('generate-public-rules.py'), root/'generate-public-rules.py')
             core = b'synthetic private core\n'; detail = b'synthetic private detail\n'
-            public = b'synthetic public rules\n'
+            public = b'synthetic pointer to ai-rules core.md\n'
             original, middle, latest = b'approved original context\n', b'approved middle context\n', b'approved latest context\n'
             def source(context):
                 return b''.join(b'<!-- BEGIN:global-rules-'+name.encode()+b' -->\n'+body+b'<!-- END:global-rules-'+name.encode()+b' -->\n'
