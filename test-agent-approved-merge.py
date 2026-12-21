@@ -401,7 +401,8 @@ class Tests(unittest.TestCase):
         broken = bot(when="2026-12-21T12:00:00Z"); broken["body"] = '<!-- codex-review-state:v1 {"code_review": -->'
         self.assertEqual(d(mid, selfc + [bot(), broken])[0], "skip")
         for f in ("approval_record.py", "hermes-pc-control/_approve-cloud.py", "protect-ward-flow.mjs", "memory-guard.mjs",
-                  ".githooks/pre-commit", ".githooks/pre-push", "cloud-intake.mjs"):
+                  ".githooks/pre-commit", ".githooks/pre-push", "cloud-intake.mjs", "precompact-capsule.mjs", "HOOKS.md",
+                  "hooks-src/prompt-perfector.mjs", "browser-secret-guard.mjs"):
             self.assertEqual(d([f], selfc + [bot()])[0], "skip", f)
         # A truncated newest marker (no closing delimiter) fails closed, in its own comment or after a clean one.
         cut = bot(when="2026-12-21T13:00:00Z"); cut["body"] = '<!-- codex-review-state:v1 {"code_review": {"commit_sha"'

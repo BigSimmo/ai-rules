@@ -182,12 +182,35 @@ CODEX_BOT = "chatgpt-codex-connector[bot]"
 CODEX_STATE_PREFIX_RE = re.compile(r"<!--\s*codex-review-state:v1")
 
 
+HOOK_REGISTRY = "HOOKS.md"
+_HOOK_FILE_RE = re.compile(r"[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|py|ps1|sh)\b")
+
+
+def registered_hook_names() -> set[str]:
+    """Basenames of every script the hook registry (HOOKS.md on the default branch) names: hooks whatever their name.
+
+    The workflow checks out the default branch, so a PR cannot drop its own file from this list; HOOKS.md itself is
+    top level too. If the registry cannot be read the set is empty and the word rules still apply.
+    """
+    path = Path(__file__).resolve().parent.parent / HOOK_REGISTRY
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {m.group(0).lower() for m in _HOOK_FILE_RE.finditer(text)}
+
+
 def top_risk_paths(files: list[str]) -> list[str]:
     """Changed paths at the top level: ESTOP, patient filter/privacy, keys/secrets, clinical, deploy, hard lines."""
     hit = []
+    hooks = registered_hook_names()
     for f in files:
         low = f.lower()
         dashed = low.replace("_", "-")  # owner_approval.py and owner-approval.mjs are the same thing
+        base = low.rsplit("/", 1)[-1]
+        if low == HOOK_REGISTRY.lower() or (base in hooks and not low.endswith(DOC_SUFFIXES)):
+            hit.append(f)
+            continue
         code_guard = not low.endswith(DOC_SUFFIXES) and any(w in dashed for w in TOP_RISK_CODE_WORDS)
         if code_guard or any(w in dashed for w in TOP_RISK_WORDS) or TOP_RISK_SEGMENTS & set(re.split(r"[/._-]+", low)):
             hit.append(f)
