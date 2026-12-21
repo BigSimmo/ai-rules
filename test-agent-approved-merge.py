@@ -378,6 +378,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(d(mid, selfc + [bot()], tp)[0], "skip")
         self.assertEqual(aam.top_risk_paths(["core.md", ".github/workflows/a.yml", "docs/guard-notes.md"]), [])
         self.assertEqual(aam.top_risk_paths(["sensitive-patterns.json"]), ["sensitive-patterns.json"])
+        self.assertEqual(aam.top_risk_paths(["pc-monitor/protected.json"]), ["pc-monitor/protected.json"])
+        self.assertTrue(aam.high_risk_paths(["pc-monitor/protected.json"]))
         for f in ("pc-monitor/approve.mjs", "hermes-pc-control/approve-cloud.ps1"):
             self.assertEqual(aam.top_risk_paths([f]), [f])
             self.assertEqual(aam.high_risk_paths([f]), [f])

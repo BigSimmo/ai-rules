@@ -135,7 +135,7 @@ HIGH_RISK_WORDS = (
 )
 # Path segments that mark key material without catching words like "monkey" or "keyboard".
 HIGH_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth", "estop"})
-HIGH_RISK_BASENAMES = frozenset({"core.md", "global-rules.md", "hard-lines.md", "agent-contract.md"})
+HIGH_RISK_BASENAMES = frozenset({"core.md", "global-rules.md", "hard-lines.md", "agent-contract.md", "protected.json"})
 _TOKEN_SPLIT_RE = re.compile(r"[/._-]+")
 
 
@@ -205,7 +205,7 @@ TOP_RISK_WORDS = ("estop", "emergency-stop", "hardstop", "hard-stop", "hard-line
                   "shell-gate", "shell-guard", "guard-adapter", "shared-guard", "cloud-intake")
 TOP_RISK_SEGMENTS = frozenset({"key", "keys", "pem", "env", "oauth"})
 # The canonical patient-filter/secret pattern spec loaded by patient-filter.mjs and patient_filter.py.
-TOP_RISK_BASENAMES = frozenset({"sensitive-patterns.json"})
+TOP_RISK_BASENAMES = frozenset({"sensitive-patterns.json", "protected.json"})  # protected.json = pc-monitor protected-target list
 # Guard code is where ESTOP, the patient filter and hard lines are enforced, often under generic names
 # (protect-ward-flow.mjs, memory-guard.mjs). Any guard/protect code file is top level; docs about guards are not.
 TOP_RISK_CODE_WORDS = ("guard", "protect")  # registered hooks are matched by name via HOOKS.md
