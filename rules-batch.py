@@ -43,7 +43,7 @@ AGENTS = [('.claude', 'Claude Code'), ('.codex', 'Codex'), ('.gemini', 'Antigrav
 REPLY = re.compile(r'^\s*(approve|reject)\s+(all|\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*[.!]?\s*$', re.I)
 # The only files an approved item may change, by proposal source (everything generated from global-rules.md maps to it).
 APPLY_TARGETS = {'core.md': 'global-rules.md', 'working-rules.md': 'global-rules.md', 'curated-supermemory-saving.md': 'global-rules.md',
-                 'global-rules.md': 'global-rules.md', 'codex-subagent-rule.md': 'codex-subagent-rule.md',
+                 'global-rules.md': 'global-rules.md', 'codex-subagent-rule.md': 'global-rules.md',
                  'claude-core-import.md': 'claude-core-import.md'}
 
 

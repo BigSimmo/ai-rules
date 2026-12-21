@@ -492,6 +492,48 @@ class Batch(unittest.TestCase):
         refresh_cmds = [c for c in cmds if any('refresh-manifest.py' in str(part) for part in c)]
         self.assertEqual(refresh_cmds, [])
 
+    def test_codex_subagent_batch_proposal_updates_canonical_section_and_survives_local_sync(self):
+        """Approved Codex subagent hunks edit global-rules.md, then local delivery keeps them."""
+        self.assertEqual(self.rb.APPLY_TARGETS['codex-subagent-rule.md'], 'global-rules.md')
+        spec = importlib.util.spec_from_file_location('sync_delivery', HERE / 'sync_delivery.py')
+        delivery = importlib.util.module_from_spec(spec); spec.loader.exec_module(delivery)
+        root = self.tmp / 'root'; root.mkdir()
+        old = 'Use Luna for proven simple checks.'
+        new = 'Use Luna for proven simple checks and cheap lookups.'
+        sections = {sec: f'{sec.upper()}\n' for sec in delivery.DERIVED_RULES}
+        sections['hard-lines'] = '## Authority & hard lines\n- Hard rule.\n'
+        sections['core'] = '# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n'
+        sections['codex-subagent'] = old + NL
+        master = ''.join(
+            f'<!-- BEGIN:global-rules-{sec} -->\n{body}<!-- END:global-rules-{sec} -->\n'
+            for sec, body in sections.items()
+        )
+        (root / 'global-rules.md').write_text(master, encoding='utf-8')
+        for name in (*delivery.DERIVED_RULES.values(), *delivery.DERIVED_COPIES):
+            (root / name).write_text('OLD\n', encoding='utf-8')
+        self.assertEqual(delivery.run(root, root, 'local'), 0)
+        self.assertEqual((root / 'codex-subagent-rule.md').read_text(encoding='utf-8'), old + NL)
+        self.rb.ROOT = root
+        diff = NL.join(['--- a', '+++ b', '@@', '-' + old, '+' + new])
+        (self.props / 'subagent.md').write_text(NL.join([
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '- Block: codex-subagent-allocation (source `codex-subagent-rule.md`)', '- Edit id: subagent',
+            '', '```diff', diff, '```', ''
+        ]), encoding='utf-8')
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        body = self.rb.apply(dry=True)
+        self.assertIn('(applied)', body)
+        self.assertNotIn('could not be placed automatically', body)
+        target = root / self.rb.APPLY_TARGETS['codex-subagent-rule.md']
+        updated = self.rb.apply_hunk(target.read_text(encoding='utf-8'), [old], [new])
+        self.assertIsNotNone(updated)
+        target.write_text(updated, encoding='utf-8')
+        self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
+        self.assertEqual(delivery.run(root, root, 'local'), 0)
+        self.assertIn(new, (root / 'global-rules.md').read_text(encoding='utf-8'))
+        self.assertEqual((root / 'codex-subagent-rule.md').read_text(encoding='utf-8'), new + NL)
+        self.assertEqual(delivery.run(root, root, 'local', check=True), 0)
+
 
 if __name__ == '__main__':
     unittest.main()
