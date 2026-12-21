@@ -445,6 +445,14 @@ class Tests(unittest.TestCase):
         dl = lambda same: aam.decide(low, ["docs/x.md"], [selfc], GREEN, {}, same)[0]
         self.assertEqual(dl(()), "skip")
         self.assertEqual(dl([SHA]), "merge")
+        # A clean Codex state for an earlier same-diff head never counts (security review is per head).
+        codex = {"body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed",'
+                 '"has_unresolved_findings":false},"security_review":{"commit_sha":"%s","status":"running"}} -->' % (SHA, new),
+                 "author_association": "NONE", "user": {"login": aam.CODEX_BOT, "type": "Bot"}}
+        mid = lambda c: aam.decide(low, ["skills-contract.json"], [selfc, c], GREEN, {}, [SHA])[0]
+        self.assertEqual(mid(codex), "skip")
+        codex_new = dict(codex, body=codex["body"].replace(SHA, new, 1).replace('"status":"running"', '"status":"completed","has_unresolved_findings":false'))
+        self.assertEqual(mid(codex_new), "merge")              # exact-head Codex + carried self-review is fine
 
     def test_diff_signature_and_same_diff_heads(self):
         a = {"filename": "a.py", "status": "modified", "sha": "1", "patch": "@@ -1 +1 @@\n-x\n+y"}

@@ -570,7 +570,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline.
 
     same_diff: earlier heads whose PR diff against the current base is byte-for-byte the same (see same_diff_heads).
-    Their verdicts (approvals, self-reviews, Codex states and holds) count as if posted for the current head.
+    Their verdicts (approvals, self-reviews and holds) count as if posted for the current head; Codex states do not.
     """
     head = (pr.get("head") or {}).get("sha", "")
     heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
@@ -604,7 +604,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha")
-        elif (any(codex_clean_for_head(comments, h) for h in heads)
+        # A Codex state never carries over (its security review is per head): only the exact head's clean state counts.
+        elif (codex_clean_for_head(comments, head)
               and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"
         else:
