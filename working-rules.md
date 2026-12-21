@@ -42,6 +42,7 @@ Session limits (decision list v1.0): cloud Hermes has 5 sessions (the main chat,
 - **Handed off is not done.** Sending work to another agent sets the task to waiting, never done; the owner closes it on proof.
 - **Safe to repeat.** Writes that can be retried should carry a task-based idempotency key where the tooling supports it, so a retry after a lost reply does not do it twice.
 - **Resume after interruption.** The Paperclip sweeper releases stale execution locks (at least 30 minutes after a run ends, keeping the owner) and re-wakes untouched owned work after 1 hour, at most once every 3 hours. Record state on the task so the next owner can resume.
+- **Closing a task Paperclip won't let you close.** If closing or cancelling a task is refused (409 `MCP_ACTIVE_EXECUTION` or 403) because a run is attached, post a comment whose first line is `CLOSE-REQUEST: done` or `CLOSE-REQUEST: cancelled`, then the reason. The Paperclip sweeper sets that status within about 5 minutes and stops any run still on the task. It acts for board users (Josh, Claude threads via the claude.ai connector) and for agents listed in `PAPERCLIP_CLOSE_REQUEST_AGENT_IDS`. A later `CLOSE-REQUEST: keep` withdraws it. Close only with a reason and evidence; never use it on another agent's live work without saying why.
 - **Review once per change.** Re-review only when the reviewed input changed.
 
 ## 2a. Token conservation (Josh, 19 Dec 2026: "ultra token conservative across all tasks", every agent and every part of the system)
