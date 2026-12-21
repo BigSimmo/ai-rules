@@ -452,6 +452,8 @@ class Tests(unittest.TestCase):
         # The shared App must name a REVIEWER: a bare approval could be the author agent itself.
         self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")], pr(body="AUTHOR-AGENT: codex"))[0], "skip")
         self.assertEqual(d([bot(body=f"REVIEW: APPROVE {SHA}")])[0], "skip")
+        # No AUTHOR-AGENT on the PR: the App cannot prove it is not the author agent.
+        self.assertEqual(d([bot()], pr(body=""))[0], "skip")
         # A bot CHANGES hold still blocks.
         self.assertEqual(d([bot(), bot(body=f"REVIEW: CHANGES {SHA}\nREVIEWER: codex")])[0], "skip")
         # It cannot declare risk, self-review or override.

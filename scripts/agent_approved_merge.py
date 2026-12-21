@@ -596,7 +596,7 @@ def review_state(comments: list[dict], head: str, author: str | None,
         if author and login == author.lower():
             if not author_agent or not reviewer or reviewer == author_agent.lower():
                 continue  # self-approval: ignored, and it never clears anyone's CHANGES
-        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or (author_agent and reviewer == author_agent.lower())):
+        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
             continue  # the shared agents App must name a REVIEWER, and never its own agent
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
