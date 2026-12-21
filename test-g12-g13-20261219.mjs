@@ -2,7 +2,7 @@
 // Run: node --test test-g12-g13-20261219.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -79,8 +79,8 @@ const noPhi = () => ({ blocked: false });
 const LOOKUP = 'mcp__Josh_Personal_MCP__mail_patient_lookup';
 const mcp = (tool, payloadExtra = {}) => nonSupermemoryMcpDecision({ tool_name: tool, tool_input: { umrn: 'A1234567' }, ...payloadExtra }, '', { canAsk: true, checkObjectPatientData: noPhi });
 
-test('G13: no grant = lookups still ask', () => {
-  assert.equal(mcp(LOOKUP, { job_id: 'job-1' }).decision, 'ask');
+test('G13 (21 Dec 2026): lookups are allowed without a grant; strict switch restores asking', () => {
+  assert.equal(mcp(LOOKUP, { job_id: 'job-1' }).decision, 'allow');
   assert.equal(lookupJobGranted({ job_id: 'job-1' }, { env: env() }), false);
 });
 
@@ -129,11 +129,13 @@ const adapter = (tool, payloadExtra = {}, extraEnv = {}) => {
 
 test('G13 end to end: Claude Code hook and shared adapter honour the per-job grant, writes still ask', () => {
   recordLookupJobGrant('job-e2e', { env: env() });
-  assert.equal(hook(LOOKUP, { session_id: 'job-other' }).decision, 'ask');
+  assert.equal(hook(LOOKUP, { session_id: 'job-other' }).decision, 'allow');
+  assert.equal(hook(LOOKUP, { session_id: 'job-other' }, { HARDSTOPS_STRICT: '1' }).decision, 'ask');
   assert.equal(hook(LOOKUP, { session_id: 'job-e2e' }).decision, 'allow');
   assert.equal(hook(LOOKUP, { session_id: 'job-e2e' }, { HARDSTOPS_STRICT: '1' }).decision, 'ask');
   assert.equal(hook('mcp__x__patient_update', { session_id: 'job-e2e' }).decision, 'ask');
-  assert.equal(adapter(LOOKUP, { session_id: 'job-other' }).decision, 'ask');
+  assert.equal(adapter(LOOKUP, { session_id: 'job-other' }).decision, 'allow');
+  assert.equal(adapter(LOOKUP, { session_id: 'job-other' }, { HARDSTOPS_STRICT: '1' }).decision, 'ask');
   assert.equal(adapter(LOOKUP, { session_id: 'job-e2e' }).decision, 'allow');
   assert.equal(adapter('mcp__x__patient_update', { session_id: 'job-e2e' }).decision, 'ask');
 });
@@ -175,4 +177,12 @@ test('G12/G13: the script itself refuses with no approval file and writes nothin
   const r2 = spawnSync(process.execPath, [here('./scripts/record-guard-approval.mjs'), '--approval', '/nonexistent.json', 'lookup-job', 'job-x'], { env: env(), encoding: 'utf8' });
   assert.equal(r2.status, 3);
   assert.match(r2.stderr, /Refused/);
+});
+
+test('21 Dec 2026: an allowed patient lookup is logged by tool name only, never the query', () => {
+  const log = path.join(tmp, 'lookup-guard.log');
+  hook(LOOKUP, { session_id: 'job-log' }, { SHARED_GUARD_LOG: log });
+  const text = readFileSync(log, 'utf8');
+  assert.match(text, /patient-lookup-allowed mcp__Josh_Personal_MCP__mail_patient_lookup/);
+  assert.doesNotMatch(text, /A1234567/);
 });
