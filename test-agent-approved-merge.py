@@ -321,6 +321,27 @@ class Tests(unittest.TestCase):
         # Author unknown: fail closed.
         self.assertEqual(d(pr(user=None), [app(approve + "\nREVIEWER: claude")]), "skip")
 
+    def test_comments_and_reviews_are_ordered_by_time(self):
+        """Codex P1 on #746: a PR review and an issue comment from one reviewer are judged oldest first."""
+        by_agents = pr(user={"login": AGENTS}, body="AUTHOR-AGENT: codex")
+        approve_body = f"REVIEW: APPROVE {SHA}\nREVIEWER: claude"
+        changes_body = f"REVIEW: CHANGES {SHA}\nREVIEWER: claude"
+        review = app(approve_body, state="COMMENTED", commit_id=SHA, submitted_at="2026-12-21T01:00:00Z")
+        hold = app(changes_body, created_at="2026-12-21T02:00:00Z")
+        d = lambda items: aam.decide(by_agents, ["docs/a.md"], items, GREEN, {})[0]
+        # API order is comments then reviews, which is the wrong way round here: the later CHANGES comment must win.
+        self.assertEqual(d(aam.chronological([hold], [review])), "skip")
+        self.assertEqual(d([hold, review]), "merge")  # what plain concatenation used to give: stale approval wins
+        # Reverse: CHANGES first, then a later approving review from the same reviewer clears it.
+        hold_early = app(changes_body, created_at="2026-12-21T00:30:00Z")
+        self.assertEqual(d(aam.chronological([hold_early], [review])), "merge")
+        # Mixed list is sorted by time whichever kind comes first, and ties keep comments before reviews.
+        later_review = app(changes_body, state="COMMENTED", commit_id=SHA, submitted_at="2026-12-21T03:00:00Z")
+        approve_c = app(approve_body, created_at="2026-12-21T02:30:00Z")
+        self.assertEqual(d(aam.chronological([approve_c], [later_review])), "skip")
+        order = aam.chronological([approve_c, hold], [review, later_review])
+        self.assertEqual([o["body"] for o in order], [approve_body, changes_body, approve_body, changes_body])
+
 
 if __name__ == "__main__":
     unittest.main()

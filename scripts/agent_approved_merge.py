@@ -379,6 +379,17 @@ def approved_for_head(comments: list[dict], head: str, author: str | None,
     return review_state(comments, head, author, author_agent) == "approved"
 
 
+def chronological(comments: list[dict], reviews: list[dict]) -> list[dict]:
+    """Issue comments and PR reviews as one list, oldest first (review_state treats the last entry as current).
+
+    Comments sort by created_at, reviews by submitted_at (ISO 8601 UTC, so strings compare correctly). A missing time
+    sorts first; ties keep comments before reviews, then the API order (sorted() is stable).
+    """
+    stamped = [((c.get("created_at") or "", 0), c) for c in comments]
+    stamped += [((r.get("submitted_at") or "", 1), r) for r in reviews]
+    return [item for _, item in sorted(stamped, key=lambda t: t[0])]
+
+
 def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     runs = [r for r in check_runs if r.get("name") != OWN_CHECK]
     if not runs:
@@ -465,7 +476,7 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
     reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
-    action, detail = decide(pr, files, comments + reviews, runs, statuses)
+    action, detail = decide(pr, files, chronological(comments, reviews), runs, statuses)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     if dry_run:
         return action
