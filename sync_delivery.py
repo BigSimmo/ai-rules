@@ -2,8 +2,21 @@
 from pathlib import Path
 import argparse, contextlib, errno, hashlib, json, os, stat, subprocess, tempfile, time
 
-DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
-                 'curated': 'curated-supermemory-saving.md'}
+DERIVED_RULES = {
+    'hard-lines': 'hard-lines.md',
+    'core': 'core.md',
+    'detail': 'working-rules.md',
+    'curated': 'curated-supermemory-saving.md',
+    'core-facts': 'core-facts.md',
+    'codex-subagent': 'codex-subagent-rule.md',
+    'clinical-rag-keys': 'clinical-rag-agent-keys.md',
+    'chat-preferences': 'chat-preferences.md',
+    'hermes-profile': 'hermes-profile.md',
+    'agent-contract': 'AGENT-CONTRACT.md',
+}
+DERIVED_COPIES = {
+    'cursor-user-rules.txt': 'core.md',
+}
 HARD_LINES_INCLUDE = b'<!-- INCLUDE:hard-lines.md -->'
 
 
@@ -100,10 +113,12 @@ def plan(root,home,scope,install_missing=False,managed=None):
             lines,a,b=span(master,f'<!-- BEGIN:global-rules-{section} -->'.encode(),f'<!-- END:global-rules-{section} -->'.encode())
             body=b''.join(lines[a+1:b])
             if section=='core':
-                body=compose_core_section(body,lambda: read(root/'hard-lines.md'))
+                body=compose_core_section(body,lambda: outputs[root/'hard-lines.md'])
             wanted=normal(body)+b'\n'
-            if not wanted.strip(): raise ValueError('SECTION EMPTY')
+            if not wanted.strip(): raise ValueError('HARD LINES EMPTY' if section=='hard-lines' else 'SECTION EMPTY')
             p=root/filename; target(p); outputs[p]=wanted
+        for dest,src in DERIVED_COPIES.items():
+            p=root/dest; target(p); outputs[p]=outputs[root/src]
     if scope not in ('local','skills'):
         mapping=contract(root, read(root/'sync-contract.json'))
         for row in mapping['blocks']:

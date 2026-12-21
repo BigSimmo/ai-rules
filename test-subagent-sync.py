@@ -90,16 +90,22 @@ print('PASS: idempotence and either option order')
 
 # An isolated rules worktree must be able to generate its private outputs without
 # installing its snapshot over another task's live client instructions.
-sections = {'core': 'NEW CORE', 'detail': 'NEW DETAIL', 'curated': 'NEW MEMORY'}
+from sync_delivery import DERIVED_COPIES, DERIVED_RULES
+sections = {key: f'NEW {key.upper()}' for key in DERIVED_RULES}
+sections.update({'core': 'NEW CORE', 'detail': 'NEW DETAIL', 'curated': 'NEW MEMORY'})
 (source / 'global-rules.md').write_text('\n'.join(
     f'<!-- BEGIN:global-rules-{key} -->\n{body}\n<!-- END:global-rules-{key} -->'
     for key, body in sections.items()) + '\n', encoding='utf-8')
+for fname in (*DERIVED_RULES.values(), *DERIVED_COPIES.keys()):
+    p = source / fname
+    if not p.exists():
+        p.write_text('OLD\n', encoding='utf-8')
 (source / 'curated-supermemory-saving.md').write_text('OLD MEMORY\n', encoding='utf-8')
 public = source / 'public/shared-working-rules.md'
 public.parent.mkdir()
 public.write_text('PRESERVE PUBLIC\n', encoding='utf-8')
 private = [source / name for name in ('core.md', 'working-rules.md',
-    'curated-supermemory-saving.md')]
+    'curated-supermemory-saving.md', 'cursor-user-rules.txt')]
 before_private = [p.read_bytes() for p in private]
 installed = [(p, p.read_bytes()) for p in home.rglob('*') if p.is_file()]
 r = run('--local', '--check')
@@ -109,7 +115,7 @@ assert all(p.read_bytes() == b for p, b in installed), 'local check changed inst
 r = run('--local')
 assert r.returncode == 0, r.stdout + r.stderr
 assert [p.read_text(encoding='utf-8') for p in private] == [
-    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n']
+    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n', 'NEW CORE\n']
 assert public.read_text(encoding='utf-8') == 'PRESERVE PUBLIC\n', 'local scope changed public output'
 assert all(p.read_bytes() == b for p, b in installed), 'local generation changed installed files'
 assert run('--check', '--local').returncode == 0

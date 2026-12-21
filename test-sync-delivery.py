@@ -100,11 +100,11 @@ with sync_delivery.lock(Path(sys.argv[1])):
     def test_all_mapping_tampering_and_outside_bytes(self):
         root=self.p/'rules'; home=self.p/'home'; root.mkdir();home.mkdir()
         mapping=d.contract(ROOT); (root/'sync-contract.json').write_text(json.dumps(mapping))
-        for source in {r['source'] for r in mapping['blocks']}:
+        for source in ({r['source'] for r in mapping['blocks']} | set(d.DERIVED_RULES.values())):
             (root/source).write_bytes(b'NEW '+source.encode()+b'\n')
-        sections={'core':'core.md','detail':'working-rules.md','curated':'curated-supermemory-saving.md'}
-        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{section} -->\n'.encode()+(root/source).read_bytes()+f'<!-- END:global-rules-{section} -->\n'.encode() for section,source in sections.items()))
-        (root/'cursor-user-rules.txt').write_bytes((root/'core.md').read_bytes())
+        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{section} -->\n'.encode()+(root/source).read_bytes()+f'<!-- END:global-rules-{section} -->\n'.encode() for section,source in d.DERIVED_RULES.items()))
+        for dest,src in d.DERIVED_COPIES.items():
+            (root/dest).write_bytes((root/src).read_bytes())
         for row in mapping['blocks']:
             target=home/row['target'];target.parent.mkdir(parents=True,exist_ok=True)
             previous=target.read_bytes() if target.exists() else b'OUTSIDE\r\n'
@@ -128,9 +128,10 @@ with sync_delivery.lock(Path(sys.argv[1])):
             {'name':'josh-rules-core','source':'core.md','target':'req/AGENTS.md'},
             {'name':'josh-rules-core','source':'core.md','target':'opt/AGENTS.md','optional':True}]}
         (root/'sync-contract.json').write_text(json.dumps(mapping)); (root/'core.md').write_bytes(b'CORE\n')
-        for f in ('working-rules.md','curated-supermemory-saving.md'): (root/f).write_bytes(b'X\n')
-        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{k} -->\n'.encode()+(root/f).read_bytes()+f'<!-- END:global-rules-{k} -->\n'.encode() for k,f in {'core':'core.md','detail':'working-rules.md','curated':'curated-supermemory-saving.md'}.items()))
-        (root/'cursor-user-rules.txt').write_bytes(b'CORE\n')
+        for f in d.DERIVED_RULES.values():
+            if f!='core.md': (root/f).write_bytes(b'X\n')
+        (root/'global-rules.md').write_bytes(b''.join(f'<!-- BEGIN:global-rules-{k} -->\n'.encode()+(root/f).read_bytes()+f'<!-- END:global-rules-{k} -->\n'.encode() for k,f in d.DERIVED_RULES.items()))
+        for dest,src in d.DERIVED_COPIES.items(): (root/dest).write_bytes((root/src).read_bytes())
         (home/'req').mkdir()
         (home/'req/AGENTS.md').write_bytes(d.marker('josh-rules-core','core.md')+b'\nOLD\n<!-- END:josh-rules-core -->\n')
         _,items,notes=d.plan(root,home,'all')
@@ -345,10 +346,13 @@ class DeliveredHashesTests(unittest.TestCase):
         self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
         mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
-        for source in {r['source'] for r in mapping['blocks']}:
+        for source in ({r['source'] for r in mapping['blocks']} | set(d.DERIVED_RULES.values())):
             (self.root/source).write_bytes(b'CONTENT '+source.encode()+NL)
-        (self.root/'global-rules.md').write_bytes(b'<!-- BEGIN:global-rules-core -->\nCORE\n<!-- END:global-rules-core -->\n<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n')
-        (self.root/'cursor-user-rules.txt').write_bytes((self.root/'core.md').read_bytes())
+        (self.root/'global-rules.md').write_bytes(b''.join(
+            f'<!-- BEGIN:global-rules-{sec} -->\n{sec.upper()}\n<!-- END:global-rules-{sec} -->\n'.encode()
+            for sec in d.DERIVED_RULES))
+        for dest,src in d.DERIVED_COPIES.items():
+            (self.root/dest).write_bytes((self.root/src).read_bytes())
         for row in mapping['blocks']:
             target=self.home/row['target']; target.parent.mkdir(parents=True,exist_ok=True)
             prev=target.read_bytes() if target.exists() else b''
@@ -379,38 +383,66 @@ class DeliveredHashesTests(unittest.TestCase):
             else: os.environ['RULES_DELIVERED_HASHES']=prev
 
 class HardLinesCompositionTests(unittest.TestCase):
+    def write_master(self, overrides=None, omit=()):
+        sections = {sec: f'{sec.upper()}\n'.encode() for sec in d.DERIVED_RULES}
+        sections['hard-lines'] = b'## Authority & hard lines\n- Hard rule.\n'
+        sections['core'] = b'# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n'
+        if overrides:
+            sections.update(overrides)
+        parts = []
+        for sec, body in sections.items():
+            if sec in omit:
+                continue
+            parts.append(f'<!-- BEGIN:global-rules-{sec} -->\n'.encode() + body + f'<!-- END:global-rules-{sec} -->\n'.encode())
+        (self.root / 'global-rules.md').write_bytes(b''.join(parts))
+
     def setUp(self):
         self.p=isolated_fixture(self); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
-        (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Hard rule.\n')
-        (self.root/'global-rules.md').write_bytes(
-            b'<!-- BEGIN:global-rules-core -->\n# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n<!-- END:global-rules-core -->\n'
-            b'<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n'
-            b'<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n'
-        )
-        for name in ('core.md','working-rules.md','curated-supermemory-saving.md'):
+        self.write_master()
+        for name in (*d.DERIVED_RULES.values(), *d.DERIVED_COPIES.keys()):
             (self.root/name).write_bytes(b'OLD\n')
 
-    def test_compose_core_inlines_hard_lines_and_fails_closed_when_missing_or_empty(self):
+    def test_single_source_generates_hard_lines_core_and_every_rule_copy(self):
         self.assertEqual(d.run(self.root,self.home,'local'),0)
-        self.assertEqual((self.root/'core.md').read_bytes(),b'# Core\n\n## Authority & hard lines\n- Hard rule.\n\n## Ops\n- Op.\n')
-        (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Updated hard rule.\n')
+        expected_core = b'# Core\n\n## Authority & hard lines\n- Hard rule.\n\n## Ops\n- Op.\n'
+        self.assertEqual((self.root/'hard-lines.md').read_bytes(),b'## Authority & hard lines\n- Hard rule.\n')
+        self.assertEqual((self.root/'core.md').read_bytes(),expected_core)
+        self.assertEqual((self.root/'cursor-user-rules.txt').read_bytes(),expected_core)
+        for sec, fname in d.DERIVED_RULES.items():
+            if sec not in ('hard-lines', 'core'):
+                self.assertEqual((self.root/fname).read_bytes(), f'{sec.upper()}\n'.encode())
+        self.assertEqual(d.run(self.root,self.home,'local',check=True),0)
+
+        # Updating hard-lines in global-rules.md alone updates hard-lines.md, core.md and cursor-user-rules.txt.
+        self.write_master({'hard-lines': b'## Authority & hard lines\n- Updated hard rule.\n'})
         self.assertEqual(d.run(self.root,self.home,'local',check=True),1)
         self.assertEqual(d.run(self.root,self.home,'local'),0)
+        self.assertIn(b'Updated hard rule.',(self.root/'hard-lines.md').read_bytes())
         self.assertIn(b'Updated hard rule.',(self.root/'core.md').read_bytes())
-        (self.root/'hard-lines.md').write_bytes(b'   \n')
+        self.assertIn(b'Updated hard rule.',(self.root/'cursor-user-rules.txt').read_bytes())
+
+        # Hand-editing any generated copy is caught by --check and restored by local sync.
+        for fname in (*d.DERIVED_RULES.values(), *d.DERIVED_COPIES.keys()):
+            orig = (self.root/fname).read_bytes()
+            (self.root/fname).write_bytes(b'TAMPERED\n')
+            self.assertEqual(d.run(self.root,self.home,'local',check=True),1,fname)
+            self.assertEqual(d.run(self.root,self.home,'local'),0,fname)
+            self.assertEqual((self.root/fname).read_bytes(),orig,fname)
+
+    def test_empty_or_missing_derived_sections_fail_closed(self):
+        self.write_master({'hard-lines': b'   \n'})
         with self.assertRaisesRegex(ValueError,'HARD LINES EMPTY'):
             d.plan(self.root,self.home,'local')
-        (self.root/'hard-lines.md').unlink()
-        with self.assertRaises(FileNotFoundError):
+        self.write_master(omit=('hard-lines',))
+        with self.assertRaisesRegex(ValueError,'MARKERS INVALID'):
+            d.plan(self.root,self.home,'local')
+        self.write_master(omit=('core-facts',))
+        with self.assertRaisesRegex(ValueError,'MARKERS INVALID'):
             d.plan(self.root,self.home,'local')
 
     def test_repeated_include_marker_rejected(self):
-        (self.root/'global-rules.md').write_bytes(
-            b'<!-- BEGIN:global-rules-core -->\n<!-- INCLUDE:hard-lines.md -->\n<!-- INCLUDE:hard-lines.md -->\n<!-- END:global-rules-core -->\n'
-            b'<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n'
-            b'<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n'
-        )
+        self.write_master({'core': b'<!-- INCLUDE:hard-lines.md -->\n<!-- INCLUDE:hard-lines.md -->\n'})
         with self.assertRaisesRegex(ValueError,'REPEATED'):
             d.plan(self.root,self.home,'local')
 

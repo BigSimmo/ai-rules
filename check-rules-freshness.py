@@ -11,7 +11,7 @@ import os
 import sys
 import subprocess
 from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
-from sync_delivery import compose_core_section, contract, marker as expected_marker
+from sync_delivery import DERIVED_COPIES, DERIVED_RULES, compose_core_section, contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
@@ -82,13 +82,24 @@ def between(data, begin, end, prefix=False):
 
 def generation_checks(root, master, read):
     checks = []
-    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'), ('curated', 'curated-supermemory-saving.md'),
-                              ('public', 'public/shared-working-rules.md'),
-                              ('cloud', 'public/shared-context-and-memory.md')]:
+    generated = {}
+    for section, filename in DERIVED_RULES.items():
         wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
                              ('<!-- END:global-rules-' + section + ' -->').encode())
         if section == 'core':
-            wanted = compose_core_section(wanted, lambda: read(root / 'hard-lines.md'))
+            wanted = compose_core_section(wanted, lambda: generated['hard-lines.md'])
+        generated[filename] = wanted
+        matches_sec = normal(read(root / filename)) == normal(wanted)
+        checks.append({'path': str(root / filename),
+            'matches_source_section': matches_sec})
+    for dest, src in DERIVED_COPIES.items():
+        matches_copy = normal(read(root / dest)) == normal(generated[src])
+        checks.append({'path': str(root / dest),
+            'matches_source_section': matches_copy})
+    for section, filename in [('public', 'public/shared-working-rules.md'),
+                              ('cloud', 'public/shared-context-and-memory.md')]:
+        wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
+                             ('<!-- END:global-rules-' + section + ' -->').encode())
         matches_sec = normal(read(root / filename)) == normal(wanted)
         checks.append({'path': str(root / filename),
             'matches_source_section': matches_sec})
@@ -163,7 +174,7 @@ try:
         'repository_rule_targets.py', 'test-repository-rule-targets.py', 'test-shared-safeguards.mjs',
         'test-audit-repairs.mjs', 'test-unknown-context.mjs', 'test-explicit-publication.mjs',
         'test-guard-envelopes.mjs', 'test-refresh-manifest.py', 'archive/rules-history-2026-10.md',
-        'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
+        'chat-preferences.md', 'hermes-profile.md', 'AGENT-CONTRACT.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
         'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
         'review-2026-10-01.md', 'token-habits-cheat-sheet.md', 'claude-operating-reference.md',
         'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
