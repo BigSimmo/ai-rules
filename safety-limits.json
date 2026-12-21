@@ -2,11 +2,10 @@
   "schema_version": "1.0.0",
   "_about": "B3 safety limits (F99 blast radius, F41 reading-only profile, F133 clinical lane). Single config for caps and markers. Added protections only: nothing here loosens a guard, patient filter, ESTOP, WA Health mail rule or hard line.",
   "mode": "warn",
-  "_mode_help": "warn (default): report only, never block. enforce: the shared guard adapter refuses a needs-approval blast radius, a reading-only breach and a lane mix. Switch with env SAFETY_LIMITS_MODE=enforce (per process) or by changing this field in a reviewed PR. Env SAFETY_LIMITS_MODE=warn|off overrides this file; an unknown value is treated as warn.",
+  "_mode_help": "warn (default): report only, never block. enforce: the shared guard adapter refuses a needs-approval blast radius, a reading-only breach and a lane mix. Enforce is switched on only by changing this field in a reviewed PR, and only on Josh's yes; an env SAFETY_LIMITS_MODE=enforce is ignored outside the test harness. Env SAFETY_LIMITS_MODE=warn|off can still lower the mode; an unknown value is treated as warn.",
   "blast_radius": {
     "warn_note": "A planned change at or under every cap is allowed. Over a cap: warn in warn mode, needs-approval in enforce mode. Over twice a cap: needs-approval is also reported in warn mode.",
-    "caps": { "files": 50, "deletes": 20, "messages": 10, "repos": 1 },
-    "dry_run_required_over": { "files": 50, "deletes": 20, "messages": 10, "repos": 1 }
+    "caps": { "files": 50, "deletes": 20, "messages": 10, "repos": 1 }
   },
   "reading_only_profile": {
     "applies_when": "the turn is flagged as reading untrusted mail or web content (payload field reading_untrusted_content=true, or env AGENT_READING_UNTRUSTED=1)",
@@ -38,7 +37,7 @@
   "secondOpinion": {
     "_about": "F92 second opinion before risky or unusual actions. An action that b3SafetyChecks flags (blast radius, reading-only breach, clinical lane mix) or that matches an unusual kind below needs a short record from a DIFFERENT agent naming its fingerprint.",
     "mode": "warn",
-    "_mode_help": "warn (default): log that a second opinion is missing, never block. enforce: refuse without a valid, unexpired approve record from a different agent. off: skip. Env SECOND_OPINION_MODE=warn|enforce|off overrides this file; unknown value is warn. SAFETY_LIMITS_MODE=off also skips it.",
+    "_mode_help": "warn (default): log that a second opinion is missing, never block. enforce: refuse without a valid, unexpired approve record from a different agent. off: skip. Env SECOND_OPINION_MODE=warn|off can lower this file's mode; an env enforce is ignored outside the test harness (enforce only by a reviewed config change on Josh's yes); unknown value is warn. SAFETY_LIMITS_MODE=off also skips it.",
     "ttl_minutes": 30,
     "dir": null,
     "unusual_kinds": {

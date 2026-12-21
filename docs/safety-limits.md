@@ -1,25 +1,38 @@
 # Safety limits (B3): blast radius, dry run, reading-only, clinical lane, audit digest
 
-All of this is **warn mode**: it reports and never blocks until switched to enforce. It only adds protection; it never loosens a guard, patient filter, ESTOP, the WA Health mail rule or a hard line. Config lives in one file, [safety-limits.json](../safety-limits.json); logic in [safety-limits.mjs](../safety-limits.mjs); wiring in `b3SafetyChecks` in [shared-guard-adapter.mjs](../shared-guard-adapter.mjs) (every host that runs the adapter, local file tools and shell/MCP calls alike).
+All of this is **warn mode**: it reports and never blocks; enforce is switched on only by a reviewed config change on Josh's yes. It only adds protection; it never loosens a guard, patient filter, ESTOP, the WA Health mail rule or a hard line. Config lives in one file, [safety-limits.json](../safety-limits.json); logic in [safety-limits.mjs](../safety-limits.mjs); wiring in `b3SafetyChecks` in [shared-guard-adapter.mjs](../shared-guard-adapter.mjs) (every host that runs the adapter, local file tools and shell/MCP calls alike).
 
 ## The switch
 
 | Setting | Effect |
 | --- | --- |
 | `mode: "warn"` in safety-limits.json (shipped default) | Over-limit calls print `[shared-guard] SAFETY WARN <code>: <reason>` to stderr and add a `safety-warn-<code>` line to the guard log. Nothing is refused. |
-| `SAFETY_LIMITS_MODE=enforce` (env, per process) or `mode: "enforce"` (file, reviewed PR) | A needs-approval blast radius, a reading-only breach or a clinical lane mix is refused with `BLOCKED: ...`. |
+| `mode: "enforce"` (file, reviewed PR, only on Josh's yes; an env `enforce` is ignored outside tests) | A needs-approval blast radius, a reading-only breach or a clinical lane mix is refused with `BLOCKED: ...`. |
 | `SAFETY_LIMITS_MODE=off` | Silences the checks (for a test). |
 | Anything else, a missing file or a broken module | Warn defaults; a fault here is skipped, never a block. |
 
-To go back from enforce: set `SAFETY_LIMITS_MODE=warn` (one step).
+To go back from enforce: set `SAFETY_LIMITS_MODE=warn` (one step) or revert the config.
 
 ## What each check does
 
 - **F99 blast radius.** Caps per action: >50 files, >20 deletes, >10 outbound messages, >1 repo. Over a cap: `warn`; over twice a cap, or any cap in enforce mode: `needs-approval`. Counts come from what the guard can see (file targets of a file or patch tool, delete tools, recipients of a send tool). Repos and shell-side counts are 0 unless a caller passes them, so a missing count never warns. Tune caps in the JSON.
-- **F100 dry run on a copy.** Above any cap, first run `node scripts/dry_run_copy.mjs --target <dir> -- <command>`. It copies the directory to a temp folder, runs the command there, prints added/modified/deleted files, checks the original is unchanged and removes the copy (`--keep` to inspect). Then apply the real change as a second step. The copy cannot protect against a command that writes to absolute paths in the original; read the command first.
+- **F100 dry run on a copy (optional).** Above any cap you may run `node scripts/dry_run_copy.mjs --target <dir> -- <command>`. It copies the directory to a temp folder, runs the command there, prints added/modified/deleted files, checks the original is unchanged and removes the copy (`--keep` to inspect). Then apply the real change as a second step. The copy cannot protect against a command that writes to absolute paths in the original; read the command first.
 - **F41 reading-only profile.** A turn flagged as reading untrusted mail or web content (payload `reading_untrusted_content: true` or env `AGENT_READING_UNTRUSTED=1`) may not merge, deploy, spend, send, delete or write in the same step. Patterns are in the JSON. Rule text: skill `untrusted-content-quarantine`. The flag is set by the agent or host that opens the content; an unflagged turn is not checked (the flag is not detected automatically).
 - **F133 clinical lane.** Flags one task, commit (`git commit` checks staged paths) or memory save that mixes clinical-lane markers (clinical project paths, WA Health addresses, the existing patient filter) with system-lane markers (guard, hook, ledger and rule files). Reports never contain matched text.
 - **F132 plain-English audit.** `node scripts/audit_digest.mjs [--date YYYY-MM-DD | --all] [--out file]` renders the ledgers into a dated markdown digest, with secrets and patient-like text removed by the existing filter. Read-only.
+
+### F133 verification
+
+Run `node test-safety-limits.mjs` from the repository root. The offline regression workflow runs the same command. The suite drives the guard adapter with synthetic inputs and asserts these outcomes:
+
+| Entry point | Expected outcome |
+| --- | --- |
+| Patch tool | Either lane alone is allowed. A patch spanning both lanes is blocked in enforce mode. |
+| Git commit guard | A file outside the index does not affect the decision. Staging files from both lanes blocks the proposed commit in enforce mode. The test stages files in a temporary repository and submits a proposal to the guard. |
+| Wrapped MCP memory save | A mixed save warns in warn mode and blocks in enforce mode. Either lane alone is allowed. |
+| Diagnostics and receipts | Mixed operations report a decision without echoing fixture paths or content. |
+
+JOSA-1009 tracks live library delivery separately. For a local gateway check, run `node --test tests/delivery.test.ts` in `BigSimmo/josh-mcp-gateway`. Its synthetic tests exercise the strict setting, missing and unknown labels, tier restrictions, and allowed labelled controls. Live acceptance still requires the deployed revision and a synthetic readback of all four cases on that revision.
 
 ## F92 second opinion before risky or unusual actions
 
@@ -28,7 +41,7 @@ Warn mode by default. An action needs a **second-opinion record** from a differe
 | Setting | Effect |
 | --- | --- |
 | `secondOpinion.mode: "warn"` (shipped default) | A missing or invalid record prints `[shared-guard] SAFETY WARN second-opinion-missing: ...` with the full fingerprint and adds a `safety-warn-second-opinion-missing` guard log line. Never blocks. |
-| `SECOND_OPINION_MODE=enforce` (env) or `mode: "enforce"` (file, reviewed PR) | Refused unless a valid record exists. |
+| `mode: "enforce"` (file, reviewed PR, only on Josh's yes; env `enforce` is ignored outside tests) | Refused unless a valid record exists. |
 | `SECOND_OPINION_MODE=off` | Skips the check. `SAFETY_LIMITS_MODE=off` also skips it. |
 | Unknown value, missing section, missing or broken module | Warn defaults or skipped; never a block. To undo enforce: set `SECOND_OPINION_MODE=warn`. |
 

@@ -14,6 +14,21 @@ These problems hit the estate repeatedly while it was being built (19 to 20 Dec 
 | Subagents overwrote each other's work | Several subagents shared one clone and one branch name. | Give each subagent its own worktree (`git worktree add <dir> -b <unique-branch> origin/<base>`) and its own branch name. Never share a checkout. |
 | Owner asked to tap Approve | Agents can't post a formal approval as the PR author, and code-owner review needs a formal approval. | Use the owner's typed words in chat as the permission (standing rule 2026-12-20-approval-by-chat). Don't ask him to click Approve. |
 
+## Avoiding review loops (21 Dec 2026 retrospective)
+
+Learned from 7 review rounds on ai-rules PR 750 and agent-estate PR 344. The review cap in `AGENT-CONTRACT.md` stops a loop; these stop one starting.
+
+| Problem | Why it happens | What to do |
+| --- | --- | --- |
+| Every round finds something new | One PR bundled several concerns (risk sorter + review router + freshness). | One concern per PR. Keep the high-risk part in its own PR so the rest can merge on self-review. |
+| Small edge cases block as safety issues | New automation that writes to live systems shipped switched on. | New automation ships in one PR in `report` mode (writes nothing) and switches itself on after a clean 24 hours of report output (Josh, 21 Dec 2026); no second PR. Safety fixes are exempt. |
+| Reviewers keep finding missed files | Risk was sorted by a hand list of file names. | Sort by kind (code or docs, anything a registry such as `HOOKS.md` names) and treat unsure as high risk. |
+| Codex verdicts describe old code | Fixes were pushed while Codex was still reviewing. | Batch fixes and push once per round. Waiting for every reviewer (or about 15 minutes) is optional (Josh, 21 Dec 2026). |
+| Predictable findings on live-write code | The same write-path gaps were found one at a time. | Optional (Josh, 21 Dec 2026): before opening a PR that writes to a live system, a cheap subagent can check: 1 ESTOP re-read right before each write; 2 report/dry mode writes nothing on every branch; 3 fresh re-read before writing; 4 fields a person set are kept; 5 unreadable state fails closed; 6 parked or deferred items are left alone; 7 unavailable agents are skipped. Fix what it finds, then open the PR. |
+| Merge bot logs "REVIEW: CHANGES" on an approved PR (PR 753) | Holds fail closed: a reviewer's prose quoted the words `REVIEW: CHANGES`, so the bot read a hold. | Reviewers say "a changes verdict" in prose; real verdict lines go in column 0. Before merging by hand, read the bot's log line for the PR and fix the cause; never merge past a hold you haven't read. |
+| Every push, even a clean merge from main, needed a fresh approval (PR 756) | Verdicts were tied to the exact head sha. | Carry-over (Josh, 21 Dec 2026 21:00 AWST): the merge bot and agent-estate `guard-review` count a verdict (approval, self-review, hold) for an earlier head when the PR's diff against the current base is byte-for-byte the same. A conflict fix or any change to the PR's own files still needs a fresh verdict. |
+| Local `refresh-manifest.py --check` shows global/working-rules drift | Rule-text PRs changed `global-rules.md`/`working-rules.md` without re-signing `adapter-manifest.json`, and no CI job runs this check. | When a PR edits those files, run `python refresh-manifest.py` and, after the public projection tests pass, record the reviewed hashes in the same PR. |
+
 ## Paperclip
 
 | Problem | Why it happens | What to do |

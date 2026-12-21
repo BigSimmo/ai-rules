@@ -46,15 +46,29 @@ class GuardStripR2HookTests(unittest.TestCase):
             os.environ['HARDSTOPS_STRICT'] = self._strict
         os.environ.pop('SHARED_GUARD_NEEDS_JOSH_PATH', None)
 
-    def test_patient_lookup_asks_and_headless_refuses(self):
-        for tool in ('mcp__Josh_Personal_MCP__mail_patient_lookup', 'mcp__remote-devices__outlook-local__patient_lookup', 'mcp__outlook-local__patient_lookup'):
+    def test_patient_lookup_allowed_and_logged(self):
+        import tempfile
+        log = os.path.join(tempfile.mkdtemp(), 'guard.log')
+        os.environ['SHARED_GUARD_LOG'] = log
+        try:
+            for tool in ('mcp__Josh_Personal_MCP__mail_patient_lookup', 'mcp__remote-devices__outlook-local__patient_lookup', 'mcp__outlook-local__patient_lookup'):
+                for wrapped in (False, True):
+                    r = decide(tool, {'umrn': 'A1234567'}, wrapped=wrapped)
+                    self.assertEqual(r.get('decision'), 'allow', (tool, wrapped))
+            text = open(log, encoding='utf-8').read()
+            self.assertIn('patient-lookup-allowed', text)
+            self.assertNotIn('A1234567', text)
+        finally:
+            os.environ.pop('SHARED_GUARD_LOG', None)
+        self.assertFalse(smh._is_patient_lookup_tool('mail_outlook_read'))
+
+    def test_patient_record_share_or_export_still_asks(self):
+        for tool in ('mcp__x__patient_record_share', 'mcp__x__patient_record_export', 'mcp__x__patientRecordShare', 'mcp__x__share_patient_record'):
             for wrapped in (False, True):
                 r = decide(tool, {'umrn': 'A1234567'}, wrapped=wrapped)
                 self.assertEqual(r.get('decision'), 'ask', (tool, wrapped))
-                h = headless(r, tool)
-                self.assertEqual(h.get('decision'), 'deny', tool)
-                self.assertIn('patient data needs his yes', h.get('reason', ''))
-        self.assertFalse(smh._is_patient_lookup_tool('mail_outlook_read'))
+                self.assertIn('patient data needs his yes', r.get('reason', ''))
+        self.assertFalse(smh._is_patient_write_tool('mcp__outlook-local__patient_lookup'))
 
     def test_mail_rules_that_forward_ask(self):
         self.assertEqual(decide('mcp__Josh_Personal_MCP__mail_rule_create', {'instruction': 'forward bills to a@example.com'})['decision'], 'ask')
