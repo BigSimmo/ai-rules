@@ -116,7 +116,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(aam.declared_reviewer("REVIEWER: APPROVE\nREVIEWER: claude"), "claude")
         own = lambda body: [comment(body, login="BigSimmo")]
         p = pr(body="AUTHOR-AGENT: codex")
-        d = lambda c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
+        d = lambda c: aam.decide(p, ["core.md"], c, GREEN, {})[0]
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: APPROVE")), "skip")
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: CHANGES")), "skip")
         self.assertEqual(d(own(f"REVIEW: APPROVE {SHA}\nREVIEWER: APPROVE\nREVIEWER: claude")), "merge")
@@ -134,7 +134,7 @@ class Tests(unittest.TestCase):
 
     def test_changes_blocks_earlier_approval(self):
         """Finding 3: a CHANGES verdict for the head blocks unless that same reviewer later approves it."""
-        d = lambda c, p=None: aam.decide(p or pr(), ["docs/a.md"], c, GREEN, {})
+        d = lambda c, p=None: aam.decide(p or pr(), ["core.md"], c, GREEN, {})
         approve, changes = comment(f"REVIEW: APPROVE {SHA}"), comment(f"REVIEW: CHANGES {SHA}")
         self.assertEqual(d([approve, changes])[0], "skip")
         self.assertIn("CHANGES", d([approve, changes])[1])
@@ -254,7 +254,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(p(["docs/x.md", f]), [f], f)
 
     def test_decisions(self):
-        d = lambda **k: aam.decide(k.get("pr", pr()), k.get("files", ["docs/a.md"]), k.get("comments", OKC),
+        d = lambda **k: aam.decide(k.get("pr", pr()), k.get("files", ["core.md"]), k.get("comments", OKC),
                                    k.get("runs", GREEN), k.get("st", {}))[0]
         self.assertEqual(d(), "merge")
         self.assertEqual(d(pr=pr(draft=True)), "skip")
@@ -274,7 +274,7 @@ class Tests(unittest.TestCase):
 
     def test_author_cannot_approve_own_pr(self):
         """F35 gate: made-up PR, author approves own head under every disguise; only an independent party merges."""
-        d = lambda p, c: aam.decide(p, ["docs/a.md"], c, GREEN, {})[0]
+        d = lambda p, c: aam.decide(p, ["core.md"], c, GREEN, {})[0]
         own = lambda body: [comment(body, login="BigSimmo")]
         approve = f"REVIEW: APPROVE {SHA}"
         # Same login, no declarations: self-approval.
@@ -297,6 +297,50 @@ class Tests(unittest.TestCase):
         bot = {"body": approve, "author_association": "COLLABORATOR", "user": {"login": "github-actions[bot]", "type": "Bot"}}
         self.assertEqual(d(pr(), [bot]), "skip")
 
+    def test_risk_based_review(self):
+        """Josh, 21 Dec 2026: only high-risk PRs need an independent reviewer; low-risk ones need a self-review."""
+        ap = pr(body="AUTHOR-AGENT: claude-cli\nsummary")
+        sr = lambda body, assoc="COLLABORATOR", login="BigSimmo": comment(body, assoc, login)
+        selfc = [sr(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli")]
+        d = lambda files, c, p=None: aam.decide(p or ap, files, c, GREEN, {})
+        # Low risk: the author agent's own self-review is enough; nothing at all is not.
+        self.assertEqual(d(["docs/a.md", "scripts/foo.py", "skills/x/SKILL.md"], selfc), ("merge", "SELF-REVIEW: PASS"))
+        self.assertEqual(d(["docs/a.md"], [])[0], "skip")
+        # An outside approval does not replace the low-risk self-review (Codex review, 21 Dec 2026).
+        self.assertEqual(d(["docs/a.md"], OKC)[0], "skip")
+        self.assertEqual(d(["docs/a.md"], OKC + selfc), ("merge", "SELF-REVIEW: PASS"))
+        # Bound to the declared author agent: no AUTHOR-AGENT, no REVIEWER, or a different agent name all fail.
+        self.assertEqual(d(["docs/a.md"], selfc, pr())[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: codex")])[0], "skip")
+        # Author's login, trusted, exact full head sha, nothing after it, not in a fence.
+        ok = "\nREVIEWER: claude-cli"
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", login="reviewer-bot")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA}{ok}", "NONE")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA[:12]}{ok}")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {'e' * 40}{ok}")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"SELF-REVIEW: PASS {SHA} if ok{ok}")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], [sr(f"```\nSELF-REVIEW: PASS {SHA}\n```{ok}")])[0], "skip")
+        # A standing CHANGES still blocks a self-reviewed low-risk PR.
+        self.assertEqual(d(["docs/a.md"], selfc + [comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
+        # High risk: self-review is not enough; an independent approval is, and the merge records that verdict.
+        for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
+                  "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
+                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/deploy-steps.md",
+                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md",
+                  "native-memory-hook.py", "curated-memory/runtime/memory_ops.py", ".githooks/pre-commit",
+                  "pc-shell-gate.mjs", "scripts/check-scope.py"):
+            self.assertEqual(d(["docs/a.md", f], selfc)[0], "skip", f)
+            self.assertEqual(d(["docs/a.md", f], OKC), ("merge", "REVIEW: APPROVE"), f)
+        # Words inside other words do not make a key file.
+        self.assertEqual(aam.high_risk_paths(["docs/monkey-keyboard.md"]), [])
+        # RISK: high (PR body or any trusted comment, column 0) raises a low-risk PR to high risk.
+        hp = pr(body="AUTHOR-AGENT: claude-cli\nRISK: high\n")
+        self.assertEqual(d(["docs/a.md"], selfc, hp)[0], "skip")
+        self.assertEqual(d(["docs/a.md"], OKC, hp), ("merge", "REVIEW: APPROVE"))
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("RISK: high")])[0], "skip")
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("RISK: high", "NONE")])[0], "merge")
+        self.assertEqual(d(["docs/a.md"], selfc + [comment("> RISK: high")])[0], "merge")
 
 if __name__ == "__main__":
     unittest.main()
