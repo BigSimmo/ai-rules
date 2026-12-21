@@ -27,8 +27,11 @@ export function loadSafetyConfig(url = SAFETY_CONFIG_PATH) {
 // The environment can only lower the mode (warn/off). `enforce` comes from the reviewed config file alone (on Josh's
 // yes); an env value of enforce is honoured only under the test harness (SHARED_GUARD_TEST=1).
 export function safetyMode(env = process.env, cfg = loadSafetyConfig()) {
-  const raw = String(env.SAFETY_LIMITS_MODE ?? cfg.mode ?? 'warn').trim().toLowerCase();
-  if (raw === 'enforce' && env.SAFETY_LIMITS_MODE !== undefined && env.SHARED_GUARD_TEST !== '1') return 'warn';
+  const norm = v => String(v ?? '').trim().toLowerCase();
+  let envMode = env.SAFETY_LIMITS_MODE === undefined ? undefined : norm(env.SAFETY_LIMITS_MODE);
+  // A disallowed env enforce is discarded, so the configured mode still applies (never a silent downgrade).
+  if (envMode === 'enforce' && env.SHARED_GUARD_TEST !== '1') envMode = undefined;
+  const raw = envMode ?? norm(cfg.mode ?? 'warn');
   return raw === 'enforce' || raw === 'off' ? raw : 'warn';
 }
 

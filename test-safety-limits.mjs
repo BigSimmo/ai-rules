@@ -31,6 +31,7 @@ try {
     assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'bogus' }, { mode: 'enforce' }), 'warn');
     assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce', SHARED_GUARD_TEST: '1' }, { mode: 'warn' }), 'enforce');
     assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce' }, { mode: 'warn' }), 'warn', 'env alone never switches to blocking');
+    assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'enforce' }, { mode: 'enforce' }), 'enforce', 'ignored env keeps the configured mode');
     assert.equal(safetyMode({ SAFETY_LIMITS_MODE: 'off' }, { mode: 'warn' }), 'off');
     assert.equal(safetyMode({}, { mode: 'enforce' }), 'enforce', 'the reviewed config file may enforce');
     assert.equal(loadSafetyConfig().blast_radius.dry_run_required_over, undefined, 'no dry-run-required flag');

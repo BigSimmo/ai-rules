@@ -27,6 +27,7 @@ try {
   t('mode: env override, unknown is warn, missing section is warn', () => {
     assert.equal(secondOpinionMode({ SECOND_OPINION_MODE: 'enforce', SHARED_GUARD_TEST: '1' }, {}), 'enforce');
     assert.equal(secondOpinionMode({ SECOND_OPINION_MODE: 'enforce' }, {}), 'warn');
+    assert.equal(secondOpinionMode({ SECOND_OPINION_MODE: 'enforce' }, { secondOpinion: { mode: 'enforce' } }), 'enforce');
     assert.equal(secondOpinionMode({ SECOND_OPINION_MODE: 'OFF' }, {}), 'off');
     assert.equal(secondOpinionMode({ SECOND_OPINION_MODE: 'bogus' }, { secondOpinion: { mode: 'enforce' } }), 'warn');
     assert.equal(secondOpinionMode({}, { secondOpinion: { mode: 'enforce' } }), 'enforce');
