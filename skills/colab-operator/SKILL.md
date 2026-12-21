@@ -26,7 +26,7 @@ Do **not** ask Josh "Should I run this on Colab?" or open interactive browser lo
    - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
 2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
    - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
-   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
+   - Cloud callers may send inline code, bounded base64 payloads, and library refs from buckets B1-B3 (B3 private docs only over this signed-in Access route, name+UMRN masking still applied); local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
 3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
    - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
    - Automatically translates Windows drive paths (`C:\...`, `D:\...`) to `/mnt/<drive>/...`.
