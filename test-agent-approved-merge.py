@@ -297,6 +297,32 @@ class Tests(unittest.TestCase):
         bot = {"body": approve, "author_association": "COLLABORATOR", "user": {"login": "github-actions[bot]", "type": "Bot"}}
         self.assertEqual(d(pr(), [bot]), "skip")
 
+    def test_risk_based_review(self):
+        """Josh, 21 Dec 2026: only high-risk PRs need an independent reviewer; low-risk ones need a self-review."""
+        selfc = [comment(f"SELF-REVIEW: PASS {SHA}", login="BigSimmo")]
+        d = lambda files, c: aam.decide(pr(), files, c, GREEN, {})[0]
+        # Low risk: self-review is enough; nothing at all is not.
+        self.assertEqual(d(["docs/a.md", "scripts/foo.py", "skills/x/SKILL.md"], selfc), "merge")
+        self.assertEqual(d(["docs/a.md"], []), "skip")
+        # Self-review must be the author's login, trusted, exact full head sha, nothing after it, not in a fence.
+        self.assertEqual(d(["docs/a.md"], [comment(f"SELF-REVIEW: PASS {SHA}")]), "skip")
+        self.assertEqual(d(["docs/a.md"], [comment(f"SELF-REVIEW: PASS {SHA}", "NONE", "BigSimmo")]), "skip")
+        self.assertEqual(d(["docs/a.md"], [comment(f"SELF-REVIEW: PASS {SHA[:12]}", login="BigSimmo")]), "skip")
+        self.assertEqual(d(["docs/a.md"], [comment(f"SELF-REVIEW: PASS {'e' * 40}", login="BigSimmo")]), "skip")
+        self.assertEqual(d(["docs/a.md"], [comment(f"SELF-REVIEW: PASS {SHA} if ok", login="BigSimmo")]), "skip")
+        self.assertEqual(d(["docs/a.md"], [comment(f"```\nSELF-REVIEW: PASS {SHA}\n```", login="BigSimmo")]), "skip")
+        # A standing CHANGES still blocks a self-reviewed low-risk PR.
+        self.assertEqual(d(["docs/a.md"], selfc + [comment(f"REVIEW: CHANGES {SHA}")]), "skip")
+        # High risk: self-review is not enough; an independent approval is.
+        for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
+                  "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
+                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/deploy-steps.md",
+                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md"):
+            self.assertEqual(d(["docs/a.md", f], selfc), "skip", f)
+            self.assertEqual(d(["docs/a.md", f], OKC), "merge", f)
+        # Words inside other words do not make a key file.
+        self.assertEqual(aam.high_risk_paths(["docs/monkey-keyboard.md"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

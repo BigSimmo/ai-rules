@@ -36,7 +36,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 - **No direct checkout in primary clones:** Always work in `pr-engine workspace` (or cloud mirror worktree). Never check out PRs inside primary `Repos` clones.
 
 ## Authority and safety
-- Follow the [Agent contract](../../AGENT-CONTRACT.md#rules) for exact-head independent review, merge and deployment authority. Use the ordinary PR path when the selected helper still enforces an older gate. Preserve repository requirements and the PsychSift auto-merge restriction.
+- Follow the [Agent contract](../../AGENT-CONTRACT.md#rules) for risk-based exact-head review (independent `REVIEW: APPROVE` for high-risk PRs, the author's `SELF-REVIEW: PASS` otherwise), merge and deployment authority. Use the ordinary PR path when the selected helper still enforces an older gate. Preserve repository requirements and the PsychSift auto-merge restriction.
 - **Hard lines:** Never push directly to `main`, never force-push, never leak secrets or PHI, and never run untrusted cross-repo fork code unless explicitly inspecting read-only (`--allow-fork-read-only`).
 
 ## Opening a PR (when creating new PRs)

@@ -1162,10 +1162,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
+    "approved_public_sha256": "fd979d9ca06fb27d0d709044ac8f9276824ba1f6e4aae7e458c8c99de92108c8",
     "reviewed_private_sections_sha256": {
       "core": "32192dde53ae2d5207220a5c4345305ba090f7618ef81ceecde019556353a173",
-      "detail": "ce7772012566e176517c2dedf62b63dc0f8adcfb28d21de96de44794f45a3b91"
+      "detail": "f5bd017b872ec3297d545bf18322b25b857f392e63fb7a0f5bd032ab45e32489"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1180,7 +1180,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "f04036a9233e7cd5d92429a144f1681a5b154c7be6e42f5895df36fffe48f93c",
+      "public/shared-working-rules.md": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490",
       "public/shared-context-and-memory.md": "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0"
     },
     "repair_review_20261017": {
@@ -1237,6 +1237,9 @@
         "f45fc66c71ccb5407e8a5dc6c6db591ed0de0e1b0909d2beac2a5fa97b7291e6",
         "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0",
         "0fcb6e1fe8152f3ece8af2af502477fb35c7d4db8a56331cf0a82f9b96af2552"
+      ],
+      "public/shared-working-rules.md": [
+        "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490"
       ]
     },
     "startup_consumer_repair_20261027": {
@@ -1244,7 +1247,12 @@
       "reason": "Effective project AGENTS consumer must include every-chat, confirmed-projectless, unresolved-project and automatic eligible-save requirements",
       "review": "Independent compact-wording and instruction-budget appraisal; scoped generation evidence is separate from native behaviour"
     },
-    "approval_provenance_20261117": "Owner (Josh) approved removing patient/privacy blockers from all rules on 2026-11-17; public projection regenerated."
+    "approval_provenance_20261117": "Owner (Josh) approved removing patient/privacy blockers from all rules on 2026-11-17; public projection regenerated.",
+    "risk_based_review_20261221": {
+      "scope": "Merging rule: only high-risk PRs need an independent reviewer; others need the author's self-review.",
+      "authority": "Owner (Josh), 21 Dec 2026 17:09-17:10 AWST, typed in his Claude project chat",
+      "previous_public_sha256": "9d5d5740dee9109e361e6b872201a923c684f82ea085bd2f2b1e8ed3a0c58490"
+    }
   },
   "supermemory_guidance_repair_20261007": {
     "source_task_id": "01a0fe58-6434-7205-8baa-61d50d5540db",
