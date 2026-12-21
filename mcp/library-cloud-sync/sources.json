@@ -16,6 +16,10 @@
       "source": "library",
       "kind": "folder",
       "root": "G:\\My Drive\\Health WA\\Library",
+   "exclude": [
+    "_moved-from-RAG-inbox-20261221",
+    "_moved-from-RAG-inbox-20261221/*"
+   ],
       "_note": "Non-patient WA Health documents filed from mail by mail_drive_docs.py. ON: Josh chose option 1 (14 Dec 2026 02:01 AWST, full clinical library + Health WA Library). The patient filter still screens every document.",
       "enabled": false,
       "_disabled_note": "OFF (Josh, 21 Dec 2026 17:06 AWST decision card 'Yes, inbox only'): documents reach the cloud only through G:\\My Drive\\RAG\\_Inbox -> intake -> release gate -> catalogue."
