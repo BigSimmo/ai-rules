@@ -166,11 +166,18 @@ def _words(text: str) -> set[str]:
     return base | _pr_nums(text)
 
 
+def _explicit_target_conflict(text: str, pending: Pending) -> bool:
+    """True when the message explicitly names any PR number not belonging to this pending request."""
+    said_prs = _pr_nums(text)
+    if not said_prs:
+        return False
+    target_prs = _pr_nums(f"{pending.target} {pending.question}")
+    return not (said_prs <= target_prs)
+
+
 def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
     """Typed words must name the action: the whole target (or step when unambiguous), or two content words of question."""
-    said_prs = _pr_nums(text)
-    target_prs = _pr_nums(f"{pending.target} {pending.question}")
-    if said_prs and not (said_prs & target_prs):
+    if _explicit_target_conflict(text, pending):
         return False
     said = _words(text)
     wholes = (pending.target, pending.step) if allow_step_only else (pending.target,)
@@ -234,6 +241,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("unknown-hard-line", hard)
     if not _affirmative(ev.text):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
+    if _explicit_target_conflict(ev.text, pending):
+        raise Declined("target-mismatch", "message names a different request")
     direct_reply = bool(ev.reply_to and ev.reply_to == pending.request_id)
     named = _names_the_action(ev.text, pending, allow_step_only=(pending_count == 1))
     if ev.is_tap and hard:
