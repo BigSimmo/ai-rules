@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -47,9 +48,25 @@ QUOTE_RE = re.compile(
     r"|\"[^\"]{2,}\"|\u201c[^\u201d]{2,}\u201d",
     re.I,
 )
+# PR references. The rule for this whole block is fail closed: whatever looks like it points at a PR, a repo or a link
+# is either parsed exactly and compared with pending.target, or makes the reply ambiguous (refused).
 PR_NUM_RE = re.compile(r"\bpr[\s#-]*(\d+)\b", re.I)
-REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)\b", re.I)
-PR_URL_RE = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)(?=[/?#.,;)\s]|$)", re.I)
+# A link-like run: has a scheme, starts www., or is host.tld/path. Markdown/autolink delimiters end it.
+LINK_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/)[^\s<>()\[\]{}\"'`|,]*", re.I)
+# The only link shape accepted: a github.com PR (or issue number) page.
+PR_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:pull|issues)/(\d+)"
+                       r"(?:[/?#][A-Za-z0-9._/?#=&+-]*)?", re.I)
+REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/#-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)(?![A-Za-z0-9_])", re.I)
+_PR_WORD = r"(?:prs?|pull[\s-]*requests?|pulls?|issues?)"
+# "PR 12", "PR #12", "pull request number 12", "PRs 12 and 13", "#12".
+KEYWORD_PR_RE = re.compile(rf"(?:\b{_PR_WORD}(?![A-Za-z])[\s#:.-]*(?:(?:number|num|no\.?)[\s#]*)?|#)\d+(?![A-Za-z0-9_])"
+                           r"(?:\s*(?:,|/|&|\+|\band\b|\bor\b)\s*#?\d+(?![A-Za-z0-9_]))*", re.I)
+SLASH_RE = re.compile(r"(?<![A-Za-z0-9._/-])[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+")
+# A hyphenated or underscored name right before a reference reads as a repo name ("other-repo PR 12").
+REPO_NAME_BEFORE_RE = re.compile(rf"(?<![A-Za-z0-9._/-])([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+)[\s:]+(?=#\d|{_PR_WORD}(?![A-Za-z]))", re.I)
+VAGUE_PR_RE = re.compile(rf"\b(?:other|another|different|next|previous|second)\s+{_PR_WORD}\b|\b{_PR_WORD}\s+(?:number\s+)?"
+                         r"(?:zero|one\b(?!\s+(?:is|now))|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|"
+                         r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", re.I)
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -168,44 +185,70 @@ def _words(text: str) -> set[str]:
     return base | _pr_nums(text)
 
 
-def _pr_refs(text: str) -> list[tuple[Optional[str], Optional[str], str]]:
-    refs: list[tuple[Optional[str], Optional[str], str]] = []
-    for m in REPO_PR_RE.finditer(text or ""):
-        repo = m.group(2).lower()
-        if repo == "pr" and m.group(1) is None:
-            continue
-        owner = m.group(1).lower() if m.group(1) else None
-        refs.append((owner, repo, m.group(3)))
-    for m in PR_URL_RE.finditer(text or ""):
-        refs.append((m.group(1).lower(), m.group(2).lower(), m.group(3)))
-    for m in PR_NUM_RE.finditer(text or ""):
-        refs.append((None, None, m.group(1)))
-    return refs
+def _clean(text: str) -> str:
+    """Compatibility forms folded; invisible characters and markdown escapes/emphasis removed."""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = "".join(c for c in t if unicodedata.category(c) != "Cf")
+    return re.sub(r"\\(?=[#/_*.-])|\*+|~~|`", "", t)
+
+
+def _pr_refs(text: str) -> tuple[list[tuple[Optional[str], Optional[str], int]], str, bool]:
+    """(references as (owner, repo, number), the text left once they are cut out, ambiguous)."""
+    refs: list[tuple[Optional[str], Optional[str], int]] = []
+    ambiguous = False
+
+    def link(m: re.Match) -> str:
+        nonlocal ambiguous
+        url = PR_URL_RE.fullmatch(m.group(0).rstrip(".;:!?_"))
+        if url:
+            refs.append((url.group(1).lower(), url.group(2).lower(), int(url.group(3))))
+        else:
+            ambiguous = True
+        return " "
+
+    def qualified(m: re.Match) -> str:
+        owner, repo = m.group(1), m.group(2).lower()
+        if owner is None and re.fullmatch(_PR_WORD, repo):
+            return m.group(0)   # "PR#12" names no repo
+        refs.append((owner.lower() if owner else None, repo, int(m.group(3))))
+        return " "
+
+    def numbered(m: re.Match) -> str:
+        refs.extend((None, None, int(n)) for n in re.findall(r"\d+", m.group(0)))
+        return " "
+
+    rest = LINK_RE.sub(link, _clean(text))
+    rest = REPO_PR_RE.sub(qualified, rest)
+    ambiguous = ambiguous or bool(VAGUE_PR_RE.search(rest))
+    rest = KEYWORD_PR_RE.sub(numbered, rest)
+    ambiguous = ambiguous or bool(re.search(rf"(?:\b{_PR_WORD}(?![A-Za-z])[\s#:.-]*|#)\d", rest, re.I))   # "PR 12a"
+    return refs, rest, ambiguous
 
 
 def _explicit_target_conflict(text: str, pending: Pending) -> bool:
-    """True when the message explicitly names any PR (or owner/repo#PR) not matching authoritative pending.target."""
-    said = _pr_refs(text)
-    if not said:
-        return False
-    known = _pr_refs(pending.target)
+    """True when the message names any PR, repo or link that is not (or cannot be shown to be) pending.target."""
+    said, rest, ambiguous = _pr_refs(text)
+    if ambiguous:
+        return True
+    known = _pr_refs(pending.target)[0]
     for s_owner, s_repo, s_num in said:
-        matched = False
-        for k_owner, k_repo, k_num in known:
-            if s_num != k_num:
-                continue
-            if s_repo is None:
-                matched = True
-                break
-            if k_repo is None or s_repo != k_repo:
-                continue
-            if s_owner is not None and (k_owner is None or s_owner != k_owner):
-                continue
-            matched = True
-            break
-        if not matched:
+        if not any(s_num == k_num
+                   and (s_repo is None or s_repo == k_repo)
+                   and (s_owner is None or s_owner == k_owner)
+                   for k_owner, k_repo, k_num in known):
             return True
-    return False
+    if not said and not known:
+        return False
+    # Anything repo-shaped or number-shaped that was not parsed above must still agree with the target.
+    repos = {f"{o}/{r}" for o, r, _ in known if o and r}
+    if any(m.group(0).rstrip(".").lower() not in repos for m in SLASH_RE.finditer(rest)):
+        return True
+    names = {r for _, r, _ in known if r}
+    if any(m.group(1).lower() not in names for m in REPO_NAME_BEFORE_RE.finditer(_clean(text))):
+        return True
+    allowed = {k_num for _, _, k_num in known}
+    allowed.update(int(n) for n in re.findall(r"\d+", pending.step))
+    return bool(known) and any(int(n) not in allowed for n in re.findall(r"\d+", rest))
 
 
 def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:

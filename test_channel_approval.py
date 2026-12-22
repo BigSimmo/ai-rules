@@ -357,6 +357,30 @@ class Phase2(unittest.TestCase):
         rec = self.take(right, p)
         self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#12"])
 
+    def test_pr_reference_table(self):
+        """Every way of pointing at a PR is matched to the authoritative target, or refused."""
+        p = pend(request_id="req-refs", target="BigSimmo/ai-rules#12", step="merge", question="Merge PR 12?")
+        url = "https://github.com/BigSimmo/ai-rules/pull/"
+        same = ("PR 12", "PR #12", "pr-12", "#12", "12", "ai-rules#12", "BigSimmo/ai-rules#12", "BigSimmo/ai-rules PR 12",
+                "pull request 12", url + "12", "<" + url + "12>", "[PR 12](" + url + "12)", url + "12/files#diff-1",
+                "github.com/BigSimmo/ai-rules/pull/12.", "**" + url + "12**", "in BigSimmo/ai-rules")
+        other = ("PR 99", "PR#99", "#99", "99", "**PR** 99", "PR\u200b99", "PR \uff19\uff19", "PR \\#99",
+                 "pull request number 99", "pull/99", "PRs 12 and 99", "#12, #99", "PR 12 and 99", "PR 12-99", "PR 12a",
+                 "PR twelve", "the other PR", "other#12", "Someone/ai-rules#12", "BigSimmo/other PR 12",
+                 "hermes-agent PR 12", "BigSimmo/other", "BigSimmo/other/pull/12",
+                 "<" + url + "99>", "<" + url.replace("ai-rules", "other") + "12>", "[PR 12](" + url + "99)",
+                 "[" + url + "12](" + url + "99)", "(" + url + "99)", "`" + url + "99`", url + "99|PR 12",
+                 "HTTPS://GitHub.com/BigSimmo/ai-rules/pull/99", "github.com/BigSimmo/ai-rules/pull/99",
+                 "https://api.github.com/repos/BigSimmo/ai-rules/pulls/12", url.replace("/pull/", "/pull%2F") + "12",
+                 "https://github.com@evil.example/BigSimmo/ai-rules/pull/12", "https://github.com/BigSimmo/ai-rules",
+                 "https://bit.ly/abc", "bit.ly/abc", url + "12..99", url + "12abc")
+        for text in same:
+            self.assertFalse(ca._explicit_target_conflict(f"yes, merge {text}", p), text)
+        for text in other:
+            self.assertTrue(ca._explicit_target_conflict(f"yes, merge {text}", p), text)
+            e = ev(text=f"yes, merge {text}", reply_to=p.request_id)
+            self.assertIn(self.code(e, p), ("target-mismatch", "not-affirmative"), text)
+
 
 if __name__ == "__main__":
     unittest.main()
