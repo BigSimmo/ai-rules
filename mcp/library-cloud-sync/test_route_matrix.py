@@ -93,10 +93,10 @@ class MayPublishMatrix(unittest.TestCase):
         for r in (None, [], "x", 3, {}, {"kind": "other"}):
             self.assertFalse(lcs.may_publish(r, "private", True)[0], r)
 
-    def test_folder_documents_never_public(self):
-        self.assertFalse(lcs.may_publish({"kind": "folder"}, "public", True)[0])
-        self.assertFalse(lcs.may_publish({"kind": "folder"}, "private", False)[0])
-        self.assertTrue(lcs.may_publish({"kind": "folder"}, "private", True)[0])
+    def test_folder_documents_refused_on_all_routes(self):
+        self.assertEqual(lcs.may_publish({"kind": "folder"}, "public", True), (False, "unlabelled_not_public"))
+        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", False), (False, "unlabelled_folder_refused"))
+        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", True), (False, "unlabelled_folder_refused"))
 
     def test_grant_dates(self):
         import datetime as dt
@@ -244,15 +244,15 @@ class SinkTests(unittest.TestCase):
         self.assertIn("all 2 rows refused", str(cm.exception))
         self.assertEqual(sink.uploads, [])
 
-    def test_folder_sources_never_go_public_and_need_the_grant(self):
+    def test_folder_sources_refused_on_all_routes(self):
         lib = self.base / "Library"
         lib.mkdir()
         (lib / "guide.md").write_text(TEXT, encoding="utf-8")
         cfg = {"sources": [{"source": "library", "root": str(lib)}], "cloud_grants": GRANT}
-        for route, grant, n in (("public", True, 0), ("private", False, 0), (None, True, 0), ("private", True, 1)):
+        for route, grant in (("public", True), ("private", False), (None, True), ("private", True)):
             sink = RecordingSink()
             self.run_sync(cfg, route, sink, grant=grant)
-            self.assertEqual(len(sink.uploads), n, (route, grant))
+            self.assertEqual(len(sink.uploads), 0, (route, grant))
 
 
 AP = {"zq1": {"private": "2026-12-19"}}   # invented ids only
@@ -627,11 +627,11 @@ class RouteConfigTests(unittest.TestCase):
 
 
 class FolderSourceRuleTests(unittest.TestCase):
-    def test_folder_items_carry_screened_label_no_tier(self):
+    def test_folder_items_refused_even_on_private_with_grant(self):
         self.assertEqual(lcs.admission_metadata({"kind": "folder"}), {"screening": "f:pf"})
         self.assertEqual(lcs.may_publish({"kind": "folder"}, "public", True), (False, "unlabelled_not_public"))
-        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", False), (False, "no_current_grant"))
-        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", True), (True, "ok"))
+        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", False), (False, "unlabelled_folder_refused"))
+        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", True), (False, "unlabelled_folder_refused"))
 
 
 if __name__ == "__main__":

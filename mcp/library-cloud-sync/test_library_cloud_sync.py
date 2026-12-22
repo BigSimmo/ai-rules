@@ -80,16 +80,26 @@ class SyncTests(unittest.TestCase):
         return p
 
     def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text,
-                 allow_label_deletes=False, synced_at="2026-12-13T06:00:00+00:00"):
+                 allow_label_deletes=False, synced_at="2026-12-13T06:00:00+00:00", allow_legacy_folder=True):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = synced_at
         report = lcs.Report()
         cfg = {**self.config, "cloud_grants": GRANT}  # explicit current private grant (Decision 2A)
-        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
-        uploads, deletes = lcs.plan(keep, readable, state, report)
-        if apply:
-            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
-                      route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
+        real_mp = lcs.may_publish
+
+        def _mp(record, route, current_grant, approvals=None):
+            if allow_legacy_folder and isinstance(record, dict) and record.get("kind") == "folder" and route == "private" and current_grant is True:
+                return True, "ok"
+            return real_mp(record, route, current_grant, approvals)
+
+        # Keep existing folder-mechanics tests focused on extraction/filter/state while Item1AdmissionAndLabelChangeTests
+        # exercises real unmocked may_publish() refusal on folder and router sources.
+        with mock.patch.object(lcs, "may_publish", side_effect=_mp):
+            keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
+            uploads, deletes = lcs.plan(keep, readable, state, report)
+            if apply:
+                lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
+                          route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
         return state, report
 
     def test_patient_document_skipped_whole_clean_included(self):
@@ -616,6 +626,9 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(client.deletes), 1)
         self.assertEqual(r.skipped.get("held_by_josh"), 2)
         self.assertEqual(len(r.josh_hold_keys), 1)
+        self.assertEqual(r.held_label_changes, 1)  # d1 changed B1 -> B3 while held: flagged, NOT deleted
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
+        self.assertTrue(any(reason.startswith("held_label_change:") and did == "d1" for reason, did in r.skipped_paths))
 
     def test_rag_store_hold_list_unreadable_fails_closed(self):
         self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
@@ -987,7 +1000,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
-    def test_label_conflict_takes_the_stricter_label_never_downgrades(self):
+    def test_label_conflict_refused_as_ambiguous_and_b3_stays_immediate(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
         self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
                              ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
@@ -996,14 +1009,15 @@ class SyncTests(unittest.TestCase):
             {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
             {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
         state, r = self.run_sync(apply=True)
-        # d2 (B1 vs B2) is resolved to B2, which the config's allowed_buckets (B1 only) then refuses: never sent as B1.
+        # Original labels go straight to may_publish(): d2 (B1 vs B2) and d4 (B1 vs junk) are refused as ambiguous; d3 stays B3.
         self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3; d4 has an unknown label and stays refused
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_2_X"), 1)  # d2 refused as the stricter B2
+        self.assertEqual(r.label_conflicts_resolved, 0)
         self.assertNotIn("d2", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 2)  # d2 and d4
         self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
-        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
+        self.assertIn("d3", r.refused_origins)
+        self.assertIn("d2", r.guarded_origins)
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 0)
 
     def test_resolve_label_conflict_helper(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
@@ -1302,9 +1316,17 @@ class ConcurrencyTests(unittest.TestCase):
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
         cfg = {**self.config, "cloud_grants": GRANT}
-        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
-        uploads, deletes = lcs.plan(keep, readable, state, report)
-        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
+        real_mp = lcs.may_publish
+
+        def _mp(record, route, current_grant, approvals=None):
+            if isinstance(record, dict) and record.get("kind") == "folder" and route == "private" and current_grant is True:
+                return True, "ok"
+            return real_mp(record, route, current_grant, approvals)
+
+        with mock.patch.object(lcs, "may_publish", side_effect=_mp):
+            keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
+            uploads, deletes = lcs.plan(keep, readable, state, report)
+            lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
         return state, report
 
     def test_concurrency_limit_respected_and_all_keys_saved(self):
@@ -1410,6 +1432,309 @@ class RunSyncWrapperTests(unittest.TestCase):
     def test_failed_run_does_not_replace_last_good_run(self):
         self.assertIn("if ($code -eq 0) {", self.src)
         self.assertIn("last-failure.txt", self.src)
+
+
+class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
+    """Unmocked tests for Item 1: refuse unlabelled folder docs everywhere + detect label changes (incl. held docs)."""
+
+    setUp = SyncTests.setUp
+    tearDown = SyncTests.tearDown
+    write = SyncTests.write
+    make_catalogue = SyncTests.make_catalogue
+
+    def _run_real(self, cfg, route="private", state=None, apply=False, client=None, allow_label_deletes=False,
+                  synced_at="2026-12-22T06:00:00+00:00"):
+        state = state if state is not None else {"items": {}}
+        state["synced_at"] = synced_at
+        report = lcs.Report()
+        full_cfg = {**cfg, "cloud_grants": GRANT}
+        keep, readable = lcs.collect(full_cfg, state, report, synced_at, route=route)
+        uploads, deletes = lcs.plan(keep, readable, state, report)
+        if apply:
+            lcs.apply(uploads, deletes, state, report, client or FakeClient(), 10**9, False, self.state_path,
+                      route=route, grant=lcs.current_grant(full_cfg, route), allow_label_deletes=allow_label_deletes)
+        return state, report
+
+    def test_folder_source_refused_unmocked_even_when_enabled_on_private(self):
+        self.write("clean_guide.md", CLEAN)
+        for route, expected_reason in (("private", "unlabelled_folder_refused"), ("public", "unlabelled_not_public")):
+            client = FakeClient()
+            _, r = self._run_real(
+                {"sources": [{"source": "library", "kind": "folder", "root": str(self.lib), "enabled": True}]},
+                route=route, apply=True, client=client,
+            )
+            self.assertEqual(r.included, {})
+            self.assertEqual(r.to_upload, 0)
+            self.assertEqual(client.uploads, [])
+            self.assertEqual(r.skipped.get(expected_reason), 1)
+
+    def test_router_source_without_phi_flags_refused_unmocked(self):
+        root = self.base / "router_root"
+        (root / "docs").mkdir(parents=True)
+        (root / "docs" / "g1.md").write_text(CLEAN, encoding="utf-8")
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "g1", "privacy_bucket": "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "verbatim_md": "docs/g1.md"}]}),
+            encoding="utf-8")
+        client = FakeClient()
+        _, r = self._run_real(
+            {"sources": [{"source": "clinical_library", "kind": "router", "root": str(root),
+                          "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]},
+            route="private", apply=True, client=client,
+        )
+        self.assertEqual(r.included, {})
+        self.assertEqual(client.uploads, [])
+        self.assertEqual(r.skipped.get("unlabelled_folder_refused"), 1)
+
+    def test_legacy_folder_item_in_state_is_held_not_reuploaded(self):
+        p = self.write("old.md", CLEAN)
+        rid = lcs.root_id("library", str(self.lib))
+        key = lcs.safe_key("library", "old.md", "old", rid)
+        st = p.stat()
+        state = {"items": {key: {
+            "source": "library", "root_id": rid, "origin": "old.md", "md_sha": "abc", "item_id": "legacy1",
+            "mtime": int(st.st_mtime), "size": st.st_size, "fp": lcs.screen_fingerprint(),
+            "src_sha": "x", "content_sha": "y", "meta": {"screening": "f:pf"},
+        }}}
+        client = FakeClient()
+        state_after, r = self._run_real(
+            {"sources": [{"source": "library", "kind": "folder", "root": str(self.lib), "enabled": True}]},
+            route="private", state=state, apply=True, client=client,
+        )
+        self.assertEqual(client.uploads, [])
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(r.label_deletes_held, 1)
+        self.assertIn(key, state_after["items"])
+
+    def test_legacy_folder_item_held_on_too_short_and_too_large_but_deleted_on_phi(self):
+        rid = lcs.root_id("library", str(self.lib))
+        cfg = {"sources": [{"source": "library", "kind": "folder", "root": str(self.lib), "enabled": True}]}
+        for name, text, expected_held, expected_deleted in (
+            ("short.md", "tiny", 1, 0),
+            ("big.md", CLEAN, 1, 0),
+            ("phi.md", PATIENT, 0, 1),
+        ):
+            p = self.write(name, text)
+            key = lcs.safe_key("library", name, p.stem, rid)
+            state = {"items": {key: {
+                "source": "library", "root_id": rid, "origin": name, "md_sha": "abc", "item_id": f"leg-{p.stem}",
+                "mtime": 0, "size": 1, "fp": "old", "src_sha": "x", "content_sha": "y", "meta": {"screening": "f:pf"},
+            }}}
+            client = FakeClient()
+            with mock.patch.object(lcs, "MAX_SOURCE_BYTES", 10 if name == "big.md" else lcs.MAX_SOURCE_BYTES):
+                state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
+            self.assertEqual(client.uploads, [], name)
+            self.assertEqual(r.label_deletes_held, expected_held, name)
+            self.assertEqual(r.deleted, expected_deleted, name)
+            self.assertEqual(key in state_after["items"], expected_held == 1, name)
+            p.unlink()
+
+    def test_label_matrix_b1_b2_accepted_and_bad_labels_refused(self):
+        B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
+        self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": 0}, "public", False), (True, "ok"))
+        self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": 0}, "private", True), (True, "ok"))
+        self.assertEqual(lcs.may_publish({"buckets": [B2], "phi_flags": 0}, "public", True)[0], False)
+        self.assertEqual(lcs.may_publish({"buckets": [B2], "phi_flags": 0}, "private", True), (True, "ok"))
+        for bad in (
+            {"buckets": [B3], "phi_flags": 0},
+            {"buckets": [""], "phi_flags": 0},
+            {"buckets": [], "phi_flags": 0},
+            {"buckets": [B1, B2], "phi_flags": 0},
+            {"buckets": [B1, B3], "phi_flags": 0},
+            {"buckets": ["BUKET_1_MISSPELT"], "phi_flags": 0},
+            {"kind": "folder"},
+        ):
+            self.assertFalse(lcs.may_publish(bad, "private", True)[0], bad)
+            self.assertFalse(lcs.may_publish(bad, "public", True)[0], bad)
+
+    def test_label_change_detected_with_unchanged_text_hash(self):
+        B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
+        docs = [
+            ("d0", "Keep", B1, 0, [CLEAN + "0"]),
+            ("d1", "B2toB3", B2, 0, [CLEAN + "1"]),
+            ("d2", "B1toB2", B1, 0, [CLEAN + "2"]),
+            ("d3", "PhiChg", B1, 0, [CLEAN + "3"]),
+            ("d4", "Keep2", B1, 0, [CLEAN + "4"]),
+            ("d5", "Keep3", B1, 0, [CLEAN + "5"]),
+        ]
+        self.make_catalogue(docs)
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        client1 = FakeClient()
+        state, r1 = self._run_real(self.config, route="private", apply=True, client=client1)
+        self.assertEqual(len(state["items"]), 6)
+        self.assertTrue(all(v.get("label_sha") for v in state["items"].values()))
+        # Same text hashes, same synced_at timestamp; only labels change.
+        changed = [
+            ("d0", "Keep", B1, 0, [CLEAN + "0"]),
+            ("d1", "B2toB3", B3, 0, [CLEAN + "1"]),
+            ("d2", "B1toB2", B2, 0, [CLEAN + "2"]),
+            ("d3", "PhiChg", B1, 1, [CLEAN + "3"]),
+            ("d4", "Keep2", B1, 0, [CLEAN + "4"]),
+            ("d5", "Keep3", B1, 0, [CLEAN + "5"]),
+        ]
+        self.make_catalogue(changed)
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        client2 = FakeClient()
+        state, r2 = self._run_real(self.config, route="private", state=state, apply=True, client=client2)
+        self.assertEqual(r2.label_changes_detected, 3)  # d1 (B2->B3), d2 (B1->B2), d3 (phi 0->1)
+        origins = sorted(v["origin"] for v in state["items"].values())
+        self.assertEqual(origins, ["d0", "d2", "d4", "d5"])  # d1 & d3 removed despite identical text hash
+        self.assertEqual(len(client2.deletes), 3)  # d1, d3 removed + old d2 replaced
+        self.assertEqual(len(client2.uploads), 1)
+        self.assertEqual(client2.uploads[0][1]["screening"], "c:B2:0")
+
+    def test_held_doc_label_changes_flagged_never_deleted(self):
+        B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
+        self.make_catalogue([
+            ("h1", "HeldB3", B2, 0, [CLEAN + "1"]),
+            ("h2", "HeldPhi", B1, 0, [CLEAN + "2"]),
+            ("h3", "HeldTier", B1, 0, [CLEAN + "3"]),
+            ("h4", "HeldUnchanged", B1, 0, [CLEAN + "4"]),
+            ("ok1", "Ok", B1, 0, [CLEAN + "5"]),
+        ])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="private", apply=True)
+        # Relabel held docs while keeping text hashes identical.
+        self.make_catalogue([
+            ("h1", "HeldB3", B3, 0, [CLEAN + "1"]),
+            ("h2", "HeldPhi", B1, 2, [CLEAN + "2"]),
+            ("h3", "HeldTier", B2, 0, [CLEAN + "3"]),
+            ("h4", "HeldUnchanged", B1, 0, [CLEAN + "4"]),
+            ("ok1", "Ok", B1, 0, [CLEAN + "5"]),
+        ])
+        hold = self.base / "hold.txt"
+        hold.write_text("h1\nh2\nh3\nh4\n", encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(client.uploads, [])
+        self.assertEqual(len(state["items"]), 5)
+        self.assertEqual(r.held_label_changes, 3)  # h1, h2, h3 flagged; h4 unchanged
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_phi_flags_not_zero_or_missing"), 1)
+        self.assertEqual(r.held_label_change_reasons.get("label_changed"), 1)
+
+    def test_legacy_unlabelled_item_not_force_reuploaded_when_still_allowed(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("l1", "Legacy", B1, 0, [CLEAN])])
+        state, _ = self._run_real(self.config, route="private", apply=True)
+        for v in state["items"].values():
+            v.pop("label_sha", None)
+            v["meta"] = {}
+        client = FakeClient()
+        _, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
+        self.assertEqual((r.label_changes_detected, r.uploaded, r.deleted), (0, 0, 0))
+        self.assertEqual(client.uploads, [])
+
+
+    def test_conflicting_b1_b2_catalogue_doc_refused_and_held_conflict_flagged(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
+        # First sync: clean unambiguous B1, B2, and held B2 documents.
+        self.make_catalogue([
+            ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
+            ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
+            ("h_conf", "HeldB2", B2, 0, [CLEAN + "3"]),
+        ])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="private", apply=True)
+        self.assertEqual(len(state["items"]), 3)
+        # Now add conflicting labels via router (same text hashes):
+        # - c_new (new doc with B1 in catalogue + B2 in router) must be REFUSED on upload.
+        # - h_conf (held B2 doc that gains B1 in router) must be FLAGGED, NOT deleted.
+        self.make_catalogue([
+            ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
+            ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
+            ("c_new", "ConflictNew", B1, 0, [CLEAN + "4"]),
+            ("h_conf", "HeldB2", B2, 0, [CLEAN + "3"]),
+        ])
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "c_new", "privacy_bucket": B2, "phi_flags": 0},
+            {"doc_id": "h_conf", "privacy_bucket": B1, "phi_flags": 0},
+        ]}), encoding="utf-8")
+        hold = self.base / "hold-conf.txt"
+        hold.write_text("h_conf\n", encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state_after, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
+        self.assertEqual(client.uploads, [])
+        self.assertEqual(client.deletes, [])
+        self.assertNotIn("c_new", r.admissions)
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # c_new refused
+        self.assertEqual(r.held_label_changes, 1)  # h_conf flagged
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
+        self.assertEqual(len(state_after["items"]), 3)
+
+    def test_all_present_label_columns_inspected_across_catalogue_router_and_chunks(self):
+        import sqlite3
+        B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
+        root = self.base / "multi_col"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, bucket TEXT, phi_flags INTEGER, phi_count INTEGER)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
+        rows = [
+            ("ok_b1", "Ok", B1, B1, 0, 0),
+            ("b1_and_b3", "ClashB3", B1, B3, 0, 0),
+            ("b1_and_b2", "ClashB2", B1, B2, 0, 0),
+            ("phi_clash", "PhiClash", B1, B1, 0, 1),
+            ("held_clash", "HeldClash", B1, B1, 0, 0),
+            ("router_clash", "RouterClash", B1, B1, 0, 0),
+            ("chunk_clash", "ChunkClash", B1, B1, 0, 0),
+        ]
+        for did, title, pb, bk, pf, pc in rows:
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (did, title, pb, bk, pf, pc))
+            con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_0", did, 0, CLEAN + did))
+        con.commit()
+        con.close()
+        cfg = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
+                            "allowed_buckets": [B1, B2]}]}
+        # Seed held_clash as previously uploaded clean B1.
+        state = {"items": {}}
+        con = sqlite3.connect(db)
+        con.execute("DELETE FROM documents WHERE doc_id != 'held_clash'")
+        con.commit()
+        con.close()
+        state, _ = self._run_real(cfg, route="private", state=state, apply=True)
+        # Re-insert all rows, now with held_clash carrying conflicting bucket=B3!
+        con = sqlite3.connect(db)
+        con.execute("DELETE FROM documents")
+        for did, title, pb, bk, pf, pc in rows:
+            if did == "held_clash":
+                bk = B3
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (did, title, pb, bk, pf, pc))
+        con.commit()
+        con.close()
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "router_clash", "privacy_bucket": B1, "bucket": B3, "phi_flags": 0},
+        ]}), encoding="utf-8")
+        try:
+            import pyarrow as pa, pyarrow.parquet as pq
+            pq.write_table(pa.table({
+                "doc_id": ["chunk_clash"], "privacy_bucket": [B1], "bucket": [B3], "phi_flags": [0],
+            }), root / "guidelines_chunks.parquet")
+            has_pq = True
+        except ImportError:
+            has_pq = False
+        hold = self.base / "hold-multi.txt"
+        hold.write_text("held_clash\n", encoding="utf-8")
+        cfg["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
+        expected_ok = ["ok_b1"] if has_pq else ["chunk_clash", "ok_b1"]
+        self.assertEqual(sorted(r.admissions), expected_ok)
+        self.assertIn("b1_and_b3", r.refused_origins)
+        self.assertIn("router_clash", r.refused_origins)
+        if has_pq:
+            self.assertIn("chunk_clash", r.refused_origins)
+        self.assertIn("b1_and_b2", r.guarded_origins)
+        self.assertIn("phi_clash", r.guarded_origins)
+        self.assertEqual(r.held_label_changes, 1)
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(sorted(v["origin"] for v in state_after["items"].values()), sorted(["held_clash", *expected_ok]))
 
 
 if __name__ == "__main__":
