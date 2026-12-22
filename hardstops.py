@@ -1217,10 +1217,53 @@ def compute_estop_digest(obj: dict) -> str:
 def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None) -> dict:
     now = _now_ms() if now_ms is None else now_ms
     p = pathlib.Path(estop_path) if estop_path is not None else default_estop_path()
+    local = _check_estop_file(p, now)
+    if local["blocked"]:
+        return local
+    mirrored = _check_estop_mirror(p.parent / "scripts" / "state" / "estop-edge-cache.json", now)
+    return mirrored if mirrored["blocked"] else local
+
+
+def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
+    """The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py. Mirror of checkEstopMirror in hardstops.mjs.
+
+    Missing or old copy: no effect here (the local ESTOP still applies). Active or unreadable copy: blocked.
+    """
+    corrupt = {"blocked": True, "reason": "BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)"}
+    try:
+        raw = mirror.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return {"blocked": False, "reason": "estop_clear"}
+    except (OSError, ValueError):
+        return corrupt
+    try:
+        cache = json.loads(raw)
+        if not isinstance(cache, dict) or _parse_estop_timestamp_ms(cache.get("last_success_at")) is None:
+            return corrupt
+        record = cache.get("estop")
+        if record is None:
+            return {"blocked": False, "reason": "estop_clear"}
+        version = record.get("schema_version") if isinstance(record, dict) else None
+        if isinstance(version, bool) or version != 2:
+            return corrupt
+        return _evaluate_estop_text(json.dumps(record), now)
+    except Exception:
+        return corrupt
+
+
+def _check_estop_file(p: pathlib.Path, now: int) -> dict:
     if not p.exists():
         return {"blocked": False, "reason": "estop_clear"}
     try:
-        raw = p.read_text(encoding="utf-8-sig").strip()
+        text = p.read_text(encoding="utf-8-sig")
+    except Exception:
+        return {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
+    return _evaluate_estop_text(text, now)
+
+
+def _evaluate_estop_text(text: str, now: int) -> dict:
+    try:
+        raw = text.strip()
         if not raw:
             return {"blocked": True, "reason": "BLOCKED: ESTOP file present (empty/active)"}
         data = json.loads(raw)

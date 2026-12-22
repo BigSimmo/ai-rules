@@ -139,6 +139,25 @@ export function isReadOnly(toolName, readOnlyTools = DEFAULT_READ_ONLY_TOOLS) {
 
 // Remote state cache. fetchImpl must resolve to { ok, status, json() }.
 export const MAX_REMOTE_STALE_MS = 600_000;
+export const MAX_REMOTE_SKEW_MS = 120_000; // same window as the server relay
+
+// Reads one remote answer. Two shapes are accepted: { active, expires_at? } and the hub's public status
+// { stopped, corrupt, effective_expiry, server_time }. Throws when the answer cannot be trusted, which leaves the last
+// known state in place and lets the stale deadline block writes. A hub stop is never expired here: the hub ends its own
+// timed stops, so only a fresh stopped:false with corrupt:false clears one.
+export function remoteState(body, now) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid_schema');
+  if ('stopped' in body || 'corrupt' in body) {
+    if (body.stopped === true || body.corrupt === true) return { active: true, reason: 'stopped at the hub; only Josh resumes it' };
+    if (body.stopped !== false || body.corrupt !== false) throw new Error('invalid_schema');
+    const serverTime = parseAwst(body.server_time);
+    if (!Number.isFinite(serverTime) || Math.abs(now - serverTime) > MAX_REMOTE_SKEW_MS) throw new Error('server_time_untrusted');
+    return { active: false, reason: 'remote inactive' };
+  }
+  if (typeof body.active !== 'boolean') throw new Error('invalid_schema');
+  return body.active ? evaluateHold(body, { now, mtimeMs: now }) : { active: false, reason: 'remote inactive' };
+}
+
 export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MAX_REMOTE_STALE_MS, fetchImpl = globalThis.fetch, timeoutMs = 4_000 }) {
   // The ten-minute fail-closed deadline is a ceiling: config can shorten it, never lengthen it.
   staleMs = Number.isFinite(staleMs) && staleMs > 0 ? Math.min(staleMs, MAX_REMOTE_STALE_MS) : MAX_REMOTE_STALE_MS;
@@ -153,14 +172,12 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       const res = await fetchImpl(url, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
+        headers: { accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        redirect: 'error',
         signal: ctl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json();
-      if (typeof body?.active !== 'boolean') throw new Error('invalid_schema');
-      lastState = evaluateHold(body, { now, mtimeMs: now });
-      if (!body.active) lastState = { active: false, reason: 'remote inactive' };
+      lastState = remoteState(await res.json(), now);
       lastOkAt = now;
     } finally {
       clearTimeout(timer);

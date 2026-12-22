@@ -1,0 +1,25 @@
+# Installs the PC copy of the hub emergency stop for this Windows user (no admin needed).
+# Registers the scheduled task "Josh ESTOP hub mirror": once a minute, plus at sign-in, no window. It runs
+# estop_hub_mirror.py from this folder, so a rules update also updates the task.
+# Undo: Unregister-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Confirm:$false
+#   If a hub stop was on at that moment, its last copy stays (up to 7 days). Resume at the hub and let the task run once before undoing.
+$ErrorActionPreference = 'Stop'
+$script = Join-Path $PSScriptRoot 'estop_hub_mirror.py'
+if (-not (Test-Path -LiteralPath $script)) { throw "Not found: $script" }
+
+$py = @(
+  (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\pythonw.exe'),
+  (Get-Command pythonw.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if (-not $py) { throw 'pythonw.exe not found' }
+
+$action = New-ScheduledTaskAction -Execute $py -Argument ('-B "' + $script + '"') -WorkingDirectory $PSScriptRoot
+$minute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
+$logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 1) `
+  -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Action $action -Trigger @($minute, $logon) -Settings $settings `
+  -Principal $principal -Description 'Copies the hub emergency-stop status to this PC every minute. Never clears a stop set here. Source: ai-rules scripts/estop_hub_mirror.py.' -Force | Out-Null
+Start-ScheduledTask -TaskName 'Josh ESTOP hub mirror'
+Write-Output "Installed: task 'Josh ESTOP hub mirror' (every minute and at sign-in)."

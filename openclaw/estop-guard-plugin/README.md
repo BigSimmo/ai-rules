@@ -13,7 +13,8 @@ ESTOP sources, any of which can hold:
    - Corrupt JSON fails closed.
    - v2 files (`schema_version: 2`) are integrity-checked with the same SHA-256 digest as `protect-ward-flow.mjs` (`computeEstopDigest`, same field order). A digest mismatch, a missing or malformed `integrity`, a bad v2 schema, or v2-only fields without `schema_version: 2` count as corrupt: the stop stays ACTIVE with no automatic lapse, so a hand-edited `active:false` does not release it.
 2. Optional remote state, set with `remoteUrl` plus `remoteTokenEnv`, for example the Edge Hub ESTOP status that Telegram `/stop` and `/go` drive.
-   - The JSON must include `active` as a boolean and may include `expires_at`.
+   - Two answers are accepted: `active` as a boolean with an optional `expires_at`, or the hub's public status (`stopped`, `corrupt`, `effective_expiry`, `server_time`), which needs no token.
+   - For the hub status, `stopped` or `corrupt` being true is a stop. Only `stopped:false` with `corrupt:false` and a `server_time` within two minutes releases it. Anything else keeps the last known state.
    - Results are cached for 15 s.
    - Until the endpoint has produced one successful check, writes are blocked immediately (fail-closed). After a successful check, a failing endpoint blocks writes once that result is 10 minutes stale; a network blip before then changes nothing. `remoteStaleMs` can shorten but not lengthen this (capped at 600000), and a backwards clock step counts as unverified.
    - While the endpoint keeps answering `active:true` the hold stays active: the remote is the live source of truth, so the 7-day ceiling applies to marker files, not to a remote that is still asserting the stop.
@@ -67,4 +68,4 @@ Since 19 Dec 2026 (13:51 AWST, "Keep mask and mail rule") node exec, the file-tr
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (59 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (43 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.

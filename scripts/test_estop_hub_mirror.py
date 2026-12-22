@@ -1,0 +1,116 @@
+"""Offline tests for estop_hub_mirror.py. Made-up answers and temporary folders only; the live hub is never contacted."""
+import datetime as dt
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import estop_hub_mirror as mirror  # noqa: E402
+import hardstops  # noqa: E402
+
+NOW = dt.datetime(2026, 12, 20, 0, 0, tzinfo=dt.timezone.utc)
+STOPPED = {"stopped": True, "corrupt": False, "effective_expiry": None, "server_time": "2026-12-20T00:00:00.000Z"}
+CLEAR = {**STOPPED, "stopped": False}
+NODE_READER = """
+const [root, estopPath, now] = process.argv.slice(1);
+const { pathToFileURL } = await import('node:url');
+const load = f => import(pathToFileURL(`${root}/${f}`).href);
+const { estopStatus } = await load('protect-ward-flow.mjs');
+const { checkEstop } = await load('hardstops.mjs');
+console.log(JSON.stringify([estopStatus({ estopPath, now: Number(now) }).blocked, checkEstop({ estopPath, now: Number(now) }).blocked]));
+"""
+
+
+def fail():
+    raise OSError("made-up outage")
+
+
+class MirrorTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.estop = self.dir / "ESTOP"
+        self.target = self.dir / "scripts" / "state" / "estop-edge-cache.json"
+
+    def poll(self, body, now=NOW):
+        return mirror.main(self.target, (lambda: body) if body is not None else fail, now)
+
+    def blocked(self, now=NOW):
+        """Every reader must give the same answer."""
+        ms = int(now.timestamp() * 1000)
+        verdicts = [hardstops.check_estop(self.estop, now_ms=ms)["blocked"]]
+        out = subprocess.run(["node", "--input-type=module", "-e", NODE_READER, str(HERE.parent), str(self.estop), str(ms)],
+                             capture_output=True, text=True, check=True).stdout
+        verdicts += json.loads(out)
+        self.assertEqual(len(set(verdicts)), 1, verdicts)
+        return verdicts[0]
+
+    def test_stop_blocks_and_go_releases(self):
+        self.assertFalse(self.blocked())
+        self.assertEqual(self.poll(STOPPED), 0)
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.poll(CLEAR), 0)
+        self.assertFalse(self.blocked())
+
+    def test_corrupt_hub_state_is_a_stop(self):
+        self.poll({**CLEAR, "corrupt": True})
+        self.assertTrue(self.blocked())
+
+    def test_untrusted_answers_never_release_a_stop(self):
+        self.poll(STOPPED)
+        before = self.target.read_text(encoding="utf-8")
+        bad = [None, {}, [], "x", {"stopped": False}, {**CLEAR, "corrupt": None}, {**CLEAR, "stopped": 0}, {**CLEAR, "stopped": "false"},
+               {**CLEAR, "server_time": None}, {**CLEAR, "server_time": "2026-12-19T23:50:00Z"}, {**CLEAR, "server_time": "2026-12-20T00:10:00Z"}]
+        for body in bad:
+            self.assertEqual(self.poll(body), 1, body)
+            self.assertEqual(self.target.read_text(encoding="utf-8"), before, body)
+        self.assertTrue(self.blocked())
+
+    def test_long_stop_does_not_lapse_while_the_hub_still_says_stopped(self):
+        for day in range(0, 10):
+            self.poll(STOPPED, NOW + dt.timedelta(days=day))
+        self.assertTrue(self.blocked(NOW + dt.timedelta(days=9, hours=1)))
+
+    def test_timed_stop_keeps_the_hubs_end_time(self):
+        self.poll({**STOPPED, "effective_expiry": "2026-12-20T01:00:00.000Z"})
+        self.assertTrue(self.blocked(NOW + dt.timedelta(minutes=59)))
+        self.assertFalse(self.blocked(NOW + dt.timedelta(minutes=61)))
+        for odd in ("2026-12-19T00:00:00Z", "garbage", 0):
+            self.poll({**STOPPED, "effective_expiry": odd})
+            self.assertTrue(self.blocked(NOW + dt.timedelta(days=6)), odd)
+
+    def test_never_touches_a_stop_set_on_this_pc(self):
+        state = self.target.parent / "stop-all-agents.json"
+        state.parent.mkdir(parents=True)
+        self.estop.write_text("local stop", encoding="utf-8")
+        state.write_text('{"active": true}', encoding="utf-8")
+        self.poll(STOPPED)
+        self.poll(CLEAR)
+        self.assertEqual(self.estop.read_text(encoding="utf-8"), "local stop")
+        self.assertEqual(state.read_text(encoding="utf-8"), '{"active": true}')
+        self.assertTrue(self.blocked())
+
+    def test_damaged_copy_blocks_until_the_next_good_answer(self):
+        self.poll(STOPPED)
+        good = json.loads(self.target.read_text(encoding="utf-8"))
+        released = json.loads(json.dumps(good))
+        released["estop"]["active"] = False
+        for text in ("", "{", "[]", "null", "5", json.dumps(released), json.dumps({"estop": None}),
+                     json.dumps({**good, "estop": {"active": False}}), json.dumps({**good, "estop": []})):
+            self.target.write_text(text, encoding="utf-8")
+            self.assertTrue(self.blocked(), text)
+        self.poll(CLEAR)
+        self.assertFalse(self.blocked())
+
+    def test_no_temporary_files_are_left(self):
+        self.poll(STOPPED)
+        self.assertEqual([p.name for p in self.target.parent.iterdir()], [self.target.name])
+
+
+if __name__ == "__main__":
+    unittest.main()

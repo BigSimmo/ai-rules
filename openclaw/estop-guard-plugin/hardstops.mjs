@@ -996,11 +996,50 @@ export function computeEstopDigest(obj) {
  * Validates estop.v2 schema & integrity digest before honoring active=false or expiry.
  */
 export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } = {}) {
+  const local = checkEstopFile(estopPath, now);
+  if (local.blocked || !estopPath) return local;
+  const mirrored = checkEstopMirror(path.join(path.dirname(String(estopPath)), 'scripts', 'state', 'estop-edge-cache.json'), now);
+  return mirrored.blocked ? mirrored : local;
+}
+
+/**
+ * The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py and also read by protect-ward-flow.mjs.
+ * Missing or old copy: no effect here (the local ESTOP still applies). Active or unreadable copy: blocked.
+ */
+function checkEstopMirror(mirrorPath, now) {
+  const corrupt = { blocked: true, reason: 'BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)' };
+  let raw;
+  try {
+    raw = readFileSync(mirrorPath, 'utf8');
+  } catch (err) {
+    return err?.code === 'ENOENT' ? { blocked: false, reason: 'estop_clear' } : corrupt;
+  }
+  try {
+    const cache = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (!cache || typeof cache !== 'object' || Array.isArray(cache)) return corrupt;
+    if (parseEstopTimestampMs(cache.last_success_at) === null) return corrupt;
+    if (cache.estop === null || cache.estop === undefined) return { blocked: false, reason: 'estop_clear' };
+    if (typeof cache.estop !== 'object' || cache.estop.schema_version !== 2) return corrupt;
+    return evaluateEstopText(JSON.stringify(cache.estop), now);
+  } catch {
+    return corrupt;
+  }
+}
+
+function checkEstopFile(estopPath, now) {
   if (!estopPath || !existsSync(estopPath)) {
     return { blocked: false, reason: 'estop_clear' };
   }
   try {
-    const raw = readFileSync(estopPath, 'utf8').replace(/^\uFEFF/, '').trim();
+    return evaluateEstopText(readFileSync(estopPath, 'utf8'), now);
+  } catch {
+    return { blocked: true, reason: 'BLOCKED: ESTOP unreadable (fail-closed)' };
+  }
+}
+
+function evaluateEstopText(text, now) {
+  try {
+    const raw = text.replace(/^\uFEFF/, '').trim();
     if (!raw) return { blocked: true, reason: 'BLOCKED: ESTOP file present (empty/active)' };
     let data;
     try {

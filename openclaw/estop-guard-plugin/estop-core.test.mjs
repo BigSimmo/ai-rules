@@ -202,3 +202,48 @@ test('startup log never includes the remote URL', () => {
   assert.match(msg, /remote: configured/);
   assert.match(startupMessage(['/a'], {}), /remote: none/);
 });
+
+// --- the hub's public status shape ---
+import { MAX_REMOTE_SKEW_MS } from './estop-core.mjs';
+const hub = (over = {}, at = NOW) => ({ stopped: false, corrupt: false, effective_expiry: null, server_time: new Date(at).toISOString(), ...over });
+const hubCheck = (state) => createRemoteChecker({
+  url: 'https://x', cacheMs: 1000,
+  fetchImpl: async () => { if (state.fail) throw new Error('down'); return { ok: true, status: 200, json: async () => state.body }; },
+});
+
+test('hub status: stopped blocks writes, allows reads, and only a clear answer releases', async () => {
+  const state = { body: hub({ stopped: true }) };
+  const check = hubCheck(state);
+  const call = (toolName, now) => decide({ toolName, files: [], remoteCheck: check, now });
+  assert.match((await call('exec', NOW)).blockReason, /stopped at the hub/);
+  assert.equal(await call('read', NOW), null);
+  state.body = hub({}, NOW + 2000);
+  assert.equal(await call('exec', NOW + 2000), null);
+});
+
+test('hub status: corrupt is a stop, and a hub stop is never expired locally', async () => {
+  assert.equal((await hubCheck({ body: hub({ corrupt: true }) })(NOW)).active, true);
+  assert.equal((await hubCheck({ body: hub({ stopped: true, effective_expiry: '2020-01-01T00:00:00Z' }) })(NOW)).active, true);
+});
+
+test('hub status: incomplete, odd or old answers never release a stop', async () => {
+  const later = NOW + 5000;
+  const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later),
+    hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, [], null];
+  for (const body of bad) {
+    const state = { body: hub({ stopped: true }) };
+    const check = hubCheck(state);
+    assert.equal((await check(NOW)).active, true);
+    state.body = body;
+    assert.equal((await check(later)).active, true, JSON.stringify(body));
+  }
+});
+
+test('hub status: an outage keeps the last answer for ten minutes, then blocks', async () => {
+  const state = { body: hub() };
+  const check = hubCheck(state);
+  assert.equal((await check(NOW)).active, false);
+  state.fail = true;
+  assert.equal((await check(NOW + 60_000)).active, false);
+  assert.equal((await check(NOW + MAX_REMOTE_STALE_MS + 2000)).active, true);
+});
