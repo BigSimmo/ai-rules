@@ -22,6 +22,9 @@
 // other route. By default only what it flags is masked (secrets, card/bank numbers, TFN/Medicare/passport numbers, a
 // UMRN/MRN next to a likely patient name); a bare UMRN, a date of birth and clinical wording are kept. All of the
 // identifier-on-its-own masking described above comes back with HARDSTOPS_STRICT=1 (the one-step undo).
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import {
   checkPatientData,
   coreFilterStrict,
@@ -62,7 +65,7 @@ function coreCaptureValue(value) {
 
 export const MASK = PATIENT_MASK;
 export const WITHHELD = '[REDACTED:patient_filter_withheld]';
-export const VERSION = 2;
+export const VERSION = 3;
 
 // Used only when the shared spec has no name_plus_dob rule to borrow the date-of-birth pattern from.
 const DOB_FALLBACK =
@@ -668,4 +671,160 @@ export function maskSessionRaw(raw) {
     for (const [start, end] of keyedBlocks(lines)) masked.fill(WITHHELD, start, end);
   }
   return parts.map((p, i) => (p.kind === 'blank' ? p.value : p.kind === 'json' ? JSON.stringify(masked[i]) : masked[i])).join('\n');
+}
+
+// --- Work-mail and patient-lookup hold --------------------------------------------------------------------------------
+// WA Health mail is never saved to Supermemory. Once a session has used a mail or patient tool, nothing more from it is
+// saved or searched for automatically. The transcript on disk is read, not only the new records, because the plugin sends
+// each record once and leaves out <private> turns. Talking about these tools, or reading code that names them, is no use.
+const MAIL_TOOL_RE = /outlook|gmail|josh[-_ ]?mail|(?:^|__)mail_|patient|documents_search|health[-_]?wa|wa[-_]?health/i;
+// Counts, health checks and Crosswalk's own mail: they return no message.
+const NO_MESSAGE_RE = /(?:^|_)(?:status|notifications)$|mail_send_and_manage_subscriptions$/i;
+const RESOURCE_TOOL_RE = /^(?:Read|List)McpResource/;
+// Tools that reach many places. search_everywhere labels each result with its source, and always lists every source it
+// asked, so only a result's own label counts. The others are a use when the request or the answer looks like mail.
+const SEARCH_TOOL_RE = /search_everywhere$/i;
+const SEARCH_MAIL_RE = /\\*"source\\*"\s*:\s*\\*"[^"\\]*(?:mail|outlook|patient|referral|calendar)/i;
+const AGENT_TOOL_RE = /^mcp__[\w-]*(?:composio|hermes|openclaw)/i;
+const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|e-?mail|mailbox|inbox|patient|u?mrn/i;
+
+const isMailTool = (name) => MAIL_TOOL_RE.test(name) && !NO_MESSAGE_RE.test(name);
+const dependsOnUse = (name) => RESOURCE_TOOL_RE.test(name) || SEARCH_TOOL_RE.test(name) || AGENT_TOOL_RE.test(name);
+
+const textOf = (value) => JSON.stringify(value) ?? '';
+
+function readLines(file, onLine) {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    const decoder = new StringDecoder('utf8');
+    let parts = [];
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) {
+      const pieces = decoder.write(buf.subarray(0, n)).split('\n');
+      parts.push(pieces[0]);
+      for (let i = 1; i < pieces.length; i++) {
+        if (onLine(parts.join(''))) return true;
+        parts = [pieces[i]];
+      }
+    }
+    const last = parts.join('') + decoder.end();
+    return Boolean(last && onLine(last));
+  } finally { closeSync(fd); }
+}
+
+/**
+ * A function that takes transcript lines in order and answers true once a mail or patient tool has been used.
+ * `seen.listed` collects the tools of uncertain reach that Claude Code says the chat used, `seen.called` those whose call was read.
+ */
+export function mailToolWatcher(seen = { listed: new Set(), called: new Set() }) {
+  const pending = new Map(); // calls whose answer decides: id -> what to look for
+  return (line) => {
+    // Claude Code's own list of the tools a chat and its subagents used. A copied chat carries it.
+    if (line.includes('"tools-used"')) {
+      const entry = JSON.parse(line); // a damaged list can't be judged, so the check fails and nothing is saved
+      if (entry?.type === 'tools-used' && Array.isArray(entry.tools)) {
+        const names = entry.tools.filter((name) => typeof name === 'string');
+        names.filter(dependsOnUse).forEach((name) => seen.listed.add(name));
+        return names.some(isMailTool);
+      }
+    }
+    if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
+    let entry;
+    // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails.
+    try { entry = JSON.parse(line); } catch (err) {
+      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
+      throw err;
+    }
+    const content = entry?.message?.content;
+    if (!Array.isArray(content)) return false;
+    for (const block of content) {
+      if (block?.type === 'tool_use' && typeof block.name === 'string') {
+        const { name } = block;
+        if (isMailTool(name)) return true;
+        seen.called.add(name);
+        if (RESOURCE_TOOL_RE.test(name) && MAIL_TOOL_RE.test(textOf(block.input))) return true;
+        if (SEARCH_TOOL_RE.test(name)) pending.set(block.id, SEARCH_MAIL_RE);
+        if (AGENT_TOOL_RE.test(name)) {
+          if (AGENT_MAIL_RE.test(name + textOf(block.input))) return true;
+          pending.set(block.id, AGENT_MAIL_RE);
+        }
+      } else if (block?.type === 'tool_result' && pending.has(block.tool_use_id)) {
+        if (pending.get(block.tool_use_id).test(textOf([block.content, entry.toolUseResult]))) return true;
+      }
+    }
+    return false;
+  };
+}
+
+function jsonlUnder(dir, depth = 0) {
+  if (depth > 8) throw new Error('folders too deep');
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch (err) { if (err?.code === 'ENOENT') return []; throw err; }
+  return entries.flatMap((e) => {
+    const full = path.join(dir, e.name);
+    return e.isDirectory() ? jsonlUnder(full, depth + 1) : e.name.endsWith('.jsonl') ? [full] : [];
+  });
+}
+
+// Watches a chat's own transcript for what it leaves out. A copied (forked) chat can start at a compaction, without the
+// turns the summary came from, and its subagents' transcripts stay under the chat it was copied from.
+function gapWatcher() {
+  const found = { cut: false, agents: new Set() };
+  let started = false;
+  const onLine = (line) => {
+    if (!line.trim() || (started && !line.includes('"agentId"'))) return false;
+    const entry = JSON.parse(line);
+    if (!started && entry?.subtype === 'compact_boundary') return (found.cut = true);
+    started ||= entry?.type === 'user' || entry?.type === 'assistant';
+    if (typeof entry?.toolUseResult?.agentId === 'string') found.agents.add(entry.toolUseResult.agentId);
+    return false;
+  };
+  return { found, onLine };
+}
+
+// Transcripts to read for subagents that are not under this chat's own folder: every one in the folder that holds them.
+function borrowedTranscripts(projectDir, ids) {
+  const wanted = new Set([...ids].map((id) => `agent-${id}.jsonl`));
+  const files = [];
+  for (const entry of readdirSync(projectDir, { withFileTypes: true })) {
+    if (!wanted.size) break;
+    const here = entry.isDirectory() ? jsonlUnder(path.join(projectDir, entry.name)) : [path.join(projectDir, entry.name)];
+    const hits = here.filter((file) => wanted.has(path.basename(file)));
+    if (!hits.length) continue;
+    hits.forEach((file) => wanted.delete(path.basename(file)));
+    files.push(...here);
+  }
+  if (wanted.size) throw new Error('a subagent transcript is missing');
+  return files;
+}
+
+/** True when the session with this transcript, or a subagent of it, used a mail or patient tool. Throws when that can't be told. */
+export function sessionUsedMail(transcriptPath) {
+  statSync(transcriptPath); // ENOENT when there is none
+  const own = transcriptPath.replace(/\.jsonl$/i, '');
+  const subagents = own === transcriptPath ? [] : jsonlUnder(own);
+  const seen = { listed: new Set(), called: new Set() };
+  const usedMail = (file) => readLines(file, mailToolWatcher(seen));
+  if (usedMail(transcriptPath) || subagents.some(usedMail)) return true;
+  const { found, onLine } = gapWatcher();
+  readLines(transcriptPath, onLine);
+  if (found.cut) throw new Error('the turns before the summary are missing');
+  const names = new Set(subagents.map((file) => path.basename(file)));
+  const missing = [...found.agents].filter((id) => !names.has(`agent-${id}.jsonl`));
+  if (missing.length && borrowedTranscripts(path.dirname(transcriptPath), missing).some(usedMail)) return true;
+  if ([...seen.listed].some((name) => !seen.called.has(name))) throw new Error('a tool call is missing');
+  return false;
+}
+
+/** Why the plugin must skip this hook run, or null. `input` is what Claude Code hands the hook. */
+export function mailHoldReason(input) {
+  const event = input?.hook_event_name;
+  if (event === 'SessionStart') return null; // sends the project name only
+  if (!input?.transcript_path) return 'no-transcript';
+  try {
+    return sessionUsedMail(input.transcript_path) ? 'work-mail' : null;
+  } catch (err) {
+    // The first prompt of a new chat comes before its transcript exists: nothing has been read yet.
+    return err?.code === 'ENOENT' && event === 'UserPromptSubmit' && !existsSync(input.transcript_path) ? null : 'work-mail-check-failed';
+  }
 }
