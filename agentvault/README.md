@@ -72,8 +72,9 @@ file.
 
 - 1Password's JSON templates drop a passkey stored in the same item, `op` does not say whether a login has one, and
   `op` accepts a stale template over newer changes (seen on 2.42.0). `update` therefore never writes a template to an
-  existing item. If someone else changes the old item during a key replacement, their change stays there, both items
-  are kept under different titles, and `update` reports it.
+  existing item. If someone else changes the old item during a key replacement, their change stays there. Both
+  items are checked again after the swap; if anything moved or cannot be read, the titles are put back, `secret_file` is
+  kept and `update` reports both item IDs, saying so if the titles could not be put back.
 - For about a second during the title swap no item has the plain title, so a `run` by title can fail; retry it.
   Anything that uses the old item ID still gets the old value. Old items build up until Josh deletes them.
 

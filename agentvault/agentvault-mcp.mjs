@@ -914,27 +914,36 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const read = async itemId => JSON.parse(await op(['item', 'get', itemId, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true }));
     const rename = (itemId, to) => op(['item', 'edit', itemId, '--vault', pin.id, '--format', 'json', `--title=${to}`], { withhold: true });
     const copy = { title: newTitle, category: item.category, vault: { id: pin.id }, tags: item.tags ?? [], urls: item.urls, sections: item.sections ?? [], fields };
-    let id;
+    const holds = made => made?.vault?.id === pin.id && fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f));
+    let id, madeVersion;
     try {
       id = String(JSON.parse(await op(['item', 'create', '-', '--vault', pin.id, '--format', 'json'], { withhold: true, stdin: JSON.stringify(copy) }))?.id ?? '');
       const made = OP_ID_RE.test(id) && id !== oldId ? await read(id) : null;
-      if (made?.vault?.id !== pin.id || !fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f))) throw new Error('unconfirmed');
+      if (!holds(made) || !Number.isInteger(made.version)) throw new Error('unconfirmed');
+      madeVersion = made.version;
     } catch {
       forget(`items:${pin.id}`);
       throw new ToolError(`the new value could not be confirmed. The old item is unchanged and secret_file was kept. Look for ${JSON.stringify(newTitle)} with list before trying again.`);
     }
-    const conflict = `someone else changed this item at the same moment. Their change is safe in the old item, and the new value is in ${JSON.stringify(newTitle)}. Check with list which one is right.`;
+    let renaming = false;
     try {
-      if ((await read(oldId)).version !== item.version) throw new ToolError(conflict);
+      if ((await read(oldId)).version !== item.version) throw new ToolError('someone else changed the old item at the same moment.');
+      renaming = true;
       await rename(oldId, oldTitle);
-      if ((await read(oldId)).version !== item.version + 1) { await rename(oldId, title); throw new ToolError(conflict); }
+      if ((await read(oldId)).version !== item.version + 1) throw new ToolError('someone else changed the old item at the same moment.');
       await rename(id, title);
-      const made = await read(id);
-      if ((await read(oldId)).version !== item.version + 1) { await rename(id, newTitle); await rename(oldId, title); throw new ToolError(conflict); }
-      if (made.title !== title) throw new Error('unconfirmed');
+      // Both items are checked again after the swap: each may have moved by its own rename and nothing else.
+      const made = await read(id), old = await read(oldId);
+      if (old.version !== item.version + 1) throw new ToolError('someone else changed the old item at the same moment.');
+      if (made.id !== id || made.title !== title || made.version !== madeVersion + 1 || !holds(made)) throw new ToolError('someone else changed the new item at the same moment.');
     } catch (e) {
-      if (e instanceof ToolError && e.message === conflict) throw e;
-      throw new ToolError(`the new value is saved, but the titles could not be swapped. Nothing was overwritten. Check ${JSON.stringify(newTitle)} and ${JSON.stringify(oldTitle)} with list.`);
+      // Whatever went wrong, the plain title belongs on the old item. Its values were never touched.
+      let back = true;
+      if (renaming) for (const [itemId, to] of [[id, newTitle], [oldId, title]]) { try { await rename(itemId, to); } catch { back = false; } }
+      const why = e instanceof ToolError && e.message.startsWith('someone else') ? e.message : 'the swap could not be confirmed.';
+      throw new ToolError(`${why} No value in the old item was overwritten and secret_file was kept. ${back
+        ? `The old item (ID ${oldId}) has its title; the new item is ${JSON.stringify(newTitle)} (ID ${id}).`
+        : `The titles could NOT be put back, so do not use this title yet: check the old item (ID ${oldId}) and the new one (ID ${id}) with list.`}`);
     } finally { forget(`items:${pin.id}`); }
     const files = [args.secret_file, ...extras.map(f => f.file)].filter(f => f !== undefined);
     return { updated: true, id, title, vault: pin.name, changed, replaced_item: { id: oldId, title: oldTitle }, secret_file_deleted: removeFiles(files),
