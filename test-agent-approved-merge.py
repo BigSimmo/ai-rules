@@ -692,6 +692,12 @@ class Tests(unittest.TestCase):
         codex = [{"user": {"login": aam.CODEX_BOT, "type": "Bot"}, "commit_id": "1" * 40}]
         self.assertEqual(decision([one, approve, follow])[0], "skip")
         self.assertEqual(decision([one, approve, follow], reviews=codex), ("merge", "REVIEW: APPROVE"))
+        # An outsider's verdict is not a round, so it cannot open the waiver.
+        outsider = comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: stranger", assoc="NONE", login="stranger")
+        self.assertEqual(aam.review_rounds([nit, approve, outsider], []), 2)
+        self.assertEqual(decision([nit, approve, follow, outsider])[0], "skip")
+        drive_by = comment(f"REVIEW: CHANGES {SHA}", assoc="NONE", login="drive-by")
+        self.assertEqual(decision([nit, approve, follow, drive_by])[0], "skip")
 
 
 if __name__ == "__main__":

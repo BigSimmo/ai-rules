@@ -852,17 +852,24 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
 # Review cap (Josh, 21 Dec 2026 18:52 AWST; AGENT-CONTRACT.md; enforced, JOSA-1658). At most two review rounds per PR.
 # From round 3, decide() blocks only for a reviewer-marked safety hole. Other findings do not block once the exact
 # head is approved and the author has recorded one FOLLOW-UP. This counter is what decide() uses. A round is one
-# comment carrying a column-0 REVIEW verdict, or one automatic Codex review (a pull request review by the Codex bot)
-# on a distinct commit. The note below only explains a PR that is still blocked; it is not itself a verdict.
+# trusted comment carrying a column-0 REVIEW verdict, or one automatic Codex review (a pull request review by the
+# Codex bot) on a distinct commit. An untrusted comment is not a round. The note below only explains a PR that is
+# still blocked; it is not itself a verdict.
 REVIEW_CAP_ROUNDS = 2
 REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
 VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b", re.I)
 
 
 def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
-    """Count review rounds: verdict comments plus Codex bot reviews on distinct commits. Pure, for offline tests."""
+    """Count review rounds: trusted verdict comments plus Codex bot reviews on distinct commits.
+
+    An untrusted comment (association NONE, or any login the approval walk ignores) is not a round. The count
+    waives non-safety holds after the cap, so a drive-by verdict must not be able to open that waiver.
+    """
     rounds = 0
     for c in comments:
+        if not trusted_commenter(c):
+            continue
         body = c.get("body") or ""
         if REVIEW_CAP_MARKER in body:
             continue
