@@ -2,6 +2,7 @@
 """Offline dry-run tests for scripts/agent_approved_merge.py (sha, path and decision logic)."""
 import importlib.util
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -492,7 +493,7 @@ class Tests(unittest.TestCase):
         me = dict(assoc="OWNER", login="BigSimmo")
         selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
         def ok(tail):
-            over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the review on PR 9" ({tail})', **me)
+            over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "override the review on PR 9" ({tail})', **me)
             return aam.decide(pr(body=body), ["scripts/estop.mjs"], [over, selfrev], GREEN, {})[0]
         self.assertEqual(ok("https://claude.ai/chat/abc-123"), "merge")
         self.assertEqual(ok("21 Dec 2026 20:40 AWST"), "merge")
@@ -537,7 +538,7 @@ class Tests(unittest.TestCase):
         files = ["scripts/estop.mjs"]  # top level
         me = dict(assoc="OWNER", login="BigSimmo")
         selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
-        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
+        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "override the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
         st = {"statuses": []}
         self.assertEqual(aam.decide(pr(body=body), files, [selfrev], GREEN, st)[0], "skip")
         self.assertEqual(aam.decide(pr(body=body), files, [over, selfrev], GREEN, st),
@@ -698,7 +699,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(decision([prior, second, nit, comment(
             f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-cli", login="BigSimmo"), follow])[0], "skip")
         me = dict(assoc="OWNER", login="BigSimmo")
-        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
+        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "override the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
         selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
         self.assertEqual(decision([prior, second, nit, over, selfrev], files=estop)[0], "skip")
         # A Codex review on its own commit counts as a round. Two verdicts plus one Codex review crosses the cap.
@@ -766,7 +767,8 @@ class TwoRounds(unittest.TestCase):
         for words, want in {"override review on PR 9": "merge", "yes to all": "skip", "override PR 99": "skip", "PR 19 too": "skip",
                             "go ahead with 9": "skip", "don't override PR 9": "skip", "never skip the review on PR 9": "skip",
                             "should I override PR 9?": "skip", "override PR 9 when it is green": "skip",
-                            "Yes, override and merge PRs 8 and 9": "merge", "override PR 8, leave PR 9": "skip"}.items():
+                            "Yes, override and merge PRs 8 and 9": "merge", "override PR 8, leave PR 9": "skip", "Skip PR 9": "skip",
+                            "skip the review on PR 9": "skip", "waive PR 9": "skip"}.items():
             with self.subTest(words):
                 over = self.say(f"OWNER-OVERRIDE: {SHA}", f'JOSH-WORDS: "{words}" (22 Dec 2026 23:00 AWST)')
                 self.assertEqual(self.action([over, selfc]), want)
@@ -791,14 +793,69 @@ class TwoRounds(unittest.TestCase):
             self.assertEqual(go(unreadable), ([], []))
 
     def test_documents_and_tests_need_no_review_but_rules_do(self):
-        for f in ("docs/estop-notes.md", "docs/clinical-guide.md", "hooks-src/test-memory-guard.mjs", "tests/test_phi.py"):
+        for f in ("docs/estop-notes.md", "docs/clinical-guide.md", "tests/test_phi.py", "openclaw/guard.test.mjs"):
             with self.subTest(f):
                 self.assertEqual((aam.high_risk_paths([f]), aam.top_risk_paths([f])), ([], []))
         for f in ("core.md", "global-rules.md", "hard-lines.md", "rules/new.md", "working-rules.md",
                   "HOOKS.md", ".github/workflows/test-x.yml", "test-agent-approved-merge.py", "hooks-src/memory-guard.mjs",
-                  "sensitive-patterns.json", "tests/estop-helper.mjs", "fixtures/patient-filter.json"):
+                  "openclaw/estop-guard-plugin/estop-core.test.mjs", "hooks-src/test-memory-guard.mjs",
+                  "rules/test-x.py", "sensitive-patterns.json", "tests/estop-helper.mjs", "fixtures/patient-filter.json"):
             with self.subTest(f):
                 self.assertTrue(aam.high_risk_paths([f]) or aam.top_risk_paths([f]))
+        with mock.patch.object(aam, "registered_hook_names", return_value={"test-live-hook.mjs"}):
+            self.assertTrue(aam.top_risk_paths(["tools/test-live-hook.mjs"]))
+
+    def test_a_mode_change_on_a_test_ends_an_approval_but_an_edit_does_not(self):
+        code = {"filename": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+y", "mode": "100644"}
+        def sig(mode, patch="@@ -1 +1 @@\n-a\n+b", name="tests/test_x.py"):
+            return aam.diff_signature([code, {"filename": name, "status": "modified", "patch": patch, "mode": mode}])
+        self.assertNotEqual(sig("100644"), sig("100755"))
+        self.assertEqual(sig("100755"), sig("100755", "@@ -1 +1 @@\n-a\n+c"))
+        self.assertNotEqual(sig("120000", name="docs/a.md"), sig("120000", "@@ -1 +1 @@\n-a\n+c", "docs/a.md"))
+
+    def test_every_open_hold_must_be_this_prs_own_and_changed(self):
+        a, b = self.verdict("CHANGES", self.A), self.verdict("CHANGES", self.B)
+        foreign = self.verdict("CHANGES", "f" * 40)
+        self.assertEqual(self.action([a, b, foreign, self.closed()], changed_since=[self.A, self.B, "f" * 40]), "skip")
+        other = self.verdict("CHANGES", self.A, "agent-three")
+        self.assertEqual(self.action([other, b, self.closed()], changed_since=[self.B]), "skip")
+        self.assertEqual(self.action([other, b, self.closed()]), "merge")
+        self.assertEqual(self.action([other, self.verdict("APPROVE", self.B, "agent-three"), b, self.closed()],
+                                     changed_since=[self.B]), "merge")
+
+    def test_holds_survive_the_app_short_shas_and_a_failed_compare(self):
+        def app(line, who="agent-three"):
+            return dict(comment(f"{line}\nREVIEWER: {who}", "CONTRIBUTOR", "bigsimmo-agents[bot]"),
+                        user={"login": "bigsimmo-agents[bot]", "type": "Bot"})
+        old = "b1" * 20
+        hold = app(f"REVIEW: CHANGES {old}")
+        self.assertEqual(aam.cited_shas([self.verdict("APPROVE", self.A), hold]), [self.A, old])
+        self.assertEqual(aam.cited_shas([hold], [], []), [old])
+        short = app(f"REVIEW: CHANGES {old[:9]}")
+        self.assertEqual(aam.cited_shas([short], [], [self.A, old]), [old])
+        self.assertEqual(aam.cited_shas([dict(hold, user={"login": "x[bot]", "type": "Bot"})]), [])
+        over = self.say(f"OWNER-OVERRIDE: {SHA}", 'JOSH-WORDS: "override PR 9" (22 Dec 2026 23:00 AWST)')
+        selfc = self.say(f"SELF-REVIEW: PASS {SHA}", "REVIEWER: agent-one")
+        for files in (["pc/owner-approval.mjs"], ["docs/a.md"]):
+            for h in (hold, short):
+                self.assertEqual(self.action([h, over, selfc], files), "merge")  # proven to be older code
+                self.assertEqual(self.action([h, over, selfc], files, unproven=[old]), "skip")
+        done = app(f"REVIEW: APPROVE {SHA}")
+        self.assertEqual(self.action([hold, done], unproven=[old]), "merge")
+        self.assertEqual(self.action([self.verdict("APPROVE", self.A)], unproven=[self.A]), "skip")
+
+    def test_process_hands_uncompared_commits_to_decide(self):
+        api = {"pulls/9": pr(), "status": {}}
+        def call(method, path, token, body=None):
+            if "/compare/" in path:
+                raise ValueError("boom")
+            return api["status"] if path.endswith("/status") else api["pulls/9"]
+        def paged(path, token, key=None):
+            return ([self.verdict("CHANGES", self.B)] if path.endswith("/comments") else
+                    [{"sha": self.B}, {"sha": SHA}] if path.endswith("/commits") else
+                    [{"filename": "docs/a.md"}] if path.endswith("/files") else GREEN if key else [])
+        with mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged):
+            self.assertEqual(aam.process("o/r", 9, "t", True), "skip")
 
     def test_approval_survives_base_updates_and_document_edits(self):
         code = {"filename": "a.py", "status": "modified", "patch": "@@ -1,2 +1,2 @@ f\n-x\n+y\n z"}

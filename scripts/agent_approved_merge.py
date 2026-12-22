@@ -212,13 +212,15 @@ def never_reviewed(path: str) -> bool:
     base = low.rsplit("/", 1)[-1]
     named = {n.lower() for n in PROTECTED_NAMES} | HIGH_RISK_BASENAMES | TOP_RISK_BASENAMES | {HOOK_REGISTRY.lower()}
     # Text kept in a clinical folder can feed a clinical answer, so it is content, not a note about the work.
-    if (base in named or _NOT_DOC_BASE_RE.search(base) or low.startswith((".github/", ".githooks/"))
+    # A protected folder or a script the hook registry names wins over a test-like file name.
+    if (base in named or _NOT_DOC_BASE_RE.search(base) or low.startswith(PROTECTED_PREFIXES)
+            or (base in registered_hook_names() and not _DOC_RE.search(low))
             or re.search(r"(?:^|/)clinical/", low)):
         return False
     rules, guards = _load("check_rules_approval", "check-rules-approval.py").changes_needing_approval([path])
     if rules or guards:
         return False
-    return bool(_TEST_RE.search(low)) or (bool(_DOC_RE.search(low)) and not path.startswith(PROTECTED_PREFIXES))
+    return bool(_TEST_RE.search(low)) or bool(_DOC_RE.search(low))
 
 
 def high_risk_paths(files: list[str]) -> list[str]:
@@ -376,10 +378,11 @@ def declared_high_risk(body: str, comments: list[dict]) -> bool:
 OWNER_OVERRIDE_RE = re.compile(r"^OWNER-OVERRIDE: ([0-9a-fA-F]{40})$")
 JOSH_WORDS_RE = re.compile(
     r'^JOSH-WORDS: "([^"]{3,})" \((?:.+AWST|https://claude\.ai/[^\s()]+)\)$')  # a time, or a link to his chat message
-# His words must be a plain instruction to waive the review, naming the PR, and nothing else: "Yes, override and merge
-# PR 9" or "skip the agent review on PR 9". A question, a refusal, a condition or any other wording doesn't count.
+# His words must be a plain instruction to override, naming the PR, and nothing else: "Yes, override and merge PR 9" or
+# "override the review on PRs 8 and 9". "Skip PR 9" can mean leave it alone, so it doesn't count; nor does a question, a
+# refusal, a condition or any other wording. Same rule as agent-estate's guard-review.
 GRANT_RE = re.compile(
-    r"(?:(?:yes|ok|okay)[,.!:]? )?(?:please |i )?(?:override|skip|waive) "
+    r"(?:(?:yes|ok|okay)[,.!:]? )?(?:please |i )?override "
     r"(?:(?:the|my|agent|guard|outside|independent|reviews?|checks?|and|merge|on|for|of|prs?|pull requests?) )*"
     r"(#?[0-9]+(?:(?:, and|,| and)(?: prs?| pull requests?)? #?[0-9]+)*)"
     r"(?: and merge(?: it| them| both)?)?(?:,? (?:please|now))?[.!]?", re.I)
@@ -392,7 +395,7 @@ def grants_override(words: str, number: int) -> bool:
 
 def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None) -> bool:
     """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
-    must name this PR by number and say to override, skip or waive the review."""
+    must name this PR by number and say to override."""
     if not author or not head or not number:
         return False
     for c in comments:
@@ -841,7 +844,9 @@ def cap_waive_changes(pr: dict, comments: list[dict], reviews, head: str, heads:
 #   MUST-FIX-CLOSED: <full head sha>
 #   TEST: <what proves it>
 #   REVIEWER: <the AUTHOR-AGENT name>
-# Only the PR's own commits count as rounds, and the commit sent back can't be closed unless its reviewed code changed.
+# Only the PR's own commits count as rounds. Every commit any reviewer sent back and hasn't approved since must be one of
+# this PR's own, and its reviewed code must have changed. A hold that names no such commit can't be closed this way.
+# Whether each finding is truly fixed is the author's word plus the named test: Josh's rule allows no third review.
 # An open must-fix is never treated as approved. Same lines as agent-estate's guard-review.
 CLOSED_RE = re.compile(r"^MUST-FIX-CLOSED: ([0-9a-fA-F]{40})$")
 TEST_LINE_RE = re.compile(r"^TEST: \S.{2,}$")
@@ -852,35 +857,38 @@ def must_fix_closed(comments: list[dict], heads: list[str], author: str | None, 
     """True when round two asked for changes and the author has since closed every must-fix for the current head."""
     if not author or not author_agent:
         return False
+    own = {s.lower() for s in pr_commits}
+    changed = {s.lower() for s in changed_since}
     judged: set[str] = set()
     last = None
-    sent_back: set[str] = set()
+    outstanding: dict[tuple[str, str | None], set[str]] = {}  # commits each reviewer sent back; "" = none of this PR's
     closed = False
     for c, login, reviewer, body in _review_comment_parts(comments):
         if is_any_hold(body):
             closed = False  # any later hold, whoever posts it, reopens the matter
             last = "changes" if eligible_reviewer(c, author, author_agent) else "unknown"
+            shas = {t for line in hold_lines(body) if _is_hold_line(line, reviewer)
+                    for t in HEX_TOKEN_RE.findall(_normalise(line)) if len(t) == 40} & own
+            outstanding.setdefault((login, reviewer), set()).update(shas or {""})
             if last == "changes":
-                shas = {t for line in hold_lines(body) if _is_hold_line(line, reviewer)
-                        for t in HEX_TOKEN_RE.findall(_normalise(line)) if len(t) == 40}
-                sent_back = shas
-                judged |= shas  # a hold that names no full commit still blocks, but uses up no round
+                judged |= shas
         elif parse_approvals(body) and eligible_reviewer(c, author, author_agent):
-            judged |= {s for s in parse_approvals(body) if len(s) == 40}
+            judged |= {s for s in parse_approvals(body) if len(s) == 40} & own
+            outstanding.pop((login, reviewer), None)
             last, closed = "approve", False
         elif login == author.lower() and reviewer == author_agent.lower():
             lines = visible_lines(body)
             named = {m.group(1).lower() for m in map(CLOSED_RE.fullmatch, lines) if m}
             if named & {h.lower() for h in heads} and any(TEST_LINE_RE.fullmatch(line) for line in lines):
                 closed = True
-    fixed = bool(sent_back) and sent_back <= {s.lower() for s in changed_since}
-    judged &= {s.lower() for s in pr_commits}
+    fixed = bool(outstanding) and set().union(*outstanding.values()) <= changed
     return closed and last == "changes" and fixed and len(judged) >= REVIEW_CAP_ROUNDS
 
 
 def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict,
            same_diff: tuple[str, ...] | list[str] = (), reviews: list | tuple = (),
-           pr_commits: list | tuple = (), changed_since: list | tuple = ()) -> tuple[str, str]:
+           pr_commits: list | tuple = (), changed_since: list | tuple = (),
+           unproven: list | tuple = ()) -> tuple[str, str]:
     """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline.
 
     same_diff: earlier heads whose PR diff against the current base is byte-for-byte the same (see same_diff_heads).
@@ -888,6 +896,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     reviews: pull-request reviews. Codex bot reviews on distinct commits count toward the review cap.
     pr_commits: the PR's own commits. changed_since: earlier heads proven to differ from this one in reviewed code.
     Without these two the author can't close a must-fix.
+    unproven: earlier heads that could not be compared with this one. Their holds still block; their approvals don't count.
     """
     head = (pr.get("head") or {}).get("sha", "")
     heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
@@ -916,6 +925,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         if not waived:
             return "skip", why
         state = "approved"
+    elif unproven and review_state(comments, [*heads, *unproven], author, author_agent) == "changes":
+        return "skip", ("a REVIEW: CHANGES names an earlier commit that could not be compared with the current head, so it "
+                        "still blocks until that reviewer approves the current head")
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
     # The top level is worked out first: a top path or `RISK: top` is always high risk, even when no high-risk
@@ -1013,8 +1025,14 @@ def review_cap_note(rounds: int) -> str:
 def diff_signature(files) -> str | None:
     if not isinstance(files, list) or len(files) >= 300:
         return None
-    code = [f for f in files if not all(never_reviewed(p) for p in (f.get("filename") or "", f.get("previous_filename")) if p)]
-    rows = []
+    code, rows = [], []
+    for f in files:
+        if not all(never_reviewed(p) for p in (f.get("filename") or "", f.get("previous_filename")) if p):
+            code.append(f)
+        elif f.get("mode") == "100755":  # its text may change freely, but becoming executable (or not) shows here
+            rows.append("\0".join([f.get("filename") or "", "100755"]))
+        elif f.get("mode") not in (None, "100644", "removed"):
+            code.append(f)  # a symlink or submodule is never just a document or test
     for f in code:
         patch = f.get("patch")
         if not isinstance(patch, str) and not (
@@ -1026,15 +1044,18 @@ def diff_signature(files) -> str | None:
     return "\1".join(["reviewed part", *sorted(rows)])
 
 
-def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
-    """Full shas named by trusted verdict lines (approvals, self-reviews, holds) and trusted formal reviews."""
+def cited_shas(comments: list[dict], reviews: list[dict] = (), pr_commits=()) -> list[str]:
+    """Full shas named by trusted verdict lines (approvals, self-reviews, holds) and trusted formal reviews.
+
+    Trust is trusted_commenter, the same test decide() uses, so a hold it would honour is never left out here. A hold
+    may name a short sha: it is matched to the PR's own commits."""
     out: list[str] = []
     def add(sha):
         sha = (sha or "").lower()
         if re.fullmatch(r"[0-9a-f]{40}", sha) and sha not in out:
             out.append(sha)
     for c in comments:
-        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+        if not trusted_commenter(c):
             continue
         body = c.get("body") or ""
         for sha in parse_approvals(body):
@@ -1046,17 +1067,21 @@ def cited_shas(comments: list[dict], reviews: list[dict] = ()) -> list[str]:
         for line in hold_lines(body):
             for t in HEX_TOKEN_RE.findall(_normalise(line)):
                 add(t)
+                for full in pr_commits:
+                    if len(t) < 40 and full.lower().startswith(t):
+                        add(full)
     for r in reviews or []:
-        if r.get("author_association") in TRUSTED_ASSOCIATIONS:
+        if trusted_commenter(r):
             add(r.get("commit_id"))
     return out
 
 
 def compare_heads(head: str, base: str, cited: list[str], compare) -> tuple[list[str], list[str]]:
-    """(same, changed): cited shas (at most the last 10) whose diff vs base equals, or differs from, the head's.
+    """(same, changed): cited shas (at most the last 20) whose diff vs base equals, or differs from, the head's.
     compare(sha) -> files list or raises.
 
-    Any failed or unreadable compare returns two empty lists (no carry-over at all), so a hold can never be dropped selectively.
+    Any failed or unreadable compare returns two empty lists (no carry-over at all); process() then
+    passes every uncompared sha to decide() as unproven, so its holds still block.
     """
     def sig(sha):
         try:
@@ -1064,7 +1089,7 @@ def compare_heads(head: str, base: str, cited: list[str], compare) -> tuple[list
         except Exception:  # noqa: BLE001 - any API error leaves the sha out (fail closed)
             return None
     head = (head or "").lower()
-    cands = [s for s in cited if s != head][-10:]
+    cands = [s for s in cited if s != head][-20:]
     if not head or not base or not cands:
         return [], []
     want = sig(head)
@@ -1129,14 +1154,16 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
     reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
     base = (pr.get("base") or {}).get("sha", "")
-    same, changed = compare_heads(head, base, cited_shas(comments, reviews),
+    commits = [c.get("sha") or "" for c in _paged(f"/repos/{repo}/pulls/{number}/commits", token)]
+    cited = cited_shas(comments, reviews, commits)
+    same, changed = compare_heads(head, base, cited,
                                   lambda sha: with_modes(
                                       _call("GET", f"/repos/{repo}/compare/{base}...{sha}", token)["files"],
                                       _call("GET", f"/repos/{repo}/git/trees/{sha}?recursive=1", token)))
-    commits = [c.get("sha") or "" for c in _paged(f"/repos/{repo}/pulls/{number}/commits", token)]
+    unproven = [s for s in cited if s != head.lower() and s not in same and s not in changed]
     if same:
         print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")
-    action, detail = decide(pr, files, comments, runs, statuses, same, reviews, commits, changed)
+    action, detail = decide(pr, files, comments, runs, statuses, same, reviews, commits, changed, unproven)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     rounds = review_rounds(comments, reviews)
     flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
