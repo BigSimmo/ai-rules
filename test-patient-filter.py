@@ -787,6 +787,8 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"tfn":null}',
             '{"tfn_valid":123456782}',
             '{"has_tfn":123456782}',
+            '{"previous tfn":123456782}',
+            '{"item.medicare":2123456701}',
             '{"medicareUrl":"2123456701"}',
             '{"medicare":"https://x/2123456701"}',
             '{"tfn":"redacted"}',
@@ -804,9 +806,9 @@ class AdversarialInputTimingTests(unittest.TestCase):
         for text in must_pass:
             self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
         for value in ({'tfn': '123456782'}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
-                      {'medicareCardNumber': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
+                      {'medicareCardNumber': '2123456701'}, {'medicare-number': '2123456701'}, {'medicare number': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
             self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
-        for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'medicare': True}):
+        for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'item.medicare': 2123456701}, {'medicare': True}):
             self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
 
     def test_proximity_spans_match_the_pairwise_rule(self):

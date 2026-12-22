@@ -122,7 +122,7 @@ const EXPLICIT_CLINICAL_KEY_RE =
   /^(?:patient(?:[_. ]?(?:name|dob|id|umrn|mrn))?|surname|given[_. ]?name|(?:client|pt)[_. ]?(?:name|dob|id|umrn|mrn)|umrn|mrn|urn|dob|date_?of_?birth|medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$/i;
 // Number fields the core filter reads by label ({ tfn: "..." }); medicare and medicare_number are labelled above.
 const TFN_KEY_RE = /^(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))$/i;
-const MEDICARE_CARD_KEY_RE = /^medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:num|no|id))$/i;
+const MEDICARE_CARD_KEY_RE = /^medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))$/i;
 const PATIENT_SCOPED_NAME_RE = /^(?:full[_. ]?)?name$/i;
 const SYNTHETIC_FIXTURE_PATH = String.raw`(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)`;
 
@@ -365,8 +365,8 @@ const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?
 const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
 // The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 // only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass.
-const CORE_TFN_JSON_RE = /(?<![A-Za-z0-9_-])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
-const CORE_MEDICARE_JSON_RE = /(?<![A-Za-z0-9_-])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
+const CORE_TFN_JSON_RE = /(?<=["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
+const CORE_MEDICARE_JSON_RE = /(?<=["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
 const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b/gi;
 
 function unquote(raw) {

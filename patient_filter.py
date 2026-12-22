@@ -174,7 +174,7 @@ _EXPLICIT_CLINICAL_KEY_RE = re.compile(
 )
 # Number fields the core filter reads by label ({'tfn': '...'}); medicare and medicare_number are labelled above.
 _TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
-_MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:num|no|id))', re.I)
+_MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))', re.I)
 _PATIENT_SCOPED_NAME_RE = re.compile(r'^(?:full[_. ]?)?name$', re.I)
 _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)'
 
@@ -488,8 +488,8 @@ _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 # only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass.
-_CORE_TFN_JSON_RE = re.compile(r"""(?<![A-Za-z0-9_-])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?<![A-Za-z0-9_-])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_TFN_JSON_RE = re.compile(r"""(?<=["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?<=["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
