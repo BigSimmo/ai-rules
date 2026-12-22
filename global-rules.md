@@ -364,7 +364,7 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - Never print secrets. Irreversible deletes need Josh's yes; never delete Drive files (agents may move files they made to the Drive Bin).
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
-- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts; replies to Josh are fine.
+- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts (ESTOP and safety alerts always get through); replies to Josh are fine.
 - Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
 <!-- END:global-rules-core-facts -->
 
@@ -460,7 +460,7 @@ Read back one authenticated Hub check-in from the running session. Include the a
 
 Take assignments and record handoffs and proof in Paperclip. Hand off in one step: reassign with a comment saying what is done and what is next. Agents close a task only with proof; Josh or the coordinator may close one without it. If Paperclip is unavailable, finish existing work; small jobs may start (record them when it returns), larger queue work waits. Use plain-English names for tasks, jobs and tiles. Use Perth time (AWST) in all logs, tasks and reminders. Use five status labels in human-facing updates: **working**, **waiting on you**, **waiting on an agent**, **done**, **dropped**.
 
-During quiet hours (21:00–07:00 AWST), continue working and prepare drafts. Hold alerts until quiet hours end; replies to the owner's own messages go out straight away.
+During quiet hours (21:00–07:00 AWST), continue working and prepare drafts. Hold alerts until quiet hours end; ESTOP and safety alerts always get through, and replies to the owner's own messages go out straight away.
 
 Hermes Cloud owns cloud mail: it reads, files and drafts (WA Health stays draft-only). Dot is the backup once it passes a live test. Grok Bot and Antigravity are full workers on demand, with the same hard lines as every agent. When they have no credits they are "parked": health checks skip them and show no red. One tap wakes them. Grok Bot also reviews when awake. (Josh, 19 Dec 2026).
 
