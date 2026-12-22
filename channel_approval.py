@@ -36,6 +36,11 @@ CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "ope
 YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve[ds]?|approved|go ahead|go|do it|proceed|confirmed?|sure|please do)\b")
 NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later"
                    r"|maybe|unsure|undo)\b")
+# Words that turn a yes into its opposite ("yes, keep the backup bucket" answering "delete it?"). One counts as plain
+# wording only when the asked target or step itself uses it (step "keep-logs"). The question is not enough: "Delete it or
+# keep it?" names both. A refused answer just means the agent asks again.
+CONTRARY_RE = re.compile(r"\b(abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except"
+                         r"|without|instead)\b")
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -112,10 +117,13 @@ def hard_line_of(pending: Pending) -> Optional[str]:
     return None
 
 
-def _affirmative(text: str) -> bool:
+def _affirmative(text: str, action: str = "") -> bool:
+    """`action` is the asked target and step; see CONTRARY_RE."""
     t = (text or "").strip()
     n = ar._norm(t)
-    return bool(n) and len(t) <= 400 and bool(YES_RE.match(n)) and not NO_RE.search(n)
+    asked = set(ar._norm(action).split())
+    return (bool(n) and len(t) <= 400 and bool(YES_RE.match(n)) and not NO_RE.search(n)
+            and all(w in asked for w in CONTRARY_RE.findall(n)))
 
 
 # Prompt filler that never names an action (so "yes please confirm" cannot pass as explicit words).
@@ -180,7 +188,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     hard = hard_line_of(pending)
     if hard and hard not in ar.HARD_LINES:
         raise Declined("unknown-hard-line", hard)
-    if not _affirmative(ev.text):   # a tap counts only when its option label is itself a plain yes
+    if not _affirmative(ev.text, f"{pending.target} {pending.step}"):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
     if ev.is_tap and hard:
         raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")

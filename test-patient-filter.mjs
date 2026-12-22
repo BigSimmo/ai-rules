@@ -485,6 +485,17 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
     ['prose password is colon', 'Your pass' + 'word is: ' + 'Xy7!' + 'kQ9z'],
     ['prose password is quoted', 'The pass' + 'word is "' + 'mysecret' + 'phrase"'],
     ['prose passphrase is', 'Your pass' + 'phrase is: ' + 'correct-' + 'horse-99'],
+    ['hyphenated words', 'The pass' + 'word is ' + 'blue' + '-horse-battery'],
+    ['hyphenated words and number', 'The pass' + 'word is ' + 'blue' + '-horse-42'],
+    ['capital before a description word', 'The pass' + 'word is ' + 'Blue' + '-protected'],
+    ['words around a known pair', 'The pass' + 'word is ' + 'blue' + '-user-supplied'],
+    ['digits before a description word', 'The pass' + 'word is ' + 'tige' + 'r7-protected'],
+    ['ordinary word before a description word', 'The pass' + 'word is ' + 'hors' + 'e-protected'],
+    ['four parts ending in a description word', 'The pass' + 'word is ' + 'my-b' + 'lue-horse-protected'],
+    ['description word then more', 'The pass' + 'word is ' + 'user' + '-supplied-99'],
+    ['description after a colon', 'The pass' + 'word is: ' + 'hors' + 'e-protected'],
+    ['quoted description', 'The pass' + 'word is "' + 'hors' + 'e-protected"'],
+    ['default account word', 'The pass' + 'word is ' + 'admi' + 'n-default'],
     ['passcode colon digits', 'Pass' + 'code: ' + '482' + '193'],
     ['passcode is digits', 'Your pass' + 'code is ' + '482' + '193.'],
     ['passcode colon mixed', 'Pass' + 'code: ' + 'Xy7!' + 'kQ9z'],
@@ -531,6 +542,12 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
     'Your password is expired.',
     'The password is encrypted in transit.',
     'The password is case-sensitive.',
+    'The password is user-supplied.',
+    'The password is bcrypt-hashed before storage.',
+    'The staging password is operator-only.',
+    'The password is sha-256-hashed, then stored.',
+    'The passphrase is well-protected.',
+    'The passcode is server-generated.',
     'The password is 12-character minimum.',
     'The password is [REDACTED]',
     'Your password is: [REDACTED]',
@@ -895,6 +912,42 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
   }
   for (const value of [{ tfn: null }, { tfn: 'redacted' }, { id: 123456782 }, { medicareItem: '80010' }, { 'item.medicare': 2123456701 }, { medicare: true }]) {
     assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, false, `must pass ${JSON.stringify(value)}`);
+  }
+});
+
+check('"hospital number" and "UMRN is" count as labels beside a name, not alone', () => {
+  const mustBlock = [
+    "Jane Citizen, hospital number 1234567",
+    "Jane Citizen hospital no. 1234567",
+    "Jane Citizen Hospital No: 1234567",
+    "Jane Citizen UMRN is 1234567",
+    "Jane Citizen, MRN is 1234567",
+    "Jane Citizen's hospital number is 1234567",
+    "Patient: Jane Citizen, Hospital Number: 123456",
+    "{\"name\":\"Jane Citizen\",\"hospital_number\":\"1234567\"}",
+    "Jane Citizen hospital ID 1234567",
+    "JANE CITIZEN HOSPITAL NUMBER 1234567",
+  ];
+  const mustPass = [
+    "hospital number 1234567",
+    "Hospital Number 1234567",
+    "HOSPITAL NUMBER 1234567",
+    "The Hospital Number is 1234567",
+    "UMRN is 1234567",
+    "Dr Jane Citizen, hospital number 9224 2244",
+    "Jane Citizen hospital number 08 9224 2244",
+    "Jane Citizen works at the hospital, number 12",
+    "Jane Citizen: the hospital number is unknown",
+    "Royal Perth Hospital No 5 ward",
+    "Jane Citizen, hospital no 12 bed",
+    "Jane Citizen visited hospital 1234567",
+    "MRN is the medical record number. Jane Citizen wrote this.",
+    "HOSPITAL ID 1234567",
+    "Royal Perth Hospital Number 1234567",
+  ];
+  for (const tier of ['paperclip_write', 'store_send', 'read']) {
+    for (const text of mustBlock) assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+    for (const text of mustPass) assert.equal(checkPatientData(text, { tier }).blocked, false, `must pass ${text} on ${tier}`);
   }
 });
 

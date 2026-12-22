@@ -896,7 +896,7 @@ class PrivacyTests(unittest.TestCase):
                 self.stop(client, path)
                 self.assertEqual(len(self.documents()), 1)
 
-    def test_known_mail_tool_withholds_only_its_turn(self):
+    def test_known_mail_tool_keeps_the_whole_chat_unsaved(self):
         earlier = 'Synthetic mailbox turn that should not be retained.'
         path = self.write_transcript('antigravity', user=earlier, reply='Synthetic mailbox paraphrase.', extra=(
             {'type': 'TOOL_RESULT', 'step_index': 2, 'tool_name': 'mcp_outlook_local_outlook_read'},
@@ -904,9 +904,17 @@ class PrivacyTests(unittest.TestCase):
             {'type': 'PLANNER_RESPONSE', 'step_index': 4, 'source': 'MODEL', 'content': REPLY},
         ))
         self.stop('antigravity', path)
-        self.assertEqual(len(self.documents()), 1)
-        self.assertNotIn(earlier, self.documents()[0])
-        self.assertIn(SOP, self.documents()[0])
+        self.assertEqual(len(self.documents()), 0)
+
+    def test_grok_work_mail_chat_is_never_saved(self):
+        for name in ('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read', 'mcp__search_everywhere__search_everywhere'):
+            with self.subTest(name=name):
+                self.requests.clear()
+                path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': name, 'arguments': '{}'}]},))
+                self.stop('grok', path)
+                self.assertEqual(len(self.documents()), 0)
+                self.stop('grok', self.write_transcript('grok'))
+                self.assertEqual(len(self.documents()), 0)
 
     def test_antigravity_alias_never_changes_old_cursor_or_document_id(self):
         alias = 'private-synthetic-host-id'
