@@ -36,7 +36,7 @@ def _ruleset(
 BACKUP_RULESET = _ruleset(rules=[{"type": "deletion"}, {"type": "non_fast_forward"}])
 FULL_RULESET = _ruleset(
     rules=[
-        {"type": "pull_request", "parameters": {"require_code_owner_review": True, "dismiss_stale_reviews_on_push": True}},
+        {"type": "pull_request", "parameters": {"require_code_owner_review": False, "dismiss_stale_reviews_on_push": True}},
         {"type": "deletion"},
         {"type": "non_fast_forward"},
         {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": rg.SCANNER_CHECK}]}},
@@ -101,6 +101,13 @@ class RulesetExceptionTests(unittest.TestCase):
         self.assertIn("missing deletion", detail)
         self.assertIn("missing non_fast_forward", detail)
 
+    def test_code_owner_review_setting_is_not_a_failure_either_way(self):
+        for setting in (True, False):
+            rules = [dict(r) for r in FULL_RULESET["rules"]]
+            rules[0] = {"type": "pull_request", "parameters": {"require_code_owner_review": setting, "dismiss_stale_reviews_on_push": True}}
+            with self.subTest(setting=setting):
+                self.assertEqual(rg.evaluate_rulesets("agent-estate", [_ruleset(rules=rules)]), (True, "ok", None))
+
     def test_excepted_repo_other_ruleset_failures_still_fail(self):
         cases = [
             ("bypass_actors", [_ruleset(rules=BACKUP_RULESET["rules"], bypass_actors=[{"actor_id": 1}])], "has bypass actors"),
@@ -109,17 +116,17 @@ class RulesetExceptionTests(unittest.TestCase):
             ("tag_target", [_ruleset(target="tag", rules=BACKUP_RULESET["rules"])], "not a branch ruleset"),
             ("no_rulesets", [], "no ruleset on the repo"),
             (
-                "pr_without_codeowners",
+                "pr_keeps_stale_reviews",
                 [
                     _ruleset(
                         rules=[
-                            {"type": "pull_request", "parameters": {"require_code_owner_review": False, "dismiss_stale_reviews_on_push": True}},
+                            {"type": "pull_request", "parameters": {"require_code_owner_review": False, "dismiss_stale_reviews_on_push": False}},
                             {"type": "deletion"},
                             {"type": "non_fast_forward"},
                         ]
                     )
                 ],
-                "code-owner review off",
+                "stale reviews not dismissed",
             ),
         ]
         for label, rulesets, expected in cases:
