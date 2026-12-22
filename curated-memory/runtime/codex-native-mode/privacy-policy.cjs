@@ -104,13 +104,48 @@ function optedOut(text) {
   );
   return directDirective.test(text) || /(?:^|[.!?\n]\s*|\bplease\s+)(?:do\s+not|don['\u2019]t)\s+(?:save|remember|store)\s*(?:[.!]|$)/i.test(text) || /^\s*(?:(?:this\s+(?:is|(?:chat|conversation)\s+is)|keep\s+this)\s+)?off\s+the\s+record\b/i.test(text);
 }
+let _patientFilterCache;
+function loadPatientFilter() {
+  if (_patientFilterCache !== undefined) return _patientFilterCache;
+  const path = require("node:path");
+  const candidates = [
+    path.resolve(__dirname, "../../../patient-filter.mjs"),
+    path.resolve("C:/Users/joshs/ai-rules/patient-filter.mjs"),
+  ];
+  for (const cand of candidates) {
+    try {
+      const mod = require(cand);
+      if (mod && typeof mod.checkPatientData === "function" && typeof mod.checkObjectPatientData === "function") {
+        return (_patientFilterCache = mod);
+      }
+    } catch { /* try next candidate */ }
+  }
+  return (_patientFilterCache = null);
+}
+function hasSharedFilterBlock(value) {
+  const mod = loadPatientFilter();
+  if (!mod) return true; // fail closed when shared filter is unavailable
+  try {
+    const tier = mod.PATIENT_WRITE_TIER || "paperclip_write";
+    return Boolean(
+      typeof value === "string"
+        ? mod.checkPatientData(value, { tier }).blocked
+        : mod.checkObjectPatientData(value, { tier }).blocked,
+    );
+  } catch {
+    return true; // fail closed on filter error
+  }
+}
 function excludedArguments(value) {
+  if (hasSharedFilterBlock(value)) return true;
   if (typeof value === "string") return optedOut(value) || excludedContent(value);
   if (value && typeof value === "object") return Object.values(value).some(excludedArguments);
   return false;
 }
 function excludedContent(text) {
-  // Conservative explicit labels only. No claim to detect unlabelled patient data.
+  if (typeof text !== "string") return false;
+  if (hasSharedFilterBlock(text)) return true;
+  // Conservative explicit labels retained alongside the shared core filter.
   return /(?:\b(?:patient|clinical|medical)\s+(?:information|data|record|notes?|history)\s*:|\b(?:raw\s+logs?|bulk\s+(?:transcript|repository))\s*:|^\s*\d{4}-\d\d-\d\d[T ][^\n]*\b(?:ERROR|WARN|DEBUG|INFO)\b)/im.test(text);
 }
 function safeRecall(text) {
