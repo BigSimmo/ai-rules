@@ -278,23 +278,23 @@ class DecisionLog:
         """Attempt to write any previously queued entries. Returns count newly persisted."""
         if not self._pending:
             return 0
-        if self._seen is None:
-            self._seen = self._load_seen()
+        seen = self._load_seen()
         written = 0
         remaining: list[dict[str, str]] = []
         for idx, row in enumerate(self._pending):
             k = self._key(row)
-            if k in self._seen:
+            if k in seen:
                 continue
             try:
                 self._append_row(row)
-                self._seen.add(k)
+                seen.add(k)
                 written += 1
             except OSError as exc:
                 logger.warning("approval decision log retry failed (err=%s)", type(exc).__name__)
                 remaining.extend(self._pending[idx:])
                 break
         self._pending = remaining
+        self._seen = seen
         return written
 
     def record(self, *, request_id: str, action: str, decision: str, decider: str,
@@ -313,14 +313,15 @@ class DecisionLog:
             "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
         }
         self.flush_retries()
-        if self._seen is None:
-            self._seen = self._load_seen()
+        # Reload from disk on each write so two live DecisionLog instances never duplicate rows.
+        seen = self._load_seen()
+        self._seen = seen
         k = self._key(row)
-        if k in self._seen or any(self._key(p) == k for p in self._pending):
+        if k in seen or any(self._key(p) == k for p in self._pending):
             return {"written": False, "duplicate": True, "queued_retry": False}
         try:
             self._append_row(row)
-            self._seen.add(k)
+            seen.add(k)
             return {"written": True, "duplicate": False, "queued_retry": False}
         except OSError as exc:
             logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)

@@ -212,6 +212,74 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual([r["decider"] for r in rows], ["josh", "josh", "codex"])
         self.assertEqual([r["channel"] for r in rows], ["telegram", "telegram", "github-pr"])
 
+    def test_two_live_instances_do_not_duplicate_rows(self):
+        dl1 = ar.DecisionLog(self.log_path)
+        dl2 = ar.DecisionLog(self.log_path)
+        r1 = dl1.record(request_id="req-dup", action="svc:op", decision="yes", decider="josh",
+                        channel="claude-chat", recorded_by="hermes-local", at=NOW)
+        # Prime dl2 cache after r1, then write r2 via dl1 and repeat r2 via dl2.
+        r2 = dl2.record(request_id="req-dup2", action="svc:op", decision="yes", decider="josh",
+                        channel="claude-chat", recorded_by="hermes-local", at=NOW)
+        r2_from_dl1 = dl1.record(request_id="req-dup2", action="svc:op", decision="yes", decider="josh",
+                                 channel="claude-chat", recorded_by="hermes-local", at=NOW)
+        self.assertTrue(r1["written"])
+        self.assertTrue(r2["written"])
+        self.assertTrue(r2_from_dl1["duplicate"])
+        self.assertEqual(len(self.log_path.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_validation_error_attributes_system_not_josh(self):
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records.jsonl"))
+        dl = ar.DecisionLog(self.log_path)
+        pending = ca.Pending(request_id="req-val", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                             target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        early_yes = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                                    message_id="99", text="yes, restart it",
+                                    sent_at=(NOW - dt.timedelta(minutes=5)).isoformat())
+        with self.assertRaises(ca.Declined) as cx:
+            ca.take_approval(early_yes, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                             signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
+        self.assertEqual(cx.exception.code, "before-request")
+        row = json.loads(self.log_path.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual((row["decision"], row["decider"]), ("no", "system"))
+
+    def test_review_decider_and_shared_retry_instance(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agent_approved_merge", Path(ar.__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        sha = "c" * 40
+        comments = [
+            {"body": f"REVIEW: APPROVE {sha}\nREVIEWER: grokbot", "author_association": "OWNER",
+             "user": {"login": "BigSimmo", "type": "User"}},
+        ]
+        self.assertEqual(aam.review_decider(comments, [sha], "BigSimmo", "codex", "REVIEW: APPROVE"), "grokbot")
+        self.assertEqual(aam.review_decider([], [sha], "BigSimmo", "codex", "OWNER-OVERRIDE + SELF-REVIEW: PASS"), "josh")
+        self.assertEqual(aam.review_decider([], [sha], "BigSimmo", "codex", "CODEX-REVIEW: CLEAN + SELF-REVIEW: PASS"), "codex")
+        self.assertEqual(aam.review_decider([], [sha], "BigSimmo", "codex", "LOW-RISK: green checks"), "policy:low-risk")
+        changes = [
+            {"body": f"REVIEW: CHANGES {sha}\nREVIEWER: claude-duet", "author_association": "OWNER",
+             "user": {"login": "BigSimmo", "type": "User"}},
+        ]
+        self.assertEqual(aam.review_decider(changes, [sha], "BigSimmo", "codex", "CHANGES"), "claude-duet")
+        # Shared module-level DecisionLog retains queued retry across calls.
+        aam._DECISION_LOG = ar.DecisionLog(self.log_path)
+        real_open = open
+        failed = {"n": 0}
+
+        def fail_first(path, mode="r", *a, **kw):
+            if str(path) == str(self.log_path) and "a" in mode and failed["n"] == 0:
+                failed["n"] += 1
+                raise OSError("temp fail")
+            return real_open(path, mode, *a, **kw)
+
+        with mock.patch("builtins.open", side_effect=fail_first), self.assertLogs(ar.logger.name, level="WARNING"):
+            aam.record_pr_decision(repo="BigSimmo/example", number=1, head="d" * 40, action="merge", decider="grokbot", at=NOW)
+        self.assertFalse(self.log_path.exists())
+        aam.record_pr_decision(repo="BigSimmo/example", number=2, head="e" * 40, action="merge", decider="codex", at=NOW)
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["request_id"] for r in rows], ["pr-1", "pr-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

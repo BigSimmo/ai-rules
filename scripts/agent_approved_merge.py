@@ -841,18 +841,73 @@ def _paged(path: str, token: str, key: str | None = None) -> list:
     return out
 
 
-def record_pr_decision(*, repo: str, number: int, head: str, action: str, decider: str = "agent-reviewer",
+_DECISION_LOG = None
+
+
+def _get_decision_log():
+    global _DECISION_LOG
+    if _DECISION_LOG is None:
+        root = str(ROOT)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import approval_record as ar  # noqa: PLC0415
+        _DECISION_LOG = ar.DecisionLog()
+    return _DECISION_LOG
+
+
+def review_decider(comments: list[dict], heads: list[str] | str, author: str | None,
+                   author_agent: str | None, verdict: str) -> str:
+    """Return the actual decider slug for a merge or CHANGES decision (never the raw gate description)."""
+    if verdict == "OWNER-OVERRIDE + SELF-REVIEW: PASS":
+        return "josh"
+    if verdict.startswith("CODEX-REVIEW: CLEAN"):
+        return "codex"
+    if verdict.startswith("LOW-RISK"):
+        return "policy:low-risk"
+    head_list = [heads] if isinstance(heads, str) else list(heads)
+    if verdict == "CHANGES":
+        holder = None
+        for c in comments:
+            if not trusted_commenter(c):
+                continue
+            user = c.get("user") or {}
+            if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+                continue
+            body = c.get("body") or ""
+            if any(holds_for_head(body, h) for h in head_list):
+                holder = declared_reviewer(body) or (user.get("login") or "").lower() or None
+        return holder or "unknown-reviewer"
+    approver = None
+    for c in comments:
+        if not trusted_commenter(c):
+            continue
+        user = c.get("user") or {}
+        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+            continue
+        body = c.get("body") or ""
+        login = (user.get("login") or "").lower()
+        reviewer = declared_reviewer(body)
+        if any(holds_for_head(body, h) for h in head_list):
+            continue
+        if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in head_list):
+            continue
+        if author and login == author.lower():
+            if not author_agent or not reviewer or reviewer == author_agent.lower():
+                continue
+        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
+            continue
+        approver = reviewer or login or None
+    return approver or "unknown-reviewer"
+
+
+def record_pr_decision(*, repo: str, number: int, head: str, action: str, decider: str,
                        decision_log=None, at=None) -> dict | None:
     """Append an agent PR approval/rejection decision to the private decision log (never blocks or breaks merges)."""
     if action not in ("merge", "changes"):
         return None
     if decision_log is None:
         try:
-            root = str(ROOT)
-            if root not in sys.path:
-                sys.path.insert(0, root)
-            import approval_record as ar  # noqa: PLC0415
-            decision_log = ar.DecisionLog()
+            decision_log = _get_decision_log()
         except Exception:
             return None
     try:
@@ -860,7 +915,7 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
             request_id=f"pr-{number}",
             action=f"{repo}#{number}@{head}",
             decision="yes" if action == "merge" else "no",
-            decider=decider or "agent-reviewer",
+            decider=decider,
             channel="github-pr",
             recorded_by="agent-approved-merge",
             at=at,
@@ -897,6 +952,9 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         return action
     if flag:
         _call("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": review_cap_note(rounds)})
+    author = (pr.get("user") or {}).get("login")
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    heads = [head, *same]
     if action == "needs_josh":
         marker = f"{MARKER}{head} -->"
         if not any(marker in (c.get("body") or "") for c in comments):
@@ -906,10 +964,12 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
               {"merge_method": "merge", "sha": head,
                "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
-        record_pr_decision(repo=repo, number=number, head=head, action="merge", decider=detail)
+        record_pr_decision(repo=repo, number=number, head=head, action="merge",
+                           decider=review_decider(comments, heads, author, author_agent, detail))
         print(f"merged #{number}")
     elif "REVIEW: CHANGES" in detail:
-        record_pr_decision(repo=repo, number=number, head=head, action="changes", decider="agent-reviewer")
+        record_pr_decision(repo=repo, number=number, head=head, action="changes",
+                           decider=review_decider(comments, heads, author, author_agent, "CHANGES"))
     return action
 
 

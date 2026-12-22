@@ -246,18 +246,27 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     now = now or dt.datetime.now(dt.timezone.utc)
     try:
         risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
-    except Declined:
+    except Declined as exc:
         if decision_log is not None:
             is_owner = (
                 (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
                 or (ev.channel != "telegram" and ev.host_verified_owner)
+            )
+            owner_said_no = (
+                is_owner
+                and ev.inbound
+                and not ev.forwarded
+                and not ev.via_bot
+                and not ev.edited
+                and exc.code == "not-affirmative"
+                and bool(NO_RE.search(ar._norm(ev.text)))
             )
             try:
                 decision_log.record(
                     request_id=pending.request_id,
                     action=f"{pending.target}:{pending.step}",
                     decision="no",
-                    decider="josh" if is_owner else "system",
+                    decider="josh" if owner_said_no else "system",
                     channel=ev.channel if ev.channel in CHANNELS else "unknown",
                     recorded_by=taken_by,
                     at=now,
