@@ -772,6 +772,9 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"medicareNumber":"2123456701"}',
             '{"tfn":"123456782"}',
             '{"tfn":" 123456782"}',
+            '{"tfn":["123456782","987654321"]}',
+            '{"tfn":[null, 123456782]}',
+            '{"medicare":["n/a","2123456701","3123456701"]}',
             '{"tfn":"\xa0123456782"}',
             '{"medicare": [ "2123456701" ]}',
             '{\\"tfn\\":[\\" 123 456 782\\"]}',
@@ -790,6 +793,9 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"medicare_item_count":2123456701}',
             '{"tfn":null}',
             '{"tfn_valid":123456782}',
+            '{"tfn":[null,"redacted"]}',
+            '{"tfn":[],"id":123456782}',
+            '{"medicare":[80010,80110]}',
             '{"note \\"tfn":123456782}',
             '{"note \\"medicare":"2123456701"}',
             '{"has_tfn":123456782}',
@@ -809,6 +815,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
         for text in must_block:
             for tier in ('paperclip_write', 'store_send'):
                 self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+            self.assertNotRegex(pf.redact_patient_data(text, tier='paperclip_write')[0], r'\d{6,}', text)
         for text in must_pass:
             self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
         for value in ({'tfn': '123456782'}, {'tfn': '\u00a0123456782'}, {'medicare': ['2123456701']}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},

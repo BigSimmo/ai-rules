@@ -488,9 +488,14 @@ _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 # only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
-# both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. Covers padding and a list.
-_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+# both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
+# when any item is such a number, so masking it leaves nothing behind.
+_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*\[[^\[\]{}]+""", re.I | _A)
+_CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*\[[^\[\]{}]+""", re.I | _A)
+_CORE_TFN_ITEM_RE = re.compile(r"""[\[,]\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,]\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
@@ -743,8 +748,10 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
     add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
-    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text))
-    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text) + _match_spans(_CORE_MEDICARE_JSON_RE, text))
+    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text)
+        + _match_spans(_CORE_TFN_JSON_LIST_RE, text, lambda m: _CORE_TFN_ITEM_RE.search(m.group(0))))
+    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text) + _match_spans(_CORE_MEDICARE_JSON_RE, text)
+        + _match_spans(_CORE_MEDICARE_JSON_LIST_RE, text, lambda m: _CORE_MEDICARE_ITEM_RE.search(m.group(0))))
     add(CORE_REASONS['passport'], _match_spans(_CORE_PASSPORT_RE, text))
     return out
 

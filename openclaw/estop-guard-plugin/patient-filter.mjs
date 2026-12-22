@@ -365,9 +365,14 @@ const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?
 const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
 // The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 // only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
-// both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. Covers padding and a list.
-const CORE_TFN_JSON_RE = /(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
-const CORE_MEDICARE_JSON_RE = /(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
+// both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
+// when any item is such a number, so masking it leaves nothing behind.
+const CORE_TFN_JSON_RE = /(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
+const CORE_MEDICARE_JSON_RE = /(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
+const CORE_TFN_JSON_LIST_RE = /(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*\[[^\[\]{}]+/gi;
+const CORE_MEDICARE_JSON_LIST_RE = /(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*\[[^\[\]{}]+/gi;
+const CORE_TFN_ITEM_RE = /[\[,]\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/i;
+const CORE_MEDICARE_ITEM_RE = /[\[,]\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/i;
 const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b/gi;
 
 function unquote(raw) {
@@ -577,8 +582,10 @@ export function findCoreSpans(text) {
   ]);
   add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => luhnOk(m[0].replace(/\D/g, ''))));
   add(CORE_REASONS.bank, [...matchAllSpans(CORE_BSB_RE, text), ...matchAllSpans(CORE_ACCOUNT_RE, text), ...matchAllSpans(CORE_IBAN_RE, text)]);
-  add(CORE_REASONS.tfn, [...matchAllSpans(CORE_TFN_RE, text), ...matchAllSpans(CORE_TFN_JSON_RE, text)]);
-  add(CORE_REASONS.medicare, [...matchAllSpans(CORE_MEDICARE_RE, text), ...matchAllSpans(CORE_MEDICARE_JSON_RE, text)]);
+  add(CORE_REASONS.tfn, [...matchAllSpans(CORE_TFN_RE, text), ...matchAllSpans(CORE_TFN_JSON_RE, text),
+    ...matchAllSpans(CORE_TFN_JSON_LIST_RE, text, m => CORE_TFN_ITEM_RE.test(m[0]))]);
+  add(CORE_REASONS.medicare, [...matchAllSpans(CORE_MEDICARE_RE, text), ...matchAllSpans(CORE_MEDICARE_JSON_RE, text),
+    ...matchAllSpans(CORE_MEDICARE_JSON_LIST_RE, text, m => CORE_MEDICARE_ITEM_RE.test(m[0]))]);
   add(CORE_REASONS.passport, matchAllSpans(CORE_PASSPORT_RE, text));
   return out;
 }
