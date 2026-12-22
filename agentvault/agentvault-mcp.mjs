@@ -794,8 +794,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (generate) argv.push(GENERATE_FLAG);
     if (tags?.length) argv.push('--tags', tags.join(','));
     const files = [args.secret_file, ...extras.map(f => f.file)].filter(f => f !== undefined);
-    const raw = await op(argv, { withhold: true, stdin: JSON.stringify(template) });
-    forget(`items:${pin.id}`);
+    let raw; try { raw = await op(argv, { withhold: true, stdin: JSON.stringify(template) }); } finally { forget(`items:${pin.id}`); } // op may have saved it even if the call failed
     let created; try { created = JSON.parse(raw); } catch { throw new ToolError('op created the item but returned output that was not JSON (not shown); check with list.'); }
     const id = String(created?.id ?? '');
     if (!OP_ID_RE.test(id)) throw new ToolError('op did not return the new item ID (output not shown); check with list.');
@@ -808,7 +807,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   const PROTECTED_VALUE_RE = /\bops_[A-Za-z0-9+/=_.-]{12,}|AGE-SECRET-KEY-|-----BEGIN [A-Z ]*PRIVATE KEY/i;
   const PROTECTED_NAME_RE = /\b(?:1password|service accounts?|sa tokens?|agents rw|cloud agents|backups?|recovery|age keys?|private keys?)\b/i;
   const protectedName = v => PROTECTED_NAME_RE.test(foldFieldName(v).replace(/[\s_-]+/g, ' '));
-  // One update at a time. Every PC agent shares one hub worker, so their changes cannot interleave.
+  // One update at a time in this server. Other writers (Josh, a cloud agent) are caught by the version checks below.
   let lastUpdate = Promise.resolve();
   function update(args = {}) {
     const mine = lastUpdate.then(() => updateOne(args));
@@ -871,7 +870,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     // A JSON template rewrites the whole item: it drops a passkey (and op does not say whether a login has one), and it
     // undoes anything another writer changed since the read, because op accepts a stale template. So no existing item is
     // ever written from one. Plain changes go as op's own assignments, which touch only what they name. A secret never
-    // goes on the command line, so it goes into a new item that takes over the title; the old item is only renamed.
+    // goes on the command line, so it goes into a new item beside the old one, which is not touched.
     const replaces = secret !== null || extras.some(f => f.file);
     if (replaces && category === 'LOGIN') throw new ToolError('a secret_file value cannot go into an existing login, because that could remove a passkey stored in it. Use generate_password, or save a new login.');
     if (replaces) return replaceItem(pin, id, item, fields, changed, args, extras);
@@ -885,13 +884,17 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       }
       if (tags !== undefined) argv.push(`--tags=${tags.join(',')}`);
     }
+    if (!Number.isInteger(item.version)) throw new ToolError(NO_VERSION);
     const oldPassword = fields.find(f => f?.id === 'password' || f?.purpose === 'PASSWORD')?.value;
     if (generate) { argv.push(GENERATE_FLAG); changed.push('password'); }
-    await op(argv, { withhold: true, stdin: null });
-    forget(`items:${pin.id}`);
+    try { await op(argv, { withhold: true, stdin: null }); } catch (e) {
+      throw new ToolError(`${e instanceof ToolError ? e.message : 'op failed.'} The change may still have been made; check the item's updated time with list before trying again.`);
+    } finally { forget(`items:${pin.id}`); }
     // Read it back. Compared in memory; never returned.
     const unconfirmed = 'the change could not be confirmed. Check the item with list before trying again.';
     let after; try { after = JSON.parse(await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true })); } catch { throw new ToolError(unconfirmed); }
+    // One edit moves the version by one. More means someone else changed the item between the two reads.
+    if (!(after?.version <= item.version + 1)) throw new ToolError(`someone else changed this item (ID ${id}) at the same moment, so its values may be theirs or yours. Both are in the item history in 1Password; check before using it.`);
     const now = Array.isArray(after?.fields) ? after.fields : [];
     const newPassword = now.find(f => f?.id === 'password' || f?.purpose === 'PASSWORD')?.value;
     const fieldsOk = generate ? Boolean(newPassword) && newPassword !== oldPassword : touched.every(t => storedIn(now, t.field));
@@ -904,50 +907,29 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   }
   const labelled = label => f => foldFieldName(f?.label).toLowerCase() === foldFieldName(label).toLowerCase();
   const storedIn = (now, f) => now.some(n => ((f.id && n?.id === f.id) || labelled(f.label)(n)) && n.value === f.value);
-  /** Puts a new secret in a new item under the old title. The old item keeps every value and is only renamed. */
+  const NO_VERSION = 'op did not give this item\'s version, so a change made at the same moment could not be noticed; refused.';
+  /** Puts a new secret in a new item beside the old one. The old item is only read, never written or renamed. */
   async function replaceItem(pin, oldId, item, fields, changed, args, extras) {
-    if (!Number.isInteger(item.version)) throw new ToolError('op did not give this item\'s version, so a change made at the same moment could not be noticed; refused.');
+    if (!Number.isInteger(item.version)) throw new ToolError(NO_VERSION);
     if (item.files?.length || fields.some(f => /^OTP$/i.test(String(f?.type ?? '')))) throw new ToolError('this item has an attachment or a one-time code, which cannot be carried to a new item. Save the new secret as its own item.');
-    const title = String(item.title ?? '');
-    const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const newTitle = `${title} (new ${stamp})`, oldTitle = `${title} (replaced ${stamp})`;
+    const oldTitle = String(item.title ?? '');
+    const title = `${oldTitle.replace(/ \(new \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)$/, '')} (new ${new Date().toISOString().slice(0, 19).replace('T', ' ')})`;
     const read = async itemId => JSON.parse(await op(['item', 'get', itemId, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true }));
-    const rename = (itemId, to) => op(['item', 'edit', itemId, '--vault', pin.id, '--format', 'json', `--title=${to}`], { withhold: true });
-    const copy = { title: newTitle, category: item.category, vault: { id: pin.id }, tags: item.tags ?? [], urls: item.urls, sections: item.sections ?? [], fields };
-    const holds = made => made?.vault?.id === pin.id && fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f));
-    let id, madeVersion;
+    const copy = { title, category: item.category, vault: { id: pin.id }, tags: item.tags ?? [], urls: item.urls, sections: item.sections ?? [], fields };
+    let id, old, made;
     try {
       id = String(JSON.parse(await op(['item', 'create', '-', '--vault', pin.id, '--format', 'json'], { withhold: true, stdin: JSON.stringify(copy) }))?.id ?? '');
-      const made = OP_ID_RE.test(id) && id !== oldId ? await read(id) : null;
-      if (!holds(made) || !Number.isInteger(made.version)) throw new Error('unconfirmed');
-      madeVersion = made.version;
+      if (!OP_ID_RE.test(id) || id === oldId) throw new Error('unconfirmed');
+      old = await read(oldId);
+      made = await read(id);
+      if (made?.id !== id || made.title !== title || made.vault?.id !== pin.id || !fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f))) throw new Error('unconfirmed');
     } catch {
-      forget(`items:${pin.id}`);
-      throw new ToolError(`the new value could not be confirmed. The old item is unchanged and secret_file was kept. Look for ${JSON.stringify(newTitle)} with list before trying again.`);
-    }
-    let renaming = false;
-    try {
-      if ((await read(oldId)).version !== item.version) throw new ToolError('someone else changed the old item at the same moment.');
-      renaming = true;
-      await rename(oldId, oldTitle);
-      if ((await read(oldId)).version !== item.version + 1) throw new ToolError('someone else changed the old item at the same moment.');
-      await rename(id, title);
-      // Both items are checked again after the swap: each may have moved by its own rename and nothing else.
-      const made = await read(id), old = await read(oldId);
-      if (old.version !== item.version + 1) throw new ToolError('someone else changed the old item at the same moment.');
-      if (made.id !== id || made.title !== title || made.version !== madeVersion + 1 || !holds(made)) throw new ToolError('someone else changed the new item at the same moment.');
-    } catch (e) {
-      // Whatever went wrong, the plain title belongs on the old item. Its values were never touched.
-      let back = true;
-      if (renaming) for (const [itemId, to] of [[id, newTitle], [oldId, title]]) { try { await rename(itemId, to); } catch { back = false; } }
-      const why = e instanceof ToolError && e.message.startsWith('someone else') ? e.message : 'the swap could not be confirmed.';
-      throw new ToolError(`${why} No value in the old item was overwritten and secret_file was kept. ${back
-        ? `The old item (ID ${oldId}) has its title; the new item is ${JSON.stringify(newTitle)} (ID ${id}).`
-        : `The titles could NOT be put back, so do not use this title yet: check the old item (ID ${oldId}) and the new one (ID ${id}) with list.`}`);
+      throw new ToolError(`the new value could not be confirmed. This tool did not change the old item, and secret_file was kept. Look for ${JSON.stringify(title)} with list before trying again.`);
     } finally { forget(`items:${pin.id}`); }
+    if (old?.version !== item.version) throw new ToolError(`someone else changed the old item (ID ${oldId}) at the same moment, so the new item ${JSON.stringify(title)} (ID ${id}) may be missing their change. This tool did not change the old item, and secret_file was kept. Compare the two with list before using either.`);
     const files = [args.secret_file, ...extras.map(f => f.file)].filter(f => f !== undefined);
-    return { updated: true, id, title, vault: pin.name, changed, replaced_item: { id: oldId, title: oldTitle }, secret_file_deleted: removeFiles(files),
-      note: 'Values are never returned. The new value is in a new item with this title and a new ID; anything that uses the old ID still gets the old value. The old item is kept for Josh to delete.' };
+    return { updated: true, id, title, vault: pin.name, changed, old_item: { id: oldId, title: oldTitle }, secret_file_deleted: removeFiles(files),
+      note: 'Values are never returned. The new value is in this new item; the old item still holds the old value under its own title. Point whatever uses the old item at the new ID, test it, then turn the old key off. Josh deletes the old item.' };
   }
   return { check, list, find_login: findLogin, run, save, update, _scrub: scrub, _secretsFor: secretFor };
 }
@@ -986,7 +968,7 @@ export const TOOLS = [
       title: { type: 'string' }, category: { type: 'string', enum: ['login', 'password', 'api_credential', 'secure_note'] },
       url: { type: 'string' }, username: { type: 'string' }, generate_password: { type: 'boolean' },
       secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, fields: FIELDS_SCHEMA }, required: ['vault', 'title'], additionalProperties: false } },
-  { name: 'update', description: 'Write: change ONE existing item in an agent vault, such as replacing a rotated API key or a changed password (never deletes, never a personal vault, never a sensitive site, never a 1Password, backup or private-key item, never a website). Give only what changes. The new secret comes from generate_password (on its own, with no other change) or secret_file (in the temporary folder; deleted once the change is confirmed). A secret_file value goes into a new item that takes over the title; the old item is kept, renamed "(replaced ...)", and the reply gives the new ID. It changes 1Password only, not the website, so for a website change its password there first. An existing login takes a new password only from generate_password, because a secret_file value could remove a passkey stored in it. The earlier version stays in the item history. Returns no values.',
+  { name: 'update', description: 'Write: change ONE existing item in an agent vault, such as replacing a rotated API key or a changed password (never deletes, never a personal vault, never a sensitive site, never a 1Password, backup or private-key item, never a website). Give only what changes. The new secret comes from generate_password (on its own, with no other change) or secret_file (in the temporary folder; deleted once the change is confirmed). A secret_file value goes into a new item titled "... (new <UTC time>)"; the old item is left exactly as it was, and the reply gives the new ID to use from then on. It changes 1Password only, not the website, so for a website change its password there first. An existing login takes a new password only from generate_password, because a secret_file value could remove a passkey stored in it. The earlier version stays in the item history. Returns no values.',
     inputSchema: { type: 'object', properties: {
       vault: { type: 'string', description: '"api-keys", "browser-logins", or an exact live agent vault name or ID.' },
       item: { type: 'string', description: 'Exact item title or ID.' },
