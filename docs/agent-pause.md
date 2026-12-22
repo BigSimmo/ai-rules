@@ -4,6 +4,8 @@ Approved by Josh, 19 Dec 2026 17:35 AWST. Principles: a kill switch per agent; f
 
 ## Pause one agent
 
+This is the local pause. It is separate from Paperclip's own pause: the 22 Dec 2026 rule that an agent may resume a named agent when Josh tells it to (`AGENT-CONTRACT.md`) covers Paperclip only, and does not change this command.
+
 ```
 node scripts/agent-pause.mjs pause <agent> [--for 2h] [--reason "why"]   any agent or Josh
 node scripts/agent-pause.mjs resume <agent>                              Josh only (an agent caller is refused, and the shell guard denies it)
