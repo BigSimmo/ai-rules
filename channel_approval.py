@@ -49,6 +49,7 @@ QUOTE_RE = re.compile(
 )
 PR_NUM_RE = re.compile(r"\bpr[\s#-]*(\d+)\b", re.I)
 REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)\b", re.I)
+PR_URL_RE = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)(?=[/?#.,;)\s]|$)", re.I)
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -175,6 +176,8 @@ def _pr_refs(text: str) -> list[tuple[Optional[str], Optional[str], str]]:
             continue
         owner = m.group(1).lower() if m.group(1) else None
         refs.append((owner, repo, m.group(3)))
+    for m in PR_URL_RE.finditer(text or ""):
+        refs.append((m.group(1).lower(), m.group(2).lower(), m.group(3)))
     for m in PR_NUM_RE.finditer(text or ""):
         refs.append((None, None, m.group(1)))
     return refs
