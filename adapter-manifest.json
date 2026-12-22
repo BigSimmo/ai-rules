@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "0d46d9c8b02061d0ede1f4b76a46364de337fd78d5824ed44f3b953bdfdac3d0",
+    "sha256": "f0465a3381320057195b16a1e8b5b2dba5938b10d435f66dcfd966bc0ae29846",
     "core_sha256": "5166ffd9170145a39d5958edaab7afa26256976a3d78a8181ddbc5a66a78190f",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "99ee163ed708b7e962f398740b13e217626562097c8772076ce541c0eb5c06ec",
+    "detail_sha256": "d7c59da039b95bcde05afc5ec50c1302485859f8d3fd20e92a76843646c72467",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "0d46d9c8b02061d0ede1f4b76a46364de337fd78d5824ed44f3b953bdfdac3d0"
+      "sha256": "f0465a3381320057195b16a1e8b5b2dba5938b10d435f66dcfd966bc0ae29846"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "99ee163ed708b7e962f398740b13e217626562097c8772076ce541c0eb5c06ec"
+      "sha256": "d7c59da039b95bcde05afc5ec50c1302485859f8d3fd20e92a76843646c72467"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -819,7 +819,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "045023a4f204cf533443ee3b1649def410a4776167c5f07570f8c96c28fd3fb0"
+      "sha256": "803c6a40e23c13414a15afce251f8cc84e9de455d42107da9436a330fe421b65"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "91e844a09d5dfb80a9981a84da874202c666bd9cae01135e63bf1372882e083b",
-      "detail": "99ee163ed708b7e962f398740b13e217626562097c8772076ce541c0eb5c06ec"
+      "detail": "d7c59da039b95bcde05afc5ec50c1302485859f8d3fd20e92a76843646c72467"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,14 +1507,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-22T13:35:32Z",
+    "utc": "2026-12-22T13:36:27Z",
     "reviewed": "2026-12-22 review fixes and vault saves",
     "recorded_changes": [
-      "source_master.sha256: a54a396c6769 -> 0d46d9c8b020",
-      "source_master.detail_sha256: 2b47cfa1d869 -> 99ee163ed708",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: a54a396c6769 -> 0d46d9c8b020",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 2b47cfa1d869 -> 99ee163ed708",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 182d6ac3be97 -> 2c05d4a8adc5",
+      "source_master.sha256: 0d46d9c8b020 -> f0465a338132",
+      "source_master.detail_sha256: 99ee163ed708 -> d7c59da039b9",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 0d46d9c8b020 -> f0465a338132",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 99ee163ed708 -> d7c59da039b9",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: 045023a4f204 -> 803c6a40e23c",
       "public_projection.reviewed_private_sections: {'core': '91 -> {'core': '91"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
