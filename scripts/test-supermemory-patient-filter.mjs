@@ -890,6 +890,13 @@ test('a chat that cannot be checked is skipped, but the first prompt of a new on
   assert.equal(hold(plugin, null), 'work-mail-check-failed');
   assert.equal(hold(plugin, null, { event: 'UserPromptSubmit' }), 'null');
   assert.equal(hold(plugin, ['{"type":"tool_use" "tool_use" "name":"mcp__outlook-local__outlook_read"']), 'work-mail');
+  for (const damaged of ['{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"', '{"type":"tools-used","tools":["Bash"',
+    '{"type":"assistant","message":{"content":[{"type":"tool_use","na', '{"type":"user","toolUseResult":{"agentId":"a1"']) {
+    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'work-mail-check-failed', damaged);
+  }
+  const cutAnswer = '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"One em';
+  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'work-mail-check-failed');
+  assert.equal(hold(plugin, [asks('Hi'), '', says('Hello'), '']), 'null');
   assert.equal(mailHoldReason({ hook_event_name: 'Stop' }), 'no-transcript');
   assert.equal(mailHoldReason({ hook_event_name: 'SessionStart' }), null);
   apply(plugin.redact, path.join(tmpdir(), 'moved-away', 'supermemory-capture-filter.mjs'));

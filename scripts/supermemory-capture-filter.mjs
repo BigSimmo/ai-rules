@@ -721,8 +721,7 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
   return (line) => {
     // Claude Code's own list of the tools a chat and its subagents used. A copied chat carries it.
     if (line.includes('"tools-used"')) {
-      let entry = null;
-      try { entry = JSON.parse(line); } catch { /* cut short: judged below */ }
+      const entry = JSON.parse(line); // a damaged list can't be judged, so the check fails and nothing is saved
       if (entry?.type === 'tools-used' && Array.isArray(entry.tools)) {
         const names = entry.tools.filter((name) => typeof name === 'string');
         names.filter(dependsOnUse).forEach((name) => seen.listed.add(name));
@@ -731,8 +730,11 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
     }
     if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
     let entry;
-    // A line cut short: judged on the tool name alone.
-    try { entry = JSON.parse(line); } catch { return /"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line); }
+    // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails.
+    try { entry = JSON.parse(line); } catch (err) {
+      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
+      throw err;
+    }
     const content = entry?.message?.content;
     if (!Array.isArray(content)) return false;
     for (const block of content) {
@@ -770,9 +772,8 @@ function gapWatcher() {
   const found = { cut: false, agents: new Set() };
   let started = false;
   const onLine = (line) => {
-    if (started && !line.includes('"agentId"')) return false;
-    let entry;
-    try { entry = JSON.parse(line); } catch { return false; }
+    if (!line.trim() || (started && !line.includes('"agentId"'))) return false;
+    const entry = JSON.parse(line);
     if (!started && entry?.subtype === 'compact_boundary') return (found.cut = true);
     started ||= entry?.type === 'user' || entry?.type === 'assistant';
     if (typeof entry?.toolUseResult?.agentId === 'string') found.agents.add(entry.toolUseResult.agentId);
