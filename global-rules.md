@@ -62,7 +62,7 @@ Decision example:
 
 💡 **What it means:** old temporary files are using 25 GB and could stop tonight's backup.
 
-🧭 **Recommended:** clear the temporary files now — it's safe and reversible.
+🧭 **Recommended:** clear the temporary files now. This can't be undone, but your own files aren't touched.
 
 👉 **You need to:** reply "go ahead" to clear them, or "leave it" to keep them.
 
