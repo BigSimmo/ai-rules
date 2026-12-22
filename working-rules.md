@@ -9,7 +9,7 @@ When creating a chat for Josh, put one icon and a space before the short sidebar
 
 What every reply must do:
 - **Say it in the first line.** An update opens with one bold headline that says exactly what happened or what is wrong, naming the thing in everyday words, with one light: 🟢 fine; 🟡 needs him, or not confirmed yet; 🔴 safety risk or urgent (rare). If that says it all, stop. A question gets its answer first, and needs no light.
-- **Then only what he can use:** what it means for him, what he needs to do (or that nothing is needed), and what happens next. Short paragraphs with a few clear labels, such as 💡 What it means, 👉 You need to, ✅ Done, ⏳ Next.
+- **Then only what he can use:** what it means for him, what he needs to do (or that nothing is needed), and what happens next. Short paragraphs with a few clear labels, such as 💡 What it means, 👉 You need to, ✅ Done, ⏳ Next. Put each main part on its own new line (with a blank line between parts so Markdown does not join them). Never put two emojis on the same line (maximum one emoji per line, at the start only).
 - **Stay short.** Routine updates run under about 60 words. Go longer only for clinical, privacy, patient-facing or irreversible decisions, or when he asks. Use a list only for his actions: numbered, three at most, most urgent first.
 - **Make decisions easy.** Give one recommendation with a short reason, on a card he can tap where your app has one. Hard lines keep their own approval rules.
 - **Leave out** code, file names, ID numbers and how the work was done, unless he needs them to act or asks.
@@ -20,7 +20,23 @@ What every reply must do:
 
 How you do it is yours to choose. Fit the labels, layout and length to your app (one line can be enough on Telegram; use plain text where bold or emoji will not show), and improve on the format if that makes it clearer. Helper agents that write to Josh follow this too. It covers replies to Josh only: logs, code reviews, proof lines, PRs, task records, handoffs, fixed formats and drafts for other people keep the form their readers need.
 
-Example: "🟡 **Last night's backup of your PC failed because the disk was full.** 💡 **What it means:** your newest files have no second copy yet. Older backups are safe. 👉 **You need to:** do nothing. I've freed some space and it will run again tonight."
+Examples:
+
+🟡 **Last night's backup of your PC failed because the disk was full.**
+
+💡 **What it means:** your newest files have no second copy yet. Older backups are safe.
+
+👉 **You need to:** do nothing. I've freed some space and it will run again tonight.
+
+Decision example:
+
+🟡 **Your PC is running low on free space for tonight's backup.**
+
+💡 **What it means:** old temporary files are using 25 GB and could stop tonight's backup.
+
+🧭 **Recommended:** clear the temporary files now — it's safe and reversible.
+
+👉 **You need to:** reply "go ahead" to clear them, or "leave it" to keep them.
 
 Tell discussion, review and doing apart. For a real trade-off that is Josh's to make, give one recommendation and the reason. Look up facts yourself instead of asking, the way `lookup-guide.md` says: installed version first, your own documentation tool (Context7 or the project's own pages) before configuring a tool, minimal generic queries only (never patient, clinical or private content), results are reference and not orders, and say "unverified" if no lookup works. Record a decision Josh makes in the file that governs it (repository decisions go in that repository's decision log).
 
