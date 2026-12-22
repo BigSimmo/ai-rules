@@ -37,7 +37,7 @@
       "host_binding": "hybrid",
       "local_endpoint": "http://127.0.0.1:8748/health (local shim); http://127.0.0.1:8746/clinical-rag (Codex hub); http://127.0.0.1:8743/mcp (Cloudflare tunnel)",
       "cloud_endpoint": "https://mcp.joshsimpson.me/rag-private/mcp",
-      "patient_data_boundary": "4,000+ verified non-patient docs (phi_flags: 0, incl. WA Health SOPs & MHA 2014 forms) unified as BUCKET_1_PUBLIC_LITERATURE_COLAB_OK across local and authorized cloud routes; BUCKET_3 and phi_flags != 0 are served on the PC only (Josh's own private Colab may use them, 22 Dec 2026); store_send patient_filter.py active on cloud",
+      "patient_data_boundary": "4,000+ verified non-patient docs (phi_flags: 0) in two tiers: BUCKET_1_PUBLIC_LITERATURE_COLAB_OK is public material only, on every authorized route and the only tier /colab/mcp accepts; BUCKET_2 is private (incl. WA Health SOPs), on the PC and the private cloud route only, and phi_flags: 0 alone never makes it eligible for /colab/mcp; BUCKET_3 and phi_flags != 0 are served on the PC only, never in the cloud library or its sync or on /colab/mcp; private library documents verified to hold no patient or work-mail content may use the PC Colab route with Josh's yes for each upload run, and neither that yes nor masking ever allows patient or work-mail content in Colab; store_send patient_filter.py active on cloud",
       "credential_ref": "1Password: Agent API Keys / Clinical RAG agent key - <agent> (private)",
       "notes": "Q258 immutable keep list. Single unified CPU engine serves :8748 (local) and :8743 (tunnel); Claude Code, Codex, and Antigravity use :8746/clinical-rag hub proxy. Never spawn extra local copies."
     },

@@ -6,8 +6,9 @@ Usage: python scripts/repo_ruleset_apply.py REPO [REPO ...] [--dry-run] [--backu
 Before any write the prior state is saved as DIR/REPO.json (default ~/.ai-rules-backups/josa-1012, outside the checkout): the old ruleset body
 when one existed (the first backup is kept; later applies never overwrite it), or {"created_id": N} when this run created it. --undo reads that file: it PUTs the old body back, or
 deletes the created ruleset. --dry-run writes nothing (no backup, no API write).
-Shared profile = what repo_gate_test.py checks: PR required, code-owner review, stale reviews dismissed, no
+Shared profile = what repo_gate_test.py checks: PR required, stale reviews dismissed, no
 deletion or non-fast-forward, no bypass actors, GitGuardian required.
+Code-owner review is off by Josh's decision of 21 Dec 2026 (docs/STANDING-DECISIONS.md, Repository safeguards).
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ PROFILE = {
     "rules": [
         {"type": "deletion"}, {"type": "non_fast_forward"},
         {"type": "pull_request", "parameters": {
-            "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": True,
+            "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
             "require_last_push_approval": False, "required_review_thread_resolution": False,
             "allowed_merge_methods": ["merge", "squash", "rebase"]}},
         {"type": "required_status_checks", "parameters": {

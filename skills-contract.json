@@ -295,7 +295,9 @@
         ".grok/skills/josh-decision-brief/SKILL.md",
         "hermes-cloud-mirror/skills/josh-decision-brief/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9"
+      ]
     },
     {
       "name": "plain-warm-writing",
@@ -454,7 +456,8 @@
         "dd766f29aec99892b569bc5fef01796d87707183cee25a8aea1bf014708ea43a",
         "ea19a69fc1dd69f79683b8658cf5aa2e5817d30704c494ba3c67465147d193e7",
         "6b196c12bd7aaed39315aa129310aa23930135373c83cbee3e05fdbebd70a73a",
-        "ce4c90cbc8ce7d7cd424e477c587053d7ee1246a53b0e078af8d11ce49539c14"
+        "ce4c90cbc8ce7d7cd424e477c587053d7ee1246a53b0e078af8d11ce49539c14",
+        "ceabc0283d7c4bac64f98b52576a4afeb23c440411b19bcb482433a6a505264a"
       ]
     },
     {
@@ -489,7 +492,8 @@
         "bbb40f9e8246e207bfccdaabe4afe05370a023336124e9de8814ba8b7a74f183",
         "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
         "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6",
-        "edcea2dedfbb46769f57195830c50da944e4fb19c1ddeb9258e0cf26a6610202"
+        "edcea2dedfbb46769f57195830c50da944e4fb19c1ddeb9258e0cf26a6610202",
+        "38ecccf2bdb1982f0f80fa7c6925c5653acfc8d67b7786d0a313ac5b7e2b006d"
       ]
     },
     {
@@ -504,6 +508,9 @@
         ".grok/skills/colab-offload/SKILL.md",
         "AppData/Local/hermes/skills/josh-ops/colab-offload/SKILL.md",
         "hermes-cloud-mirror/skills/colab-offload/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "fbb5555ca95e0dd8e32f8ac1952800a7902df0f95047f1a662e499bb92baf91a"
       ]
     }
   ]

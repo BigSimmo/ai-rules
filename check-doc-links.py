@@ -191,7 +191,9 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 ok = exists(ref, base)
             if not ok:
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
-        if onedrive and ONEDRIVE_SAVE.search(line) and SAVE_WORD.search(line) and not NEGATION.search(line) and not (READ_ONLY_ONEDRIVE.search(line) and not WRITE_VERB.search(line)):
+        # The save word must share a sentence with OneDrive; one long rule line can cover several stores.
+        saves_to_onedrive = onedrive and any(ONEDRIVE_SAVE.search(s) and SAVE_WORD.search(s) for s in re.split(r'(?<=[.;!?])\s+', line))
+        if saves_to_onedrive and not NEGATION.search(line) and not (READ_ONLY_ONEDRIVE.search(line) and not WRITE_VERB.search(line)):
             findings.append((n, 'onedrive-save', '', line.strip()[:140]))
         low = line.lower()
         for phrase, why in stale:
