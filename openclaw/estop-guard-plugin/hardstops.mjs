@@ -1004,7 +1004,8 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
 
 /**
  * The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py and also read by protect-ward-flow.mjs.
- * Missing or old copy: no effect here (the local ESTOP still applies). Active or unreadable copy: blocked.
+ * Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete copy:
+ * blocked. An active copy never expires here, whatever its times say: only a newer answer from the hub replaces it.
  */
 function checkEstopMirror(mirrorPath, now) {
   const corrupt = { blocked: true, reason: 'BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)' };
@@ -1018,9 +1019,9 @@ function checkEstopMirror(mirrorPath, now) {
     const cache = JSON.parse(raw.replace(/^\uFEFF/, ''));
     if (!cache || typeof cache !== 'object' || Array.isArray(cache)) return corrupt;
     if (parseEstopTimestampMs(cache.last_success_at) === null) return corrupt;
-    if (cache.estop === null || cache.estop === undefined) return { blocked: false, reason: 'estop_clear' };
+    if (cache.estop === null) return { blocked: false, reason: 'estop_clear' };
     if (typeof cache.estop !== 'object' || cache.estop.schema_version !== 2) return corrupt;
-    return evaluateEstopText(JSON.stringify(cache.estop), now);
+    return evaluateEstopText(JSON.stringify(cache.estop), now, { expires: false });
   } catch {
     return corrupt;
   }
@@ -1037,7 +1038,7 @@ function checkEstopFile(estopPath, now) {
   }
 }
 
-function evaluateEstopText(text, now) {
+function evaluateEstopText(text, now, { expires = true } = {}) {
   try {
     const raw = text.replace(/^\uFEFF/, '').trim();
     if (!raw) return { blocked: true, reason: 'BLOCKED: ESTOP file present (empty/active)' };
@@ -1076,7 +1077,7 @@ function evaluateEstopText(text, now) {
         return { blocked: false, reason: 'estop_inactive' };
       }
       const effectiveExp = expiryMs !== null ? Math.min(expiryMs, hardMaxMs) : hardMaxMs;
-      if (effectiveExp <= now) {
+      if (expires && effectiveExp <= now) {
         return { blocked: false, reason: 'estop_expired' };
       }
       return { blocked: true, reason: `BLOCKED: ESTOP active (${data.reason || 'emergency stop'})` };

@@ -76,13 +76,22 @@ class MirrorTest(unittest.TestCase):
             self.poll(STOPPED, NOW + dt.timedelta(days=day))
         self.assertTrue(self.blocked(NOW + dt.timedelta(days=9, hours=1)))
 
-    def test_timed_stop_keeps_the_hubs_end_time(self):
-        self.poll({**STOPPED, "effective_expiry": "2026-12-20T01:00:00.000Z"})
-        self.assertTrue(self.blocked(NOW + dt.timedelta(minutes=59)))
-        self.assertFalse(self.blocked(NOW + dt.timedelta(minutes=61)))
-        for odd in ("2026-12-19T00:00:00Z", "garbage", 0):
-            self.poll({**STOPPED, "effective_expiry": odd})
-            self.assertTrue(self.blocked(NOW + dt.timedelta(days=6)), odd)
+    def test_a_copied_stop_never_ends_by_itself(self):
+        for expiry in (None, "2026-12-20T01:00:00.000Z", "2026-12-19T00:00:00Z", "garbage", 0):
+            self.poll({**STOPPED, "effective_expiry": expiry})
+            for later in (dt.timedelta(minutes=61), dt.timedelta(days=8), dt.timedelta(days=60)):
+                self.assertTrue(self.blocked(NOW + later), (expiry, later))
+            after = NOW + dt.timedelta(days=60)
+            self.assertEqual(self.poll({**CLEAR, "server_time": after.isoformat()}, after), 0)
+            self.assertFalse(self.blocked(after))
+
+    def test_an_end_time_inside_an_active_copy_is_ignored(self):
+        self.poll(STOPPED)
+        cache = json.loads(self.target.read_text(encoding="utf-8"))
+        cache["estop"]["expires_at"] = "2026-12-20T09:00:00+08:00"
+        cache["estop"]["integrity"]["value"] = hardstops.compute_estop_digest(cache["estop"])
+        self.target.write_text(json.dumps(cache), encoding="utf-8")
+        self.assertTrue(self.blocked(NOW + dt.timedelta(days=30)))
 
     def test_never_touches_a_stop_set_on_this_pc(self):
         state = self.target.parent / "stop-all-agents.json"
@@ -100,7 +109,7 @@ class MirrorTest(unittest.TestCase):
         good = json.loads(self.target.read_text(encoding="utf-8"))
         released = json.loads(json.dumps(good))
         released["estop"]["active"] = False
-        for text in ("", "{", "[]", "null", "5", json.dumps(released), json.dumps({"estop": None}),
+        for text in ("", "{", "[]", "null", "5", json.dumps(released), json.dumps({"estop": None}), json.dumps({"last_success_at": good["last_success_at"]}),
                      json.dumps({**good, "estop": {"active": False}}), json.dumps({**good, "estop": []})):
             self.target.write_text(text, encoding="utf-8")
             self.assertTrue(self.blocked(), text)

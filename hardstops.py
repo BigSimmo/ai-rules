@@ -1227,7 +1227,8 @@ def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None
 def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
     """The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py. Mirror of checkEstopMirror in hardstops.mjs.
 
-    Missing or old copy: no effect here (the local ESTOP still applies). Active or unreadable copy: blocked.
+    Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete
+    copy: blocked. An active copy never expires here, whatever its times say: only a newer answer from the hub replaces it.
     """
     corrupt = {"blocked": True, "reason": "BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)"}
     try:
@@ -1240,13 +1241,15 @@ def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
         cache = json.loads(raw)
         if not isinstance(cache, dict) or _parse_estop_timestamp_ms(cache.get("last_success_at")) is None:
             return corrupt
-        record = cache.get("estop")
+        if "estop" not in cache:
+            return corrupt
+        record = cache["estop"]
         if record is None:
             return {"blocked": False, "reason": "estop_clear"}
         version = record.get("schema_version") if isinstance(record, dict) else None
         if isinstance(version, bool) or version != 2:
             return corrupt
-        return _evaluate_estop_text(json.dumps(record), now)
+        return _evaluate_estop_text(json.dumps(record), now, expires=False)
     except Exception:
         return corrupt
 
@@ -1261,7 +1264,7 @@ def _check_estop_file(p: pathlib.Path, now: int) -> dict:
     return _evaluate_estop_text(text, now)
 
 
-def _evaluate_estop_text(text: str, now: int) -> dict:
+def _evaluate_estop_text(text: str, now: int, expires: bool = True) -> dict:
     try:
         raw = text.strip()
         if not raw:
@@ -1302,7 +1305,7 @@ def _evaluate_estop_text(text: str, now: int) -> dict:
             if data.get("active") is False:
                 return {"blocked": False, "reason": "estop_inactive"}
             effective_exp = min(expiry_ms, hard_max_ms) if expiry_ms is not None else hard_max_ms
-            if effective_exp <= now:
+            if expires and effective_exp <= now:
                 return {"blocked": False, "reason": "estop_expired"}
             return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
         if data.get("active") is False:

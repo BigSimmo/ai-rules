@@ -8,6 +8,8 @@ import { decide, evaluateFile, parseAwst, createRemoteChecker, MAX_HOLD_MS } fro
 const dir = mkdtempSync(path.join(tmpdir(), 'estop-'));
 const f = (name, body) => { const p = path.join(dir, name); writeFileSync(p, body); return p; };
 const NOW = Date.parse('2026-12-11T08:00:00Z');
+// One answer in the hub's public status shape.
+const hub = (over = {}, at = NOW) => ({ stopped: false, corrupt: false, effective_expiry: null, server_time: new Date(at).toISOString(), ...over });
 
 test('missing files allow everything', async () => {
   assert.equal(await decide({ toolName: 'exec', files: [path.join(dir, 'nope')], now: NOW }), null);
@@ -42,12 +44,12 @@ test('corrupt json fails closed', () => {
 });
 
 test('remote: active, inactive, and stale fail-closed', async () => {
-  let body = { active: true, reason: 'telegram /stop' };
+  let body = hub({ stopped: true });
   let fail = false;
   const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => body }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW })).block, true);
-  body = { active: false };
+  body = hub({}, NOW + 2000);
   assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 2000 }), null);
   fail = true;
   assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 30_000 }), null);
@@ -118,8 +120,8 @@ test('concurrent checks wait for an in-flight remote refresh', async () => {
   let calls = 0;
   const fetchImpl = () => {
     calls += 1;
-    if (calls === 1) return Promise.resolve({ ok: true, status: 200, json: async () => ({ active: false }) });
-    return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ active: true, reason: 'remote stop' }) }); });
+    if (calls === 1) return Promise.resolve({ ok: true, status: 200, json: async () => hub({}, 0) });
+    return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => hub({ stopped: true }, 2000) }); });
   };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await check(0)).active, false);
@@ -176,7 +178,7 @@ test('remote: never-verified endpoint blocks immediately', async () => {
 
 test('remote: staleMs is capped at ten minutes', async () => {
   let fail = false;
-  const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => hub() }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 24 * 3600_000, fetchImpl });
   assert.equal((await check(NOW)).active, false);
   fail = true;
@@ -187,7 +189,7 @@ test('remote: staleMs is capped at ten minutes', async () => {
 test('remote: a backwards clock step forces a refresh and blocks when unverified', async () => {
   let fail = false;
   let calls = 0;
-  const fetchImpl = async () => { calls += 1; if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const fetchImpl = async () => { calls += 1; if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => hub() }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await check(NOW)).active, false);
   fail = true;
@@ -205,7 +207,6 @@ test('startup log never includes the remote URL', () => {
 
 // --- the hub's public status shape ---
 import { MAX_REMOTE_SKEW_MS } from './estop-core.mjs';
-const hub = (over = {}, at = NOW) => ({ stopped: false, corrupt: false, effective_expiry: null, server_time: new Date(at).toISOString(), ...over });
 const hubCheck = (state) => createRemoteChecker({
   url: 'https://x', cacheMs: 1000,
   fetchImpl: async () => { if (state.fail) throw new Error('down'); return { ok: true, status: 200, json: async () => state.body }; },
@@ -229,7 +230,8 @@ test('hub status: corrupt is a stop, and a hub stop is never expired locally', a
 test('hub status: incomplete, odd or old answers never release a stop', async () => {
   const later = NOW + 5000;
   const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later),
-    hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, [], null];
+    hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, { active: false },
+    { active: false, server_time: new Date(later).toISOString() }, { active: true, expires_at: '2020-01-01T00:00:00Z' }, [], null];
   for (const body of bad) {
     const state = { body: hub({ stopped: true }) };
     const check = hubCheck(state);
@@ -237,6 +239,10 @@ test('hub status: incomplete, odd or old answers never release a stop', async ()
     state.body = body;
     assert.equal((await check(later)).active, true, JSON.stringify(body));
   }
+});
+
+test('remote: the older active:false answer cannot vouch for a clear', async () => {
+  assert.equal((await hubCheck({ body: { active: false } })(NOW)).active, true);
 });
 
 test('hub status: an outage keeps the last answer for ten minutes, then blocks', async () => {

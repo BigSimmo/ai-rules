@@ -13,11 +13,11 @@ ESTOP sources, any of which can hold:
    - Corrupt JSON fails closed.
    - v2 files (`schema_version: 2`) are integrity-checked with the same SHA-256 digest as `protect-ward-flow.mjs` (`computeEstopDigest`, same field order). A digest mismatch, a missing or malformed `integrity`, a bad v2 schema, or v2-only fields without `schema_version: 2` count as corrupt: the stop stays ACTIVE with no automatic lapse, so a hand-edited `active:false` does not release it.
 2. Optional remote state, set with `remoteUrl` plus `remoteTokenEnv`, for example the Edge Hub ESTOP status that Telegram `/stop` and `/go` drive.
-   - Two answers are accepted: `active` as a boolean with an optional `expires_at`, or the hub's public status (`stopped`, `corrupt`, `effective_expiry`, `server_time`), which needs no token.
-   - For the hub status, `stopped` or `corrupt` being true is a stop. Only `stopped:false` with `corrupt:false` and a `server_time` within two minutes releases it. Anything else keeps the last known state.
+   - Only the hub's public status is accepted (`stopped`, `corrupt`, `effective_expiry`, `server_time`). It needs no token. The older `active` answer is no longer read and never releases a stop.
+   - `stopped` or `corrupt` being true is a stop. Only `stopped:false` with `corrupt:false` and a `server_time` within two minutes releases it. Anything else keeps the last known state.
    - Results are cached for 15 s.
    - Until the endpoint has produced one successful check, writes are blocked immediately (fail-closed). After a successful check, a failing endpoint blocks writes once that result is 10 minutes stale; a network blip before then changes nothing. `remoteStaleMs` can shorten but not lengthen this (capped at 600000), and a backwards clock step counts as unverified.
-   - While the endpoint keeps answering `active:true` the hold stays active: the remote is the live source of truth, so the 7-day ceiling applies to marker files, not to a remote that is still asserting the stop.
+   - While the endpoint keeps answering `stopped:true` the hold stays active: the remote is the live source of truth, so the 7-day ceiling applies to marker files, not to a remote that is still asserting the stop.
 
 Any internal error fails closed.
 

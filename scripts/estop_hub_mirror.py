@@ -62,14 +62,11 @@ def build_cache(body: object, now: dt.datetime) -> dict:
         if server_ms is None or abs(now.timestamp() * 1000 - server_ms) > MAX_SKEW_MS:
             raise ValueError("answer is not fresh")
         return {"last_success_at": _iso(now), "estop": None}
-    # created_at moves with every poll, so the 7-day maximum counts from the last time the hub said "stopped" and cannot
-    # lapse while it still does. A timed stop keeps the hub's own end time, as on the server, so it still ends if the hub is down.
-    expiry_ms = hardstops._parse_estop_timestamp_ms(body.get("effective_expiry"))
-    timed = expiry_ms is not None and expiry_ms > now.timestamp() * 1000 and body.get("corrupt") is not True
-    expires_at = _iso(dt.datetime.fromtimestamp(expiry_ms / 1000, dt.timezone.utc)) if timed else None
+    # No end time is copied, even for a timed stop: the hub ends its own stops, and the readers keep an active copy until the
+    # hub's next good answer. hard_max_at is there only because the record format requires it; the readers ignore it here.
     record = {
         "schema_version": 2, "active": True, "mode": "until_cleared", "stop_id": "hub-mirror", "reason": REASON,
-        "source": "telegram", "set_by": "hub-mirror", "created_at": _iso(now), "expires_at": expires_at,
+        "source": "telegram", "set_by": "hub-mirror", "created_at": _iso(now), "expires_at": None,
         "hard_max_at": _iso(now + HARD_MAX), "reminder_interval_hours": 12,
     }
     record["integrity"] = {"alg": "sha256", "value": hardstops.compute_estop_digest(record)}

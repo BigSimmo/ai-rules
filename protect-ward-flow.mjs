@@ -798,7 +798,7 @@ export function classifyToolRisk(rawOrPayload) {
   return { actionClass, isUnattended };
 }
 
-function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionClass, warn }) {
+function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn }) {
   let exists = false;
   try { lstatSync(edgeCachePath); exists = true; } catch (err) {
     if (err?.code !== 'ENOENT') {
@@ -826,7 +826,10 @@ function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionCla
   if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
     return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, invalid_schema).`;
   }
-  if (cache.estop !== null && cache.estop !== undefined) {
+  if (cache.estop === undefined) {
+    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, incomplete).`;
+  }
+  if (cache.estop !== null) {
     if (typeof cache.estop !== 'object' || Array.isArray(cache.estop)) {
       return `BLOCKED: Edge Hub ESTOP cache payload is corrupt or tampered (fail-closed, invalid_schema).`;
     }
@@ -838,8 +841,9 @@ function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionCla
       return `BLOCKED: Edge Hub ESTOP cache payload is corrupt or tampered (fail-closed, ${parsed.corruptReason || 'corrupt'}).`;
     }
     if (parsed.active === true) {
-      const expiry = finalExpiry(parsed.expiryMs, parsed.createdMs ?? now, limits, { hardMaxMs: parsed.hardMaxMs, createdMs: parsed.createdMs });
-      if (now < expiry.ms) return blockedMessage('Edge Hub ESTOP', parsed.reason, expiry);
+      // Never expired here, whatever its times say: only a newer answer from the hub replaces an active copy.
+      const suffix = parsed.reason ? ` (${parsed.reason})` : '';
+      return `BLOCKED: Global emergency stop (Edge Hub ESTOP) is active${suffix}. All agent tool calls are paused until Josh resumes at the hub and this PC reads that answer.`;
     }
   }
   const lastOkMs = parseEstopTime(cache.last_success_at);
@@ -926,7 +930,7 @@ function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(
   // Check synced Edge Hub ESTOP cache (offline 5m policy).
   const cachePath = edgeCachePath ?? edgeCache;
   if (cachePath) {
-    const edgeDeny = evaluateEdgeCache({ edgeCachePath: cachePath, now, limits, isUnattended, actionClass, warn });
+    const edgeDeny = evaluateEdgeCache({ edgeCachePath: cachePath, now, isUnattended, actionClass, warn });
     if (edgeDeny) return edgeDeny;
   }
   return null;
