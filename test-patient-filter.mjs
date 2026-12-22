@@ -975,6 +975,11 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
   // Surnames that look like a dose word stay masked.
   for (const text of [
     "Patient: Jane Im, UMRN A1234567",
+    "Midazolam 5 mg Im Jane, UMRN A1234567",
+    "Patient: Jane May Lithium Carbonate 450 mg, UMRN A1234567",
+    "Lithium Carbonate May Jane A1234567",
+    "Patient: May West Lithium Carbonate, UMRN A1234567",
+    "Jane May Lithium Carbonate West A1234567",
     "JANE IM A1234567",
     "A1234567 Im Jane",
     "MRN 1234567 Im Jane",
@@ -986,7 +991,7 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
   ]) {
     for (const tier of ['paperclip_write', 'store_send', 'read']) {
       const out = redactPatientData(text, { tier }).text;
-      assert.ok(!/\b(?:jane|im|po|consta|depot|pr|mccillin|1234567)\b/i.test(out), `${tier} left a name: ${out}`);
+      assert.ok(!/\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b/i.test(out), `${tier} left a name: ${out}`);
     }
   }
   assert.equal(redactPatientData('Mr Jane Citizen UMRN A1234567', { tier: 'read' }).text.includes('Citizen'), false);

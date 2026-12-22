@@ -1008,6 +1008,11 @@ class AdversarialInputTimingTests(unittest.TestCase):
     def test_surnames_that_look_like_dose_words_stay_masked(self):
         for text in [
             "Patient: Jane Im, UMRN A1234567",
+            "Midazolam 5 mg Im Jane, UMRN A1234567",
+            "Patient: Jane May Lithium Carbonate 450 mg, UMRN A1234567",
+            "Lithium Carbonate May Jane A1234567",
+            "Patient: May West Lithium Carbonate, UMRN A1234567",
+            "Jane May Lithium Carbonate West A1234567",
             "JANE IM A1234567",
             "A1234567 Im Jane",
             "MRN 1234567 Im Jane",
@@ -1020,7 +1025,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
             for tier in ("paperclip_write", "store_send", "read"):
                 with self.subTest(tier=tier, text=text):
                     out = pf.redact_patient_data(text, tier=tier)[0]
-                    self.assertNotRegex(out.lower(), r"\b(?:jane|im|po|consta|depot|pr|mccillin|1234567)\b")
+                    self.assertNotRegex(out.lower(), r"\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b")
 
 
 if __name__ == '__main__':

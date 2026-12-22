@@ -1116,7 +1116,7 @@ def _is_medicine_word(word: str) -> bool:
 
 
 # These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
-# ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM").
+# ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM", but not "5 mg Im Jane").
 _PRODUCT_WORD_RE = re.compile(r'chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr', re.I)
 _DOSE_UNIT_WORD_RE = re.compile(r'mg|mcg|ml|iu', re.I)
 _DOSE_ROUTE_WORD_RE = re.compile(r'im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat', re.I)
@@ -1135,7 +1135,8 @@ def _medicine_flags(text: str, offset: int, words: list[re.Match[str]]) -> list[
             _is_medicine_word(word)
             or (_PRODUCT_WORD_RE.fullmatch(word) is not None and i > 0 and flags[i - 1])
             or (_DOSE_UNIT_WORD_RE.fullmatch(word) is not None and _SHORT_FIGURE_BEFORE_RE.search(before) is not None)
-            or (_DOSE_ROUTE_WORD_RE.fullmatch(word) is not None and _DOSE_BEFORE_RE.search(before) is not None)
+            or (_DOSE_ROUTE_WORD_RE.fullmatch(word) is not None and not re.match(r'[A-Z][a-z]', word)
+                and _DOSE_BEFORE_RE.search(before) is not None)
         )
     return flags
 
@@ -1148,17 +1149,23 @@ def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[in
         if not any(medicine):
             out.append((start, end))
             continue
-        names = [
-            i for i, m in enumerate(words)
-            if not medicine[i] and not _is_paperclip_stopword(m.group(0))
-            and m.group(0).lower() not in _READ_LABEL_WORDS
-        ]
-        if not names:
-            continue
-        first, last = names[0], names[-1]
-        cut_before = any(medicine[:first])
-        cut_after = any(medicine[last + 1:])
-        out.append((start + words[first].start() if cut_before else start, start + words[last].end() if cut_after else end))
+        # Every other word of the span stays masked, whatever it is ("Jane May Lithium" masks "Jane May").
+        i = 0
+        while i < len(words):
+            if medicine[i]:
+                i += 1
+                continue
+            first = i
+            while i + 1 < len(words) and not medicine[i + 1]:
+                i += 1
+            run = words[first:i + 1]
+            # Skip a run that is only a label such as "Re:"; To is also a surname, so it stays masked.
+            if first != 0 or not all(m.group(0).lower() in _READ_LABEL_WORDS - {'to'} for m in run):
+                out.append((
+                    start if first == 0 else start + words[first].start(),
+                    end if i == len(words) - 1 else start + words[i].end(),
+                ))
+            i += 1
     return out
 
 

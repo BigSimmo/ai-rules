@@ -898,7 +898,7 @@ function isMedicineWord(word) {
   return MEDICINE_WORDS.has(w) || MEDICINE_ENDING_RE.test(w);
 }
 // These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
-// ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM").
+// ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM", but not "5 mg Im Jane").
 const PRODUCT_WORD_RE = /^(?:chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr)$/i;
 const DOSE_UNIT_WORD_RE = /^(?:mg|mcg|ml|iu)$/i;
 const DOSE_ROUTE_WORD_RE = /^(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)$/i;
@@ -912,7 +912,7 @@ function medicineFlags(text, offset, words) {
       isMedicineWord(m[0]) ||
         (PRODUCT_WORD_RE.test(m[0]) && i > 0 && flags[i - 1]) ||
         (DOSE_UNIT_WORD_RE.test(m[0]) && SHORT_FIGURE_BEFORE_RE.test(before())) ||
-        (DOSE_ROUTE_WORD_RE.test(m[0]) && DOSE_BEFORE_RE.test(before())),
+        (DOSE_ROUTE_WORD_RE.test(m[0]) && !/^[A-Z][a-z]/.test(m[0]) && DOSE_BEFORE_RE.test(before())),
     );
   });
   return flags;
@@ -926,13 +926,18 @@ function withoutMedicines(text, spans) {
       out.push([start, end]);
       continue;
     }
-    const isName = (m, i) => !medicine[i] && !isPaperclipStopword(m[0]) && !READ_LABEL_WORDS.has(m[0].toLowerCase());
-    const first = words.findIndex(isName);
-    if (first < 0) continue;
-    const last = words.findLastIndex(isName);
-    const from = medicine.slice(0, first).includes(true) ? start + words[first].index : start;
-    const to = medicine.slice(last + 1).includes(true) ? start + words[last].index + words[last][0].length : end;
-    out.push([from, to]);
+    // Every other word of the span stays masked, whatever it is ("Jane May Lithium" masks "Jane May").
+    for (let i = 0; i < words.length; i += 1) {
+      if (medicine[i]) continue;
+      const first = i;
+      while (i + 1 < words.length && !medicine[i + 1]) i += 1;
+      const run = words.slice(first, i + 1);
+      if (first === 0 && run.every((m) => READ_LABEL_WORDS.has(m[0].toLowerCase()) && !/^to$/i.test(m[0]))) continue; // only "Re:"; To is also a surname
+      out.push([
+        first === 0 ? start : start + words[first].index,
+        i === words.length - 1 ? end : start + words[i].index + words[i][0].length,
+      ]);
+    }
   }
   return out;
 }
