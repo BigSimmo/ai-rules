@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   API_URL, DEAD_URL, addressProblem, block, buildHash, ensure, guardJsonBody, guardedFetch, install, isSafe, removeAddress,
-  selfTest, status, switchedOff, turnOff, turnOn, withBlock,
+  selfTest, status, switchedOff, transcriptFamily, turnOff, turnOn, withBlock,
 } from './codex-supermemory-guard.mjs';
 
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codex-supermemory-guard.mjs');
@@ -376,6 +377,85 @@ test('turning on refuses a copy that does nothing or is unknown', (t) => {
   assert.throws(() => turnOn(path.join(root, 'a.js'), { root, known }), /does nothing/);
   assert.throws(() => turnOn(path.join(root, 'b.js'), { root, known }), /not a plugin build/);
   assert.equal(existsSync(path.join(root, 'flush.js')), false);
+});
+
+// --- Helper chats: each has its own rollout file, and its answer reaches the main chat without the tool calls ----------
+const MAIL_CALL = line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' });
+const IDS = [1, 2, 3, 4, 5].map((n) => `019ab3c4-1111-7222-8333-44445555666${n}`);
+const starts = (name, id = 'c1') => [
+  line({ type: 'function_call', namespace: 'collaboration', name: 'spawn_agent', call_id: id, arguments: '{}' }),
+  line({ type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: `/root/${name}` }) }),
+];
+/** Writes one made-up rollout. `minute` is its start time. */
+function rollout(root, id, minute, meta, lines, { dir = 'sessions/2026/12/22', zst = false } = {}) {
+  const folderPath = path.join(path.dirname(root), ...dir.split('/'));
+  mkdirSync(folderPath, { recursive: true });
+  const text = `${[JSON.stringify({ type: 'session_meta', payload: { id, session_id: id, ...meta } }), ...lines].join('\n')}\n`;
+  const file = path.join(folderPath, `rollout-2026-12-22T11-${String(minute).padStart(2, '0')}-00-${id}.jsonl${zst ? '.zst' : ''}`);
+  writeFileSync(file, zst ? zlib.zstdCompressSync(text) : text);
+  return file;
+}
+const helper = (main, name, parent = main) => ({ session_id: main, parent_thread_id: parent, agent_path: `/root/${name}` });
+const sends = async (file) => {
+  const send = async () => 'ok';
+  try { return await guardedFetch(send, undefined, () => transcriptFamily(file).join('\n'))(SENT_TO, { method: 'POST', body: session(said(CLEAN)) }) === 'ok'; } catch (error) {
+    assert.match(error.message, /not sent/);
+    return false;
+  }
+};
+
+test('a chat is not saved when any of its helpers read mail, and the helper is not saved when its main chat did', async (t) => {
+  const [main, one, two, deep, other] = IDS;
+  const root = folder(t);
+  const file = rollout(root, main, 1, {}, [...starts('one'), ...starts('two', 'c2'), said(CLEAN)]);
+  const first = rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
+  const second = rollout(root, two, 3, helper(main, 'two'), [said(CLEAN)]);
+  rollout(root, other, 4, {}, [MAIL_CALL]); // another chat altogether
+  assert.equal(await sends(file), true);
+  assert.equal(await sends(first), true);
+  rollout(root, two, 3, helper(main, 'two'), [...starts('deep')]);
+  assert.equal(await sends(file), false); // the helper's own helper is missing
+  rollout(root, deep, 5, helper(main, 'deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
+  assert.equal(await sends(file), true);
+  rollout(root, deep, 5, helper(main, 'deep', two), [MAIL_CALL], { dir: 'archived_sessions' });
+  for (const each of [file, first, second]) assert.equal(await sends(each), false);
+  rollout(root, deep, 5, helper(main, 'deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
+  rollout(root, main, 1, {}, [MAIL_CALL, ...starts('one'), ...starts('two', 'c2')]);
+  for (const each of [file, first, second]) assert.equal(await sends(each), false);
+});
+
+test('a chat is not saved when a helper or its main chat is missing, damaged or cannot be matched', async (t) => {
+  const [main, one, two] = IDS;
+  const root = folder(t);
+  const file = rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
+  assert.equal(await sends(file), false);
+  const child = rollout(root, one, 2, helper(main, 'someone_else'), [said(CLEAN)]);
+  assert.equal(await sends(file), false);
+  rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
+  assert.equal(await sends(file), true);
+  rmSync(file);
+  assert.equal(await sends(child), false);
+  rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
+  writeFileSync(path.join(path.dirname(file), `rollout-2026-12-22T11-03-00-${two}.jsonl`), 'damaged\n');
+  assert.equal(await sends(file), false);
+  // Started from inside a code cell, or in a transcript that names no session.
+  const inside = line({ type: 'custom_tool_call', name: 'exec', call_id: 'c1', input: 'await tools.spawn_agent({})' });
+  assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), false);
+  assert.equal(await sends(transcript(folder(t), ...starts('one'))), false);
+});
+
+test('compressed helper chats and the chat a fork came from are read too', async (t) => {
+  const [main, one, fork] = IDS;
+  const root = folder(t);
+  const file = rollout(root, main, 1, {}, starts('one'));
+  rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)], { zst: true });
+  const forked = rollout(root, fork, 9, { forked_from_id: main }, [said(CLEAN)]);
+  assert.equal(await sends(file), true);
+  assert.equal(await sends(forked), true);
+  rollout(root, one, 2, helper(main, 'one'), [MAIL_CALL], { zst: true });
+  assert.equal(await sends(file), false);
+  assert.equal(await sends(forked), false);
+  assert.equal(await sends(rollout(folder(t), fork, 9, { forked_from_id: main }, [said(CLEAN)])), false);
 });
 
 // --- The published files -----------------------------------------------------------------------------------------------

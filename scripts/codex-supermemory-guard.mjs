@@ -17,6 +17,8 @@
 //   - passwords, keys, card and bank numbers are masked by scripts/supermemory-capture-filter.mjs, as for Claude Code;
 //   - the plugin leaves turns marked <private> out of what it sends, so the whole transcript on disk is also searched for
 //     patient tools before a save;
+//   - a helper chat (spawn_agent) has its own transcript, and its answer comes back without the tool calls. So the main
+//     chat and all its helpers are searched together, and nothing is saved when one of them cannot be found or read;
 //   - a body this module cannot read is refused, and so is a save that is not the transcript itself (the plugin's
 //     "legacy" format leaves out the tool calls);
 //   - only https://api.supermemory.ai is reached, redirects are refused, and headers are checked too. Signing in passes
@@ -52,6 +54,7 @@ import fs, { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSy
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, loadPatientSpec } from '../patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
@@ -219,7 +222,7 @@ function guardHeaders(headers, spec) {
   return out;
 }
 
-/** `transcript`, when given, returns the whole transcript behind a save, or throws. */
+/** `transcript`, when given, returns the whole transcript behind a save, with those of its helpers, or throws. */
 export function guardedFetch(send, spec, transcript) {
   return async function supermemoryGuardedFetch(input, init) {
     const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
@@ -252,6 +255,84 @@ export function guardedFetch(send, spec, transcript) {
   };
 }
 
+// A rollout file's text. Codex compresses older ones.
+function rolloutText(file, read = readFileSync) {
+  return file.endsWith('.zst') ? zlib.zstdDecompressSync(read(file)).toString('utf8') : read(file, 'utf8');
+}
+function rolloutHead(text) {
+  const record = JSON.parse(text.slice(0, text.indexOf('\n') < 0 ? undefined : text.indexOf('\n')));
+  return record?.type === 'session_meta' && record.payload ? record.payload : null;
+}
+const FIRST_LINE = 1 << 20;
+function headOf(file) {
+  if (file.endsWith('.zst')) return rolloutHead(rolloutText(file));
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(FIRST_LINE);
+    return rolloutHead(buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, FIRST_LINE, 0)));
+  } finally { fs.closeSync(fd); }
+}
+
+/** The helpers a transcript started: null when none, else the names Codex gave them. */
+function helpersStarted(records) {
+  const calls = new Set();
+  const names = [];
+  for (const { payload } of records) {
+    if (!payload || typeof payload.type !== 'string') continue;
+    if (payload.type.endsWith('_call')) {
+      const asked = [payload.name, payload.arguments, payload.input].map((v) => (typeof v === 'string' ? v : JSON.stringify(v ?? '')));
+      if (asked.some((v) => /spawn_?agent/i.test(v))) calls.add(payload.call_id);
+    } else if (payload.type.endsWith('_output') && calls.has(payload.call_id)) {
+      try {
+        const name = JSON.parse(payload.output).task_name;
+        if (typeof name === 'string') names.push(name.split('/').pop());
+      } catch { /* a refused start, or an answer from inside a code cell */ }
+    }
+  }
+  return calls.size ? names : null;
+}
+
+/** The text of this transcript and of every other chat that fed it: its main chat, that chat's helpers, and what it was
+ *  forked from. Throws when one is missing. Each rollout's first line holds the id of its main chat (session_id). */
+export function transcriptFamily(file, read = readFileSync, seen = new Set()) {
+  const text = rolloutText(file, read);
+  let head = null;
+  try { head = rolloutHead(text); } catch { /* not a rollout: it still may not have started helpers */ }
+  const started = helpersStarted(parsedRecords(text));
+  const main = head?.session_id ?? head?.id;
+  if (head?.parent_thread_id && !head.session_id) throw new Error('no main chat named');
+  if (!started && main === head?.id && !head?.forked_from_id) return [text];
+  if (!main || seen.has(main)) { if (main) return [text]; throw new Error('helpers without a session'); }
+  seen.add(main);
+
+  const parts = path.resolve(file).split(path.sep);
+  const at = parts.findLastIndex((part) => part === 'sessions' || part === 'archived_sessions');
+  if (at < 1) throw new Error('no sessions folder');
+  const all = ['sessions', 'archived_sessions'].flatMap((name) => {
+    const dir = path.join(parts.slice(0, at).join(path.sep), name);
+    return existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)) : [];
+  }).filter((f) => /^rollout-.*\.jsonl(?:\.zst)?$/.test(path.basename(f)));
+  const byId = (id) => {
+    const found = all.find((f) => path.basename(f).includes(id));
+    if (!found) throw new Error('a chat behind this one is missing');
+    return found;
+  };
+  // rollout-<start time>-<id>: a helper starts after its main chat.
+  const mainFile = byId(main);
+  const time = (f) => path.basename(f).slice(0, 'rollout-0000-00-00T00-00-00'.length);
+  const family = all.filter((f) => time(f) >= time(mainFile)).map((f) => ({ f, head: f === mainFile ? { id: main, session_id: main } : headOf(f) }))
+    .filter(({ head: h }) => !h || (h.session_id ?? h.id) === main);
+  if (family.some(({ head: h }) => !h)) throw new Error('a chat could not be read');
+  const texts = family.map(({ f }) => (path.resolve(f) === path.resolve(file) ? text : rolloutText(f)));
+  const names = new Set(family.map(({ head: h }) => String(h.agent_path ?? '').split('/').pop()));
+  for (const each of new Set([text, ...texts])) {
+    const wanted = helpersStarted(parsedRecords(each));
+    if (wanted && (family.length < 2 || wanted.some((name) => !names.has(name)))) throw new Error('a helper chat is missing');
+  }
+  const forks = [head, ...family.map(({ f }) => headOf(f))].map((h) => h?.forked_from_id).filter((id) => id && !family.some(({ head: h }) => h.id === id));
+  return [text, ...texts, ...[...new Set(forks)].flatMap((id) => transcriptFamily(byId(id), readFileSync, seen))];
+}
+
 // The hook's input names the transcript. It is noted as the plugin reads it from stdin.
 function transcriptReader(io) {
   const read = io.readFileSync;
@@ -264,7 +345,7 @@ function transcriptReader(io) {
   return () => {
     const file = JSON.parse(input).transcript_path;
     if (typeof file !== 'string') throw new Error('no transcript');
-    return read(file, 'utf8');
+    return transcriptFamily(file, (...args) => read(...args)).join('\n');
   };
 }
 
