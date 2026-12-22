@@ -15,6 +15,18 @@ class RolloutTests(TestCase):
         core = Path(__file__).with_name("core.md").read_text(encoding="utf-8")
         self.assertLess(len(core), 6500)
 
+    def test_every_loaded_copy_carries_the_reply_style(self):
+        root = Path(__file__).parent
+        # Some agents load only one of these files, so each must carry the essentials itself.
+        for name in ("core.md", "cursor-user-rules.txt", "chat-preferences.md", "hermes-profile.md"):
+            text = (root / name).read_text(encoding="utf-8")
+            for phrase in ("five seconds", "headline", "🟢", "🟡", "🔴", "what it means"):
+                self.assertIn(phrase, text, f"{name} lost: {phrase}")
+        detail = (root / "working-rules.md").read_text(encoding="utf-8")
+        for phrase in ("**Replying to Josh", "How you do it is yours to choose", "It covers replies to Josh only",
+                       "Never drop a risk to be brief"):
+            self.assertIn(phrase, detail)
+
     def test_report_refuses_a_core_changed_during_probes(self):
         collect = rollout["collect"]
         with TemporaryDirectory() as temp:

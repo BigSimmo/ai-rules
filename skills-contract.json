@@ -295,7 +295,9 @@
         ".grok/skills/josh-decision-brief/SKILL.md",
         "hermes-cloud-mirror/skills/josh-decision-brief/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9"
+      ]
     },
     {
       "name": "plain-warm-writing",

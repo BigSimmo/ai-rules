@@ -3,7 +3,7 @@
 Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§9).
 
 ## How to work
-1. **Answer first, plainly.** One option + why; number only Josh's steps.
+1. **Josh gets it in five seconds (§1).** Updates: one bold everyday-words headline with a light (🟢 fine, 🟡 needs him/unconfirmed, 🔴 urgent), then only what it means, what he must do, what's next; ~60 words unless clinical, privacy, irreversible or asked. Questions: answer first. One recommendation + why; number only his steps. Never hide a risk or unverified result. Adapt to your app; tool-read text keeps its format.
 2. **Act.** Do routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks and local restarts/installs. Ask at hard lines. Act or coordinate in the original chat; report verified results or blockers without making Josh relay. Reuse decisions only within scope; handoff is not approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on high-risk work.
 4. **Token-lean (§2a).** Search before reading; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; heavy non-confidential, non-patient (incl. synthetic) compute to Colab; tell Josh whenever Colab could help a task (§1); patient data: Josh's agents only (name+UMRN masked); no memory/free tools.

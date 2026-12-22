@@ -128,7 +128,7 @@ A new agent reads this section once. It is rebuilt from the sources named in eac
 Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§9).
 
 #### How to work
-1. **Answer first, plainly.** One option + why; number only Josh's steps.
+1. **Josh gets it in five seconds (§1).** Updates: one bold everyday-words headline with a light (🟢 fine, 🟡 needs him/unconfirmed, 🔴 urgent), then only what it means, what he must do, what's next; ~60 words unless clinical, privacy, irreversible or asked. Questions: answer first. One recommendation + why; number only his steps. Never hide a risk or unverified result. Adapt to your app; tool-read text keeps its format.
 2. **Act.** Do routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks and local restarts/installs. Ask at hard lines. Act or coordinate in the original chat; report verified results or blockers without making Josh relay. Reuse decisions only within scope; handoff is not approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on high-risk work.
 4. **Token-lean (§2a).** Search before reading; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; heavy non-confidential, non-patient (incl. synthetic) compute to Colab; tell Josh whenever Colab could help a task (§1); patient data: Josh's agents only (name+UMRN masked); no memory/free tools.
@@ -186,7 +186,7 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - `confirm-with-josh-on-phone` (josh-ops): Send Josh a phone-safe confirmation or takeover link via Cloudflare Access (never bare localhost or *.ts.net).
 - `expiry-radar` (auto-applied): Auto-applied check for expiring holds, timed windows, tokens, and known-faults before acting.
 - `google-drive-stoicable` (shared-core): Save and organise Drive files in josh@stoicable.com.
-- `josh-decision-brief` (auto-applied): Auto-applied plain-English brief format for Josh: answer first, one option + why, numbered Josh steps only.
+- `josh-decision-brief` (auto-applied): Auto-applied format for decision requests to Josh: headline with a light, one option + why, numbered Josh steps only.
 - `mcp-oauth-repair` (josh-ops): Diagnose and repair broken MCP OAuth loops safely without leaking tokens or starting loopback phone OAuth.
 - `memory-staleness-guard` (auto-applied): Auto-applied check verifying recalled memories against live git, files, Paperclip, and canonical rules.
 - `paperclip-handoff` (shared-core): Paperclip multi-agent handoff, auto-routing, and checkout protocol.
