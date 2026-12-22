@@ -915,4 +915,40 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
   }
 });
 
+check('"hospital number" and "UMRN is" count as labels beside a name, not alone', () => {
+  const mustBlock = [
+    "Jane Citizen, hospital number 1234567",
+    "Jane Citizen hospital no. 1234567",
+    "Jane Citizen Hospital No: 1234567",
+    "Jane Citizen UMRN is 1234567",
+    "Jane Citizen, MRN is 1234567",
+    "Jane Citizen's hospital number is 1234567",
+    "Patient: Jane Citizen, Hospital Number: 123456",
+    "{\"name\":\"Jane Citizen\",\"hospital_number\":\"1234567\"}",
+    "Jane Citizen hospital ID 1234567",
+    "JANE CITIZEN HOSPITAL NUMBER 1234567",
+  ];
+  const mustPass = [
+    "hospital number 1234567",
+    "Hospital Number 1234567",
+    "HOSPITAL NUMBER 1234567",
+    "The Hospital Number is 1234567",
+    "UMRN is 1234567",
+    "Dr Jane Citizen, hospital number 9224 2244",
+    "Jane Citizen hospital number 08 9224 2244",
+    "Jane Citizen works at the hospital, number 12",
+    "Jane Citizen: the hospital number is unknown",
+    "Royal Perth Hospital No 5 ward",
+    "Jane Citizen, hospital no 12 bed",
+    "Jane Citizen visited hospital 1234567",
+    "MRN is the medical record number. Jane Citizen wrote this.",
+    "HOSPITAL ID 1234567",
+    "Royal Perth Hospital Number 1234567",
+  ];
+  for (const tier of ['paperclip_write', 'store_send', 'read']) {
+    for (const text of mustBlock) assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+    for (const text of mustPass) assert.equal(checkPatientData(text, { tier }).blocked, false, `must pass ${text} on ${tier}`);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
