@@ -11,8 +11,8 @@
 //   2. The agent asks Josh in the chat he is using, showing the exact command (from `request` or `show`, which also
 //      print the request's sha256). On his yes it records his words and that hash:
 //        node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <hash> --quote "<his words>" --where "<chat, time>"
-//      (Josh, 12 Dec 2026: no Telegram confirmations for any agent. 13 Dec 2026: his Claude chat is the one approval
-//      route; the Telegram /admin plugin is retired.) A signed approval is still checked against admin-approval.key,
+//      (Superseded 19 Dec 2026, JOSA-993: any chat Josh uses takes his approval via channel_approval.py, Telegram
+//      included, using a numeric ID allowlist. The Telegram /admin plugin and /admin yes remain retired.) A signed approval is still checked against admin-approval.key,
 //      a file agents are refused (hardstops PROD_KEY_BLOCKED), but nothing ships that makes one any more.
 //      Chat approvals rest on the agent relaying Josh's yes honestly, the same as every other chat approval.
 //   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose request file

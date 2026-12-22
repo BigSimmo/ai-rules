@@ -25,7 +25,7 @@ The following steps record the historical plan.
 2. Retire the confirm-code and rollback system: config changes apply directly once approved, with the backup
    kept as the manual undo. No rollback timer is armed, `tick()` never restores on its own, and no
    `Confirm PLAN-...` code is ever asked for. Leave the `restore` command working so a person can undo by hand.
-3. Use the [Agent contract](../AGENT-CONTRACT.md#rules) for current review and deployment authority. Reserve originating-chat approvals for hard-line decisions. Telegram is a one-way urgent pager.
+3. (Historical; superseded 19 Dec 2026 by JOSA-993.) Use the [Agent contract](../AGENT-CONTRACT.md#rules) for current review and deployment authority. Verified owner approvals now also work in Telegram via `channel_approval.py` (numeric ID allowlist); alerts also use Telegram.
 4. Rules syncs to the managed block in `SOUL.md` need no approval and arm nothing.
 5. After any applied change, send one short informational line (no question, no code), e.g.
    `Applied PLAN-X; backup at /opt/data/backups/...`.
