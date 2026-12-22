@@ -674,8 +674,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(decision([prior, second, new_nit, approve, follow], head=new)[0], "skip")
         self.assertIn("exact head", decision([prior, second, new_nit, approve, follow], head=new, same=[SHA])[1])
         self.assertEqual(decision([prior, second, new_nit, new_ok, follow], head=new), ("merge", "REVIEW: APPROVE"))
-        # A safety hold on the previous head still blocks when that diff carries over.
+        # A safety hold on the previous head still blocks when that diff carries over AND across a changed diff.
         self.assertEqual(decision([prior, second, safety, new_ok, follow], head=new, same=[SHA])[0], "skip")
+        self.assertEqual(decision([prior, second, safety, new_ok, follow], head=new, same=())[0], "skip")
+        self.assertIn("safety hole", decision([prior, second, safety, new_ok, follow], head=new, same=())[1])
+        # Explicit approval of the new head from the holding reviewer resolves it.
+        grok_new = comment(f"REVIEW: APPROVE {new}\nREVIEWER: grokbot", login="reviewer-bot")
+        self.assertEqual(decision([prior, second, safety, grok_new, follow], head=new, same=())[0], "merge")
+        # Low-risk changed code after round 2 with no current-head verdict cannot pass on green checks alone.
+        low_files = ["notes.txt"]
+        self.assertEqual(decision([prior, second, approve, follow], files=low_files, head=new, same=())[0], "skip")
+        self.assertIn("exact head", decision([prior, second, approve, follow], files=low_files, head=new, same=())[1])
+        self.assertEqual(decision([prior, second, approve, new_ok, follow], files=low_files, head=new, same=())[0], "merge")
 
         # These paths stay as strict as before.
         red = [{"name": "root-budget", "status": "completed", "conclusion": "failure"}]

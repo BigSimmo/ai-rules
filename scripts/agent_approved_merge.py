@@ -642,18 +642,25 @@ def safety_mark(body: str) -> bool:
     return False
 
 
+def is_any_hold(body: str) -> bool:
+    """True when the comment carries any hold line (for any head)."""
+    reviewer = declared_reviewer(body)
+    return any(_is_hold_line(line, reviewer) for line in hold_lines(body))
+
+
 def reviewer_safety_hold(comments: list[dict], heads: list[str], author: str | None,
                          author_agent: str | None) -> bool:
-    """True when an independent reviewer's latest verdict for these heads is a safety-marked hold.
+    """True when an independent reviewer has a standing safety-marked hold not yet explicitly resolved.
 
-    An unmarked changes verdict from the same reviewer preserves a standing safety hold until that
-    reviewer explicitly clears it with a later clean approval of these heads. A SAFETY or `RISK: top`
-    line on the author's own comment does not count, and a safety line not on the holding comment does not either.
+    A safety-marked hold on any head persists across later unmarked REVIEW: CHANGES comments and across
+    new commits / changed diffs until that same reviewer explicitly posts a later clean approval for one
+    of the current `heads`. A SAFETY or `RISK: top` line on the author's own comment does not count, and
+    a safety line not on a holding comment does not either.
     """
     latest: dict[tuple[str, str | None], bool] = {}
     for c, login, reviewer, body in _review_comment_parts(comments):
         key = (login, reviewer)
-        if any(holds_for_head(body, h) for h in heads):
+        if is_any_hold(body):
             if eligible_reviewer(c, author, author_agent) and safety_mark(body):
                 latest[key] = True
             continue
@@ -807,6 +814,10 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if not author:
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
     author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    rounds = review_rounds(comments, reviews)
+    if rounds > REVIEW_CAP_ROUNDS and reviewer_safety_hold(comments, heads, author, author_agent):
+        return "skip", ("a reviewer marked a safety hole (patient data/PHI, secrets/keys, ESTOP, "
+                        "approval or identity bypass, or RISK: top); it still blocks after the review cap")
     state = review_state(comments, heads, author, author_agent)
     if state == "changes":
         waived, why = cap_waive_changes(pr, comments, reviews, head, heads, author, author_agent)
@@ -839,6 +850,10 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
                             + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
                             "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
+        # After round 2, new code needs an independent current-head approval even on low-risk paths.
+        if rounds > REVIEW_CAP_ROUNDS and state != "approved":
+            return "skip", ("review cap: new code after round "
+                            f"{REVIEW_CAP_ROUNDS} needs an independent REVIEW: APPROVE of the exact head")
         # Low risk (Josh, 21 Dec 2026 22:22 AWST, friction item 23): green checks and resolved threads are enough. A
         # standing REVIEW: CHANGES was already handled above; no SELF-REVIEW line is needed.
         verdict = "LOW-RISK: green checks"
