@@ -115,7 +115,8 @@ const HIDDEN_RE = [
   /(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedcommand)(?:\s|$|:)/i,
   /FromBase64String|\[Convert\]::FromBase64|-EncodedArguments/i,
   /\b(?:iex|Invoke-Expression)\b/i,
-  /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b[\s\S]*\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
+  // The gap stops at the next download word, which is then tried itself, so long text is read once.
+  /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b(?:(?!\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b)[\s\S])*?\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
   /[\u0000\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/,
 ];
 // Josh, 19 Dec 2026 (guard strip): guard, hook, tripwire, settings and scheduled-task commands are no longer refused
@@ -232,7 +233,8 @@ export function deny(id, { env = process.env } = {}) {
 
 // Josh, 12 Dec 2026: "ensure I don't have to keep sending messages to Hermes' telegram to confirm ... For any agent".
 // The agent Josh is talking to asks him in that chat, shows the exact command, and on his yes records his words here.
-// The Telegram /admin plugin is retired (Josh, 13 Dec 2026: one approval route, his Claude chat). The broker accepts chat approvals only while the installer's
+// The Telegram /admin plugin is retired (Josh, 13 Dec 2026: the approval route then was his Claude chat; from 19 Dec
+// Telegram approval routes are kept too, JOSA-993). The broker accepts chat approvals only while the installer's
 // admin-only marker C:\ProgramData\AgentAdminBroker\chat-approvals.on exists (install-admin-broker.ps1 -NoChatApprovals
 // leaves it out). checkCommand (hidden-command, guard-file and vital hardstop refusals) and ESTOP still apply.
 export const CHAT_APPROVALS_MARKER = 'chat-approvals.on';
@@ -250,13 +252,13 @@ export function unsignedQuoteProblem(command) {
   return hold ? `an unsigned chat quote is not owner approval for a command that ${hold}; it needs a signed owner approval record (admin.mjs approve-by-record --record <path|json>, see docs/approval-records.md)` : '';
 }
 
-// The request a signed record must cover: its target names this request id and the first 12 hex of the request file
-// hash, so a record for one request can never approve another. A card must carry exactly this question. An irreversible
-// command also names its hard line, so the verifier takes only a typed record that was signed as a hard line.
+// The request a signed record must cover: its target names this request id and the whole request file hash
+// (64 hex, within the notary's 120-character limit), so a record for one request can never approve another. A card must carry
+// exactly this question. An irreversible command also names its hard line, so the verifier takes only a typed record that was signed as a hard line.
 export const RECORD_STEP = 'admin-run';
 export function adminApprovalRequest(req, requestSha256) {
-  const short = String(requestSha256 ?? '').slice(0, 12);
-  return { target: `admin-request:${req.id}:${short}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${short})?`,
+  const hash = String(requestSha256 ?? '');
+  return { target: `admin-request:${req.id}:${hash}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${hash.slice(0, 12)})?`,
     ...(irreversibleReason(req.command) ? { hard_line: IRREVERSIBLE_HARD_LINE } : {}) };
 }
 // Owner public keys: a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw public key}), never the repo.
@@ -392,15 +394,6 @@ export function autoApproveEnabled(env = process.env) {
   // Repo copy (agents filing requests, status): only reports what the installed broker will do; the broker decides.
   return !existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_OFF_MARKER));
 }
-const AUTO_HOLD = [
-  [/(?:Set|Add|Remove)-MpPreference[\s\S]*-(?:Disable|Exclusion|MAPSReporting|SubmitSamplesConsent|EnableControlledFolderAccess|ControlledFolderAccess|EnableNetworkProtection|PUAProtection|CloudBlockLevel|AttackSurfaceReduction)|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender|MpCmdRun[\s\S]*-(?:RemoveDefinitions|DisableService)|\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/i, 'switches off, reconfigures or carves out Microsoft Defender'],
-  [/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule(?![^;|&\n]*-Direction\s+['"]?Out)|Enable-NetFirewallRule|netsh(?:\.exe)?\s+interface\s+portproxy|Set-NetFirewallRule[\s\S]*-(?:Action\s+Allow|Enabled|Direction)|netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/i, 'changes the firewall or opens an inbound port'],
-  [/\bnet1?(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b|\bwmic\b[\s\S]*useraccount|lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//i, 'creates or changes a Windows account or group'],
-  [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|(?:New|Set|Resize|Remove)-Partition|Set-Disk|diskpart|format(?:\.com)?\s+[a-z]:|bcdedit|bcdboot|reagentc|manage-bde|(?:Disable|Suspend)-BitLocker|cipher(?:\.exe)?\s+\/w|vssadmin|wbadmin|Remove-ComputerRestorePoint|Disable-ComputerRestore)\b/i, 'touches disks, partitions, boot or recovery settings, BitLocker, restore points or shadow copies'],
-  [/Enable-PSRemoting|\bwinrm\b|\bAnyDesk\b|\bTeamViewer\b|\bRustDesk\b|\bScreenConnect\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'changes remote access to the PC'],
-  [/\b(?:icacls|takeown|Set-Acl)\b[^;|\n]*(?:ProgramData|[\\/]Windows\b|Program Files|(?:^|\s)['"]?[A-Za-z]:[\\/]?['"]?(?:\s|$))/i, 'changes permissions on a system folder (it could let any process change what runs elevated)'],
-  [/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b|(?:Stop|Set|Restart|Remove)-Service[^;|\n]*Tailscale|sc(?:\.exe)?\s+(?:stop|config|delete)\s+Tailscale/i, 'changes Tailscale, the cloud link to the PC'],
-];
 // Josh, 19 Dec 2026 (guard strip): the hold list is trimmed to core lines: lockout protection (Defender, firewall,
 // remote access, Tailscale, Windows accounts) and irreversible disk, boot, BitLocker, restore-point and shadow-copy
 // changes. UAC, execution policy and restart/shutdown/logoff no longer wait for Josh.
@@ -408,37 +401,124 @@ const AUTO_HOLD = [
 // submission, controlled-folder and network protection; firewall rules with no direction (Windows defaults to inbound),
 // re-enabled rules and netsh port forwards; net1.exe; and remote-desktop tools (AnyDesk, TeamViewer, RustDesk,
 // ScreenConnect) are held too. UAC stays unheld (Josh, 19 Dec).
-export function autoHoldReason(command) {
-  const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
-  return hit ? hit[1] : irreversibleReason(command);
-}
+// >>> shared hold rules: identical in ai-rules scripts/admin-broker/admin-core.mjs and agent-estate
+// >>> pc/adapters/owner-approval.mjs. Change both together; a test in each repo compares them.
+const rx = (...parts) => new RegExp(parts.map(p => p.source ?? p).join('|'), 'i');
+// "a, then later b". The gap never steps over another a, so a long text is read once, not once per a. That finds exactly
+// the same texts as a[\s\S]*b (or a[^stop]*b): if any a comes before b, the last such a does.
+const gap = (a, b, stop = '') => new RegExp(`(?:${a})(?:(?!${a})${stop ? `[^${stop}]` : '[\\s\\S]'})*?(?:${b})`, 'i');
+const AUTO_HOLD = [
+  [rx(gap(String.raw`(?:Set|Add|Remove)-MpPreference`, String.raw`-(?:Disable|Exclusion|MAPSReporting|SubmitSamplesConsent|EnableControlledFolderAccess|ControlledFolderAccess|EnableNetworkProtection|PUAProtection|CloudBlockLevel|AttackSurfaceReduction)`),
+    /DisableAntiSpyware|DisableRealtimeMonitoring/, gap('Uninstall-WindowsFeature', 'Defender'), gap('MpCmdRun', String.raw`-(?:RemoveDefinitions|DisableService)`),
+    /\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/), 'switches off, reconfigures or carves out Microsoft Defender'],
+  // An outbound rule is free. The look-ahead stops at the next New-NetFirewallRule, which is then judged itself.
+  [rx(/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule(?![^;|&\n]*?(?:New-NetFirewallRule|-Direction\s+['"]?Out))|Enable-NetFirewallRule|netsh(?:\.exe)?\s+interface\s+portproxy/,
+    gap('Set-NetFirewallRule', String.raw`-(?:Action\s+Allow|Enabled|Direction)`), /netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/), 'changes the firewall or opens an inbound port'],
+  [rx(/\bnet1?(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b/, gap(String.raw`\bwmic\b`, 'useraccount'), /lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//), 'creates or changes a Windows account or group'],
+  [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|(?:New|Set|Resize|Remove)-Partition|Set-Disk|diskpart|format(?:\.com)?\s+[a-z]:|bcdedit|bcdboot|reagentc|manage-bde|(?:Disable|Suspend)-BitLocker|cipher(?:\.exe)?\s+\/w|vssadmin|wbadmin|Remove-ComputerRestorePoint|Disable-ComputerRestore)\b/i, 'touches disks, partitions, boot or recovery settings, BitLocker, restore points or shadow copies'],
+  [/Enable-PSRemoting|\bwinrm\b|\bAnyDesk\b|\bTeamViewer\b|\bRustDesk\b|\bScreenConnect\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'changes remote access to the PC'],
+  [gap(String.raw`\b(?:icacls|takeown|Set-Acl)\b`, String.raw`ProgramData|[\\/]Windows\b|Program Files|(?:^|\s)['"]?[A-Za-z]:[\\/]?['"]?(?:\s|$)`, String.raw`;|\n`), 'changes permissions on a system folder (it could let any process change what runs elevated)'],
+  [rx(/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b/, gap('(?:Stop|Set|Restart|Remove)-Service', 'Tailscale', String.raw`;|\n`), /sc(?:\.exe)?\s+(?:stop|config|delete)\s+Tailscale/), 'changes Tailscale, the cloud link to the PC'],
+];
 // Josh, 22 Dec 2026: a command that wipes a disk always needs his own typed yes, for every agent; another agent can never
-// approve it. This covers the whole disk, boot and restore-point hold line above plus the further spellings below. It is
-// checked apart from the order of the hold list, so a command that also matches another line cannot take that line's route.
-// agent-estate pc/adapters/owner-approval.mjs mirrors these two patterns: change both together.
+// approve it. This is the disk line above plus the forms below: volumes, partitions, boot and recovery tools, BitLocker,
+// restore points, raw device writes, and deleting everything on a drive (a drive root, never an ordinary folder).
 export const IRREVERSIBLE_HARD_LINE = 'unrecoverable-delete';
 const DISK_HOLD = AUTO_HOLD.find(([, why]) => why.startsWith('touches disks'));
-const DISK_MORE_RE = /(?<![\w$.-])format(?:\.com|\.exe)?(?:\s+\/\S+)*\s+(?:[a-z]:\\?(?=[\s"'`;|&)}]|$)|\\\\[.?]\\)|\b(?:Reset-PhysicalDisk|Remove-VirtualDisk|Remove-StoragePool|diskshadow|systemreset)\b|\bshadowcopy\b[^;|&\n]*\bdelete\b|\bWin32_ShadowCopy\b[\s\S]*(?:\bDelete\b|Remove-(?:CimInstance|WmiObject))|\bWin32_Volume\b[\s\S]*\bFormat\b\s*(?:\(|$)|\bMSFT_(?:Disk|PhysicalDisk|VirtualDisk|StoragePool|Partition|Volume)\b[\s\S]*(?:Invoke-(?:Cim|Wmi)Method|Remove-CimInstance)|\bof=\\\\[.?]\\|\bOpenWrite\b[^;|\n]*\bPhysicalDrive\d/i;
-// The same text with joined strings, quotes and shell escape marks taken out, so Clear-Di`sk or disk^part still reads.
-const unquoted = s => s.replace(/["']\s*\+\s*["']/g, '').replace(/[`^"']/g, '');
+const PART = String.raw`;|&\n`; // one command of a line
+// A whole drive: D:, D:\, D:\*, the system drive variable, an admin share or a WSL mount. D:\folder is not one.
+const ROOT = String.raw`(?:\\\\[.?]\\)?(?:(?<!\w)[a-z]:|\$\{?env:(?:SystemDrive|HomeDrive)\}?|%(?:SystemDrive|HomeDrive)%|\\\\[\w.-]+\\[a-z]\$|(?<![\w.])\/mnt\/[a-z](?![\w.-]))[\\/.]*\**(?:\.\*)?(?=[\s"',;|&)}\]>]|$)`;
+// The format command: its name, then switches, separators or -ArgumentList, then a drive. dotnet format and ruff format
+// are code formatters.
+const FMT = String.raw`(?<![\w$.-])format(?:\.com|\.exe)?`;
+const FMT_CMD = String.raw`(?<!\b(?:dotnet|ruff)(?:\.exe)?[ \t]{1,3})${FMT}(?=[\s,(@\/])`;
+const FMT_DRIVE = String.raw`[a-z]:(?:\\?(?=[\s"'\x60;|&)}\]<>,]|$)|(?=\/(?:[a-z](?![\w-])|fs:|dax|logsize|norepair|txf|devdrv|sha256)))|\\\\[.?]\\`;
+const DEL = String.raw`(?<![\w$.-])(?:Remove-Item|ri|rm|rmdir|rd|(?<!\/)del|erase)(?:\.exe)?(?![\w.:=-])`;
+// A plain name filter, such as -Include *.tmp, means some files, not the whole drive.
+const ONLY_SOME = String.raw`\s-(?:Include|Filter)\s+["']?[^\s"',;|&]*\w[^\s"',;|&]*["']?(?!\s*,)(?=[\s;|)}]|$)`;
+const DEVICE = String.raw`\/dev\/(?!(?:null|zero|full|stdout|stderr|stdin|tty|pts|shm|fd)\b)`;
+const BLOCK_DEVICE = String.raw`\/dev\/(?:[shv]d[a-z]|xvd[a-z]|nvme\d|mmcblk\d|md\d|dm-\d|loop\d|disk\/|mapper\/|r?disk\d)`;
+const DISK_MORE = [
+  new RegExp(String.raw`${FMT_CMD}[(@]*(?:[\s,][(@]*(?:-a\w*:?)?|\/(?:(?!${FMT}(?:[\s\/]|$))[^\s,\/])*)*(?:${FMT_DRIVE})`, 'i'),
+  new RegExp(String.raw`${FMT_CMD}(?:\s+\/(?:(?!${FMT}(?:\s|$))\S)+)*\s+(?:${FMT_DRIVE})`, 'i'), // the same with any text inside a switch
+  gap(FMT_CMD, String.raw`\/(?:q|fs:\w+)(?![\w-])`, PART),
+  /\b(?:(?:Reset|Remove)-PhysicalDisk|Remove-VirtualDisk|(?:New|Remove)-StoragePool|diskshadow|systemreset|(?:Add|Remove)-PartitionAccessPath|(?:New|Initialize)-Volume|mbr2gpt|bootsect|bootrec|(?:Enable|Disable|Suspend|Lock|Clear|Add|Remove)-BitLocker\w*|Restore-Computer|SRRemoveRestorePoint)\b/i,
+  gap(String.raw`\bmountvol\b`, String.raw`\/[dprnes]\b|\\\\[.?]\\`, PART),
+  gap(String.raw`\bshadowcopy\b`, String.raw`\bdelete\b`, PART),
+  gap(String.raw`\bwmic\b`, String.raw`\bcall\s+format\b`),
+  gap(String.raw`\bWin32_Volume\b`, String.raw`\bFormat\b\s*(?:\(|$)`),
+  new RegExp(String.raw`\bof=(?:[\\/]{2}[.?][\\/]|${DEVICE})|>\s*${BLOCK_DEVICE}`, 'i'),
+  gap(String.raw`(?<![\w$.-])(?:mkfs(?:\.\w+)?|mke2fs|mkswap|mkntfs|wipefs|parted|sgdisk|sfdisk|blkdiscard|badblocks|cryptsetup|shred|tee|cp|[cg]?fdisk(?!\s+(?:-l|--list)\b))(?![\w.-])`, DEVICE, PART),
+  gap(DEL, String.raw`${ROOT}(?!["']?[^;|&\n]{0,300}?${ONLY_SOME})`, `${PART}`),
+  new RegExp(String.raw`${DEL}(?:\s+[-\/][\w-]+){0,12}\s+["']?[\\/]\**(?:\.\*)?(?=[ \t"';|&)]|$)`, 'i'),
+  new RegExp(String.raw`(?<![\w$.-])(?:Get-ChildItem|gci|ls|dir|Get-Item|gi)(?:\s+-\w+){0,8}\s+["']?${ROOT}["']?(?:\s+-(?:Recurse|r|Force|fo|File|Directory|Hidden)\b){0,8}\s*\|\s*(?:(?:%|ForEach-Object|foreach)\s*\{\s*)?${DEL}`, 'i'),
+  new RegExp(String.raw`\b(?:rmtree|Delete(?:Folder|File|Directory)?|rmSync|rmdirSync|rimraf|rmdir|rm)\s*\(\s*(?:Path\(\s*)?(?:[rbu]{0,2}["'])?${ROOT}`, 'i'),
+  new RegExp(String.raw`\brobocopy(?:\.exe)?(?=[^;|&\n]{0,600}?\/(?:mir|purge)\b)\s+(?:"[^"\n]{0,300}"|[^\s"]{1,300})\s+["']?${ROOT}`, 'i'),
+  gap(String.raw`\bsdelete(?:64)?(?:\.exe)?\b`, String.raw`\s[-\/][zc]\b|${ROOT}`, PART),
+];
+// Held when every part is somewhere in the text, in any order.
+const CALL = String.raw`\b(?:Invoke-(?:Cim|Wmi)Method|icim|iwmi)\b`;
+const DISK_ALL = [
+  [/(?<![\w$.-])(?<!\/\/)format\.com\b/i, new RegExp(String.raw`${ROOT}|\/(?:q|y|fs:\w+)(?![\w-])`, 'i')],
+  [gap(String.raw`\b(?:Start-Process|saps)\b`, String.raw`(?<!\b(?:run|dotnet|ruff)[ \t]{1,3})${FMT}(?![\w.:=-])`, PART), new RegExp(ROOT, 'i')],
+  [/\bWin32_Volume\b/i, new RegExp(CALL, 'i'), /\bFormat\b(?![-:.])/i],
+  [/\bWin32_EncryptableVolume\b/i, new RegExp(String.raw`${CALL}|\bcall\b|\.(?!Get)[a-z]\w*\s*\(`, 'i')],
+  [/\bWin32_ShadowCopy\b/i, /\bDelete\b|Remove-(?:CimInstance|WmiObject)|\b(?:rcim|rwmi)\b/i],
+  [/\bMSFT_(?:Disk|PhysicalDisk|VirtualDisk|StoragePool|Partition|Volume)\b/i, /Invoke-(?:Cim|Wmi)Method|Remove-(?:CimInstance|WmiObject)|\b(?:icim|iwmi|rcim|rwmi)\b|\.(?:Clear|Initialize|Format|Delete\w*|Reset|Offline|CreatePartition|Resize)\s*\(/i],
+  [/\bSystemRestore\b/i, /\bDisable(?:SR|Config)\b|\.(?:Disable|Restore)\s*\(|-(?:MethodName|Name)\s+["']?(?:Disable|Restore)\b/i],
+  [/PhysicalDrive|Harddisk\d+Partition\d|[\\/]{2}[.?][\\/]{1,2}[a-z]:(?![\\/]{1,2}[\w.])/i, /\bOpen\s*\(|\bOpenWrite\b|FileStream|\bCreateFile|\bWriteAll|\bWrite(?:Bytes|File)?\s*\(|\b(?:Set-Content|Add-Content|Out-File|Copy-Item|x?copy|cp|tee)\b|>\s*["']?[\\/]{2}[.?]/i],
+  [new RegExp(BLOCK_DEVICE, 'i'), /\bopen\s*\(/i],
+];
+// Checks that only read, and only when the whole text is that one plain call: no path, quote, variable, second command or
+// other character. `manage-bde -protectors -get` is not here because it prints recovery keys.
+const READ_ONLY_RE = /^[ \t]*(?:manage-bde(?:\.exe)?[ \t]+-status(?:[ \t]+[a-z]:)?|vssadmin(?:\.exe)?[ \t]+list[ \t]+(?:shadows|shadowstorage|volumes|providers|writers)(?:[ \t]+\/for=[a-z]:)?|bcdedit(?:\.exe)?[ \t]+\/enum(?:[ \t]+(?:active|all|firmware|bootapp|bootmgr|osloader))?(?:[ \t]+\/v)?|reagentc(?:\.exe)?[ \t]+\/info|wbadmin(?:\.exe)?[ \t]+get[ \t]+(?:versions|status|disks))[ \t]*$/i;
+// One plain quoted sentence that is printed or used as a commit message, with nothing in it that a shell would act on.
+// It frees only the forms in DISK_MORE and DISK_ALL, never the disk line itself.
+const PLAIN_TEXT_RE = /^[ \t]*(?:git(?:\.exe)?[ \t]+commit[ \t]+-a?m|Write-Output|Write-Host|echo)[ \t]+(?:"[\w \t.,:?!()\\\/*=+@#-]*"|'[\w \t.,:?!()\\\/*=+@#-]*')[ \t]*$/i;
+// The same text with continued lines and strings joined, and quotes and shell escape marks taken out, so Clear-Di`sk or
+// disk^part still reads.
+const unquoted = s => s.replace(/[`^]\r?\n/g, ' ').replace(/["']\s*\+\s*["']/g, '').replace(/[`^"']/g, '');
 export function irreversibleReason(command) {
   const s = String(command ?? '');
-  return [s, unquoted(s)].some(x => DISK_HOLD[0].test(x) || DISK_MORE_RE.test(x)) ? DISK_HOLD[1] : '';
+  if (READ_ONLY_RE.test(s)) return '';
+  const forms = [s, unquoted(s)];
+  if (forms.some(x => DISK_HOLD[0].test(x))) return DISK_HOLD[1];
+  if (PLAIN_TEXT_RE.test(s)) return '';
+  return forms.some(x => DISK_MORE.some(re => re.test(x)) || DISK_ALL.some(all => all.every(re => re.test(x)))) ? DISK_HOLD[1] : '';
+}
+function holdReason(command) {
+  const s = String(command ?? '');
+  if (READ_ONLY_RE.test(s)) return '';
+  const hit = AUTO_HOLD.find(([re]) => re.test(s));
+  return hit ? hit[1] : irreversibleReason(s);
+}
+// <<< shared hold rules
+export function autoHoldReason(command) {
+  return holdReason(command);
 }
 function ownerWordsProblem(command) {
   const why = irreversibleReason(command);
   return why ? `a command that ${why} needs Josh's own typed words in a signed record (admin.mjs approve-by-record); another agent, a card or a chat quote cannot approve it` : '';
 }
+// The ask to send Josh, ready to copy. The notary reads the ref only as the last line, on its own. For a hard line his
+// reply must share two words with the ask, so the ask says in plain words what it is about.
+export function approvalAsk(req, requestSha256) {
+  const q = adminApprovalRequest(req, requestSha256);
+  const intro = q.hard_line ? 'Wipe or change a disk, or boot, encryption or recovery settings, on the PC?' : 'Run this admin command on the PC?';
+  const ref = `Approval ref: target=${q.target} step=${q.step}${q.hard_line ? ` hard=${q.hard_line}` : ''}`;
+  return { ref, ask: `${intro}\n${req.command}\n${ref}` };
+}
 // How a held command can be approved, for `request` and `status`. An unsigned chat quote never approves one, so neither
 // text points to approve-in-chat.
 export function heldApprovalRoute(req, requestSha256, { auto = true } = {}) {
-  const q = adminApprovalRequest(req, requestSha256);
-  const record = `node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json>`;
-  const ref = `Show him the exact command and end the ask with: Approval ref: target=${q.target} step=${q.step}${q.hard_line ? ` hard=${q.hard_line}` : ''}`;
-  if (q.hard_line) {
-    return `Only Josh's own typed words can approve this one; another agent, a card or a chat quote cannot. ${ref}. With the signed record: ${record}. If signed records are not switched on for this PC, Josh runs the command himself in an Administrator window.`;
+  const { ask } = approvalAsk(req, requestSha256);
+  const hard = irreversibleReason(req.command);
+  const record = `With the signed record: node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json>`;
+  const send = `Send him this, with nothing after the last line:\n\n${ask}\n\n`;
+  if (hard) {
+    return `Only Josh's own typed words can approve this one; another agent, a card or a chat quote cannot. ${send}He replies to that message with yes and at least two words from it, for example "yes, wipe the disk" or "yes, change boot settings"; a bare yes is declined. ${record}\nIf signed records are not switched on for this PC, Josh runs the command himself in an Administrator window.`;
   }
-  const signed = `a signed record of Josh's typed words can: ${ref}. Then: ${record}`;
+  const signed = `a signed record of Josh's typed words can. ${send}${record}`;
   return auto ? `A different agent (not the one that filed it) can approve it: node scripts/admin-broker/admin.mjs approve-by-agent ${req.id} --sha256 ${requestSha256} --by <agent> --where "<Paperclip task or comment>". Or ${signed}`
     : `Auto mode is off, so only ${signed}`;
 }
@@ -591,7 +671,8 @@ export function requestState(id, env = process.env) {
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
   const auto = autoApproveEnabled(env);
   const hold = autoHoldReason(req.command);
-  if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}` };
+  // The ref is also its own field, so it can be copied without the text around it.
+  if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}`, approval_ref: approvalAsk(req, file.requestSha256).ref };
   if (auto) return { state: 'auto mode: runs within a minute while Josh is logged on' };
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }

@@ -292,4 +292,96 @@ t('messages for held commands name a route that works, never approve-in-chat', (
   const e = { ...tierEnv('msg-routine'), ADMIN_AUTO_APPROVE: '0' };
   assert.match(m.requestState(fileIn(e, ROUTINE).id, e).state, /approve-in-chat/);
 });
+// Text only, as everywhere in this file: nothing here is ever executed (exec is a stub that fails the test).
+const heldAll = (tag, list) => {
+  const e = tierEnv(tag);
+  for (const c of list) {
+    assert.ok(m.irreversibleReason(c), c);
+    const r = fileIn(e, c);
+    assert.equal(runIn(e, r.id), undefined, c);
+    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /typed words/);
+    m.deny(r.id, { env: e });
+  }
+};
+const free = list => { for (const c of list) { assert.equal(m.irreversibleReason(c), '', c); assert.equal(m.autoHoldReason(c), '', c); } };
+t('disk group: the format command in its direct, wrapped and object forms', () => {
+  heldAll('format', ['format d:/q/y', 'cmd /c format d:/q /y', 'cmd /c "format d:/fs:ntfs/q/y"', 'format D:>C:\\t\\log.txt', 'format/q D:', "format 'D:','/y'",
+    "Start-Process format.com -ArgumentList 'D: /q /y' -Wait", "Start-Process -FilePath format.com -ArgumentList 'D:','/q','/y'", "Start-Process -ArgumentList 'D:' -FilePath format",
+    "[Diagnostics.Process]::Start('format.com','D: /q')", "$d='D:'; format $d /q /y", 'format C:\\mnt\\data /fs:ntfs /q',
+    `Get-CimInstance Win32_Volume -Filter "DriveLetter='D:'" | Invoke-CimMethod -MethodName Format -Arguments @{FileSystem='NTFS'}`,
+    "Invoke-WmiMethod -InputObject (Get-WmiObject Win32_Volume) -Name Format -ArgumentList 'NTFS',$true", `wmic volume where "DriveLetter='D:'" call format`]);
+});
+t('disk group: raw writes to a disk device', () => {
+  heldAll('raw', ['dd if=/dev/zero of=/dev/sda bs=1M', 'dd if=/dev/zero of=//./PhysicalDrive1', 'dd if=x of="/dev/sdb"', 'wsl -u root dd if=/dev/zero of=/dev/sdb', 'wsl -u root mkfs.ext4 /dev/sdb',
+    'wsl -u root wipefs -a /dev/sdb', 'wsl -u root parted /dev/sdb mklabel gpt', "$f=[IO.File]::Open('\\\\.\\PhysicalDrive1','Open','Write')",
+    "$f=New-Object IO.FileStream('\\\\.\\PhysicalDrive1','Open','Write')", `python -c "open(r'\\\\.\\PhysicalDrive1','r+b')"`, `python -c "open('/dev/sdb','wb')"`,
+    'cat a.img > /dev/sdb', 'Copy-Item a.img \\\\.\\PhysicalDrive1']);
+  free(['dd if=in.img of=out.img', 'dd if=/dev/zero of=/dev/null', 'cat x > /dev/null', 'fdisk -l /dev/sda', 'parted -l', 'Copy-Item \\\\?\\C:\\long\\a D:\\b',
+    `Get-CimInstance Win32_DiskDrive -Filter "DeviceID='\\\\.\\PHYSICALDRIVE0'"`]);
+});
+t('disk group: partition, volume, boot, BitLocker and restore commands', () => {
+  heldAll('more', ['Remove-PartitionAccessPath -DiskNumber 1 -PartitionNumber 2 -AccessPath D:', 'Add-PartitionAccessPath -DiskNumber 1 -PartitionNumber 2 -AssignDriveLetter',
+    'New-Volume -DiskNumber 1 -FriendlyName Data', 'New-StoragePool -FriendlyName P', 'Remove-PhysicalDisk x', 'mountvol D: /D', 'mbr2gpt /convert /disk:0', 'bootsect /nt60 C: /mbr', 'bootrec /fixmbr',
+    'Enable-BitLocker -MountPoint C:', 'Remove-BitLockerKeyProtector -MountPoint C: -KeyProtectorId x', 'Add-BitLockerKeyProtector -MountPoint C: -RecoveryPasswordProtector', 'Lock-BitLocker -MountPoint D:',
+    'Clear-BitLockerAutoUnlock', 'Get-CimInstance Win32_EncryptableVolume | Invoke-CimMethod -MethodName Decrypt', 'Restore-Computer -RestorePoint 12',
+    "Set-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' DisableSR 1"]);
+  free(['Get-BitLockerVolume', 'Get-ComputerRestorePoint', 'mountvol', 'mountvol D: /L', 'Checkpoint-Computer -Description before']);
+});
+t('disk group: deleting a whole drive is held, an ordinary folder is not', () => {
+  heldAll('root', ['Remove-Item D:\\ -Recurse -Force', 'Remove-Item D:\\* -Recurse -Force', "ri -LiteralPath 'D:\\' -Recurse", 'Remove-Item `\n -Recurse D:\\', 'Remove-Item E:\\x, D:\\ -Recurse',
+    'Remove-Item D:\\* -Recurse -Exclude keep', 'Remove-Item D:\\* -Recurse -Include *', 'rd /s /q D:\\', 'cmd /c "rmdir /s /q D:\\"', 'del /f /s /q D:\\*.*', 'Remove-Item $env:SystemDrive\\ -Recurse',
+    'Get-ChildItem D:\\ -Recurse | Remove-Item -Force', "[IO.Directory]::Delete('D:\\',$true)", 'robocopy C:\\empty D:\\ /MIR', 'sdelete -z D:']);
+  // Checked by the rule alone: other guards may refuse these first.
+  for (const c of ['rm -rf /', 'rm -rf /*', 'rm -rf /mnt/d/*']) assert.ok(m.irreversibleReason(c), c);
+  free(['Remove-Item D:\\repo -Recurse -Force', 'Remove-Item D:\\repo\\* -Recurse', "Remove-Item 'D:\\a b\\c' -Recurse", 'Remove-Item D:\\a,D:\\b -Recurse', 'rd /s /q D:\\repo\\node_modules', 'rm -rf /mnt/d/repo/x', 'rm -rf ./dist',
+    'Remove-Item C:\\* -Include *.tmp', 'Get-ChildItem C:\\ -Recurse -Filter *.tmp | Remove-Item', 'robocopy D:\\ E:\\backup /MIR', 'docker run --rm -v D:\\:/data alpine ls', 'cd D:\\; Remove-Item x', 'net use D: /delete']);
+});
+t('disk group: code formatters and plain quoted text are free, but not a second command or the disk line itself', () => {
+  free(['dotnet format C:\\', 'python -m ruff format D:\\', 'git commit -m "docs: describe format D: hold rule"', 'Write-Output "Use format A: B for replies"', 'npx biome format D:/repo/src',
+    'Set-ItemProperty HKCU:\\Software\\X -Name Format -Value D:']);
+  heldAll('text', ['ruff format x; format D: /q', 'dotnet\nformat D: /q', 'git commit -m "x"; format D: /q', 'git commit -m "$(format D: /q)"', 'echo "y" | format D: /q', 'Write-Output "a\u201d; format D: /q; \u201cb"',
+    'git commit -m "note on diskpart"']);
+});
+t('disk group: a plain read-only check runs without approval, and only when it is the whole command', () => {
+  const e = tierEnv('readonly');
+  for (const c of ['manage-bde -status', 'manage-bde.exe -status D:', 'vssadmin list shadows', 'vssadmin list shadowstorage /for=C:', 'bcdedit /enum', 'bcdedit /enum all /v', 'reagentc /info', 'wbadmin get versions']) {
+    free([c]);
+    const r = fileIn(e, c), ran = [];
+    assert.equal(runIn(e, r.id, x => { ran.push(x); return { code: 0 }; }).ran, true, c);
+    assert.deepEqual(ran, [c]);
+  }
+  heldAll('readonly-more', ['manage-bde -status; Clear-Disk 1', 'manage-bde -status\nClear-Disk 1', 'manage-bde -status | Out-File x', 'manage-bde -protectors -get C:', 'manage-bde -off C:', 'vssadmin list shadows & vssadmin delete shadows /all',
+    'vssadmin list shadows\n', 'cmd /c vssadmin list shadows', 'C:\\x\\bcdedit.exe /enum', 'bcdedit /enum > x.txt', 'bcdedit /enum $x', 'bcdedit', 'reagentc /info /target C:\\x', 'wbadmin get versions -backupTarget:$(x)', 'wbadmin delete catalog']);
+});
+t('hold rules: long repetitive text is read in under a second', () => {
+  for (const u of ['format /', '/format', 'format,', '/a,/b,', 'Win32_Volume ', 'MSFT_Disk ', 'shadowcopy ', 'OpenWrite ', 'rm D:\\x ', 'rm /rm ', 'robocopy a ', 'robocopy "', 'icacls x ', 'Set-MpPreference ', 'New-NetFirewallRule ', 'wmic ', 'Stop-Service ', ' ', ';']) {
+    const text = u.repeat(Math.ceil(400_000 / u.length));
+    const t0 = performance.now(); m.autoHoldReason(text); m.irreversibleReason(text);
+    assert.ok(performance.now() - t0 < 1000, `${JSON.stringify(u)}: ${Math.round(performance.now() - t0)} ms`);
+  }
+});
+t('a record binds the whole request hash, not the start of it', () => {
+  const r = file(HELD), q = m.adminApprovalRequest(r.request, r.requestSha256);
+  assert.equal(q.target, `admin-request:${r.id}:${r.requestSha256}`);
+  assert.ok(q.target.length <= 120, 'fits the notary limit');
+  // Same id and same first 12 characters, different file.
+  const twin = r.requestSha256.slice(0, 12) + 'f'.repeat(52);
+  assert.match(m.recordProblem(issue(r), r.request, twin, 'second-agent', { env, now: NOW }), /scope-mismatch/);
+  refused(byRecord(r, issue(r, { scope: { targets: [q.target.slice(0, -52)], steps: [q.step] } })), /scope-mismatch/);
+  assert.ok(byRecord(r, issue(r)).ok);
+});
+t('the ask for Josh ends with the approval ref alone on its line', () => {
+  const e = tierEnv('ask');
+  for (const c of [HELD, DISK]) {
+    const r = fileIn(e, c), q = m.adminApprovalRequest(r.request, r.requestSha256);
+    const ref = `Approval ref: target=${q.target} step=admin-run${c === DISK ? ' hard=unrecoverable-delete' : ''}`;
+    const { ask } = m.approvalAsk(r.request, r.requestSha256);
+    assert.equal(ask.split('\n').at(-1), ref);
+    assert.ok(ask.includes(c));
+    const st = m.requestState(r.id, e);
+    assert.ok(st.state.split('\n').includes(ref));
+    assert.equal(st.approval_ref, ref);
+    assert.equal(/bare yes is declined/.test(st.state), c === DISK);
+  }
+});
 console.log(`${pass} passed`);
