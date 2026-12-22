@@ -997,13 +997,27 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
     return out
 
 
-def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
+# A label word joined to the next word by a tight hyphen is usually one ordinary word ("re-add file", "patient-number
+# filter adapters"), so it is only a broad name guess: a short commit id (lower-case a-f then 7 digits) beside it is not a
+# UMRN. A labelled UMRN/MRN/URN or any other bare id beside it still counts (josh, 22 Dec 2026).
+_PAPERCLIP_COMPOUND_RE = re.compile(
+    r"(?:[Rr]e-(?:add|appl|arm|authenticat|authoris|authoriz|bas|boot|build|check|clon|connect|creat|deploy|download|enabl|export|fetch|generat|import|index|install|issu|load|merg|open|pair|post|prob|pull|push|queu|read|register|releas|request|resolv|review|run|scan|send|stag|start|sync|test|tri|try|upload|us|validat|vendor|verif)(?:e|ed|es|s|y|ied|ies|ing|ning|ation)?"
+    r"|(?:[Pp]atient|[Cc]lient|[Nn]ame)-(?:and-number|data|detail|details|facing|filter|identifiable|level|number|numbers|record|records|safety|specific))(?![A-Za-z\u00c0-\u024f'’-])"
+)
+
+
+def _paperclip_lower_label_spans(
+    text: str, compounds: list[tuple[int, int]] | None = None
+) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
         lead = re.split(r'[ \t]+', m.group(1))[:2]
         # Only two leading words that are neither stoplisted nor identifier labels count as a name.
         if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
-            spans.append((m.start(1), m.end(1)))
+            if compounds is not None and _PAPERCLIP_COMPOUND_RE.match(m.group(0)):
+                compounds.append((m.start(1), m.end(1)))
+            else:
+                spans.append((m.start(1), m.end(1)))
     return spans
 
 
@@ -1085,7 +1099,10 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
             view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
-            view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
+            compounds: list[tuple[int, int]] = []
+            lower_labels = _paperclip_lower_label_spans(view_text, compounds)
+            view_prox += _find_proximity_spans(umrn_spans, lower_labels, _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(broad_umrns, compounds, _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _labelled_umrn_after_name_spans(view_text, _find_spans(c['labelled_umrn_re'], view_text))
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:

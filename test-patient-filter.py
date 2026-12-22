@@ -389,6 +389,31 @@ class StructuredPatientFilterTests(unittest.TestCase):
             ):
                 self.assertTrue(pf.check_object_patient_data({'content': text}, tier=tier)['blocked'])
 
+    def test_hyphenated_word_beside_commit_id_is_not_a_labelled_name(self):
+        allowed = (
+            're-verified both hashes at c1234567',
+            'Re-installing watchdog hooks after d5475172 fixed the lock',
+            'patient-number filter adapters a6729040 are live',
+            'client-facing pages moved in b1234567',
+        )
+        blocked = (
+            're-verified both hashes A1234567',
+            're-verified both hashes, MRN 1234567',
+            're-jane citizen a1234567',
+            'patient-jane citizen a1234567',
+            'name-jane citizen a1234567',
+            're-verified: patient: jane citizen a1234567',
+            're-verified for Jane Citizen A1234567',
+            'Re: jane citizen a1234567',
+            'Re - jane citizen a1234567',
+            're-testa citizen a1234567',
+        )
+        for tier in ('store_send', 'paperclip_write'):
+            for text in allowed:
+                self.assertFalse(pf.check_patient_data(text, tier=tier)['blocked'], text)
+            for text in blocked:
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], text)
+
     def test_structured_projection(self):
         os.environ['HARDSTOPS_STRICT'] = '1'  # clinical-label projection is part of the older store_send tier
         self.addCleanup(os.environ.pop, 'HARDSTOPS_STRICT', None)

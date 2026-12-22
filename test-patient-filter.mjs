@@ -459,6 +459,31 @@ check('UMRN next to, inside or glued to a broken UUID still blocks (fail closed)
   }
 });
 
+check('a hyphenated word beside a short commit id is not a labelled patient name (22 Dec 2026)', () => {
+  for (const text of [
+    're-verified both hashes at c1234567',
+    'Re-installing watchdog hooks after d5475172 fixed the lock',
+    'patient-number filter adapters a6729040 are live',
+    'client-facing pages moved in b1234567',
+  ]) {
+    for (const tier of ['store_send', 'paperclip_write']) assert.equal(checkPatientData(text, { tier }).blocked, false, text);
+  }
+  for (const text of [
+    're-verified both hashes A1234567',
+    're-verified both hashes, MRN 1234567',
+    're-jane citizen a1234567',
+    'patient-jane citizen a1234567',
+    'name-jane citizen a1234567',
+    're-verified: patient: jane citizen a1234567',
+    're-verified for Jane Citizen A1234567',
+    'Re: jane citizen a1234567',
+    'Re - jane citizen a1234567',
+    're-testa citizen a1234567',
+  ]) {
+    for (const tier of ['store_send', 'paperclip_write']) assert.equal(checkPatientData(text, { tier }).blocked, true, text);
+  }
+});
+
 check('technical wording preserves neighbouring protected pairs in every tier', () => {
   const term = "client-side rendering for id A1234567";
   const protectedExample = "patient: jane doe, A9182736 follow up plan";
