@@ -9,6 +9,7 @@ HOOKS.md::docs/task-receipts.md
 HOOKS.md::scripts/guard-push.mjs
 HOOKS.md::BrowserNode/estop-guard.cjs
 global-rules.md::docs/agents/shared-context-and-memory.md
+README.md::docs/agents/shared-context-and-memory.md
 README-history.md::docs/agents/smart-agent-allocation.md
 SKILL-INSTALLATION.md::agents/openai.yaml
 README.md::CloudConnection/alert_delivery.py
