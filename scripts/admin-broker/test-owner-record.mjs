@@ -336,6 +336,19 @@ t('disk group: deleting a whole drive is held, an ordinary folder is not', () =>
   free(['Remove-Item D:\\repo -Recurse -Force', 'Remove-Item D:\\repo\\* -Recurse', "Remove-Item 'D:\\a b\\c' -Recurse", 'Remove-Item D:\\a,D:\\b -Recurse', 'rd /s /q D:\\repo\\node_modules', 'rm -rf /mnt/d/repo/x', 'rm -rf ./dist',
     'Remove-Item C:\\* -Include *.tmp', 'Get-ChildItem C:\\ -Recurse -Filter *.tmp | Remove-Item', 'robocopy D:\\ E:\\backup /MIR', 'docker run --rm -v D:\\:/data alpine ls', 'cd D:\\; Remove-Item x', 'net use D: /delete']);
 });
+t('disk group: emptying a drive from inside it, through a pipe, or behind a filter that may be empty is held', () => {
+  heldAll('here', ['Set-Location D:\\; Remove-Item * -Recurse -Force', 'Set-Location -Path "D:\\"; Remove-Item .\\* -Recurse -Force', 'cd D:\\; rm -r -fo *', 'cmd /c "cd /d D:\\ && del /s /q *"', 'cmd /c "D: && cd \\ && rd /s /q ."',
+    'Push-Location D:\\; Get-ChildItem | Remove-Item -Recurse -Force', 'cd D:\\\nGet-ChildItem -Force | Select-Object -ExpandProperty FullName | Remove-Item -Recurse', 'cd D:\\; cd .; Remove-Item * -Recurse -Filter $f',
+    'Get-ChildItem D:\\* -Force | Select-Object -ExpandProperty FullName | Remove-Item -Recurse -Force', 'gci D:\\ | sort Name | % FullName | ri -r', 'gci D:\\ | % { $_.FullName } | ri -r',
+    'Remove-Item D:\\ -Recurse -Force # -Filter *.tmp', 'Remove-Item D:\\* -Recurse -Force -Filter $f', 'Remove-Item D:\\* -Recurse -Include (gc x.txt)', 'Remove-Item D:\\* $x -Filter *.tmp',
+    'Remove-Item -Path:D:\\ -Recurse', 'Remove-Item -ErrorAction SilentlyContinue D: -Recurse', "Remove-Item @('C:\\t','D:\\') -Recurse", 'Remove-Item "C:\\my old files\\x", "D:\\" -Recurse', 'Remove-Item (Get-Item D:\\) -Recurse', 'del/s/q D:\\', 'format D: # wipe', 'format D: $args', 'format D:\nGet-Volume']);
+  free(['cd D:\\repo; Remove-Item * -Recurse', 'cd D:\\; cd repo; Remove-Item * -Recurse', 'cd D:\\; Remove-Item * -Include *.tmp', 'cd D:\\; Remove-Item repo\\* -Recurse', 'cd D:\\; Get-ChildItem *.log | Remove-Item', 'pushd D:\\; popd; Remove-Item *',
+    'Get-ChildItem D:\\ | Where-Object Name -like *.tmp | Remove-Item', 'Get-ChildItem D:\\ | Select-Object Name', 'Remove-Item C:\\t\\x -Recurse # frees space on D:', "Remove-Item (Join-Path D: 'tmp')", "Set-Content D:\\a.txt 'rm the old note, option c: keep'"]);
+});
+t('disk group: a sentence that mentions a delete or a format near a drive letter is not a command', () => {
+  free(['Please rm the old build logs in C:\\work\\logs, then report free space on D: and C:.', 'Remove-Item is fine for C:\\temp\\x but never run it on D:\\', 'Task: rotate logs. Steps: A: del old logs. B: zip the rest.',
+    'Clean up docker: docker rm stopped containers, prune images, check D: usage.', 'In your reply use format a: b for each line', 'Use the format (a: b) for each item', 'rsync the repo then rm / clean the temp folder', 'Upgrade the pager: erase the cached value, set key a: 1']);
+});
 t('disk group: code formatters and plain quoted text are free, but not a second command or the disk line itself', () => {
   free(['dotnet format C:\\', 'python -m ruff format D:\\', 'git commit -m "docs: describe format D: hold rule"', 'Write-Output "Use format A: B for replies"', 'npx biome format D:/repo/src',
     'Set-ItemProperty HKCU:\\Software\\X -Name Format -Value D:']);
@@ -354,7 +367,7 @@ t('disk group: a plain read-only check runs without approval, and only when it i
     'vssadmin list shadows\n', 'cmd /c vssadmin list shadows', 'C:\\x\\bcdedit.exe /enum', 'bcdedit /enum > x.txt', 'bcdedit /enum $x', 'bcdedit', 'reagentc /info /target C:\\x', 'wbadmin get versions -backupTarget:$(x)', 'wbadmin delete catalog']);
 });
 t('hold rules: long repetitive text is read in under a second', () => {
-  for (const u of ['format /', '/format', 'format,', '/a,/b,', 'Win32_Volume ', 'MSFT_Disk ', 'shadowcopy ', 'OpenWrite ', 'rm D:\\x ', 'rm /rm ', 'robocopy a ', 'robocopy "', 'icacls x ', 'Set-MpPreference ', 'New-NetFirewallRule ', 'wmic ', 'Stop-Service ', ' ', ';']) {
+  for (const u of ['format /', '/format', 'format,', '/a,/b,', 'Win32_Volume ', 'MSFT_Disk ', 'shadowcopy ', 'OpenWrite ', 'rm D:\\x ', 'rm /rm ', 'cd D:\\ ', 'cd D:\\;rm x;', 'cd D:\\;gci | ', 'gci D:\\ | sort | ', 'gci -a ', 'rm D:\\* -Filter ', 'rm D:\\* -Filter $f ', 'format D: ', 'rm a ', 'robocopy a ', 'robocopy "', 'icacls x ', 'Set-MpPreference ', 'New-NetFirewallRule ', 'wmic ', 'Stop-Service ', ' ', ';']) {
     const text = u.repeat(Math.ceil(400_000 / u.length));
     const t0 = performance.now(); m.autoHoldReason(text); m.irreversibleReason(text);
     assert.ok(performance.now() - t0 < 1000, `${JSON.stringify(u)}: ${Math.round(performance.now() - t0)} ms`);

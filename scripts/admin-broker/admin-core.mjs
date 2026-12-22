@@ -432,12 +432,51 @@ const ROOT = String.raw`(?:\\\\[.?]\\)?(?:(?<!\w)[a-z]:|\$\{?env:(?:SystemDrive|
 // are code formatters.
 const FMT = String.raw`(?<![\w$.-])format(?:\.com|\.exe)?`;
 const FMT_CMD = String.raw`(?<!\b(?:dotnet|ruff)(?:\.exe)?[ \t]{1,3})${FMT}(?=[\s,(@\/])`;
-const FMT_DRIVE = String.raw`[a-z]:(?:\\?(?=[\s"'\x60;|&)}\]<>,]|$)|(?=\/(?:[a-z](?![\w-])|fs:|dax|logsize|norepair|txf|devdrv|sha256)))|\\\\[.?]\\`;
+const FMT_DRIVE = String.raw`[a-z]:(?:\\?(?=["'\x60;|&)}\]<>,\r\n]|[ \t]*(?:$|[\r\n"'\x60;|&)}\]<>,])|[ \t]+[\/$%#@(-])|(?=\/(?:[a-z](?![\w-])|fs:|dax|logsize|norepair|txf|devdrv|sha256)))|\\\\[.?]\\`;
 const DEL = String.raw`(?<![\w$.-])(?:Remove-Item|ri|rm|rmdir|rd|(?<!\/)del|erase)(?:\.exe)?(?![\w.:=-])`;
 // A plain name filter, such as -Include *.tmp, means some files, not the whole drive.
-const ONLY_SOME = String.raw`\s-(?:Include|Filter)\s+["']?[^\s"',;|&]*\w[^\s"',;|&]*["']?(?!\s*,)(?=[\s;|)}]|$)`;
+// A variable, comment or sub-expression in it could be empty, so none is accepted there.
+const ONLY_SOME = String.raw`\s-(?:Include|Filter)\s+["']?[^\s"',;|&$#(]*\w[^\s"',;|&$#(]*["']?(?!\s*,)(?=[\s;|)}]|$)`;
 const DEVICE = String.raw`\/dev\/(?!(?:null|zero|full|stdout|stderr|stdin|tty|pts|shm|fd)\b)`;
 const BLOCK_DEVICE = String.raw`\/dev\/(?:[shv]d[a-z]|xvd[a-z]|nvme\d|mmcblk\d|md\d|dm-\d|loop\d|disk\/|mapper\/|r?disk\d)`;
+const LIST = String.raw`(?<![\w$.-])(?:Get-ChildItem|gci|ls|dir|Get-Item|gi)`;
+// Pipe stages that pass every item on, then a delete.
+const PIPED_DEL = String.raw`(?:\|\s*(?:(?:Select-Object|select|Sort-Object|sort)\b[^|;&\n]{0,200}|(?:%|ForEach-Object|foreach)\s*(?:\{[^{}|\n]{0,200}\}|\w+)\s*)){0,3}\|\s*(?:(?:%|ForEach-Object|foreach)\s*\{\s*)?${DEL}`;
+// "delete ... D:\\": the drive is one of the delete command's own arguments. Two ordinary words may stand between them, or
+// none before a bare D:, so a sentence that mentions a delete and later a drive is not a command.
+const DEL_RE = new RegExp(DEL, 'gi'), ROOT_RE = new RegExp(ROOT, 'gi'), ONLY_SOME_RE = new RegExp(ONLY_SOME, 'i');
+const ONLY_SOME_AFTER = new RegExp(String.raw`^["']?[^;|&\n$#(]{0,300}?${ONLY_SOME}`, 'i');
+const deletesRoot = { test(text) {
+  for (const { 0: part } of text.matchAll(/[^;|&\n]+/g)) {
+    const dels = [...part.matchAll(DEL_RE)].map(m => m.index + m[0].length);
+    if (!dels.length) continue;
+    let next = 0;
+    for (const m of part.matchAll(ROOT_RE)) {
+      while (next < dels.length && dels[next] <= m.index) next++;
+      if (!next) continue;
+      const between = part.slice(dels[next - 1], m.index);
+      if (between.length > 2000) continue;
+      const words = between.replace(/"[^"]*"|'[^']*'/g, ' ').replace(/(\s-\w+)\s+\w+(?=\s)/g, '$1').split(/\s+/).filter(w => /^\W*\w+(?:-\w+)*[^\w\\\/.*$:]*$/.test(w) && !/^[-\/]/.test(w));
+      if (words.length > (/[\\/$%*]/.test(m[0]) ? 2 : 0)) continue;
+      const end = m.index + m[0].length;
+      if (!ONLY_SOME_AFTER.test(part.slice(end, end + 700))) return true;
+    }
+  }
+  return false;
+} };
+// "go to a drive root, then delete everything here", read in order. Going to any other place ends it.
+const HERE_STEP = new RegExp(String.raw`(?<![\w$.\\/-])(?:(?:Set-Location|sl|cd|chdir|Push-Location|pushd)(?:\.exe)?(?:\s+(?:\/d|-(?:Literal)?Path))?\s*(?<to>"[^"\n]*"|'[^'\n]*'|[^\s"';|&)}]+)|(?<back>Pop-Location|popd)\b)|(?<del>${DEL})(?<args>[^;|&\n]{0,2000})|(?<list>${LIST})(?=(?:\s+(?:-\w+|\*|\.))*\s*${PIPED_DEL})`, 'gi');
+const TO_ROOT = new RegExp(String.raw`^(?:${ROOT}|[\\/]$)`, 'i');
+const HERE_ALL = /(?:^|[\s,"'(])(?:\.[\\/])?(?:\*(?:\.\*)?|\.[\\/]?)(?=[\s"',)}]|$)/;
+const deletesHere = { test(text) {
+  let atRoot = false;
+  for (const { groups: g } of text.matchAll(HERE_STEP)) {
+    if (g.to) { const to = g.to.replace(/["']/g, ''); if (!/^\.{1,2}[\\/]?$/.test(to)) atRoot = TO_ROOT.test(to); }
+    else if (g.back) atRoot = false;
+    else if (atRoot && (g.list || (HERE_ALL.test(g.args) && !(ONLY_SOME_RE.test(g.args) && !/[$#(]/.test(g.args))))) return true;
+  }
+  return false;
+} };
 const DISK_MORE = [
   new RegExp(String.raw`${FMT_CMD}[(@]*(?:[\s,][(@]*(?:-a\w*:?)?|\/(?:(?!${FMT}(?:[\s\/]|$))[^\s,\/])*)*(?:${FMT_DRIVE})`, 'i'),
   new RegExp(String.raw`${FMT_CMD}(?:\s+\/(?:(?!${FMT}(?:\s|$))\S)+)*\s+(?:${FMT_DRIVE})`, 'i'), // the same with any text inside a switch
@@ -449,9 +488,10 @@ const DISK_MORE = [
   gap(String.raw`\bWin32_Volume\b`, String.raw`\bFormat\b\s*(?:\(|$)`),
   new RegExp(String.raw`\bof=(?:[\\/]{2}[.?][\\/]|${DEVICE})|>\s*${BLOCK_DEVICE}`, 'i'),
   gap(String.raw`(?<![\w$.-])(?:mkfs(?:\.\w+)?|mke2fs|mkswap|mkntfs|wipefs|parted|sgdisk|sfdisk|blkdiscard|badblocks|cryptsetup|shred|tee|cp|[cg]?fdisk(?!\s+(?:-l|--list)\b))(?![\w.-])`, DEVICE, PART),
-  gap(DEL, String.raw`${ROOT}(?!["']?[^;|&\n]{0,300}?${ONLY_SOME})`, `${PART}`),
-  new RegExp(String.raw`${DEL}(?:\s+[-\/][\w-]+){0,12}\s+["']?[\\/]\**(?:\.\*)?(?=[ \t"';|&)]|$)`, 'i'),
-  new RegExp(String.raw`(?<![\w$.-])(?:Get-ChildItem|gci|ls|dir|Get-Item|gi)(?:\s+-\w+){0,8}\s+["']?${ROOT}["']?(?:\s+-(?:Recurse|r|Force|fo|File|Directory|Hidden)\b){0,8}\s*\|\s*(?:(?:%|ForEach-Object|foreach)\s*\{\s*)?${DEL}`, 'i'),
+  deletesRoot,
+  deletesHere,
+  new RegExp(String.raw`${DEL}(?:\s+[-\/][\w-]+){0,12}\s+["']?[\\/]\**(?:\.\*)?(?=["';|&)\r\n]|[ \t]*(?:$|["';|&)#\r\n-]))`, 'i'),
+  new RegExp(String.raw`${LIST}(?:\s+-\w+){0,8}\s+["']?${ROOT}["']?(?:\s+-(?:Recurse|r|Force|fo|File|Directory|Hidden)\b){0,8}\s*${PIPED_DEL}`, 'i'),
   new RegExp(String.raw`\b(?:rmtree|Delete(?:Folder|File|Directory)?|rmSync|rmdirSync|rimraf|rmdir|rm)\s*\(\s*(?:Path\(\s*)?(?:[rbu]{0,2}["'])?${ROOT}`, 'i'),
   new RegExp(String.raw`\brobocopy(?:\.exe)?(?=[^;|&\n]{0,600}?\/(?:mir|purge)\b)\s+(?:"[^"\n]{0,300}"|[^\s"]{1,300})\s+["']?${ROOT}`, 'i'),
   gap(String.raw`\bsdelete(?:64)?(?:\.exe)?\b`, String.raw`\s[-\/][zc]\b|${ROOT}`, PART),
