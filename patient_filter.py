@@ -1170,18 +1170,25 @@ def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[in
 
 
 # A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
-# long as at least six digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
-_DOSE_AFTER_RE = re.compile(r'(?:[ ,][0-9]{3})*(?:[.,][0-9]+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?[0-9]+(?:\.[0-9]+)?[ ]?m?c?g)(?![A-Za-z])', re.I)
-_DOSE_TAIL_RE = re.compile(r'[ \t\u00a0/-]+[0-9]{1,4}(?:[ ,][0-9]{3})*\Z')
+# long as at least five digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+_DOSE_AFTER_RE = re.compile(r'(?:[ ,]000)?(?:[.,][0-9]+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?[0-9]+(?:\.[0-9]+)?[ ]?m?c?g)(?![A-Za-z])', re.I)
+_DOSE_TAIL_RE = re.compile(r'[ \t\u00a0]+(?:[-\u2013][ \t\u00a0]+)?[0-9]{1,4}(?:[ ,]000)?\Z')
+# "123456 7 500 units" could be 7 500 units or the end of the number and 500 units. Mask it all, so that
+# part of a figure never stands as if it were the dose.
+_UNITS_REST_RE = re.compile(r'[ ,\u00a0][0-9]{3}[ \t\u00a0]*(?:units?|iu)(?![A-Za-z])', re.I)
+_UNCLEAR_TAIL_RE = re.compile(r'(?:^|[^0-9])[0-9]{1,3}[ \t\u00a0]+(?!000)[0-9]{3}\Z')
 
 
 def _without_doses(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for start, end in spans:
-        value = text[start:end]
-        tail = _DOSE_TAIL_RE.search(value) if _DOSE_AFTER_RE.match(text[end:end + 40]) else None
-        if tail and len(re.findall(r'[0-9]', value[:tail.start()])) >= 6:
+        value, after = text[start:end], text[end:end + 40]
+        tail = _DOSE_TAIL_RE.search(value) if _DOSE_AFTER_RE.match(after) and not _UNCLEAR_TAIL_RE.search(value) else None
+        if tail and len(re.findall(r'[0-9]', value[:tail.start()])) >= 5:
             end = start + tail.start()
+        elif re.search(r'(?:^|[^0-9])[0-9]{1,3}\Z', value):
+            rest = _UNITS_REST_RE.match(after)
+            end += len(rest.group(0)) if rest else 0
         out.append((start, end))
     return out
 

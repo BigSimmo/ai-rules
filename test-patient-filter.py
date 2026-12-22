@@ -1005,6 +1005,16 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
             self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
 
+    def test_no_digit_of_the_number_shows_beside_a_dose(self):
+        for text, want in [
+            ("Patient: Jane Citizen, MRN 123456-78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 7 500 units", "[PATIENT_REDACTED], [PATIENT_REDACTED]"),
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], want)
+
     def test_surnames_that_look_like_dose_words_stay_masked(self):
         for text in [
             "Patient: Jane Im, UMRN A1234567",

@@ -943,16 +943,21 @@ function withoutMedicines(text, spans) {
 }
 
 // A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
-// long as at least six digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
-const DOSE_AFTER_RE = /^(?:[ ,]\d{3})*(?:[.,]\d+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?\d+(?:\.\d+)?[ ]?m?c?g)(?![A-Za-z])/i;
-const DOSE_TAIL_RE = /[ \t\u00a0/-]+\d{1,4}(?:[ ,]\d{3})*$/;
+// long as at least five digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+const DOSE_AFTER_RE = /^(?:[ ,]000)?(?:[.,]\d+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?\d+(?:\.\d+)?[ ]?m?c?g)(?![A-Za-z])/i;
+const DOSE_TAIL_RE = /[ \t\u00a0]+(?:[-\u2013][ \t\u00a0]+)?\d{1,4}(?:[ ,]000)?$/;
+// "123456 7 500 units" could be 7 500 units or the end of the number and 500 units. Mask it all, so that
+// part of a figure never stands as if it were the dose.
+const UNITS_REST_RE = /^[ ,\u00a0]\d{3}[ \t\u00a0]*(?:units?|iu)(?![A-Za-z])/i;
+const UNCLEAR_TAIL_RE = /(?:^|\D)\d{1,3}[ \t\u00a0]+(?!000)\d{3}$/;
 function withoutDoses(text, spans) {
   return spans.map(([start, end]) => {
-    if (!DOSE_AFTER_RE.test(text.slice(end, end + 40))) return [start, end];
+    const after = text.slice(end, end + 40);
     const value = text.slice(start, end);
-    const tail = DOSE_TAIL_RE.exec(value);
-    if (!tail || value.slice(0, tail.index).replace(/\D/g, '').length < 6) return [start, end];
-    return [start, start + tail.index];
+    const tail = DOSE_AFTER_RE.test(after) && !UNCLEAR_TAIL_RE.test(value) ? DOSE_TAIL_RE.exec(value) : null;
+    if (tail && value.slice(0, tail.index).replace(/\D/g, '').length >= 5) return [start, start + tail.index];
+    const rest = /(?:^|\D)\d{1,3}$/.test(value) ? UNITS_REST_RE.exec(after) : null;
+    return [start, rest ? end + rest[0].length : end];
   });
 }
 

@@ -972,6 +972,14 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
     assert.equal(redactPatientData('Medicare 2345 67890 1 5 mg', { tier }).text, '[PATIENT_REDACTED] 5 mg');
     assert.equal(redactPatientData('Medicare 2345678901/2', { tier }).text, '[PATIENT_REDACTED]');
   }
+  // No digit of the number shows, and an unclear figure is never cut into a wrong dose.
+  for (const [text, want] of [
+    ["Patient: Jane Citizen, MRN 123456-78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"],
+    ["Patient: Jane Citizen, MRN 123456 78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"],
+    ["Patient: Jane Citizen, MRN 123456 7 500 units", "[PATIENT_REDACTED], [PATIENT_REDACTED]"],
+  ]) {
+    for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(redactPatientData(text, { tier }).text, want);
+  }
   // Surnames that look like a dose word stay masked.
   for (const text of [
     "Patient: Jane Im, UMRN A1234567",
