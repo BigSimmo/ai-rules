@@ -1106,7 +1106,8 @@ def _host_mail_flag(payload: dict) -> bool:
 def _host_privacy_signal(payload: dict, client: str) -> bool:
     return (
         # Grok has no reliable binding between a host-only flag and a delayed reply.
-        (client == 'grok' and _host_mail_flag(payload))
+        # A Grok chat that used a work mail tool stays unsaved, because its later replies can repeat the mail.
+        (client == 'grok' and (_host_mail_flag(payload) or _antigravity_step_has_patient_mail_tool(payload)))
         or os.environ.get('SUPERMEMORY_DISABLED') == '1'
         or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
         or any(payload.get(k) is True for k in (
@@ -1980,10 +1981,6 @@ def _handle_stop_grok(payload: dict) -> dict:
     if _host_privacy_signal(payload, 'grok'):
         temporary(payload, 'grok')
         return {}
-    reason = str(payload.get('reason') or '').strip()
-    if reason and reason != 'end_turn':
-        return {}
-
     sid = get_session_id(payload)
     # A transcript alone cannot reveal an earlier event-only private flag.
     if sid == 'default':
@@ -1992,8 +1989,19 @@ def _handle_stop_grok(payload: dict) -> dict:
     if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
         return {}
 
-    dry_run = os.environ.get('SUPERMEMORY_DRY_RUN') == '1'
+    # Check every Stop, also an interrupted one: a later transcript may have been shortened.
     transcript_path = _find_transcript_path(payload, sid)
+    mail_use = _work_mail_use(transcript_path, 'grok') if transcript_path is not None else ''
+    if mail_use:
+        if mail_use == 'mail':
+            _mark_private_session(sid, state_dir, 'grok')
+        log_event('Stop', sid, payload, status=f'work_mail_{mail_use}')
+        return {}
+    reason = str(payload.get('reason') or '').strip()
+    if reason and reason != 'end_turn':
+        return {}
+
+    dry_run = os.environ.get('SUPERMEMORY_DRY_RUN') == '1'
     pending_exists = slot_path_for(sid, 'pending_user', state_dir).is_file()
     fallback_msg = str(payload.get('lastAssistantMessage') or payload.get('last_assistant_message') or '').strip()
 
@@ -2259,7 +2267,7 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail)',
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:search[ _-]?everywhere|outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail|(?<![a-z])mail[_-])',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
@@ -2311,6 +2319,11 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
                     if (_ANTIGRAVITY_PATIENT_TOOL_RE.search(alias)
                             and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(alias)):
                         return True
+        # One wrapper call can run several named tools.
+        batch = args.get('tools') if isinstance(args, dict) else None
+        if any(isinstance(item, dict) and _ANTIGRAVITY_PATIENT_TOOL_RE.search(str(item.get('tool_slug') or item.get('name') or ''))
+               for item in (batch if isinstance(batch, list) else [])):
+            return True
         primary_tool = tool or tc_name
         if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
@@ -2321,6 +2334,72 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
 
 
 _ANTIGRAVITY_PATIENT_MAIL_TEXT = re.compile(r'\bpatient[ _-]+(?:e[ _-]?)?mails?\b', re.I)
+
+
+_HELPER_TOOL_RE = re.compile(r'(?:^|__)(?:invoke|spawn|start|launch)_subagent$', re.I)
+_CHAT_ID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I)
+
+
+def _chat_rows(path: pathlib.Path) -> list[dict]:
+    rows = []
+    with path.open(encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def _helper_transcript(path: pathlib.Path, chat_id: str, client: str) -> pathlib.Path | None:
+    if client == 'grok':
+        found = next(iter(GROK_SESSIONS_ROOT.glob(f'*/{chat_id}/chat_history.jsonl')), None)
+    else:
+        found = path.parents[3] / chat_id / '.system_generated' / 'logs' / path.name if len(path.parents) > 3 else None
+    return found if found is not None and found.is_file() else None
+
+
+def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
+    """Return 'mail' once the chat or one of its helpers called a work mail tool, 'unknown' when that cannot be checked, else ''.
+
+    Later turns can repeat the mail, so callers leave the whole chat unsaved.
+    """
+    seen = seen if seen is not None else set()
+    seen.add(path)
+    try:
+        rows = _chat_rows(path)
+        cut = {row.get('step_index') for row in rows
+               if any(key in _ANTIGRAVITY_TOOL_FIELDS for key in row.get('truncated_fields') or [])}
+        full = {}
+        if cut:
+            full_path = path.with_name('transcript_full.jsonl')
+            full = {row.get('step_index'): row for row in _chat_rows(full_path)} if full_path.is_file() else {}
+    except OSError:
+        return 'unknown'
+    result = 'unknown' if cut - full.keys() else ''
+    for number, row in enumerate(rows):
+        row = full.get(row.get('step_index'), row) if row.get('step_index') in cut else row
+        if _antigravity_step_has_patient_mail_tool(row):
+            return 'mail'
+        calls = row.get('tool_calls')
+        started = sum(1 for call in calls if isinstance(call, dict) and _HELPER_TOOL_RE.search(
+            str(call.get('name') or (call.get('function') or {}).get('name') or ''))) if isinstance(calls, list) else 0
+        if not started:
+            continue
+        # The rows just after the call name the helper's own chat record.
+        named = dict.fromkeys(_CHAT_ID_RE.findall(json.dumps(rows[number + 1:number + 3 + started])))
+        helpers = [found for found in (_helper_transcript(path, chat_id, client) for chat_id in named)
+                   if found is not None and found != path]
+        if len(helpers) < started:
+            result = 'unknown'
+        for helper in helpers:
+            used = _work_mail_use(helper, client, seen) if helper not in seen else ''
+            if used == 'mail':
+                return 'mail'
+            result = used or result
+    return result
 
 
 def _antigravity_patient_mail_text(value: object) -> bool:
@@ -2434,6 +2513,12 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
     transcript_path = pathlib.Path(raw_path)
     if not transcript_path.is_file():
+        return {}
+    mail_use = _work_mail_use(transcript_path, 'antigravity')
+    if mail_use:
+        for sid in states if mail_use == 'mail' else ():
+            _mark_private_session(sid, state_dir, 'antigravity')
+        log_event('Stop', conv_id, payload, status=f'work_mail_{mail_use}')
         return {}
 
     full_map: dict[int, str] | None = None
