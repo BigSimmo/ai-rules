@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "37819ce8c3dfb876f4be3cbdb158a01e44798aed719188245983273c10ab5d06",
-    "core_sha256": "fc5e636d17410066766e2ea450f330106cc24222e788d61842c31269ffbe8cbc",
+    "sha256": "eb8c19ba7a3e517f006ab4266d325cbe1fa85ea3614eb5d8986738a0cf4a3fa9",
+    "core_sha256": "d2faa683febc9754b895b30ff42bd252c01aa2d56bfca4bb08252565688fafcc",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "907b38ea74dfbe3fd940728169e2461888a94657267b5be771426fe8255c53d0",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "37819ce8c3dfb876f4be3cbdb158a01e44798aed719188245983273c10ab5d06"
+      "sha256": "eb8c19ba7a3e517f006ab4266d325cbe1fa85ea3614eb5d8986738a0cf4a3fa9"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
-      "sha256": "37192f2b5e17ca61671d28e48aa2c1eb551a716932e0b591e49c5fe6e8384fdd"
+      "sha256": "641c5973b9abd1c52bb8b5749720650b2114ddb41bd117c6d190edc4ec993ea5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "fc5e636d17410066766e2ea450f330106cc24222e788d61842c31269ffbe8cbc"
+      "sha256": "d2faa683febc9754b895b30ff42bd252c01aa2d56bfca4bb08252565688fafcc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "993232c92d87afd08724459df41b99c6f1c0ca1d6869d4579343b834d6d91b4f"
+      "sha256": "74870ccd02462c34018789dd18e7183c07c17c0cc8eba7792fc5703f0cbb7469"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "73d2c8271c89c05a2a4bea559362b68d134d9b2f4799d7d04611231e00072928"
+      "sha256": "8025c1ccbc33dfbbda51d7f0e86014bb6c54f76cb3013fb7696260d41c11c94a"
     }
   ],
   "loading_gaps": [
@@ -1507,16 +1507,16 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-22T10:35:36Z",
-    "reviewed": "Run/pause/resume permission and permissions-for-all-agents rule (Josh 22 Dec 18:33 AWST), prepared by Claude; independent review pending on PR",
+    "utc": "2026-12-22T10:48:55Z",
+    "reviewed": "Runs/pause/resume, permissions-for-all and reversible-work rules (Josh 22 Dec 18:33 and 18:47 AWST), prepared by Claude; independent review pending on PR 789",
     "recorded_changes": [
-      "source_master.sha256: d419f2a4e2ee -> 37819ce8c3df",
-      "source_master.core_sha256: 36c51a851c55 -> fc5e636d1741",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: d419f2a4e2ee -> 37819ce8c3df",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 2984df6cb75c -> 37192f2b5e17",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 36c51a851c55 -> fc5e636d1741",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 689365cbbc75 -> 993232c92d87",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 0ee1a1950c39 -> 73d2c8271c89"
+      "source_master.sha256: 37819ce8c3df -> eb8c19ba7a3e",
+      "source_master.core_sha256: fc5e636d1741 -> d2faa683febc",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 37819ce8c3df -> eb8c19ba7a3e",
+      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 37192f2b5e17 -> 641c5973b9ab",
+      "C:\\Users\\joshs\\ai-rules\\core.md: fc5e636d1741 -> d2faa683febc",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 993232c92d87 -> 74870ccd0246",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 73d2c8271c89 -> 8025c1ccbc33"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
