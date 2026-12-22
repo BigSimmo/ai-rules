@@ -998,23 +998,105 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
 
 
 # A label word joined to the next word by a tight hyphen is usually one ordinary word ("re-add file", "patient-number
-# filter adapters"), so it is only a broad name guess: a short commit id (lower-case a-f then 7 digits) beside it is not a
-# UMRN. A labelled UMRN/MRN/URN or any other bare id beside it still counts (josh, 22 Dec 2026).
-_PAPERCLIP_COMPOUND_RE = re.compile(
+# filter adapters"). It is skipped only when every word it captures is on this list of ordinary technical words, no two
+# neighbouring words around it or beside a short commit id are missing from the list, and the number is shaped like a
+# commit id (lower-case a-f then 7 digits). An unknown pair may be a name, so it still counts. Never add a word that is
+# also a first name or surname (josh, 22 Dec 2026).
+_TECHNICAL_WORDS = frozenset((
+    'a above account across action active actor adapter adapters add added admin after afterwards again against agent '
+    'agents ai alert alerts all already also an and any api app appdata applied apply approval approve approved '
+    'approves approving apps archived are as at audit auth auto automatic back backup backups bak batch be been '
+    'before behind blocked blocks board both boundary box broker browser build bundle but by bytes cache called can '
+    'canary card change changed changes check checked checkout checks clean cleared clears client closed cloud cmd '
+    'code comment comments commit commits component config confirmed confirms connector copies copy created cron '
+    'current daily dashboard data database date db default delete deleted deploy deployed desktop detached details '
+    'did direct disabled dist doc docs does done down draft drafts each edge edit edits elevated empty enabled '
+    'entries entry env error errors estate every excluded existing fail failed false fields file files filter filters '
+    'fix fixed fixes flag folder for found fresh from full gateway get git github guard guards had handler has hash '
+    'hashes have head heal health hooks hosted hub id ids if import in include included includes index install '
+    'installed instead into is issue it item items its job jobs js json jsonl kept launch ledger level library lifts '
+    'line lines links list live local log logged logs mail main manifest matching mcp md memory menu merge merged '
+    'message messages mib missing mjs mode monitor moved moves name names needed never new next no node not note '
+    'notes notion now number numbers of off ok old on once one only open opens or other output pages patch path paths '
+    'pc pending perf performance permission permissions phi phone pid plan please plugin plugins policy pr private '
+    'process prompt proof proxy pruned ps public py queue readme record records ref refs rejoins release remote '
+    'remove removed removes rendering repo report reports request resolved restart restarted restore restored result '
+    'results returns revert review reviewed rollback route routes rows rules run running runs same save saved scan '
+    'schedule scheduled scheduler scope script scripted scripts search secret secrets section send server service '
+    'services session sessions set settings sh sha shared should skill skills snapshots so source sources spec sql '
+    'staged stale start started startup state status stays still stop stopped store summary supersedes swarm sync '
+    'system table task tasks template test tests text than that the their them then these they thread threads time '
+    'timeout tmp to token tokens toml tool tools touched tray ts two type unchanged under undo until untouched up '
+    'update updated updates upload url use used user users using validated value vendor verified version via view was '
+    'watchdog wave were when where which while windows with without work worker workflow working wrapper write xml '
+    'yaml yes yml zip zt'
+).split(' '))
+_COMPOUND_WORD_RE = re.compile(
     r"(?:[Rr]e-(?:add|appl|arm|authenticat|authoris|authoriz|bas|boot|build|check|clon|connect|creat|deploy|download|enabl|export|fetch|generat|import|index|install|issu|load|merg|open|pair|post|prob|pull|push|queu|read|register|releas|request|resolv|review|run|scan|send|stag|start|sync|test|tri|try|upload|us|validat|vendor|verif)(?:e|ed|es|s|y|ied|ies|ing|ning|ation)?"
-    r"|(?:[Pp]atient|[Cc]lient|[Nn]ame)-(?:and-number|data|detail|details|facing|filter|identifiable|level|number|numbers|record|records|safety|specific))(?![A-Za-z\u00c0-\u024f'’-])"
+    r"|(?:[Pp]atient|[Cc]lient|[Nn]ame)-(?:and-number|data|detail|details|facing|filter|identifiable|level|number|numbers|record|records|safety|side(?= rendering)|specific))(?![A-Za-z\u00c0-\u024f'’-])"
 )
+_NOTE_WORD_RE = re.compile(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*")
+# The first group of an ordinary UUID is not a commit id.
+_COMMIT_ID_RE = re.compile(
+    r'(?<![A-Za-z0-9])[a-f][0-9]{7}(?![A-Za-z0-9])'
+    r'(?!-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})'
+)
+# "DevDriveVHDX", "DODownloadMode": code identifiers. "McDonald" and "O'Brien" do not match.
+_CODE_IDENTIFIER_RE = re.compile(
+    r'[A-Za-z]*[a-z][A-Z][A-Za-z]*[a-z][A-Z][A-Za-z]*|[A-Z]{2,}[a-z]+[A-Z][A-Za-z]*'
+)
+_COMPOUND_CONTEXT_CHARS = 80
+_HEX_ID_RE = re.compile(r'(?<![A-Za-z0-9])(?=[a-f]*[0-9])[0-9a-f]{6,}(?![A-Za-z0-9])')
+
+
+def _note_words(text: str) -> list[str]:
+    """The words of a slice, leaving out the letters inside hex ids such as fd4203c8."""
+    return _NOTE_WORD_RE.findall(_HEX_ID_RE.sub(' ', text))
+
+
+def _is_technical_word(word: str) -> bool:
+    return word.lower() in _TECHNICAL_WORDS or _CODE_IDENTIFIER_RE.fullmatch(word) is not None
+
+
+def _has_unknown_pair(words: list[str]) -> bool:
+    return any(not _is_technical_word(a) and not _is_technical_word(b) for a, b in zip(words, words[1:]))
+
+
+def _has_namelike_pair_beside_commit_id(text: str) -> bool:
+    """True when two neighbouring words directly before or after a commit-shaped id are not ordinary technical words."""
+    for m in _COMMIT_ID_RE.finditer(text):
+        before = _note_words(text[max(0, m.start() - 60):m.start()])
+        after = _note_words(text[m.end():m.end() + 60])
+        if _has_unknown_pair(before[-2:]) or _has_unknown_pair(after[:2]):
+            return True
+    return False
+
+
+def _is_technical_compound(text: str, label: str, index: int) -> bool:
+    """`label` is the whole label match ("re-add file"), found at `index` in `text`."""
+    compound = _COMPOUND_WORD_RE.match(label)
+    if not compound:
+        return False
+    if any(not _is_technical_word(w) for w in _note_words(label[compound.end():])):
+        return False
+    before = _note_words(text[max(0, index - _COMPOUND_CONTEXT_CHARS):index])
+    after = _note_words(text[index + compound.end():index + len(label) + _COMPOUND_CONTEXT_CHARS])
+    return not _has_unknown_pair(before) and not _has_unknown_pair(after)
 
 
 def _paperclip_lower_label_spans(
     text: str, compounds: list[tuple[int, int]] | None = None
 ) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
+    beside_id: bool | None = None
     for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
         lead = re.split(r'[ \t]+', m.group(1))[:2]
         # Only two leading words that are neither stoplisted nor identifier labels count as a name.
         if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
-            if compounds is not None and _PAPERCLIP_COMPOUND_RE.match(m.group(0)):
+            technical = compounds is not None and _is_technical_compound(text, m.group(0), m.start())
+            if technical and beside_id is None:
+                beside_id = _has_namelike_pair_beside_commit_id(text)
+            if technical and not beside_id:
                 compounds.append((m.start(1), m.end(1)))
             else:
                 spans.append((m.start(1), m.end(1)))

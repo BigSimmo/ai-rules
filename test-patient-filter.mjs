@@ -464,6 +464,7 @@ check('a hyphenated word beside a short commit id is not a labelled patient name
     're-verified both hashes at c1234567',
     'Re-installing watchdog hooks after d5475172 fixed the lock',
     'patient-number filter adapters a6729040 are live',
+    'Broker a2141658 approved the edit; please re-add file permissions afterwards.',
     'client-facing pages moved in b1234567',
   ]) {
     for (const tier of ['store_send', 'paperclip_write']) assert.equal(checkPatientData(text, { tier }).blocked, false, text);
@@ -471,6 +472,12 @@ check('a hyphenated word beside a short commit id is not a labelled patient name
   for (const text of [
     're-verified both hashes A1234567',
     're-verified both hashes, MRN 1234567',
+    're-registered jane citizen a1234567',
+    'patient-data jane citizen a1234567',
+    'a1234567 re-registered jane citizen',
+    'a1234567 re-uploaded scan for jane citizen',
+    'jane citizen a1234567 re-uploaded scan',
+    're-uploaded scan, citizen, jane, a1234567',
     're-jane citizen a1234567',
     'patient-jane citizen a1234567',
     'name-jane citizen a1234567',
