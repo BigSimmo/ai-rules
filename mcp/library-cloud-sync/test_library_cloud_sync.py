@@ -1666,6 +1666,76 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
         self.assertEqual(len(state_after["items"]), 3)
 
+    def test_all_present_label_columns_inspected_across_catalogue_router_and_chunks(self):
+        import sqlite3
+        B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
+        root = self.base / "multi_col"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, bucket TEXT, phi_flags INTEGER, phi_count INTEGER)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
+        rows = [
+            ("ok_b1", "Ok", B1, B1, 0, 0),
+            ("b1_and_b3", "ClashB3", B1, B3, 0, 0),
+            ("b1_and_b2", "ClashB2", B1, B2, 0, 0),
+            ("phi_clash", "PhiClash", B1, B1, 0, 1),
+            ("held_clash", "HeldClash", B1, B1, 0, 0),
+            ("router_clash", "RouterClash", B1, B1, 0, 0),
+            ("chunk_clash", "ChunkClash", B1, B1, 0, 0),
+        ]
+        for did, title, pb, bk, pf, pc in rows:
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (did, title, pb, bk, pf, pc))
+            con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_0", did, 0, CLEAN + did))
+        con.commit()
+        con.close()
+        cfg = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
+                            "allowed_buckets": [B1, B2]}]}
+        # Seed held_clash as previously uploaded clean B1.
+        state = {"items": {}}
+        con = sqlite3.connect(db)
+        con.execute("DELETE FROM documents WHERE doc_id != 'held_clash'")
+        con.commit()
+        con.close()
+        state, _ = self._run_real(cfg, route="private", state=state, apply=True)
+        # Re-insert all rows, now with held_clash carrying conflicting bucket=B3!
+        con = sqlite3.connect(db)
+        con.execute("DELETE FROM documents")
+        for did, title, pb, bk, pf, pc in rows:
+            if did == "held_clash":
+                bk = B3
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)", (did, title, pb, bk, pf, pc))
+        con.commit()
+        con.close()
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "router_clash", "privacy_bucket": B1, "bucket": B3, "phi_flags": 0},
+        ]}), encoding="utf-8")
+        try:
+            import pyarrow as pa, pyarrow.parquet as pq
+            pq.write_table(pa.table({
+                "doc_id": ["chunk_clash"], "privacy_bucket": [B1], "bucket": [B3], "phi_flags": [0],
+            }), root / "guidelines_chunks.parquet")
+            has_pq = True
+        except ImportError:
+            has_pq = False
+        hold = self.base / "hold-multi.txt"
+        hold.write_text("held_clash\n", encoding="utf-8")
+        cfg["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
+        expected_ok = ["ok_b1"] if has_pq else ["chunk_clash", "ok_b1"]
+        self.assertEqual(sorted(r.admissions), expected_ok)
+        self.assertIn("b1_and_b3", r.refused_origins)
+        self.assertIn("router_clash", r.refused_origins)
+        if has_pq:
+            self.assertIn("chunk_clash", r.refused_origins)
+        self.assertIn("b1_and_b2", r.guarded_origins)
+        self.assertIn("phi_clash", r.guarded_origins)
+        self.assertEqual(r.held_label_changes, 1)
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(sorted(v["origin"] for v in state_after["items"].values()), sorted(["held_clash", *expected_ok]))
+
 
 if __name__ == "__main__":
     unittest.main()

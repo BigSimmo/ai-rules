@@ -245,6 +245,11 @@ def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
     return out
 
 
+def _pick_all(cols: list[str], names: list[str]) -> list[str]:
+    want = {n.lower() for n in names}
+    return [c for c in cols if c.lower() in want]
+
+
 def _pick(cols: list[str], names: list[str]) -> str | None:
     low = {c.lower(): c for c in cols}
     for n in names:
@@ -421,14 +426,25 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
         if has_phi:
             ph.append(phi)
 
-    d_bucket, d_phi = _pick(dcols, BUCKET_NAMES), _pick(dcols, PHI_NAMES)
-    if d_id and (d_bucket or d_phi):
-        sel = f"SELECT {d_id}, {d_bucket or 'NULL'}, {d_phi or 'NULL'} FROM documents"
-        for did, bucket, phi in con.execute(sel):
-            if d_bucket:
-                add(did, bucket, phi, bool(d_phi))
-            else:
-                labels.setdefault(str(did), (set(), []))[1].append(phi)
+    bucket_names_low = {n.lower() for n in BUCKET_NAMES}
+    phi_names_low = {n.lower() for n in PHI_NAMES}
+
+    d_buckets, d_phis = _pick_all(dcols, BUCKET_NAMES), _pick_all(dcols, PHI_NAMES)
+    if d_id and (d_buckets or d_phis):
+        sel_cols = [d_id, *d_buckets, *d_phis]
+        sel = f"SELECT {', '.join(sel_cols)} FROM documents"
+        nb = len(d_buckets)
+        for row in con.execute(sel):
+            did = row[0]
+            if did is None:
+                continue
+            b_vals = row[1:1 + nb]
+            p_vals = row[1 + nb:]
+            b, ph = labels.setdefault(str(did), (set(), []))
+            for bv in b_vals:
+                b.add(str(bv or "").strip())
+            for pv in p_vals:
+                ph.append(pv)
         used.append("catalogue")
 
     router = root / src.get("router", "guidelines_router.json")
@@ -438,13 +454,16 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
         for doc in docs:
             if not isinstance(doc, dict):
                 continue
-            bk = next((k for k in BUCKET_NAMES if k in doc), None)
-            pk = next((k for k in PHI_NAMES if k in doc), None)
+            bks = [k for k in doc if k.lower() in bucket_names_low]
+            pks = [k for k in doc if k.lower() in phi_names_low]
             did = doc.get("doc_id")
-            if bk:
-                add(did, doc.get(bk), doc.get(pk) if pk else None, bool(pk))
-            elif pk and did is not None:
-                labels.setdefault(str(did), (set(), []))[1].append(doc.get(pk))
+            if did is None or not (bks or pks):
+                continue
+            b, ph = labels.setdefault(str(did), (set(), []))
+            for bk in bks:
+                b.add(str(doc.get(bk) or "").strip())
+            for pk in pks:
+                ph.append(doc.get(pk))
         used.append("router")
 
     # Per-document scan manifests written by the clinical pipeline (the same records the RAG's HTTP guard checks).
@@ -469,13 +488,18 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
                 if did is not None:
                     add(did, "", None, True)
                 continue
-            phi = rec.get("phi_flags") if "phi_flags" in rec else None
+            bks = [k for k in rec if k.lower() in bucket_names_low]
+            pks = [k for k in rec if k.lower() in phi_names_low]
+            b, ph = labels.setdefault(str(did), (set(), []))
+            for bk in bks:
+                b.add(str(rec.get(bk) or "").strip())
             if rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False:
-                phi = 1
-            if "privacy_bucket" in rec:
-                add(did, rec.get("privacy_bucket"), phi, True)
-            else:
-                labels.setdefault(str(did), (set(), []))[1].append(phi)
+                ph.append(1)
+            if pks:
+                for pk in pks:
+                    ph.append(rec.get(pk))
+            elif not (rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False):
+                ph.append(None)
         used.append(lf["path"])
 
     chunks = root / src.get("chunks", "guidelines_chunks.parquet")
@@ -486,20 +510,24 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
             raise FailClosed("Clinical chunk store needs pyarrow to check privacy labels: pip install pyarrow")
         pf = pq.ParquetFile(str(_io(chunks)))
         names = list(pf.schema_arrow.names)
-        c_id, c_bucket, c_phi = _pick(names, ["doc_id", "document_id"]), _pick(names, BUCKET_NAMES), _pick(names, PHI_NAMES)
-        if not c_id or not (c_bucket or c_phi):
+        c_id = _pick(names, ["doc_id", "document_id"])
+        c_buckets, c_phis = _pick_all(names, BUCKET_NAMES), _pick_all(names, PHI_NAMES)
+        if not c_id or not (c_buckets or c_phis):
             raise FailClosed("Clinical chunk store layout not recognised. columns: " + ", ".join(names))
-        want = [c for c in (c_id, c_bucket, c_phi) if c]
+        want = [c_id, *c_buckets, *c_phis]
         for batch in pf.iter_batches(columns=want, batch_size=65536):
             cols = batch.to_pydict()
             ids = cols[c_id]
-            bks = cols.get(c_bucket) if c_bucket else None
-            phs = cols.get(c_phi) if c_phi else None
+            b_cols = [cols[c] for c in c_buckets]
+            p_cols = [cols[c] for c in c_phis]
             for i, did in enumerate(ids):
-                if bks is not None:
-                    add(did, bks[i], phs[i] if phs is not None else None, phs is not None)
-                elif did is not None:
-                    labels.setdefault(str(did), (set(), []))[1].append(phs[i])
+                if did is None:
+                    continue
+                b, ph = labels.setdefault(str(did), (set(), []))
+                for bc in b_cols:
+                    b.add(str(bc[i] or "").strip())
+                for pc in p_cols:
+                    ph.append(pc[i])
         used.append("chunks")
     return labels, used
 
