@@ -607,5 +607,92 @@ class Tests(unittest.TestCase):
         # An inconclusive compare for any cited sha (here "d"*40 raises) disables carry-over, it never drops a hold.
         self.assertEqual(aam.same_diff_heads(head, "base", [old, "d" * 40], compare), [])
 
+    def test_review_cap_only_reviewer_safety_blocks(self):
+        """JOSA-1658: from round 3, only a reviewer's safety mark blocks. Exact-head approval still required."""
+        body = "AUTHOR-AGENT: claude-cli"
+        files = ["core.md"]
+        follow = comment("FOLLOW-UP: JOSA-1658", login="BigSimmo")
+        prior = comment(f"REVIEW: CHANGES {SHA}\nREVIEWER: codex", login="round-one")
+        second = comment(f"REVIEW: CHANGES {SHA}\nwording\nREVIEWER: codex", login="round-one")
+        nit = comment(f"REVIEW: CHANGES {SHA}\nnaming\nREVIEWER: grokbot", login="reviewer-bot")
+        approve = comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-duet", login="approver")
+        st = {"statuses": []}
+
+        def decision(comments, files=files, head=None, same=(), reviews=(), checks=GREEN, body=body):
+            this = pr(body=body) if head is None else pr(body=body, head={"sha": head, "repo": REPO})
+            return aam.decide(this, files, comments, checks, st, same, reviews)
+
+        # Still inside two rounds: a non-safety finding blocks even with an approval and a follow-up.
+        self.assertEqual(decision([nit, approve, follow])[0], "skip")
+
+        capped = [prior, second, nit, approve, follow]
+        self.assertEqual(decision(capped), ("merge", "REVIEW: APPROVE"))
+        missing_follow, why = decision([prior, second, nit, approve])
+        self.assertEqual(missing_follow, "skip")
+        self.assertIn("FOLLOW-UP", why)
+        # The author must record it. A reviewer's line, on either login, does not.
+        self.assertEqual(decision([prior, second, nit, approve,
+                                   comment("FOLLOW-UP: JOSA-1658\nREVIEWER: grokbot", login="reviewer-bot")])[0], "skip")
+        self.assertEqual(decision([prior, second, nit, approve,
+                                   comment("FOLLOW-UP: JOSA-1658\nREVIEWER: grokbot", login="BigSimmo")])[0], "skip")
+        self.assertEqual(decision([prior, second, nit, approve, comment("FOLLOW-UP: tomorrow", login="BigSimmo")])[0], "skip")
+        linked = body + "\nFOLLOW-UP: https://github.com/BigSimmo/ai-rules/issues/774\n"
+        self.assertEqual(decision([prior, second, nit, approve], body=linked)[0], "merge")
+        # No exact-head approval: the finding does not merge on the follow-up alone.
+        self.assertIn("exact head", decision([prior, second, nit, follow])[1])
+
+        # A reviewer-marked safety hole stays blocked. The author's own label does not.
+        for mark in ("SAFETY: estop", "SAFETY: phi", "SAFETY: patient", "SAFETY: secret", "SAFETY: key",
+                     "SAFETY: approval", "SAFETY: identity", "SAFETY: top", "SAFETY: typo", "RISK: top"):
+            marked = comment(f"REVIEW: CHANGES {SHA}\n{mark}\nREVIEWER: grokbot", login="reviewer-bot")
+            blocked, why = decision([prior, second, marked, approve, follow])
+            self.assertEqual(blocked, "skip", mark)
+            self.assertIn("safety hole", why, mark)
+        author_safety = comment(
+            f"REVIEW: CHANGES {SHA}\nSAFETY: estop\nSAFETY: phi\nRISK: top\nREVIEWER: claude-cli",
+            login="BigSimmo")
+        cleared = comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: codex", login="round-one")
+        self.assertEqual(decision([prior, cleared, author_safety, follow]), ("merge", "REVIEW: APPROVE"))
+        # Mentioning the word in prose is not a mark, and a SAFETY line on a different comment is not either.
+        prose = comment(f"REVIEW: CHANGES {SHA}\nI would not call this SAFETY: estop\nREVIEWER: grokbot",
+                        login="reviewer-bot")
+        aside = comment("SAFETY: estop\nREVIEWER: grokbot", login="reviewer-bot")
+        self.assertEqual(decision([prior, second, prose, aside, approve, follow])[0], "merge")
+        # The reviewer approving the same head later clears their own safety hold.
+        later = comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: grokbot", login="reviewer-bot")
+        safety = comment(f"REVIEW: CHANGES {SHA}\nSAFETY: estop\nREVIEWER: grokbot", login="reviewer-bot")
+        self.assertEqual(decision([prior, cleared, safety, later])[0], "merge")
+
+        # A new commit after round 2 still needs an approval of that head. The old approval does not carry the waiver.
+        new = "a" * 40
+        new_nit = comment(f"REVIEW: CHANGES {new}\nnaming\nREVIEWER: grokbot", login="reviewer-bot")
+        new_ok = comment(f"REVIEW: APPROVE {new}\nREVIEWER: claude-duet", login="approver")
+        self.assertEqual(decision([prior, second, new_nit, approve, follow], head=new)[0], "skip")
+        self.assertIn("exact head", decision([prior, second, new_nit, approve, follow], head=new, same=[SHA])[1])
+        self.assertEqual(decision([prior, second, new_nit, new_ok, follow], head=new), ("merge", "REVIEW: APPROVE"))
+        # A safety hold on the previous head still blocks when that diff carries over.
+        self.assertEqual(decision([prior, second, safety, new_ok, follow], head=new, same=[SHA])[0], "skip")
+
+        # These paths stay as strict as before.
+        red = [{"name": "root-budget", "status": "completed", "conclusion": "failure"}]
+        estop = ["scripts/estop.mjs", "patient-filter.mjs"]
+        self.assertEqual(decision(capped, files=estop), ("merge", "REVIEW: APPROVE"))
+        self.assertEqual(decision([prior, second, safety, approve, follow], files=estop)[0], "skip")
+        self.assertEqual(decision(capped, files=estop, checks=red)[0], "skip")
+        self.assertEqual(decision([prior, second, nit, comment(
+            f"REVIEW: APPROVE {SHA} once CI is green\nREVIEWER: claude-duet", login="approver"), follow])[0], "skip")
+        self.assertEqual(decision([prior, second, nit, comment(
+            f"REVIEW: APPROVE {SHA}\nREVIEWER: claude-cli", login="BigSimmo"), follow])[0], "skip")
+        me = dict(assoc="OWNER", login="BigSimmo")
+        over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the agent review on PR 9" (21 Dec 2026 20:40 AWST)', **me)
+        selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
+        self.assertEqual(decision([prior, second, nit, over, selfrev], files=estop)[0], "skip")
+        # A Codex review on its own commit counts as a round. Two verdicts plus one Codex review crosses the cap.
+        one = comment(f"REVIEW: CHANGES {SHA}\nnaming\nREVIEWER: grokbot", login="reviewer-bot")
+        codex = [{"user": {"login": aam.CODEX_BOT, "type": "Bot"}, "commit_id": "1" * 40}]
+        self.assertEqual(decision([one, approve, follow])[0], "skip")
+        self.assertEqual(decision([one, approve, follow], reviews=codex), ("merge", "REVIEW: APPROVE"))
+
+
 if __name__ == "__main__":
     unittest.main()
