@@ -33,9 +33,21 @@ CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "ope
 
 # Both run on ar._norm() text (NFKC/NFKD, casefolded, punctuation collapsed), so a curly apostrophe (don\u2019t) or
 # other punctuation cannot hide a negation. "n t" catches every contraction: don't, won't, can't, shouldn't...
-YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve[ds]?|approved|go ahead|go|do it|proceed|confirmed?|sure|please do)\b")
+BARE_YES_RE = re.compile(r"^(?:yes|yep|yeah|y|ok|okay|sure)$")
+YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|yes|yep|yeah|y|ok|okay|go ahead|go|do it|proceed|confirmed?|sure|please do"
+                    r"|please (?:merge|approve|go ahead|proceed))\b")
+SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
 NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later"
                    r"|maybe|unsure|undo)\b")
+CONDITIONAL_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|but not|not yet)\b")
+QUESTION_LEAD_RE = re.compile(r"^(?:should|shall|could|would|can|may|is|are|do|does|did|will|what|which|when|where|why|how)\b")
+QUOTE_RE = re.compile(
+    r"^\s*(?:>|\"|\u201c|'|\u2018)"
+    r"|\b(?:josh|he|she|they|owner|agent|user)\s+(?:said|wrote|replied|approved|quoted)\b"
+    r"|\"[^\"]{2,}\"|\u201c[^\u201d]{2,}\u201d",
+    re.I,
+)
+PR_NUM_RE = re.compile(r"\bpr[\s#-]*(\d+)\b", re.I)
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -82,6 +94,8 @@ class Pending:
     question: str
     asked_by: str             # agent that asked; may also be the agent taking the answer
     hard_line: Optional[str] = None
+    expires_at: str = ""
+    action_digest: str = ""
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -112,10 +126,24 @@ def hard_line_of(pending: Pending) -> Optional[str]:
     return None
 
 
+def _is_question(raw_text: str, norm_text: str) -> bool:
+    return "?" in (raw_text or "") or bool(QUESTION_LEAD_RE.match(norm_text))
+
+
+def _is_bare(text: str) -> bool:
+    t = (text or "").strip()
+    if not t or "?" in t or QUOTE_RE.search(t):
+        return False
+    return bool(BARE_YES_RE.fullmatch(ar._norm(t)))
+
+
 def _affirmative(text: str) -> bool:
     t = (text or "").strip()
     n = ar._norm(t)
-    return bool(n) and len(t) <= 400 and bool(YES_RE.match(n)) and not NO_RE.search(n)
+    if not n or len(t) > 400 or _is_question(t, n) or QUOTE_RE.search(t):
+        return False
+    cleaned = " ".join(SAFE_IDIOM_RE.sub(" ", n).split())
+    return bool(cleaned) and bool(YES_RE.match(cleaned)) and not NO_RE.search(cleaned) and not CONDITIONAL_RE.search(cleaned)
 
 
 # Prompt filler that never names an action (so "yes please confirm" cannot pass as explicit words).
@@ -125,12 +153,21 @@ make need needs like right today thanks thank yes yeah agree agreed fine good gr
 were been being does done doing able going happy request requested action step""".split())
 
 
+def _pr_nums(text: str) -> set[str]:
+    return {f"pr{m.group(1)}" for m in PR_NUM_RE.finditer(text or "")}
+
+
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in FILLER}
+    base = {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in FILLER}
+    return base | _pr_nums(text)
 
 
 def _names_the_action(text: str, pending: Pending) -> bool:
     """Typed words must name the action: the whole target or step, or two distinct content words of the question."""
+    said_prs = _pr_nums(text)
+    target_prs = _pr_nums(f"{pending.target} {pending.question}")
+    if said_prs and not (said_prs & target_prs):
+        return False
     said = _words(text)
     for whole in (pending.target, pending.step):
         parts = _words(whole)
@@ -140,7 +177,8 @@ def _names_the_action(text: str, pending: Pending) -> bool:
 
 
 def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[str]],
-                bot_ids: frozenset[str] = frozenset(), now: Optional[dt.datetime] = None) -> str:
+                bot_ids: frozenset[str] = frozenset(), now: Optional[dt.datetime] = None,
+                pending_count: int = 1, expected_digest: str = "") -> str:
     """Return the risk class ('low'|'hard_line') or raise Declined. Pure function; no side effects."""
     now = now or dt.datetime.now(dt.timezone.utc)
     if ev.channel not in CHANNELS:
@@ -174,6 +212,15 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("before-request", "message predates the request")
     if sent > now + ar.SKEW:
         raise Declined("bad-time", "sent in the future")
+    if pending.expires_at:
+        try:
+            exp = ar._t(pending.expires_at, "expires_at")
+        except ar.Refused as e:
+            raise Declined(e.code, "time")
+        if now > exp:
+            raise Declined("request-expired", "pending request expired")
+    if (pending.action_digest or expected_digest) and pending.action_digest != expected_digest:
+        raise Declined("request-changed", "action changed since request was asked")
     if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
         raise Declined("estop-josh-only")
@@ -182,10 +229,18 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("unknown-hard-line", hard)
     if not _affirmative(ev.text):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
+    direct_reply = bool(ev.reply_to and ev.reply_to == pending.request_id)
+    named = _names_the_action(ev.text, pending)
     if ev.is_tap and hard:
         raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
-    if hard and not _names_the_action(ev.text, pending):
+    if hard and not named:
         raise Declined("hard-line-needs-explicit-words", "a hard line must name the action")
+    if pending_count > 1 and not direct_reply and not named:
+        raise Declined("ambiguous-pending", "multiple requests waiting; reply directly or name the request")
+    if _is_bare(ev.text) and not direct_reply:
+        raise Declined("bare-without-reply", "bare ok/yes/sure requires a direct reply link")
+    if not direct_reply and not named:
+        raise Declined("not-linked-to-request", "reply directly to or name the request")
     return "hard_line" if hard else "low"
 
 
@@ -203,6 +258,9 @@ class RecordStore:
 
     def find(self, rec_id: str) -> Optional[dict]:
         return next((r for r in self._all() if r["id"] == rec_id), None)
+
+    def has_request(self, request_id: str) -> bool:
+        return bool(request_id) and any(r.get("request_id") == request_id for r in self._all())
 
     def add(self, rec: dict) -> None:
         with open(self.path, "a", encoding="utf-8") as fh:
@@ -235,14 +293,16 @@ class DeliveryFailed(Exception):
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
-                  now: Optional[dt.datetime] = None) -> dict[str, Any]:
+                  now: Optional[dt.datetime] = None, pending_count: int = 1,
+                  expected_digest: str = "") -> dict[str, Any]:
     """The one call an agent makes when the owner replies. Returns the signed record (new or the existing one).
 
     `taken_by` is the agent in the chat; it can equal `pending.asked_by` (he answers the agent that asked), but it
     never supplies the words: they come from `ev`. `sinks` write the record to Paperclip and the hub."""
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
-    risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
+    risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now,
+                       pending_count=pending_count, expected_digest=expected_digest)
     now = now or dt.datetime.now(dt.timezone.utc)
     rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
@@ -250,6 +310,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if existing:
         _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         return existing
+    if store.has_request(pending.request_id):
+        raise Declined("request-already-used", "one yes per request")
     sent = ar._t(ev.sent_at, "sent_at")
     ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
     kind = "card" if ev.is_tap else "typed"

@@ -261,6 +261,70 @@ class Phase2(unittest.TestCase):
         self.assertEqual((r["ok"], r["undone"]), (False, True))
         print("[PROOF] check=x2 forced failure auto-undone, retried once automatically, final failure left undone")
 
+    def test_shared_phrase_matrix(self):
+        fixture_path = os.path.join(os.path.dirname(__file__), "fixtures", "approval_phrase_matrix.json")
+        with open(fixture_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        owner = data["synthetic_owner_id"]
+        allow = {"telegram": {owner}}
+        bot_ids = frozenset({data["synthetic_bot_id"]})
+        base = data["base_request"]
+        for i, case in enumerate(data["cases"]):
+            asked_at = (NOW - dt.timedelta(hours=2) if case.get("expired") else NOW - dt.timedelta(minutes=2)).isoformat()
+            sent_offset = case.get("sent_offset_s", -60)
+            sent_at = (NOW + dt.timedelta(seconds=sent_offset)).isoformat()
+            p_kwargs = dict(
+                request_id=base["request_id"],
+                channel="telegram",
+                chat_id=owner,
+                asked_at=asked_at,
+                target=case.get("target", base["target"]),
+                step=case.get("step", base["step"]),
+                question=case.get("question", base["question"]),
+                asked_by="hermes-local",
+                hard_line=case.get("hard_line", base["hard_line"]),
+            )
+            if "expires_at" in case or case.get("expired"):
+                p_kwargs["expires_at"] = (NOW - dt.timedelta(minutes=5)).isoformat()
+            if "action_digest" in case:
+                p_kwargs["action_digest"] = case["action_digest"]
+            e = ca.ChannelEvent(
+                channel="telegram",
+                chat_id=case.get("chat_id", owner),
+                chat_type="private",
+                sender_id=case.get("sender_id", owner),
+                message_id=f"m-{i}",
+                text=case["text"],
+                sent_at=sent_at,
+                inbound=case.get("inbound", True),
+                forwarded=case.get("forwarded", False),
+                via_bot=case.get("via_bot", False),
+                edited=case.get("edited", False),
+                reply_to=case.get("reply_to", ""),
+            )
+            p = ca.Pending(**p_kwargs)
+            kwargs = dict(allowlist=allow, bot_ids=bot_ids, now=NOW)
+            if case.get("pending_count", 1) != 1:
+                kwargs["pending_count"] = case["pending_count"]
+            if "expected_digest" in case:
+                kwargs["expected_digest"] = case["expected_digest"]
+            if case["expect"] == "accept":
+                risk = ca.check_event(e, p, **kwargs)
+                self.assertEqual(risk, case["risk"], case["id"])
+            else:
+                with self.assertRaises(ca.Declined, msg=case["id"]):
+                    ca.check_event(e, p, **kwargs)
+
+    def test_one_yes_one_request_no_replay_with_new_message(self):
+        p = pend(request_id="req-once", target="pr-12", step="merge", question="Merge PR 12?")
+        first = ev(message_id="m1", text="I approve", reply_to="req-once")
+        rec = self.take(first, p)
+        self.assertEqual(rec["request_id"], "req-once")
+        second = ev(message_id="m2", text="I approve", reply_to="req-once")
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(second, p)
+        self.assertEqual(cx.exception.code, "request-already-used")
+
 
 if __name__ == "__main__":
     unittest.main()
