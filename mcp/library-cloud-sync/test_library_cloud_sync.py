@@ -1504,6 +1504,29 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(r.label_deletes_held, 1)
         self.assertIn(key, state_after["items"])
 
+    def test_legacy_folder_item_held_on_too_short_and_too_large_but_deleted_on_phi(self):
+        rid = lcs.root_id("library", str(self.lib))
+        cfg = {"sources": [{"source": "library", "kind": "folder", "root": str(self.lib), "enabled": True}]}
+        for name, text, expected_held, expected_deleted in (
+            ("short.md", "tiny", 1, 0),
+            ("big.md", CLEAN, 1, 0),
+            ("phi.md", PATIENT, 0, 1),
+        ):
+            p = self.write(name, text)
+            key = lcs.safe_key("library", name, p.stem, rid)
+            state = {"items": {key: {
+                "source": "library", "root_id": rid, "origin": name, "md_sha": "abc", "item_id": f"leg-{p.stem}",
+                "mtime": 0, "size": 1, "fp": "old", "src_sha": "x", "content_sha": "y", "meta": {"screening": "f:pf"},
+            }}}
+            client = FakeClient()
+            with mock.patch.object(lcs, "MAX_SOURCE_BYTES", 10 if name == "big.md" else lcs.MAX_SOURCE_BYTES):
+                state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
+            self.assertEqual(client.uploads, [], name)
+            self.assertEqual(r.label_deletes_held, expected_held, name)
+            self.assertEqual(r.deleted, expected_deleted, name)
+            self.assertEqual(key in state_after["items"], expected_held == 1, name)
+            p.unlink()
+
     def test_label_matrix_b1_b2_accepted_and_bad_labels_refused(self):
         B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
         self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": 0}, "public", False), (True, "ok"))

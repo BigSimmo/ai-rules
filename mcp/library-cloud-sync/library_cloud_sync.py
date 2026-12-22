@@ -1429,6 +1429,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         seen_before = report.seen
         root_had_items = any(v.get("root_id") == rid for v in items.values())
         allowed_ext = {e.lower() for e in src.get("extensions", sorted(SUPPORTED_EXT))} & SUPPORTED_EXT
+        folder_ok, folder_why = may_publish({"kind": "folder"}, route, grant)
         for path in paths:
             if limit is not None and len(keep) >= limit:
                 break
@@ -1446,16 +1447,19 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 prev_key = by_origin.get((rid, str(path.relative_to(root)).replace("\\", "/"))) if kind == "folder" else None
                 keep_previous(prev_key, items.get(prev_key) if prev_key else None)
                 continue
+            origin = str(path.relative_to(root)).replace("\\", "/")
+            prev_key = by_origin.get((rid, origin))
+            if not folder_ok and prev_key:
+                # Hold legacy folder items across early skips (too_large / too_little_text_or_scan) too;
+                # screen() below still adds to refused_keys, which always overrides this hold for PHI/secrets.
+                report.label_refused_keys.add(prev_key)
             if st.st_size > MAX_SOURCE_BYTES:
                 report.skip("too_large", path)
                 continue
-            origin = str(path.relative_to(root)).replace("\\", "/")
             c = Candidate(source=name, origin=origin, path=path, title=path.stem, root_id=rid)
             # Unchanged since the last run AND the screening rules are the same: reuse the previous decision
             # only if unlabelled folder admission permits it (otherwise fall through to refusal below).
-            prev_key = by_origin.get((rid, origin))
             prev = items.get(prev_key) if prev_key else None
-            folder_ok, folder_why = may_publish({"kind": "folder"}, route, grant)
             refresh_this = False
             if (folder_ok and prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size
                     and prev.get("meta", {}) != admission_metadata({"kind": "folder"}) and report.refresh_left > 0):
