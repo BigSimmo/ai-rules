@@ -22,16 +22,18 @@ version for chat apps.
 
 The [Agent contract](AGENT-CONTRACT.md) is the shared policy. The files below provide runtime delivery and operating details.
 
-- **`global-rules.md` is the only file you edit.** It holds the startup core, the detailed
-  reference, the memory policy and the approved public projection, each between `BEGIN`/`END`
-  markers.
-- **`sync.sh` generates everything else** (`core.md`, `working-rules.md`,
-  `curated-supermemory-saving.md`) and copies it into each tool's own
-  instruction file between that file's markers. Text outside the markers (each tool's own notes)
-  is never touched. Never edit generated files or managed blocks directly.
-- **Codex's subagent rule** is the one exception: its short rule lives in `codex-subagent-rule.md`
-  and the full procedure in `codex-subagent-allocation.md`, opened only for non-routine routing
-  decisions.
+- **`global-rules.md` is the only file you edit (item 44, 21 Dec 2026).** It holds every rule
+  copy (`hard-lines.md`, `core.md`, `working-rules.md`, `curated-supermemory-saving.md`,
+  `core-facts.md`, `codex-subagent-rule.md`, `clinical-rag-agent-keys.md`, `chat-preferences.md`,
+  `hermes-profile.md`, `AGENT-CONTRACT.md`, and the approved public projection) between
+  `BEGIN`/`END` markers.
+- **`sync.sh` generates every copy** (all derived rule files above plus `cursor-user-rules.txt`
+  from `core.md` and the Cursor-only section) and copies the managed blocks into each tool's own instruction file between that
+  file's markers. Text outside the markers (each tool's own notes) is never touched. Never edit
+  generated files or managed blocks directly.
+- **Codex's subagent allocation guide** (`codex-subagent-allocation.md`) is the on-demand reference
+  for non-routine routing decisions; its synced summary (`codex-subagent-rule.md`) is generated from
+  `global-rules.md`.
 - **Project rules** (each repository's `AGENTS.md`/`CLAUDE.md`) stay with their projects and keep
   their own safeguards. The shared block in those repositories is a short pointer to `ai-rules`
   `core.md` (`public/shared-working-rules.md`) through `sync.sh --repos`, delivered by a pull
@@ -75,8 +77,9 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. U
    A new worktree does not inherit the ignored `skills-delivery-state.json`. Run `--check`
    first. If a skill conflicts, preserve it and compare it with the previous verified
    delivery before proceeding. Do not assume a clean checkout alone resolves skill conflicts.
-2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
-   to, update `chat-preferences.md` too and ask him to paste it again.
+2. Edit the right section of `global-rules.md` (including the `chat-preferences` section when a
+   change affects how Josh wants to be spoken to, then ask him to paste the regenerated
+   `chat-preferences.md` again).
    In an isolated worktree, use `sync.sh --local` to regenerate only that checkout's private
    derived files, then `sync.sh --local --check`. To try a draft against client files, deliver it into a
    disposable test home that holds an empty `.rules-sandbox-home` file:
@@ -94,9 +97,9 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. U
    public projection still fits.
 6. Add one line to `archive/rules-history-2026-10.md`, commit, and tell Josh which tools changed.
 
-For a Codex-only subagent change, edit `codex-subagent-rule.md` (and the allocation policy if
-needed), run `python test-subagent-sync.py`, then `sync.sh --codex-subagents` and
-`sync.sh --codex-subagents --check`.
+For a Codex-only subagent change, edit the `codex-subagent` section of `global-rules.md` (and
+`codex-subagent-allocation.md` if needed), run `sync.sh --local`, `python test-subagent-sync.py`,
+then `sync.sh --codex-subagents` and `sync.sh --codex-subagents --check`.
 
 Tool-specific notes (Codex's task-start script, Claude's model and Ward Flow notes, where each tool
 keeps its own memory) live outside the managed blocks in that tool's file; edit them there.
@@ -162,9 +165,11 @@ Wrapper exit codes: `-Apply` exits 5 when delivery was accepted but the post-del
   record of where each rule lives (`ledger/RULES-LEDGER.md` is the active unified ledger).
 - `test-guard-envelopes.mjs`, `test-refresh-manifest.py`: offline tests for the guard's input handling
   and for hash registration.
-- `hermes-profile.md`: source of truth for the Hermes profile text (Josh's role, roles, hard lines,
-  browser order, delegation). Edit it only here. It is a tracked source, not generated; delivery of the
-  local pinned copy is delivered separately by `%LOCALAPPDATA%/hermes/docs/run/attachments/PLAN-S2-G-PROFILE/pin-profile.py`, outside `sync.sh`. Installed local bytes were compared during the 18 November audit; this does not prove current native loading or cloud delivery.
+- `hermes-profile.md`: generated from the `global-rules-hermes-profile` section of `global-rules.md`
+  (edit `global-rules.md`, never this file directly). Delivery of the local pinned copy stays
+  separate via `%LOCALAPPDATA%/hermes/docs/run/attachments/PLAN-S2-G-PROFILE/pin-profile.py`,
+  outside `sync.sh`. Installed local bytes were compared during the 18 November audit; this does not
+  prove current native loading or cloud delivery.
 - `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
   [renames](skills/hermes/RENAMES.md) for name clashes and [sources](skills/hermes/community/SOURCES.md)
   for pinned upstream commits. Installing the repository copies into the live Hermes skills folder is a

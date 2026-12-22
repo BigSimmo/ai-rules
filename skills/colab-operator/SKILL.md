@@ -3,17 +3,17 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.1"
-  last-verified: "2026-12-21 grok: B3/private RAG library files authorized for Colab; PHI and secrets stay offline"
+  version: "2.0.0"
+  last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
 ---
 
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier; Josh, 21 Dec 2026, 21:30 AWST):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, including non-patient WA Health SOPs and MHA 2014 forms, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). Josh allows patient content including B3 on his own Google account (Colab) with name+UMRN masking kept. B3 never goes into the cloud sync copy. **Masked patient content (name+UMRN hidden by the shared filter) may go to Colab (Josh, 21 Dec 2026). `B3` documents (may hold name+UMRN) may go to Colab only by the signed-in (Google auth / Access-protected) route, never the open web door. Colab job files are wiped when the job ends; never save a patient notebook to Drive. Secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Patient/work-mail stays off Supermemory and public/free tools.
+> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, allowlisted public material only, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail, `phi_flags != 0`, quarantined `BUCKET_3` / `read_umrn_and_name` collision docs) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive. Never send patient or work-mail content, even masked, to Colab.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
-Delegate **automatically without asking Josh first** whenever a task involves eligible non-patient/public/synthetic data (including verified `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents with `phi_flags == 0`) or `BUCKET_3` / private RAG library files, or public, synthetic or masked data (including `B1`, `B2` and `B3` library documents; Josh, 21 Dec 2026), AND fits any of:
+Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data (including verified `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents with `phi_flags == 0`) AND fits any of:
 1. **GPU/TPU workloads:** All GPU workloads run on Google Colab GPUs — never Josh's local laptop RTX 3050 Ti (force CPU-only for local serving/evals/tests). Offload PyTorch/CUDA, Transformers, embeddings/rerankers, Whisper, OCR/VLM vision models, fine-tuning, or neural inference.
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
@@ -26,7 +26,7 @@ Do **not** ask Josh "Should I run this on Colab?" or open interactive browser lo
    - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
 2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
    - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
-   - Cloud callers may send inline code, bounded base64 payloads, and library refs from buckets B1-B3 (B3 private docs only over this signed-in Access route, name+UMRN masking still applied); local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
+   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
 3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
    - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
    - Automatically translates Windows drive paths (`C:\...`, `D:\...`) to `/mnt/<drive>/...`.

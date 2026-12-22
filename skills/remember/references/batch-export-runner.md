@@ -4,7 +4,7 @@ Use for a supplied document over 15 KB or eight pages, an export, or a thread wi
 
 ## 1. Verified Local Extractors & Full-Source Intake
 
-- **`.pdf`:** Use Python `fitz` (PyMuPDF) first for fast layout + page anchors `[p.N]` (fallback `pypdf` or `markitdown`). For scanned PDFs with near-empty text, run local `pytesseract` OCR — or `colab-operator` for verified public/non-confidential/synthetic docs and B3 / private RAG library files on Josh's own Google account, with name+UMRN masking kept (never secrets; B3 never into the cloud sync copy).
+- **`.pdf`:** Use Python `fitz` (PyMuPDF) first for fast layout + page anchors `[p.N]` (fallback `pypdf` or `markitdown`). For scanned PDFs with near-empty text, run local `pytesseract` OCR — or `colab-operator` **strictly** for verified public/non-confidential/synthetic docs (never `BUCKET_2`/`BUCKET_3`/WA Health/PHI/secrets).
 - **`.docx` / `.doc`:** `pandoc -t markdown <file>` (fallback `python-docx` for tables/comments/headers).
 - **`.xlsx` / `.xlsm` / `.csv`:** Use `markitdown <file>` for Markdown tables by `## SheetName`. Use two-pass `openpyxl` (`data_only=False` and `data_only=True`) when formulas or stale cached cells matter.
 - **Web URLs / `.html`:** Use `defuddle parse <url> --md` for web URLs and `markitdown`, `pandoc` or `bs4` for local HTML files.

@@ -17,10 +17,10 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
 models) whenever it is meaningfully faster than running locally. Do not ask first.
 
-- Josh allows patient content, including B3, on his own Google account's Colab.
-  Name + UMRN masking stays on, the PC wrapper's guard (patient filter, secret scan,
-  ESTOP) still runs, and B3 never goes into the cloud sync copy.
-- No other new restrictions. Never put secrets, keys or tokens in a Colab script.
+- Use only verified non-patient, non-confidential or synthetic inputs. Never send
+  patient or work-mail content, even masked, or B3 to Colab. B3 stays out of cloud sync.
+- Name + UMRN masking stays on, and the PC wrapper's guards (patient filter, secret
+  scan, ESTOP) still run. Never put secrets, keys or tokens in a Colab script.
 
 ## The one-shot route (preferred, tested)
 

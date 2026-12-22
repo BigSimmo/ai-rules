@@ -11,11 +11,13 @@ resolve=env['selected_checkout_path']
 
 class Paths(unittest.TestCase):
     def test_declared_block_sources_are_in_reviewed_paths(self):
+        from sync_delivery import DERIVED_COPIES, DERIVED_RULES
         contract=json.loads(source.with_name('sync-contract.json').read_text('utf8'))
         known=next(n.value for n in ast.walk(tree) if isinstance(n,ast.Assign)
                    and any(isinstance(t,ast.Name) and t.id=='known' for t in n.targets))
         paths={n.value for n in ast.walk(known) if isinstance(n,ast.Constant)}
-        self.assertFalse({b['source'] for b in contract['blocks']}-paths)
+        expected = {b['source'] for b in contract['blocks']} | set(DERIVED_RULES.values()) | set(DERIVED_COPIES.keys())
+        self.assertFalse(expected - paths)
 
     def test_optional_openclaw_target_is_in_the_home_allowlist(self):
         contract=json.loads(source.with_name('sync-contract.json').read_text('utf8'))

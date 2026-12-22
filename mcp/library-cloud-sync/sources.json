@@ -1,6 +1,6 @@
 {
-  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document except the clinical RAG catalogue, where Josh's Drive folder decides (14 Dec 2026). Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
-  "_freeze": "ONLY JOSH ADDS (Josh, 21 Dec 2026 21:57-21:59 AWST): the cloud copy keeps what it holds now; a document reaches it only if Josh puts it in RAG\\_Inbox, uploads it on the dashboard, or tells an agent to send that file. No automatic drops into RAG\\_Inbox; never enable a source, relabel or re-bucket a document to admit it. See README.",
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code. Unlabelled folder documents are REFUSED by may_publish() on ALL routes (including private), even if a folder source is switched back on. Clinical RAG catalogue uses Josh's Drive folder rule (patient_match: off) plus explicit BUCKET_1/BUCKET_2 and integer phi_flags == 0 admission. Hold list keeps held items un-deleted and flags any label change. 22 Dec 2026.",
+  "_freeze": "ONLY JOSH ADDS (Josh, 21 Dec 2026 21:57-21:59 AWST): the cloud copy keeps what it holds now; a document reaches it only if Josh puts it in RAG\\_Inbox, uploads it on the dashboard, or tells an agent to send that file. No automatic drops into RAG\\_Inbox; never enable a source, relabel or re-bucket a document to admit it. Unlabelled folder sources are refused in code even on the private route. See README.",
   "route": "private",
   "_route_note": "josh-private-library serves the private route only (Decision 2A, 19 Dec 2026).",
   "cloud_grants": {
