@@ -48,6 +48,7 @@ QUOTE_RE = re.compile(
     re.I,
 )
 PR_NUM_RE = re.compile(r"\bpr[\s#-]*(\d+)\b", re.I)
+REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)\b", re.I)
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -166,13 +167,42 @@ def _words(text: str) -> set[str]:
     return base | _pr_nums(text)
 
 
+def _pr_refs(text: str) -> list[tuple[Optional[str], Optional[str], str]]:
+    refs: list[tuple[Optional[str], Optional[str], str]] = []
+    for m in REPO_PR_RE.finditer(text or ""):
+        repo = m.group(2).lower()
+        if repo == "pr" and m.group(1) is None:
+            continue
+        owner = m.group(1).lower() if m.group(1) else None
+        refs.append((owner, repo, m.group(3)))
+    for m in PR_NUM_RE.finditer(text or ""):
+        refs.append((None, None, m.group(1)))
+    return refs
+
+
 def _explicit_target_conflict(text: str, pending: Pending) -> bool:
-    """True when the message explicitly names any PR number not belonging to this pending request."""
-    said_prs = _pr_nums(text)
-    if not said_prs:
+    """True when the message explicitly names any PR (or owner/repo#PR) not matching this pending request."""
+    said = _pr_refs(text)
+    if not said:
         return False
-    target_prs = _pr_nums(f"{pending.target} {pending.question}")
-    return not (said_prs <= target_prs)
+    known = _pr_refs(f"{pending.target} {pending.question}")
+    for s_owner, s_repo, s_num in said:
+        matched = False
+        for k_owner, k_repo, k_num in known:
+            if s_num != k_num:
+                continue
+            if s_repo is None:
+                matched = True
+                break
+            if k_repo is None or s_repo != k_repo:
+                continue
+            if s_owner is not None and (k_owner is None or s_owner != k_owner):
+                continue
+            matched = True
+            break
+        if not matched:
+            return True
+    return False
 
 
 def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
