@@ -66,9 +66,9 @@ const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
 const MASKABLE = new Set([CORE_REASONS.secret, CORE_REASONS.card, CORE_REASONS.bank]);
 // Wider than isPatientLookupTool in shared-guard-adapter.mjs: any tool with "patient" in its name counts.
 // So does the Josh Mail connector (mail_search, mail_read and so on), which reaches every mailbox.
-const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health|josh[ _-]?mail|(?:^|[^a-z])mail[_-]|documents_search/i;
+const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health|josh[ _-]?mail|(?:^|[^a-z])mail[_-]|documents_search|search[ _-]?everywhere/i;
 // The same tools reached from inside another call, such as a code cell that calls tools.mcp__outlook_local__search.
-const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|calendar|triage|outlook)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
+const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|calendar|triage|outlook)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)|search[_-]everywhere/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 // Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.

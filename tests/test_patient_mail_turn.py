@@ -50,6 +50,129 @@ class Capture(unittest.TestCase):
         content = self.api.call_args.args[2]['content']
         self.assertEqual(content.split('\n', 1)[1], '[user]\nExplain the prism build fixture\n\n[assistant]\nCLEAN-PRISM fixture result')
 
+    def assert_never_saved(self):
+        """Nothing is sent now, on a later turn, or when a later event names no mail."""
+        self.api.assert_not_called()
+        self.clean_turn()
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_online_mail_and_search_everywhere_keep_the_chat_unsaved(self):
+        for number, name in enumerate(('mail_search', 'mcp__josh_gateway__mail_read', 'mail_thread', 'search_everywhere',
+                                       'mcp__search-everywhere__search_everywhere')):
+            with self.subTest(name=name):
+                self.tp = self.tmp / f'chat-{number}.jsonl'
+                self.next_step = 0
+                self.clean_turn()
+                self.model('WORKING', toolCall={'name': name})
+                self.clean_turn()
+                hook.handle_stop(dict(conversationId=f'chat-{number}', transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_not_called()
+
+    def test_search_everywhere_as_the_server_name_counts_too(self):
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {'ServerName': 'search-everywhere', 'ToolName': 'search'}})
+        self.stop()
+        self.assert_never_saved()
+
+    CHILD = '11111111-2222-4333-8444-555555555555'
+
+    def chat_folder(self, chat_id):
+        logs = self.tmp / 'brain' / chat_id / '.system_generated' / 'logs'
+        logs.mkdir(parents=True)
+        self.tp, self.next_step = logs / 'transcript.jsonl', 0
+
+    def parent_with_helper(self, helper_tool=None):
+        self.chat_folder(self.CHILD)
+        self.clean_turn()
+        if helper_tool:
+            self.model('WORKING', tool_calls=[{'name': helper_tool}])
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent', 'args': {'Prompt': 'Synthetic job'}}])
+        self.row('GENERIC', f'Created helper {self.CHILD}')
+        self.clean_turn()
+        self.stop()
+
+    def test_helper_that_used_mail_keeps_the_parent_unsaved(self):
+        self.parent_with_helper('mail_read')
+        self.assert_never_saved()
+
+    def test_ordinary_helper_leaves_the_parent_saving(self):
+        self.parent_with_helper('view_file')
+        self.api.assert_called_once()
+        self.assertIn('CLEAN-PRISM fixture result', self.api.call_args.args[2]['content'])
+
+    def test_helper_without_a_record_holds_the_chat(self):
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent'}])
+        self.row('GENERIC', f'Created helper {self.CHILD}')
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_one_call_that_starts_two_helpers_needs_both_records(self):
+        self.chat_folder(self.CHILD)
+        self.clean_turn()
+        self.clean_turn()
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent', 'args': {'Subagents': [{'Role': 'a'}, {'Role': 'b'}]}}])
+        self.row('GENERIC', f'Created helper {self.CHILD}')
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_helper_named_only_in_the_full_record_is_checked(self):
+        self.chat_folder(self.CHILD)
+        self.model('WORKING', tool_calls=[{'name': 'mail_read'}])
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', toolCall={'name': 'invoke_subagent'})
+        self.row('GENERIC', 'Created', truncated_fields=['content'])
+        self.tp.with_name('transcript_full.jsonl').write_text(json.dumps({
+            'step_index': 3, 'type': 'GENERIC', 'content': f'Created helper {self.CHILD}'}) + '\n', encoding='utf-8')
+        self.clean_turn()
+        self.stop()
+        self.assert_never_saved()
+
+    def test_damaged_or_empty_helper_record_holds_the_parent(self):
+        for number, damage in enumerate(('{"step_index": 9, "tool_calls": [{"name": "mail_re', '')):
+            with self.subTest(damage=damage):
+                child = self.CHILD[:-1] + str(number)
+                self.chat_folder(child)
+                self.tp.write_text(damage, encoding='utf-8')
+                self.chat_folder(f'parent-{number}')
+                self.clean_turn()
+                self.model('', tool_calls=[{'name': 'invoke_subagent'}])
+                self.row('GENERIC', f'Created helper {child}')
+                self.stop()
+                self.api.assert_not_called()
+
+    def test_cut_short_tool_arguments_hold_the_chat(self):
+        for field in ('args', 'arguments', 'tool_input', 'toolInput', 'metadata'):
+            with self.subTest(field=field):
+                self.tp = self.tmp / f'{field}.jsonl'
+                self.next_step = 0
+                self.model('WORKING', name='call_mcp_tool', truncated_fields=[field])
+                self.clean_turn()
+                hook.handle_stop(dict(conversationId=field, transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_not_called()
+
+    def test_cut_short_list_written_as_text_still_counts(self):
+        self.model('WORKING', truncated_fields='tool_calls')
+        self.clean_turn()
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_cut_short_tool_call_is_read_from_the_full_record(self):
+        self.model('WORKING', truncated_fields=['tool_calls'])
+        full = self.tp.with_name('transcript_full.jsonl')
+        for name, saved in (('mail_read', 0), ('view_file', 1)):
+            with self.subTest(name=name):
+                full.write_text(json.dumps({'step_index': 0, 'tool_calls': [{'name': name}]}) + '\n', encoding='utf-8')
+                self.clean_turn()
+                hook.handle_stop(dict(conversationId=name, transcriptPath=str(self.tp)), 'gemini')
+                self.assertEqual(self.api.call_count, saved)
+
     def test_subagent_stop_never_captures_or_advances_parent(self):
         self.clean_turn()
         for flag in ('subagentType', 'subagent_type', 'subagent'):
@@ -59,13 +182,13 @@ class Capture(unittest.TestCase):
         self.stop(subagent=False)
         self.assert_only_clean_turn()
 
-    def test_string_tool_suppresses_buffer_and_preserves_next_turn(self):
+    def test_string_tool_keeps_the_whole_chat_unsaved(self):
         self.row('USER_INPUT', 'Synthetic request')
         self.model('WORKING', toolCall='mcp__josh_mail__mail_outlook_read')
         self.model('NOT-FOR-CAPTURE')
         self.clean_turn()
         self.stop()
-        self.assert_only_clean_turn()
+        self.assert_never_saved()
 
     def test_older_unread_turn_does_not_consume_pending_event(self):
         self.row('USER_INPUT', 'Older unrelated request')
@@ -165,17 +288,17 @@ class Capture(unittest.TestCase):
         self.model('ORDINARY')
         self.clean_turn()
         self.stop()
-        self.assert_only_clean_turn()
+        self.assert_never_saved()
 
-    def test_named_mail_tool_suppresses_turn_even_without_content_marker(self):
+    def test_named_mail_tool_keeps_the_whole_chat_unsaved(self):
         self.row('USER_INPUT', 'Synthetic tool request')
         self.model('NOT-FOR-CAPTURE', tool_calls=[{'function': {'name': 'mcp__josh_mail__mail_outlook_read'}}])
         self.model('UNMARKED-RESPONSE')
         self.clean_turn()
         self.stop()
-        self.assert_only_clean_turn()
+        self.assert_never_saved()
 
-    def test_native_mcp_tool_call_wrapper_suppresses_turn(self):
+    def test_native_mcp_tool_call_wrapper_keeps_the_whole_chat_unsaved(self):
         self.row('USER_INPUT', 'Summarize the synthetic fixture')
         self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {
             'ServerName': 'josh-mail', 'ToolName': 'mail_outlook_read',
@@ -183,7 +306,7 @@ class Capture(unittest.TestCase):
         self.model('UNMARKED-RESPONSE')
         self.clean_turn()
         self.stop()
-        self.assert_only_clean_turn()
+        self.assert_never_saved()
 
     def test_recovered_full_tool_result_can_quarantine_turn(self):
         self.row('USER_INPUT', 'Summarize the synthetic fixture')
