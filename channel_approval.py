@@ -256,19 +256,41 @@ _GENERIC_NAMES = frozenset({
     "hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run", "merge", "deploy",
     "send", "delete", "push", "release", "publish",
 })
+# Step placeholders that name no concrete operation on a hard line (fail closed if used as the sole step).
+_PLACEHOLDER_STEPS = frozenset({"hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run"})
+
+
+def _names_the_operation(text: str, pending: Pending) -> bool:
+    """True only when typed words name the requested non-placeholder step outside PR refs and target phrases."""
+    step_raw = str(pending.step or "").strip().lower()
+    step_parts = re.findall(r"[a-z0-9]+", step_raw)
+    if not step_parts or step_raw in _PLACEHOLDER_STEPS or all(p in _PLACEHOLDER_STEPS for p in step_parts):
+        return False
+    _, rest, _ = _pr_refs(text)
+    rem = " " + " ".join(re.findall(r"[a-z0-9]+", rest.lower())) + " "
+    target_parts = re.findall(r"[a-z0-9]+", (pending.target or "").lower())
+    if target_parts:
+        phrase = f" {' '.join(target_parts)} "
+        while phrase in rem:
+            rem = rem.replace(phrase, " ")
+    return set(step_parts) <= set(rem.split())
 
 
 def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
     """True only when typed words identify this request: its PR number(s), its whole non-generic target,
-    or (one request waiting, not a hard line) its non-generic step. Question words never identify."""
+    or (one request waiting, not a hard line) its non-generic step. Hard lines must also name the requested
+    operation outside the target/PR ref. Question words never identify."""
     if not isinstance(text, str) or _explicit_target_conflict(text, pending):
+        return False
+    hard = bool(hard_line_of(pending))
+    if hard and not _names_the_operation(text, pending):
         return False
     known = {n for _, _, n in _pr_refs(pending.target)[0]}
     if known and known <= {n for _, _, n in _pr_refs(text)[0]}:
         return True
     said = " " + " ".join(re.findall(r"[a-z0-9]+", text.lower())) + " "
     wholes = [pending.target]
-    if allow_step_only and not hard_line_of(pending):
+    if allow_step_only and not hard:
         wholes.append(pending.step)
     for whole in wholes:
         parts = re.findall(r"[a-z0-9]+", (whole or "").lower())
@@ -337,7 +359,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     if ev.is_tap and hard:
         raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
     if hard and not named:
-        raise Declined("hard-line-needs-explicit-words", "a hard line must name the exact action")
+        raise Declined("hard-line-needs-explicit-words", "a hard line must name the exact operation and target")
     if pending_count > 1 and not direct_reply and not named:
         raise Declined("ambiguous-pending", "multiple requests waiting; reply directly or name the request")
     if _is_bare(ev.text) and not direct_reply:

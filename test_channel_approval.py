@@ -97,7 +97,8 @@ class Phase2(unittest.TestCase):
 
     def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
         p = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
-        for label, e in [("tap", ev(is_tap=True, text="Send")), ("bare-yes", ev(text="yes")), ("thumbs", ev(text="ok"))]:
+        for label, e in [("tap", ev(is_tap=True, text="Send")), ("bare-yes", ev(text="yes")), ("thumbs", ev(text="ok")),
+                         ("target-only", ev(text="yes, wa-mail")), ("wrong-op", ev(text="yes, archive wa-mail"))]:
             with self.assertRaises(ca.Declined, msg=label):
                 self.take(e, p)
         # the sender cannot downgrade: classifier keywords alone also demand typed words
@@ -246,7 +247,7 @@ class Phase2(unittest.TestCase):
                  question="Please confirm you want to send this WA Health reply?")
         for t in ("yes please confirm", "yes, confirm this please", "yes I want that", "yes go ahead"):
             self.assertIn(self.code(ev(text=t), p), ("hard-line-needs-explicit-words", "not-affirmative"), t)
-        rec = self.take(ev(text="yes, wa-health-send WA Health reply", message_id="h1"), p)
+        rec = self.take(ev(text="yes, send WA Health reply for wa-health-send", message_id="h1"), p)
         self.assertEqual(rec["risk"], "hard_line")
         print("[PROOF] check=r4 filler words never satisfy a hard line; naming the action does")
 
