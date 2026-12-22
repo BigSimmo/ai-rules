@@ -139,6 +139,7 @@ class Candidate:
     refresh: bool = False        # unchanged content re-sent only to add metadata (--refresh-metadata)
     content_sha: str = ""        # hash of the cloud copy WITHOUT its "Synced:" stamp: changes only when what is sent changes
     unchanged_text: bool = False  # re-screened under new rules, same text and same label as the cloud copy: no re-upload
+    label_changed: bool = False  # privacy label changed while text hash may be unchanged: must not skip as unchanged
 
 
 @dataclass
@@ -169,6 +170,9 @@ class Report:
     josh_hold_origins: set[str] = field(default_factory=set)   # catalogue ids josh holds as they are (hold_doc_ids_file): never uploaded, never deleted
     josh_hold_keys: set[str] = field(default_factory=set)
     label_conflicts_resolved: int = 0                          # documents whose labels disagreed: the more private label was used
+    label_changes_detected: int = 0                            # already-synced docs whose label changed (even when text hash is unchanged)
+    held_label_changes: int = 0                                # held docs whose label is now refused or changed: flagged, NOT deleted
+    held_label_change_reasons: dict[str, int] = field(default_factory=dict)
     generation: str = ""                                       # clinical catalogue generation folder used this run ("" = the root itself)
     warnings: list[str] = field(default_factory=list)
     refreshed: int = 0                                         # unchanged items re-sent this run to add metadata
@@ -177,6 +181,7 @@ class Report:
     label_sources: list[str] = field(default_factory=list)     # where clinical privacy labels were read from
     redacted: int = 0                                          # documents sent with flagged spans masked
     admissions: dict[str, dict[str, Any]] = field(default_factory=dict)  # catalogue id -> admission record
+    label_shas: dict[str, str] = field(default_factory=dict)   # catalogue id -> type-preserving privacy label hash
     admission_refused: int = 0                                 # candidates stopped by may_publish at the upload sink
     rescreen_updates: dict[str, dict[str, Any]] = field(default_factory=dict)  # key -> record fields to refresh in place (new rules passed, nothing to send)
     rescreened_in_place: int = 0                               # documents re-screened under new rules with the same outcome: record updated, not re-sent
@@ -326,17 +331,15 @@ def may_publish(record: Any, route: Any, current_grant: Any, approvals: Any = No
     - owner-approved exception (josh, 19 Dec 2026): a private-route tier 1/2 record whose phi_flags are integers with at least
       one non-zero, and whose record["doc_id"] is listed for "private" with a date in `approvals` ({doc_id: {route: date}}),
       is admitted with reason "owner_approved". Never public, never tier 3, never missing/null/non-integer phi_flags.
-    - folder record {"kind": "folder"}: documents with no tier labels; never public; private only with a current grant
-      (they must also have passed the patient filter, which runs before this).
+    - folder record {"kind": "folder"}: documents with no tier labels; REFUSED on ALL routes (including private),
+      so switching a folder source back on cannot bring unlabelled documents into the cloud copy.
     """
     if route not in ROUTES:
         return False, "route_unknown"
     if not isinstance(record, dict):
         return False, "record_invalid"
     if record.get("kind") == "folder":
-        if route != "private":
-            return False, "unlabelled_not_public"
-        return (True, "ok") if current_grant is True else (False, "no_current_grant")
+        return False, "unlabelled_not_public" if route != "private" else "unlabelled_folder_refused"
     b = record.get("buckets")
     labels = {b.strip()} if isinstance(b, str) else {str(x).strip() for x in b if x is not None} if isinstance(b, (list, tuple, set, frozenset)) else set()
     if len(labels) != 1 or "" in labels:
@@ -828,8 +831,31 @@ def resolve_label_conflict(buckets: set[str]) -> tuple[set[str], bool]:
     return {sorted(b for b, t in tiers.items() if t == top)[0]}, True
 
 
+def compute_label_sha(record: dict[str, Any]) -> str:
+    """Type-preserving hash of a document's privacy label (no title or text) for change detection."""
+    buckets = sorted(str(b) for b in (record.get("buckets") or []))
+    ph_raw = record.get("phi_flags")
+    ph_list = list(ph_raw) if isinstance(ph_raw, (list, tuple, set, frozenset)) else [ph_raw]
+    phis = sorted({(type(v).__name__, repr(v)) for v in ph_list})
+    payload = {"buckets": buckets, "phi_flags": [list(x) for x in phis], "owner_approved": record.get("owner_approved") is True}
+    return hashlib.sha256(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[str, str], cur_label_sha: str) -> bool:
+    """True when an already-synced item carries a stored label hash or screening value that differs from current labels."""
+    for it in prev_entries:
+        stored_lsha = it.get("label_sha")
+        if stored_lsha and cur_label_sha and stored_lsha != cur_label_sha:
+            return True
+        stored_meta = it.get("meta") or {}
+        if stored_meta.get(SCREENING_FIELD) and stored_meta != want_meta:
+            return True
+    return False
+
+
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
-                        label_fallback_root: Path | None = None):
+                        label_fallback_root: Path | None = None,
+                        prev_by_origin: dict[str, list[dict[str, Any]]] | None = None):
     """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
 
     This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
@@ -882,10 +908,41 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         report.approvals = approvals
 
         def allowed_doc(did: str) -> bool:
+            prev_entries = (prev_by_origin or {}).get(did, [])
             if did in hold_ids and did not in excluded_ids:  # josh holds it as it is: not sent, not removed (an exclusion still wins)
                 report.skip("held_by_josh", Path(did))
+                # Still inspect current labels so held docs that become B3 / phi-flagged / relabelled are FLAGGED, never deleted.
+                if prev_entries:
+                    buckets_h, phis_h = labels.get(did, (set(), []))
+                    resolved_h, _ = resolve_label_conflict(buckets_h)
+                    rec_h: dict[str, Any] = {"buckets": sorted(resolved_h), "phi_flags": list(phis_h), "doc_id": did}
+                    def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
+                        ok_, why_ = may_publish(rec_h, rte, gr, approvals)
+                        if ok_:
+                            bad_ = [x for x in buckets_h if not any(fnmatch.fnmatch(x, a) for a in allowed)]
+                            if bad_:
+                                return False, f"catalogue_bucket_not_allowed:{bad_[0][:40]}"
+                        return ok_, why_
+                    ok_h, why_h = check_h(route, grant)
+                    hard_ok_h, hard_why_h = check_h(route if route in ROUTES else "private", True)
+                    flag_reason = ""
+                    if not hard_ok_h:
+                        flag_reason = hard_why_h
+                    else:
+                        if ok_h and why_h == "owner_approved":
+                            rec_h["owner_approved"] = True
+                        lsha_h = compute_label_sha(rec_h)
+                        if _stored_label_differs(prev_entries, admission_metadata(rec_h), lsha_h):
+                            flag_reason = "label_changed"
+                    if flag_reason:
+                        report.held_label_changes += 1
+                        report.held_label_change_reasons[flag_reason] = report.held_label_change_reasons.get(flag_reason, 0) + 1
+                        report.label_changes_detected += 1
+                        report.skipped_paths.append((f"held_label_change:{flag_reason}", str(Path(did))))
                 return False
             if did in excluded_ids:
+                if prev_entries:
+                    report.label_changes_detected += 1
                 report.skip("excluded_by_josh", Path(did))
                 report.refused_origins.add(did)
                 return False
@@ -917,14 +974,18 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 report.skip(why, Path(did))
                 if why in ("route_unknown", "no_current_grant"):  # a missing grant holds uploads; it deletes nothing
                     pass
-                elif why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
-                    report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
-                elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3"):
-                    report.refused_origins.add(did)  # explicit B3: removed at once, never held back by a guard
                 else:
-                    report.guarded_origins.add(did)  # missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                    if prev_entries:
+                        report.label_changes_detected += 1
+                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                        report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
+                    elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3"):
+                        report.refused_origins.add(did)  # explicit B3: removed at once, never held back by a guard
+                    else:
+                        report.guarded_origins.add(did)  # missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
+            report.label_shas[did] = compute_label_sha(record)
             return True
 
         # Decide every document first, so a refused one is recorded even if it has no sections left.
@@ -1196,7 +1257,7 @@ def same_outcome_after_rescreen(prev: dict[str, Any] | None, c: Candidate, legac
     differently, label changed) returns False and is handled as before. A record with no content hash falls back to the old
     behaviour (re-send) unless `legacy_same_source` is True: the caller's proof that the source is unchanged AND the old copy
     was the unmasked whole text (skip/off modes only), so the same whole text passing again is the same outcome."""
-    if not prev or c.refresh or not prev.get("md_sha") or not c.content_sha:
+    if not prev or c.refresh or c.label_changed or not prev.get("md_sha") or not c.content_sha:
         return False
     stored = prev.get("content_sha")
     if not (stored == c.content_sha if stored else legacy_same_source):
@@ -1247,12 +1308,16 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                      or str(v.get("origin", "")).startswith(origin + "#p"))]
         fp = f"{fingerprint}:{mode}"
         want = admission_metadata(report.admissions.get(origin))
+        cur_label_sha = report.label_shas.get(origin, "")
+        label_changed = bool(prev_keys) and _stored_label_differs([items[k] for k in prev_keys], want, cur_label_sha)
+        if label_changed:
+            report.label_changes_detected += 1
         stale = bool(prev_keys) and any(items[k].get("meta", {}) != want for k in prev_keys)
         refresh_this = False
-        if prev_keys and stale and report.refresh_left > 0 and all(items[k].get("src_sha") == src_sha for k in prev_keys):
+        if prev_keys and stale and not label_changed and report.refresh_left > 0 and all(items[k].get("src_sha") == src_sha for k in prev_keys):
             report.refresh_left -= 1  # --refresh-metadata: re-send this unchanged item (once) to add its metadata
             refresh_this = True
-        if prev_keys and not refresh_this and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
+        if prev_keys and not refresh_this and not label_changed and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
             for k in prev_keys:  # unchanged and screened under the same rules: keep as is
                 c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
                 c0.key, c0.md_sha = k, items[k].get("md_sha", "")
@@ -1277,7 +1342,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, o, t, rid)
             c._fp, c._src_sha = fp, src_sha  # type: ignore[attr-defined]
+            c._label_sha = cur_label_sha     # type: ignore[attr-defined]
             c.refresh = refresh_this
+            c.label_changed = label_changed
             c.content_sha = body_sha(c, piece)
             prev = items.get(c.key)
             if prev and prev.get("fp") != fp and same_outcome_after_rescreen(
@@ -1286,7 +1353,10 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                     and str(prev.get("fp", "")).rsplit(":", 1)[-1] in ("skip", "off")):
                 c.unchanged_text = True
                 c.md_sha = prev.get("md_sha", c.md_sha)
-                report.rescreen_updates[c.key] = {"fp": fp, "content_sha": c.content_sha, "src_sha": src_sha}
+                upd = {"fp": fp, "content_sha": c.content_sha, "src_sha": src_sha}
+                if cur_label_sha:
+                    upd["label_sha"] = cur_label_sha
+                report.rescreen_updates[c.key] = upd
             keep.append(c)
         report.include(name)
 
@@ -1322,7 +1392,13 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 seen_gens[rid] = gen.name
                 root = gen.resolve()
                 report.generation = gen.name
-            for did, title, text in rag_store_documents(root, src, report, route, grant, catalogue_root if gen is not None else None):
+            prev_by_origin: dict[str, list[dict[str, Any]]] = {}
+            for v in items.values():
+                if v.get("root_id") == rid:
+                    prev_by_origin.setdefault(str(v.get("origin", "")).split("#p")[0], []).append(v)
+            for did, title, text in rag_store_documents(
+                    root, src, report, route, grant, catalogue_root if gen is not None else None,
+                    prev_by_origin=prev_by_origin):
                 if limit is not None and len(keep) >= limit:
                     break
                 report.seen += 1
@@ -1375,15 +1451,17 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 continue
             origin = str(path.relative_to(root)).replace("\\", "/")
             c = Candidate(source=name, origin=origin, path=path, title=path.stem, root_id=rid)
-            # Unchanged since the last run AND the screening rules are the same: reuse the previous decision.
+            # Unchanged since the last run AND the screening rules are the same: reuse the previous decision
+            # only if unlabelled folder admission permits it (otherwise fall through to refusal below).
             prev_key = by_origin.get((rid, origin))
             prev = items.get(prev_key) if prev_key else None
+            folder_ok, folder_why = may_publish({"kind": "folder"}, route, grant)
             refresh_this = False
-            if (prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size
+            if (folder_ok and prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size
                     and prev.get("meta", {}) != admission_metadata({"kind": "folder"}) and report.refresh_left > 0):
                 report.refresh_left -= 1  # --refresh-metadata: re-send this unchanged document once to add its label
                 refresh_this = True
-            if prev and not refresh_this and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+            if folder_ok and prev and not refresh_this and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
                 c.key, c.md_sha = prev_key, prev.get("md_sha", "")
                 keep.append(c)
                 report.include(name)
@@ -1406,6 +1484,11 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             if screen(c, text, report) is None:
                 if prev_key:
                     report.refused_keys.add(prev_key)  # removing refused content is never held back by the delete guard
+                continue
+            if not folder_ok:
+                report.skip(folder_why, path)
+                if prev_key:
+                    report.label_refused_keys.add(prev_key)  # hold legacy items unless --allow-label-deletes; never upload
                 continue
             md = build_markdown(c, text, synced_at)
             if len(md.encode("utf-8")) > MAX_MARKDOWN_BYTES:
@@ -1577,7 +1660,8 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     keep_keys = {c.key for c in keep}
     # Only a changed text means upload again. A missing metadata field on an item already in the cloud is NOT a change (the
     # gateway reads such items as legacy); --refresh-metadata N re-sends at most N of them per run, within --max-tokens.
-    uploads = [c for c in keep if c.markdown and not c.refresh and not c.unchanged_text and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    uploads = [c for c in keep if c.markdown and not c.refresh and not c.unchanged_text
+               and (c.label_changed or items.get(c.key, {}).get("md_sha") != c.md_sha)]
     # A document re-screened under new rules whose text and label are unchanged is not re-sent (apply() refreshes its record).
     report.rescreened_in_place = sum(1 for c in keep if c.unchanged_text)
     spent = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN)
@@ -1709,11 +1793,15 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 client.delete(old_id)  # the new copy is up; now the old one goes (same id = replaced in place, keep it)
             # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
             with state_lock:
-                items[c.key] = {
+                entry = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
                     "src_sha": getattr(c, "_src_sha", ""), "content_sha": c.content_sha, "meta": dict(c.meta),
                 }
+                lsha = getattr(c, "_label_sha", "")
+                if lsha:
+                    entry["label_sha"] = lsha
+                items[c.key] = entry
                 report.uploaded += 1
                 by_month = state.setdefault("tokens_by_month", {})
                 by_month[perth_month(now)] = month_tokens_used(state, now) + int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
@@ -1786,6 +1874,9 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "clinical_label_sources": report.label_sources,
         "clinical_generation": report.generation,
         "label_conflicts_resolved": report.label_conflicts_resolved,
+        "label_changes_detected": report.label_changes_detected,
+        "held_label_changes_flagged": report.held_label_changes,
+        "held_label_change_reasons": report.held_label_change_reasons,
         "held_by_josh_in_cloud": len(report.josh_hold_keys),
         "redacted_documents": report.redacted,
         "skipped_by_reason": report.skipped,
