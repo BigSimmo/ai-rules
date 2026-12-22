@@ -720,7 +720,7 @@ def reviewer_safety_hold(comments: list[dict], heads: list[str], author: str | N
 
 
 def review_state(comments: list[dict], head: str, author: str | None,
-                 author_agent: str | None = None, ignore_holds: bool = False) -> str:
+                 author_agent: str | None = None, ignore_holds: bool = False, hold_only=()) -> str:
     """Return `changes`, `approved` or `none` for the current head.
 
     Trusted comments are read in order. A reviewer is their login plus the REVIEWER name their comment declares.
@@ -735,12 +735,13 @@ def review_state(comments: list[dict], head: str, author: str | None,
 
     ignore_holds is only for the review-cap waiver, after reviewer_safety_hold has already said there is no
     safety hole. Hold comments are then skipped entirely: they do not block and they do not clear an earlier approval.
+    hold_only lists further commits whose holds count but whose approvals don't: an approval there clears nothing.
     """
     heads = [head] if isinstance(head, str) else list(head)
     latest: dict[tuple[str, str | None], str] = {}
     for c, login, reviewer, body in _review_comment_parts(comments):
         key = (login, reviewer)
-        if any(holds_for_head(body, h) for h in heads):
+        if any(holds_for_head(body, h) for h in [*heads, *hold_only]):
             if not ignore_holds:
                 latest[key] = "changes"
             continue
@@ -844,8 +845,8 @@ def cap_waive_changes(pr: dict, comments: list[dict], reviews, head: str, heads:
 #   MUST-FIX-CLOSED: <full head sha>
 #   TEST: <what proves it>
 #   REVIEWER: <the AUTHOR-AGENT name>
-# Only the PR's own commits count as rounds. Every commit any reviewer sent back and hasn't approved since must be one of
-# this PR's own, and its reviewed code must have changed. A hold that names no such commit can't be closed this way.
+# Only the PR's own commits count as rounds. Unless that reviewer has since approved the current head, every commit any
+# reviewer sent back must be one of this PR's own, and its reviewed code must have changed. A hold that names no such commit can't be closed this way.
 # Whether each finding is truly fixed is the author's word plus the named test: Josh's rule allows no third review.
 # An open must-fix is never treated as approved. Same lines as agent-estate's guard-review.
 CLOSED_RE = re.compile(r"^MUST-FIX-CLOSED: ([0-9a-fA-F]{40})$")
@@ -867,14 +868,18 @@ def must_fix_closed(comments: list[dict], heads: list[str], author: str | None, 
         if is_any_hold(body):
             closed = False  # any later hold, whoever posts it, reopens the matter
             last = "changes" if eligible_reviewer(c, author, author_agent) else "unknown"
-            shas = {t for line in hold_lines(body) if _is_hold_line(line, reviewer)
-                    for t in HEX_TOKEN_RE.findall(_normalise(line)) if len(t) == 40} & own
-            outstanding.setdefault((login, reviewer), set()).update(shas or {""})
+            shas: set[str] = set()
+            for line in hold_lines(body):  # each hold line on its own: one that names no commit of this PR can't be closed
+                if _is_hold_line(line, reviewer):
+                    shas |= ({t for t in HEX_TOKEN_RE.findall(_normalise(line)) if len(t) == 40} & own) or {""}
+            outstanding.setdefault((login, reviewer), set()).update(shas)
             if last == "changes":
-                judged |= shas
+                judged |= shas - {""}
         elif parse_approvals(body) and eligible_reviewer(c, author, author_agent):
-            judged |= {s for s in parse_approvals(body) if len(s) == 40} & own
-            outstanding.pop((login, reviewer), None)
+            approved = {s for s in parse_approvals(body) if len(s) == 40}
+            judged |= approved & own
+            if approved & {h.lower() for h in heads}:  # approving any other commit clears nothing
+                outstanding.pop((login, reviewer), None)
             last, closed = "approve", False
         elif login == author.lower() and reviewer == author_agent.lower():
             lines = visible_lines(body)
@@ -925,7 +930,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         if not waived:
             return "skip", why
         state = "approved"
-    elif unproven and review_state(comments, [*heads, *unproven], author, author_agent) == "changes":
+    elif unproven and review_state(comments, heads, author, author_agent, hold_only=unproven) == "changes":
         return "skip", ("a REVIEW: CHANGES names an earlier commit that could not be compared with the current head, so it "
                         "still blocks until that reviewer approves the current head")
     if not files or len(files) >= 3000:

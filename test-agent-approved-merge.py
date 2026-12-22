@@ -820,8 +820,12 @@ class TwoRounds(unittest.TestCase):
         other = self.verdict("CHANGES", self.A, "agent-three")
         self.assertEqual(self.action([other, b, self.closed()], changed_since=[self.B]), "skip")
         self.assertEqual(self.action([other, b, self.closed()]), "merge")
-        self.assertEqual(self.action([other, self.verdict("APPROVE", self.B, "agent-three"), b, self.closed()],
+        self.assertEqual(self.action([other, self.verdict("APPROVE", "f" * 40, "agent-three"), b, self.closed()],
+                                     changed_since=[self.B]), "skip")
+        self.assertEqual(self.action([other, self.verdict("APPROVE", SHA, "agent-three"), b, self.closed()],
                                      changed_since=[self.B]), "merge")
+        mixed = self.say(f"REVIEW: CHANGES {self.B}", "REVIEW: CHANGES", "REVIEWER: agent-two")
+        self.assertEqual(self.action([a, mixed, self.closed()]), "skip")
 
     def test_holds_survive_the_app_short_shas_and_a_failed_compare(self):
         def app(line, who="agent-three"):
@@ -840,6 +844,8 @@ class TwoRounds(unittest.TestCase):
             for h in (hold, short):
                 self.assertEqual(self.action([h, over, selfc], files), "merge")  # proven to be older code
                 self.assertEqual(self.action([h, over, selfc], files, unproven=[old]), "skip")
+        stale = [hold, app(f"REVIEW: APPROVE {'c1' * 20}"), self.verdict("APPROVE", SHA)]
+        self.assertEqual(self.action(stale, unproven=[old, "c1" * 20]), "skip")  # an unproven approval clears no hold
         done = app(f"REVIEW: APPROVE {SHA}")
         self.assertEqual(self.action([hold, done], unproven=[old]), "merge")
         self.assertEqual(self.action([self.verdict("APPROVE", self.A)], unproven=[self.A]), "skip")
