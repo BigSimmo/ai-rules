@@ -127,7 +127,11 @@ def hard_line_of(pending: Pending) -> Optional[str]:
 
 
 def _is_question(raw_text: str, norm_text: str) -> bool:
-    return "?" in (raw_text or "") or bool(QUESTION_LEAD_RE.match(norm_text))
+    if "?" in (raw_text or ""):
+        return True
+    if re.match(r"^do it\b", norm_text):
+        return False
+    return bool(QUESTION_LEAD_RE.match(norm_text))
 
 
 def _is_bare(text: str) -> bool:
@@ -162,14 +166,15 @@ def _words(text: str) -> set[str]:
     return base | _pr_nums(text)
 
 
-def _names_the_action(text: str, pending: Pending) -> bool:
-    """Typed words must name the action: the whole target or step, or two distinct content words of the question."""
+def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
+    """Typed words must name the action: the whole target (or step when unambiguous), or two content words of question."""
     said_prs = _pr_nums(text)
     target_prs = _pr_nums(f"{pending.target} {pending.question}")
     if said_prs and not (said_prs & target_prs):
         return False
     said = _words(text)
-    for whole in (pending.target, pending.step):
+    wholes = (pending.target, pending.step) if allow_step_only else (pending.target,)
+    for whole in wholes:
         parts = _words(whole)
         if parts and parts <= said:
             return True
@@ -230,7 +235,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     if not _affirmative(ev.text):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
     direct_reply = bool(ev.reply_to and ev.reply_to == pending.request_id)
-    named = _names_the_action(ev.text, pending)
+    named = _names_the_action(ev.text, pending, allow_step_only=(pending_count == 1))
     if ev.is_tap and hard:
         raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
     if hard and not named:

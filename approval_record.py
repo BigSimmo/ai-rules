@@ -52,8 +52,11 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
 
 
-CARD_YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b")
-CARD_NO_RE = re.compile(r"\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b")
+CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do"
+                          r"|please (?:merge|approve|go ahead|proceed))\b")
+CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
+CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
+CARD_COND_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|but not|not yet)\b")
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -169,8 +172,12 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-hard-line-record")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
-    if rec["kind"] == "card" and (not CARD_YES_RE.match(_norm(rec["card"].get("option"))) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):
-        raise Refused("card-not-affirmative")
+    if rec["kind"] == "card":
+        opt_raw = str(rec["card"].get("option") or "")
+        opt_norm = " ".join(CARD_SAFE_IDIOM_RE.sub(" ", _norm(opt_raw)).split())
+        if ("?" in opt_raw or not CARD_YES_RE.match(opt_norm)
+                or CARD_NO_RE.search(opt_norm) or CARD_COND_RE.search(opt_norm)):
+            raise Refused("card-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")
     if acted is not None and (rec["id"], request["target"], request["step"]) in acted:

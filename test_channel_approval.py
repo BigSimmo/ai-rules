@@ -325,6 +325,25 @@ class Phase2(unittest.TestCase):
             self.take(second, p)
         self.assertEqual(cx.exception.code, "request-already-used")
 
+    def test_card_tap_phrases_pass_approval_record_verify(self):
+        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it"), start=1):
+            p = pend(request_id=f"req-card-{idx}", target="pr-12", step="merge", question="Merge PR 12?")
+            e = ev(message_id=f"cm-{idx}", is_tap=True, text=opt, reply_to=p.request_id)
+            rec = self.take(e, p)
+            res = ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
+                            public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+            self.assertTrue(res["ok"], opt)
+        # Conditional or negated card options must still fail verify().
+        for bad in ("approve if tests pass", "yes, no need to ask again, don't merge", "do you want me to merge?"):
+            t = NOW.isoformat()
+            rec = ar.issue(self.k, rec_id="cb-1", kind="card", claude_msg_id="m-1", said_at=SENT, issued_at=t,
+                           expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["pr-12"], steps=["merge"],
+                           risk="low", key_id="k1", card={"id": "tap-1", "question": "Merge PR 12?", "option": bad})
+            with self.assertRaises(ar.Refused, msg=bad) as cx:
+                ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
+                          public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+            self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
+
 
 if __name__ == "__main__":
     unittest.main()
