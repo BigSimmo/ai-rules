@@ -181,11 +181,11 @@ def _pr_refs(text: str) -> list[tuple[Optional[str], Optional[str], str]]:
 
 
 def _explicit_target_conflict(text: str, pending: Pending) -> bool:
-    """True when the message explicitly names any PR (or owner/repo#PR) not matching this pending request."""
+    """True when the message explicitly names any PR (or owner/repo#PR) not matching authoritative pending.target."""
     said = _pr_refs(text)
     if not said:
         return False
-    known = _pr_refs(f"{pending.target} {pending.question}")
+    known = _pr_refs(pending.target)
     for s_owner, s_repo, s_num in said:
         matched = False
         for k_owner, k_repo, k_num in known:

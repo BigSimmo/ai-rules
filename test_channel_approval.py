@@ -344,6 +344,19 @@ class Phase2(unittest.TestCase):
                           public_keys=self.pub, agent="openclaw-cloud", now=NOW)
             self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
 
+    def test_question_pr_mention_never_overrides_authoritative_target(self):
+        p = pend(
+            request_id="req-auth-target",
+            target="BigSimmo/ai-rules#12",
+            step="merge",
+            question="Merge BigSimmo/ai-rules#12 (not BigSimmo/other#99)?",
+        )
+        wrong = ev(message_id="qt-1", text="yes, merge BigSimmo/other#99", reply_to=p.request_id)
+        self.assertEqual(self.code(wrong, p), "target-mismatch")
+        right = ev(message_id="qt-2", text="yes, merge BigSimmo/ai-rules#12", reply_to=p.request_id)
+        rec = self.take(right, p)
+        self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#12"])
+
 
 if __name__ == "__main__":
     unittest.main()
