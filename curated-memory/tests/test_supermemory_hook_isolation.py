@@ -172,12 +172,8 @@ class SupermemoryHookIsolationTests(unittest.TestCase):
                 self.assertEqual(posted, [])
 
                 HOOK._handle_stop_antigravity({'conversationId': 'c1', 'transcriptPath': str(tp)})
-                self.assertEqual(len(posted), 1)
-                body = posted[0]['content']
-                self.assertIn('Worktrees keep branches isolated.', body)
-                self.assertNotIn('Check my inbox', body)
-                self.assertNotIn('Found an inbox summary.', body)
-                self.assertIn('Store list verified.', body)
+                # A chat that used work mail is never saved, its ordinary turns included.
+                self.assertEqual(posted, [])
 
     def test_cross_space_supersession_during_shared_continuity_fanout(self):
         fake_spaces = {

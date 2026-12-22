@@ -547,6 +547,17 @@ class StructuredPatientFilterTests(unittest.TestCase):
             ("prose_password_is_colon", "Your pass" + "word is: " + "Xy7!" + "kQ9z"),
             ("prose_password_is_quoted", 'The pass' + 'word is "' + 'mysecret' + 'phrase"'),
             ("prose_passphrase_is", "Your pass" + "phrase is: " + "correct-" + "horse-99"),
+            ('hyphenated words', 'The pass' + 'word is ' + 'blue' + '-horse-battery'),
+            ('hyphenated words and number', 'The pass' + 'word is ' + 'blue' + '-horse-42'),
+            ('capital before a description word', 'The pass' + 'word is ' + 'Blue' + '-protected'),
+            ('words around a known pair', 'The pass' + 'word is ' + 'blue' + '-user-supplied'),
+            ('digits before a description word', 'The pass' + 'word is ' + 'tige' + 'r7-protected'),
+            ('ordinary word before a description word', 'The pass' + 'word is ' + 'hors' + 'e-protected'),
+            ('four parts ending in a description word', 'The pass' + 'word is ' + 'my-b' + 'lue-horse-protected'),
+            ('description word then more', 'The pass' + 'word is ' + 'user' + '-supplied-99'),
+            ('description after a colon', 'The pass' + 'word is: ' + 'hors' + 'e-protected'),
+            ('quoted description', 'The pass' + 'word is "' + 'hors' + 'e-protected"'),
+            ('default account word', 'The pass' + 'word is ' + 'admi' + 'n-default'),
             ("passcode_colon_digits", "Pass" + "code: " + "482" + "193"),
             ("passcode_is_digits", "Your pass" + "code is " + "482" + "193."),
             ("passcode_colon_mixed", "Pass" + "code: " + "Xy7!" + "kQ9z"),
@@ -586,6 +597,12 @@ class StructuredPatientFilterTests(unittest.TestCase):
             "Your password is expired.",
             "The password is encrypted in transit.",
             "The password is case-sensitive.",
+            "The password is user-supplied.",
+            "The password is bcrypt-hashed before storage.",
+            "The staging password is operator-only.",
+            "The password is sha-256-hashed, then stored.",
+            "The passphrase is well-protected.",
+            "The passcode is server-generated.",
             "The password is 12-character minimum.",
             "The password is [REDACTED]",
             "Your password is: [REDACTED]",
@@ -928,6 +945,45 @@ class AdversarialInputTimingTests(unittest.TestCase):
                     if pf._span_distance(x, y) <= dist:
                         pairwise.update((x, y))
             self.assertEqual(set(pf._find_proximity_spans(a, b, dist)), pairwise)
+
+    def test_hospital_number_and_umrn_is_labels(self):
+        """"hospital number" and "UMRN is" count as labels beside a name, and never alone (kept in step with the JS test)."""
+        must_block = [
+            "Jane Citizen, hospital number 1234567",
+            "Jane Citizen hospital no. 1234567",
+            "Jane Citizen Hospital No: 1234567",
+            "Jane Citizen UMRN is 1234567",
+            "Jane Citizen, MRN is 1234567",
+            "Jane Citizen's hospital number is 1234567",
+            "Patient: Jane Citizen, Hospital Number: 123456",
+            "{\"name\":\"Jane Citizen\",\"hospital_number\":\"1234567\"}",
+            "Jane Citizen hospital ID 1234567",
+            "JANE CITIZEN HOSPITAL NUMBER 1234567",
+        ]
+        must_pass = [
+            "hospital number 1234567",
+            "Hospital Number 1234567",
+            "HOSPITAL NUMBER 1234567",
+            "The Hospital Number is 1234567",
+            "UMRN is 1234567",
+            "Dr Jane Citizen, hospital number 9224 2244",
+            "Jane Citizen hospital number 08 9224 2244",
+            "Jane Citizen works at the hospital, number 12",
+            "Jane Citizen: the hospital number is unknown",
+            "Royal Perth Hospital No 5 ward",
+            "Jane Citizen, hospital no 12 bed",
+            "Jane Citizen visited hospital 1234567",
+            "MRN is the medical record number. Jane Citizen wrote this.",
+            "HOSPITAL ID 1234567",
+            "Royal Perth Hospital Number 1234567",
+        ]
+        for tier in ("paperclip_write", "store_send", "read"):
+            for text in must_block:
+                with self.subTest(tier=tier, text=text):
+                    self.assertTrue(pf.check_patient_data(text, tier=tier)["blocked"])
+            for text in must_pass:
+                with self.subTest(tier=tier, text=text):
+                    self.assertFalse(pf.check_patient_data(text, tier=tier)["blocked"])
 
 
 if __name__ == '__main__':
