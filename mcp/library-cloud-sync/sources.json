@@ -1,5 +1,5 @@
 {
-  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code. Unlabelled folder documents are REFUSED by may_publish() on ALL routes (including private), even if a folder source is switched back on. Clinical RAG catalogue uses Josh's Drive folder rule (patient_match: off) plus explicit BUCKET_1/BUCKET_2 and integer phi_flags == 0 admission. Hold list keeps held items un-deleted and flags any label change if configured (hold_doc_ids_file retired 22 Dec 2026 after Item 2 B3 cleanup). 22 Dec 2026.",
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code. Unlabelled folder documents are REFUSED by may_publish() on ALL routes (including private), even if a folder source is switched back on. Clinical RAG catalogue uses Josh's Drive folder rule (patient_match: off) plus explicit BUCKET_1/BUCKET_2 and integer phi_flags == 0 admission. Hold list keeps the 22 non-B3 held items un-deleted and flags any label change (63 retired B3 entries removed from PC-only hold-doc-ids.txt after Item 2 cleanup). 22 Dec 2026.",
   "_freeze": "ONLY JOSH ADDS (Josh, 21 Dec 2026 21:57-21:59 AWST): the cloud copy keeps what it holds now; a document reaches it only if Josh puts it in RAG\\_Inbox, uploads it on the dashboard, or tells an agent to send that file. No automatic drops into RAG\\_Inbox; never enable a source, relabel or re-bucket a document to admit it. Unlabelled folder sources are refused in code even on the private route. See README.",
   "route": "private",
   "_route_note": "josh-private-library serves the private route only (Decision 2A, 19 Dec 2026).",
@@ -65,8 +65,9 @@
       },
       "exclude_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\exclude-doc-ids.txt",
       "latest_generation_dir": "generations",
+      "hold_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\hold-doc-ids.txt",
       "_generation_note": "Since 18 Dec 2026 the pipeline writes each rebuild to generations/<UTC time>_<hash>/; every clinical file is read from the newest one that has the catalogue. Item ids stay tied to root.",
-      "_hold_retired_note": "Retired 22 Dec 2026 (Item 2 Step 3/4): all 63 B3 items have 0 copies in live cloud stores and were removed from PC sync state (4674 -> 4598) with Josh's approval. hold_doc_ids_file is omitted rather than emptied so load_hold_doc_ids() does not fail closed; the PC-only hold-doc-ids.txt file also contained 20 B2 (missing screening metadata) and 2 B1 entries, so review the isolated dry run before merging/applying."
+      "_hold_note": "josh, 20 Dec 2026 16:49 AWST. Updated 22 Dec 2026 (Item 2 Step 3/4): the 63 retired BUCKET_3 entries (0 copies in live cloud stores, removed from PC sync state 4674 -> 4598) were dropped from the PC-only hold file. The remaining 22 non-B3 entries (20 BUCKET_2 lacking screening metadata and 2 BUCKET_1) stay held until Josh explicitly authorises releasing them. Ids in the PC-only hold file are neither uploaded nor deleted; the run stops if the file can't be read or is empty."
     }
   ]
 }
