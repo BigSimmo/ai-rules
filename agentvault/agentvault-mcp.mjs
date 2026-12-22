@@ -916,13 +916,14 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const title = `${oldTitle.replace(/ \(new \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)$/, '')} (new ${new Date().toISOString().slice(0, 19).replace('T', ' ')})`;
     const read = async itemId => JSON.parse(await op(['item', 'get', itemId, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true }));
     const copy = { title, category: item.category, vault: { id: pin.id }, tags: item.tags ?? [], urls: item.urls, sections: item.sections ?? [], fields };
+    const sites = x => JSON.stringify([...new Set(siteEntries(x).map(u => String(u?.href ?? '').replace(/\/$/, '')))].sort());
     let id, old, made;
     try {
       id = String(JSON.parse(await op(['item', 'create', '-', '--vault', pin.id, '--format', 'json'], { withhold: true, stdin: JSON.stringify(copy) }))?.id ?? '');
       if (!OP_ID_RE.test(id) || id === oldId) throw new Error('unconfirmed');
       old = await read(oldId);
       made = await read(id);
-      if (made?.id !== id || made.title !== title || made.vault?.id !== pin.id || !fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f))) throw new Error('unconfirmed');
+      if (made?.id !== id || made.title !== title || made.vault?.id !== pin.id || sites(made) !== sites(item) || !fields.filter(f => f?.value).every(f => storedIn(made.fields ?? [], f))) throw new Error('unconfirmed');
     } catch {
       throw new ToolError(`the new value could not be confirmed. This tool did not change the old item, and secret_file was kept. Look for ${JSON.stringify(title)} with list before trying again.`);
     } finally { forget(`items:${pin.id}`); }
