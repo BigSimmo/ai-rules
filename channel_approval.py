@@ -49,7 +49,7 @@ QUOTE_RE = re.compile(
 )
 PR_NUM_RE = re.compile(r"\bpr[\s#-]*(\d+)\b", re.I)
 REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)\b", re.I)
-PR_URL_RE = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)(?=[/?#.,;)\s]|$)", re.I)
+PR_URL_RE = re.compile(r"""https?://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)(?=[/?#.,;)>\]\}!:"'`\s]|$)""", re.I)
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
