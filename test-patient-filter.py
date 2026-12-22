@@ -985,6 +985,58 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 with self.subTest(tier=tier, text=text):
                     self.assertFalse(pf.check_patient_data(text, tier=tier)["blocked"])
 
+    def test_masking_keeps_the_medicine_and_the_dose(self):
+        cases = [
+            ("Jane Citizen A1234567 Lithium Carbonate 450 mg bd", "Lithium Carbonate 450 mg bd"),
+            ("Sodium Valproate 500 mg bd, Jane Citizen, UMRN A1234567", "Sodium Valproate 500 mg bd"),
+            ("Jane Citizen MRN 1234567 5 mg diazepam", " 5 mg diazepam"),
+            ("Jane Citizen UMRN A1234567 2.5 mg", " 2.5 mg"),
+            ("Jane Citizen MRN 1234567 50 000 IU", " 50 000 IU"),
+            ("JANE CITIZEN ZUCLOPENTHIXOL DECANOATE 200 MG IM A1234567", "ZUCLOPENTHIXOL DECANOATE 200 MG IM"),
+            ("Midazolam 5 mg IM Jane Citizen A1234567", "Midazolam 5 mg IM"),
+        ]
+        for tier in ("paperclip_write", "store_send", "read"):
+            for text, kept in cases:
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertIn(kept, out)
+                    self.assertNotRegex(out.lower(), "citizen|1234567")
+        for tier in ("paperclip_write", "store_send"):
+            self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
+            self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
+
+    def test_no_digit_of_the_number_shows_beside_a_dose(self):
+        for text, want in [
+            ("Patient: Jane Citizen, MRN 123456-78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 7 500 units", "[PATIENT_REDACTED], [PATIENT_REDACTED]"),
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], want)
+
+    def test_surnames_that_look_like_dose_words_stay_masked(self):
+        for text in [
+            "Patient: Jane Im, UMRN A1234567",
+            "Midazolam 5 mg Im Jane, UMRN A1234567",
+            "Patient: Jane May Lithium Carbonate 450 mg, UMRN A1234567",
+            "Lithium Carbonate May Jane A1234567",
+            "Patient: May West Lithium Carbonate, UMRN A1234567",
+            "Jane May Lithium Carbonate West A1234567",
+            "JANE IM A1234567",
+            "A1234567 Im Jane",
+            "MRN 1234567 Im Jane",
+            "Jane Po UMRN A1234567",
+            "Jane Consta A1234567",
+            "Jane Depot A1234567 5 mg",
+            "Jane Pr, 5 mg, UMRN A1234567",
+            "Jane McCillin A1234567",
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertNotRegex(out.lower(), r"\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b")
+
 
 if __name__ == '__main__':
     suite = unittest.TestSuite([
