@@ -258,13 +258,15 @@ _GENERIC_NAMES = frozenset({
 })
 # Step placeholders that name no concrete operation on a hard line (fail closed if used as the sole step).
 _PLACEHOLDER_STEPS = frozenset({"hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run"})
+_PLACEHOLDER_STEP_TOKENS = frozenset({"hermes", "exec", "approval", "action", "step", "run"})
 
 
 def _names_the_operation(text: str, pending: Pending) -> bool:
     """True only when typed words name the requested non-placeholder step outside PR refs and target phrases."""
     step_raw = str(pending.step or "").strip().lower()
     step_parts = re.findall(r"[a-z0-9]+", step_raw)
-    if not step_parts or step_raw in _PLACEHOLDER_STEPS or all(p in _PLACEHOLDER_STEPS for p in step_parts):
+    if (not step_parts or "-".join(step_parts) in _PLACEHOLDER_STEPS
+            or all(p in _PLACEHOLDER_STEP_TOKENS for p in step_parts)):
         return False
     _, rest, _ = _pr_refs(text)
     rem = " " + " ".join(re.findall(r"[a-z0-9]+", rest.lower())) + " "

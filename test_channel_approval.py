@@ -101,6 +101,12 @@ class Phase2(unittest.TestCase):
                          ("target-only", ev(text="yes, wa-mail")), ("wrong-op", ev(text="yes, archive wa-mail"))]:
             with self.assertRaises(ca.Declined, msg=label):
                 self.take(e, p)
+        # Alternate spellings/combos of placeholder steps must never count as a hard-line operation.
+        for bad_step, text in [("hermes exec", "yes, hermes exec prod-db"), ("HERMES_EXEC", "yes, hermes exec prod-db"),
+                               ("EXEC_APPROVAL", "yes, exec approval prod-db"), ("approval step", "yes, approval step prod-db"),
+                               ("run-action", "yes, run action prod-db"), ("exec-run", "yes, exec run prod-db")]:
+            bp = pend(target="prod-db", step=bad_step, question="Delete prod-db?", hard_line="unrecoverable-delete")
+            self.assertEqual(self.code(ev(text=text), bp), "hard-line-needs-explicit-words", bad_step)
         # the sender cannot downgrade: classifier keywords alone also demand typed words
         p2 = pend(target="wa-mail", step="send", question="Send the WA Health reply?")
         with self.assertRaises(ca.Declined):
