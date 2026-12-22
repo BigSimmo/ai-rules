@@ -147,6 +147,16 @@ class Capture(unittest.TestCase):
                 self.stop()
                 self.api.assert_not_called()
 
+    def test_cut_short_tool_arguments_hold_the_chat(self):
+        for field in ('args', 'arguments', 'tool_input', 'toolInput', 'metadata'):
+            with self.subTest(field=field):
+                self.tp = self.tmp / f'{field}.jsonl'
+                self.next_step = 0
+                self.model('WORKING', name='call_mcp_tool', truncated_fields=[field])
+                self.clean_turn()
+                hook.handle_stop(dict(conversationId=field, transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_not_called()
+
     def test_cut_short_list_written_as_text_still_counts(self):
         self.model('WORKING', truncated_fields='tool_calls')
         self.clean_turn()

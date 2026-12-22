@@ -2400,7 +2400,8 @@ def _helper_transcript(path: pathlib.Path, chat_id: str, client: str) -> pathlib
 
 def _tool_field_cut(row: dict) -> bool:
     cut = row.get('truncated_fields')
-    return not isinstance(cut, list) or any(key in _ANTIGRAVITY_TOOL_FIELDS for key in cut)
+    # Only plain text can be cut short without hiding which tool ran.
+    return not isinstance(cut, list) or any(key not in ('content', 'thinking') for key in cut)
 
 
 def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
