@@ -206,6 +206,8 @@ export function approve(id, key, { requestSha256 = '', by = '', env = process.en
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
   const self = selfApprovalProblem(req.by, by);
   if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  const owner = ownerWordsProblem(req.command);
+  if (owner) { log(d, { event: 'approve_refused', id: req.id, reason: 'irreversible-needs-owner-words' }); return { ok: false, reason: owner }; }
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires,
     sig: sign(key, req.id, req.sha256, file.requestSha256, expires) };
@@ -249,11 +251,13 @@ export function unsignedQuoteProblem(command) {
 }
 
 // The request a signed record must cover: its target names this request id and the first 12 hex of the request file
-// hash, so a record for one request can never approve another. A card must carry exactly this question.
+// hash, so a record for one request can never approve another. A card must carry exactly this question. An irreversible
+// command also names its hard line, so the verifier takes only a typed record that was signed as a hard line.
 export const RECORD_STEP = 'admin-run';
 export function adminApprovalRequest(req, requestSha256) {
   const short = String(requestSha256 ?? '').slice(0, 12);
-  return { target: `admin-request:${req.id}:${short}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${short})?` };
+  return { target: `admin-request:${req.id}:${short}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${short})?`,
+    ...(irreversibleReason(req.command) ? { hard_line: IRREVERSIBLE_HARD_LINE } : {}) };
 }
 // Owner public keys: a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw public key}), never the repo.
 // The installed elevated copy ignores the environment (as for every other path above) and reads only an admin-only file
@@ -339,7 +343,8 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
 
 // Josh, 19 Dec 2026 17:51 AWST (plan Q25, "yes, automatic checker", JOSA-953 a): routine admin commands pass the automatic
 // rule checker above with no wait and no second agent. A risky (held) command, one that changes security settings,
-// accounts or remote access, waits for a DIFFERENT agent to approve it here (or for Josh's words via approve-in-chat).
+// accounts or remote access, waits for a DIFFERENT agent to approve it here (or for Josh's signed typed words via approve-by-record).
+// Josh, 22 Dec 2026: a disk, boot or restore-point command is never approved here; only his own typed words count.
 // No agent ever approves its own request, and an agent approval is never accepted for a routine command.
 export function approveByAgent(id, { requestSha256 = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const place = String(where).trim();
@@ -357,6 +362,8 @@ export function approveByAgent(id, { requestSha256 = '', where = '', by = '', en
   if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
   const self = selfApprovalProblem(req.by, by, { required: true });
   if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
+  const owner = ownerWordsProblem(req.command);
+  if (owner) { log(d, { event: 'approve_refused', id: req.id, reason: 'irreversible-needs-owner-words', by: String(by).slice(0, 80) }); return { ok: false, reason: owner }; }
   if (!autoHoldReason(req.command)) return { ok: false, reason: 'this command is routine: the automatic checker handles it, no second agent is needed' };
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
@@ -372,7 +379,7 @@ export function approveByAgent(id, { requestSha256 = '', where = '', by = '', en
 // control"; default since 19 Dec 2026). Unless the admin-only marker auto-approve.off exists (install-admin-broker.ps1
 // -NoAutoApprove writes it), the elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
 // broker changes, vital hardstops, ESTOP) and is not on the hold list below. Held commands, which switch off Windows
-// security or change who is an administrator, need a DIFFERENT agent (approve-by-agent) or Josh's yes in chat. Every auto approval is logged.
+// security or change who is an administrator, need a DIFFERENT agent (approve-by-agent) or Josh's signed typed words. Every auto approval is logged.
 // Off switches: ESTOP (refuses every request), or re-run the installer with -NoAutoApprove.
 // Josh, 19 Dec 2026 (guard strip): auto mode is ON by default. The installer writes the admin-only marker
 // auto-approve.off only when run with -NoAutoApprove; ESTOP still refuses every request.
@@ -403,7 +410,37 @@ const AUTO_HOLD = [
 // ScreenConnect) are held too. UAC stays unheld (Josh, 19 Dec).
 export function autoHoldReason(command) {
   const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
-  return hit ? hit[1] : '';
+  return hit ? hit[1] : irreversibleReason(command);
+}
+// Josh, 22 Dec 2026: a command that wipes a disk always needs his own typed yes, for every agent; another agent can never
+// approve it. This covers the whole disk, boot and restore-point hold line above plus the further spellings below. It is
+// checked apart from the order of the hold list, so a command that also matches another line cannot take that line's route.
+// agent-estate pc/adapters/owner-approval.mjs mirrors these two patterns: change both together.
+export const IRREVERSIBLE_HARD_LINE = 'unrecoverable-delete';
+const DISK_HOLD = AUTO_HOLD.find(([, why]) => why.startsWith('touches disks'));
+const DISK_MORE_RE = /(?<![\w$.-])format(?:\.com|\.exe)?(?:\s+\/\S+)*\s+(?:[a-z]:\\?(?=[\s"'`;|&)}]|$)|\\\\[.?]\\)|\b(?:Reset-PhysicalDisk|Remove-VirtualDisk|Remove-StoragePool|diskshadow|systemreset)\b|\bshadowcopy\b[^;|&\n]*\bdelete\b|\bWin32_ShadowCopy\b[\s\S]*(?:\bDelete\b|Remove-(?:CimInstance|WmiObject))|\bWin32_Volume\b[\s\S]*\bFormat\b\s*(?:\(|$)|\bMSFT_(?:Disk|PhysicalDisk|VirtualDisk|StoragePool|Partition|Volume)\b[\s\S]*(?:Invoke-(?:Cim|Wmi)Method|Remove-CimInstance)|\bof=\\\\[.?]\\|\bOpenWrite\b[^;|\n]*\bPhysicalDrive\d/i;
+// The same text with joined strings, quotes and shell escape marks taken out, so Clear-Di`sk or disk^part still reads.
+const unquoted = s => s.replace(/["']\s*\+\s*["']/g, '').replace(/[`^"']/g, '');
+export function irreversibleReason(command) {
+  const s = String(command ?? '');
+  return [s, unquoted(s)].some(x => DISK_HOLD[0].test(x) || DISK_MORE_RE.test(x)) ? DISK_HOLD[1] : '';
+}
+function ownerWordsProblem(command) {
+  const why = irreversibleReason(command);
+  return why ? `a command that ${why} needs Josh's own typed words in a signed record (admin.mjs approve-by-record); another agent, a card or a chat quote cannot approve it` : '';
+}
+// How a held command can be approved, for `request` and `status`. An unsigned chat quote never approves one, so neither
+// text points to approve-in-chat.
+export function heldApprovalRoute(req, requestSha256, { auto = true } = {}) {
+  const q = adminApprovalRequest(req, requestSha256);
+  const record = `node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json>`;
+  const ref = `Show him the exact command and end the ask with: Approval ref: target=${q.target} step=${q.step}${q.hard_line ? ` hard=${q.hard_line}` : ''}`;
+  if (q.hard_line) {
+    return `Only Josh's own typed words can approve this one; another agent, a card or a chat quote cannot. ${ref}. With the signed record: ${record}. If signed records are not switched on for this PC, Josh runs the command himself in an Administrator window.`;
+  }
+  const signed = `a signed record of Josh's typed words can: ${ref}. Then: ${record}`;
+  return auto ? `A different agent (not the one that filed it) can approve it: node scripts/admin-broker/admin.mjs approve-by-agent ${req.id} --sha256 ${requestSha256} --by <agent> --where "<Paperclip task or comment>". Or ${signed}`
+    : `Auto mode is off, so only ${signed}`;
 }
 // Approves at most one request per broker run (the broker runs one command per run), oldest first, so approvals never
 // pile up and expire unrun. An expired, unused auto approval is renewed after the same checks.
@@ -444,6 +481,11 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   // Fail closed: every approval must name the request file's hash as approved, and the file must still hash to it.
   if (typeof approval.request_sha256 !== 'string' || !HEX64_RE.test(approval.request_sha256)) return 'approval is not bound to a request sha256';
   if (approval.request_sha256 !== requestSha256) return 'request file changed after approval (sha256 does not match)';
+  // Whatever kind of approval is on file, an irreversible command runs only on a signed record (re-verified below).
+  if (approval.kind !== 'record') {
+    const owner = ownerWordsProblem(req.command);
+    if (owner) return owner;
+  }
   if (approval.kind === 'auto') {
     if (!autoApproveEnabled(env)) return 'auto mode is switched off on this PC';
     const hold = autoHoldReason(req.command);
@@ -539,17 +581,17 @@ export function readResult(id, env = process.env) {
 }
 
 export function requestState(id, env = process.env) {
-  const req = readRequest(id, env);
-  if (!req) return null;
+  const file = readRequestFile(id, env);
+  if (!file) return null;
+  const { req } = file;
   const d = dirs(env);
   const result = readResult(id, env);
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
-  if (autoApproveEnabled(env)) {
-    const hold = autoHoldReason(req.command);
-    if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
-    return { state: `held: this command ${hold}, so a different agent must approve it (admin.mjs approve-by-agent ${id} --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"), or Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
-  }
+  const auto = autoApproveEnabled(env);
+  const hold = autoHoldReason(req.command);
+  if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}` };
+  if (auto) return { state: 'auto mode: runs within a minute while Josh is logged on' };
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }

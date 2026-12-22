@@ -1,8 +1,9 @@
 // JOSA-1142 (plan F2): the admin broker takes owner approval for a non-routine request only as a signed v2 record.
 // Run: node scripts/admin-broker/test-owner-record.mjs
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHmac, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -185,5 +186,110 @@ t('Python-made fixture: JS canonical bytes and Ed25519 check match approval_reco
   assert.ok(/[^\x00-\x7f]/.test(fx.typed.words), 'fixture words are non-ASCII, so ensure_ascii=False matters');
   // A typed record signed as low risk never covers a request the agent classes as a hard line.
   assert.equal(v.verifyOwnerApprovalV2(fx.typed, { ...fx.request, hard_line: 'secrets' }, opts).reason, 'hard-line-needs-hard-line-record');
+});
+// Josh, 22 Dec 2026 (job 29): a disk, boot or restore-point command needs his own typed words, for every agent.
+const DISK = 'Clear-Disk -Number 1 -RemoveData -Confirm:$false';
+const tierEnv = tag => ({ ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `disk-${tag}`), ADMIN_AUTO_APPROVE: '1' });
+const fileIn = (e, command, by = 'codex') => { const r = m.createRequest(command, { by, env: e }); assert.ok(r.ok, r.reason); return r; };
+const HARD = { risk: 'hard_line', words: 'yes, erase disk 1' };
+const runIn = (e, id, exec = () => assert.fail('must not run')) => m.runApproved({ key: 'k'.repeat(64), exec, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === id);
+const plant = (e, r, over) => writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
+  JSON.stringify({ id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, ...over }));
+t('disk group: another agent cannot approve it, in the helper or by a hand-written approval at run time', () => {
+  const e = tierEnv('agent');
+  // The second command also matches an earlier hold rule; the disk rule still decides.
+  for (const c of [DISK, `Set-NetFirewallProfile -All -Enabled False; ${DISK}`, 'vssadmin delete shadows /all', 'bcdedit /set testsigning on']) {
+    const r = fileIn(e, c);
+    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /typed words/);
+    plant(e, r, { kind: 'agent', by: 'second-agent', where: 'task' });
+    const out = runIn(e, r.id);
+    assert.equal(out.ran, false, c);
+    assert.match(out.reason, /typed words/);
+  }
+});
+t('disk group: auto, chat and key-signed approvals are refused too', () => {
+  const e = tierEnv('kinds');
+  for (const over of [{ kind: 'auto' }, { kind: 'chat', quote: 'yes', where: 'x' }]) {
+    const r = fileIn(e, DISK); plant(e, r, over);
+    const out = runIn(e, r.id);
+    assert.equal(out.ran, false); assert.match(out.reason, /typed words/);
+  }
+  const r = fileIn(e, DISK);
+  refused(m.approve(r.id, 'k'.repeat(64), { requestSha256: r.requestSha256, by: 'second-agent', env: e }), /typed words/);
+  const expires = Date.now() + 60_000;
+  const sig = createHmac('sha256', 'k'.repeat(64)).update(`admin.v2\n${r.id}\n${r.request.sha256}\n${r.requestSha256}\n${expires}`).digest('hex');
+  plant(e, r, { expires, sig });
+  const out = runIn(e, r.id);
+  assert.equal(out.ran, false); assert.match(out.reason, /typed words/);
+});
+t('disk group: only a typed record signed as a hard line is accepted, and it runs once', () => {
+  const e = tierEnv('record');
+  const r = fileIn(e, DISK), q = m.adminApprovalRequest(r.request, r.requestSha256);
+  assert.equal(q.hard_line, 'unrecoverable-delete');
+  refused(byRecord(r, issue(r), { env: e }), /hard-line-needs-hard-line-record/);
+  refused(byRecord(r, issue(r, { kind: 'card', words: undefined, risk: 'hard_line', card: { id: 'card-9', question: q.question, option: 'Yes' } }), { env: e }), /typed words/);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
+  const ok = byRecord(r, issue(r, HARD), { env: e });
+  assert.ok(ok.ok, ok.reason);
+  const ran = [];
+  assert.equal(runIn(e, r.id, c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }).ran, true);
+  assert.deepEqual(ran, [DISK]);
+  assert.equal(runIn(e, r.id), undefined);
+});
+t('disk group: with no owner key installed nothing can approve it', () => {
+  const e = { ...tierEnv('nokey'), OWNER_APPROVAL_PUBKEYS_PATH: path.join(tmp, 'missing.json') };
+  const r = fileIn(e, DISK);
+  refused(byRecord(r, issue(r, HARD), { env: e }), /unknown-key/);
+  assert.equal(runIn(e, r.id), undefined);
+});
+t('disk group: common spellings are recognised, and none of them runs in auto mode', () => {
+  const e = tierEnv('spelling');
+  for (const c of ['CLEAR-DISK -number 1', 'Storage\\Clear-Disk 1', 'Format-Volume -DriveLetter D', 'Remove-Partition -DiskNumber 1 -PartitionNumber 1',
+    'format D:', 'cmd /c format d: /q /y', 'format.com /fs:ntfs /q E:', 'C:\\Windows\\System32\\format.com D: /y', 'cmd /c "format D: /y"', 'format \\\\?\\Volume{0}\\ /q',
+    'diskpart /s C:\\x\\wipe.txt', 'echo clean | diskpart.exe', 'cmd /c disk^part /s x.txt', 'cmd /c "disk"part /s x.txt', 'Clear-Di`sk -Number 1', "& ('Clear-'+'Disk') -Number 1",
+    'Reset-PhysicalDisk -FriendlyName x', 'Remove-VirtualDisk x', 'Remove-StoragePool x', 'diskshadow /s x.txt', 'systemreset -factoryreset',
+    'wmic shadowcopy delete', 'Get-WmiObject Win32_ShadowCopy | % { $_.Delete() }', 'Get-CimInstance Win32_ShadowCopy | Remove-CimInstance',
+    "(Get-WmiObject Win32_Volume).Format('NTFS')", 'Get-CimInstance MSFT_Disk -Namespace root/x | Invoke-CimMethod -MethodName Clear', 'dd if=/dev/zero of=\\\\.\\PhysicalDrive1', "[IO.File]::OpenWrite('\\\\.\\PhysicalDrive0')"]) {
+    assert.ok(m.irreversibleReason(c), c);
+    assert.ok(m.autoHoldReason(c), c);
+    const r = fileIn(e, c);
+    assert.equal(runIn(e, r.id), undefined, c);
+  }
+});
+t('disk group: read-only and ordinary commands are not caught', () => {
+  for (const c of ['Get-Disk', 'Get-Partition', 'Get-Volume | Format-Table', 'Get-Date -Format D', 'Get-Date -Format HH:mm', 'dotnet format D:\\repo', 'x --format a: b',
+    'Get-CimInstance Win32_ShadowCopy', 'Get-CimInstance MSFT_Disk', 'Optimize-Volume -DriveLetter C', ROUTINE]) {
+    assert.equal(m.irreversibleReason(c), '', c);
+    assert.equal(m.autoHoldReason(c), '', c);
+  }
+});
+t('the other six held kinds still take a second agent', () => {
+  const e = tierEnv('others');
+  for (const c of [HELD, 'Set-MpPreference -DisableRealtimeMonitoring $true', 'net user x /add', 'Enable-PSRemoting -Force', 'icacls C:\\ProgramData /grant Everyone:F', 'tailscale down']) {
+    assert.equal(m.irreversibleReason(c), '', c);
+    const r = fileIn(e, c);
+    const ok = m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e });
+    assert.ok(ok.ok, `${c}: ${ok.reason}`);
+    assert.equal(m.adminApprovalRequest(r.request, r.requestSha256).hard_line, undefined);
+  }
+});
+t('messages for held commands name a route that works, never approve-in-chat', () => {
+  for (const auto of ['1', '0']) {
+    const e = { ...tierEnv(`msg-${auto}`), ADMIN_AUTO_APPROVE: auto };
+    const cliEnv = { ...process.env, ...e };
+    for (const c of [HELD, DISK]) {
+      const cli = spawnSync(process.execPath, [path.join(here, 'admin.mjs'), 'request', c, '--by', 'codex'], { env: cliEnv, encoding: 'utf8' });
+      assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+      const id = cli.stdout.match(/request ([a-f0-9]{8}) filed/)[1];
+      for (const text of [cli.stdout, m.requestState(id, e).state]) {
+        assert.doesNotMatch(text, /approve-in-chat/);
+        assert.match(text, new RegExp(`approve-by-record ${id} --sha256 [a-f0-9]{64} `));
+        assert.equal(/approve-by-agent/.test(text), c === HELD && auto === '1', text);
+        assert.equal(/hard=unrecoverable-delete/.test(text), c === DISK, text);
+      }
+    }
+  }
+  const e = { ...tierEnv('msg-routine'), ADMIN_AUTO_APPROVE: '0' };
+  assert.match(m.requestState(fileIn(e, ROUTINE).id, e).state, /approve-in-chat/);
 });
 console.log(`${pass} passed`);
