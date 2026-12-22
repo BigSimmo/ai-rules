@@ -770,6 +770,10 @@ check('a UMRN typed with a space or hyphen beside a name is masked; dates, phone
     "Jane Citizen UMRN A-123-4567",
     "Jane Citizen MRN: 12 34 56 78",
     "Jane Citizen URN no. 123 4567",
+    '{"patient_name":"Jane Citizen","umrn":"a1234567"}',
+    '{"patient_name":"Jane Citizen","mrn": 1234567}',
+    '{\\"patient_name\\":\\"Jane Citizen\\",\\"umrn\\":\\"a1234567\\"}',
+    "Jane Citizen UMRN A\u2009123\u20094567",
   ];
   const mustPass = [
     "Jane Citizen phone 9224 1234",
@@ -799,6 +803,8 @@ check('a UMRN typed with a space or hyphen beside a name is masked; dates, phone
     "Jane Citizen account S-1-5-80-3139",
     "Perth WA 6000 Jane Citizen ph 08 9224 1234",
     "Jane Citizen ICD F 32.1, F 33.2",
+    '{"name":"Jane Citizen","umrn":"2026-12-22"}',
+    '{"name":"Jane Citizen","mrn":null,"pages":1234567}',
   ];
   for (const tier of ['paperclip_write', 'store_send']) {
     for (const text of mustBlock) {

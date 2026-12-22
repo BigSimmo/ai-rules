@@ -794,6 +794,10 @@ class AdversarialInputTimingTests(unittest.TestCase):
             'Jane Citizen UMRN A-123-4567',
             'Jane Citizen MRN: 12 34 56 78',
             'Jane Citizen URN no. 123 4567',
+            '{"patient_name":"Jane Citizen","umrn":"a1234567"}',
+            '{"patient_name":"Jane Citizen","mrn": 1234567}',
+            '{\\"patient_name\\":\\"Jane Citizen\\",\\"umrn\\":\\"a1234567\\"}',
+            'Jane Citizen UMRN A\u2009123\u20094567',
         ]
         must_pass = [
             'Jane Citizen phone 9224 1234',
@@ -823,6 +827,8 @@ class AdversarialInputTimingTests(unittest.TestCase):
             'Jane Citizen account S-1-5-80-3139',
             'Perth WA 6000 Jane Citizen ph 08 9224 1234',
             'Jane Citizen ICD F 32.1, F 33.2',
+            '{"name":"Jane Citizen","umrn":"2026-12-22"}',
+            '{"name":"Jane Citizen","mrn":null,"pages":1234567}',
         ]
         for tier in ('paperclip_write', 'store_send'):
             for text in must_block:
