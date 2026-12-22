@@ -273,7 +273,7 @@ function headOf(file) {
   } finally { fs.closeSync(fd); }
 }
 
-/** The names Codex gave the helpers that a transcript started. null stands for one that cannot be matched to a chat. */
+/** Call id -> the name Codex gave the helper it started. null stands for one that cannot be matched to a chat. */
 function helpersStarted(records) {
   const calls = new Map();
   for (const { payload } of records) {
@@ -289,12 +289,12 @@ function helpersStarted(records) {
       } catch { /* it stays unmatched */ }
     }
   }
-  return [...calls.values()];
+  return calls;
 }
 
-// Every finished line has to be readable: a damaged one could be a call to a mail tool.
+// Every line has to be readable, the last one too: a damaged one could be a call to a mail tool. The next turn tries again.
 function rolloutRecords(text) {
-  return text.split('\n').slice(0, -1).filter((l) => l.trim()).map((l) => {
+  return text.split('\n').filter((l) => l.trim()).map((l) => {
     const record = JSON.parse(l);
     if (!record || typeof record !== 'object') throw new Error('a damaged line');
     return record;
@@ -313,7 +313,7 @@ export function transcriptFamily(file, read = readFileSync) {
   const records = rolloutRecords(own);
   const head = records[0]?.type === 'session_meta' ? records[0].payload : null;
   if (head?.parent_thread_id && !head.session_id) throw new Error('no main chat named');
-  if (!helpersStarted(records).length && !head?.forked_from_id && (head?.session_id ?? head?.id) === head?.id) return [own];
+  if (!helpersStarted(records).size && !head?.forked_from_id && (head?.session_id ?? head?.id) === head?.id) return [own];
   if (!head?.id) throw new Error('helpers without a session');
 
   const parts = path.resolve(file).split(path.sep);
@@ -345,10 +345,16 @@ export function transcriptFamily(file, read = readFileSync) {
       queue.push(...[each.session_id, each.forked_from_id].filter(Boolean));
     }
   }
-  const paths = new Set(chats.map(({ head: h }) => h.agent_path).filter(Boolean));
-  for (const { head: h, text } of chats) {
-    for (const name of helpersStarted(rolloutRecords(text))) {
-      if (!name || !paths.has(name.startsWith('/') ? name : `${h.agent_path ?? '/root'}/${name}`)) throw new Error('a helper chat is missing');
+  // A helper has to be found in the same session as the chat that started it. A fork also carries copies of older starts:
+  // those are the ones another session holds under the same call id, and they are checked there.
+  const session = (h) => h.session_id ?? h.id;
+  const paths = new Set(chats.map(({ head: h }) => `${session(h)} ${h.agent_path}`));
+  const started = chats.map(({ head: h, text }) => ({ h, calls: helpersStarted(rolloutRecords(text)) }));
+  for (const { h, calls } of started) {
+    for (const [id, name] of calls) {
+      if (name && paths.has(`${session(h)} ${name.startsWith('/') ? name : `${h.agent_path ?? '/root'}/${name}`}`)) continue;
+      const copied = h.forked_from_id && started.some((other) => session(other.h) !== session(h) && !other.h.forked_from_id && other.calls.has(id));
+      if (!copied) throw new Error('a helper chat is missing');
     }
   }
   return chats.map(({ text }) => text);

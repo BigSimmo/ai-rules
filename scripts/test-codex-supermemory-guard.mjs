@@ -473,6 +473,15 @@ test('weak spots an independent check found', async (t) => {
   rollout(root, main, 1, {}, starts('one'));
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
   assert.equal(await sends(rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), said(CLEAN)])), true);
+  // The fork starts its own helper under a name the first chat also used: it needs its own file.
+  file = rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), ...starts('one', 'c9')]);
+  assert.equal(await sends(file), false);
+  rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
+  assert.equal(await sends(file), true);
+  // A last line that was cut short.
+  const child = rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
+  writeFileSync(child, readFileSync(child, 'utf8') + MAIL_CALL.slice(0, -4));
+  assert.equal(await sends(file), false);
 });
 
 test('compressed helper chats and the chat a fork came from are read too', async (t) => {
