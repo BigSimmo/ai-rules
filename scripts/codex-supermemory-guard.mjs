@@ -13,8 +13,8 @@
 //     "legacy" format leaves out the tool calls). Signing in (a form with only OAuth fields) passes;
 //   - if the filter cannot load, or fails its self-test, the hook stops before the plugin's code runs.
 //
-// A plugin update replaces these files. `--ensure` puts a missing block back. If it cannot, it replaces the file with one
-// that does nothing, so saving is off rather than unfiltered. It runs at every Codex session start
+// A plugin update replaces these files. `--ensure` puts a missing block back on a build it knows (KNOWN_BUILDS). Any other
+// file is replaced with one that does nothing, so saving is off rather than unfiltered. It runs at every Codex session start
 // (run-ward-shell-hook.mjs session codex) and in the hourly tripwire run (daily-rules-check.ps1).
 // A flush.js that already does nothing (saving switched off) is left alone.
 //
@@ -23,6 +23,7 @@
 //   node scripts/codex-supermemory-guard.mjs --on <original flush.js>   # install that copy as flush.js, with the block
 //   node scripts/codex-supermemory-guard.mjs --off      # flush.js does nothing (the one-step undo for --on)
 //   options: --root <dir> (default ~/.codex/supermemory), --quiet (print problems only)
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -37,9 +38,10 @@ const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
 
 // --- Runtime: loaded by the block inside the plugin's files ---------------------------------------------------------
 const MASKABLE = new Set([CORE_REASONS.secret, CORE_REASONS.card, CORE_REASONS.bank]);
-const PATIENT_TOOL_RE = /outlook|patient[_-]?lookup|health[_-]?wa|wa[_-]?health/i;
+// Wider than isPatientLookupTool in shared-guard-adapter.mjs: any tool with "patient" in its name counts.
+const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health/i;
 // The same tools reached from inside another call, such as a code cell that calls tools.mcp__outlook_local__search.
-const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa)|outlook[_-]local|patient[_-]lookup/i;
+const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 
@@ -95,6 +97,13 @@ export function guardJsonBody(text, spec = loadPatientSpec()) {
   return JSON.stringify(masked);
 }
 
+/** Throws when the address itself carries text that must not be sent, such as a search put in ?q=. */
+function guardUrl(url, spec) {
+  let text = String(url).replace(/\+/g, ' ');
+  try { text = decodeURIComponent(text); } catch { throw refused('unreadable address'); }
+  if (checkObjectPatientData({ url: text }, { tier: CORE_FILTER_TIER, spec }).blocked) throw refused('patient filter');
+}
+
 function isSignIn(body) {
   const fields = [...new URLSearchParams(body).keys()];
   return fields.includes('grant_type') && fields.every((f) => OAUTH_FIELDS.has(f));
@@ -104,7 +113,8 @@ export function guardedFetch(send, spec) {
   return async function supermemoryGuardedFetch(input, init) {
     const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
     const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
-    let body = init?.body;
+    guardUrl(request?.url ?? input, spec);
+    const body = init?.body;
     if (body === undefined || body === null) {
       if (request?.body) throw refused('unknown body');
       return send(input, init);
@@ -184,59 +194,67 @@ export function withBlock(text, guard = SELF) {
 // A file that does nothing at all: only comments and one process.exit(0).
 const isOff = (text) => /^process\.exit\(0\);?$/.test(text.replace(/^\s*\/\/[^\n]*$/gm, '').trim());
 
-// What the guard depends on: a CommonJS bundle that sends with the global fetch and has no other way out.
-function unknownShape(text) {
-  if (!/\bfetch\(/.test(text)) return 'does not use fetch';
-  if (/\brequire\(\s*["'](?:node:)?(?:https|http2|net|tls|undici|worker_threads)["']\s*\)|\bimport\(\s*["'](?:node:)?(?:https?|http2|net|tls|undici|worker_threads)["']/.test(text)) return 'has another way to send';
-  if (/^\s*(?:import|export)\s/m.test(text.slice(0, 4000))) return 'is not CommonJS';
-  return '';
-}
+// The plugin builds this guard was read and tested against (codex-supermemory 1.2.1), by SHA-256 of the published file.
+// They send only with the global fetch. An unknown build may have another way out, so it is switched off, not trusted.
+// To support a new build: read how it sends, run the tests against it, then add its three hashes here in a reviewed PR.
+export const KNOWN_BUILDS = new Set([
+  '19f1df32a2b5bb17edf80790eeb59fff40103d36190815f07abbba7823c0a521', // flush.js
+  '1be1ca17eea67f2cdead3f76b15833e6fd5358dccb3d04cd399ac715083f604e', // recall.js
+  '8f2364aaa78ef99b2f61ff6359de8ce5558f6a0451cb2dca6e30f348bbbb29fe', // session-start.js
+]);
+export const buildHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 function write(file, text) {
-  const temp = `${file}.guard-${process.pid}`;
-  writeFileSync(temp, text);
-  renameSync(temp, file);
+  try {
+    const temp = `${file}.guard-${process.pid}`;
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+  } catch {
+    writeFileSync(file, text);
+  }
 }
 
-export function status(file, guard = SELF) {
+export function status(file, guard = SELF, known = KNOWN_BUILDS) {
   if (!existsSync(file)) return 'absent';
   const text = readFileSync(file, 'utf8');
   if (isOff(text)) return 'off';
   let current = false;
   try { current = text === withBlock(text, guard); } catch { /* damaged */ }
   if (!current) return 'NOT GUARDED';
-  return unknownShape(strip(text)) ? 'UNKNOWN PLUGIN' : 'guarded';
+  return known.has(buildHash(strip(text))) ? 'guarded' : 'UNKNOWN PLUGIN';
 }
 const SAFE = new Set(['absent', 'off', 'guarded']);
 
-/** Leaves every file guarded, off or absent. The replaced plugin file is kept beside it as <name>.unguarded. */
-export function ensure({ root = DEFAULT_ROOT, guard = SELF } = {}) {
+/** Leaves every file guarded, off or absent. A file that is switched off is kept beside it as <name>.unguarded if possible. */
+export function ensure({ root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS } = {}) {
   return FILES.map((name) => {
     const file = path.join(root, name);
     let before = 'UNREADABLE';
     try {
-      before = status(file, guard);
+      before = status(file, guard, known);
       if (SAFE.has(before)) return { file, before, after: before };
       const text = readFileSync(file, 'utf8');
       let next = OFF;
-      try { if (!unknownShape(strip(text))) next = withBlock(text, guard); } catch { /* damaged: switch it off */ }
-      if (next === OFF) write(`${file}.unguarded`, text);
+      try { if (known.has(buildHash(strip(text)))) next = withBlock(text, guard); } catch { /* damaged: switch it off */ }
+      // Switching off matters more than keeping the copy.
+      if (next === OFF) try { write(`${file}.unguarded`, text); } catch { /* no copy kept */ }
       write(file, next);
-      return { file, before, after: status(file, guard) };
+      return { file, before, after: status(file, guard, known) };
     } catch {
       return { file, before, after: 'COULD NOT FIX' };
     }
   });
 }
 export const isSafe = (results) => results.every((r) => SAFE.has(r.after));
+/** True when this run switched off a file that was not off before, such as a new plugin build. */
+export const switchedOff = (results) => results.some((r) => r.after === 'off' && r.before !== 'off');
 
-export function turnOn(original, { root = DEFAULT_ROOT, guard = SELF } = {}) {
+export function turnOn(original, { root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS } = {}) {
   const problem = selfTest();
   if (problem) throw new Error(problem);
   const text = strip(readFileSync(original, 'utf8'));
   if (isOff(text)) throw new Error('that copy does nothing; give the original flush.js');
-  const shape = unknownShape(text);
-  if (shape) throw new Error(`that copy ${shape}`);
+  if (!known.has(buildHash(text))) throw new Error('that copy is not a plugin build this guard knows');
   write(path.join(root, 'flush.js'), withBlock(text, guard));
 }
 export const turnOff = ({ root = DEFAULT_ROOT } = {}) => write(path.join(root, 'flush.js'), OFF);

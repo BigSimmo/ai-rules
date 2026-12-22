@@ -86,8 +86,9 @@ async function ensureSupermemoryPatientFilter() {
 // The same for the Codex plugin's hooks. A file that cannot be guarded is switched off, so saving stops rather than leaks.
 async function ensureCodexMemoryGuard() {
   try {
-    const { ensure, isSafe } = await import("./scripts/codex-supermemory-guard.mjs");
-    if (isSafe(ensure())) return "";
+    const { ensure, isSafe, switchedOff } = await import("./scripts/codex-supermemory-guard.mjs");
+    const results = ensure();
+    if (isSafe(results)) return switchedOff(results) ? "NOTE (patient filter): automatic Codex memory was just switched off, because its plugin changed and the filter does not know the new version. Nothing was sent unfiltered. Tell Josh." : "";
   } catch { /* reported below */ }
   return "WARNING (patient filter): the filter in front of automatic Codex memory could not be put back, so text from this session may be saved unfiltered. Tell Josh now, and run node scripts/codex-supermemory-guard.mjs --off in ai-rules.";
 }

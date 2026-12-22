@@ -2,14 +2,14 @@
 // in place of Supermemory: nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  block, ensure, guardJsonBody, guardedFetch, install, isSafe, selfTest, status, turnOff, turnOn, withBlock,
+  block, buildHash, ensure, guardJsonBody, guardedFetch, install, isSafe, selfTest, status, switchedOff, turnOff, turnOn, withBlock,
 } from './codex-supermemory-guard.mjs';
 
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codex-supermemory-guard.mjs');
@@ -40,6 +40,7 @@ async function main() {
 }
 main();
 `;
+const known = new Set([buildHash(PLUGIN)]);
 
 function folder(t, files = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'codex-guard-'));
@@ -88,6 +89,7 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__outlook_local__outlook_read({})' })),
     'the legacy plain-text format': JSON.stringify({ content: `[Session made-up]\n1. [user] ${CLEAN}` }),
     'a list of messages': JSON.stringify({ content: [{ role: 'user', content: CLEAN }] }),
+    ...Object.fromEntries(['mcp__ehr__patient_search', 'patient_records', 'patient_details', 'patientLookup'].map((name) => [name, session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN))])),
     'not JSON': 'plain text',
     'a list': '[]',
   })) {
@@ -122,6 +124,13 @@ test('only plain reads and sign-in forms pass without a JSON body', async () => 
     { method: 'POST', body: Buffer.from('{}') },
     { method: 'POST', body: CLEAN },
   ]) await assert.rejects(go(url, init), /not sent/);
+  assert.equal(await go(`${url}?q=clinic+roster`), 'ok');
+  sent.pop();
+  for (const q of [`Patient: ${NAME} UMRN ${NUMBER}`, `password: ${SECRET}`]) {
+    await assert.rejects(go(`${url}?q=${encodeURIComponent(q)}`), /not sent/);
+    await assert.rejects(go(new URL(`${url}?q=${encodeURIComponent(q)}`), { method: 'POST', body: '{}' }), /not sent/);
+    await assert.rejects(go(new Request(`${url}?${new URLSearchParams({ q })}`)), /not sent/);
+  }
   await assert.rejects(go(new Request(url, { method: 'POST', body: '{}' })), /not sent/);
   assert.equal(sent.length, 2);
 });
@@ -140,8 +149,9 @@ test('the real hook process: clean is sent, a patient is not, a missing guard st
   const { got, url } = await server(t);
   const root = folder(t, { 'original.js': PLUGIN });
   const file = path.join(root, 'flush.js');
-  turnOn(path.join(root, 'original.js'), { root });
-  assert.equal(status(file), 'guarded');
+  turnOn(path.join(root, 'original.js'), { root, known });
+  assert.equal(status(file, undefined, known), 'guarded');
+  assert.equal(status(file), 'UNKNOWN PLUGIN');
   const clean = session(said(CLEAN));
   assert.equal((await runHook(file, clean, url)).out, 'status 200');
   assert.deepEqual(got, [clean]);
@@ -168,29 +178,38 @@ test('the block sits before any plugin code and comes out cleanly', () => {
 test('after a plugin update, ensure guards the new files and leaves a switched-off flush alone', (t) => {
   const today = '// Saving is off until the filter is in.\n// Undo: see the backup.\nprocess.exit(0);\n';
   const root = folder(t, { 'flush.js': today, 'recall.js': PLUGIN });
-  assert.deepEqual(ensure({ root }).map((r) => r.after), ['off', 'guarded', 'absent']);
+  assert.deepEqual(ensure({ root, known }).map((r) => r.after), ['off', 'guarded', 'absent']);
   assert.equal(readFileSync(path.join(root, 'flush.js'), 'utf8'), today);
   writeFileSync(path.join(root, 'flush.js'), PLUGIN);
-  const results = ensure({ root });
+  const results = ensure({ root, known });
   assert.deepEqual([results[0].before, results[0].after], ['NOT GUARDED', 'guarded']);
   assert.ok(isSafe(results));
+  assert.equal(switchedOff(results), false);
   assert.equal(readFileSync(path.join(root, 'flush.js'), 'utf8'), withBlock(PLUGIN));
 });
 
-test('a file that ensure does not understand is switched off and kept beside it', (t) => {
+test('a build the guard does not know is switched off and kept beside it', (t) => {
   for (const text of [
-    PLUGIN.replace('require("node:fs")', 'require("node:https")'), PLUGIN.replace('fetch(', 'send('),
+    `${PLUGIN}// new version\n`, withBlock(`${PLUGIN}require("node:http");\n`),
     withBlock(PLUGIN).replace('<<< ai-rules memory guard <<<', 'cut'), 'import fs from "node:fs";\nfetch("x");\n',
   ]) {
     const root = folder(t, { 'flush.js': text });
-    assert.equal(ensure({ root })[0].after, 'off');
+    const results = ensure({ root, known });
+    assert.equal(results[0].after, 'off');
+    assert.equal(switchedOff(results), true);
     assert.equal(readFileSync(path.join(root, 'flush.js.unguarded'), 'utf8'), text);
   }
 });
 
+test('a file is still switched off when its copy cannot be kept', (t) => {
+  const root = folder(t, { 'flush.js': 'fetch("x");\n' });
+  mkdirSync(path.join(root, 'flush.js.unguarded'));
+  assert.equal(ensure({ root, known })[0].after, 'off');
+});
+
 test('turning on refuses a copy that does nothing or is unknown', (t) => {
   const root = folder(t, { 'a.js': 'process.exit(0);\n', 'b.js': 'const net = require("node:net"); fetch("x");\n' });
-  assert.throws(() => turnOn(path.join(root, 'a.js'), { root }), /does nothing/);
-  assert.throws(() => turnOn(path.join(root, 'b.js'), { root }), /another way/);
+  assert.throws(() => turnOn(path.join(root, 'a.js'), { root, known }), /does nothing/);
+  assert.throws(() => turnOn(path.join(root, 'b.js'), { root, known }), /not a plugin build/);
   assert.equal(existsSync(path.join(root, 'flush.js')), false);
 });
