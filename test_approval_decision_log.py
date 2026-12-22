@@ -437,6 +437,49 @@ class DecisionLogTests(unittest.TestCase):
                 dl.record(request_id="req-bad2", action=bad, decision="yes", decider="josh",
                           channel="telegram", recorded_by="hermes-local", at=NOW)
 
+    def test_record_history_persists_pr_verdicts_read_only_and_idempotent(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aam_h", Path(__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        old, head, low = "a" * 40, "b" * 40, "c" * 40
+
+        def comment(body):
+            return {"author_association": "OWNER", "user": {"login": "owner", "type": "User"}, "body": body,
+                    "updated_at": "2026-12-20T01:00:00Z"}
+
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        prs = {
+            1: {"number": 1, "updated_at": now, "head": {"sha": head}, "user": {"login": "owner"},
+                "body": "AUTHOR-AGENT: alpha"},
+            2: {"number": 2, "updated_at": now, "head": {"sha": low}, "user": {"login": "owner"}, "body": "",
+                "merged_at": "2026-12-20T02:00:00Z", "merged_by": {"login": "github-actions[bot]"}},
+        }
+        comments = {1: [comment(f"REVIEW: CHANGES {old}\nREVIEWER: codex"),
+                        comment(f"REVIEW: APPROVE {head}\nREVIEWER: beta")], 2: []}
+        methods = []
+
+        def call(method, path, token, body=None):
+            methods.append(method)
+            if "state=all" in path:
+                return list(prs.values())
+            number = int(path.split("?")[0].split("/")[5])
+            if "/comments" in path:
+                return comments[number]
+            return [] if "/files" in path else prs[number]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(aam, "_call", call), \
+                mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
+            log = ar.DecisionLog(Path(tmp) / "log.jsonl")
+            self.assertEqual(aam.record_history("BigSimmo/example", "t", 14, log), 0)
+            self.assertEqual(aam.record_history("BigSimmo/example", "t", 14, log), 0)
+            rows = [json.loads(x) for x in log.path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(set(methods), {"GET"})
+        self.assertEqual([(r["request_id"], r["decision"], r["decider"]) for r in rows],
+                         [("pr-1", "no", "codex"), ("pr-1", "yes", "beta"), ("pr-2", "yes", "policy:low-risk")])
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "APPROVAL_DECISION_LOG_PATH": ""}):
+            self.assertEqual(aam.record_history("BigSimmo/example", "t", 14), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

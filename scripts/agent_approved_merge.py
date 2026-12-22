@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import datetime
 import json
 import os
 import re
@@ -930,7 +931,7 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
     if action not in ("merge", "changes"):
         return None
     if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip():
-        print("WARNING: APPROVAL_DECISION_LOG_PATH unset on ephemeral GitHub Actions runner; decision log is not durable across jobs", file=sys.stderr)
+        print("WARNING: hosted runner log is discarded with the job; durable record comes from --record-decisions on a private host", file=sys.stderr)
     if decision_log is None:
         try:
             decision_log = _get_decision_log()
@@ -948,6 +949,72 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
         )
     except Exception:
         return None
+
+
+def _comment_time(stamp: str | None):
+    try:
+        return datetime.datetime.fromisoformat((stamp or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def comment_decisions(pr: dict, files: list[str], comments: list[dict]) -> list[tuple]:
+    """Every approval or CHANGES verdict in a PR's comment history, as (head, action, decider, at)."""
+    current = ((pr.get("head") or {}).get("sha") or "").lower()
+    candidates = list(dict.fromkeys([current, *cited_shas(comments)]))
+    out: list[tuple] = []
+    for i, c in enumerate(comments):
+        if not trusted_commenter(c):
+            continue
+        body = c.get("body") or ""
+        heads = cited_shas([c]) or [h for h in candidates
+                                    if any(sha_matches(sha, h) for sha in parse_approvals(body))]
+        # A verdict naming no full sha (short sha, bare hold, Codex state) is judged against the current head.
+        for head in heads or [current]:
+            view = {**pr, "head": {"sha": head}}
+            # The comment alone first, so an approval is not hidden by another reviewer's standing hold.
+            obs = observed_pr_decision(view, files, [c]) or observed_pr_decision(view, files, comments[:i + 1])
+            if obs is not None:
+                out.append((head, *obs, _comment_time(c.get("updated_at") or c.get("created_at"))))
+    return out
+
+
+def record_history(repo: str, token: str, since_days: int, decision_log=None) -> int:
+    """Copy recent PR verdicts from GitHub (the durable source) into the private log on a persistent host.
+
+    Read-only on GitHub, and repeats append nothing. Returns non-zero if any decision could not be stored.
+    """
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip():
+        print("refusing: run --record-decisions on a persistent private host, not a hosted runner", file=sys.stderr)
+        return 1
+    decision_log = decision_log or _get_decision_log()
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=since_days)
+    failed = count = 0
+    for page in range(1, 31):
+        batch = _call("GET", f"/repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}",
+                      token)
+        recent = [p for p in batch if (_comment_time(p.get("updated_at")) or cutoff) >= cutoff]
+        for item in recent:
+            number = item["number"]
+            pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
+            files: list[str] = []
+            for f in _paged(f"/repos/{repo}/pulls/{number}/files", token):
+                files += [x for x in (f.get("filename"), f.get("previous_filename")) if x]
+            found = comment_decisions(pr, files, _paged(f"/repos/{repo}/issues/{number}/comments", token))
+            head = pr["head"]["sha"].lower()
+            merged_by = ((pr.get("merged_by") or {}).get("login") or "").lower()
+            if (pr.get("merged_at") and merged_by == "github-actions[bot]"
+                    and not any(h == head and a == "merge" for h, a, _, _ in found)):
+                found.append((head, "merge", "policy:low-risk", _comment_time(pr["merged_at"])))
+            for head, action, decider, at in found:
+                res = record_pr_decision(repo=repo, number=number, head=head, action=action, decider=decider,
+                                         decision_log=decision_log, at=at)
+                failed += res is None or res["queued_retry"]
+                count += bool(res and res["written"])
+        if len(batch) < 100 or len(recent) < len(batch):
+            break
+    print(f"recorded {count} new decision(s), {failed} failure(s)")
+    return 1 if failed else 0
 
 
 def process(repo: str, number: int, token: str, dry_run: bool) -> str:
@@ -1009,12 +1076,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sha")
     ap.add_argument("--scan", action="store_true", help="retry every open non-draft PR (scheduled run)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--record-decisions", action="store_true",
+                    help="persistent private host: copy recent PR verdicts into the private decision log")
+    ap.add_argument("--since-days", type=int, default=14)
     args = ap.parse_args(argv)
     token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
-    if not token or not repo or not (args.pr or args.sha or args.scan):
+    if not token or not repo or not (args.pr or args.sha or args.scan or args.record_decisions):
         print("missing GITHUB_TOKEN, GITHUB_REPOSITORY or target; refusing", file=sys.stderr)
         return 1
     try:
+        if args.record_decisions:
+            return record_history(repo, token, args.since_days)
         if args.pr:
             numbers = [args.pr]
         else:
