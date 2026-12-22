@@ -260,6 +260,8 @@ process.once('exit', () => { for (const d of PRIVATE_DIRS) { try { rmSync(d, { r
 
 export function createVault({ env = process.env, now = () => Date.now() } = {}) {
   const ttl = num(env.AGENTVAULT_CACHE_TTL_MS, 300_000);
+  // Item lists last longer than the account and vault checks: the 1Password account allows only 1,000 requests a day.
+  const itemTtl = num(env.AGENTVAULT_ITEM_TTL_MS, 1_800_000);
   const baseBackoff = num(env.AGENTVAULT_BACKOFF_MS, 30_000);
   const opTimeout = num(env.AGENTVAULT_OP_TIMEOUT_MS, 240_000);
   const cache = new Map();
@@ -335,9 +337,9 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     });
   }
   const parseJson = text => { try { return JSON.parse(text); } catch { throw new ToolError('op returned output that was not JSON (not shown).'); } };
-  async function cached(key, fn) {
+  async function cached(key, fn, life = ttl) {
     const hit = cache.get(key);
-    if (hit && now() - hit.at < ttl) return hit.value;
+    if (hit && now() - hit.at < life) return hit.value;
     // Callers that arrive while the same read is running share it.
     const pending = inflight.get(key);
     if (pending) return pending;
@@ -350,6 +352,20 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   }
   /** Drop a cached read and disown any read already running, so the next one is fresh. */
   const forget = key => { cache.delete(key); inflight.delete(key); };
+  /** After a miss, drop item lists over a minute old. True when one was dropped, so the caller should look once more. */
+  const dropOldLists = pins => pins.filter(p => {
+    const hit = cache.get(`items:${p.id}`);
+    return hit && now() - hit.at >= 60_000 && (forget(`items:${p.id}`), true);
+  }).length > 0;
+  /** Read one item for run. If that fails the item may be gone or moved, so its list is read afresh next time. */
+  const readItem = (pin, id) => op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true })
+    .catch(e => { if (now() >= cooldownUntil) forget(`items:${pin.id}`); throw e; });
+  /** A cached title can go out of date, so an item named by title must still have it when it is read. */
+  const sameTitle = (ref, id, pin, item) => {
+    if (ref === id || item?.title === undefined || String(item.title) === ref) return;
+    forget(`items:${pin.id}`);
+    throw new ToolError('that item was renamed, so nothing was injected. Look it up again with list.');
+  };
 
   async function whoami() {
     return cached('whoami', async () => {
@@ -429,7 +445,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       if (!Array.isArray(list)) throw new ToolError('op item list returned an unexpected shape.');
       // Defence in depth: anything op returns from another vault is dropped.
       return list.filter(i => i && String(i.vault?.id ?? '') === pin.id && OP_ID_RE.test(String(i.id ?? '')));
-    });
+    }, itemTtl);
   }
   /** Every website entry of an item, in either shape op returns. Fill and update check the same set. */
   const siteEntries = item => [...(Array.isArray(item?.urls) ? item.urls : []), ...(item?.url ? [{ href: item.url }] : [])];
@@ -465,8 +481,10 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const pins = await selectVaults(args.vault ?? 'all', { allowAll: true });
     const q = typeof args.query === 'string' ? args.query.toLowerCase() : '';
     const out = [];
-    for (const [pin, listed] of await itemsOf(pins)) {
-      for (const i of listed) if (!q || String(i.title ?? '').toLowerCase().includes(q)) out.push(meta(i, pin));
+    for (let look = 0; look < 2 && !out.length && (look === 0 || dropOldLists(pins)); look++) {
+      for (const [pin, listed] of await itemsOf(pins)) {
+        for (const i of listed) if (!q || String(i.title ?? '').toLowerCase().includes(q)) out.push(meta(i, pin));
+      }
     }
     return { items: out, count: out.length, note: 'Metadata only. Values are never returned.' };
   }
@@ -479,11 +497,13 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (isSensitiveHost(host)) throw new ToolError(`${host} is a sensitive site (WA Health, 1Password, banking, government or webmail). Its sign-in belongs to Josh.`);
     const { allowed } = await vaults();
     const matches = [];
-    for (const [pin, listed] of await itemsOf(allowed)) {
-      for (const i of listed) {
-        if (/^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
-          const h = (hostOfItemUrl(x.href) ?? '').toLowerCase(); return Boolean(h) && (host === h || (h.includes('.') && host.endsWith('.' + h)));
-        })) matches.push(meta(i, pin));
+    for (let look = 0; look < 2 && !matches.length && (look === 0 || dropOldLists(allowed)); look++) {
+      for (const [pin, listed] of await itemsOf(allowed)) {
+        for (const i of listed) {
+          if (/^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
+            const h = (hostOfItemUrl(x.href) ?? '').toLowerCase(); return Boolean(h) && (host === h || (h.includes('.') && host.endsWith('.' + h)));
+          })) matches.push(meta(i, pin));
+        }
       }
     }
     return { host, matches, note: 'Metadata only. Fill without seeing the value: run with env {USER: {item, field: "username", vault}, PASS: {item, vault}} into a fill script, Hermes browser_vault_fill, or hand over to Josh (Rung 4). agentvault never returns passwords.' };
@@ -503,9 +523,11 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const usable = pins.filter(p => desktop() || p.injectable);
     if (!usable.length) throw new ToolError(`${pins.map(p => p.name).join(', ')} items are not injectable in service mode.`);
     const hits = [];
-    for (const [pin, list] of await itemsOf(usable)) {
-      const byId = list.filter(i => i.id === ref);
-      for (const i of byId.length ? byId : list.filter(x => String(x.title ?? '') === ref)) hits.push({ pin, id: i.id, category: String(i.category ?? '') });
+    for (let look = 0; look < 2 && !hits.length && (look === 0 || dropOldLists(usable)); look++) {
+      for (const [pin, list] of await itemsOf(usable)) {
+        const byId = list.filter(i => i.id === ref);
+        for (const i of byId.length ? byId : list.filter(x => String(x.title ?? '') === ref)) hits.push({ pin, id: i.id, category: String(i.category ?? '') });
+      }
     }
     const where = usable.length === 1 ? usable[0].name : `${usable.length} vaults`;
     if (!hits.length) throw new ToolError(`no item ${JSON.stringify(ref.slice(0, 80))} in ${where} (exact title or ID).`);
@@ -539,9 +561,10 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (desktop()) throw new ToolError('2FA codes are filled only in service mode (agent vaults only).');
     if (spec.field !== undefined) throw new ToolError('otp: true takes no field; the item\'s one-time password field is used.');
     const { pin, id, category: listCategory } = await resolveItem(spec.item, spec.vault);
-    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true });
+    const raw = await readItem(pin, id);
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
+    sameTitle(spec.item, id, pin, item);
     const isLogin = [item?.category, item?.categoryName, listCategory].some(c => /^LOGIN$/i.test(foldFieldName(c).trim()));
     if (!isLogin) throw new ToolError('2FA codes are filled only for login items.');
     const itemUrls = siteEntries(item);
@@ -569,9 +592,10 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
     if (field !== undefined) assertInjectable(field, { id: field, label: field }, {});
     const { pin, id, category: listCategory } = await resolveItem(ref, typeof spec === 'object' && spec ? spec.vault : undefined);
-    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true });
+    const raw = await readItem(pin, id);
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
+    sameTitle(ref, id, pin, item);
     const fields = Array.isArray(item.fields) ? item.fields : [];
     const pick = field
       ? fields.find(f => f?.id === field || f?.label === field)

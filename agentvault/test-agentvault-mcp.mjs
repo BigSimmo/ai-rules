@@ -363,6 +363,42 @@ test('rate limit: a "Too many requests" starts a cooldown with no further op cal
   assert.equal(m.calls().length, n);
 });
 
+test('item lists last 30 minutes, vault checks 5; a miss looks once more and a renamed item is refused', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  let t = 1_000_000;
+  const v = createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, now: () => t });
+  const since = n => m.calls().slice(n).map(c => JSON.stringify(c));
+  const lists = calls => calls.filter(c => /"item"\W+"list"/.test(c)).length;
+  const run = item => v.run({ shell: 'bash', command: 'true', env: { K: { item, vault: 'api-keys' } } });
+  await run('OpenAI key');
+  let n = m.calls().length; t += 20 * 60_000;
+  await run('OpenAI key');
+  assert.equal(lists(since(n)), 0, 'the item list is still remembered');
+  assert.ok(since(n).some(c => /"vault"\W+"list"/.test(c)) && since(n).some(c => /whoami/.test(c)), 'the account and vault checks ran again');
+  // A new item is found at once, even though the remembered list does not have it.
+  const NEW = id('e');
+  m.update(s => { s.items[API.id].push({ id: NEW, title: 'Just added', category: 'API_CREDENTIAL', vault: { id: API.id } });
+    s.details[NEW] = { id: NEW, title: 'Just added', vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET }] }; });
+  assert.equal((await run('Just added')).exit_code, 0);
+  // Asking again for a missing name inside a minute makes no call at all.
+  n = m.calls().length;
+  await refuses(run('Nope'), /no item/); await refuses(run('Nope'), /no item/);
+  assert.equal(since(n).length, 0);
+  t += 61_000;
+  assert.equal((await v.list({ vault: 'api-keys', query: 'nothing like this' })).count, 0);
+  assert.equal(lists(since(n)), 1);
+  m.update(s => { s.details[NEW].title = 'Renamed'; });
+  await refuses(run('Just added'), /renamed, so nothing was injected/);
+  assert.equal((await run(NEW)).exit_code, 0);
+  // An item that can no longer be read makes the next look-up read the list afresh.
+  m.update(s => { delete s.details[NEW]; s.items[API.id] = s.items[API.id].filter(i => i.id !== NEW); });
+  await assert.rejects(run(NEW));
+  await refuses(run(NEW), /no item/);
+  n = m.calls().length; t += 31 * 60_000;
+  await run('OpenAI key');
+  assert.equal(lists(since(n)), 1, 'the list is read again after 30 minutes');
+});
+
 test('stdio MCP: initialize, tools/list and a refused call, with no secret in any frame', { skip: !posix }, async () => {
   const m = mockOp(baseScenario());
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, stdio: ['pipe', 'pipe', 'pipe'] });

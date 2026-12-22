@@ -56,7 +56,7 @@ card, bank and passkey fields refused, logins for sensitive sites (WA Health, ba
 - **Secrets or unresolved names on the `op` command line.** Only plain, non-secret text (tags, titles, username and plain fields) is ever passed as an argument. Vaults and items are resolved to `op`'s own 26-character IDs
   before any `op item get`.
 - **Blocking other agents.** The tool list and `ping` are answered at once. `run` calls queue behind each other only, so a long one never holds up `list`, `check`, `find_login`, `save` or `update`, which go one at a time. If a `run` writes a `secret_file`, wait for it to finish before calling `save` or `update`.
-- **Hammering 1Password.** whoami, vault and item lists are cached for 5 minutes, and callers share a read that is already running. `save` always reads a fresh item list first. "Too many requests" starts a
+- **Hammering 1Password.** 1Password allows all service accounts together 1,000 requests a day on Josh's plan (seen used up on 22 Dec 2026). whoami and vault checks are cached for 5 minutes and item lists for 30, and callers share a read that is already running. A name that is not in a list over a minute old gets one fresh look, and an item renamed since it was listed is refused. `save` always reads a fresh item list first. "Too many requests" starts a
   cooldown (30 s, doubling to 10 min) during which no `op` call is made.
 
 ## Hooks
