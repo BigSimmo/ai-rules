@@ -100,7 +100,9 @@ class Main(unittest.TestCase):
     def test_exit_codes_pass_fail(self):
         every = ['merge any pr deploy without asking never push directly to main review: approve backup paperclip todoist '
                  '24 hours clinical sign-off draft-only umrn/mrn next to a likely patient name never saved to supermemory '
-                 'aud 60 morning brief']
+                 'aud 60 morning brief high-risk two review rounds owner-override only josh telegram card tap '
+                 'cloud-run agent agent ops own agents colab own cookies browser.joshsimpson.me google drive '
+                 'within a day 21:00 one-line notice crosswalk is retired josh adds agent api keys agent-backups']
         good = mock.patch.object(m, 'search', lambda *a, **k: every)
         self.assertEqual(self.run_main({m.KEY_ENV: 'k'}, good)[0], 0)
         bad = mock.patch.object(m, 'search', lambda *a, **k: ['production stays his'])
