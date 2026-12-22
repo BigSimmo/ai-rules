@@ -22,7 +22,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
 - **Fleet & ledgers:** Cloud Hermes coordinates; Local backs up; OpenClaw/Codex work. Dot uses gateway mail and its own PC account (everyday folders only; no sign-ins, keys or clinical folders). **Paperclip is the only task ledger** for tasks, asks, handoffs and status/discussion; `Deferred` parks work, `Lessons` records lessons. Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats and for WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule edits: `global-rules.md`, then sync + `--check`.
-- Vault saves and updates: `vault-rule`, no separate yes (§5). Relay only non-secret metadata.
+- Vault saves and updates: as `vault-rule` allows (§5). Relay only non-secret metadata.
 - **Drive & saving:** Follow the Agent contract for the Google Drive save default and retention. Route files under the existing privacy and project boundaries (§7).
 - **Estate ledger:** Log live PC/VM/cloud edits that no PR records via `C:/Users/joshs/ai-rules/ledger/estate_ledger.py`.
 <!-- CANARY:core-end-32k-intact -->
