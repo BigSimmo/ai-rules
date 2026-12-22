@@ -240,6 +240,20 @@ test('hub status: an older or too early clear never replaces a stop', async () =
   }
 });
 
+test('hub status: a delayed stop after a clear cannot move the last stop time back', async () => {
+  const state = { body: hub({ stopped: true }, NOW + 60_000) };
+  const check = hubCheck(state);
+  assert.equal((await check(NOW + 60_000)).active, true);
+  state.body = hub({}, NOW + 150_000);
+  assert.equal((await check(NOW + 150_000)).active, false);
+  state.body = hub({ stopped: true }, NOW + 40_000);
+  assert.equal((await check(NOW + 152_000)).active, true);
+  state.body = hub({}, NOW + 149_000);
+  assert.equal((await check(NOW + 154_000)).active, true);
+  state.body = hub({}, NOW + 156_000);
+  assert.equal((await check(NOW + 156_000)).active, false);
+});
+
 test('hub status: corrupt is a stop, and a hub stop is never expired locally', async () => {
   assert.equal((await hubCheck({ body: hub({ corrupt: true }) })(NOW)).active, true);
   assert.equal((await hubCheck({ body: hub({ stopped: true, effective_expiry: '2020-01-01T00:00:00Z' }) })(NOW)).active, true);
@@ -249,6 +263,7 @@ test('hub status: incomplete, odd or old answers never release a stop', async ()
   const later = NOW + 200_000;
   const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later), hub({ server_time: later }, later),
     hub({ server_time: new Date(later).toISOString().slice(0, 19) }, later), hub({ server_time: new Date(later).toISOString().replace('T', ' ') }, later),
+    ...['+00:00', '+08:00', '+00:60', '+99:99'].map(zone => hub({ server_time: new Date(later).toISOString().replace('Z', zone) }, later)),
     hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, { active: false },
     { active: false, server_time: new Date(later).toISOString() }, { active: true, expires_at: '2020-01-01T00:00:00Z' }, [], null];
   for (const body of bad) {

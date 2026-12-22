@@ -143,9 +143,9 @@ export const MAX_REMOTE_SKEW_MS = 120_000; // same window as the server relay
 // The hub's own store can give an old answer for about a minute after a change, so a clear must be this much newer than the last stop.
 export const CLEAR_AFTER_STOP_MS = 90_000;
 
-// The hub sends its time as ISO text with a zone. Nothing else counts as a time.
+// The hub writes its time as UTC with a Z. Any other form is not a time.
 function hubTime(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? parseAwst(value) : NaN;
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) ? Date.parse(value) : NaN;
 }
 
 // Reads one remote answer. Only the hub's public status is accepted: { stopped, corrupt, effective_expiry, server_time }.

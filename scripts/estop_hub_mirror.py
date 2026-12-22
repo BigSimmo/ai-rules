@@ -8,7 +8,7 @@ Writes one file, <hermes>/scripts/state/estop-edge-cache.json, which protect-war
 It never touches the ESTOP file or stop-all-agents.json, so it cannot clear a stop set on this PC. The copied stop is dropped
 only when the hub itself gives a fresh, complete "not stopped" answer, which happens after Josh resumes or when a timed stop ends.
 That answer must also carry a hub time at least 90 seconds after the last answer that said "stopped", so a delayed or
-out-of-date answer cannot drop a newer stop. If the hub cannot be reached or its answer is not trusted, the last copy stays
+out-of-date answer cannot drop a newer stop. The last stop time stays in the copy after a clear. If the hub cannot be reached or its answer is not trusted, the last copy stays
 exactly as it was.
 No credentials are sent and none are needed.
 """
@@ -18,6 +18,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -31,6 +32,8 @@ CLEAR_AFTER_STOP_MS = 90_000  # the hub's own store can give an old answer for a
 HARD_MAX = dt.timedelta(days=7)
 AWST = dt.timezone(dt.timedelta(hours=8))
 REASON = "stopped at the hub; only Josh resumes it"
+# The hub writes its time as UTC with a Z. Any other form is not a time.
+_HUB_TIME_RE = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -59,32 +62,43 @@ def _iso(moment: dt.datetime) -> str:
     return moment.astimezone(AWST).isoformat(timespec="seconds")
 
 
+def _hub_iso(ms: int) -> str:
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def _time_ms(value: object) -> int | None:
-    """The hub sends its time as ISO text with a zone. Nothing else counts as a time."""
-    if not isinstance(value, str) or not hardstops._HUB_COPY_TIME_RE.fullmatch(value):
+    if not isinstance(value, str) or not _HUB_TIME_RE.fullmatch(value):
         return None
     return hardstops._parse_estop_timestamp_ms(value)
 
 
-def last_stop_ms(target: pathlib.Path) -> int | None:
-    """Hub time of the stop in the present copy; None when there is no copy or it says clear.
+def last_stop_ms(target: pathlib.Path, now: dt.datetime) -> int | None:
+    """Hub time of the last stop this PC saw, kept in the copy even after a clear; None when it has seen none.
 
-    A copy that cannot be read blocks work and may have held a stop, so the time it was written is used.
+    A copy the readers treat as damaged blocks work and may have held a stop, so the time it was written is used.
     """
+    now_ms = int(now.timestamp() * 1000)
+    found = None
     try:
         copy = hardstops._read_hub_copy(target)
-        if copy is None or copy["estop"] is None:
-            return None
-        found = _time_ms(copy.get("hub_time"))
+        verdict = hardstops._check_estop_mirror(target, now_ms)
+        if not verdict["blocked"] or verdict["reason"].startswith("BLOCKED: ESTOP active"):
+            if copy is None or (copy["estop"] is None and copy.get("hub_time") is None):
+                return None
+            found = _time_ms(copy.get("hub_time"))
     except (OSError, ValueError, RecursionError):
-        found = None
+        pass
+    if found is not None and found > now_ms + MAX_SKEW_MS:
+        found = None  # a time in the future can't be right, and would hold the stop for good
+    if found is None and target.lstat().st_mtime * 1000 > now_ms + MAX_SKEW_MS:
+        os.utime(target, (now.timestamp(), now.timestamp()))
     return int(target.lstat().st_mtime * 1000) if found is None else found
 
 
 def build_cache(body: object, now: dt.datetime, stop_ms: int | None = None) -> dict:
     """Returns the file content for one hub answer. Raises ValueError when the answer cannot be trusted.
 
-    stop_ms is the hub time of the stop this answer would replace, if there is one.
+    stop_ms is the hub time of the last stop seen, if there was one.
     """
     if not isinstance(body, dict):
         raise ValueError("answer is not an object")
@@ -98,7 +112,7 @@ def build_cache(body: object, now: dt.datetime, stop_ms: int | None = None) -> d
             raise ValueError("answer is not fresh")
         if stop_ms is not None and server_ms < stop_ms + CLEAR_AFTER_STOP_MS:
             raise ValueError("answer is too close to the last stop")
-        return {"last_success_at": _iso(now), "estop": None}
+        return {"last_success_at": _iso(now), **({} if stop_ms is None else {"hub_time": _hub_iso(stop_ms)}), "estop": None}
     # No end time is copied, even for a timed stop: the hub ends its own stops, and the readers keep an active copy until the
     # hub's next good answer. hard_max_at is there only because the record format requires it; the readers ignore it here.
     record = {
@@ -109,8 +123,7 @@ def build_cache(body: object, now: dt.datetime, stop_ms: int | None = None) -> d
     record["integrity"] = {"alg": "sha256", "value": hardstops.compute_estop_digest(record)}
     # The newest hub time this stop was seen at. A stop without a usable time counts from this PC's clock.
     seen_ms = max(now_ms if server_ms is None else min(server_ms, now_ms + MAX_SKEW_MS), stop_ms or 0)
-    hub_time = dt.datetime.fromtimestamp(seen_ms / 1000, dt.timezone.utc).isoformat(timespec="milliseconds")
-    return {"last_success_at": _iso(now), "hub_time": hub_time, "estop": record}
+    return {"last_success_at": _iso(now), "hub_time": _hub_iso(seen_ms), "estop": record}
 
 
 def cache_path() -> pathlib.Path:
@@ -131,7 +144,8 @@ def main(url: str, target: pathlib.Path | None = None, fetcher=fetch, now: dt.da
     try:
         target = target or cache_path()
         body = fetcher(url)
-        write_cache(target, build_cache(body, now or dt.datetime.now(dt.timezone.utc), last_stop_ms(target)))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        write_cache(target, build_cache(body, now, last_stop_ms(target, now)))
     except Exception as exc:  # the last copy stays in place
         print(f"estop-hub-mirror: no change ({type(exc).__name__})", file=sys.stderr)
         return 1

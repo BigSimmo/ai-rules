@@ -76,6 +76,43 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.poll({**CLEAR, "server_time": at(150)}, NOW + dt.timedelta(seconds=150)), 0)
         self.assertFalse(self.blocked(NOW + dt.timedelta(seconds=150)))
 
+    def test_the_last_stop_time_survives_a_clear(self):
+        at = lambda seconds: (NOW + dt.timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+        when = lambda seconds: NOW + dt.timedelta(seconds=seconds)
+        self.poll({**STOPPED, "server_time": at(60)}, when(60))
+        self.assertEqual(self.poll({**CLEAR, "server_time": at(150)}, when(150)), 0)
+        self.assertFalse(self.blocked(when(150)))
+        self.poll({**STOPPED, "server_time": at(30)}, when(140))  # a delayed stop still stops, but can't move the time back
+        self.assertTrue(self.blocked(when(140)))
+        self.assertEqual(self.poll({**CLEAR, "server_time": at(149)}, when(149)), 1)
+        self.assertEqual(self.poll({**CLEAR, "server_time": at(150)}, when(150)), 0)
+
+    def test_a_copy_the_readers_call_damaged_waits_from_its_write_time(self):
+        at = lambda seconds: (NOW + dt.timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+        self.poll(STOPPED)
+        good = json.loads(self.target.read_text(encoding="utf-8"))
+        early = {"hub_time": "2026-12-19T00:00:00.000Z"}
+        damaged = [{**good, **early, "estop": {**good["estop"], "reason": "edited"}}, {**good, **early, "estop": {**good["estop"], "schema_version": 1}},
+                   {**good, **early, "estop": {}}, {**good, **early, "estop": False}, {**good, **early, "estop": {**good["estop"], "active": False}},
+                   {**good, **early, "last_success_at": "2026-13-40T00:00:00Z", "estop": None}, {**good, "hub_time": "x"}, {**good, "hub_time": 5, "estop": None},
+                   {**good, "hub_time": "2036-01-01T00:00:00.000Z"}, {"last_success_at": "2026-02-30T00:00:00Z", "estop": None}]
+        for copy in damaged:
+            self.target.write_text(json.dumps(copy), encoding="utf-8")
+            os.utime(self.target, (NOW.timestamp(), NOW.timestamp()))
+            before = self.target.read_text(encoding="utf-8")
+            self.assertEqual(self.poll({**CLEAR, "server_time": at(89)}, NOW + dt.timedelta(seconds=89)), 1, copy)
+            self.assertEqual(self.target.read_text(encoding="utf-8"), before)
+            self.assertEqual(self.poll({**CLEAR, "server_time": at(90)}, NOW + dt.timedelta(seconds=90)), 0, copy)
+
+    def test_a_damaged_copy_with_a_future_date_waits_90_seconds_not_for_ever(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_text("damaged", encoding="utf-8")
+        later = NOW.timestamp() + 86_400
+        os.utime(self.target, (later, later))
+        for seconds, code in ((0, 1), (89, 1), (90, 0)):
+            when = NOW + dt.timedelta(seconds=seconds)
+            self.assertEqual(self.poll({**CLEAR, "server_time": when.isoformat().replace("+00:00", "Z")}, when), code, seconds)
+
     def test_corrupt_hub_state_is_a_stop(self):
         self.poll({**CLEAR, "corrupt": True})
         self.assertTrue(self.blocked())
@@ -85,7 +122,8 @@ class MirrorTest(unittest.TestCase):
         before = self.target.read_text(encoding="utf-8")
         bad = [None, {}, [], "x", {"stopped": False}, {**CLEAR, "corrupt": None}, {**CLEAR, "stopped": 0}, {**CLEAR, "stopped": "false"},
                {**CLEAR, "server_time": None}, {**CLEAR, "server_time": "2026-12-19T23:50:00Z"}, {**CLEAR, "server_time": "2026-12-20T00:10:00Z"},
-               *({**CLEAR, "server_time": t} for t in (int(NOW.timestamp() * 1000), "2026-12-20", "2026-12-20T08:00:00", "2026-12-20 00:00:00Z", True))]
+               *({**CLEAR, "server_time": t} for t in (int(NOW.timestamp() * 1000), "2026-12-20", "2026-12-20T08:00:00", "2026-12-20 00:00:00Z", True,
+                                                          "2026-12-20T08:00:00+08:00", "2026-12-20T00:00:00+00:60", "2026-12-20T00:00:00+99:99", "2026-13-20T00:00:00Z"))]
         for body in bad:
             self.assertEqual(self.poll(body), 1, body)
             self.assertEqual(self.target.read_text(encoding="utf-8"), before, body)
@@ -102,7 +140,7 @@ class MirrorTest(unittest.TestCase):
             for later in (dt.timedelta(minutes=61), dt.timedelta(days=8), dt.timedelta(days=60)):
                 self.assertTrue(self.blocked(NOW + later), (expiry, later))
             after = NOW + dt.timedelta(days=60)
-            self.assertEqual(self.poll({**CLEAR, "server_time": after.isoformat()}, after), 0)
+            self.assertEqual(self.poll({**CLEAR, "server_time": after.isoformat().replace("+00:00", "Z")}, after), 0)
             self.assertFalse(self.blocked(after))
 
     def test_an_end_time_inside_an_active_copy_is_ignored(self):
