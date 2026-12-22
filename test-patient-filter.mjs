@@ -478,6 +478,7 @@ check('a hyphenated word beside a short commit id is not a labelled patient name
     'a1234567 re-uploaded scan for jane citizen',
     'jane citizen a1234567 re-uploaded scan',
     're-uploaded scan, citizen, jane, a1234567', 're-uploaded scan for jane head a1234567',
+    're-uploaded scan after the file was moved to the shared folder and the previous copy was removed; jane citizen pending review a1234567',
     're-uploaded scan for amber green a1234567', 're-uploaded scan for can green a1234567',
     're-jane citizen a1234567',
     'patient-jane citizen a1234567',

@@ -1082,7 +1082,8 @@ _COMMIT_ID_RE = re.compile(
 _CODE_IDENTIFIER_RE = re.compile(
     r'[A-Za-z]*[a-z][A-Z][A-Za-z]*[a-z][A-Z][A-Za-z]*|[A-Z]{2,}[a-z]+[A-Z][A-Za-z]*'
 )
-_COMPOUND_CONTEXT_CHARS = 80
+# A name and a number pair within 200 characters, so a name up to 400 characters from the compound can still belong to an id.
+_COMPOUND_CONTEXT_CHARS = 400
 _CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")
 _CUT_WORD_END_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'’]+\Z")
 _CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")

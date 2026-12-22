@@ -859,7 +859,8 @@ const NOTE_WORD_RE = /[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g;
 const COMMIT_ID_RE = /(?<![A-Za-z0-9])[a-f]\d{7}(?![A-Za-z0-9])(?!-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})/g;
 // "DevDriveVHDX", "DODownloadMode": code identifiers. "McDonald" and "O'Brien" do not match.
 const CODE_IDENTIFIER_RE = /^(?:[A-Za-z]*[a-z][A-Z][A-Za-z]*[a-z][A-Z][A-Za-z]*|[A-Z]{2,}[a-z]+[A-Z][A-Za-z]*)$/;
-const COMPOUND_CONTEXT_CHARS = 80;
+// A name and a number pair within 200 characters, so a name up to 400 characters from the compound can still belong to an id.
+const COMPOUND_CONTEXT_CHARS = 400;
 // The words of a slice, leaving out drive letters (D:/) and the letters inside hex ids such as fd4203c8.
 function noteWords(text) {
   return text.replace(/(?<![A-Za-z0-9])(?:(?=[a-f]*\d)[0-9a-f]{6,}(?![A-Za-z0-9])|[A-Za-z]:(?=[\\/]))/g, ' ').match(NOTE_WORD_RE) || [];
