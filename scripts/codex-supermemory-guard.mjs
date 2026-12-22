@@ -12,8 +12,12 @@
 //     already be there from an earlier turn;
 //   - text is checked as written, with invisible characters taken out, and with nested JSON opened up;
 //   - passwords, keys, card and bank numbers are masked by scripts/supermemory-capture-filter.mjs, as for Claude Code;
+//   - the plugin leaves turns marked <private> out of what it sends, so the whole transcript on disk is also searched for
+//     patient tools before a save;
 //   - a body this module cannot read is refused, and so is a save that is not the transcript itself (the plugin's
-//     "legacy" format leaves out the tool calls). Signing in (a form with only OAuth fields) passes;
+//     "legacy" format leaves out the tool calls);
+//   - only https://api.supermemory.ai is reached, redirects are refused, and headers are checked too. Signing in passes
+//     (a form of OAuth fields, sent to its /api/auth/ paths);
 //   - if the filter cannot load, or fails its self-test, the hook stops before the plugin's code runs.
 //
 // Saving has its own switch: flush.js is only kept guarded while the file `guard-on` is beside it (`--on` writes it,
@@ -23,22 +27,34 @@
 // unfiltered file in place. If they are replaced some other way, `--ensure` puts the block back on a build it knows
 // (KNOWN_BUILDS) and replaces any other file with one that does nothing. It runs before every Codex tool call and at every
 // session start (run-ward-shell-hook.mjs), and in the hourly tripwire run (daily-rules-check.ps1).
-// Left over: someone deletes this folder and installs again, and a chat then ends a turn with no tool call in between.
+//
+// Codex may run a replaced flush.js before any repair, or the repair may fail. So ~/.codex/supermemory.json is given a
+// dead baseUrl, which the plugin's installer keeps: an unguarded copy has nowhere to send. Only the block inside a guarded
+// file sets the real address, in that process. mcp-proxy.js and status.js (builds in ADDRESS_BUILDS) get the address and
+// nothing else; memory tool calls have their own filter. `npx codex-supermemory login` or `status` needs
+// SUPERMEMORY_API_URL=https://api.supermemory.ai set for that one command. Setting it for the whole user beats the dead
+// address, so it is reported as unsafe.
+// A supermemory.json the plugin cannot parse (a byte-order mark, say) is copied to supermemory.json.unreadable and rewritten.
+// Left over: that variable set where Codex runs, or supermemory.json deleted or edited, and then a replaced flush.js.
 //
 //   node scripts/codex-supermemory-guard.mjs            # --check: report; exit 1 if a file could send unfiltered text
 //   node scripts/codex-supermemory-guard.mjs --ensure   # put missing blocks back, or switch the file off
 //   node scripts/codex-supermemory-guard.mjs --on <original flush.js>   # install that copy as flush.js, with the block
 //   node scripts/codex-supermemory-guard.mjs --off      # flush.js does nothing (the one-step undo for --on)
+//   node scripts/codex-supermemory-guard.mjs --undo-address   # full undo: take the dead baseUrl out again. Only once the
+//                       # three hook files are off or absent (--force skips that). --ensure puts it back, so remove the guard too.
 //   options: --root <dir> (default ~/.codex/supermemory), --quiet (print problems only)
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, loadPatientSpec } from '../patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
-export const VERSION = 2;
+export const VERSION = 3;
+export const API_URL = 'https://api.supermemory.ai';
+export const DEAD_URL = 'http://127.0.0.1:9';
 export const FILES = ['flush.js', 'recall.js', 'session-start.js'];
 const SELF = fileURLToPath(import.meta.url);
 const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
@@ -51,11 +67,19 @@ const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health/i;
 const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
+// Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.
+const MAX_CONTENT = 10_000_000;
+// Random strings, which the filter would mistake for secrets.
+const TOKEN_FIELDS = new Set(['client_id', 'client_secret', 'refresh_token', 'code', 'code_verifier', 'device_code']);
+const KEY_HEADERS = new Set(['authorization', 'x-api-key', 'api-key']);
+// The plugin asks the server for its token path (discovery), so only the issuer's prefix is fixed in its source.
+const SIGN_IN_PATH = '/api/auth/';
 
 // Characters nobody sees. The server may drop them, which would join up text that looked harmless here.
-const INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\xAD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFF]/g;
-// A hospital number by itself: a UMRN (capital letter and seven digits), or any number labelled as one.
-const UMRN_RE = /(?<![\w-])[A-Z]\d{7}(?![\w-])/;
+const INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\xAD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFF\u{E0000}-\u{E0FFF}]/gu;
+// A hospital number by itself: a UMRN (capital letter and seven digits, also inside a file name, but not the start of a
+// UUID), or any number labelled as one.
+const UMRN_RE = /(?<![A-Za-z0-9])[A-Z]\d{7}(?![A-Za-z0-9])(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})/;
 const LABELLED_NUMBER_RE = /(?<![A-Za-z])(?:u?mrn|urn)s?(?:[\s:=#"',|*_[(-]|no\b|num\b|number|value|is\b|\.)*[A-Za-z]?(?:[ -]?\d){6,9}(?![\dA-Za-z])/i;
 
 const visible = (text) => text.replace(INVISIBLE_RE, '').normalize('NFKC');
@@ -148,15 +172,19 @@ export function guardJsonBody(text, spec = loadPatientSpec()) {
   try { body = JSON.parse(text); } catch { throw refused('unreadable body'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw refused('unknown body');
   if (body.content !== undefined && (typeof body.content !== 'string' || !isTranscript(body.content))) throw refused('not a transcript');
+  if (body.content?.length > MAX_CONTENT) throw refused('more text at once than can be checked in time');
   const records = typeof body.content === 'string' ? parsedRecords(body.content) : [];
-  if (mustRefuse(body, spec) || records.some((r) => mustRefuse(r, spec))) throw refused('patient filter');
+  const found = findings(body, spec);
+  if (found.some((r) => !MASKABLE.has(r)) || records.some((r) => mustRefuse(r, spec))) throw refused('patient filter');
   if (usesPatientTool(records)) throw refused('this session used patient mail or records');
   const opened = typeof body.content === 'string' ? { ...body, content: maskSessionRaw(body.content) } : body;
   const masked = maskCaptureValue(opened);
   if (!masked || typeof masked !== 'object') throw refused('patient filter');
+  const out = JSON.stringify(masked);
+  if (!found.length && out === JSON.stringify(body)) return out; // nothing masked, so it was all checked above
   // Anything masking could not reach, such as a password deep inside nested JSON.
   if (findings(masked, spec).length) throw refused('patient filter');
-  return JSON.stringify(masked);
+  return out;
 }
 
 /** Throws when the address itself carries text that must not be sent, such as a search put in ?q=. */
@@ -166,28 +194,69 @@ function guardUrl(url, spec) {
   if (findings({ url: text }, spec).length) throw refused('patient filter');
 }
 
-function isSignIn(body) {
-  const fields = [...new URLSearchParams(body).keys()];
-  return fields.includes('grant_type') && fields.every((f) => OAUTH_FIELDS.has(f));
+function guardSignIn(url, body, spec) {
+  const fields = [...body];
+  const names = fields.map(([name]) => name);
+  if (!url.pathname.startsWith(SIGN_IN_PATH) || !names.includes('grant_type') || !names.every((f) => OAUTH_FIELDS.has(f))) throw refused('unknown form');
+  if (fields.some(([name, value]) => !TOKEN_FIELDS.has(name) && findings({ [name]: value }, spec).length)) throw refused('patient filter');
 }
 
-export function guardedFetch(send, spec) {
+// The headers to send, after each has been checked. The key itself is left alone.
+function guardHeaders(headers, spec) {
+  if (!headers) return headers;
+  const out = new Headers(headers);
+  for (const [name, value] of out) {
+    if (!KEY_HEADERS.has(name) && findings({ [name]: value }, spec).length) throw refused('patient filter');
+  }
+  return out;
+}
+
+/** `transcript`, when given, returns the whole transcript behind a save, or throws. */
+export function guardedFetch(send, spec, transcript) {
   return async function supermemoryGuardedFetch(input, init) {
     const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
     const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
-    guardUrl(request?.url ?? input, spec);
+    let url;
+    try { url = new URL(request?.url ?? input); } catch { throw refused('unreadable address'); }
+    if (url.origin !== API_URL) throw refused('unknown address');
+    guardUrl(url, spec);
+    guardHeaders(request?.headers, spec);
+    const headers = guardHeaders(init?.headers, spec);
+    const next = { ...init, ...(headers ? { headers } : {}), redirect: 'error' };
     const body = init?.body;
     if (body === undefined || body === null) {
       if (request?.body) throw refused('unknown body');
-      return send(input, init);
+      return send(input, next);
     }
     if (method === 'GET' || method === 'HEAD') throw refused('unknown body');
     if (body instanceof URLSearchParams) {
-      if (!isSignIn(body)) throw refused('unknown form');
-      return send(input, init);
+      guardSignIn(url, body, spec);
+      return send(input, next);
     }
     if (typeof body !== 'string') throw refused('unknown body');
-    return send(input, { ...init, body: guardJsonBody(body, spec) });
+    next.body = guardJsonBody(body, spec);
+    if (transcript && JSON.parse(body).content !== undefined) {
+      let records;
+      try { records = parsedRecords(transcript()); } catch { throw refused('the transcript could not be read'); }
+      if (usesPatientTool(records)) throw refused('this session used patient mail or records');
+    }
+    return send(input, next);
+  };
+}
+
+// The hook's input names the transcript. It is noted as the plugin reads it from stdin.
+function transcriptReader(io) {
+  const read = io.readFileSync;
+  let input = '';
+  io.readFileSync = function (file, ...rest) {
+    const out = read.call(this, file, ...rest);
+    if (file === 0) input = String(out);
+    return out;
+  };
+  return () => {
+    const file = JSON.parse(input).transcript_path;
+    if (typeof file !== 'string') throw new Error('no transcript');
+    return read(file, 'utf8');
   };
 }
 
@@ -216,10 +285,10 @@ export function selfTest(spec = loadPatientSpec()) {
 }
 
 /** Called by the block. True only when every later `fetch` in this process goes through the filter. */
-export function install(target = globalThis) {
+export function install(target = globalThis, io = fs) {
   const spec = loadPatientSpec();
   if (selfTest(spec) || typeof target.fetch !== 'function') return false;
-  const guarded = guardedFetch(target.fetch.bind(target), spec);
+  const guarded = guardedFetch(target.fetch.bind(target), spec, transcriptReader(io));
   Object.defineProperty(target, 'fetch', { value: guarded, writable: false, configurable: false, enumerable: true });
   return target.fetch === guarded;
 }
@@ -235,7 +304,13 @@ export const block = (guard = SELF) => `${START} v${VERSION} >>> */
   let guarded = false;
   try { guarded = require(${JSON.stringify(guard)}).install() === true; } catch { guarded = false; }
   if (!guarded) process.exit(0);
+  process.env.SUPERMEMORY_API_URL = ${JSON.stringify(API_URL)};
+  delete process.env.SUPERMEMORY_DEBUG; // its log would hold the text
 }
+${END}
+`;
+const addressBlock = () => `${START} address v${VERSION} >>> */
+process.env.SUPERMEMORY_API_URL = ${JSON.stringify(API_URL)};
 ${END}
 `;
 
@@ -248,11 +323,13 @@ function strip(text) {
 }
 
 // Right after the shebang and "use strict" lines, before any plugin code.
-export function withBlock(text, guard = SELF) {
+function insert(text, added) {
   const plain = strip(text);
   const head = /^(?:#![^\n]*\n)?(?:\s*["']use strict["'];?[^\S\n]*\r?\n)?/.exec(plain)[0];
-  return head + block(guard) + plain.slice(head.length);
+  return head + added + plain.slice(head.length);
 }
+export const withBlock = (text, guard = SELF) => insert(text, block(guard));
+export const withAddress = (text) => insert(text, addressBlock());
 
 // A file that does nothing at all: only comments and one process.exit(0).
 const isOff = (text) => /^process\.exit\(0\);?$/.test(text.replace(/^\s*\/\/[^\n]*$/gm, '').trim());
@@ -265,6 +342,12 @@ export const KNOWN_BUILDS = new Set([
   '1be1ca17eea67f2cdead3f76b15833e6fd5358dccb3d04cd399ac715083f604e', // recall.js
   '8f2364aaa78ef99b2f61ff6359de8ce5558f6a0451cb2dca6e30f348bbbb29fe', // session-start.js
 ]);
+// Files that reach the plugin's server but are not hooks: mcp-proxy.js, and status.js from the status skill.
+export const ADDRESS_BUILDS = new Set([
+  '4ec4fcdd0e98ef2e9f4b2fb979c505efaf85a86e6dd9a4ced4901f22a66dd25b', // mcp-proxy.js
+  '4e9a74f54cbbb3a66ea8b9ea8a18846c97f0d55784895d6f1df2ddb4a199a4a6', // status.js
+]);
+const ADDRESS_ONLY = ['mcp-proxy.js', 'status.js'];
 export const buildHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 // Read-only, so that the plugin's own installer cannot copy an unfiltered file over it.
@@ -296,9 +379,94 @@ export function status(file, guard = SELF, known = KNOWN_BUILDS) {
 }
 const SAFE = new Set(['absent', 'off', 'guarded']);
 
+// The plugin reads supermemory.json from beside its hook folder.
+const configFile = (root) => path.join(path.dirname(root), 'supermemory.json');
+function readConfig(root) {
+  if (!existsSync(configFile(root))) return {};
+  // Read as the plugin reads it: a file it cannot parse (a byte-order mark, say) means it uses the real address.
+  const config = parseConfig(readFileSync(configFile(root), 'utf8'));
+  if (!config) throw new Error(`${configFile(root)} cannot be read as JSON`); // never the parser's error: it quotes the file
+  return config;
+}
+function parseConfig(text) {
+  try {
+    const config = JSON.parse(text);
+    return config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+  } catch { return null; }
+}
+// What a config the plugin cannot parse was meant to say: Windows tools add a byte-order mark or write UTF-16.
+function rescueConfig(raw) {
+  for (const encoding of ['utf-8', 'utf-16le', 'utf-16be']) {
+    const config = parseConfig(new TextDecoder(encoding).decode(raw)); // drops the mark
+    if (config) return config;
+  }
+  return {};
+}
+// Written whole or not at all.
+function writeConfig(root, config) {
+  let file = configFile(root);
+  try { file = realpathSync(file); } catch { /* not there yet */ } // a linked file stays linked
+  const temp = `${file}.guard-${process.pid}`;
+  try {
+    writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+function setAddress(root) {
+  if (!existsSync(root)) return;
+  let raw = Buffer.from('{}');
+  if (existsSync(configFile(root))) raw = readFileSync(configFile(root)); // throws if locked: then it is left alone
+  let config = parseConfig(raw.toString('utf8'));
+  if (!config) {
+    // The plugin ignores this file and would use the real address. Keep a copy, then write one it can read.
+    writeFileSync(`${configFile(root)}.unreadable`, raw, { mode: 0o600 });
+    config = rescueConfig(raw);
+    delete config.baseUrl;
+  }
+  if (config.debug) config.debug = false; // its log would hold the text
+  else if (config.baseUrl === DEAD_URL) return;
+  writeConfig(root, { ...config, baseUrl: DEAD_URL });
+}
+const idle = (file) => { try { return ['off', 'absent'].includes(status(file)); } catch { return false; } };
+
+/** '' when an unguarded copy would have nowhere to send; else what is wrong. */
+export function addressProblem(root = DEFAULT_ROOT, env = process.env) {
+  if (!existsSync(root)) return '';
+  const name = ['SUPERMEMORY_API_URL', 'SUPERMEMORY_BASE_URL'].find((n) => env[n] && env[n] !== DEAD_URL);
+  if (name) return `the environment variable ${name} is set, which beats the dead address; remove it`;
+  let config;
+  try { config = readConfig(root); } catch { return `${configFile(root)} cannot be read as JSON`; }
+  return config.baseUrl === DEAD_URL || idle(path.join(root, 'flush.js')) ? '' : `${configFile(root)} does not hold the dead baseUrl`;
+}
+
+/** The full undo: takes the dead address out. */
+export function removeAddress({ root = DEFAULT_ROOT, force = false } = {}) {
+  if (!force && !FILES.every((name) => idle(path.join(root, name)))) {
+    throw new Error('not removed: a hook file is still on. Uninstall the plugin first, or add --force.');
+  }
+  const { baseUrl, ...rest } = readConfig(root);
+  if (baseUrl === DEAD_URL) writeConfig(root, rest);
+}
+
+// Without the address these cannot connect. A build this guard does not know is left without it.
+function giveAddress(root) {
+  for (const name of ADDRESS_ONLY) {
+    const file = path.join(root, name);
+    try {
+      const text = readFileSync(file, 'utf8');
+      if (ADDRESS_BUILDS.has(buildHash(strip(text))) && text !== withAddress(text)) write(file, withAddress(text));
+    } catch { /* absent, or not ours to change: it stays unable to connect */ }
+  }
+}
+
 /** Leaves every file guarded, off or absent. A file that is switched off is kept beside it as <name>.unguarded if possible. */
 export function ensure({ root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS } = {}) {
-  return FILES.map((name) => {
+  // First, so that it holds even when a file below cannot be fixed.
+  try { setAddress(root); } catch { /* reported by addressProblem */ }
+  giveAddress(root);
+  const results = FILES.map((name) => {
     const file = path.join(root, name);
     let before = 'UNREADABLE';
     try {
@@ -319,8 +487,10 @@ export function ensure({ root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS
       return { file, before, after: 'COULD NOT FIX' };
     }
   });
+  results.address = addressProblem(root);
+  return results;
 }
-export const isSafe = (results) => results.every((r) => SAFE.has(r.after));
+export const isSafe = (results) => results.every((r) => SAFE.has(r.after)) && !results.address;
 /** True when this run switched off a file that was not off before, such as a new plugin build or a fresh install. */
 export const switchedOff = (results) => results.some((r) => r.after === 'off' && r.before !== 'off');
 
@@ -330,6 +500,7 @@ export function turnOn(original, { root = DEFAULT_ROOT, guard = SELF, known = KN
   const text = strip(readFileSync(original, 'utf8'));
   if (isOff(text)) throw new Error('that copy does nothing; give the original flush.js');
   if (!known.has(buildHash(text))) throw new Error('that copy is not a plugin build this guard knows');
+  setAddress(root);
   write(path.join(root, 'flush.js'), withBlock(text, guard));
   writeFileSync(switchFile(root), 'Automatic Codex memory is on, behind the patient filter. Written by codex-supermemory-guard.mjs --on.\n');
 }
@@ -344,15 +515,23 @@ function main(argv) {
   const quiet = argv.includes('--quiet');
   if (argv.includes('--on')) turnOn(path.resolve(arg('--on') ?? ''), { root });
   if (argv.includes('--off')) turnOff({ root });
+  if (argv.includes('--undo-address')) {
+    removeAddress({ root, force: argv.includes('--force') });
+    return 0;
+  }
   const results = argv.includes('--ensure') ? ensure({ root })
     : FILES.map((name) => { const file = path.join(root, name); const s = status(file); return { file, before: s, after: s }; });
   for (const r of results) {
     if (!quiet || !SAFE.has(r.after)) console.log(`${(r.before === r.after ? r.after : `${r.after} (was ${r.before})`).padEnd(18)} ${r.file}`);
   }
+  const address = results.address ?? addressProblem(root);
+  if (address) console.log(`Automatic Codex memory is unsafe: ${address}.`);
+  const proxy = path.join(root, 'mcp-proxy.js');
+  if (!quiet && existsSync(proxy) && !readFileSync(proxy, 'utf8').includes(addressBlock())) console.log(`Memory tools cannot connect: ${proxy} has no address.`);
   // A failing filter is safe (the hooks stop), but memory is then silently off, so it is reported.
   const problem = results.some((r) => r.after === 'guarded') ? selfTest() : '';
   if (problem) console.log(`Automatic Codex memory is stopped: ${problem}.`);
-  return isSafe(results) && !problem ? 0 : 1;
+  return isSafe(results) && !address && !problem ? 0 : 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {

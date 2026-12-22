@@ -89,6 +89,7 @@ async function ensureCodexMemoryGuard() {
     const { ensure, isSafe, switchedOff } = await import("./scripts/codex-supermemory-guard.mjs");
     const results = ensure();
     if (isSafe(results)) return switchedOff(results) ? "NOTE (patient filter): automatic Codex memory was just switched off, because its plugin was changed or installed again. Tell Josh." : "";
+    if (results.address) return `WARNING (patient filter): automatic Codex memory may be saved unfiltered: ${results.address}. Tell Josh now.`;
   } catch { /* reported below */ }
   return "WARNING (patient filter): the filter in front of automatic Codex memory could not be put back, so text from this session may be saved unfiltered. Tell Josh now, and run node scripts/codex-supermemory-guard.mjs --off in ai-rules.";
 }
