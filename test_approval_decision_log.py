@@ -2,6 +2,7 @@
 import dataclasses
 import datetime as dt
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -825,12 +826,15 @@ class DeliverFirstTests(unittest.TestCase):
 
     def test_full_backlog_or_no_thread_is_reported_and_kept(self):
         log = ar.DecisionLog(self.log_path)
-        with mock.patch.object(ar.threading.Thread, "start", side_effect=RuntimeError("secret-detail")), \
-                self.assertLogs(ar.logger.name, level="WARNING") as cm:
+        thread = mock.patch.object(ar.threading.Thread, "start", side_effect=RuntimeError("secret-detail"))
+        thread.start()
+        self.addCleanup(mock.patch.stopall)
+        with self.assertLogs(ar.logger.name, level="WARNING") as cm:
             self.go(log, [], mid="1", request_id="req-1")
-        self.assertIn("RuntimeError", cm.output[0])
-        self.assertNotIn("secret-detail", cm.output[0])
-        self.go(log, [], mid="2", request_id="req-2")   # next call also writes the one that could not start
+            thread.stop()   # threads work again: the next call also writes the row and warning that were kept
+            self.go(log, [], mid="2", request_id="req-2")
+        self.assertIn("RuntimeError", "\n".join(cm.output))
+        self.assertNotIn("secret-detail", "\n".join(cm.output))
         self.assertEqual([r["request_id"] for r in self.rows()], ["req-1", "req-2"])
         with mock.patch.object(ar, "_MAX_PENDING_DECISIONS", 0), self.assertLogs(ar.logger.name, level="WARNING") as cm:
             self.go(log, [], mid="3", request_id="req-3")
@@ -850,6 +854,91 @@ class DeliverFirstTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(path.exists(), mode == "ok")
             self.assertEqual("TimeoutError" in run.stderr, mode == "stall")
+
+    def test_stalled_warning_handler_never_holds_the_caller_past_the_limit(self):
+        gate, seen = threading.Event(), []
+
+        class Stalled(logging.Handler):
+            def emit(self, record):
+                gate.wait(20)
+                seen.append(record.getMessage())
+
+        def full():
+            with mock.patch.object(ar, "_MAX_PENDING_DECISIONS", 0):
+                self.go(log, [], mid="2", request_id="req-2")
+
+        log, handler = ar.DecisionLog(self.log_path), Stalled()
+        ar.logger.addHandler(handler)
+        try:
+            with mock.patch.object(ar.DecisionLog, "_append_row", lambda this, row: gate.wait(20)), \
+                    mock.patch.object(ar, "_LOG_WAIT_S", 0.3):
+                for call in (lambda: self.go(log, [], mid="1", request_id="req-1"), full):
+                    worker = threading.Thread(target=call, daemon=True)
+                    worker.start()
+                    worker.join(3)
+                    self.assertFalse(worker.is_alive(), "a stalled log handler held the approval")
+                gate.set()
+                self.assertTrue(ar.wait_for_decision_writes(10))
+                self.assertTrue(ar._warnings.wait_idle(10))
+        finally:
+            gate.set()
+            ar.logger.removeHandler(handler)
+        self.assertTrue(any("TimeoutError" in m for m in seen) and any("NOT logged" in m for m in seen), seen)
+
+    def test_row_lost_at_exit_is_rebuilt_once_from_the_signed_store(self):
+        code = (
+            "import os, sys, time, datetime as dt, approval_record as ar, channel_approval as ca\n"
+            "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K\n"
+            "store, path, key, owner, asked, sent, now = sys.argv[1:]\n"
+            "ar._LOG_WAIT_S = 0.2; log = ar.DecisionLog(path); log._append_row = lambda row: time.sleep(60)\n"
+            "ev = ca.ChannelEvent('telegram', owner, 'private', owner, '1', 'yes, restart it', sent)\n"
+            "p = ca.Pending('req-1', 'telegram', owner, asked, 'svc', 'restart', 'Restart svc?', 'hermes-local')\n"
+            "ca.take_approval(ev, p, taken_by='codex', allowlist={'telegram': {owner}}, decision_log=log, sinks=[],\n"
+            "                 signer=K.from_private_bytes(bytes.fromhex(key)), store=ca.RecordStore(store),\n"
+            "                 now=dt.datetime.fromisoformat(now))\n")
+        run = subprocess.run([sys.executable, "-B", "-c", code, self.store.path, str(self.log_path),
+                              self.key.private_bytes_raw().hex(), OWNER, ASKED, SENT, NOW.isoformat()],
+                             cwd=Path(ar.__file__).parent, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(self.log_path.exists())
+        before = Path(self.store.path).read_bytes()
+        for _ in range(2):   # two later runs: rebuilt once, never duplicated
+            with self.assertRaises(ca.Declined):
+                self.go(ar.DecisionLog(self.log_path), [], text="no", mid="2", request_id="req-2")
+        self.assertEqual([(r["request_id"], r["decision"], r["recorded_by"], r["at_awst"]) for r in self.rows()],
+                         [("req-1", "yes", "codex", NOW.astimezone(ar.AWST).isoformat(timespec="seconds")),
+                          ("req-2", "no", "hermes-local", NOW.astimezone(ar.AWST).isoformat(timespec="seconds"))])
+        self.assertEqual(Path(self.store.path).read_bytes(), before)
+
+    def test_rebuild_never_invents_or_duplicates_a_row(self):
+        self.go(ar.DecisionLog(self.tmp / "first.jsonl"), [], mid="1", request_id="req-1")
+        good = Path(self.store.path).read_text(encoding="utf-8")
+        forged = {**json.loads(good), "id": "ch-forged", "request_id": "req-forged"}   # signature no longer matches
+        Path(self.store.path).write_text(good + json.dumps(forged) + "\n", encoding="utf-8")
+        with self.assertLogs(ar.logger.name, level="WARNING"), self.assertRaises(ca.Declined):
+            self.go(ar.DecisionLog(self.log_path), [], text="no", mid="2", request_id="req-2")
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-1", "req-2"])
+        real = ar._parse_lines
+
+        def unreadable(path, parse, what):   # the log cannot be read, so nothing can be proven missing
+            if what == "log":
+                raise PermissionError("denied")
+            return real(path, parse, what)
+
+        with mock.patch.object(ar, "_parse_lines", unreadable), self.assertLogs(ar.logger.name, level="WARNING"), \
+                self.assertRaises(ca.Declined):
+            self.go(ar.DecisionLog(self.log_path), [], text="no", mid="3", request_id="req-3")
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-1", "req-2", "req-3"])
+
+    def test_unreadable_signed_store_stops_a_yes_but_not_the_log_of_a_no(self):
+        Path(self.store.path).write_text("{corrupt\n", encoding="utf-8")
+        log = ar.DecisionLog(self.log_path)
+        with self.assertRaises(ValueError):
+            self.go(log, [])
+        self.assertFalse(self.log_path.exists())
+        with self.assertLogs(ar.logger.name, level="WARNING"), self.assertRaises(ca.Declined):
+            self.go(log, [], text="no", mid="2", request_id="req-2")
+        self.assertEqual([(r["request_id"], r["decision"]) for r in self.rows()], [("req-2", "no")])
 
 
 class SpoolRevalidationTests(unittest.TestCase):

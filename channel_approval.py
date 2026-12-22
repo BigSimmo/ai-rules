@@ -16,6 +16,7 @@ An agent can never approve its own request: it has no way to supply words, only 
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -255,13 +256,33 @@ def _get_default_decision_log() -> Optional[ar.DecisionLog]:
         return None
 
 
-def _log_decision(log: Optional[ar.DecisionLog], **fields: Any) -> None:
+def _stored_approvals(store: RecordStore, signer) -> "list[tuple[dict[str, Any], Callable[[], bool]]]":
+    """Each signed approval as decision-log fields plus a signature check, for `DecisionLog.rebuild_missing`."""
+    def genuine(rec: dict) -> bool:
+        try:
+            signer.public_key().verify(base64.b64decode(rec["sig"], validate=True), ar.canonical(rec))
+            return True
+        except Exception:  # noqa: BLE001 - forged, damaged, or signed with another key: never logged
+            return False
+
+    return [({"request_id": rec.get("request_id"),
+              "action": f"{rec['scope']['targets'][0]}:{rec['scope']['steps'][0]}",
+              "decision": "yes", "decider": "josh", "channel": rec.get("channel"), "recorded_by": rec.get("taken_by"),
+              "at": ar._t(rec["issued_at"], "issued_at")}, lambda rec=rec: genuine(rec)) for rec in store._all()]
+
+
+def _log_decision(log: Optional[ar.DecisionLog], store: RecordStore, signer, **fields: Any) -> None:
     """Best-effort side record. The signed RecordStore entry is the approval; a log fault or stall is reported (error
     type only, never its text) and must not block, change or invent a decision."""
     def write() -> None:
         target = log if log is not None else _get_default_decision_log()
-        if target is not None:
-            target.record(**fields)
+        if target is None:
+            return
+        try:   # first, rows a process that exited mid-write never logged
+            target.rebuild_missing(os.path.abspath(store.path), lambda: _stored_approvals(store, signer))
+        except Exception as exc:  # noqa: BLE001 - tried again at the next decision; this row must still be written
+            ar.logger.warning("approval decision log not checked against the signed store (err=%s)", type(exc).__name__)
+        target.record(**fields)
 
     ar.write_decision_bounded(write)
 
@@ -296,6 +317,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         )
         _log_decision(
             decision_log,
+            store,
+            signer,
             request_id=pending.request_id,
             action=f"{pending.target}:{pending.step}",
             decision="no",
@@ -314,6 +337,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         finally:   # logged after delivery, and also when delivery raises
             _log_decision(
                 decision_log,
+                store,
+                signer,
                 request_id=existing.get("request_id") or pending.request_id,
                 action=f"{pending.target}:{pending.step}",
                 decision="yes",
@@ -341,6 +366,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     finally:   # logged after delivery, and also when delivery raises
         _log_decision(
             decision_log,
+            store,
+            signer,
             request_id=pending.request_id,
             action=f"{pending.target}:{pending.step}",
             decision="yes",

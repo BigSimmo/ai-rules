@@ -24,7 +24,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 if os.name == "nt":
     import msvcrt
@@ -45,6 +45,8 @@ _ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|p
 _MAX_PENDING_DECISIONS = 500
 _LOCK_TIMEOUT_S = 5.0   # the log lock must never hold up an approval indefinitely
 _LOG_WAIT_S = 2.0       # how long an approval waits for its (already delivered) log row before returning anyway
+_WARN_WAIT_S = 0.25     # the part of that wait kept back for showing a warning
+_MAX_HELD_WARNINGS = 100
 
 VERSION = 1
 AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "codex",
@@ -313,59 +315,88 @@ def _cap_pending(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     return rows[:_MAX_PENDING_DECISIONS]
 
 
-# One short-lived daemon thread drains this queue, so rows keep their order and a stalled disk holds up neither the
-# approval nor process exit, and never piles up threads.
-_writes: "collections.deque[tuple[Callable[[], Any], threading.Event]]" = collections.deque()
-_writes_cv = threading.Condition()
-_writer_busy = False
+class _DaemonQueue:
+    """Runs jobs in order on one short-lived daemon thread, so a stalled job holds up neither the caller nor process
+    exit, and never piles up threads."""
+
+    def __init__(self, name: str, on_error: Callable[[BaseException], Any]):
+        self._name, self._on_error = name, on_error
+        self._jobs: "collections.deque[tuple[Callable[[], Any], threading.Event]]" = collections.deque()
+        self._cv = threading.Condition()
+        self._busy = False
+
+    def put(self, job: Callable[[], Any], cap: int) -> Optional[threading.Event]:
+        """Queue one job; None if full. RuntimeError if no thread can start: the job is kept for the next call."""
+        done = threading.Event()
+        with self._cv:
+            if len(self._jobs) >= cap:
+                return None
+            self._jobs.append((job, done))
+            start, self._busy = not self._busy, True
+        if start:
+            try:
+                threading.Thread(target=self._drain, name=self._name, daemon=True).start()
+            except RuntimeError:
+                with self._cv:
+                    self._busy = False
+                raise
+        return done
+
+    def _drain(self) -> None:
+        while True:
+            with self._cv:
+                if not self._jobs:
+                    self._busy = False
+                    self._cv.notify_all()
+                    return
+                job, done = self._jobs.popleft()
+            try:
+                job()
+            except BaseException as exc:  # noqa: BLE001 - no log fault may reach the approval path or stop later rows
+                self._on_error(exc)
+            finally:
+                done.set()
+
+    def wait_idle(self, timeout: float) -> bool:
+        with self._cv:
+            return self._cv.wait_for(lambda: not self._busy and not self._jobs, timeout)
 
 
-def _drain_decision_writes() -> None:
-    global _writer_busy
-    while True:
-        with _writes_cv:
-            if not _writes:
-                _writer_busy = False
-                _writes_cv.notify_all()
-                return
-            write, done = _writes.popleft()
-        try:
-            write()
-        except BaseException as exc:  # noqa: BLE001 - no log fault may reach the approval path or stop later rows
-            logger.warning("approval decision not logged (err=%s)", type(exc).__name__)
-        finally:
-            done.set()
+_writes = _DaemonQueue("approval-decision-log",
+                       lambda exc: logger.warning("approval decision not logged (err=%s)", type(exc).__name__))
+# Warnings raised on the approval's own thread go through a second queue: a logging handler can stall like a disk can.
+_warnings = _DaemonQueue("approval-decision-warning", lambda exc: None)
 
 
 def write_decision_bounded(write: Callable[[], Any]) -> None:
-    """Run one log write in order, waiting at most `_LOG_WAIT_S`. Never raises for a log fault; always warns."""
-    global _writer_busy
-    done = threading.Event()
-    with _writes_cv:
-        full = len(_writes) >= _MAX_PENDING_DECISIONS
-        if not full:
-            _writes.append((write, done))
-            start, _writer_busy = not _writer_busy, True
-    if full:
-        logger.warning("approval decision log backlog full; 1 row NOT logged")
+    """Run one log write in order, holding the caller at most `_LOG_WAIT_S`, warnings included. Never raises for a log
+    fault; always warns."""
+    deadline = time.monotonic() + _LOG_WAIT_S
+    warn_wait = min(_WARN_WAIT_S, _LOG_WAIT_S / 2)   # kept back so a one-shot process still shows its warning
+    try:
+        done = _writes.put(write, _MAX_PENDING_DECISIONS)
+    except RuntimeError as exc:
+        err = type(exc).__name__
+        with contextlib.suppress(RuntimeError):   # no thread to warn from either: the warning waits with the row
+            _writes.put(lambda: logger.warning("approval decision not logged yet (err=%s); kept for the next decision",
+                                               err), _MAX_PENDING_DECISIONS + 1)
         return
-    if start:
-        try:
-            threading.Thread(target=_drain_decision_writes, name="approval-decision-log", daemon=True).start()
-        except RuntimeError as exc:
-            with _writes_cv:
-                _writer_busy = False
-            logger.warning("approval decision not logged yet (err=%s); kept for the next decision", type(exc).__name__)
-            return
-    if not done.wait(_LOG_WAIT_S):
-        logger.warning("approval decision log write is stalled (err=TimeoutError); the row is lost if this process "
-                       "exits before the write finishes")
+    if done is None:
+        message = "approval decision log backlog full; 1 row NOT logged"
+    elif done.wait(deadline - warn_wait - time.monotonic()):
+        return
+    else:
+        message = ("approval decision log write is stalled (err=TimeoutError); if this process exits first, an approval "
+                   "is logged by a later run from the signed store, any other row is lost")
+    with contextlib.suppress(RuntimeError):
+        shown = _warnings.put(lambda: logger.warning(message), _MAX_HELD_WARNINGS)
+        if shown is not None:
+            shown.wait(min(warn_wait, max(0.0, deadline - time.monotonic())))
 
 
 def wait_for_decision_writes(timeout: float) -> bool:
     """True once every queued log write has finished (for a host that is about to shut down)."""
-    with _writes_cv:
-        return _writes_cv.wait_for(lambda: not _writer_busy and not _writes, timeout)
+    return _writes.wait_idle(timeout)
 
 
 @contextlib.contextmanager
@@ -422,6 +453,7 @@ class DecisionLog:
         self.lock_path = target.with_name(target.name + ".lock")
         self._pending: list[dict[str, str]] = []
         self._pending_mutex = threading.Lock()   # guards the list only, never held during file work
+        self._rebuilt: set[str] = set()   # signed stores already checked for missing rows by this instance
 
     @staticmethod
     def _key(row: dict[str, str]) -> tuple[str, str, str, str, str]:
@@ -433,6 +465,9 @@ class DecisionLog:
         except OSError as exc:
             logger.warning("approval decision log read failed (err=%s)", type(exc).__name__)
             return set()
+        return self._keys(rows)
+
+    def _keys(self, rows: Iterable[Any]) -> set[tuple[str, str, str, str, str]]:
         return {self._key({f: str(row.get(f, "")) for f in _ROW_FIELDS}) for row in rows if isinstance(row, dict)}
 
     def _write_pending_spool(self, rows: list[dict[str, str]], bad: Sequence[bytes] = ()) -> bool:
@@ -535,6 +570,40 @@ class DecisionLog:
         if pending:
             self._store_pending(remaining, bad, taken)
         return written, seen, remaining, bad
+
+    def rebuild_missing(self, source: str, stored: Callable[[], Iterable[tuple[dict[str, Any], Callable[[], bool]]]]) -> int:
+        """Add rows an earlier process saved in its signed store but never got into this log; returns the count.
+
+        Checks each `source` once per instance. `stored` yields (record() fields, genuine check); the check runs only
+        for a missing row. Raises OSError, writing nothing, if the log cannot be read: a row is then not proven missing.
+        """
+        if source in self._rebuilt:
+            return 0
+        rows, skipped, written = [], 0, 0
+        for fields, genuine in stored():
+            try:
+                at = fields["at"].astimezone(AWST).isoformat(timespec="seconds")
+                rows.append((_clean_decision_row(at, *(fields[f] for f in _ROW_FIELDS[1:])), genuine))
+            except ValueError:
+                skipped += 1
+        with _file_lock(self.lock_path):
+            if self._flush_retries_locked()[2]:   # the log is refusing older rows: try again at the next decision
+                return 0
+            log_rows, _ = _parse_lines(self.path, lambda line: json.loads(line.decode("utf-8")), "log")
+            seen = self._keys(log_rows)
+            for row, genuine in rows:
+                if self._key(row) in seen:
+                    continue
+                if not genuine():
+                    skipped += 1
+                    continue
+                self._append_row(row)
+                seen.add(self._key(row))
+                written += 1
+        self._rebuilt.add(source)
+        if skipped:
+            logger.warning("approval decision log: %d stored approval(s) could not be checked or logged", skipped)
+        return written
 
     def record(self, *, request_id: str, action: str, decision: str, decider: str,
                channel: str, recorded_by: str, at: Optional[dt.datetime] = None) -> dict[str, Any]:
