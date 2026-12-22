@@ -140,17 +140,29 @@ export function isReadOnly(toolName, readOnlyTools = DEFAULT_READ_ONLY_TOOLS) {
 // Remote state cache. fetchImpl must resolve to { ok, status, json() }.
 export const MAX_REMOTE_STALE_MS = 600_000;
 export const MAX_REMOTE_SKEW_MS = 120_000; // same window as the server relay
+// The hub's own store can give an old answer for about a minute after a change, so a clear must be this much newer than the last stop.
+export const CLEAR_AFTER_STOP_MS = 90_000;
+
+// The hub sends its time as ISO text with a zone. Nothing else counts as a time.
+function hubTime(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? parseAwst(value) : NaN;
+}
 
 // Reads one remote answer. Only the hub's public status is accepted: { stopped, corrupt, effective_expiry, server_time }.
 // Throws when the answer cannot be trusted, which leaves the last
 // known state in place and lets the stale deadline block writes. A hub stop is never expired here: the hub ends its own
 // timed stops, so only a fresh stopped:false with corrupt:false clears one.
-export function remoteState(body, now) {
+// lastStopAt is the newest hub time at which this process saw a stop. The result carries the next value.
+export function remoteState(body, now, lastStopAt = -Infinity) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid_schema');
-  if (body.stopped === true || body.corrupt === true) return { active: true, reason: 'stopped at the hub; only Josh resumes it' };
+  const serverTime = hubTime(body.server_time);
+  if (body.stopped === true || body.corrupt === true) {
+    const seenAt = Number.isFinite(serverTime) ? Math.min(serverTime, now + MAX_REMOTE_SKEW_MS) : now;
+    return { active: true, reason: 'stopped at the hub; only Josh resumes it', stopAt: Math.max(seenAt, lastStopAt) };
+  }
   if (body.stopped !== false || body.corrupt !== false) throw new Error('invalid_schema');
-  const serverTime = parseAwst(body.server_time);
   if (!Number.isFinite(serverTime) || Math.abs(now - serverTime) > MAX_REMOTE_SKEW_MS) throw new Error('server_time_untrusted');
+  if (serverTime < lastStopAt + CLEAR_AFTER_STOP_MS) throw new Error('too_close_to_last_stop');
   return { active: false, reason: 'remote inactive' };
 }
 
@@ -161,6 +173,7 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
   let lastOkAt = -Infinity;
   let lastState = { active: false, reason: 'unknown' };
   let lastCheckAt = -Infinity;
+  let lastStopAt = -Infinity;
   let inflight = null;
 
   async function refresh(now) {
@@ -173,7 +186,9 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
         signal: ctl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      lastState = remoteState(await res.json(), now);
+      const { stopAt = lastStopAt, ...state } = remoteState(await res.json(), now, lastStopAt);
+      lastStopAt = stopAt;
+      lastState = state;
       lastOkAt = now;
     } finally {
       clearTimeout(timer);

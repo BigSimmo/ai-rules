@@ -49,11 +49,11 @@ test('remote: active, inactive, and stale fail-closed', async () => {
   const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => body }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW })).block, true);
-  body = hub({}, NOW + 2000);
-  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 2000 }), null);
+  body = hub({}, NOW + 100_000);
+  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 100_000 }), null);
   fail = true;
-  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 30_000 }), null);
-  assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 120_000 })).block, true);
+  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 130_000 }), null);
+  assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 220_000 })).block, true);
 });
 
 test('non-ISO expiry is ignored, not misread month-first (fail closed)', () => {
@@ -218,8 +218,26 @@ test('hub status: stopped blocks writes, allows reads, and only a clear answer r
   const call = (toolName, now) => decide({ toolName, files: [], remoteCheck: check, now });
   assert.match((await call('exec', NOW)).blockReason, /stopped at the hub/);
   assert.equal(await call('read', NOW), null);
-  state.body = hub({}, NOW + 2000);
-  assert.equal(await call('exec', NOW + 2000), null);
+  state.body = hub({}, NOW + 90_000);
+  assert.equal(await call('exec', NOW + 90_000), null);
+});
+
+test('hub status: an older or too early clear never replaces a stop', async () => {
+  for (const stop of [hub({ stopped: true }), hub({ corrupt: true }), hub({ stopped: true, server_time: null })]) {
+    const state = { body: stop };
+    const check = hubCheck(state);
+    assert.equal((await check(NOW)).active, true);
+    for (const [i, age] of [-60_000, 0, 1, 89_999].entries()) {
+      state.body = hub({}, NOW + age);
+      assert.equal((await check(NOW + 60_000 + i * 2000)).active, true, String(age));
+    }
+    state.body = { ...stop, server_time: new Date(NOW - 30_000).toISOString() }; // a late stop does not move the time back
+    assert.equal((await check(NOW + 80_000)).active, true);
+    state.body = hub({}, NOW + 89_000);
+    assert.equal((await check(NOW + 89_000)).active, true);
+    state.body = hub({}, NOW + 90_000);
+    assert.equal((await check(NOW + 90_000)).active, false);
+  }
 });
 
 test('hub status: corrupt is a stop, and a hub stop is never expired locally', async () => {
@@ -228,8 +246,9 @@ test('hub status: corrupt is a stop, and a hub stop is never expired locally', a
 });
 
 test('hub status: incomplete, odd or old answers never release a stop', async () => {
-  const later = NOW + 5000;
-  const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later),
+  const later = NOW + 200_000;
+  const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later), hub({ server_time: later }, later),
+    hub({ server_time: new Date(later).toISOString().slice(0, 19) }, later), hub({ server_time: new Date(later).toISOString().replace('T', ' ') }, later),
     hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, { active: false },
     { active: false, server_time: new Date(later).toISOString() }, { active: true, expires_at: '2020-01-01T00:00:00Z' }, [], null];
   for (const body of bad) {

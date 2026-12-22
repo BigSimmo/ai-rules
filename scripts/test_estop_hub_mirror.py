@@ -17,6 +17,8 @@ import hardstops  # noqa: E402
 NOW = dt.datetime(2026, 12, 20, 0, 0, tzinfo=dt.timezone.utc)
 STOPPED = {"stopped": True, "corrupt": False, "effective_expiry": None, "server_time": "2026-12-20T00:00:00.000Z"}
 CLEAR = {**STOPPED, "stopped": False}
+LATER = NOW + dt.timedelta(minutes=2)
+LATER_CLEAR = {**CLEAR, "server_time": "2026-12-20T00:02:00.000Z"}
 NODE_READER = """
 const [root, estopPath, now] = process.argv.slice(1);
 const { pathToFileURL } = await import('node:url');
@@ -55,8 +57,24 @@ class MirrorTest(unittest.TestCase):
         self.assertFalse(self.blocked())
         self.assertEqual(self.poll(STOPPED), 0)
         self.assertTrue(self.blocked())
-        self.assertEqual(self.poll(CLEAR), 0)
-        self.assertFalse(self.blocked())
+        self.assertEqual(self.poll(LATER_CLEAR, LATER), 0)
+        self.assertFalse(self.blocked(LATER))
+
+    def test_an_older_or_too_early_clear_never_replaces_a_stop(self):
+        at = lambda seconds: (NOW + dt.timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+        for stop in (STOPPED, {**CLEAR, "corrupt": True}, {**STOPPED, "server_time": None}, {**STOPPED, "server_time": at(-30)}):
+            self.poll(stop)
+            before = self.target.read_text(encoding="utf-8")
+            for seconds in (-60, -31, 0, 1, 59):
+                self.assertEqual(self.poll({**CLEAR, "server_time": at(seconds)}, NOW + dt.timedelta(seconds=30)), 1, (stop, seconds))
+                self.assertEqual(self.target.read_text(encoding="utf-8"), before)
+            self.assertTrue(self.blocked())
+        self.poll(STOPPED)
+        self.poll({**STOPPED, "server_time": at(60)}, NOW + dt.timedelta(seconds=60))
+        self.poll({**STOPPED, "server_time": at(20)}, NOW + dt.timedelta(seconds=61))  # a late answer does not move the time back
+        self.assertEqual(self.poll({**CLEAR, "server_time": at(149)}, NOW + dt.timedelta(seconds=149)), 1)
+        self.assertEqual(self.poll({**CLEAR, "server_time": at(150)}, NOW + dt.timedelta(seconds=150)), 0)
+        self.assertFalse(self.blocked(NOW + dt.timedelta(seconds=150)))
 
     def test_corrupt_hub_state_is_a_stop(self):
         self.poll({**CLEAR, "corrupt": True})
@@ -66,7 +84,8 @@ class MirrorTest(unittest.TestCase):
         self.poll(STOPPED)
         before = self.target.read_text(encoding="utf-8")
         bad = [None, {}, [], "x", {"stopped": False}, {**CLEAR, "corrupt": None}, {**CLEAR, "stopped": 0}, {**CLEAR, "stopped": "false"},
-               {**CLEAR, "server_time": None}, {**CLEAR, "server_time": "2026-12-19T23:50:00Z"}, {**CLEAR, "server_time": "2026-12-20T00:10:00Z"}]
+               {**CLEAR, "server_time": None}, {**CLEAR, "server_time": "2026-12-19T23:50:00Z"}, {**CLEAR, "server_time": "2026-12-20T00:10:00Z"},
+               *({**CLEAR, "server_time": t} for t in (int(NOW.timestamp() * 1000), "2026-12-20", "2026-12-20T08:00:00", "2026-12-20 00:00:00Z", True))]
         for body in bad:
             self.assertEqual(self.poll(body), 1, body)
             self.assertEqual(self.target.read_text(encoding="utf-8"), before, body)
@@ -100,7 +119,7 @@ class MirrorTest(unittest.TestCase):
         self.estop.write_text("local stop", encoding="utf-8")
         state.write_text('{"active": true}', encoding="utf-8")
         self.poll(STOPPED)
-        self.poll(CLEAR)
+        self.assertEqual(self.poll(LATER_CLEAR, LATER), 0)
         self.assertEqual(self.estop.read_text(encoding="utf-8"), "local stop")
         self.assertEqual(state.read_text(encoding="utf-8"), '{"active": true}')
         self.assertTrue(self.blocked())
@@ -114,8 +133,15 @@ class MirrorTest(unittest.TestCase):
                      json.dumps({**good, "estop": {"active": False}}), json.dumps({**good, "estop": []})):
             self.target.write_text(text, encoding="utf-8")
             self.assertTrue(self.blocked(), text)
-        self.poll(CLEAR)
-        self.assertFalse(self.blocked())
+            os.utime(self.target, (NOW.timestamp(), NOW.timestamp()))
+            self.assertEqual(self.poll(CLEAR), 1, text)  # it may have held a stop, so wait as for one
+            self.assertEqual(self.target.read_text(encoding="utf-8"), text)
+        self.assertEqual(self.poll(LATER_CLEAR, LATER), 0)
+        self.assertFalse(self.blocked(LATER))
+
+    def test_repeated_fields_are_refused(self):
+        with self.assertRaises(ValueError):
+            json.loads('{"stopped": true, "stopped": false}', object_pairs_hook=mirror._unique)
 
     def test_odd_content_blocks_in_every_reader(self):
         self.poll(CLEAR)
