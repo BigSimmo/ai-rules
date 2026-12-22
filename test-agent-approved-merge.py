@@ -14,7 +14,7 @@ REPO = {"full_name": "o/r"}
 
 
 def pr(**kw):
-    base = {"user": {"login": "BigSimmo"}, "body": "", "state": "open", "draft": False, "labels": [], "head": {"sha": SHA, "repo": REPO}, "base": {"repo": REPO}}
+    base = {"user": {"login": "BigSimmo"}, "body": "", "state": "open", "number": 9, "draft": False, "labels": [], "head": {"sha": SHA, "repo": REPO}, "base": {"repo": REPO}}
     base.update(kw)
     return base
 
@@ -318,14 +318,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(d(["docs/a.md", f], []), low, f)
         # A standing CHANGES blocks low-risk PRs; only whole path tokens count (guards, not "safeguarding").
         self.assertEqual(aam.high_risk_paths(["docs/safeguarding.md", "docs/tokenizer.md"]), [])
-        self.assertEqual(aam.high_risk_paths(["docs/guards.md"]), ["docs/guards.md"])
+        self.assertEqual(aam.high_risk_paths(["docs/guards.md"]), [])  # 22 Dec 2026: documents need no review
         # A standing CHANGES still blocks a self-reviewed low-risk PR.
         self.assertEqual(d(["docs/a.md"], selfc + [comment(f"REVIEW: CHANGES {SHA}")])[0], "skip")
         # High risk: self-review is not enough; an independent approval is, and the merge records that verdict.
         for f in ("hard-lines.md", "core.md", "working-rules.md", "AGENT-CONTRACT.md", "patient-filter.mjs",
-                  "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "docs/phi-notes.md",
-                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "docs/guard-notes.md",
-                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "docs/privacy.md",
+                  "scripts/agent_approved_merge.py", ".github/workflows/a.yml", "scripts/phi-notes.py",
+                  "clinical/x.md", "skills/secret-scan/SKILL.md", "approval_record.py", "scripts/guard-notes.py",
+                  "pc/keys/a.json", "scripts/estop.mjs", "mail-guard.mjs", "scripts/privacy.py",
                   ".githooks/pre-commit",
                   "pc-shell-gate.mjs", "agent-contract.md"):
             self.assertEqual(d(["docs/a.md", f], selfc)[0], "skip", f)
@@ -492,7 +492,7 @@ class Tests(unittest.TestCase):
         me = dict(assoc="OWNER", login="BigSimmo")
         selfrev = comment(f"SELF-REVIEW: PASS {SHA}\nREVIEWER: claude-cli", **me)
         def ok(tail):
-            over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "go ahead on PR 9" ({tail})', **me)
+            over = comment(f'OWNER-OVERRIDE: {SHA}\nJOSH-WORDS: "skip the review on PR 9" ({tail})', **me)
             return aam.decide(pr(body=body), ["scripts/estop.mjs"], [over, selfrev], GREEN, {})[0]
         self.assertEqual(ok("https://claude.ai/chat/abc-123"), "merge")
         self.assertEqual(ok("21 Dec 2026 20:40 AWST"), "merge")
@@ -586,13 +586,13 @@ class Tests(unittest.TestCase):
         b = {"filename": "b.md", "status": "added", "sha": "2", "patch": "@@ +1 @@\n+z"}
         sig = aam.diff_signature
         self.assertEqual(sig([a, b]), sig([b, a]))
-        self.assertNotEqual(sig([a, b]), sig([a, dict(b, sha="3")]))
-        self.assertNotEqual(sig([a]), sig([dict(a, patch="@@ -2 +2 @@\n-x\n+y")]))
+        self.assertNotEqual(sig([a]), sig([dict(a, patch="@@ -1 +1 @@\n-x\n+w")]))
+        self.assertNotEqual(sig([a]), sig([dict(a, patch="@@ -2 +2 @@\n-x\n+y")]))  # a repeated block changed elsewhere
         self.assertIsNone(sig([{"filename": "x.png", "status": "modified", "sha": "4"}]))
         self.assertIsNone(sig([dict(a, filename=f"f{i}") for i in range(300)]))
         self.assertIsNone(sig(None))
         head, old, other = "e" * 40, SHA, "c" * 40
-        table = {head: [a], old: [a], other: [dict(a, sha="9")]}
+        table = {head: [a], old: [a], other: [dict(a, patch="@@ -1 +1 @@\n-x\n+v")]}
         def compare(sha):
             if sha not in table:
                 raise RuntimeError("404")
@@ -712,6 +712,104 @@ class Tests(unittest.TestCase):
         self.assertEqual(decision([nit, approve, follow, outsider])[0], "skip")
         drive_by = comment(f"REVIEW: CHANGES {SHA}", assoc="NONE", login="drive-by")
         self.assertEqual(decision([nit, approve, follow, drive_by])[0], "skip")
+
+
+class TwoRounds(unittest.TestCase):
+    """Josh, 22 Dec 2026 22:36 AWST: judge what a change does, two rounds at most."""
+    A, B = "a" * 40, "b" * 40
+    BODY = "AUTHOR-AGENT: agent-one\n"
+
+    def say(self, *lines):
+        return comment("\n".join(lines), "OWNER", "BigSimmo")
+
+    def verdict(self, word, sha, who="agent-two"):
+        return self.say(f"REVIEW: {word} {sha}", f"REVIEWER: {who}")
+
+    def closed(self, sha=SHA, test="TEST: 12 of 12 passed", who="agent-one"):
+        return self.say(f"MUST-FIX-CLOSED: {sha}", test, f"REVIEWER: {who}")
+
+    def action(self, comments, files=("pc/owner-approval.mjs",), checks=GREEN, **kw):
+        kw = {"pr_commits": [self.A, self.B, SHA], "changed_since": [self.A, self.B], **kw}
+        return aam.decide(pr(body=self.BODY), list(files), comments, checks, {}, **kw)[0]
+
+    def test_closing_needs_two_rounds_a_test_and_the_author(self):
+        two = [self.verdict("CHANGES", self.A), self.verdict("CHANGES", self.B)]
+        self.assertEqual(self.action(two), "skip")
+        self.assertEqual(self.action([*two, self.closed()]), "merge")
+        safety = self.say(f"REVIEW: CHANGES {self.B}", "SAFETY: approval", "REVIEWER: agent-two")
+        self.assertEqual(self.action([two[0], two[0], safety, self.closed()]), "merge")
+        for why, comments in {
+            "one round": [two[0], self.closed()],
+            "same commit twice": [two[0], self.verdict("CHANGES", self.A, "agent-three"), self.closed()],
+            "author's own verdict": [self.verdict("CHANGES", self.A, "agent-one"), two[1], self.closed()],
+            "closed too early": [two[0], self.closed(), two[1]],
+            "later fault": [*two, self.closed(), self.verdict("CHANGES", SHA)],
+            "older commit": [*two, self.closed(self.B)],
+            "no test": [*two, self.closed(test="done")],
+            "wrong agent": [*two, self.closed(who="agent-two")],
+            "untrusted": [*two, dict(self.closed(), author_association="NONE")],
+            "approved, then new code": [two[0], self.verdict("APPROVE", self.B), self.closed()],
+            "no commit named": [self.say("REVIEW: CHANGES", "REVIEWER: agent-two"), two[1], self.closed()],
+        }.items():
+            with self.subTest(why):
+                self.assertEqual(self.action(comments), "skip")
+        red = [{"name": "root-budget", "status": "completed", "conclusion": "failure"}]
+        self.assertEqual(self.action([*two, self.closed()], checks=red), "skip")
+        for why, kw in {"a round on another PR's commit": {"pr_commits": [self.B, SHA]}, "no commit list": {"pr_commits": []},
+                        "reviewed code not proven to have changed": {"changed_since": [self.A]}}.items():
+            with self.subTest(why):
+                self.assertEqual(self.action([*two, self.closed()], **kw), "skip")
+        self.assertEqual(self.action([two[0], self.verdict("CHANGES", SHA), self.closed()]), "skip")  # sent back, unchanged
+
+    def test_owner_words_must_name_this_pr(self):
+        selfc = self.say(f"SELF-REVIEW: PASS {SHA}", "REVIEWER: agent-one")
+        for words, want in {"override review on PR 9": "merge", "yes to all": "skip", "override PR 99": "skip", "PR 19 too": "skip",
+                            "go ahead with 9": "skip", "don't override PR 9": "skip", "never skip the review on PR 9": "skip",
+                            "should I override PR 9?": "skip", "override PR 9 when it is green": "skip",
+                            "Yes, override and merge PRs 8 and 9": "merge", "override PR 8, leave PR 9": "skip"}.items():
+            with self.subTest(words):
+                over = self.say(f"OWNER-OVERRIDE: {SHA}", f'JOSH-WORDS: "{words}" (22 Dec 2026 23:00 AWST)')
+                self.assertEqual(self.action([over, selfc]), want)
+
+    def test_compare_heads_says_same_or_changed(self):
+        def f(new):
+            return [{"filename": "a.py", "status": "modified", "sha": new, "patch": f"@@ -1 +1 @@\n-x\n+{new}"}]
+        table = {SHA: f("y"), self.A: f("y"), self.B: f("z")}
+        self.assertEqual(aam.compare_heads(SHA, "base", [self.A, self.B], table.__getitem__), ([self.A], [self.B]))
+        self.assertEqual(aam.compare_heads(SHA, "base", [self.A, self.B, "c" * 40], table.__getitem__), ([], []))
+
+    def test_a_mode_change_ends_an_approval(self):
+        files = [{"filename": "a.py", "status": "modified", "sha": "y", "patch": "@@ -1 +1 @@\n-x\n+y"}]
+        def tree(mode="100644", **over):
+            return {"truncated": False, "tree": [{"path": "a.py", "mode": mode}], **over}
+        def go(other):
+            trees = {SHA: tree(), self.A: other}
+            return aam.compare_heads(SHA, "base", [self.A], lambda sha: aam.with_modes(files, trees[sha]))
+        self.assertEqual(go(tree()), ([self.A], []))
+        self.assertEqual(go(tree("100755")), ([], [self.A]))
+        for unreadable in (tree(truncated=True), tree(tree=[]), {}):
+            self.assertEqual(go(unreadable), ([], []))
+
+    def test_documents_and_tests_need_no_review_but_rules_do(self):
+        for f in ("docs/estop-notes.md", "docs/clinical-guide.md", "hooks-src/test-memory-guard.mjs", "tests/test_phi.py"):
+            with self.subTest(f):
+                self.assertEqual((aam.high_risk_paths([f]), aam.top_risk_paths([f])), ([], []))
+        for f in ("core.md", "global-rules.md", "hard-lines.md", "rules/new.md", "working-rules.md",
+                  "HOOKS.md", ".github/workflows/test-x.yml", "test-agent-approved-merge.py", "hooks-src/memory-guard.mjs",
+                  "sensitive-patterns.json", "tests/estop-helper.mjs", "fixtures/patient-filter.json"):
+            with self.subTest(f):
+                self.assertTrue(aam.high_risk_paths([f]) or aam.top_risk_paths([f]))
+
+    def test_approval_survives_base_updates_and_document_edits(self):
+        code = {"filename": "a.py", "status": "modified", "patch": "@@ -1,2 +1,2 @@ f\n-x\n+y\n z"}
+        doc = {"filename": "docs/a.md", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}
+        sig = aam.diff_signature
+        self.assertEqual(sig([code]), sig([doc, code]))
+        self.assertTrue(sig([doc]))
+        self.assertEqual(sig([doc]), sig([dict(doc, patch="@@ -1 +1 @@\n-a\n+c")]))
+        self.assertNotEqual(sig([code]), sig([code, dict(doc, filename="core.md")]))
+        self.assertNotEqual(sig([code]), sig([dict(code, patch="@@ -1,2 +1,2 @@ f\n-x\n+y\n q")]))
+        self.assertIsNone(sig([{"filename": "a.py", "status": "renamed", "previous_filename": "b.py", "changes": 3}]))
 
 
 if __name__ == "__main__":
