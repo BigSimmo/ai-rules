@@ -91,7 +91,7 @@ Set-AdminOnlyWrite $install $true
 # supersedes the 12 Dec ban). The marker is admin-only, so an agent cannot switch them on or off; -NoChatApprovals leaves it out and the broker approves nothing.
 $chatMarker = Join-Path $install 'chat-approvals.on'
 if ($NoChatApprovals) { Remove-Item -LiteralPath $chatMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Chat approvals OFF: the broker approves nothing until you re-run without -NoChatApprovals.' }
-else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: Josh approves in his Claude chat.' }
+else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: broker approvals run in Josh''s Claude chat (separate from verified Telegram intake via channel_approval.py).' }
 
 # Auto mode (default ON since 19 Dec 2026). -NoAutoApprove keeps the off marker written above.
 if ($NoAutoApprove) { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
