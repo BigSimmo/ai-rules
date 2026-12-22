@@ -19,6 +19,7 @@ const NUMBER = ['A', '76', '54321'].join('');
 const CARD = ['2', '123', '45670', '1'].join('');
 const TFN = ['123', '456', '782'].join(' ');
 const SECRET = ['Walrus', 'Teapot', '5513'].join('-');
+const WORK_ADDRESS = ['made.up', 'health.wa.gov.au'].join('@');
 const CLEAN = 'The clinic roster moved to Tuesday.';
 
 const line = (payload) => JSON.stringify({ timestamp: '2026-12-22T11:01:12.000Z', type: 'response_item', payload });
@@ -124,6 +125,9 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
     'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
     'mail tool by name': session(line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' }), said(CLEAN)),
+    'Health WA address': session(said(`Reply to ${WORK_ADDRESS}`)),
+    ...Object.fromEntries(['mcp__josh_mail__mail_search', 'mcp__Josh-Mail__mail_read', 'mail_thread', 'josh_personal__mail_attachments'].map((name) => [`Josh Mail tool ${name}`, session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN))])),
+    'Josh Mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mail_search({})' })),
     'mail tool by server': session(JSON.stringify({ type: 'event_msg', payload: { type: 'mcp_tool_call_end', invocation: { server: 'outlook-local', tool: 'search' } } })),
     'mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__outlook_local__outlook_read({})' })),
     'the legacy plain-text format': JSON.stringify({ content: `[Session made-up]\n1. [user] ${CLEAN}` }),
@@ -427,6 +431,17 @@ test('published flush.js: switched on mid-session after unguarded saving', { ski
   assert.equal((await turn(PATIENT_TOOL)).length, 1);
   on();
   assert.deepEqual(await turn(said(CLEAN)), []);
+});
+
+test('published flush.js: a leftover Cursor setting does not choose the space', { skip: !DIST }, async (t) => {
+  const { root, turn, on } = installed(t);
+  const dir = path.join(homeOf(root), '.config', 'cursor');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'supermemory.json'), JSON.stringify({ repoContainerTag: 'other_agent' }));
+  assert.ok((await turn(said('First turn about the roster.')))[0].url.includes('/ns/other_agent/'));
+  on();
+  const [after] = await turn(said('Second turn about the roster.'));
+  assert.ok(after.url.startsWith(`${API_URL}/ns/repo_`), after.url);
 });
 
 test('published recall.js and mcp-proxy.js still reach the real server', { skip: !DIST }, async (t) => {

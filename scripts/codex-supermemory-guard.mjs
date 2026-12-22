@@ -11,6 +11,9 @@
 //   - a hospital number is refused even with no name in the same save. Each turn is added to one session, so the name may
 //     already be there from an earlier turn;
 //   - text is checked as written, with invisible characters taken out, and with nested JSON opened up;
+//   - text with a Health WA mail address in it is refused;
+//   - a leftover Cursor or OpenCode setting no longer decides which space a save goes to (it sent Codex notes to another
+//     agent's space). Recall still reads those spaces;
 //   - passwords, keys, card and bank numbers are masked by scripts/supermemory-capture-filter.mjs, as for Claude Code;
 //   - the plugin leaves turns marked <private> out of what it sends, so the whole transcript on disk is also searched for
 //     patient tools before a save;
@@ -62,9 +65,10 @@ const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
 // --- Runtime: loaded by the block inside the plugin's files ---------------------------------------------------------
 const MASKABLE = new Set([CORE_REASONS.secret, CORE_REASONS.card, CORE_REASONS.bank]);
 // Wider than isPatientLookupTool in shared-guard-adapter.mjs: any tool with "patient" in its name counts.
-const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health/i;
+// So does the Josh Mail connector (mail_search, mail_read and so on), which reaches every mailbox.
+const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health|josh[ _-]?mail|(?:^|[^a-z])mail[_-]|documents_search/i;
 // The same tools reached from inside another call, such as a code cell that calls tools.mcp__outlook_local__search.
-const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
+const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|calendar|triage|outlook)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 // Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.
@@ -81,6 +85,9 @@ const INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\xAD\u034F\u061C\u115F
 // UUID), or any number labelled as one.
 const UMRN_RE = /(?<![A-Za-z0-9])[A-Z]\d{7}(?![A-Za-z0-9])(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})/;
 const LABELLED_NUMBER_RE = /(?<![A-Za-z])(?:u?mrn|urn)s?(?:[\s:=#"',|*_[(-]|no\b|num\b|number|value|is\b|\.)*[A-Za-z]?(?:[ -]?\d){6,9}(?![\dA-Za-z])/i;
+
+// A Health WA mail address: the text came from, or is about, work mail.
+const WORK_ADDRESS_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au/i;
 
 const visible = (text) => text.replace(INVISIBLE_RE, '').normalize('NFKC');
 // The text as it reads once JSON held inside JSON, to any depth, is opened.
@@ -161,6 +168,7 @@ function findings(value, spec) {
     check(view);
     for (const key of keys) check(key);
     if (texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
+    if (texts.some((text) => WORK_ADDRESS_RE.test(text))) reasons.add('work_mail');
   }
   return [...reasons];
 }
@@ -260,6 +268,13 @@ function transcriptReader(io) {
   };
 }
 
+// The plugin takes its space from settings that Cursor or OpenCode left behind, ahead of its own. Saves do without them.
+const OTHER_APP_RE = /[\\/](?:\.config[\\/](?:cursor|opencode)|\.cursor[\\/]\.supermemory)[\\/][^\\/]+$/i;
+function hideOtherApps(io) {
+  const exists = io.existsSync;
+  io.existsSync = function (file, ...rest) { return !OTHER_APP_RE.test(String(file)) && exists.call(this, file, ...rest); };
+}
+
 /** '' when the filter works; else what is wrong. Made-up values, put together here so no file holds a whole one. */
 export function selfTest(spec = loadPatientSpec()) {
   try {
@@ -290,6 +305,7 @@ export function install(target = globalThis, io = fs) {
   if (selfTest(spec) || typeof target.fetch !== 'function') return false;
   const guarded = guardedFetch(target.fetch.bind(target), spec, transcriptReader(io));
   Object.defineProperty(target, 'fetch', { value: guarded, writable: false, configurable: false, enumerable: true });
+  if (path.basename(process.argv[1] ?? '') === 'flush.js') hideOtherApps(io);
   return target.fetch === guarded;
 }
 
