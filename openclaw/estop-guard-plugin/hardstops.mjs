@@ -1036,10 +1036,15 @@ function readHubCopy(file) {
   const bytes = readFileSync(file);
   if (bytes.length > 8192) throw new Error('hub copy too large');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text)) throw new Error('hub copy has an unexpected shape');
+  if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text) || /"\s*:\s*-?\d+[.eE]/.test(text)) throw new Error('hub copy has an unexpected shape');
   const copy = JSON.parse(text);
   if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
-  if (!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(copy.last_success_at)) throw new Error('hub copy has no valid time');
+  const isTime = value => typeof value === 'string' && /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+  if (!isTime(copy.last_success_at)) throw new Error('hub copy has no valid time');
+  for (const key of ['created_at', 'expires_at', 'hard_max_at']) {
+    const value = copy.estop?.[key];
+    if (value !== null && value !== undefined && !isTime(value)) throw new Error('hub copy has no valid time');
+  }
   return copy;
 }
 

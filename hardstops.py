@@ -1268,13 +1268,18 @@ def _read_hub_copy(file: pathlib.Path) -> dict | None:
     if len(data) > 8192:
         raise ValueError("hub copy too large")
     text = data.decode("utf-8-sig")
-    if "[" in text or text.count("{") > 3 or re.search(r"[0-9]{20}", text):
+    if "[" in text or text.count("{") > 3 or re.search(r'[0-9]{20}|"\s*:\s*-?[0-9]+[.eE]', text):
         raise ValueError("hub copy has an unexpected shape")
     copy = json.loads(text, parse_constant=_reject_constant)
     if not isinstance(copy, dict) or "estop" not in copy:
         raise ValueError("hub copy is incomplete")
     if not isinstance(copy.get("last_success_at"), str) or not _HUB_COPY_TIME_RE.fullmatch(copy["last_success_at"]):
         raise ValueError("hub copy has no valid time")
+    record = copy["estop"] if isinstance(copy["estop"], dict) else {}
+    for key in ("created_at", "expires_at", "hard_max_at"):
+        value = record.get(key)
+        if value is not None and not (isinstance(value, str) and _HUB_COPY_TIME_RE.fullmatch(value)):
+            raise ValueError("hub copy has no valid time")
     return copy
 
 
