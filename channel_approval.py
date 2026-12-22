@@ -242,8 +242,20 @@ def _get_default_decision_log() -> Optional[ar.DecisionLog]:
         if _DEFAULT_DECISION_LOG is None or _DEFAULT_DECISION_LOG.path != want:
             _DEFAULT_DECISION_LOG = ar.DecisionLog(want)
         return _DEFAULT_DECISION_LOG
-    except (OSError, ValueError):
+    except Exception as exc:  # noqa: BLE001 - e.g. no home directory; the approval must still proceed
+        ar.logger.warning("approval decision log unavailable (err=%s)", type(exc).__name__)
         return None
+
+
+def _log_decision(log: Optional[ar.DecisionLog], **fields: Any) -> None:
+    """Best-effort side record. The signed RecordStore entry is the approval; a log fault is reported (error type
+    only, never its text) and must not block, change or invent a decision."""
+    if log is None:
+        return
+    try:
+        log.record(**fields)
+    except Exception as exc:  # noqa: BLE001 - no log fault may reach the approval path
+        ar.logger.warning("approval decision not logged (err=%s)", type(exc).__name__)
 
 
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
@@ -276,36 +288,31 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                 and exc.code == "not-affirmative"
                 and bool(NO_RE.search(ar._norm(ev.text)))
             )
-            try:
-                active_log.record(
-                    request_id=pending.request_id,
-                    action=f"{pending.target}:{pending.step}",
-                    decision="no",
-                    decider="josh" if owner_said_no else "system",
-                    channel=ev.channel if ev.channel in CHANNELS else "unknown",
-                    recorded_by=taken_by,
-                    at=now,
-                )
-            except ValueError:
-                pass
+            _log_decision(
+                active_log,
+                request_id=pending.request_id,
+                action=f"{pending.target}:{pending.step}",
+                decision="no",
+                decider="josh" if owner_said_no else "system",
+                channel=ev.channel if ev.channel in CHANNELS else "unknown",
+                recorded_by=taken_by,
+                at=now,
+            )
         raise
     rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
-        if active_log is not None:
-            try:
-                active_log.record(
-                    request_id=existing.get("request_id") or pending.request_id,
-                    action=f"{pending.target}:{pending.step}",
-                    decision="yes",
-                    decider="josh",
-                    channel=existing.get("channel") or ev.channel,
-                    recorded_by=existing.get("taken_by") or taken_by,
-                    at=now,
-                )
-            except ValueError:
-                pass
+        _log_decision(
+            active_log,
+            request_id=existing.get("request_id") or pending.request_id,
+            action=f"{pending.target}:{pending.step}",
+            decision="yes",
+            decider="josh",
+            channel=existing.get("channel") or ev.channel,
+            recorded_by=existing.get("taken_by") or taken_by,
+            at=now,
+        )
         _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         return existing
     sent = ar._t(ev.sent_at, "sent_at")
@@ -321,19 +328,16 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
     store.add(rec)
-    if active_log is not None:
-        try:
-            active_log.record(
-                request_id=pending.request_id,
-                action=f"{pending.target}:{pending.step}",
-                decision="yes",
-                decider="josh",
-                channel=ev.channel,
-                recorded_by=taken_by,
-                at=now,
-            )
-        except ValueError:
-            pass
+    _log_decision(
+        active_log,
+        request_id=pending.request_id,
+        action=f"{pending.target}:{pending.step}",
+        decision="yes",
+        decider="josh",
+        channel=ev.channel,
+        recorded_by=taken_by,
+        at=now,
+    )
     _deliver(rec, named, store)
     return rec
 

@@ -602,5 +602,133 @@ class DecisionLogTests(unittest.TestCase):
         self.assertNotIn("gh auth token", runner_text.lower())
 
 
+class LogFailureNeverAffectsDecisionTests(unittest.TestCase):
+    """The log is a side record: its failures are visible, but never block, change or invent a decision."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log_path = self.tmp / "log" / "approval-decisions.jsonl"
+        self.key = Ed25519PrivateKey.generate()
+        self.store = ca.RecordStore(str(self.tmp / "records.jsonl"))
+        self.pending = ca.Pending(request_id="req-lf", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                                  target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+
+    def take(self, log=None, text="yes, restart it", store=None, now=NOW):
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="300", text=text, sent_at=SENT)
+        return ca.take_approval(ev, self.pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                                signer=self.key, store=store or self.store, sinks=[], now=now, decision_log=log)
+
+    def test_any_log_error_leaves_yes_replay_and_no_unchanged_and_is_visible(self):
+        for exc in (OSError(28, "secret-detail"), PermissionError("secret-detail"), TimeoutError("secret-detail"),
+                    KeyError("secret-detail"), RuntimeError("secret-detail"), ValueError("secret-detail")):
+            with self.subTest(type(exc).__name__):
+                self.store = ca.RecordStore(str(self.tmp / f"{type(exc).__name__}.jsonl"))
+                log = mock.Mock()
+                log.record.side_effect = exc
+                with self.assertLogs(ar.logger.name, level="WARNING") as cm:
+                    rec = self.take(log)
+                    self.assertEqual(self.take(log), rec)   # replay returns the same signed record
+                    with self.assertRaises(ca.Declined) as cx:
+                        self.take(log, text="no, private words")
+                self.assertEqual(cx.exception.code, "not-affirmative")
+                self.assertEqual(self.store.find(rec["id"]), rec)
+                self.assertEqual(len(cm.records), 3)
+                out = "\n".join(cm.output)
+                self.assertIn(type(exc).__name__, out)
+                for private in ("secret-detail", "private words", "restart it", OWNER):
+                    self.assertNotIn(private, out)
+
+    def test_unusable_lock_queues_row_and_later_recovers(self):
+        self.log_path.parent.mkdir()
+        log = ar.DecisionLog(self.log_path)
+        log.lock_path.mkdir()   # opening the lock file now fails with an OSError on every platform
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertEqual(self.take(log)["request_id"], "req-lf")
+        self.assertFalse(self.log_path.exists())
+        log.lock_path.rmdir()
+        self.assertEqual(log.flush_retries(), 1)
+
+    def test_held_lock_times_out_instead_of_hanging(self):
+        import threading
+        log, other = ar.DecisionLog(self.log_path), ar.DecisionLog(self.log_path)
+        done = threading.Event()
+        result = {}
+
+        def run():
+            try:
+                result["rec"] = self.take(log)
+            finally:
+                done.set()
+
+        with mock.patch.object(ar, "_LOCK_TIMEOUT_S", 0.2, create=True), \
+                self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            with ar._file_lock(other.lock_path):
+                worker = threading.Thread(target=run, daemon=True)
+                worker.start()
+                finished = done.wait(5)
+            worker.join(5)
+            ar.logger.warning("sentinel")
+        self.assertTrue(finished, "approval blocked on the log lock")
+        self.assertEqual(result["rec"]["request_id"], "req-lf")
+        self.assertIn("TimeoutError", "\n".join(cm.output))
+        self.assertEqual(log.flush_retries(), 1)
+
+    def test_corrupt_log_and_spool_do_not_block(self):
+        self.log_path.parent.mkdir()
+        log = ar.DecisionLog(self.log_path)
+        self.log_path.write_bytes(b"\xff{not json\n")
+        log.pending_path.write_text('{"request_id": "only"}\n', encoding="utf-8")
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertEqual(self.take(log)["request_id"], "req-lf")
+
+    def test_unusable_default_log_is_visible_and_does_not_block(self):
+        for exc in (OSError("secret-detail"), ValueError("secret-detail"), RuntimeError("secret-detail")):
+            self.store = ca.RecordStore(str(self.tmp / f"d-{type(exc).__name__}.jsonl"))
+            with self.subTest(type(exc).__name__), \
+                    mock.patch.object(ar, "default_decision_log_path", side_effect=exc), \
+                    self.assertLogs(ar.logger.name, level="WARNING") as cm:
+                self.assertEqual(self.take()["request_id"], "req-lf")
+            self.assertNotIn("secret-detail", "\n".join(cm.output))
+
+    def test_approval_record_store_still_fails_closed_and_logs_no_yes(self):
+        log = mock.Mock()
+        with mock.patch.object(self.store, "add", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.take(log)
+        Path(self.store.path).write_text("{corrupt\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.take(log)
+        log.record.assert_not_called()
+
+    def test_expired_record_is_refused_even_when_the_log_is_down(self):
+        log = mock.Mock()
+        log.record.side_effect = OSError("disk full")
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            rec = self.take(log)
+        req, acted = {"target": "svc", "step": "restart"}, set()
+        kw = {"public_keys": {"k1": self.key.public_key()}, "agent": "codex", "acted": acted}
+        ar.verify(rec, req, now=NOW, **kw)
+        with self.assertRaises(ar.Refused):
+            ar.verify(rec, req, now=NOW + dt.timedelta(hours=2), **kw)
+        acted.add((rec["id"], "svc", "restart"))   # already consumed
+        with self.assertRaises(ar.Refused):
+            ar.verify(rec, req, now=NOW, **kw)
+
+    def test_pr_decision_log_failure_is_visible(self):
+        import contextlib
+        import importlib.util
+        import io
+        spec = importlib.util.spec_from_file_location("aam_lf", Path(__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        log, err = mock.Mock(), io.StringIO()
+        log.record.side_effect = OSError("secret-detail")
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(aam.record_pr_decision(repo="BigSimmo/example", number=1, head="a" * 40,
+                                                     action="merge", decider="codex", decision_log=log))
+        self.assertIn("OSError", err.getvalue())
+        self.assertNotIn("secret-detail", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

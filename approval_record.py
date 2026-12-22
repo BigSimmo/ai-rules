@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -40,6 +41,7 @@ _PR_STEP_ACTION_RE = re.compile(r"^(?:[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+#\d+:[A-Z
 _SCOPED_ACTION_RE = re.compile(r"^[A-Za-z0-9._/-]+:[A-Za-z0-9._/-]+$")
 _ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|patient|ssn)\b|@|\d{6,20})", re.I)
 _MAX_PENDING_DECISIONS = 500
+_LOCK_TIMEOUT_S = 5.0   # the log lock must never hold up an approval indefinitely
 
 VERSION = 1
 AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "codex",
@@ -252,18 +254,26 @@ def _clean_decision_action(value: Any) -> str:
 
 @contextlib.contextmanager
 def _file_lock(lock_path: Path):
-    """Best-effort cross-process exclusive file lock for atomic dedup+append."""
+    """Cross-process exclusive file lock for atomic dedup+append. Raises TimeoutError (an OSError), never hangs."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+b") as fh:
         fh.seek(0, os.SEEK_END)
         if fh.tell() == 0:
             fh.write(b"\0")
             fh.flush()
-        fh.seek(0)
-        if os.name == "nt":
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        deadline = time.monotonic() + _LOCK_TIMEOUT_S
+        while True:
+            fh.seek(0)
+            try:
+                if os.name == "nt":
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, PermissionError):   # held by another writer (Windows reports EACCES)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("decision-log-lock-timeout") from None
+                time.sleep(0.02)
         try:
             yield
         finally:
@@ -440,6 +450,14 @@ class DecisionLog:
             "channel": _clean_decision_field("channel", channel, max_len=64, block_numeric_id=True),
             "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
         }
+        try:
+            return self._record_locked(row)
+        except OSError as exc:   # lock or path unusable: the spool is not safe to touch, so keep the row in memory
+            logger.warning("approval decision log unavailable (err=%s); queued in memory", type(exc).__name__)
+            self._pending = [*self._pending, row][:_MAX_PENDING_DECISIONS]
+            return {"written": False, "duplicate": False, "queued_retry": True}
+
+    def _record_locked(self, row: dict[str, str]) -> dict[str, Any]:
         with _file_lock(self.lock_path):
             self._flush_retries_locked()
             seen = self._load_seen()

@@ -1111,7 +1111,8 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
     if decision_log is None:
         try:
             decision_log = _get_decision_log()
-        except Exception:
+        except Exception as exc:
+            print(f"WARNING: PR decision log unavailable ({type(exc).__name__})", file=sys.stderr)
             return None
     try:
         return decision_log.record(
@@ -1123,7 +1124,8 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
             recorded_by="agent-approved-merge",
             at=at,
         )
-    except Exception:
+    except Exception as exc:
+        print(f"WARNING: PR decision not logged ({type(exc).__name__})", file=sys.stderr)
         return None
 
 
