@@ -161,6 +161,13 @@ if ($Tripwire) {
   # Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch; put it back
   # every run. Quiet; repairs and failures go to supermemory-patient-filter.log, and the daily run below alerts.
   try { & node (Join-Path $PSScriptRoot 'scripts/supermemory-patient-filter.mjs') --filter $captureFilter --ensure --quiet *> $null } catch { }
+  # The same for the Codex plugin (JOSA-1755), from the checkout the Codex hooks use. Its output names files, never text.
+  try {
+    $codexGuard = @(& node (Join-Path (Split-Path $captureFilter) 'codex-supermemory-guard.mjs') --ensure --quiet 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      Add-Content -LiteralPath (Join-Path $PSScriptRoot 'supermemory-patient-filter.log') -Value "$(Get-Date -Format o) CODEX GUARD FAILED: $($codexGuard -join ' | ')"
+    }
+  } catch { }
   & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE
 }
 $ErrorActionPreference = 'Stop'
