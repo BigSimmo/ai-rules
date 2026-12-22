@@ -141,7 +141,7 @@
     {
       "id": "telegram-approval",
       "question": "Can Josh approve actions from Telegram as well as other chats he is using?",
-      "current_markers": ["telegram", "verified account", "any chat"],
+      "current_markers": ["telegram approval routes are kept", "telegram approvals are kept", "approve from telegram", "approve actions from telegram", "telegram included", "verified account", "any chat"],
       "stale_markers": ["no telegram approvals", "telegram removed", "telegram is not an approval route"],
       "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 19 Dec 2026 18:09 AWST; 20 Dec 2026 14:36 AWST)",
       "lane": "system"
@@ -173,7 +173,7 @@
     {
       "id": "patient-content-own-agents",
       "question": "Which AI agents may receive patient content with name and UMRN masked, and which services stay off-limits?",
-      "current_markers": ["own agents", "own ai agents", "supermemory", "minimax"],
+      "current_markers": ["own agents", "own ai agents", "own accounts", "never go to memory services", "never to supermemory", "not to supermemory", "memory services (supermemory, minimax)"],
       "stale_markers": ["never leave for an outside ai", "never go to outside ai"],
       "source": "STANDING-DECISIONS.md, Privacy and access (Josh, 21 Dec 2026 17:46-17:53 & 20:35 AWST)",
       "lane": "system"
@@ -253,7 +253,7 @@
     {
       "id": "agent-vaults-no-personal",
       "question": "Which 1Password vaults may agents use through agentvault, and which vault stays human-only?",
-      "current_markers": ["agent api keys", "agent browser logins", "personal"],
+      "current_markers": ["agent api keys", "agent browser logins", "no agent uses personal", "never use personal", "personal stays human-only", "personal vault stays human-only"],
       "stale_markers": ["agents may use personal vault"],
       "source": "global-rules.md section 5; agentvault/README.md (Josh, 13 Dec 2026)",
       "lane": "system"
