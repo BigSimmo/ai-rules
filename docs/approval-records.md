@@ -67,3 +67,13 @@ approvals through it:
 Approvals in Claude or Codex chats are not stamped by the notary; they keep the existing route. Button taps are not
 signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
 tracked in JOSA-993.
+
+## Private approval decision log (Item 25)
+
+`approval_record.DecisionLog` writes an append-only JSONL record of every approval decision (both Josh's channel approvals via `channel_approval.take_approval(..., decision_log=...)` and agent PR approvals/holds via `scripts/agent_approved_merge.py` `record_pr_decision`).
+
+- **Location:** private host path outside public repositories — `APPROVAL_DECISION_LOG_PATH` if set, otherwise `%LOCALAPPDATA%\ai-rules\approval-decisions.jsonl` on Windows or `$XDG_STATE_HOME/ai-rules/approval-decisions.jsonl` (`~/.local/state/ai-rules/approval-decisions.jsonl`) on Unix. Any path inside the repo checkout is refused (`decision-log-inside-repo`).
+- **Schema (exactly 7 fields per line):** `at_awst` (AWST ISO `+08:00`), `request_id`, `action` (`repo#pr@sha` or `target:step`), `decision` (`yes` or `no`), `decider` (`josh`, agent slug, or `system`), `channel` (`telegram`, `claude-chat`, `github-pr`, etc.), and `recorded_by`.
+- **Privacy:** zero message text, zero questions, zero PHI, zero keys/signatures, and zero raw numeric Telegram IDs (rejected with `ValueError` if supplied).
+- **Idempotency & failures:** repeats of the same `(request_id, action, decision, decider, channel)` append zero new lines. On write failure (`OSError`), one warning is logged (without content/IDs), the entry is queued in memory for retry (`flush_retries()` / next `record()`), and no approval is lost or invented.
+- **Test:** `python -m unittest test_approval_decision_log -v`.

@@ -235,15 +235,36 @@ class DeliveryFailed(Exception):
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
-                  now: Optional[dt.datetime] = None) -> dict[str, Any]:
+                  now: Optional[dt.datetime] = None,
+                  decision_log: Optional[ar.DecisionLog] = None) -> dict[str, Any]:
     """The one call an agent makes when the owner replies. Returns the signed record (new or the existing one).
 
     `taken_by` is the agent in the chat; it can equal `pending.asked_by` (he answers the agent that asked), but it
     never supplies the words: they come from `ev`. `sinks` write the record to Paperclip and the hub."""
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
-    risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
     now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
+    except Declined:
+        if decision_log is not None:
+            is_owner = (
+                (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
+                or (ev.channel != "telegram" and ev.host_verified_owner)
+            )
+            try:
+                decision_log.record(
+                    request_id=pending.request_id,
+                    action=f"{pending.target}:{pending.step}",
+                    decision="no",
+                    decider="josh" if is_owner else "system",
+                    channel=ev.channel if ev.channel in CHANNELS else "unknown",
+                    recorded_by=taken_by,
+                    at=now,
+                )
+            except ValueError:
+                pass
+        raise
     rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
@@ -263,6 +284,19 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
     store.add(rec)
+    if decision_log is not None:
+        try:
+            decision_log.record(
+                request_id=pending.request_id,
+                action=f"{pending.target}:{pending.step}",
+                decision="yes",
+                decider="josh",
+                channel=ev.channel,
+                recorded_by=taken_by,
+                at=now,
+            )
+        except ValueError:
+            pass
     _deliver(rec, named, store)
     return rec
 

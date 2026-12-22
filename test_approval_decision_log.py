@@ -1,0 +1,217 @@
+"""Tests for the append-only private approval decision log (Item 25). Synthetic data only."""
+import datetime as dt
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import approval_record as ar
+import channel_approval as ca
+
+NOW = dt.datetime(2026, 12, 22, 4, 0, tzinfo=dt.timezone.utc)
+ASKED = (NOW - dt.timedelta(minutes=2)).isoformat()
+SENT = (NOW - dt.timedelta(minutes=1)).isoformat()
+OWNER = "123456789"
+
+
+class DecisionLogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log_path = self.tmp / "approval-decisions.jsonl"
+
+    def test_default_path_is_outside_repo(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("APPROVAL_DECISION_LOG_PATH", None)
+            p = ar.default_decision_log_path()
+            self.assertFalse(p.resolve().is_relative_to(Path(ar.__file__).resolve().parent))
+        inside = Path(ar.__file__).resolve().parent / "bad-decisions.jsonl"
+        with self.assertRaises(ValueError):
+            ar.DecisionLog(inside)
+
+    def test_logs_exact_seven_fields_no_message_text_phi_keys_or_telegram_id(self):
+        dl = ar.DecisionLog(self.log_path)
+        res = dl.record(
+            request_id="req-101",
+            action="test-service:restart",
+            decision="yes",
+            decider="josh",
+            channel="telegram",
+            recorded_by="hermes-local",
+            at=NOW,
+        )
+        self.assertTrue(res["written"])
+        lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        row = json.loads(lines[0])
+        self.assertEqual(
+            set(row.keys()),
+            {"at_awst", "request_id", "action", "decision", "decider", "channel", "recorded_by"},
+        )
+        self.assertTrue(row["at_awst"].endswith("+08:00"))
+        self.assertEqual(row["decision"], "yes")
+        self.assertEqual(row["decider"], "josh")
+        # Reject raw Telegram IDs, secret-shaped strings, invalid decision values.
+        for bad in (
+            dict(request_id="r2", action="svc:op", decision="yes", decider=OWNER, channel="telegram", recorded_by="hermes-local"),
+            dict(request_id="r3", action="svc:op", decision="yes", decider="josh", channel=OWNER, recorded_by="hermes-local"),
+            dict(request_id="r4", action="svc:op", decision="maybe", decider="josh", channel="telegram", recorded_by="hermes-local"),
+            dict(request_id="r5", action="ghp_" + "FAKE1234567890", decision="yes", decider="josh", channel="telegram", recorded_by="hermes-local"),
+            dict(request_id="r6", action="-----" + "BEGIN PRIVATE KEY-----", decision="yes", decider="josh", channel="telegram", recorded_by="hermes-local"),
+        ):
+            with self.assertRaises(ValueError):
+                dl.record(**bad, at=NOW)
+        self.assertEqual(len(self.log_path.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_idempotent_repeat_makes_zero_new_lines(self):
+        dl = ar.DecisionLog(self.log_path)
+        first = dl.record(
+            request_id="pr-12",
+            action="BigSimmo/example#12@" + "a" * 40,
+            decision="yes",
+            decider="codex",
+            channel="github-pr",
+            recorded_by="agent-approved-merge",
+            at=NOW,
+        )
+        second = dl.record(
+            request_id="pr-12",
+            action="BigSimmo/example#12@" + "a" * 40,
+            decision="yes",
+            decider="codex",
+            channel="github-pr",
+            recorded_by="agent-approved-merge",
+            at=NOW + dt.timedelta(minutes=5),
+        )
+        self.assertTrue(first["written"])
+        self.assertFalse(second["written"])
+        self.assertTrue(second["duplicate"])
+        # Fresh instance also sees the persisted entry.
+        dl2 = ar.DecisionLog(self.log_path)
+        third = dl2.record(
+            request_id="pr-12",
+            action="BigSimmo/example#12@" + "a" * 40,
+            decision="yes",
+            decider="codex",
+            channel="github-pr",
+            recorded_by="agent-approved-merge",
+            at=NOW + dt.timedelta(minutes=10),
+        )
+        self.assertTrue(third["duplicate"])
+        self.assertEqual(len(self.log_path.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_write_failure_logs_warning_and_retries_without_losing_or_inventing_approval(self):
+        dl = ar.DecisionLog(self.log_path)
+        real_open = open
+
+        def fail_once(path, mode="r", *a, **kw):
+            if str(path) == str(self.log_path) and "a" in mode:
+                raise OSError("disk full")
+            return real_open(path, mode, *a, **kw)
+
+        with mock.patch("builtins.open", side_effect=fail_once), self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            res = dl.record(
+                request_id="req-retry",
+                action="svc:restart",
+                decision="yes",
+                decider="josh",
+                channel="telegram",
+                recorded_by="hermes-local",
+                at=NOW,
+            )
+        self.assertFalse(res["written"])
+        self.assertTrue(res["queued_retry"])
+        self.assertEqual(len(cm.records), 1)
+        self.assertFalse(self.log_path.exists())
+        flushed = dl.flush_retries()
+        self.assertEqual(flushed, 1)
+        self.assertEqual(len(self.log_path.read_text(encoding="utf-8").splitlines()), 1)
+        # Flushing again adds zero duplicate lines.
+        self.assertEqual(dl.flush_retries(), 0)
+
+    def test_channel_approval_and_pr_approval_wire_into_decision_log(self):
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records.jsonl"))
+        dl = ar.DecisionLog(self.log_path)
+        pending = ca.Pending(
+            request_id="req-ch1",
+            channel="telegram",
+            chat_id=OWNER,
+            asked_at=ASKED,
+            target="test-service-x",
+            step="restart",
+            question="Restart secret synthetic service X?",
+            asked_by="hermes-local",
+        )
+        ev = ca.ChannelEvent(
+            channel="telegram",
+            chat_id=OWNER,
+            chat_type="private",
+            sender_id=OWNER,
+            message_id="42",
+            text="yes, restart it",
+            sent_at=SENT,
+        )
+        ca.take_approval(
+            ev,
+            pending,
+            taken_by="hermes-local",
+            allowlist={"telegram": {OWNER}},
+            signer=key,
+            store=store,
+            sinks=[],
+            now=NOW,
+            decision_log=dl,
+        )
+        # Refused event logs decision=no without message text or Telegram ID.
+        bad_ev = ca.ChannelEvent(
+            channel="telegram",
+            chat_id=OWNER,
+            chat_type="private",
+            sender_id=OWNER,
+            message_id="43",
+            text="no, cancel secret text",
+            sent_at=SENT,
+        )
+        with self.assertRaises(ca.Declined):
+            ca.take_approval(
+                bad_ev,
+                pending,
+                taken_by="hermes-local",
+                allowlist={"telegram": {OWNER}},
+                signer=key,
+                store=store,
+                sinks=[],
+                now=NOW,
+                decision_log=dl,
+            )
+        # Agent PR approval decision via agent_approved_merge helper.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("agent_approved_merge", Path(ar.__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        aam.record_pr_decision(
+            repo="BigSimmo/example",
+            number=77,
+            head="b" * 40,
+            action="merge",
+            decider="codex",
+            decision_log=dl,
+            at=NOW,
+        )
+        raw = self.log_path.read_text(encoding="utf-8")
+        self.assertNotIn("yes, restart it", raw)
+        self.assertNotIn("no, cancel secret text", raw)
+        self.assertNotIn("Restart secret synthetic", raw)
+        self.assertNotIn(OWNER, raw)
+        rows = [json.loads(line) for line in raw.splitlines()]
+        self.assertEqual([r["decision"] for r in rows], ["yes", "no", "yes"])
+        self.assertEqual([r["decider"] for r in rows], ["josh", "josh", "codex"])
+        self.assertEqual([r["channel"] for r in rows], ["telegram", "telegram", "github-pr"])
+
+
+if __name__ == "__main__":
+    unittest.main()

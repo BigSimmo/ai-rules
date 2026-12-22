@@ -841,6 +841,34 @@ def _paged(path: str, token: str, key: str | None = None) -> list:
     return out
 
 
+def record_pr_decision(*, repo: str, number: int, head: str, action: str, decider: str = "agent-reviewer",
+                       decision_log=None, at=None) -> dict | None:
+    """Append an agent PR approval/rejection decision to the private decision log (never blocks or breaks merges)."""
+    if action not in ("merge", "changes"):
+        return None
+    if decision_log is None:
+        try:
+            root = str(ROOT)
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            import approval_record as ar  # noqa: PLC0415
+            decision_log = ar.DecisionLog()
+        except Exception:
+            return None
+    try:
+        return decision_log.record(
+            request_id=f"pr-{number}",
+            action=f"{repo}#{number}@{head}",
+            decision="yes" if action == "merge" else "no",
+            decider=decider or "agent-reviewer",
+            channel="github-pr",
+            recorded_by="agent-approved-merge",
+            at=at,
+        )
+    except Exception:
+        return None
+
+
 def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
     head = pr["head"]["sha"]
@@ -878,7 +906,10 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
               {"merge_method": "merge", "sha": head,
                "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
+        record_pr_decision(repo=repo, number=number, head=head, action="merge", decider=detail)
         print(f"merged #{number}")
+    elif "REVIEW: CHANGES" in detail:
+        record_pr_decision(repo=repo, number=number, head=head, action="changes", decider="agent-reviewer")
     return action
 
 

@@ -13,11 +13,21 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import json
+import logging
 import os
 import re
 import sys
 import unicodedata
+from pathlib import Path
 from typing import Any, Callable, Optional
+
+logger = logging.getLogger(__name__)
+AWST = dt.timezone(dt.timedelta(hours=8))
+_REPO_ROOT = Path(__file__).resolve().parent
+_DECISION_VALUES = frozenset({"yes", "no"})
+_SECRET_SHAPE_RE = re.compile(r"(-----BEGIN|\bsk-[A-Za-z0-9]{12,}|\bgh[pousr]_[A-Za-z0-9]{12,}|\bop://)")
+_NUMERIC_ID_RE = re.compile(r"^\d{6,20}$")
+_MAX_PENDING_DECISIONS = 500
 
 VERSION = 1
 AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "codex",
@@ -182,6 +192,141 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
 def load_public_keys(obj: dict[str, str]) -> dict[str, Any]:
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
     return {k: load_pem_public_key(v.encode()) for k, v in obj.items()}
+
+
+def default_decision_log_path() -> Path:
+    """Private host path outside public repositories for the append-only approval decision log."""
+    env_path = os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA", "").strip()
+        root = Path(base) if base else (Path.home() / "AppData" / "Local")
+        return root / "ai-rules" / "approval-decisions.jsonl"
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    root = Path(xdg) if xdg else (Path.home() / ".local" / "state")
+    return root / "ai-rules" / "approval-decisions.jsonl"
+
+
+def _clean_decision_field(name: str, value: Any, *, max_len: int = 160, block_numeric_id: bool = False) -> str:
+    text = " ".join(str(value or "").strip().split())
+    if not text:
+        raise ValueError(f"decision log field {name!r} is empty")
+    if len(text) > max_len:
+        raise ValueError(f"decision log field {name!r} exceeds {max_len} chars")
+    if _SECRET_SHAPE_RE.search(text):
+        raise ValueError(f"decision log field {name!r} looks like a secret")
+    if block_numeric_id and _NUMERIC_ID_RE.fullmatch(text):
+        raise ValueError(f"decision log field {name!r} must not be a raw numeric account ID")
+    return text
+
+
+class DecisionLog:
+    """Append-only private decision log (one JSON line per decision; zero message text, PHI, keys, or Telegram IDs).
+
+    Idempotent on ``(request_id, action, decision, decider, channel)``. Write failures log one warning and queue
+    a bounded in-memory retry without losing or inventing an approval.
+    """
+
+    def __init__(self, path: Optional[os.PathLike[str] | str] = None):
+        target = Path(path).expanduser() if path is not None else default_decision_log_path()
+        resolved = target.resolve()
+        if resolved.is_relative_to(_REPO_ROOT):
+            raise ValueError("decision-log-inside-repo")
+        self.path = target
+        self._pending: list[dict[str, str]] = []
+        self._seen: Optional[set[tuple[str, str, str, str, str]]] = None
+
+    @staticmethod
+    def _key(row: dict[str, str]) -> tuple[str, str, str, str, str]:
+        return (row["request_id"], row["action"], row["decision"], row["decider"], row["channel"])
+
+    def _load_seen(self) -> set[tuple[str, str, str, str, str]]:
+        seen: set[tuple[str, str, str, str, str]] = set()
+        if self.path.exists():
+            try:
+                with open(self.path, encoding="utf-8") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        row = json.loads(line)
+                        if isinstance(row, dict):
+                            seen.add((
+                                str(row.get("request_id", "")),
+                                str(row.get("action", "")),
+                                str(row.get("decision", "")),
+                                str(row.get("decider", "")),
+                                str(row.get("channel", "")),
+                            ))
+            except (OSError, ValueError) as exc:
+                logger.warning("approval decision log read failed (err=%s)", type(exc).__name__)
+        return seen
+
+    def _append_row(self, row: dict[str, str]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        existed = self.path.exists()
+        with open(self.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
+        if not existed:
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
+
+    def flush_retries(self) -> int:
+        """Attempt to write any previously queued entries. Returns count newly persisted."""
+        if not self._pending:
+            return 0
+        if self._seen is None:
+            self._seen = self._load_seen()
+        written = 0
+        remaining: list[dict[str, str]] = []
+        for idx, row in enumerate(self._pending):
+            k = self._key(row)
+            if k in self._seen:
+                continue
+            try:
+                self._append_row(row)
+                self._seen.add(k)
+                written += 1
+            except OSError as exc:
+                logger.warning("approval decision log retry failed (err=%s)", type(exc).__name__)
+                remaining.extend(self._pending[idx:])
+                break
+        self._pending = remaining
+        return written
+
+    def record(self, *, request_id: str, action: str, decision: str, decider: str,
+               channel: str, recorded_by: str, at: Optional[dt.datetime] = None) -> dict[str, Any]:
+        dec = str(decision or "").strip().lower()
+        if dec not in _DECISION_VALUES:
+            raise ValueError(f"decision must be yes or no, got {decision!r}")
+        ts = (at or dt.datetime.now(dt.timezone.utc)).astimezone(AWST).isoformat(timespec="seconds")
+        row = {
+            "at_awst": ts,
+            "request_id": _clean_decision_field("request_id", request_id, max_len=128, block_numeric_id=True),
+            "action": _clean_decision_field("action", action, max_len=200),
+            "decision": dec,
+            "decider": _clean_decision_field("decider", decider, max_len=80, block_numeric_id=True),
+            "channel": _clean_decision_field("channel", channel, max_len=64, block_numeric_id=True),
+            "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
+        }
+        self.flush_retries()
+        if self._seen is None:
+            self._seen = self._load_seen()
+        k = self._key(row)
+        if k in self._seen or any(self._key(p) == k for p in self._pending):
+            return {"written": False, "duplicate": True, "queued_retry": False}
+        try:
+            self._append_row(row)
+            self._seen.add(k)
+            return {"written": True, "duplicate": False, "queued_retry": False}
+        except OSError as exc:
+            logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)
+            if len(self._pending) < _MAX_PENDING_DECISIONS:
+                self._pending.append(row)
+            return {"written": False, "duplicate": False, "queued_retry": True}
 
 
 class AgentLedger:
