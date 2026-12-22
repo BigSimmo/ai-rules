@@ -3,7 +3,7 @@ name: colab-offload
 description: "Quick start for sending heavy compute (OCR, embeddings, index rebuilds, big batch jobs) to a Colab GPU from Josh's PC with colab.cmd, verified end to end, with output and cleanup rules. Use when a job would be meaningfully faster on a GPU than locally."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
+  version: "1.0.1"
   last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), session stopped, usage back to 0 active assignments; cascade stepping seen on a refused L4 run"
 ---
 
@@ -15,10 +15,14 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 ## When to use it
 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
-models) whenever it is meaningfully faster than running locally. Do not ask first.
+models) whenever it is meaningfully faster than running locally. Do not ask first, except for
+private library documents (below).
 
-- Use only verified non-patient, non-confidential or synthetic inputs. Never send
-  patient or work-mail content, even masked, or B3 to Colab. B3 stays out of cloud sync.
+- Without asking, use only verified non-patient, non-confidential or synthetic inputs.
+  Never send patient or work-mail content, even masked, to Colab.
+- Private library documents (B2 and B3) may be processed here, but each run that uploads
+  them needs Josh's yes first (Josh, 22 Dec 2026). Delete the uploaded copies afterwards.
+  B3 stays out of cloud sync, and the library's own text is never masked or changed.
 - Name + UMRN masking stays on, and the PC wrapper's guards (patient filter, secret
   scan, ESTOP) still run. Never put secrets, keys or tokens in a Colab script.
 
