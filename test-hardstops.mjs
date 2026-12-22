@@ -354,7 +354,7 @@ test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before 
     assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, false);
     assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
 
-    // Valid signed expired-7d-hardmax.json fixture blocks before hard_max_at and clears after.
+    // Valid signed expired-7d-hardmax.json fixture has no end of its own, so it blocks before and after hard_max_at.
     const hardmaxRaw = readFileSync(path.join(fixtureDir, 'expired-7d-hardmax.json'), 'utf8');
     const hardmaxObj = JSON.parse(hardmaxRaw);
     assert.equal(computeEstopDigest(hardmaxObj), hardmaxObj.integrity.value);
@@ -363,7 +363,7 @@ test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before 
     const beforeHardMax = Date.parse('2026-12-08T04:00:00+08:00');
     const afterHardMax = Date.parse('2026-12-15T03:31:00+08:00');
     assert.equal(checkEstop({ estopPath, now: beforeHardMax }).blocked, true);
-    assert.equal(checkEstop({ estopPath, now: afterHardMax }).blocked, false);
+    assert.equal(checkEstop({ estopPath, now: afterHardMax }).blocked, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@
 # estop_hub_mirror.py from this folder, so a rules update also updates the task.
 # Usage: install-estop-hub-mirror.ps1 -StatusUrl <https address of the hub's public stop status>
 # Undo: Unregister-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Confirm:$false
-#   If a hub stop was on at that moment, its last copy stays (up to 7 days). Resume at the hub and let the task run once before undoing.
+#   If a hub stop was on at that moment, its last copy stays until a newer answer replaces it. Resume at the hub and let the task run once before undoing.
 param([Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9./-]+$')][string]$StatusUrl)
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'estop_hub_mirror.py'

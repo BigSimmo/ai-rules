@@ -1333,8 +1333,8 @@ def _evaluate_estop_text(text: str, now: int, expires: bool = True) -> dict:
                 return {"blocked": True, "reason": "BLOCKED: ESTOP v2 integrity_mismatch (corrupt or tampered, fail-closed)"}
             if data.get("active") is False:
                 return {"blocked": False, "reason": "estop_inactive"}
-            effective_exp = min(expiry_ms, hard_max_ms) if expiry_ms is not None else hard_max_ms
-            if expires and effective_exp <= now:
+            # No end of its own: holds until Josh lifts it. hard_max_at never ends a stop.
+            if expires and expiry_ms is not None and expiry_ms <= now:
                 return {"blocked": False, "reason": "estop_expired"}
             return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
         if data.get("active") is False:

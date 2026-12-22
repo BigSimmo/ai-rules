@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { decide, evaluateFile, parseAwst, createRemoteChecker, MAX_HOLD_MS } from './estop-core.mjs';
+import { decide, evaluateFile, parseAwst, createRemoteChecker } from './estop-core.mjs';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'estop-'));
 const f = (name, body) => { const p = path.join(dir, name); writeFileSync(p, body); return p; };
@@ -34,9 +34,11 @@ test('zone-less expiry is AWST', () => {
   assert.equal(parseAwst('2026-12-11T16:00:00'), Date.parse('2026-12-11T08:00:00Z'));
 });
 
-test('7-day ceiling applies without expiry', () => {
+test('a stop without expiry has no automatic end, in v1 or v2 form', () => {
   const p = f('d.json', JSON.stringify({ active: true, created_at: '2026-12-01T00:00:00Z' }));
-  assert.equal(evaluateFile(p, { now: Date.parse('2026-12-01T00:00:00Z') + MAX_HOLD_MS + 1 }).active, false);
+  assert.equal(evaluateFile(p, { now: NOW + 400 * 86400_000 }).active, true);
+  assert.equal(evaluateFile(f('d2.json', JSON.stringify(v2())), { now: NOW + 400 * 86400_000 }).active, true);
+  assert.equal(evaluateFile(f('D_ESTOP', ''), { now: NOW + 400 * 86400_000 }).active, true);
 });
 
 test('corrupt json fails closed', () => {
@@ -71,7 +73,7 @@ test('torn JSON in a non-.json marker fails closed; dangling symlink is active',
 });
 
 // --- v2 integrity (digest) ---
-import { computeEstopDigest, integrityProblem, ESTOP_DEFAULT_HOLD_MS } from './estop-core.mjs';
+import { computeEstopDigest, integrityProblem } from './estop-core.mjs';
 const v2 = (over = {}, { sign = true } = {}) => {
   const o = {
     schema_version: 2, active: true, mode: 'until_cleared', stop_id: 'abc', reason: 'test', source: 'telegram',
@@ -92,7 +94,7 @@ test('v2: tampered active:false (digest mismatch) stays ACTIVE', () => {
   const r = evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW });
   assert.equal(r.active, true);
   assert.match(r.reason, /integrity_mismatch/);
-  // Corrupt never lapses, even long after the 7-day ceiling.
+  // Corrupt never lapses, however old it is.
   assert.equal(evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW + 30 * 86400_000 }).active, true);
 });
 
@@ -108,11 +110,6 @@ test('v2: v2 fields without schema_version 2, and malformed digests, stay ACTIVE
   assert.equal(integrityProblem(o), 'invalid_schema');
   assert.equal(integrityProblem(v2({ active: 'false' })), 'invalid_schema');
   assert.equal(integrityProblem({ active: false }), null); // plain v1 unaffected
-});
-
-test('default hold matches protect-ward-flow ESTOP_DEFAULT_HOLD_MS (7 days)', () => {
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * 24 * 3_600_000);
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, MAX_HOLD_MS);
 });
 
 test('concurrent checks wait for an in-flight remote refresh', async () => {

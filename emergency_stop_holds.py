@@ -337,8 +337,8 @@ def expire_holds(
     for h in holds:
         if h.get("status") != "active":
             continue
-        exp_dt = parse_awst(h["expires_at"])
-        if exp_dt <= now_dt:
+        # An until_cleared hold never expires. Older ones carry a 7-day end, which is ignored.
+        if h.get("mode") != "until_cleared" and parse_awst(h["expires_at"]) <= now_dt:
             due_ids.add(h["id"])
         else:
             unexpired.append(h)
@@ -378,7 +378,7 @@ def create_hold(
     hold_id: str | None = None,
     now: dt.datetime | str | None = None,
 ) -> dict:
-    """Create an Emergency stop hold (timed or until_cleared, 7-day hard max), pausing only enabled target routines.
+    """Create an Emergency stop hold (timed, at most 7 days, or until_cleared), pausing only enabled target routines.
 
     Already-paused targets are recorded in `skipped_held_by` (routine -> earlier hold id)
     when an active hold owns the pause, or in `skipped_already_paused` when the routine
@@ -402,15 +402,15 @@ def create_hold(
         exp_dt = now_dt + dt.timedelta(minutes=duration_minutes)
         resolved_mode = mode or "timed"
     elif mode == "until_cleared":
-        exp_dt = hard_max_dt
+        exp_dt = None
         resolved_mode = "until_cleared"
     else:
         raise ValueError("temporary hold requires expires_at, duration_minutes, or mode='until_cleared'")
 
-    if exp_dt <= now_dt:
+    if exp_dt is not None and exp_dt <= now_dt:
         raise ValueError("expires_at must be strictly after created_at")
-    if exp_dt > hard_max_dt:
-        raise ValueError("hold duration exceeds 7-day hard maximum")
+    if exp_dt is not None and exp_dt > hard_max_dt:
+        raise ValueError("timed hold duration exceeds 7-day hard maximum")
 
     # Sweep any already-expired holds before recording a new hold.
     expire_holds(store, registry, now=now_dt)
@@ -462,7 +462,7 @@ def create_hold(
         "owner": owner.strip(),
         "reason": reason.strip(),
         "created_at": fmt_awst(now_dt),
-        "expires_at": fmt_awst(exp_dt),
+        "expires_at": None if exp_dt is None else fmt_awst(exp_dt),
         "hard_max_at": fmt_awst(hard_max_dt),
         "reminder_interval_hours": REMINDER_INTERVAL_HOURS,
         "last_reminded_at": None,
@@ -550,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     p_create.add_argument("--reason", required=True, help="Hold reason")
     p_create.add_argument("--expires-at", help="ISO-8601 expiry timestamp with offset")
     p_create.add_argument("--duration-minutes", type=int, help="Expiry duration in minutes")
-    p_create.add_argument("--until-cleared", action="store_true", help="Hold until Josh releases (7-day hard max)")
+    p_create.add_argument("--until-cleared", action="store_true", help="Hold until Josh releases it")
     p_create.add_argument("--routines", help="Comma-separated routine IDs (default: all enabled routines)")
 
     p_rel = sub.add_parser("release-hold", help="One-line manual release of a hold by ID")

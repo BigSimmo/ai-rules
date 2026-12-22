@@ -558,13 +558,13 @@ const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
 
 // ---- ESTOP lifetime rules (Phase A1 unified estop.v2) ------------------------------------------
-// Hold until cleared by default, with a 7-day hard maximum (hard_max_at) and 12h reminder interval.
+// A stop with no end of its own holds until Josh lifts it, however old it is (Josh, 19 Dec 2026). A timed stop ends at its own time.
+// estop.v2 still records hard_max_at because the format requires it, but no reader ends a stop by it.
 // Corrupt or tampered stop files ALWAYS fail closed (HARD STOP) with ZERO automatic lapse.
 // Offline Edge Hub cache >=5 min stale: ordinary work continues with warning; unattended send/spend/delete pauses.
-export const ESTOP_MAX_HOLD_MS = 7 * 24 * 3_600_000;
+export const ESTOP_MAX_TIMED_MS = 7 * 24 * 3_600_000; // the longest timed stop scripts/estop.mjs will write
 export const ESTOP_REMINDER_MS = 12 * 3_600_000;
 export const ESTOP_OFFLINE_PAUSE_MS = 5 * 60_000;
-export const ESTOP_DEFAULT_HOLD_MS = ESTOP_MAX_HOLD_MS; // until cleared, 7d hard max
 export const ESTOP_RELEASE_COMMAND = 'node scripts/estop.mjs release';
 const AWST_OFFSET_MIN = 480; // Josh's zone (UTC+8, no daylight saving); used when a time names no zone.
 const TZ_OFFSET_MIN = { Z: 0, UTC: 0, GMT: 0, AWST: 480, WST: 480, ACST: 570, ACDT: 630, AEST: 600, AEDT: 660 };
@@ -754,20 +754,12 @@ export function estopStateCandidates({ estopPath, stateDir } = {}) {
   };
 }
 
-function finalExpiry(explicitMs, mtimeMs, { defaultHoldMs, maxHoldMs }, { hardMaxMs = null, createdMs = null } = {}) {
-  const anchorMs = createdMs ?? mtimeMs;
-  const ceiling = hardMaxMs !== null ? Math.min(hardMaxMs, anchorMs + maxHoldMs) : anchorMs + maxHoldMs;
-  const defaulted = explicitMs === null;
-  const raw = defaulted ? Math.min(anchorMs + defaultHoldMs, ceiling) : explicitMs;
-  return { ms: Math.min(raw, ceiling), defaulted, capped: !defaulted && raw > ceiling };
-}
-
 const fmtAwst = ms => new Date(ms + AWST_OFFSET_MIN * 60_000).toISOString().replace('T', ' ').slice(0, 16) + ' AWST';
 
-function blockedMessage(label, reason, expiry) {
+function blockedMessage(label, reason, expiryMs) {
   const suffix = reason ? ` (${reason})` : '';
-  const note = expiry.defaulted ? ' (hold until cleared; 7d hard max)' : '';
-  return `BLOCKED: Global emergency stop (${label}) is active${suffix}. All agent tool calls are paused until Josh releases the hold (${ESTOP_RELEASE_COMMAND}, /go in Telegram, or stop-all-agents.ps1 -Release) or it reaches hard max at ${fmtAwst(expiry.ms)}${note}.`;
+  const end = expiryMs === null ? '' : `, or until ${fmtAwst(expiryMs)}`;
+  return `BLOCKED: Global emergency stop (${label}) is active${suffix}. All agent tool calls are paused until Josh releases the hold (${ESTOP_RELEASE_COMMAND}, /go in Telegram, or stop-all-agents.ps1 -Release)${end}.`;
 }
 
 /** Classifies a tool payload for the offline >=5 min Edge Hub ESTOP policy. */
@@ -880,9 +872,8 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
   return null;
 }
 
-function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), defaultHoldMs = ESTOP_DEFAULT_HOLD_MS, maxHoldMs = ESTOP_MAX_HOLD_MS, isUnattended = false, actionClass = 'ordinary', warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), isUnattended = false, actionClass = 'ordinary', warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
   const { target, state, edgeCache } = estopStateCandidates({ estopPath, stateDir });
-  const limits = { defaultHoldMs, maxHoldMs };
 
   let estopStat = null;
   try {
@@ -919,16 +910,13 @@ function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(
           } catch {}
         }
       }
-      const expiry = finalExpiry(expiryMs, estopStat.mtimeMs, limits, { hardMaxMs: info.hardMaxMs, createdMs: info.createdMs });
-      if (now < expiry.ms) return blockedMessage('ESTOP', info.reason, expiry);
-      if (expiry.defaulted) warn(`ESTOP at ${target} reached its 7d hard maximum. Remove it with: ${ESTOP_RELEASE_COMMAND}`);
+      if (expiryMs === null || now < expiryMs) return blockedMessage('ESTOP', info.reason, expiryMs);
     }
   }
 
   // No active ESTOP file: honour an explicit active, unexpired stop-all-agents.json state file.
   for (const candidate of state) {
-    let st;
-    try { st = lstatSync(candidate); } catch (err) {
+    try { lstatSync(candidate); } catch (err) {
       if (err?.code === 'ENOENT') continue;
       return `BLOCKED: Global emergency stop state (stop-all-agents.json) could not be verified (fail-closed).`;
     }
@@ -938,8 +926,7 @@ function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(
       return `BLOCKED: Global emergency stop state (stop-all-agents.json) is corrupt or tampered (fail-closed, ${info.corruptReason || info.kind}). All agent tool calls are paused indefinitely until Josh inspects or releases it (${ESTOP_RELEASE_COMMAND}).`;
     }
     if (info.active !== true) continue;
-    const expiry = finalExpiry(info.expiryMs, st.mtimeMs, limits, { hardMaxMs: info.hardMaxMs, createdMs: info.createdMs });
-    if (now < expiry.ms) return blockedMessage('stop-all-agents', info.reason, expiry);
+    if (info.expiryMs === null || now < info.expiryMs) return blockedMessage('stop-all-agents', info.reason, info.expiryMs);
   }
 
   // Check synced Edge Hub ESTOP cache (offline 5m policy).

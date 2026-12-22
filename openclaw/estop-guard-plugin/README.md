@@ -9,7 +9,7 @@ ESTOP sources, any of which can hold:
 1. Marker files on the gateway host. The defaults are `/data/.openclaw/ESTOP` and `/data/.openclaw/state/stop-all-agents.json`.
    - A file that exists is active unless it says `active:false` or its expiry has passed.
    - Zone-less times are read as AWST.
-   - Every hold has a 7-day ceiling. This matches `ESTOP_DEFAULT_HOLD_MS` (= `ESTOP_MAX_HOLD_MS`, 7 days) in `protect-ward-flow.mjs`.
+   - A stop with no expiry of its own holds until Josh lifts it, however old the file is, as in `protect-ward-flow.mjs`. `hard_max_at` never ends a stop.
    - Corrupt JSON fails closed.
    - v2 files (`schema_version: 2`) are integrity-checked with the same SHA-256 digest as `protect-ward-flow.mjs` (`computeEstopDigest`, same field order). A digest mismatch, a missing or malformed `integrity`, a bad v2 schema, or v2-only fields without `schema_version: 2` count as corrupt: the stop stays ACTIVE with no automatic lapse, so a hand-edited `active:false` does not release it.
 2. Optional remote state, set with `remoteUrl` plus `remoteTokenEnv`, for example the Edge Hub ESTOP status that Telegram `/stop` and `/go` drive.
@@ -17,7 +17,7 @@ ESTOP sources, any of which can hold:
    - `stopped` or `corrupt` being true is a stop. Only `stopped:false` with `corrupt:false` and a `server_time` (UTC, ending in Z) within two minutes releases it, and that time must be at least 90 seconds after the last stop this process saw. A delayed or out-of-date answer therefore can't drop a newer stop; a real resume takes up to about two minutes to show. Anything else keeps the last known state.
    - Results are cached for 15 s.
    - Until the endpoint has produced one successful check, writes are blocked immediately (fail-closed). After a successful check, a failing endpoint blocks writes once that result is 10 minutes stale; a network blip before then changes nothing. `remoteStaleMs` can shorten but not lengthen this (capped at 600000), and a backwards clock step counts as unverified.
-   - While the endpoint keeps answering `stopped:true` the hold stays active: the remote is the live source of truth, so the 7-day ceiling applies to marker files, not to a remote that is still asserting the stop.
+   - While the endpoint keeps answering `stopped:true` the hold stays active, whatever expiry the answer carries.
 
 Any internal error fails closed.
 

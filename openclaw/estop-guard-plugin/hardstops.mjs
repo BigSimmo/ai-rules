@@ -1097,8 +1097,8 @@ function evaluateEstopText(text, now, { expires = true } = {}) {
       if (data.active === false) {
         return { blocked: false, reason: 'estop_inactive' };
       }
-      const effectiveExp = expiryMs !== null ? Math.min(expiryMs, hardMaxMs) : hardMaxMs;
-      if (expires && effectiveExp <= now) {
+      // No end of its own: holds until Josh lifts it. hard_max_at never ends a stop.
+      if (expires && expiryMs !== null && expiryMs <= now) {
         return { blocked: false, reason: 'estop_expired' };
       }
       return { blocked: true, reason: `BLOCKED: ESTOP active (${data.reason || 'emergency stop'})` };
