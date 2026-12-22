@@ -388,6 +388,37 @@ test('stdio MCP: initialize, tools/list and a refused call, with no secret in an
   assert.ok(!out.includes(TOKEN) && !out.includes(SECRET));
 });
 
+test('stdio MCP: the tool list and ping are answered while a slow 1Password call runs, and tool calls stay in order', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  const slow = path.join(mkdtempSync(path.join(tmpdir(), 'av-slow-')), 'op');
+  writeFileSync(slow, `#!/bin/sh\nsleep 1\nexec '${m.bin}' "$@"\n`); chmodSync(slow, 0o755);
+  const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: slow }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  child.stdin.end([call(1, 'list', { vault: 'api-keys' }), call(2, 'nope', {}), { jsonrpc: '2.0', id: 3, method: 'initialize', params: {} },
+    { jsonrpc: '2.0', id: 4, method: 'tools/list' }, { jsonrpc: '2.0', id: 5, method: 'ping' }].map(x => JSON.stringify(x)).join('\n') + '\nnull\n');
+  await new Promise(r => child.on('close', r));
+  const frames = out.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(frames.map(f => f.id), [3, 4, 5, 1, 2]);
+  assert.equal(frames[3].result.isError, false);
+});
+
+test('stdio MCP: a long run holds up later runs but not other tools, which still go one at a time', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  const run = (id, command) => call(id, 'run', { command, shell: 'bash', env: { K: 'OpenAI key' } });
+  child.stdin.end([run(1, 'sleep 4; echo "$K"'), run(2, 'echo second'), call(3, 'list', { vault: 'api-keys' }), call(4, 'check', {})].map(x => JSON.stringify(x)).join('\n') + '\n');
+  await new Promise(r => child.on('close', r));
+  const frames = out.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(frames.map(f => f.id), [3, 4, 1, 2]);
+  assert.ok(frames.every(f => f.result.isError === false), out);
+  assert.ok(!out.includes(SECRET) && !out.includes(TOKEN));
+});
+
 test('PowerShell gets the exact command as -EncodedCommand; bash gets it as one -c argument', () => {
   const cmd = `Write-Output "a \"quoted\" $env:K" ; & 'x y' --flag="1 2"`;
   const [bin, argv] = shellInvocation('win32', cmd, { SystemRoot: 'C:\\Windows' });

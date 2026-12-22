@@ -55,6 +55,7 @@ card, bank and passkey fields refused, logins for sensitive sites (WA Health, ba
 - **Deletes.** Nothing deletes, archives, moves or shares an item. Nothing edits an existing item either: `save` never overwrites a title, and `update` saves a changed copy.
 - **Secrets or unresolved names on the `op` command line.** Only plain, non-secret text (tags, titles, username and plain fields) is ever passed as an argument. Vaults and items are resolved to `op`'s own 26-character IDs
   before any `op item get`.
+- **Blocking other agents.** The tool list and `ping` are answered at once. `run` calls queue behind each other only, so a long one never holds up `list`, `check`, `find_login`, `save` or `update`, which go one at a time. If a `run` writes a `secret_file`, wait for it to finish before calling `save` or `update`.
 - **Hammering 1Password.** whoami, vault and item lists are cached for 5 minutes, and callers share a read that is already running. `save` always reads a fresh item list first. "Too many requests" starts a
   cooldown (30 s, doubling to 10 min) during which no `op` call is made.
 

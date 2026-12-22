@@ -941,6 +941,7 @@ function killTree(child) {
 
 // ---------------------------------------------------------------- MCP stdio
 
+const SECRET_FILE = { type: 'string', description: 'If a run writes this file, wait for that run to finish before calling this tool.' };
 const FIELDS_SCHEMA = { type: 'array', maxItems: 10, items: { type: 'object', properties: { label: { type: 'string' }, value: { type: 'string', description: 'Plain, non-secret text only.' }, secret_file: { type: 'string' } }, required: ['label'], additionalProperties: false } };
 
 export const TOOLS = [
@@ -960,19 +961,19 @@ export const TOOLS = [
       vault: { type: 'string', description: '"api-keys", "browser-logins", or an exact live agent vault name or ID.' },
       title: { type: 'string' }, category: { type: 'string', enum: ['login', 'password', 'api_credential', 'secure_note'] },
       url: { type: 'string' }, username: { type: 'string' }, generate_password: { type: 'boolean' },
-      secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, fields: FIELDS_SCHEMA }, required: ['vault', 'title'], additionalProperties: false } },
+      secret_file: SECRET_FILE, tags: { type: 'array', items: { type: 'string' } }, fields: FIELDS_SCHEMA }, required: ['vault', 'title'], additionalProperties: false } },
   { name: 'update', description: 'Write: change ONE existing item in an agent vault, such as replacing a rotated API key or a changed password (never deletes, never a personal vault, never a sensitive site, never a 1Password, backup or private-key item, never a website). Give only what changes. It never edits in place: it saves a changed copy titled "... (new <UTC time>)", checks it, and leaves the old item exactly as it was. Use the new ID from the reply from then on; Josh deletes the old item. The new secret comes from generate_password or secret_file (in the temporary folder; deleted once the new item is confirmed). A passkey stays in the old login. It changes 1Password only, not the website or provider. Returns no values.',
     inputSchema: { type: 'object', properties: {
       vault: { type: 'string', description: '"api-keys", "browser-logins", or an exact live agent vault name or ID.' },
       item: { type: 'string', description: 'Exact item title or ID.' },
       username: { type: 'string' }, generate_password: { type: 'boolean' },
-      secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' }, description: 'Replaces the whole tag list.' }, fields: FIELDS_SCHEMA }, required: ['vault', 'item'], additionalProperties: false } },
+      secret_file: SECRET_FILE, tags: { type: 'array', items: { type: 'string' }, description: 'Replaces the whole tag list.' }, fields: FIELDS_SCHEMA }, required: ['vault', 'item'], additionalProperties: false } },
 ];
 
 export function serve({ input = process.stdin, output = process.stdout, env = process.env } = {}) {
   const vault = createVault({ env });
   const send = msg => { try { output.write(JSON.stringify(msg) + '\n'); } catch {} };
-  let chain = Promise.resolve();
+  const queues = { run: Promise.resolve(), other: Promise.resolve() };
   async function handle(msg) {
     const { id, method, params } = msg;
     const reply = result => id !== undefined && send({ jsonrpc: '2.0', id, result });
@@ -1004,10 +1005,14 @@ export function serve({ input = process.stdin, output = process.stdout, env = pr
       const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1);
       if (!line.trim()) continue;
       let msg; try { msg = JSON.parse(line); } catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue; }
-      chain = chain.then(() => handle(msg)).catch(() => {});
+      // Only tool calls wait their turn: a client that cannot get the tool list within its time limit drops the server.
+      // A run can last minutes, so runs queue behind runs only. Every other tool, writes included, goes one at a time.
+      if (msg?.method !== 'tools/call') { handle(msg).catch(() => {}); continue; }
+      const queue = msg.params?.name === 'run' ? 'run' : 'other';
+      queues[queue] = queues[queue].then(() => handle(msg)).catch(() => {});
     }
   });
-  input.on('end', () => { chain.then(() => process.exit(0)); });
+  input.on('end', () => { Promise.all(Object.values(queues)).then(() => process.exit(0)); });
 }
 
 if (/(?:^|\/)agentvault-mcp\.mjs$/i.test((process.argv[1] ?? '').replaceAll('\\', '/'))) serve();
