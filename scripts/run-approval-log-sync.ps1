@@ -1,5 +1,5 @@
 # Private PC runner for copying GitHub PR approval/refusal decisions into the local private decision log (Item 25).
-# Never writes inside the repository and never prints tokens.
+# Never writes inside the repository, never extracts CLI tokens, and never prints tokens.
 [CmdletBinding()]
 param(
     [string]$Repo = 'BigSimmo/ai-rules',
@@ -54,6 +54,16 @@ if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
     throw "Missing recorder script: $scriptPath"
 }
 
+$useGhCli = [string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)
+$authMode = if ($useGhCli) { 'gh_api_cli' } else { 'github_token_env' }
+$extraArgs = if ($useGhCli) { @('--use-gh-cli') } else { @() }
+$displayArgs = ($extraArgs -join ' ')
+$displayCmd = if ($displayArgs) {
+    "$PythonExe -B scripts/agent_approved_merge.py --record-decisions $displayArgs --since-days $SinceDays"
+} else {
+    "$PythonExe -B scripts/agent_approved_merge.py --record-decisions --since-days $SinceDays"
+}
+
 if ($DryRun) {
     [pscustomobject]@{
         mode = 'dry-run'
@@ -61,8 +71,9 @@ if ($DryRun) {
         repo_root = $resolvedRepoRoot
         log_path = $resolvedLogPath
         since_days = $SinceDays
+        auth_mode = $authMode
         python = $PythonExe
-        command = "$PythonExe -B scripts/agent_approved_merge.py --record-decisions --since-days $SinceDays"
+        command = $displayCmd
     } | ConvertTo-Json -Compress
     exit 0
 }
@@ -72,33 +83,25 @@ if (-not (Test-Path -LiteralPath $logDir)) {
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 }
 
-$token = $env:GITHUB_TOKEN
-if ([string]::IsNullOrWhiteSpace($token)) {
+if ($useGhCli) {
     $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
     if (-not $ghCmd) {
         throw 'GITHUB_TOKEN is unset and gh CLI is not available on PATH.'
     }
-    $token = (& $ghCmd.Source auth token 2>$null)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token)) {
-        throw 'Unable to read GitHub auth token via gh auth token.'
-    }
-    $token = $token.Trim()
 }
 
-$prevToken = $env:GITHUB_TOKEN
 $prevRepo = $env:GITHUB_REPOSITORY
 $prevLog = $env:APPROVAL_DECISION_LOG_PATH
 $exitCode = 1
 Push-Location -LiteralPath $resolvedRepoRoot
 try {
-    $env:GITHUB_TOKEN = $token
     $env:GITHUB_REPOSITORY = $Repo
     $env:APPROVAL_DECISION_LOG_PATH = $resolvedLogPath
-    & $PythonExe -B $scriptPath --record-decisions --since-days $SinceDays
+    $pyArgs = @('-B', $scriptPath, '--record-decisions') + $extraArgs + @('--since-days', "$SinceDays")
+    & $PythonExe @pyArgs
     $exitCode = $LASTEXITCODE
 } finally {
     Pop-Location
-    if ($null -eq $prevToken) { Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue } else { $env:GITHUB_TOKEN = $prevToken }
     if ($null -eq $prevRepo) { Remove-Item Env:GITHUB_REPOSITORY -ErrorAction SilentlyContinue } else { $env:GITHUB_REPOSITORY = $prevRepo }
     if ($null -eq $prevLog) { Remove-Item Env:APPROVAL_DECISION_LOG_PATH -ErrorAction SilentlyContinue } else { $env:APPROVAL_DECISION_LOG_PATH = $prevLog }
 }

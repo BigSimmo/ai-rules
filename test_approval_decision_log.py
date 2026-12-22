@@ -547,6 +547,60 @@ class DecisionLogTests(unittest.TestCase):
             },
         )
 
+    def test_comment_decisions_preserves_original_verdict_timestamp_across_later_comments(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aam_ts", Path(__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        head = "f" * 40
+        pr = {"number": 42, "head": {"sha": head}, "user": {"login": "owner"}, "body": "AUTHOR-AGENT: alpha"}
+
+        def msg(body, created_at, updated_at=None):
+            return {
+                "author_association": "OWNER",
+                "user": {"login": "owner", "type": "User"},
+                "body": body,
+                "created_at": created_at,
+                "updated_at": updated_at or created_at,
+            }
+
+        comments = [
+            # Edited later, must keep original created_at.
+            msg(f"REVIEW: APPROVE {head}\nREVIEWER: beta", "2026-12-20T01:00:00Z", "2026-12-22T09:00:00Z"),
+            # Later non-verdict comment must not re-emit or overwrite the approval timestamp.
+            msg("Thanks, waiting on CI checks.", "2026-12-20T05:00:00Z"),
+            msg(f"REVIEW: CHANGES {head}\nREVIEWER: codex", "2026-12-21T02:00:00Z"),
+            # Later non-verdict comment must not re-emit or overwrite the refusal timestamp.
+            msg("Acknowledged, working on fix.", "2026-12-21T06:00:00Z"),
+        ]
+        found = aam.comment_decisions(pr, ["scripts/x.py"], comments)
+        self.assertEqual(
+            [(h, a, d, at.isoformat()) for h, a, d, at in found],
+            [
+                (head, "merge", "beta", "2026-12-20T01:00:00+00:00"),
+                (head, "changes", "codex", "2026-12-21T02:00:00+00:00"),
+            ],
+        )
+
+        # Combined verdict (owner override + self-review) uses the comment that completed the verdict, not a later chat note.
+        combined = [
+            msg(f'OWNER-OVERRIDE: {head}\nJOSH-WORDS: "approve merge" (2026-12-22 19:00 AWST)', "2026-12-22T01:00:00Z"),
+            msg(f"SELF-REVIEW: PASS {head}\nREVIEWER: alpha", "2026-12-22T02:00:00Z"),
+            msg("Nice, ready to go.", "2026-12-22T04:00:00Z"),
+        ]
+        found_combined = aam.comment_decisions(pr, ["scripts/x.py"], combined)
+        self.assertEqual(
+            [(h, a, d, at.isoformat()) for h, a, d, at in found_combined],
+            [(head, "merge", "josh", "2026-12-22T02:00:00+00:00")],
+        )
+
+        # gh-cli mode must be strictly read-only and restricted to --record-decisions.
+        with self.assertRaises(ValueError):
+            aam._call("POST", "/repos/BigSimmo/example/issues/1/comments", aam.GH_CLI_TOKEN, {"body": "x"})
+        self.assertEqual(aam.main(["--pr", "1", "--use-gh-cli"]), 1)
+        runner_text = (Path(__file__).parent / "scripts" / "run-approval-log-sync.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("gh auth token", runner_text.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,8 @@ import datetime
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unicodedata
 import urllib.error
@@ -820,7 +822,21 @@ def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str
 
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
+GH_CLI_TOKEN = "__GH_CLI__"
+
+
 def _call(method: str, path: str, token: str, body: dict | None = None):
+    if token == GH_CLI_TOKEN:
+        if method != "GET":
+            raise ValueError("gh-cli mode is strictly read-only (GET only)")
+        gh_bin = shutil.which("gh") or "gh"
+        proc = subprocess.run(
+            [gh_bin, "api", "--method", "GET", path.lstrip("/")],
+            capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"gh api GET {path} failed with exit {proc.returncode}")
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
     req = urllib.request.Request(
         API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -973,9 +989,13 @@ def comment_decisions(pr: dict, files: list[str], comments: list[dict]) -> list[
         for head in heads or [current]:
             view = {**pr, "head": {"sha": head}}
             # The comment alone first, so an approval is not hidden by another reviewer's standing hold.
-            obs = observed_pr_decision(view, files, [c]) or observed_pr_decision(view, files, comments[:i + 1])
-            if obs is not None:
-                out.append((head, *obs, _comment_time(c.get("updated_at") or c.get("created_at"))))
+            obs = observed_pr_decision(view, files, [c])
+            if obs is None:
+                cum = observed_pr_decision(view, files, comments[:i + 1])
+                if cum is None or cum == observed_pr_decision(view, files, comments[:i]):
+                    continue
+                obs = cum
+            out.append((head, *obs, _comment_time(c.get("created_at") or c.get("updated_at"))))
     return out
 
 
@@ -1078,9 +1098,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--record-decisions", action="store_true",
                     help="persistent private host: copy recent PR verdicts into the private decision log")
+    ap.add_argument("--use-gh-cli", action="store_true",
+                    help="with --record-decisions, read GitHub via `gh api` instead of GITHUB_TOKEN (never calls gh auth token)")
     ap.add_argument("--since-days", type=int, default=14)
     args = ap.parse_args(argv)
-    token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
+    if args.use_gh_cli and not args.record_decisions:
+        print("--use-gh-cli is only allowed with --record-decisions; refusing", file=sys.stderr)
+        return 1
+    token = GH_CLI_TOKEN if args.use_gh_cli else os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not token or not repo or not (args.pr or args.sha or args.scan or args.record_decisions):
         print("missing GITHUB_TOKEN, GITHUB_REPOSITORY or target; refusing", file=sys.stderr)
         return 1
