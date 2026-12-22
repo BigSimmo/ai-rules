@@ -21,7 +21,7 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Change history | `ai-rules` estate ledger + git; task story on its Paperclip issue | Chat |
 | Mail | Outlook (5 mailboxes) via `outlook-local` on the PC or the Josh Personal MCP Gateway in the cloud. WA Health stays Draft-Only. Gmail uses its existing route. | Retired Crosswalk inbox |
 | Calendar | Outlook (work) and Google (personal), never merged | Crosswalk calendar proposals |
-| Alerts | One standing Paperclip alerts issue per source, with an agent owner; only unfixable alerts go to Needs you. Telegram is a one-way emergency pager only. | Unowned logs |
+| Alerts | One standing Paperclip alerts issue per source, with an agent owner; only unfixable alerts go to Needs you. Telegram carries alerts and verified owner approvals via `channel_approval.py` (numeric ID allowlist, JOSA-993; ESTOP release and agent resume remain owner-only). | Unowned logs |
 | Keys and secrets | 1Password only (agent vaults for agents) | Anywhere else |
 | Standing decisions | [docs/STANDING-DECISIONS.md](STANDING-DECISIONS.md) | Per-agent memory only |
 
