@@ -998,38 +998,67 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
 
 
 # A label word joined to the next word by a tight hyphen is usually one ordinary word ("re-add file", "patient-number
-# filter adapters"). It is skipped only when every word it captures is on this list of ordinary technical words, no two
-# neighbouring words around it or beside a short commit id are missing from the list, and the number is shaped like a
-# commit id (lower-case a-f then 7 digits). An unknown pair may be a name, so it still counts. Never add a word that is
-# also a first name or surname (josh, 22 Dec 2026).
+# filter adapters"). It is skipped only when every word it captures, every word around it and the two words on each side
+# of a short commit id are on this list of ordinary technical words, and the number is shaped like a commit id (lower-case
+# a-f then 7 digits). Any other word may be part of a name, so the text still counts. Never add a first name: a surname that
+# is also an ordinary word ("jane head") is caught by its first name (josh, 22 Dec 2026).
 _TECHNICAL_WORDS = frozenset((
-    'a above account across action active actor adapter adapters add added admin after afterwards again against agent '
-    'agents ai alert alerts all already also an and any api app appdata applied apply approval approve approved '
-    'approves approving apps archived are as at audit auth auto automatic back backup backups bak batch be been '
-    'before behind blocked blocks board both boundary box broker browser build bundle but by bytes cache called can '
-    'canary card change changed changes check checked checkout checks clean cleared clears client closed cloud cmd '
-    'code comment comments commit commits component config confirmed confirms connector copies copy created cron '
-    'current daily dashboard data database date db default delete deleted deploy deployed desktop detached details '
-    'did direct disabled dist doc docs does done down draft drafts each edge edit edits elevated empty enabled '
-    'entries entry env error errors estate every excluded existing fail failed false fields file files filter filters '
-    'fix fixed fixes flag folder for found fresh from full gateway get git github guard guards had handler has hash '
-    'hashes have head heal health hooks hosted hub id ids if import in include included includes index install '
-    'installed instead into is issue it item items its job jobs js json jsonl kept launch ledger level library lifts '
-    'line lines links list live local log logged logs mail main manifest matching mcp md memory menu merge merged '
-    'message messages mib missing mjs mode monitor moved moves name names needed never new next no node not note '
-    'notes notion now number numbers of off ok old on once one only open opens or other output pages patch path paths '
-    'pc pending perf performance permission permissions phi phone pid plan please plugin plugins policy pr private '
-    'process prompt proof proxy pruned ps public py queue readme record records ref refs rejoins release remote '
-    'remove removed removes rendering repo report reports request resolved restart restarted restore restored result '
-    'results returns revert review reviewed rollback route routes rows rules run running runs same save saved scan '
-    'schedule scheduled scheduler scope script scripted scripts search secret secrets section send server service '
-    'services session sessions set settings sh sha shared should skill skills snapshots so source sources spec sql '
-    'staged stale start started startup state status stays still stop stopped store summary supersedes swarm sync '
-    'system table task tasks template test tests text than that the their them then these they thread threads time '
-    'timeout tmp to token tokens toml tool tools touched tray ts two type unchanged under undo until untouched up '
-    'update updated updates upload url use used user users using validated value vendor verified version via view was '
-    'watchdog wave were when where which while windows with without work worker workflow working wrapper write xml '
-    'yaml yes yml zip zt'
+    'a above access account across action active actor adapter adapters add added admin administrator affected after '
+    'afterwards again against agent agents ai alert alerts all allowed allowlist already also amber an and any '
+    'anything api app appdata applied apply approval approve approved approver approves approving apps archive '
+    'archived archiving are as at attached audit auth authored auto automatic automation avoid back backup backups '
+    'bak baseline batch be because been before begins behind binding blocked blocks board bot both boundary box '
+    'branch bridge broker browser build builds bundle but by bytes cache cached called caller calls can canary '
+    'capacity card cause change changed changes check checked checkout checks checksum ci clean cleared clears cli '
+    'client clone cloned close closed closes cloud cmd cname code commands comment comments commit commits compare '
+    'compared completed component config confirm confirmed confirms connector container contains content context '
+    'copies copy correct corrected count counts covers created credentials cron cross current cut cutover daily '
+    'dashboard data database date db deadline default delete deleted deploy deployed desktop detached detail details '
+    'detect did direct disabled disk dist dns doc docker docs does done down download downloads draft drafts drift '
+    'drive drop dropped duplicate during each earlier edge edit edited editing edits elevated emptied empty enabled '
+    'end ended endpoint ensure entries entry env error errors estate every evidence exact excluded existing exists '
+    'exit expected expired explicit export exported external extra fail failed fallback false faults feature fetch '
+    'fields file filename files filter filters final finish finished first fix fixed fixes flag folder folders follow '
+    'following for force format found four free fresh freshness from front full function gateway generated get git '
+    'github gone green guard guards had hand handled handler handoff handoffs hardened has hash hashes have head heal '
+    'health held helper here hidden hold hook hooks host hosted hosts hour hours html http https hub id ids if image '
+    'images import imported in inbox incident include included includes index infra inside install installed '
+    'installer installing installs instead intact interval into invalid inventory is issue it item items its job jobs '
+    'js json jsonl keeps kept key keys kind known label labels large last later latest launch launches layer layout '
+    'ledger left length less lets level library lifts line lines link links list listed listener listing live load '
+    'loaded loader loads local location lock locks log logged logic logs long loop lost mail main maintenance make '
+    'makes manifest manual map marked marker masked match matched matches matching maximum mcp md memory menu merge '
+    'merged merges message messages metadata method metric mib migrated migration minute minutes mismatch missed '
+    'missing mjs mode modules monitor monitors more most move moved moves must name names near needed nested network '
+    'never new next nightly no node noise normal not note notes nothing notification notifications notion now null '
+    'number numbers of off offline ok old on once one online only open opens operator option options or order origin '
+    'original other our output outside over override owned owner package packages pages panel parent parse parser '
+    'part partial passed passes password pasted patch path paths patient payload pc peer pending per perf performance '
+    'permission permissions phi phone pid pin pinned pipeline placed plain plan planned please plugin plugins points '
+    'policy poll polling pool port post posted pr prefix prepared present prevents previous primary private probe '
+    'probes problem process processes profile project projects prompt proof protected provider proxy pruned ps public '
+    'publish published pull purge push put py queue queued quiet range raw re read readme rebuild rebuilt recent '
+    'record recorded records recovery red reduce ref refresh refs refused registered registry regression rejoins '
+    'related relay release releases reload remain remaining remote removal remove removed removes renamed rendering '
+    'repair repaired repeat replace replaced replaces replay reply repo report reports repos request required '
+    'requires reset resolved resource response rest restart restarted restore restored result results retired retries '
+    'retry returned returns reused revert review reviewed right role rollback root rotated round route routes rows '
+    'rule rules run running runs safe safety same sample save saved saves scan scans schedule scheduled scheduler '
+    'schema scope scoped screen screens script scripted scripts search second seconds secret secrets section see seen '
+    'selected send sends sent sequence server servers service services session sessions set settings setup several sh '
+    'sha shared shell short should show shown shows sidecar signature silent simple since single size skill skills '
+    'skip skipped small snapshot snapshots so some source sources space spec spend split sql stable stack stage '
+    'staged stale standard start started startup state status statuses stays step steps still stop stopped storage '
+    'store stored strict string subset success such summary supersedes supervisor supported swarm switch switched '
+    'sync synced system table target targets task tasks template temporary test tested testing tests text than that '
+    'the their them then these they third thread threads three tidy time timeout timer times timestamp tmp to today '
+    'together token tokens toml tool tools total touched trace track tracked tracker tray trial tried trigger '
+    'triggered triggers true ts turn turned two type types unchanged under undo unique unit unknown unless unread '
+    'until untouched unused up update updated updater updates upload uploaded uploads url usage use used user users '
+    'using valid validated validation value values variable vendor verified verify version versions via view views '
+    'visible wait waiting waits wal warning warnings was watch watchdog watcher wave way webhook week weekly well '
+    'were when where which while whole why wide window windows wired with without wording work worker workers '
+    'workflow working works would wrapper write wrong wsearch xml yaml yes yesterday yet yml your zero zip zt'
 ).split(' '))
 _COMPOUND_WORD_RE = re.compile(
     r"(?:[Rr]e-(?:add|appl|arm|authenticat|authoris|authoriz|bas|boot|build|check|clon|connect|creat|deploy|download|enabl|export|fetch|generat|import|index|install|issu|load|merg|open|pair|post|prob|pull|push|queu|read|register|releas|request|resolv|review|run|scan|send|stag|start|sync|test|tri|try|upload|us|validat|vendor|verif)(?:e|ed|es|s|y|ied|ies|ing|ning|ation)?"
@@ -1046,11 +1075,15 @@ _CODE_IDENTIFIER_RE = re.compile(
     r'[A-Za-z]*[a-z][A-Z][A-Za-z]*[a-z][A-Z][A-Za-z]*|[A-Z]{2,}[a-z]+[A-Z][A-Za-z]*'
 )
 _COMPOUND_CONTEXT_CHARS = 80
-_HEX_ID_RE = re.compile(r'(?<![A-Za-z0-9])(?=[a-f]*[0-9])[0-9a-f]{6,}(?![A-Za-z0-9])')
+_CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")
+_CUT_WORD_END_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'’]+\Z")
+_CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")
+_CUT_WORD_END_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'’]+\Z")
+_HEX_ID_RE = re.compile(r'(?<![A-Za-z0-9])(?:(?=[a-f]*[0-9])[0-9a-f]{6,}(?![A-Za-z0-9])|[A-Za-z]:(?=[\\/]))')
 
 
 def _note_words(text: str) -> list[str]:
-    """The words of a slice, leaving out the letters inside hex ids such as fd4203c8."""
+    """The words of a slice, leaving out drive letters (D:/) and the letters inside hex ids such as fd4203c8."""
     return _NOTE_WORD_RE.findall(_HEX_ID_RE.sub(' ', text))
 
 
@@ -1058,16 +1091,12 @@ def _is_technical_word(word: str) -> bool:
     return word.lower() in _TECHNICAL_WORDS or _CODE_IDENTIFIER_RE.fullmatch(word) is not None
 
 
-def _has_unknown_pair(words: list[str]) -> bool:
-    return any(not _is_technical_word(a) and not _is_technical_word(b) for a, b in zip(words, words[1:]))
-
-
-def _has_namelike_pair_beside_commit_id(text: str) -> bool:
-    """True when two neighbouring words directly before or after a commit-shaped id are not ordinary technical words."""
+def _has_namelike_word_beside_commit_id(text: str) -> bool:
+    """True when one of the two words directly before or after a commit-shaped id is not an ordinary technical word."""
     for m in _COMMIT_ID_RE.finditer(text):
         before = _note_words(text[max(0, m.start() - 60):m.start()])
         after = _note_words(text[m.end():m.end() + 60])
-        if _has_unknown_pair(before[-2:]) or _has_unknown_pair(after[:2]):
+        if not all(map(_is_technical_word, before[-2:] + after[:2])):
             return True
     return False
 
@@ -1079,9 +1108,16 @@ def _is_technical_compound(text: str, label: str, index: int) -> bool:
         return False
     if any(not _is_technical_word(w) for w in _note_words(label[compound.end():])):
         return False
-    before = _note_words(text[max(0, index - _COMPOUND_CONTEXT_CHARS):index])
-    after = _note_words(text[index + compound.end():index + len(label) + _COMPOUND_CONTEXT_CHARS])
-    return not _has_unknown_pair(before) and not _has_unknown_pair(after)
+    start = max(0, index - _COMPOUND_CONTEXT_CHARS)
+    end = index + len(label) + _COMPOUND_CONTEXT_CHARS
+    before_text, after_text = text[start:index], text[index + compound.end():end]
+    # A word cut in half by the edge of the window is left out.
+    if start > 0:
+        before_text = _CUT_WORD_START_RE.sub('', before_text)
+    if end < len(text):
+        after_text = _CUT_WORD_END_RE.sub('', after_text)
+    before, after = _note_words(before_text), _note_words(after_text)
+    return all(map(_is_technical_word, before + after))
 
 
 def _paperclip_lower_label_spans(
@@ -1095,7 +1131,7 @@ def _paperclip_lower_label_spans(
         if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
             technical = compounds is not None and _is_technical_compound(text, m.group(0), m.start())
             if technical and beside_id is None:
-                beside_id = _has_namelike_pair_beside_commit_id(text)
+                beside_id = _has_namelike_word_beside_commit_id(text)
             if technical and not beside_id:
                 compounds.append((m.start(1), m.end(1)))
             else:

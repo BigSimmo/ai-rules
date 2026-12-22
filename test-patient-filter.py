@@ -405,7 +405,7 @@ class StructuredPatientFilterTests(unittest.TestCase):
             'a1234567 re-registered jane citizen',
             'a1234567 re-uploaded scan for jane citizen',
             'jane citizen a1234567 re-uploaded scan',
-            're-uploaded scan, citizen, jane, a1234567',
+            're-uploaded scan, citizen, jane, a1234567', 're-uploaded scan for jane head a1234567',
             're-jane citizen a1234567',
             'patient-jane citizen a1234567',
             'name-jane citizen a1234567',
