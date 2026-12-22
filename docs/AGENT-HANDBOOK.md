@@ -9,7 +9,7 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Kind of thing | One home | Never put it in |
 | --- | --- | --- |
 | Agent tasks, requests to agents, hand-offs, proof | Paperclip issue, one owner (company Josh Agents, `JOSA-n`) | Crosswalk, Notion, chat-only promises |
-| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Ask Josh once in the originating chat. Record the answer there and update the issue without creating a second approval step. | Crosswalk owner tasks, Telegram, separate pop-ups |
+| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Ask Josh once in the main chat, on a card with the question in plain text beside it. Record the answer there and update the issue without creating a second approval step. | Crosswalk owner tasks, Telegram, pop-ups outside that chat |
 | Deferred and someday agent/system work | Paperclip `Deferred` project, one issue per item with a revisit date | Crosswalk, Notion, memory |
 | Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
 | Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
