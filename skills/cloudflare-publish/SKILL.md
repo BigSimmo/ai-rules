@@ -20,17 +20,20 @@ Josh approved one agents' key on 22 Dec 2026 (18:58 AWST).
 1. Follow the target repository's own rules first: backup, one-step undo, checks, emergency stop. This key adds a route, not an approval.
 2. Run the command through agentvault `run`, so the value is never seen. Use `shell: "bash"` and
    `env: {"CLOUDFLARE_API_TOKEN": {"item": "Cloudflare deploy - agents", "vault": "Agent API Keys"}}`.
+   Pass the repository's absolute path as `cwd`, or the command runs in agentvault's own folder, and raise
+   `timeout_sec` for a slow publish.
 3. Set the account inside the command, because plain `env` strings are read as vault item names:
    `export CLOUDFLARE_ACCOUNT_ID=<accountId from the repository's Cloudflare config>`.
 4. Run `cf` or `wrangler` from the repository. The key takes priority over any stored login. If the `cf`
    command hangs on Windows, start its script with `node` and a time limit.
 5. Check the live result, and undo if it fails.
 
-Without agentvault, use this host's own approved read of the same vault item. Never copy the key into a
-file, a chat, a repository, a CI secret or another vault.
+Without agentvault, use this host's fill-only route to the same item (such as Hermes `agent-vault.ps1 run`).
+If there is none, stop and report. Never use `op read` or `op item get`, and never copy the key into a file,
+a chat, a repository, a CI secret or another vault.
 
 ## If it is refused
 - Report the exact error and permission. Do not fall back to Josh's login, another agent's key or a new key.
 - Access changes use the separate key `Cloudflare token - Access edit (agents)`, within its own rules.
 - A wider permission, a new key or a replacement needs Josh's yes.
-- Website pages: the browser pass covers Paperclip only. `hub.joshsimpson.me` stays Josh's own sign-in.
+- Website pages: the browser pass covers Paperclip only. Josh's hub page stays his own sign-in.
