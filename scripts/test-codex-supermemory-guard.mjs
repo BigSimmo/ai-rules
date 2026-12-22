@@ -90,6 +90,7 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'password in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { password: SECRET }) })),
     'number in the turn after the name': session(said(`Number is ${NUMBER}`)),
     'labelled number with no name': session(said(`MRN ${NUMBER.slice(1)}`)),
+    'labelled number inside a list, no name': session(line({ type: 'function_call_output', output: JSON.stringify({ umrn: [Number(NUMBER.slice(1))] }) })),
     'patient in a metadata name': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { [`${NAME} MRN ${NUMBER}`]: true } }),
     'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
     'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
