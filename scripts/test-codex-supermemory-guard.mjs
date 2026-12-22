@@ -172,6 +172,7 @@ test('the real hook process: clean is sent, a patient is not, a missing guard st
   assert.equal((await runHook(file, clean, url)).out, 'status 200');
   assert.deepEqual(got, [clean]);
   assert.match((await runHook(file, session(said(`${NAME} UMRN ${NUMBER}`)), url)).out, /^failed .*not sent/);
+  chmodSync(file, 0o644); // turnOn leaves it read-only
   writeFileSync(file, withBlock(PLUGIN, path.join(root, 'not-there.mjs')));
   assert.deepEqual(await runHook(file, clean, url), { code: 0, out: '' });
   const broken = path.join(root, 'broken.mjs');
