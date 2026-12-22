@@ -658,10 +658,14 @@ class Tests(unittest.TestCase):
                         login="reviewer-bot")
         aside = comment("SAFETY: estop\nREVIEWER: grokbot", login="reviewer-bot")
         self.assertEqual(decision([prior, second, prose, aside, approve, follow])[0], "merge")
+        # A later unmarked changes verdict from the same reviewer preserves a standing safety hold.
+        safety = comment(f"REVIEW: CHANGES {SHA}\nSAFETY: estop\nREVIEWER: grokbot", login="reviewer-bot")
+        later_unmarked = comment(f"REVIEW: CHANGES {SHA}\nminor wording\nREVIEWER: grokbot", login="reviewer-bot")
+        self.assertEqual(decision([prior, cleared, safety, later_unmarked, approve, follow])[0], "skip")
+        self.assertIn("safety hole", decision([prior, cleared, safety, later_unmarked, approve, follow])[1])
         # The reviewer approving the same head later clears their own safety hold.
         later = comment(f"REVIEW: APPROVE {SHA}\nREVIEWER: grokbot", login="reviewer-bot")
-        safety = comment(f"REVIEW: CHANGES {SHA}\nSAFETY: estop\nREVIEWER: grokbot", login="reviewer-bot")
-        self.assertEqual(decision([prior, cleared, safety, later])[0], "merge")
+        self.assertEqual(decision([prior, cleared, safety, later_unmarked, later])[0], "merge")
 
         # A new commit after round 2 still needs an approval of that head. The old approval does not carry the waiver.
         new = "a" * 40

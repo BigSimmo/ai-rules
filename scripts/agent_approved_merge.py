@@ -646,14 +646,16 @@ def reviewer_safety_hold(comments: list[dict], heads: list[str], author: str | N
                          author_agent: str | None) -> bool:
     """True when an independent reviewer's latest verdict for these heads is a safety-marked hold.
 
-    A later clean approval from that same reviewer clears it, matching review_state. A SAFETY or `RISK: top` line on
-    the author's own comment does not count, and a safety line that is not on the holding comment does not either.
+    An unmarked changes verdict from the same reviewer preserves a standing safety hold until that
+    reviewer explicitly clears it with a later clean approval of these heads. A SAFETY or `RISK: top`
+    line on the author's own comment does not count, and a safety line not on the holding comment does not either.
     """
     latest: dict[tuple[str, str | None], bool] = {}
     for c, login, reviewer, body in _review_comment_parts(comments):
         key = (login, reviewer)
         if any(holds_for_head(body, h) for h in heads):
-            latest[key] = eligible_reviewer(c, author, author_agent) and safety_mark(body)
+            if eligible_reviewer(c, author, author_agent) and safety_mark(body):
+                latest[key] = True
             continue
         if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in heads):
             continue
