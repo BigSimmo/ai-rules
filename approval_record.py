@@ -11,6 +11,7 @@ relayable; tampered, expired, out-of-scope or replayed records are refused. Stdl
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -21,12 +22,20 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 logger = logging.getLogger(__name__)
 AWST = dt.timezone(dt.timedelta(hours=8))
 _REPO_ROOT = Path(__file__).resolve().parent
 _DECISION_VALUES = frozenset({"yes", "no"})
 _SECRET_SHAPE_RE = re.compile(r"(-----BEGIN|\bsk-[A-Za-z0-9]{12,}|\bgh[pousr]_[A-Za-z0-9]{12,}|\bop://)")
 _NUMERIC_ID_RE = re.compile(r"^\d{6,20}$")
+_PR_ACTION_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\d+@[0-9a-fA-F]{12,40}$")
+_SCOPED_ACTION_RE = re.compile(r"^[A-Za-z0-9._/-]+:[A-Za-z0-9._/-]+$")
+_ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|patient|ssn)\b|@|\d{6,20})", re.I)
 _MAX_PENDING_DECISIONS = 500
 
 VERSION = 1
@@ -221,11 +230,54 @@ def _clean_decision_field(name: str, value: Any, *, max_len: int = 160, block_nu
     return text
 
 
+def _clean_decision_action(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("decision log field 'action' is empty")
+    if len(text) > 200:
+        raise ValueError("decision log field 'action' exceeds 200 chars")
+    if _SECRET_SHAPE_RE.search(text):
+        raise ValueError("decision log field 'action' looks like a secret")
+    if _PR_ACTION_RE.fullmatch(text):
+        return text
+    if _SCOPED_ACTION_RE.fullmatch(text) and not _ACTION_FORBIDDEN_RE.search(text):
+        return text
+    raise ValueError("decision log field 'action' must be a structured identifier (repo#pr@sha or target:step) with no free text or IDs")
+
+
+@contextlib.contextmanager
+def _file_lock(lock_path: Path):
+    """Best-effort cross-process exclusive file lock for atomic dedup+append."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as fh:
+        fh.seek(0, os.SEEK_END)
+        if fh.tell() == 0:
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if os.name == "nt":
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            try:
+                fh.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+
+
 class DecisionLog:
     """Append-only private decision log (one JSON line per decision; zero message text, PHI, keys, or Telegram IDs).
 
-    Idempotent on ``(request_id, action, decision, decider, channel)``. Write failures log one warning and queue
-    a bounded in-memory retry without losing or inventing an approval.
+    Idempotent on ``(request_id, action, decision, decider, channel)`` with an exclusive sidecar file lock for
+    atomic cross-writer deduplication. Write failures log one warning and persist the row to a sibling
+    ``.pending.jsonl`` retry spool so failed entries survive process restarts without losing or inventing an approval.
     """
 
     def __init__(self, path: Optional[os.PathLike[str] | str] = None):
@@ -234,6 +286,8 @@ class DecisionLog:
         if resolved.is_relative_to(_REPO_ROOT):
             raise ValueError("decision-log-inside-repo")
         self.path = target
+        self.pending_path = target.with_name(target.name + ".pending.jsonl")
+        self.lock_path = target.with_name(target.name + ".lock")
         self._pending: list[dict[str, str]] = []
         self._seen: Optional[set[tuple[str, str, str, str, str]]] = None
 
@@ -263,6 +317,44 @@ class DecisionLog:
                 logger.warning("approval decision log read failed (err=%s)", type(exc).__name__)
         return seen
 
+    def _load_pending_spool(self) -> list[dict[str, str]]:
+        rows: list[dict[str, str]] = []
+        if self.pending_path.exists():
+            try:
+                with open(self.pending_path, encoding="utf-8") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        item = json.loads(line)
+                        if isinstance(item, dict):
+                            rows.append({str(k): str(v) for k, v in item.items()})
+            except (OSError, ValueError) as exc:
+                logger.warning("approval decision log spool read failed (err=%s)", type(exc).__name__)
+        return rows
+
+    def _write_pending_spool(self, rows: list[dict[str, str]]) -> bool:
+        try:
+            if not rows:
+                if self.pending_path.exists():
+                    with open(self.pending_path, "w", encoding="utf-8") as fh:
+                        fh.write("")
+                return True
+            self.pending_path.parent.mkdir(parents=True, exist_ok=True)
+            existed = self.pending_path.exists()
+            with open(self.pending_path, "w", encoding="utf-8") as fh:
+                for row in rows[:_MAX_PENDING_DECISIONS]:
+                    fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
+            if not existed:
+                try:
+                    os.chmod(self.pending_path, 0o600)
+                except OSError:
+                    pass
+            return True
+        except OSError as exc:
+            logger.warning("approval decision log spool write failed (err=%s)", type(exc).__name__)
+            return False
+
     def _append_row(self, row: dict[str, str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         existed = self.path.exists()
@@ -274,14 +366,29 @@ class DecisionLog:
             except OSError:
                 pass
 
+    def _combined_pending(self) -> list[dict[str, str]]:
+        merged: list[dict[str, str]] = []
+        keys: set[tuple[str, str, str, str, str]] = set()
+        for row in [*self._load_pending_spool(), *self._pending]:
+            k = self._key(row)
+            if k not in keys:
+                keys.add(k)
+                merged.append(row)
+        return merged[:_MAX_PENDING_DECISIONS]
+
     def flush_retries(self) -> int:
-        """Attempt to write any previously queued entries. Returns count newly persisted."""
-        if not self._pending:
+        """Attempt to persist any queued retry entries (from disk spool or memory). Returns count newly persisted."""
+        with _file_lock(self.lock_path):
+            return self._flush_retries_locked()
+
+    def _flush_retries_locked(self) -> int:
+        pending = self._combined_pending()
+        if not pending:
             return 0
         seen = self._load_seen()
         written = 0
         remaining: list[dict[str, str]] = []
-        for idx, row in enumerate(self._pending):
+        for idx, row in enumerate(pending):
             k = self._key(row)
             if k in seen:
                 continue
@@ -291,9 +398,12 @@ class DecisionLog:
                 written += 1
             except OSError as exc:
                 logger.warning("approval decision log retry failed (err=%s)", type(exc).__name__)
-                remaining.extend(self._pending[idx:])
+                remaining.extend(pending[idx:])
                 break
-        self._pending = remaining
+        if self._write_pending_spool(remaining):
+            self._pending = []
+        else:
+            self._pending = remaining[:_MAX_PENDING_DECISIONS]
         self._seen = seen
         return written
 
@@ -306,28 +416,32 @@ class DecisionLog:
         row = {
             "at_awst": ts,
             "request_id": _clean_decision_field("request_id", request_id, max_len=128, block_numeric_id=True),
-            "action": _clean_decision_field("action", action, max_len=200),
+            "action": _clean_decision_action(action),
             "decision": dec,
             "decider": _clean_decision_field("decider", decider, max_len=80, block_numeric_id=True),
             "channel": _clean_decision_field("channel", channel, max_len=64, block_numeric_id=True),
             "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
         }
-        self.flush_retries()
-        # Reload from disk on each write so two live DecisionLog instances never duplicate rows.
-        seen = self._load_seen()
-        self._seen = seen
-        k = self._key(row)
-        if k in seen or any(self._key(p) == k for p in self._pending):
-            return {"written": False, "duplicate": True, "queued_retry": False}
-        try:
-            self._append_row(row)
-            seen.add(k)
-            return {"written": True, "duplicate": False, "queued_retry": False}
-        except OSError as exc:
-            logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)
-            if len(self._pending) < _MAX_PENDING_DECISIONS:
-                self._pending.append(row)
-            return {"written": False, "duplicate": False, "queued_retry": True}
+        with _file_lock(self.lock_path):
+            self._flush_retries_locked()
+            seen = self._load_seen()
+            self._seen = seen
+            pending = self._combined_pending()
+            k = self._key(row)
+            if k in seen or any(self._key(p) == k for p in pending):
+                return {"written": False, "duplicate": True, "queued_retry": False}
+            try:
+                self._append_row(row)
+                seen.add(k)
+                return {"written": True, "duplicate": False, "queued_retry": False}
+            except OSError as exc:
+                logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)
+                pending.append(row)
+                if self._write_pending_spool(pending):
+                    self._pending = []
+                else:
+                    self._pending = pending[:_MAX_PENDING_DECISIONS]
+                return {"written": False, "duplicate": False, "queued_retry": True}
 
 
 class AgentLedger:

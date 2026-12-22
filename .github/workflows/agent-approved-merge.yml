@@ -52,8 +52,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.check_suite.head_sha }}
-          # Ephemeral ubuntu-latest logs do not persist across jobs; configure a durable private path
-          # via repository variable on a persistent host/runner (never commit decision logs to this public repo).
+          # Hosted ubuntu-latest runners are ephemeral; configure a persistent private runner or external private sink
+          # via APPROVAL_DECISION_LOG_PATH for durable cross-job retention (never commit decision logs to this public repo).
           APPROVAL_DECISION_LOG_PATH: ${{ vars.APPROVAL_DECISION_LOG_PATH }}
         run: |
           if [ "$EVENT_NAME" = "schedule" ]; then

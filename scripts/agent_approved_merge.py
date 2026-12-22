@@ -900,11 +900,37 @@ def review_decider(comments: list[dict], heads: list[str] | str, author: str | N
     return approver or "unknown-reviewer"
 
 
+def observed_pr_decision(pr: dict, files: list[str], comments: list[dict],
+                         same_diff: tuple[str, ...] | list[str] = ()) -> tuple[str, str] | None:
+    """Detect an explicit approval or CHANGES verdict for a PR head, even when held or awaiting checks."""
+    head = (pr.get("head") or {}).get("sha", "")
+    author = (pr.get("user") or {}).get("login")
+    if not head or not author:
+        return None
+    heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    state = review_state(comments, heads, author, author_agent)
+    if state == "changes":
+        return "changes", review_decider(comments, heads, author, author_agent, "CHANGES")
+    if state == "approved":
+        return "merge", review_decider(comments, heads, author, author_agent, "REVIEW: APPROVE")
+    if (any(owner_override_for_head(comments, h, author) for h in heads)
+            and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
+        return "merge", "josh"
+    top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
+    if not top and (codex_clean_for_head(comments, head)
+                    and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
+        return "merge", "codex"
+    return None
+
+
 def record_pr_decision(*, repo: str, number: int, head: str, action: str, decider: str,
                        decision_log=None, at=None) -> dict | None:
     """Append an agent PR approval/rejection decision to the private decision log (never blocks or breaks merges)."""
     if action not in ("merge", "changes"):
         return None
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip():
+        print("WARNING: APPROVAL_DECISION_LOG_PATH unset on ephemeral GitHub Actions runner; decision log is not durable across jobs", file=sys.stderr)
     if decision_log is None:
         try:
             decision_log = _get_decision_log()
@@ -970,6 +996,10 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     elif "REVIEW: CHANGES" in detail:
         record_pr_decision(repo=repo, number=number, head=head, action="changes",
                            decider=review_decider(comments, heads, author, author_agent, "CHANGES"))
+    else:
+        obs = observed_pr_decision(pr, files, comments, same)
+        if obs is not None:
+            record_pr_decision(repo=repo, number=number, head=head, action=obs[0], decider=obs[1])
     return action
 
 

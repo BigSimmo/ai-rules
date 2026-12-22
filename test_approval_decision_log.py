@@ -280,6 +280,81 @@ class DecisionLogTests(unittest.TestCase):
         rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([r["request_id"] for r in rows], ["pr-1", "pr-2"])
 
+    def test_default_owner_logging_without_injected_log(self):
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records.jsonl"))
+        pending = ca.Pending(request_id="req-def", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                             target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="70", text="yes, restart it", sent_at=SENT)
+        with mock.patch.dict(os.environ, {"APPROVAL_DECISION_LOG_PATH": str(self.log_path)}):
+            ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                             signer=key, store=store, sinks=[], now=NOW)
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["request_id"], rows[0]["decision"], rows[0]["decider"]), ("req-def", "yes", "josh"))
+
+    def test_retry_spool_recovers_across_restart_and_structured_action_validation(self):
+        # Reject free text, PHI hints, emails, and embedded numeric IDs in action field.
+        dl = ar.DecisionLog(self.log_path)
+        for bad_action in (
+            "Send note for Jane Doe UMRN 1234567",
+            "restart server please",
+            "user:123456789",
+            "patient:lookup",
+            "mail:alice@example.invalid",
+        ):
+            with self.assertRaises(ValueError, msg=bad_action):
+                dl.record(request_id="req-bad", action=bad_action, decision="yes", decider="josh",
+                          channel="claude-chat", recorded_by="hermes-local", at=NOW)
+        # Durable retry spool survives discarding dl1 and creating a brand-new DecisionLog instance.
+        real_open = open
+        failed = {"n": 0}
+
+        def fail_log_only(path, mode="r", *a, **kw):
+            if str(path) == str(self.log_path) and "a" in mode and failed["n"] == 0:
+                failed["n"] += 1
+                raise OSError("disk full")
+            return real_open(path, mode, *a, **kw)
+
+        with mock.patch("builtins.open", side_effect=fail_log_only), self.assertLogs(ar.logger.name, level="WARNING"):
+            res = dl.record(request_id="req-spool", action="svc:restart", decision="yes", decider="josh",
+                            channel="claude-chat", recorded_by="hermes-local", at=NOW)
+        self.assertTrue(res["queued_retry"])
+        self.assertTrue(dl.pending_path.exists())
+        restarted = ar.DecisionLog(self.log_path)
+        self.assertEqual(restarted.flush_retries(), 1)
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["request_id"] for r in rows], ["req-spool"])
+        self.assertEqual(restarted.pending_path.read_text(encoding="utf-8"), "")
+
+    def test_concurrent_threads_and_held_pr_observation(self):
+        import concurrent.futures
+        import importlib.util
+        dl = ar.DecisionLog(self.log_path)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            futs = [
+                ex.submit(dl.record, request_id="req-race", action="svc:restart", decision="yes",
+                          decider="josh", channel="claude-chat", recorded_by="hermes-local", at=NOW)
+                for _ in range(12)
+            ]
+            for f in futs:
+                f.result()
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        # Held PR with explicit REVIEW: APPROVE is observed even without merging.
+        spec = importlib.util.spec_from_file_location("agent_approved_merge_obs", Path(ar.__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        sha = "f" * 40
+        pr = {"head": {"sha": sha}, "user": {"login": "BigSimmo"}, "body": "AUTHOR-AGENT: codex",
+              "labels": [{"name": "josh-merge"}]}
+        comments = [{"body": f"REVIEW: APPROVE {sha}\nREVIEWER: grokbot", "author_association": "OWNER",
+                     "user": {"login": "BigSimmo", "type": "User"}}]
+        self.assertEqual(aam.observed_pr_decision(pr, ["scripts/x.py"], comments), ("merge", "grokbot"))
+        # Held low-risk PR with zero review verdict produces no synthetic approval entry.
+        self.assertIsNone(aam.observed_pr_decision(pr, ["docs/note.md"], []))
+
 
 if __name__ == "__main__":
     unittest.main()

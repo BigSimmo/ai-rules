@@ -232,6 +232,20 @@ class DeliveryFailed(Exception):
         self.record, self.failed = record, failed
 
 
+_DEFAULT_DECISION_LOG: Optional[ar.DecisionLog] = None
+
+
+def _get_default_decision_log() -> Optional[ar.DecisionLog]:
+    global _DEFAULT_DECISION_LOG
+    try:
+        want = ar.default_decision_log_path()
+        if _DEFAULT_DECISION_LOG is None or _DEFAULT_DECISION_LOG.path != want:
+            _DEFAULT_DECISION_LOG = ar.DecisionLog(want)
+        return _DEFAULT_DECISION_LOG
+    except (OSError, ValueError):
+        return None
+
+
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
@@ -244,10 +258,11 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
     now = now or dt.datetime.now(dt.timezone.utc)
+    active_log = decision_log if decision_log is not None else _get_default_decision_log()
     try:
         risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
     except Declined as exc:
-        if decision_log is not None:
+        if active_log is not None:
             is_owner = (
                 (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
                 or (ev.channel != "telegram" and ev.host_verified_owner)
@@ -262,7 +277,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                 and bool(NO_RE.search(ar._norm(ev.text)))
             )
             try:
-                decision_log.record(
+                active_log.record(
                     request_id=pending.request_id,
                     action=f"{pending.target}:{pending.step}",
                     decision="no",
@@ -293,9 +308,9 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
     store.add(rec)
-    if decision_log is not None:
+    if active_log is not None:
         try:
-            decision_log.record(
+            active_log.record(
                 request_id=pending.request_id,
                 action=f"{pending.target}:{pending.step}",
                 decision="yes",
