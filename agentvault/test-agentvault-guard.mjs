@@ -114,3 +114,12 @@ test('desktop mode (7 Dec 2026): agentvault reads of any vault, Personal include
   // The raw 1Password MCP route stays gated: it could hand a value to the model.
   assert.equal(browserGuardDecision(call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), { canAsk: false })?.decision, 'deny');
 });
+
+test('save and update (22 Dec 2026): ordinary writes pass, sensitive sites and port 9222 are refused, the same for both', () => {
+  for (const t of ['mcp__agentvault__save', 'mcp__agentvault__update']) {
+    const args = { vault: 'browser-logins', title: 'x', item: 'x', url: 'https://example.com/login', generate_password: true };
+    assert.equal(codex(call(t, args)), null, t);
+    assert.equal(codex(call(t, { ...args, url: 'https://mail.google.com/' }))?.category, 'sensitive_origin', t);
+    assert.equal(codex(call(t, { ...args, url: 'http://127.0.0.1:9222/' }))?.category, 'cdp', t);
+  }
+});
