@@ -297,7 +297,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return redact(text, [t, ...extra].filter(Boolean)).text;
   };
 
-  function op(args, { secrets = [], stdin = null } = {}) {
+  function op(args, { secrets = [], stdin = null, withhold = false } = {}) {
     if (now() < cooldownUntil) {
       const secs = Math.ceil((cooldownUntil - now()) / 1000);
       return Promise.reject(new ToolError(`1Password rate limit: agentvault is backing off for ${secs}s more and made no call. Try again later.`));
@@ -325,6 +325,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
           backoff = Math.min(backoff * 2, 10 * 60_000);
           return reject(new ToolError(`1Password rate limit hit; agentvault will make no op call for ${secs}s.`));
         }
+        // A call that reads or sends item values never forwards op's message, which could quote one.
+        if (withhold) return reject(new ToolError(`op failed (exit ${code}); its message is withheld because it could hold a value. Check the item with list before trying again.`));
         // op's own message, minus anything secret-shaped, never op's stdout (which may hold item values).
         const msg = scrub(err, secrets).replace(/\s+/g, ' ').trim().slice(0, 300);
         reject(new ToolError(`op failed (exit ${code}): ${msg || 'no message'}`));
@@ -428,6 +430,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       return list.filter(i => i && String(i.vault?.id ?? '') === pin.id && OP_ID_RE.test(String(i.id ?? '')));
     });
   }
+  /** Every website entry of an item, in either shape op returns. Fill and update check the same set. */
+  const siteEntries = item => [...(Array.isArray(item?.urls) ? item.urls : []), ...(item?.url ? [{ href: item.url }] : [])];
   /** Item lists of several vaults, read together after one vault check. */
   async function itemsOf(pins) {
     await vaults();
@@ -534,12 +538,12 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (desktop()) throw new ToolError('2FA codes are filled only in service mode (agent vaults only).');
     if (spec.field !== undefined) throw new ToolError('otp: true takes no field; the item\'s one-time password field is used.');
     const { pin, id, category: listCategory } = await resolveItem(spec.item, spec.vault);
-    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
+    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true });
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
     const isLogin = [item?.category, item?.categoryName, listCategory].some(c => /^LOGIN$/i.test(foldFieldName(c).trim()));
     if (!isLogin) throw new ToolError('2FA codes are filled only for login items.');
-    const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
+    const itemUrls = siteEntries(item);
     if (!itemUrls.length) throw new ToolError('this login has no website saved, so its 2FA code is not filled. Add the site\'s address to the item first.');
     for (const u of itemUrls) {
       const h = hostOfItemUrl(u?.href);
@@ -564,7 +568,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
     if (field !== undefined) assertInjectable(field, { id: field, label: field }, {});
     const { pin, id, category: listCategory } = await resolveItem(ref, typeof spec === 'object' && spec ? spec.vault : undefined);
-    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
+    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true });
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
     const fields = Array.isArray(item.fields) ? item.fields : [];
@@ -575,7 +579,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (!pick) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
     assertInjectable(field, pick, item);
     // Sensitive sites (WA Health, banks, government, webmail, 1Password) stay Josh's, whatever the vault.
-    const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
+    const itemUrls = siteEntries(item);
     let checkedHosts = 0;
     for (const u of itemUrls) {
       const h = hostOfItemUrl(u?.href);
@@ -790,7 +794,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (generate) argv.push(GENERATE_FLAG);
     if (tags?.length) argv.push('--tags', tags.join(','));
     const files = [args.secret_file, ...extras.map(f => f.file)].filter(f => f !== undefined);
-    const raw = await op(argv, { secrets: [secret, ...extras.filter(f => f.file).map(f => f.value)].filter(Boolean), stdin: JSON.stringify(template) });
+    const raw = await op(argv, { withhold: true, stdin: JSON.stringify(template) });
     forget(`items:${pin.id}`);
     let created; try { created = JSON.parse(raw); } catch { throw new ToolError('op created the item but returned output that was not JSON (not shown); check with list.'); }
     const id = String(created?.id ?? '');
@@ -805,7 +809,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   const PROTECTED_NAME_RE = /\b(?:1password|service accounts?|sa tokens?|agents rw|cloud agents|backups?|recovery|age keys?|private keys?)\b/i;
   const protectedName = v => PROTECTED_NAME_RE.test(foldFieldName(v).replace(/[\s_-]+/g, ' '));
   async function update(args = {}) {
-    args = strictArgs(args, ['vault', 'item', 'username', 'url', 'generate_password', 'secret_file', 'tags', 'fields']);
+    args = strictArgs(args, ['vault', 'item', 'username', 'url', 'generate_password', 'secret_file', 'tags', 'fields', 'passkey_absent']);
     if (desktop()) throw new ToolError('update works only in service mode (agent vaults only).');
     const pin = await writableVault(args.vault);
     const username = plainText(args.username, 'username', 300);
@@ -818,10 +822,12 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (generate && [username, url, tags].some(v => v !== undefined) || generate && extras.length) throw new ToolError('generate_password must be the only change; make the other changes in a second update.');
     if (!generate && secret === null && username === undefined && url === undefined && tags === undefined && !extras.length) throw new ToolError('nothing to change.');
     if (!opVersionAllowed(parseOpVersion((await whoami()).op_version), OP_EDIT_MIN_VERSION)) throw new ToolError(`update needs op ${OP_EDIT_MIN_VERSION.join('.')} or later.`);
+    forget(`items:${pin.id}`); // a cached title could now belong to another item
     const { id } = await resolveItem(args.item, pin.id);
-    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
+    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true });
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
+    if (args.item !== id && String(item.title ?? '') !== args.item) throw new ToolError('that item was renamed while it was being read; look it up again with list.');
     const category = String(item.category ?? '').toUpperCase();
     if (!Object.values(SAVE_CATEGORIES).includes(category)) throw new ToolError('update changes only login, password, API-credential and secure-note items.');
     if (generate && !/^(?:LOGIN|PASSWORD)$/.test(category)) throw new ToolError('generate_password is for login and password items.');
@@ -829,7 +835,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (protectedName(item.title) || fields.some(f => protectedName(f?.label) || PROTECTED_VALUE_RE.test(String(f?.value ?? '')))) {
       throw new ToolError('this item holds a 1Password, backup, recovery or private key, so agents never change it. Save a new item, or ask Josh.');
     }
-    const hosts = (Array.isArray(item.urls) ? item.urls : []).map(u => hostOfItemUrl(u?.href)?.toLowerCase() ?? null);
+    item.urls = siteEntries(item); delete item.url;
+    const hosts = item.urls.map(u => hostOfItemUrl(u?.href)?.toLowerCase() ?? null);
     if (hosts.includes(null)) throw new ToolError('this item has a website entry that cannot be parsed, so it is not changed.');
     const bad = hosts.find(h => isSensitiveHost(h));
     if (bad) throw new ToolError(`this item signs in to a sensitive site (${bad}); it belongs to Josh and is not changed.`);
@@ -876,21 +883,41 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     }
     if (tags !== undefined) { item.tags = tags; changed.push('tags'); }
     const argv = ['item', 'edit', id, '--vault', pin.id, '--format', 'json'];
+    // JSON templates drop a passkey, and op does not say whether a login has one. Plain changes to a login therefore go
+    // as op's own flags and assignments, which leave everything else alone; a new secret for a login never goes on the
+    // command line, so it needs the caller's word that there is no passkey.
+    if (args.passkey_absent !== undefined && args.passkey_absent !== true) throw new ToolError('passkey_absent must be true or left out.');
+    const hasSecret = secret !== null || extras.some(f => f.file);
+    const direct = category === 'LOGIN' && !generate && !hasSecret;
+    if (category === 'LOGIN' && hasSecret && args.passkey_absent !== true) throw new ToolError('putting a secret_file value into a login would drop any passkey stored in it. Set passkey_absent: true only if you know it has none (ask Josh if unsure), or use generate_password.');
+    if (direct) {
+      if (username !== undefined) {
+        const f = fields.find(x => x?.id === 'username' || x?.purpose === 'USERNAME');
+        if (f.label && f.label !== 'username') throw new ToolError('this login\'s username field has another name, so it is not changed. Josh can change it in 1Password.');
+        argv.push(`username=${username}`);
+      }
+      for (const f of extras) {
+        if (/^\s*-|[.=\\[\]]/.test(f.label)) throw new ToolError('a field label on a login may not start with - or contain . = \\ [ or ].');
+        argv.push(`${f.label}[text]=${f.value}`);
+      }
+      if (url !== undefined) argv.push(`--url=${url}`);
+      if (tags !== undefined) argv.push(`--tags=${tags.join(',')}`);
+    }
     const oldPassword = fields.find(f => f?.id === 'password' || f?.purpose === 'PASSWORD')?.value;
     if (generate) { argv.push(GENERATE_FLAG); changed.push('password'); }
-    // The item's own values are scrubbed from any op error too, because the whole item is sent back on stdin.
-    const secrets = [secret, ...fields.map(f => f?.value), ...fields.map(f => f?.totp)].filter(v => typeof v === 'string' && v.length >= 4);
-    await op(argv, { secrets, stdin: generate ? null : JSON.stringify(item) });
+    await op(argv, { withhold: true, stdin: generate || direct ? null : JSON.stringify(item) });
     forget(`items:${pin.id}`);
     // Read it back before the only other copy of a new secret is deleted. Compared in memory; never returned.
     const unconfirmed = 'the change could not be confirmed, so any secret_file was kept. Check the item with list before trying again.';
-    let after; try { after = JSON.parse(await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'])); } catch { throw new ToolError(unconfirmed); }
+    let after; try { after = JSON.parse(await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal'], { withhold: true })); } catch { throw new ToolError(unconfirmed); }
     const now = Array.isArray(after?.fields) ? after.fields : [];
     const newPassword = now.find(f => f?.id === 'password' || f?.purpose === 'PASSWORD')?.value;
     const stored = f => now.some(n => (f.id ? n?.id === f.id : labelled(f.label)(n)) && n.value === f.value);
     const fieldsOk = generate ? Boolean(newPassword) && newPassword !== oldPassword : fields.filter(f => f?.value && !/^OTP$/i.test(String(f.type ?? ''))).every(stored);
-    const urlOk = url === undefined || (after?.urls ?? []).some(u => u?.href === url);
-    const tagsOk = tags === undefined || tags.every(x => (after?.tags ?? []).includes(x));
+    const hrefs = siteEntries(after).map(u => u?.href);
+    const urlOk = item.urls.every(u => hrefs.includes(u?.href));
+    const nowTags = after?.tags ?? [];
+    const tagsOk = tags === undefined || (nowTags.length === new Set(tags).size && tags.every(x => nowTags.includes(x)));
     if (String(after?.id ?? '') !== id || !fieldsOk || !urlOk || !tagsOk) throw new ToolError(unconfirmed);
     const files = [args.secret_file, ...extras.map(f => f.file)].filter(f => f !== undefined);
     return { updated: true, id, title: String(item.title ?? ''), vault: pin.name, changed,
@@ -934,12 +961,12 @@ export const TOOLS = [
       title: { type: 'string' }, category: { type: 'string', enum: ['login', 'password', 'api_credential', 'secure_note'] },
       url: { type: 'string' }, username: { type: 'string' }, generate_password: { type: 'boolean' },
       secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, fields: FIELDS_SCHEMA }, required: ['vault', 'title'], additionalProperties: false } },
-  { name: 'update', description: 'Write: change ONE existing item in an agent vault, such as replacing a rotated API key or a changed password (never deletes, never a personal vault, never a sensitive site, never a 1Password, backup or private-key item, never a different site). Give only what changes. The new secret comes from generate_password (on its own, with no other change) or secret_file (in the temporary folder; deleted once the change is confirmed). It changes 1Password only, not the website, so for a website change its password there first. A passkey stored in the same item can be lost, so do not use it on one that has a passkey. The earlier version stays in the item history. Returns no values.',
+  { name: 'update', description: 'Write: change ONE existing item in an agent vault, such as replacing a rotated API key or a changed password (never deletes, never a personal vault, never a sensitive site, never a 1Password, backup or private-key item, never a different site). Give only what changes. The new secret comes from generate_password (on its own, with no other change) or secret_file (in the temporary folder; deleted once the change is confirmed). It changes 1Password only, not the website, so for a website change its password there first. Putting a secret_file value into a login drops any passkey stored in it, so that needs passkey_absent: true, set only when you know there is none. The earlier version stays in the item history. Returns no values.',
     inputSchema: { type: 'object', properties: {
       vault: { type: 'string', description: '"api-keys", "browser-logins", or an exact live agent vault name or ID.' },
       item: { type: 'string', description: 'Exact item title or ID.' },
       url: { type: 'string' }, username: { type: 'string' }, generate_password: { type: 'boolean' },
-      secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' }, description: 'Replaces the whole tag list.' }, fields: FIELDS_SCHEMA }, required: ['vault', 'item'], additionalProperties: false } },
+      secret_file: { type: 'string' }, tags: { type: 'array', items: { type: 'string' }, description: 'Replaces the whole tag list.' }, fields: FIELDS_SCHEMA, passkey_absent: { type: 'boolean', description: 'Only for a secret_file value going into a login: you know it holds no passkey.' } }, required: ['vault', 'item'], additionalProperties: false } },
 ];
 
 export function serve({ input = process.stdin, output = process.stdout, env = process.env } = {}) {

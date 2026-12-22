@@ -81,7 +81,7 @@ if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
 if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
-if (a[0] === 'item' && a[1] === 'edit') { const input = fs.fstatSync(0).isCharacterDevice() ? '' : fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); if (!sc.edit_ignored) { const d = input ? JSON.parse(input) : sc.details[a[2]]; if (!input) d.fields.find(f => f.id === 'password').value = 'GENERATED-SECRET'; sc.details[a[2]] = d; fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); } out({ id: a[2], fields: [{ id: 'password', value: 'ECHOED-SECRET' }] }); }
+if (a[0] === 'item' && a[1] === 'edit') { const input = fs.fstatSync(0).isCharacterDevice() ? '' : fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); if (!sc.edit_ignored) { const d = input ? JSON.parse(input) : sc.details[a[2]]; for (const x of a) { if (x.startsWith('username=')) d.fields.find(f => f.id === 'username').value = x.slice(9); if (x.startsWith('--url=')) d.urls = [{ href: x.slice(6), primary: true }, ...(sc.url_drops ? [] : d.urls.slice(1))]; if (x.startsWith('--tags=')) d.tags = x.slice(7).split(',').filter(Boolean); } if (a.some(x => x.startsWith('--generate-password'))) d.fields.find(f => f.id === 'password').value = 'GENERATED-SECRET'; sc.details[a[2]] = d; fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); } out({ id: a[2], fields: [{ id: 'password', value: 'ECHOED-SECRET' }] }); }
 if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
 process.stderr.write('[ERROR] unknown command'); process.exit(1);
 `);
@@ -764,14 +764,44 @@ test('update: a rotated key replaces only that field, on stdin, and the file is 
   assert.ok(!/agentvault-synthetic|ECHOED|old-/.test(JSON.stringify([e.argv, r])));
 });
 
-test('update: login keeps its OTP seed and site; generate alone sends no template', { skip: !posix }, async () => {
+test('update: plain login changes and generate send no template, so a passkey is left alone', { skip: !posix }, async () => {
   const { v, m } = vaultWith(updateScenario());
-  await v.update({ vault: 'browser-logins', item: id('w'), username: 'new', url: 'https://example.com/signin?x=1' });
+  await v.update({ vault: 'browser-logins', item: id('w'), username: 'new', url: 'https://example.com/signin?x=1', tags: ['a', 'b'] });
   await v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true });
-  const [a, b] = m.edits(); const sent = JSON.parse(a.input);
-  assert.equal(sent.fields[0].value, 'new'); assert.equal(sent.fields[1].value, 'old-password'); assert.equal(sent.fields[2].value, 'AB2DEFGH23JKLMN2');
-  assert.deepEqual(sent.urls, [{ href: 'https://example.com/signin', primary: true }]);
+  for (const label of ['-v', 'a.b', 'a=b', 'a[b]']) await refuses(v.update({ vault: 'browser-logins', item: id('w'), fields: [{ label, value: 'x' }] }), /label/);
+  const [a, b] = m.edits();
+  assert.equal(a.input, ''); assert.ok(['username=new', '--url=https://example.com/signin', '--tags=a,b'].every(x => a.argv.includes(x)));
   assert.equal(b.input, ''); assert.ok(b.argv.some(x => x.startsWith('--generate-password')));
+});
+
+test('update: a secret_file value for a login needs passkey_absent, then keeps the OTP seed and stays off argv', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(updateScenario());
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
+  const args = { vault: 'browser-logins', item: 'Example login', secret_file: f };
+  await refuses(v.update(args), /passkey/); await refuses(v.update({ ...args, passkey_absent: 'yes' }), /passkey_absent/);
+  assert.equal(m.edits().length, 0);
+  await v.update({ ...args, passkey_absent: true });
+  const [e] = m.edits(); const sent = JSON.parse(e.input);
+  assert.equal(sent.fields[1].value, SECRET); assert.equal(sent.fields[2].value, 'AB2DEFGH23JKLMN2'); assert.ok(!JSON.stringify(e.argv).includes(SECRET));
+});
+
+test('update: a title that moved to another item is looked up afresh, and a rename in between is refused', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(updateScenario());
+  await v.list({});
+  m.update(s => { s.items[API.id].find(i => i.id === id('a')).title = 'Renamed'; });
+  await refuses(v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /no item/);
+  m.update(s => { s.items[API.id].find(i => i.id === id('a')).title = 'OpenAI key'; s.details[id('a')].title = 'Renamed'; });
+  await refuses(v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /renamed/);
+  assert.equal(m.edits().length, 0);
+});
+
+test('update checks a top-level website too, and op messages are withheld on value-bearing calls', { skip: !posix }, async () => {
+  const sc = updateScenario(); sc.details[id('a')].url = 'https://www.commbank.com.au/';
+  await refuses(vaultWith(sc).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /sensitive site/);
+  for (const on of ['item get', 'item edit']) {
+    const bad = updateScenario(); bad.fail = { on, stderr: 'bad value: abc' };
+    await assert.rejects(vaultWith(bad).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), e => /withheld/.test(e.message) && !e.message.includes('abc'));
+  }
 });
 
 test('update refuses: other sites, sensitive sites, protected keys, card items, unknown items, empty changes, plain value over a secret', { skip: !posix }, async () => {
