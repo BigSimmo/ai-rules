@@ -30,9 +30,9 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
+        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)|(?<![0-9A-Za-z]-)(?!S-1-\d{1,2}-)[A-Z](?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}(?!\d[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{3}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{3}\b)\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){6}|\d{3}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{4})\b(?![ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d|-[0-9A-Fa-f]{4}))',
         'umrn_flags': 'i',
-        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?[A-Z]?\d{6,8}\b',
+        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)(?:\\?["\x27])?\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*(?:\\?["\x27])?)?(?:[A-Z][ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{0,3})?(?!\d{4}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}\d{2}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}\d{2}\b)\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{0,3}\d){5,7}\b',
         'labelled_umrn_flags': 'i',
         'patient_name_regex': (
             r"(?:\b(?:[Pp]atient|PATIENT|[Pp]t|PT)\s+[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|"
@@ -172,6 +172,9 @@ _EXPLICIT_CLINICAL_KEY_RE = re.compile(
     r'medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$',
     re.IGNORECASE,
 )
+# Number fields the core filter reads by label ({'tfn': '...'}); medicare and medicare_number are labelled above.
+_TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
+_MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))', re.I)
 _PATIENT_SCOPED_NAME_RE = re.compile(r'^(?:full[_. ]?)?name$', re.I)
 _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)'
 
@@ -184,6 +187,10 @@ def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
     patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
+    if _TFN_KEY_RE.fullmatch(key):
+        return f'TFN: {value.strip()}'
+    if _MEDICARE_CARD_KEY_RE.fullmatch(key):
+        return f'medicare: {value.strip()}'
     if not _EXPLICIT_CLINICAL_KEY_RE.fullmatch(key):
         return value
     label = re.sub(r'([a-z])([A-Z])', r'\1 \2', key).replace('_', ' ').replace('.', ' ')
@@ -479,6 +486,16 @@ _CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|nu
 _CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
 _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+# The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
+# only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
+# be the same kind, and both plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
+# when any item is such a number, so masking it leaves nothing behind.
+_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
+_CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
+_CORE_TFN_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
@@ -551,6 +568,48 @@ def _luhn_ok(digits: str) -> bool:
         total += d
         dbl = not dbl
     return len(digits) >= 13 and total % 10 == 0
+
+
+# Where a JSON list ends: at its own closing bracket, past any nested list or object, reading only outside a quoted string. A string closes at the same kind of
+# quote at the same level of escaping. One with no end (a stray apostrophe in prose), or a very long one, is not
+# treated as a string, so the list then ends at the first bracket or brace of any kind.
+_CORE_LIST_TOKEN_RE = re.compile(r"""(\\*)(["'])|[\[\]{}]""")
+_CORE_LIST_STRING_MAX = 10000
+
+
+def _json_list_end(text: str, start: int) -> int:
+    quote = ''
+    level = opened = depth = 0
+    first_bracket = -1
+    for m in _CORE_LIST_TOKEN_RE.finditer(text, start):
+        if quote and m.start() - opened > _CORE_LIST_STRING_MAX:
+            break
+        if not m.group(2):
+            if not quote:
+                if m.group(0) in '[{':
+                    depth += 1
+                elif depth:
+                    depth -= 1
+                else:
+                    return m.start()
+            elif first_bracket < 0:
+                first_bracket = m.start()
+        elif not quote:
+            quote, level, opened, first_bracket = m.group(2), len(m.group(1)), m.start(), -1
+        elif m.group(2) == quote and len(m.group(1)) % (2 * (level + 1)) == level:
+            quote = ''
+    return first_bracket if quote and first_bracket >= 0 else len(text)
+
+
+def _json_list_spans(key_re: re.Pattern[str], item_re: re.Pattern[str], text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    m = key_re.search(text)
+    while m:
+        end = _json_list_end(text, m.end())
+        if item_re.search(text[m.end() - 1:end]):
+            out.append((m.start(), end))
+        m = key_re.search(text, end)
+    return out
 
 
 def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list[tuple[int, int]]:
@@ -731,8 +790,10 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
     add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
-    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text))
-    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text))
+    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text)
+        + _json_list_spans(_CORE_TFN_JSON_LIST_RE, _CORE_TFN_ITEM_RE, text))
+    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text) + _match_spans(_CORE_MEDICARE_JSON_RE, text)
+        + _json_list_spans(_CORE_MEDICARE_JSON_LIST_RE, _CORE_MEDICARE_ITEM_RE, text))
     add(CORE_REASONS['passport'], _match_spans(_CORE_PASSPORT_RE, text))
     return out
 
@@ -997,161 +1058,13 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
     return out
 
 
-# A label word joined to the next word by a tight hyphen is usually one ordinary word ("re-add file", "patient-number
-# filter adapters"). It is skipped only when every word it captures, every word around it and the two words on each side
-# of a short commit id are on this list of ordinary technical words, and the number is shaped like a commit id (lower-case
-# a-f then 7 digits). Any other word may be part of a name, so the text still counts. Never add a first name, however
-# technical it looks ("amber", "sha"): a surname that is also an ordinary word ("jane head") is caught by its first name
-# (josh, 22 Dec 2026).
-_TECHNICAL_WORDS = frozenset((
-    'a above access account across action active actor adapter adapters add added admin administrator affected after '
-    'afterwards again against agent agents ai alert alerts all allowed allowlist already also an and any '
-    'anything api app appdata applied apply approval approve approved approver approves approving apps archive '
-    'archived archiving are as at attached audit auth authored auto automatic automation avoid back backup backups '
-    'bak baseline batch be because been before begins behind binding blocked blocks board bot both boundary box '
-    'branch bridge broker browser build builds bundle but by bytes cache cached called caller calls can canary '
-    'capacity card cause change changed changes check checked checkout checks checksum ci clean cleared clears cli '
-    'client clone cloned close closed closes cloud cmd cname code commands comment comments commit commits compare '
-    'compared completed component config confirm confirmed confirms connector container contains content context '
-    'copies copy correct corrected count counts covers created credentials cron cross current cut cutover daily '
-    'dashboard data database date db deadline default delete deleted deploy deployed desktop detached detail details '
-    'detect did direct disabled disk dist dns doc docker docs does done down download downloads draft drafts drift '
-    'drive drop dropped duplicate during each earlier edge edit edited editing edits elevated emptied empty enabled '
-    'end ended endpoint ensure entries entry env error errors estate every evidence exact excluded existing exists '
-    'exit expected expired explicit export exported external extra fail failed fallback false faults feature fetch '
-    'fields file filename files filter filters final finish finished first fix fixed fixes flag folder folders follow '
-    'following for force format found four free fresh freshness from front full function gateway generated get git '
-    'github gone green guard guards had hand handled handler handoff handoffs hardened has hash hashes have head heal '
-    'health held helper here hidden hold hook hooks host hosted hosts hour hours html http https hub id ids if image '
-    'images import imported in inbox incident include included includes index infra inside install installed '
-    'installer installing installs instead intact interval into invalid inventory is issue it item items its job jobs '
-    'js json jsonl keeps kept key keys kind known label labels large last later latest launch launches layer layout '
-    'left length less lets level library lifts line lines link links list listed listener listing live load '
-    'loaded loader loads local location lock locks log logged logic logs loop lost mail main maintenance make '
-    'makes manifest map marked marker masked match matched matches matching maximum mcp md memory menu merge '
-    'merged merges message messages metadata method metric mib migrated migration minute minutes mismatch missed '
-    'missing mjs mode modules monitor monitors more most move moved moves must name names near needed nested network '
-    'never new next nightly no node noise normal not note notes nothing notification notifications notion now null '
-    'number of off offline old on once one online only open opens operator option options or order origin '
-    'original other our output outside over override owned owner package packages pages panel parent parse parser '
-    'part partial passed passes password pasted patch path paths patient payload pc pending per perf performance '
-    'permission permissions phi phone pid pinned pipeline placed plain plan planned please plugin plugins points '
-    'policy poll polling pool port post posted pr prefix prepared present prevents previous primary private probe '
-    'probes problem process processes profile project projects prompt proof protected provider proxy pruned ps public '
-    'publish published pull purge push put py queue queued quiet range raw re read readme rebuild rebuilt recent '
-    'record recorded records recovery reduce ref refresh refs refused registered registry regression rejoins '
-    'related relay release releases reload remain remaining remote removal remove removed removes renamed rendering '
-    'repair repaired repeat replace replaced replaces replay reply repo report reports repos request required '
-    'requires reset resolved resource response rest restart restarted restore restored result results retired retries '
-    'retry returned returns reused revert review reviewed right role rollback root rotated round route routes rows '
-    'rule rules run running runs safe safety same sample save saved saves scan scans schedule scheduled scheduler '
-    'schema scope scoped screen screens script scripted scripts search second seconds secret secrets section seen '
-    'selected send sends sent sequence server servers service services session sessions set settings setup several sh '
-    'shared short should show shown shows sidecar signature silent simple since single size skill skills '
-    'skipped small snapshot snapshots so some source sources space spec spend split sql stable stack stage '
-    'staged stale standard start started startup state status statuses stays step steps still stop stopped storage '
-    'store stored strict string subset success such summary supersedes supervisor supported swarm switch switched '
-    'sync synced system table target targets task tasks template temporary test tested testing tests text than that '
-    'the their them then these they third thread threads three tidy time timeout timer times timestamp tmp to today '
-    'together token tokens toml tool tools total touched trace track tracked tracker trial tried trigger '
-    'triggered triggers ts turn turned two type types unchanged under undo unit unknown unless unread '
-    'until untouched unused up update updated updater updates upload uploaded uploads url usage use used user users '
-    'using valid validated validation value values variable vendor verified verify version versions via view views '
-    'visible wait waiting waits wal warning warnings was watch watchdog watcher wave way webhook week weekly well '
-    'were when where which while whole why wide window windows wired with without wording work worker workers '
-    'workflow working works would wrapper write wrong wsearch xml yaml yes yesterday yet yml your zero zip zt'
-).split(' '))
-# A few unavoidable small words are also first names somewhere ("an", "can"). They stop counting as technical directly
-# before a word that is also a surname ("can green").
-_RARE_FIRST_NAMES = frozenset('ai an can cloud so'.split(' '))
-_SURNAME_WORDS = frozenset((
-    'box branch bridge cross fields green hand hands head hook key keys lock locks main '
-    'page park parent patch pool port post read root sample short small still stack wave way ways'
-).split(' '))
-_COMPOUND_WORD_RE = re.compile(
-    r"(?:[Rr]e-(?:add|appl|arm|authenticat|authoris|authoriz|bas|boot|build|check|clon|connect|creat|deploy|download|enabl|export|fetch|generat|import|index|install|issu|load|merg|open|pair|post|prob|pull|push|queu|read|register|releas|request|resolv|review|run|scan|send|stag|start|sync|test|tri|try|upload|us|validat|vendor|verif)(?:e|ed|es|s|y|ied|ies|ing|ning|ation)?"
-    r"|(?:[Pp]atient|[Cc]lient|[Nn]ame)-(?:and-number|data|detail|details|facing|filter|identifiable|level|number|numbers|record|records|safety|side(?= rendering)|specific))(?![A-Za-z\u00c0-\u024f'’-])"
-)
-_NOTE_WORD_RE = re.compile(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*")
-# The first group of an ordinary UUID is not a commit id.
-_COMMIT_ID_RE = re.compile(
-    r'(?<![A-Za-z0-9])[a-f][0-9]{7}(?![A-Za-z0-9])'
-    r'(?!-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})'
-)
-# "DevDriveVHDX", "DODownloadMode": code identifiers. "McDonald" and "O'Brien" do not match.
-_CODE_IDENTIFIER_RE = re.compile(
-    r'[A-Za-z]*[a-z][A-Z][A-Za-z]*[a-z][A-Z][A-Za-z]*|[A-Z]{2,}[a-z]+[A-Z][A-Za-z]*'
-)
-# A name and a number pair within 200 characters, so a name up to 400 characters from the compound can still belong to an id.
-_COMPOUND_CONTEXT_CHARS = 400
-_CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")
-_CUT_WORD_END_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'’]+\Z")
-_CUT_WORD_START_RE = re.compile(r"\A[A-Za-z0-9\u00c0-\u024f'’]+")
-_CUT_WORD_END_RE = re.compile(r"[A-Za-z0-9\u00c0-\u024f'’]+\Z")
-_HEX_ID_RE = re.compile(r'(?<![A-Za-z0-9])(?:(?=[a-f]*[0-9])[0-9a-f]{6,}(?![A-Za-z0-9])|[A-Za-z]:(?=[\\/]))')
-
-
-def _note_words(text: str) -> list[str]:
-    """The words of a slice, leaving out drive letters (D:/) and the letters inside hex ids such as fd4203c8."""
-    return _NOTE_WORD_RE.findall(_HEX_ID_RE.sub(' ', text))
-
-
-def _is_technical_word(word: str) -> bool:
-    return word.lower() in _TECHNICAL_WORDS or _CODE_IDENTIFIER_RE.fullmatch(word) is not None
-
-
-def _are_technical_words(words: list[str]) -> bool:
-    lowered = [w.lower() for w in words]
-    if any(a in _RARE_FIRST_NAMES and b in _SURNAME_WORDS for a, b in zip(lowered, lowered[1:])):
-        return False
-    return all(map(_is_technical_word, words))
-
-
-def _has_namelike_word_beside_commit_id(text: str) -> bool:
-    """True when one of the two words directly before or after a commit-shaped id is not an ordinary technical word."""
-    for m in _COMMIT_ID_RE.finditer(text):
-        before = _note_words(text[max(0, m.start() - 60):m.start()])
-        after = _note_words(text[m.end():m.end() + 60])
-        if not _are_technical_words(before[-2:]) or not _are_technical_words(after[:2]):
-            return True
-    return False
-
-
-def _is_technical_compound(text: str, label: str, index: int) -> bool:
-    """`label` is the whole label match ("re-add file"), found at `index` in `text`."""
-    compound = _COMPOUND_WORD_RE.match(label)
-    if not compound:
-        return False
-    if not _are_technical_words(_note_words(label[compound.end():])):
-        return False
-    start = max(0, index - _COMPOUND_CONTEXT_CHARS)
-    end = index + len(label) + _COMPOUND_CONTEXT_CHARS
-    before_text, after_text = text[start:index], text[index + compound.end():end]
-    # A word cut in half by the edge of the window is left out.
-    if start > 0:
-        before_text = _CUT_WORD_START_RE.sub('', before_text)
-    if end < len(text):
-        after_text = _CUT_WORD_END_RE.sub('', after_text)
-    before, after = _note_words(before_text), _note_words(after_text)
-    return _are_technical_words(before) and _are_technical_words(after)
-
-
-def _paperclip_lower_label_spans(
-    text: str, compounds: list[tuple[int, int]] | None = None
-) -> list[tuple[int, int]]:
+def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    beside_id: bool | None = None
     for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
         lead = re.split(r'[ \t]+', m.group(1))[:2]
         # Only two leading words that are neither stoplisted nor identifier labels count as a name.
         if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
-            technical = compounds is not None and _is_technical_compound(text, m.group(0), m.start())
-            if technical and beside_id is None:
-                beside_id = _has_namelike_word_beside_commit_id(text)
-            if technical and not beside_id:
-                compounds.append((m.start(1), m.end(1)))
-            else:
-                spans.append((m.start(1), m.end(1)))
+            spans.append((m.start(1), m.end(1)))
     return spans
 
 
@@ -1233,10 +1146,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
             view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
-            compounds: list[tuple[int, int]] = []
-            lower_labels = _paperclip_lower_label_spans(view_text, compounds)
-            view_prox += _find_proximity_spans(umrn_spans, lower_labels, _PAPERCLIP_PROXIMITY_CHARS)
-            view_prox += _find_proximity_spans(broad_umrns, compounds, _PAPERCLIP_PROXIMITY_CHARS)
+            view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _labelled_umrn_after_name_spans(view_text, _find_spans(c['labelled_umrn_re'], view_text))
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
@@ -1562,7 +1472,7 @@ def redact_object_patient_data(
         out = _map_strings(
             out,
             lambda s, k: replacement
-            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
             else _mask_identifiers(s, c, replacement),
         )
         res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
