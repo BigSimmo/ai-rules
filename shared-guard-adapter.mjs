@@ -166,8 +166,8 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   return ['manual', 'smart'].includes(hermesApprovalsMode(env, home));
 }
 
-// Josh, 19 Dec 2026: Telegram and SMS are no longer an approval route (12 Dec: no Telegram approvals; agent-estate PR 73). Asks
-// come only from Josh's Claude chat (or a terminal Hermes session); Telegram stays a one-way pager.
+// Tool-hook interactive asks come only from Josh's Claude chat (or a terminal Hermes session); verified Telegram
+// owner approvals go through channel_approval.py (numeric ID allowlist; Josh, 19 Dec 2026 18:09 AWST, JOSA-993).
 
 let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
   && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
