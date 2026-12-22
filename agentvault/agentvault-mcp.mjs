@@ -929,7 +929,9 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       await rename(oldId, oldTitle);
       if ((await read(oldId)).version !== item.version + 1) { await rename(oldId, title); throw new ToolError(conflict); }
       await rename(id, title);
-      if ((await read(id)).title !== title) throw new Error('unconfirmed');
+      const made = await read(id);
+      if ((await read(oldId)).version !== item.version + 1) { await rename(id, newTitle); await rename(oldId, title); throw new ToolError(conflict); }
+      if (made.title !== title) throw new Error('unconfirmed');
     } catch (e) {
       if (e instanceof ToolError && e.message === conflict) throw e;
       throw new ToolError(`the new value is saved, but the titles could not be swapped. Nothing was overwritten. Check ${JSON.stringify(newTitle)} and ${JSON.stringify(oldTitle)} with list.`);
