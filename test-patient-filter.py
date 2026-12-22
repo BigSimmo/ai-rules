@@ -1005,6 +1005,23 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
             self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
 
+    def test_surnames_that_look_like_dose_words_stay_masked(self):
+        for text in [
+            "Patient: Jane Im, UMRN A1234567",
+            "JANE IM A1234567",
+            "A1234567 Im Jane",
+            "MRN 1234567 Im Jane",
+            "Jane Po UMRN A1234567",
+            "Jane Consta A1234567",
+            "Jane Depot A1234567 5 mg",
+            "Jane Pr, 5 mg, UMRN A1234567",
+            "Jane McCillin A1234567",
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertNotRegex(out.lower(), r"\b(?:jane|im|po|consta|depot|pr|mccillin|1234567)\b")
+
 
 if __name__ == '__main__':
     suite = unittest.TestSuite([

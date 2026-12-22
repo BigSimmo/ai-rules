@@ -887,30 +887,51 @@ const MEDICINE_WORDS = new Set(
   (
     'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone ' +
     'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride ' +
-    'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify Chrono Consta Maintena Sustenna Trinza Hafyera Relprevv Acuphase Depot XR IU IM IV PO PRN BD TDS QID NOCTE MANE STAT SC SL PR MG MCG ML'
+    'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify'
   )
     .toLowerCase()
     .split(' '),
 );
-const MEDICINE_ENDING_RE = /^[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|cillin|mycin|statin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)$/;
+const MEDICINE_ENDING_RE = /^[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|(?:i|xa)cillin|mycin|vastatin|nystatin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)$/;
 function isMedicineWord(word) {
   const w = word.toLowerCase();
   return MEDICINE_WORDS.has(w) || MEDICINE_ENDING_RE.test(w);
+}
+// These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
+// ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM").
+const PRODUCT_WORD_RE = /^(?:chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr)$/i;
+const DOSE_UNIT_WORD_RE = /^(?:mg|mcg|ml|iu)$/i;
+const DOSE_ROUTE_WORD_RE = /^(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)$/i;
+const SHORT_FIGURE_BEFORE_RE = /(?:^|[^A-Za-z0-9-])\d{1,4}(?:[ ,]\d{3})?(?:\.\d+)?[ \t]*$/;
+const DOSE_BEFORE_RE = /(?:^|[^A-Za-z0-9-])\d{1,4}(?:[ ,]\d{3})?(?:\.\d+)?[ \t]*(?:mg|mcg|micrograms?|ug|ng|g|ml|mmol|units?|iu)[ \t]+(?:(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)[ \t]+)*$/i;
+function medicineFlags(text, offset, words) {
+  const flags = [];
+  words.forEach((m, i) => {
+    const before = () => text.slice(Math.max(0, offset + m.index - 40), offset + m.index);
+    flags.push(
+      isMedicineWord(m[0]) ||
+        (PRODUCT_WORD_RE.test(m[0]) && i > 0 && flags[i - 1]) ||
+        (DOSE_UNIT_WORD_RE.test(m[0]) && SHORT_FIGURE_BEFORE_RE.test(before())) ||
+        (DOSE_ROUTE_WORD_RE.test(m[0]) && DOSE_BEFORE_RE.test(before())),
+    );
+  });
+  return flags;
 }
 function withoutMedicines(text, spans) {
   const out = [];
   for (const [start, end] of spans) {
     const words = [...text.slice(start, end).matchAll(/[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g)];
-    if (!words.some((m) => isMedicineWord(m[0]))) {
+    const medicine = medicineFlags(text, start, words);
+    if (!medicine.includes(true)) {
       out.push([start, end]);
       continue;
     }
-    const isName = (m) => !isMedicineWord(m[0]) && !isPaperclipStopword(m[0]) && !READ_LABEL_WORDS.has(m[0].toLowerCase());
+    const isName = (m, i) => !medicine[i] && !isPaperclipStopword(m[0]) && !READ_LABEL_WORDS.has(m[0].toLowerCase());
     const first = words.findIndex(isName);
     if (first < 0) continue;
     const last = words.findLastIndex(isName);
-    const from = words.slice(0, first).some((m) => isMedicineWord(m[0])) ? start + words[first].index : start;
-    const to = words.slice(last + 1).some((m) => isMedicineWord(m[0])) ? start + words[last].index + words[last][0].length : end;
+    const from = medicine.slice(0, first).includes(true) ? start + words[first].index : start;
+    const to = medicine.slice(last + 1).includes(true) ? start + words[last].index + words[last][0].length : end;
     out.push([from, to]);
   }
   return out;

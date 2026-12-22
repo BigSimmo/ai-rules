@@ -1104,10 +1104,10 @@ _MEDICINE_WORDS = frozenset(
     (
         'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone '
         'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride '
-        'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify Chrono Consta Maintena Sustenna Trinza Hafyera Relprevv Acuphase Depot XR IU IM IV PO PRN BD TDS QID NOCTE MANE STAT SC SL PR MG MCG ML'
+        'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify'
     ).lower().split()
 )
-_MEDICINE_ENDING_RE = re.compile(r'[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|cillin|mycin|statin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)')
+_MEDICINE_ENDING_RE = re.compile(r'[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|(?:i|xa)cillin|mycin|vastatin|nystatin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)')
 
 
 def _is_medicine_word(word: str) -> bool:
@@ -1115,23 +1115,49 @@ def _is_medicine_word(word: str) -> bool:
     return w in _MEDICINE_WORDS or _MEDICINE_ENDING_RE.fullmatch(w) is not None
 
 
+# These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
+# ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM").
+_PRODUCT_WORD_RE = re.compile(r'chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr', re.I)
+_DOSE_UNIT_WORD_RE = re.compile(r'mg|mcg|ml|iu', re.I)
+_DOSE_ROUTE_WORD_RE = re.compile(r'im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat', re.I)
+_SHORT_FIGURE_BEFORE_RE = re.compile(r'(?:^|[^A-Za-z0-9-])[0-9]{1,4}(?:[ ,][0-9]{3})?(?:\.[0-9]+)?[ \t]*\Z')
+_DOSE_BEFORE_RE = re.compile(
+    r'(?:^|[^A-Za-z0-9-])[0-9]{1,4}(?:[ ,][0-9]{3})?(?:\.[0-9]+)?[ \t]*(?:mg|mcg|micrograms?|ug|ng|g|ml|mmol|units?|iu)[ \t]+'
+    r'(?:(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)[ \t]+)*\Z', re.I)
+
+
+def _medicine_flags(text: str, offset: int, words: list[re.Match[str]]) -> list[bool]:
+    flags: list[bool] = []
+    for i, m in enumerate(words):
+        word, at = m.group(0), offset + m.start()
+        before = text[max(0, at - 40):at]
+        flags.append(
+            _is_medicine_word(word)
+            or (_PRODUCT_WORD_RE.fullmatch(word) is not None and i > 0 and flags[i - 1])
+            or (_DOSE_UNIT_WORD_RE.fullmatch(word) is not None and _SHORT_FIGURE_BEFORE_RE.search(before) is not None)
+            or (_DOSE_ROUTE_WORD_RE.fullmatch(word) is not None and _DOSE_BEFORE_RE.search(before) is not None)
+        )
+    return flags
+
+
 def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for start, end in spans:
         words = list(re.finditer(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*", text[start:end]))
-        if not any(_is_medicine_word(m.group(0)) for m in words):
+        medicine = _medicine_flags(text, start, words)
+        if not any(medicine):
             out.append((start, end))
             continue
         names = [
             i for i, m in enumerate(words)
-            if not _is_medicine_word(m.group(0)) and not _is_paperclip_stopword(m.group(0))
+            if not medicine[i] and not _is_paperclip_stopword(m.group(0))
             and m.group(0).lower() not in _READ_LABEL_WORDS
         ]
         if not names:
             continue
         first, last = names[0], names[-1]
-        cut_before = any(_is_medicine_word(m.group(0)) for m in words[:first])
-        cut_after = any(_is_medicine_word(m.group(0)) for m in words[last + 1:])
+        cut_before = any(medicine[:first])
+        cut_after = any(medicine[last + 1:])
         out.append((start + words[first].start() if cut_before else start, start + words[last].end() if cut_after else end))
     return out
 
