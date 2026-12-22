@@ -123,7 +123,7 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
 | Copilot CLI (PC) | `browser-use` MCP in `~/.copilot/mcp-config.json` (`bu_mcp_wrapper.py`, no key in the file) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.copilot/skills/browser-use-cloud/SKILL.md` (added 14 Dec 2026) |
 | Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
 | OpenClaw Local (PC) | `bu-session` on PATH | `key` | `bu-session v4-run --item` | `~/.openclaw-windows-browser/skills/browser-use-cloud/SKILL.md` |
-| Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
+| Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host. A fallback for public pages when its everyday `browser_exec` is broken (order: `skills/hermes/web/browser-fallback/references/hermes-cloud-policy.md`) | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
 | OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
 | ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
 

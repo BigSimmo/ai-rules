@@ -1,7 +1,7 @@
 ---
 name: browser-fallback
 description: Use when a browser step is blocked or fails and you must choose the next rung of the unified 7-rung browser ladder.
-version: 2.2.0
+version: 2.3.0
 metadata:
   hermes:
     tags: [browser, fallback, browser-use, mobile-handover, cost-cap, privacy]
@@ -17,6 +17,18 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - Start with the host's approved default. On Windows, after a Chrome or Edge launch, session connection, or rendering failure, try the other browser once if the client has an approved isolated route for it. Use the appropriate launcher and a separate agent-owned or throwaway profile for each browser. The fallback starts with its own session and sign-in state. Check the prior outcome before retrying any action that may have completed.
 - On other hosts, use an approved host-native browser route. Continue the ladder within its existing permissions and spending limits when there is no approved alternate browser.
 - You may fill and submit a username-and-password sign-in with a login from an agent vault, filled without seeing the value (`vault-rule`; never `Personal`). For passkeys, one-time/2FA codes (except an agent-vault login's TOTP on a non-sensitive site, filled unseen with `otp: true`, Josh 14 Dec 2026), SSO prompts, OAuth or consent grants, payments, sensitive-site logins, logins that exist only in `Personal`, provider verification, a CAPTCHA, or an anti-automation challenge (outside Browser Use Cloud's built-in solver, rung 5), pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
+
+**Hermes Cloud uses its own order,** because it has no PC browser and its tools differ: [`references/hermes-cloud-policy.md`](references/hermes-cloud-policy.md). That file is the source for its live `browser-fallback` skill; keep the two the same. The ladder below is for the PC.
+
+## When a route fails (every host)
+- **Slow page:** wait up to 60 seconds, then reload once.
+- **Browser did not start, dropped or timed out:** try once more in a new session, then step down.
+- **The same tool error twice:** the tool is broken. Step down and report the fault; don't keep retrying.
+- **Blocked by a rule or approval check:** that is a decision, not a fault. Don't go round it by another route. Report it.
+- **Site down or address not found on two routes:** say so. Never guess what the page says.
+- **Stop after two more routes** and report what failed.
+- **Never do an action twice.** If a send, submit, purchase, delete or save may have gone through, read the page back before trying again. If that can't settle it, stop and tell Josh.
+- **Prove it worked:** check the final page address and one piece of text on it. A tool reporting success is not proof.
 
 ## The unified 7-rung ladder (start at 0, stop at the first rung that works)
 0. **Connector:** Use an approved MCP/API connector for the service (no browser needed).
