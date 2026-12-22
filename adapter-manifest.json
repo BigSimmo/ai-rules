@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "b89bc5659a13aa64d5808de6dbd6df73b577a0ba7d8a6fe4e58a1044243592bb",
+    "sha256": "caba9ca91bd0069509fb0c615e57760df06ea16c41295a9a9ba38c8f52e2ea7b",
     "core_sha256": "119ffe83625e8d448849e18d5f2074fed745ebe6fb99d2510cc9b62a0d5c5864",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "a2e2bcba9c3e769a0bca3c0145e41a41ba058c8c986f773fb673d7fa9ecb97e3",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "b89bc5659a13aa64d5808de6dbd6df73b577a0ba7d8a6fe4e58a1044243592bb"
+      "sha256": "caba9ca91bd0069509fb0c615e57760df06ea16c41295a9a9ba38c8f52e2ea7b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -819,11 +819,11 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "439866066ae1b948365fc4c230f66b40e5f2027d24be99a60cb0f23e2c8dbb80"
+      "sha256": "c952eda13e88c30f4c75c7a3d98435d8c830eaa377eebc3452497d4224087bd4"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "340e111e0e58f27833fca23b0c19f65ad27ef56f3b7c51c498354fb9efd9e094"
+      "sha256": "bffc7dd26bd75ec149afbb4ffc5c3c11d0706116b8f230248bcc0ecc1bc83d7e"
     }
   ],
   "loading_gaps": [
@@ -1507,17 +1507,22 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-22T16:58:55Z",
-    "reviewed": "23 Dec merge of main fb9dbe97 with Josh's nine rules; two independent Claude reviews, last must-fix (go-live in the card-tap exception) fixed after the second (Claude)",
+    "utc": "2026-12-22T16:59:55Z",
+    "reviewed": "23 Dec merge of main 71fff885 with Josh's nine rules; two independent Claude reviews, last must-fix (go-live in the card-tap exception) fixed after the second (Claude)",
     "recorded_changes": [
-      "source_master.sha256: 8105ae613463 -> b89bc5659a13",
-      "source_master.core_sha256: 661e685cb5ba -> 119ffe83625e",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 8105ae613463 -> b89bc5659a13",
+      "source_master.sha256: 3794c88f6d55 -> caba9ca91bd0",
+      "source_master.core_sha256: 8f2f0456d82c -> 119ffe83625e",
+      "source_master.detail_sha256: 86cab436830a -> a2e2bcba9c3e",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 3794c88f6d55 -> caba9ca91bd0",
       "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 531eb65960d1 -> da6e1759631b",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 661e685cb5ba -> 119ffe83625e",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: fec753d53d6a -> d474b62d1a21",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 23fcf6f3ba7e -> 340e111e0e58",
-      "public_projection.reviewed_private_sections: {'core': '0f -> {'core': '25"
+      "C:\\Users\\joshs\\ai-rules\\core.md: 8f2f0456d82c -> 119ffe83625e",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 86cab436830a -> a2e2bcba9c3e",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 48cdefbe9fd4 -> d474b62d1a21",
+      "C:/Users/joshs/ai-rules/chat-preferences.md: 1f0f3e8e5012 -> e83f627af426",
+      "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md: b5428023cab0 -> 73a8a3965bec",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: 257fc308c338 -> c952eda13e88",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: d40c7f8bcdf6 -> bffc7dd26bd7",
+      "public_projection.reviewed_private_sections: {'core': '91 -> {'core': '25"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
