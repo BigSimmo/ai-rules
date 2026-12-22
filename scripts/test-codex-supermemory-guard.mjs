@@ -2,7 +2,7 @@
 // in place of Supermemory: nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,6 +26,8 @@ const session = (...lines) => JSON.stringify({
   content: `${lines.join('\n')}\n`, id: '019ab3c4-1111-7222-8333-444455556666',
   metadata: { type: 'conversation', sm_session_offset: 20481122, timestamp: '2026-12-22T11:01:12.000Z' }, supportingContext: 'Coding session.',
 });
+
+const nested = (depth, value) => (depth ? nested(depth - 1, { o: JSON.stringify(value) }) : JSON.stringify(value));
 
 // Shaped like the real flush.js: a CommonJS bundle that reads the hook input and posts the transcript with fetch.
 const PLUGIN = `#!/usr/bin/env node
@@ -82,6 +84,13 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'name and number in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ patient_name: NAME, umrn: NUMBER }) })),
     'Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
     'tax file number': session(said(`TFN: ${TFN}`)),
+    'tax file number split by control characters': session(said(`TFN: ${TFN.replaceAll(' ', '\u0001 ')}`)),
+    'password label split by an invisible character': session(said(`pass\uFEFFword: ${SECRET}`)),
+    'Medicare in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { medicareNumber: CARD }) })),
+    'password in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { password: SECRET }) })),
+    'number in the turn after the name': session(said(`Number is ${NUMBER}`)),
+    'labelled number with no name': session(said(`MRN ${NUMBER.slice(1)}`)),
+    'patient in a metadata name': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { [`${NAME} MRN ${NUMBER}`]: true } }),
     'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
     'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
     'mail tool by name': session(line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' }), said(CLEAN)),
@@ -93,8 +102,14 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'not JSON': 'plain text',
     'a list': '[]',
   })) {
-    assert.throws(() => guardJsonBody(body), (e) => /not sent/.test(e.message) && ![NAME, NUMBER, CARD, TFN].some((v) => e.message.includes(v)), label);
+    assert.throws(() => guardJsonBody(body), (e) => /not sent/.test(e.message) && ![NAME, NUMBER, CARD, TFN, SECRET].some((v) => e.message.includes(v)), label);
   }
+});
+
+test('ordinary technical text passes unchanged', () => {
+  const body = session(said('Commit A1234567b and build 20261222 passed; the URN list has 12 items, then return 1234567 rows.'),
+    line({ type: 'function_call_output', call_id: 'call_A1234567', output: nested(4, { note: CLEAN, path: 'C:\\new\\table' }) }));
+  assert.equal(guardJsonBody(body), body);
 });
 
 test('talking about a mail tool is not using it', () => {
@@ -180,12 +195,39 @@ test('after a plugin update, ensure guards the new files and leaves a switched-o
   const root = folder(t, { 'flush.js': today, 'recall.js': PLUGIN });
   assert.deepEqual(ensure({ root, known }).map((r) => r.after), ['off', 'guarded', 'absent']);
   assert.equal(readFileSync(path.join(root, 'flush.js'), 'utf8'), today);
-  writeFileSync(path.join(root, 'flush.js'), PLUGIN);
+  // Installed again while saving is switched off: it stays off.
+  const replace = () => { rmSync(path.join(root, 'flush.js'), { force: true }); writeFileSync(path.join(root, 'flush.js'), PLUGIN); };
+  replace();
+  const off = ensure({ root, known });
+  assert.deepEqual([off[0].before, off[0].after, switchedOff(off)], ['NOT GUARDED', 'off', true]);
+  // Switched on, then installed again: the block goes back.
+  const original = path.join(root, 'original.js');
+  writeFileSync(original, PLUGIN);
+  turnOn(original, { root, known });
+  replace();
   const results = ensure({ root, known });
   assert.deepEqual([results[0].before, results[0].after], ['NOT GUARDED', 'guarded']);
   assert.ok(isSafe(results));
   assert.equal(switchedOff(results), false);
   assert.equal(readFileSync(path.join(root, 'flush.js'), 'utf8'), withBlock(PLUGIN));
+});
+
+test('switching off is remembered, and guarded files are read-only', (t) => {
+  const root = folder(t, { 'original.js': PLUGIN, 'recall.js': PLUGIN });
+  const file = path.join(root, 'flush.js');
+  turnOn(path.join(root, 'original.js'), { root, known });
+  ensure({ root, known });
+  for (const name of ['flush.js', 'recall.js']) assert.equal(statSync(path.join(root, name)).mode & 0o222, 0);
+  // What the plugin's installer does. An administrator account ignores the read-only mark, so skip the check there.
+  if (process.getuid?.() !== 0) assert.throws(() => copyFileSync(path.join(root, 'original.js'), file), /EPERM|EACCES/);
+  turnOff({ root });
+  assert.equal(statSync(file).mode & 0o222, 0);
+  chmodSync(file, 0o644);
+  writeFileSync(file, withBlock(PLUGIN));
+  assert.equal(status(file, undefined, known), 'SHOULD BE OFF');
+  assert.equal(ensure({ root, known })[0].after, 'off');
+  turnOn(path.join(root, 'original.js'), { root, known });
+  assert.equal(status(file, undefined, known), 'guarded');
 });
 
 test('a build the guard does not know is switched off and kept beside it', (t) => {

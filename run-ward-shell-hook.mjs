@@ -88,7 +88,7 @@ async function ensureCodexMemoryGuard() {
   try {
     const { ensure, isSafe, switchedOff } = await import("./scripts/codex-supermemory-guard.mjs");
     const results = ensure();
-    if (isSafe(results)) return switchedOff(results) ? "NOTE (patient filter): automatic Codex memory was just switched off, because its plugin changed and the filter does not know the new version. Nothing was sent unfiltered. Tell Josh." : "";
+    if (isSafe(results)) return switchedOff(results) ? "NOTE (patient filter): automatic Codex memory was just switched off, because its plugin was changed or installed again. Tell Josh." : "";
   } catch { /* reported below */ }
   return "WARNING (patient filter): the filter in front of automatic Codex memory could not be put back, so text from this session may be saved unfiltered. Tell Josh now, and run node scripts/codex-supermemory-guard.mjs --off in ai-rules.";
 }
@@ -106,6 +106,9 @@ async function main() {
     process.exit(2);
   }
   const payload = parsePayload(raw);
+  // Codex saves at the end of each turn, so its memory files are looked at before each tool call too, in case the plugin was
+  // installed again during this chat. A failure here is reported at the next session start and never stops the call.
+  if (hostName === "codex" && target === "guard") await ensureCodexMemoryGuard();
 
   if (target === "guard" || target === "protect-ward-flow") {
     // 17 Nov 2026: the merged-branch clean-up exception (ward-merged-branch-cleanup.mjs) was retired.

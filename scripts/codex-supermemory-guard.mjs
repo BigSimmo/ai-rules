@@ -8,15 +8,22 @@
 //   - a request body that holds a likely patient (a UMRN/MRN beside a name), or a government ID number, is refused, and
 //     so is a session that used the Health WA mail or patient tools. The plugin keeps its place in the transcript when a
 //     save fails, so the rest of that session is not saved either;
+//   - a hospital number is refused even with no name in the same save. Each turn is added to one session, so the name may
+//     already be there from an earlier turn;
+//   - text is checked as written, with invisible characters taken out, and with nested JSON opened up;
 //   - passwords, keys, card and bank numbers are masked by scripts/supermemory-capture-filter.mjs, as for Claude Code;
 //   - a body this module cannot read is refused, and so is a save that is not the transcript itself (the plugin's
 //     "legacy" format leaves out the tool calls). Signing in (a form with only OAuth fields) passes;
 //   - if the filter cannot load, or fails its self-test, the hook stops before the plugin's code runs.
 //
-// A plugin update replaces these files. `--ensure` puts a missing block back on a build it knows (KNOWN_BUILDS). Any other
-// file is replaced with one that does nothing, so saving is off rather than unfiltered. It runs at every Codex session start
-// (run-ward-shell-hook.mjs session codex) and in the hourly tripwire run (daily-rules-check.ps1).
-// A flush.js that already does nothing (saving switched off) is left alone.
+// Saving has its own switch: flush.js is only kept guarded while the file `guard-on` is beside it (`--on` writes it,
+// `--off` removes it). Without it, any flush.js that could send is replaced with one that does nothing.
+//
+// The plugin's installer copies its own files over these. They are left read-only, so that copy fails instead of putting an
+// unfiltered file in place. If they are replaced some other way, `--ensure` puts the block back on a build it knows
+// (KNOWN_BUILDS) and replaces any other file with one that does nothing. It runs before every Codex tool call and at every
+// session start (run-ward-shell-hook.mjs), and in the hourly tripwire run (daily-rules-check.ps1).
+// Left over: someone deletes this folder and installs again, and a chat then ends a turn with no tool call in between.
 //
 //   node scripts/codex-supermemory-guard.mjs            # --check: report; exit 1 if a file could send unfiltered text
 //   node scripts/codex-supermemory-guard.mjs --ensure   # put missing blocks back, or switch the file off
@@ -24,14 +31,14 @@
 //   node scripts/codex-supermemory-guard.mjs --off      # flush.js does nothing (the one-step undo for --on)
 //   options: --root <dir> (default ~/.codex/supermemory), --quiet (print problems only)
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, loadPatientSpec } from '../patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const FILES = ['flush.js', 'recall.js', 'session-start.js'];
 const SELF = fileURLToPath(import.meta.url);
 const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
@@ -44,6 +51,39 @@ const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health/i;
 const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
+
+// Characters nobody sees. The server may drop them, which would join up text that looked harmless here.
+const INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\xAD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFF]/g;
+// A hospital number by itself: a UMRN (capital letter and seven digits), or any number labelled as one.
+const UMRN_RE = /(?<![\w-])[A-Z]\d{7}(?![\w-])/;
+const LABELLED_NUMBER_RE = /(?<![A-Za-z])(?:u?mrn|urn)s?(?:[\s:=#"',|*_-]|no\b|num\b|number|value|is\b|\.)*[A-Za-z]?(?:[ -]?\d){6,9}(?![\dA-Za-z])/i;
+
+const visible = (text) => text.replace(INVISIBLE_RE, '').normalize('NFKC');
+// The text as it reads once JSON held inside JSON, to any depth, is opened.
+const opened = (text) => visible(text
+  .replace(/\\+u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  .replace(/\\+[nrtbf]/g, ' ')
+  .replace(/\\+(["'/])/g, '$1'));
+
+// A copy with `change` applied to every string and key. Adds each key and each "key: value" to the lists.
+function mapped(value, change, texts, keys, depth = 0) {
+  if (depth > 60) throw new Error('too deep');
+  if (typeof value === 'string') { const text = change(value); texts.push(text); return text; }
+  if (value === null || typeof value !== 'object') { if (value !== undefined) texts.push(String(value)); return value; }
+  if (value instanceof Map || value instanceof Set) return mapped([...value], change, texts, keys, depth + 1);
+  if (Array.isArray(value)) return value.map((item) => mapped(item, change, texts, keys, depth + 1));
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    let name = change(key);
+    keys.add(name);
+    texts.push(name);
+    const next = mapped(item, change, texts, keys, depth + 1);
+    if (next === null || typeof next !== 'object') texts.push(`${name}: ${next}`);
+    while (Object.hasOwn(out, name)) name += ' '; // two keys that read the same once cleaned are both kept
+    out[name] = next;
+  }
+  return out;
+}
 
 const refused = (why) => new TypeError(`Supermemory guard: not sent (${why})`);
 
@@ -76,10 +116,25 @@ function isTranscript(text) {
     try { const r = JSON.parse(l); return Boolean(r) && typeof r === 'object' && !Array.isArray(r); } catch { return false; }
   });
 }
-function mustRefuse(value, spec) {
-  const reasons = checkObjectPatientData(value, { tier: CORE_FILTER_TIER, spec }).reasons;
-  return reasons.some((r) => !MASKABLE.has(r));
+/** What the filter finds, read three ways: as written, cleaned, and with nested JSON opened. */
+function findings(value, spec) {
+  const reasons = new Set();
+  const seen = new Set();
+  const check = (v) => checkObjectPatientData(v, { tier: CORE_FILTER_TIER, spec }).reasons.forEach((r) => reasons.add(r));
+  for (const change of [(text) => text, visible, opened]) {
+    const texts = [];
+    const keys = new Set();
+    const view = mapped(value, change, texts, keys);
+    const same = JSON.stringify(texts);
+    if (seen.has(same)) continue;
+    seen.add(same);
+    check(view);
+    for (const key of keys) check(key);
+    if (texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
+  }
+  return [...reasons];
 }
+const mustRefuse = (value, spec) => findings(value, spec).some((r) => !MASKABLE.has(r));
 
 /** The body to send in place of `text`. Throws when it must not be sent at all. */
 export function guardJsonBody(text, spec = loadPatientSpec()) {
@@ -93,7 +148,8 @@ export function guardJsonBody(text, spec = loadPatientSpec()) {
   const opened = typeof body.content === 'string' ? { ...body, content: maskSessionRaw(body.content) } : body;
   const masked = maskCaptureValue(opened);
   if (!masked || typeof masked !== 'object') throw refused('patient filter');
-  if (checkObjectPatientData(masked, { tier: CORE_FILTER_TIER, spec }).blocked) throw refused('patient filter');
+  // Anything masking could not reach, such as a password deep inside nested JSON.
+  if (findings(masked, spec).length) throw refused('patient filter');
   return JSON.stringify(masked);
 }
 
@@ -101,7 +157,7 @@ export function guardJsonBody(text, spec = loadPatientSpec()) {
 function guardUrl(url, spec) {
   let text = String(url).replace(/\+/g, ' ');
   try { text = decodeURIComponent(text); } catch { throw refused('unreadable address'); }
-  if (checkObjectPatientData({ url: text }, { tier: CORE_FILTER_TIER, spec }).blocked) throw refused('patient filter');
+  if (findings({ url: text }, spec).length) throw refused('patient filter');
 }
 
 function isSignIn(body) {
@@ -137,7 +193,8 @@ export function selfTest(spec = loadPatientSpec()) {
     const card = ['2', '123', '45670', '1'].join('');
     const secret = ['Zebra', 'Quartz', '8841'].join('-');
     const record = (text) => JSON.stringify({ content: `${JSON.stringify({ type: 'message', text })}\n`, id: 'self-test' });
-    for (const text of [`Patient: Jane Citizen, UMRN ${number}`, JSON.stringify({ medicareNumber: card })]) {
+    for (const text of [`Patient: Jane Citizen, UMRN ${number}`, JSON.stringify({ medicareNumber: card }),
+      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ medicareNumber: card }) }) }), `The number is ${number}.`]) {
       let sent = true;
       try { guardJsonBody(record(text), spec); } catch { sent = false; }
       if (sent) return 'the patient filter let a made-up patient or Medicare number through';
@@ -204,7 +261,10 @@ export const KNOWN_BUILDS = new Set([
 ]);
 export const buildHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
+// Read-only, so that the plugin's own installer cannot copy an unfiltered file over it.
+const readOnly = (file, on) => { try { chmodSync(file, on ? 0o444 : 0o644); } catch { /* not there yet, or not ours to change */ } };
 function write(file, text) {
+  readOnly(file, false);
   try {
     const temp = `${file}.guard-${process.pid}`;
     writeFileSync(temp, text);
@@ -212,7 +272,11 @@ function write(file, text) {
   } catch {
     writeFileSync(file, text);
   }
+  readOnly(file, true);
 }
+
+const switchFile = (root) => path.join(root, 'guard-on');
+const savingOn = (root) => existsSync(switchFile(root));
 
 export function status(file, guard = SELF, known = KNOWN_BUILDS) {
   if (!existsSync(file)) return 'absent';
@@ -221,7 +285,8 @@ export function status(file, guard = SELF, known = KNOWN_BUILDS) {
   let current = false;
   try { current = text === withBlock(text, guard); } catch { /* damaged */ }
   if (!current) return 'NOT GUARDED';
-  return known.has(buildHash(strip(text))) ? 'guarded' : 'UNKNOWN PLUGIN';
+  if (!known.has(buildHash(strip(text)))) return 'UNKNOWN PLUGIN';
+  return path.basename(file) === 'flush.js' && !savingOn(path.dirname(file)) ? 'SHOULD BE OFF' : 'guarded';
 }
 const SAFE = new Set(['absent', 'off', 'guarded']);
 
@@ -232,10 +297,14 @@ export function ensure({ root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS
     let before = 'UNREADABLE';
     try {
       before = status(file, guard, known);
-      if (SAFE.has(before)) return { file, before, after: before };
+      if (SAFE.has(before)) {
+        if (before !== 'absent') readOnly(file, true);
+        return { file, before, after: before };
+      }
       const text = readFileSync(file, 'utf8');
       let next = OFF;
-      try { if (known.has(buildHash(strip(text)))) next = withBlock(text, guard); } catch { /* damaged: switch it off */ }
+      const wanted = name !== 'flush.js' || savingOn(root);
+      try { if (wanted && known.has(buildHash(strip(text)))) next = withBlock(text, guard); } catch { /* damaged: switch it off */ }
       // Switching off matters more than keeping the copy.
       if (next === OFF) try { write(`${file}.unguarded`, text); } catch { /* no copy kept */ }
       write(file, next);
@@ -246,7 +315,7 @@ export function ensure({ root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS
   });
 }
 export const isSafe = (results) => results.every((r) => SAFE.has(r.after));
-/** True when this run switched off a file that was not off before, such as a new plugin build. */
+/** True when this run switched off a file that was not off before, such as a new plugin build or a fresh install. */
 export const switchedOff = (results) => results.some((r) => r.after === 'off' && r.before !== 'off');
 
 export function turnOn(original, { root = DEFAULT_ROOT, guard = SELF, known = KNOWN_BUILDS } = {}) {
@@ -256,8 +325,12 @@ export function turnOn(original, { root = DEFAULT_ROOT, guard = SELF, known = KN
   if (isOff(text)) throw new Error('that copy does nothing; give the original flush.js');
   if (!known.has(buildHash(text))) throw new Error('that copy is not a plugin build this guard knows');
   write(path.join(root, 'flush.js'), withBlock(text, guard));
+  writeFileSync(switchFile(root), 'Automatic Codex memory is on, behind the patient filter. Written by codex-supermemory-guard.mjs --on.\n');
 }
-export const turnOff = ({ root = DEFAULT_ROOT } = {}) => write(path.join(root, 'flush.js'), OFF);
+export function turnOff({ root = DEFAULT_ROOT } = {}) {
+  write(path.join(root, 'flush.js'), OFF);
+  rmSync(switchFile(root), { force: true });
+}
 
 function main(argv) {
   const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
