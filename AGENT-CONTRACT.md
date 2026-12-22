@@ -12,6 +12,8 @@ Any agent the owner is chatting with may receive approval from the owner's verif
 
 **Permission increases apply to all agents (Josh, 22 Dec 2026).** When Josh approves a rule that gives agents more permission, write it for every agent, with the same limits, and roll it out to all of them. It never creates or places a key or widens access without his yes to that step, and never changes patient-information access, typed clinical sign-off, ESTOP, his own approval decisions or steps that cannot be undone.
 
+**Every rule change reaches every agent (Josh, 22 Dec 2026).** Put each rule change in this shared source, not only in one app's or project's settings, so cloud and PC agents of every make receive it. Then check which agents have picked it up and name any that have not. Never say a change is done for all agents until each one is confirmed.
+
 ## Hub
 
 Read back one authenticated Hub check-in from the running session. Include the agent and host, the Perth time and the last rule-pull result, including the verified revision where available. Report missing, stale, held and failed results explicitly.
