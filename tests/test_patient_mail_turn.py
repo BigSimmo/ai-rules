@@ -110,6 +110,49 @@ class Capture(unittest.TestCase):
         self.stop()
         self.api.assert_not_called()
 
+    def test_one_call_that_starts_two_helpers_needs_both_records(self):
+        self.chat_folder(self.CHILD)
+        self.clean_turn()
+        self.clean_turn()
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent', 'args': {'Subagents': [{'Role': 'a'}, {'Role': 'b'}]}}])
+        self.row('GENERIC', f'Created helper {self.CHILD}')
+        self.stop()
+        self.api.assert_not_called()
+
+    def test_helper_named_only_in_the_full_record_is_checked(self):
+        self.chat_folder(self.CHILD)
+        self.model('WORKING', tool_calls=[{'name': 'mail_read'}])
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', toolCall={'name': 'invoke_subagent'})
+        self.row('GENERIC', 'Created', truncated_fields=['content'])
+        self.tp.with_name('transcript_full.jsonl').write_text(json.dumps({
+            'step_index': 3, 'type': 'GENERIC', 'content': f'Created helper {self.CHILD}'}) + '\n', encoding='utf-8')
+        self.clean_turn()
+        self.stop()
+        self.assert_never_saved()
+
+    def test_damaged_or_empty_helper_record_holds_the_parent(self):
+        for number, damage in enumerate(('{"step_index": 9, "tool_calls": [{"name": "mail_re', '')):
+            with self.subTest(damage=damage):
+                child = self.CHILD[:-1] + str(number)
+                self.chat_folder(child)
+                self.tp.write_text(damage, encoding='utf-8')
+                self.chat_folder(f'parent-{number}')
+                self.clean_turn()
+                self.model('', tool_calls=[{'name': 'invoke_subagent'}])
+                self.row('GENERIC', f'Created helper {child}')
+                self.stop()
+                self.api.assert_not_called()
+
+    def test_cut_short_list_written_as_text_still_counts(self):
+        self.model('WORKING', truncated_fields='tool_calls')
+        self.clean_turn()
+        self.stop()
+        self.api.assert_not_called()
+
     def test_cut_short_tool_call_is_read_from_the_full_record(self):
         self.model('WORKING', truncated_fields=['tool_calls'])
         full = self.tp.with_name('transcript_full.jsonl')

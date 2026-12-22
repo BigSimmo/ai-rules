@@ -2340,17 +2340,54 @@ _HELPER_TOOL_RE = re.compile(r'(?:^|__)(?:invoke|spawn|start|launch)_subagent$',
 _CHAT_ID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I)
 
 
-def _chat_rows(path: pathlib.Path) -> list[dict]:
-    rows = []
+def _chat_rows(path: pathlib.Path) -> tuple[list[dict], bool]:
+    """Return the readable rows, and whether every row could be read."""
+    rows, whole = [], True
     with path.open(encoding='utf-8', errors='replace') as lines:
         for line in lines:
+            if not line.strip():
+                continue
             try:
                 row = json.loads(line)
             except ValueError:
-                continue
+                row = None
             if isinstance(row, dict):
                 rows.append(row)
-    return rows
+            else:
+                whole = False
+    return rows, whole
+
+
+def _helpers_started(row: dict) -> int:
+    """Count the helper agents this row started. One call can start several."""
+    calls = [row]
+    for key in _ANTIGRAVITY_TOOL_FIELDS[:4]:
+        group = row.get(key)
+        calls.extend(group if isinstance(group, list) else [group])
+    started = 0
+    for call in calls:
+        if isinstance(call, str):
+            call = {'name': call}
+        if not isinstance(call, dict):
+            continue
+        function = call.get('function') if isinstance(call.get('function'), dict) else {}
+        names = [source.get(key) for source in (call, function) for key in ('name', 'tool_name', 'toolName', 'ToolName', 'tool')]
+        if not any(isinstance(name, str) and _HELPER_TOOL_RE.search(name) for name in names):
+            continue
+        args = function.get('arguments') or call.get('args') or call.get('arguments')
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = None
+        group = next((value for key, value in args.items() if key.lower() == 'subagents'), None) if isinstance(args, dict) else None
+        if isinstance(group, str):
+            try:
+                group = json.loads(group)
+            except ValueError:
+                group = None
+        started += max(1, len(group)) if isinstance(group, list) else 1
+    return started
 
 
 def _helper_transcript(path: pathlib.Path, chat_id: str, client: str) -> pathlib.Path | None:
@@ -2361,6 +2398,11 @@ def _helper_transcript(path: pathlib.Path, chat_id: str, client: str) -> pathlib
     return found if found is not None and found.is_file() else None
 
 
+def _tool_field_cut(row: dict) -> bool:
+    cut = row.get('truncated_fields')
+    return not isinstance(cut, list) or any(key in _ANTIGRAVITY_TOOL_FIELDS for key in cut)
+
+
 def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
     """Return 'mail' once the chat or one of its helpers called a work mail tool, 'unknown' when that cannot be checked, else ''.
 
@@ -2369,23 +2411,28 @@ def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | No
     seen = seen if seen is not None else set()
     seen.add(path)
     try:
-        rows = _chat_rows(path)
-        cut = {row.get('step_index') for row in rows
-               if any(key in _ANTIGRAVITY_TOOL_FIELDS for key in row.get('truncated_fields') or [])}
-        full = {}
-        if cut:
+        rows, whole = _chat_rows(path)
+        if any(row.get('truncated_fields') for row in rows):
             full_path = path.with_name('transcript_full.jsonl')
-            full = {row.get('step_index'): row for row in _chat_rows(full_path)} if full_path.is_file() else {}
-    except OSError:
+            full_rows, full_whole = _chat_rows(full_path) if full_path.is_file() else ([], False)
+            helpers_used = any(_helpers_started(row) for row in rows + full_rows)
+            full = {row['step_index']: row for row in full_rows if type(row.get('step_index')) is int}
+            for number, row in enumerate(rows):
+                if row.get('truncated_fields'):
+                    step = row.get('step_index')
+                    known = full.get(step) if type(step) is int else None
+                    # The save step already holds back a turn whose own text is missing.
+                    # A cut-short tool call, or a cut-short row after a helper starts, must be readable here.
+                    whole = whole and (known is not None or not (helpers_used or _tool_field_cut(row)))
+                    rows[number] = known or row
+            whole = whole and (full_whole or not full_path.is_file())
+    except (OSError, ValueError, TypeError):
         return 'unknown'
-    result = 'unknown' if cut - full.keys() else ''
+    result = '' if rows and whole else 'unknown'
     for number, row in enumerate(rows):
-        row = full.get(row.get('step_index'), row) if row.get('step_index') in cut else row
         if _antigravity_step_has_patient_mail_tool(row):
             return 'mail'
-        calls = row.get('tool_calls')
-        started = sum(1 for call in calls if isinstance(call, dict) and _HELPER_TOOL_RE.search(
-            str(call.get('name') or (call.get('function') or {}).get('name') or ''))) if isinstance(calls, list) else 0
+        started = _helpers_started(row)
         if not started:
             continue
         # The rows just after the call name the helper's own chat record.
