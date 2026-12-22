@@ -480,6 +480,73 @@ class DecisionLogTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "APPROVAL_DECISION_LOG_PATH": ""}):
             self.assertEqual(aam.record_history("BigSimmo/example", "t", 14), 1)
 
+    def test_private_log_captures_acceptance_and_refusal_durably_and_idempotently(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("aam_dur", Path(__file__).parent / "scripts" / "agent_approved_merge.py")
+        aam = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(aam)
+        head_yes, head_no = "d" * 40, "e" * 40
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        prs = {
+            10: {"number": 10, "updated_at": now, "head": {"sha": head_yes}, "user": {"login": "owner"},
+                 "body": "AUTHOR-AGENT: alpha"},
+            11: {"number": 11, "updated_at": now, "head": {"sha": head_no}, "user": {"login": "owner"},
+                 "body": "AUTHOR-AGENT: alpha"},
+        }
+        comments = {
+            10: [{"author_association": "OWNER", "user": {"login": "owner", "type": "User"},
+                  "body": f"REVIEW: APPROVE {head_yes}\nREVIEWER: beta", "updated_at": "2026-12-22T09:00:00Z"}],
+            11: [{"author_association": "OWNER", "user": {"login": "owner", "type": "User"},
+                  "body": f"REVIEW: CHANGES {head_no}\nREVIEWER: codex", "updated_at": "2026-12-22T09:05:00Z"}],
+        }
+
+        def call(method, path, token, body=None):
+            if "state=all" in path:
+                return list(prs.values())
+            number = int(path.split("?")[0].split("/")[5])
+            if "/comments" in path:
+                return comments[number]
+            return [] if "/files" in path else prs[number]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            private_log = Path(tmp) / "ai-rules" / "approval-decisions.jsonl"
+            store = ca.RecordStore(str(Path(tmp) / "records.jsonl"))
+            key = Ed25519PrivateKey.generate()
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "", "APPROVAL_DECISION_LOG_PATH": str(private_log)}), \
+                    mock.patch.object(aam, "_call", call):
+                # PR verdicts: acceptance + refusal, replayed twice -> zero duplicates.
+                self.assertEqual(aam.record_history("BigSimmo/ai-rules", "t", 14), 0)
+                self.assertEqual(aam.record_history("BigSimmo/ai-rules", "t", 14), 0)
+                # Decision-time channel acceptance + refusal, replayed twice -> zero duplicates.
+                p_yes = ca.Pending(request_id="req-dur-yes", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                                   target="svc-a", step="restart", question="Restart svc-a?", asked_by="hermes-local")
+                e_yes = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                                        message_id="201", text="yes, restart svc-a", sent_at=SENT, reply_to="req-dur-yes")
+                p_no = ca.Pending(request_id="req-dur-no", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                                  target="svc-b", step="deploy", question="Deploy svc-b?", asked_by="hermes-local")
+                e_no = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                                       message_id="202", text="no, do not deploy", sent_at=SENT, reply_to="req-dur-no")
+                for _ in range(2):
+                    ca.take_approval(e_yes, p_yes, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                                     signer=key, store=store, sinks=[], now=NOW)
+                    with self.assertRaises(ca.Declined):
+                        ca.take_approval(e_no, p_no, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                                         signer=key, store=store, sinks=[], now=NOW)
+            rows = [json.loads(line) for line in private_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 4)
+        expected_keys = {"at_awst", "request_id", "action", "decision", "decider", "channel", "recorded_by"}
+        for row in rows:
+            self.assertEqual(set(row.keys()), expected_keys)
+        self.assertEqual(
+            {(r["request_id"], r["decision"], r["decider"], r["channel"]) for r in rows},
+            {
+                ("pr-10", "yes", "beta", "github-pr"),
+                ("pr-11", "no", "codex", "github-pr"),
+                ("req-dur-yes", "yes", "josh", "telegram"),
+                ("req-dur-no", "no", "josh", "telegram"),
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
