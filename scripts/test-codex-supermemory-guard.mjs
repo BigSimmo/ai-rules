@@ -82,10 +82,12 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
     'tax file number': session(said(`TFN: ${TFN}`)),
     'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
-    'patient in metadata': JSON.stringify({ content: CLEAN, metadata: { patient_name: NAME, mrn: NUMBER } }),
+    'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
     'mail tool by name': session(line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' }), said(CLEAN)),
     'mail tool by server': session(JSON.stringify({ type: 'event_msg', payload: { type: 'mcp_tool_call_end', invocation: { server: 'outlook-local', tool: 'search' } } })),
     'mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__outlook_local__outlook_read({})' })),
+    'the legacy plain-text format': JSON.stringify({ content: `[Session made-up]\n1. [user] ${CLEAN}` }),
+    'a list of messages': JSON.stringify({ content: [{ role: 'user', content: CLEAN }] }),
     'not JSON': 'plain text',
     'a list': '[]',
   })) {

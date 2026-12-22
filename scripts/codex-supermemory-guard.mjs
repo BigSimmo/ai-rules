@@ -9,7 +9,8 @@
 //     so is a session that used the Health WA mail or patient tools. The plugin keeps its place in the transcript when a
 //     save fails, so the rest of that session is not saved either;
 //   - passwords, keys, card and bank numbers are masked by scripts/supermemory-capture-filter.mjs, as for Claude Code;
-//   - a body this module cannot read is refused. Signing in (a form with only OAuth fields) passes;
+//   - a body this module cannot read is refused, and so is a save that is not the transcript itself (the plugin's
+//     "legacy" format leaves out the tool calls). Signing in (a form with only OAuth fields) passes;
 //   - if the filter cannot load, or fails its self-test, the hook stops before the plugin's code runs.
 //
 // A plugin update replaces these files. `--ensure` puts a missing block back. If it cannot, it replaces the file with one
@@ -66,6 +67,13 @@ function parsedRecords(text) {
   }
   return out;
 }
+// The plugin's older "legacy" format sends plain text with the tool calls left out, so a session that read patient mail
+// would look ordinary. Only the transcript itself, one JSON record a line, can be checked.
+function isTranscript(text) {
+  return text.split('\n').filter((l) => l.trim()).every((l) => {
+    try { const r = JSON.parse(l); return Boolean(r) && typeof r === 'object' && !Array.isArray(r); } catch { return false; }
+  });
+}
 function mustRefuse(value, spec) {
   const reasons = checkObjectPatientData(value, { tier: CORE_FILTER_TIER, spec }).reasons;
   return reasons.some((r) => !MASKABLE.has(r));
@@ -76,6 +84,7 @@ export function guardJsonBody(text, spec = loadPatientSpec()) {
   let body;
   try { body = JSON.parse(text); } catch { throw refused('unreadable body'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw refused('unknown body');
+  if (body.content !== undefined && (typeof body.content !== 'string' || !isTranscript(body.content))) throw refused('not a transcript');
   const records = typeof body.content === 'string' ? parsedRecords(body.content) : [];
   if (mustRefuse(body, spec) || records.some((r) => mustRefuse(r, spec))) throw refused('patient filter');
   if (usesPatientTool(records)) throw refused('this session used patient mail or records');
