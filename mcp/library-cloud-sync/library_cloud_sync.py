@@ -841,6 +841,10 @@ def compute_label_sha(record: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
+def _has_bucket_3(buckets: set[str]) -> bool:
+    return any((m := _TIER.match(b.strip().upper())) and m.group(1) == "3" for b in buckets)
+
+
 def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[str, str], cur_label_sha: str) -> bool:
     """True when an already-synced item carries a stored label hash or screening value that differs from current labels."""
     for it in prev_entries:
@@ -911,11 +915,11 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             prev_entries = (prev_by_origin or {}).get(did, [])
             if did in hold_ids and did not in excluded_ids:  # josh holds it as it is: not sent, not removed (an exclusion still wins)
                 report.skip("held_by_josh", Path(did))
-                # Still inspect current labels so held docs that become B3 / phi-flagged / relabelled are FLAGGED, never deleted.
+                # Still inspect current labels so held docs that become B3 / phi-flagged / conflicting / relabelled are FLAGGED, never deleted.
                 if prev_entries:
                     buckets_h, phis_h = labels.get(did, (set(), []))
-                    resolved_h, _ = resolve_label_conflict(buckets_h)
-                    rec_h: dict[str, Any] = {"buckets": sorted(resolved_h), "phi_flags": list(phis_h), "doc_id": did}
+                    has_b3_h = _has_bucket_3(buckets_h)
+                    rec_h: dict[str, Any] = {"buckets": sorted(buckets_h), "phi_flags": list(phis_h), "doc_id": did}
                     def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
                         ok_, why_ = may_publish(rec_h, rte, gr, approvals)
                         if ok_:
@@ -927,7 +931,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                     hard_ok_h, hard_why_h = check_h(route if route in ROUTES else "private", True)
                     flag_reason = ""
                     if not hard_ok_h:
-                        flag_reason = hard_why_h
+                        flag_reason = "catalogue_bucket_not_allowed:BUCKET_3" if has_b3_h else hard_why_h
                     else:
                         if ok_h and why_h == "owner_approved":
                             rec_h["owner_approved"] = True
@@ -950,10 +954,9 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 report.guarded_origins.add(did)
                 return False
             buckets, phis = labels.get(did, (set(), []))
-            resolved, was_conflict = resolve_label_conflict(buckets)
-            if was_conflict:
-                report.label_conflicts_resolved += 1
-            record = {"buckets": sorted(resolved), "phi_flags": list(phis), "doc_id": did}
+            has_b3 = _has_bucket_3(buckets)
+            # Pass original labels (never collapsed) so conflicting B1+B2 documents are refused as ambiguous.
+            record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)
                 if ok_:  # the config's allowed_buckets can only narrow what may_publish admits (also in the hard check, A4)
@@ -970,7 +973,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 record["owner_approved"] = True
             if not ok:
                 if not hard_ok:
-                    why = hard_why
+                    why = "catalogue_bucket_not_allowed:BUCKET_3" if has_b3 else hard_why
                 report.skip(why, Path(did))
                 if why in ("route_unknown", "no_current_grant"):  # a missing grant holds uploads; it deletes nothing
                     pass
@@ -979,10 +982,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                         report.label_changes_detected += 1
                     if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
                         report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
-                    elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3"):
-                        report.refused_origins.add(did)  # explicit B3: removed at once, never held back by a guard
+                    elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3") or has_b3:
+                        report.refused_origins.add(did)  # explicit B3 (alone or conflicting): removed at once, never held back by a guard
                     else:
-                        report.guarded_origins.add(did)  # missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                        report.guarded_origins.add(did)  # ambiguous, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
             report.label_shas[did] = compute_label_sha(record)

@@ -1000,7 +1000,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
-    def test_label_conflict_takes_the_stricter_label_never_downgrades(self):
+    def test_label_conflict_refused_as_ambiguous_and_b3_stays_immediate(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
         self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
                              ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
@@ -1009,14 +1009,15 @@ class SyncTests(unittest.TestCase):
             {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
             {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
         state, r = self.run_sync(apply=True)
-        # d2 (B1 vs B2) is resolved to B2, which the config's allowed_buckets (B1 only) then refuses: never sent as B1.
+        # Original labels go straight to may_publish(): d2 (B1 vs B2) and d4 (B1 vs junk) are refused as ambiguous; d3 stays B3.
         self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3; d4 has an unknown label and stays refused
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_2_X"), 1)  # d2 refused as the stricter B2
+        self.assertEqual(r.label_conflicts_resolved, 0)
         self.assertNotIn("d2", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 2)  # d2 and d4
         self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
-        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
+        self.assertIn("d3", r.refused_origins)
+        self.assertIn("d2", r.guarded_origins)
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 0)
 
     def test_resolve_label_conflict_helper(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
@@ -1625,6 +1626,45 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         _, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
         self.assertEqual((r.label_changes_detected, r.uploaded, r.deleted), (0, 0, 0))
         self.assertEqual(client.uploads, [])
+
+
+    def test_conflicting_b1_b2_catalogue_doc_refused_and_held_conflict_flagged(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
+        # First sync: clean unambiguous B1, B2, and held B2 documents.
+        self.make_catalogue([
+            ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
+            ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
+            ("h_conf", "HeldB2", B2, 0, [CLEAN + "3"]),
+        ])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="private", apply=True)
+        self.assertEqual(len(state["items"]), 3)
+        # Now add conflicting labels via router (same text hashes):
+        # - c_new (new doc with B1 in catalogue + B2 in router) must be REFUSED on upload.
+        # - h_conf (held B2 doc that gains B1 in router) must be FLAGGED, NOT deleted.
+        self.make_catalogue([
+            ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
+            ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
+            ("c_new", "ConflictNew", B1, 0, [CLEAN + "4"]),
+            ("h_conf", "HeldB2", B2, 0, [CLEAN + "3"]),
+        ])
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "c_new", "privacy_bucket": B2, "phi_flags": 0},
+            {"doc_id": "h_conf", "privacy_bucket": B1, "phi_flags": 0},
+        ]}), encoding="utf-8")
+        hold = self.base / "hold-conf.txt"
+        hold.write_text("h_conf\n", encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
+        client = FakeClient()
+        state_after, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
+        self.assertEqual(client.uploads, [])
+        self.assertEqual(client.deletes, [])
+        self.assertNotIn("c_new", r.admissions)
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # c_new refused
+        self.assertEqual(r.held_label_changes, 1)  # h_conf flagged
+        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
+        self.assertEqual(len(state_after["items"]), 3)
 
 
 if __name__ == "__main__":
