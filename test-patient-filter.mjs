@@ -741,4 +741,54 @@ check('core secret filter catches password and other secret keys in serialised J
   }
 });
 
+// Every number here is made up.
+check('core filter catches tax file and Medicare numbers held as JSON keys and object fields', () => {
+  const mustBlock = [
+    "{\"medicare\":\"2123456701\"}",
+    "{\"medicareNumber\":\"2123456701\"}",
+    "{\"tfn\":\"123456782\"}",
+    "{\"taxFileNumber\":\"123 456 782\"}",
+    "{\"tax_file_number\": 123456782}",
+    "{\"medicare_no\":\"2123 45670 1\"}",
+    "{\"medicareCardNumber\":\"2123456701\"}",
+    "{\\\"tfn\\\":\\\"123456782\\\"}",
+    "{'medicare': '2123456701'}",
+  ];
+  const mustPass = [
+    "{\"id\":\"123456782\"}",
+    "{\"run_id\":2123456701}",
+    "{\"medicare\":true}",
+    "{\"medicareItem\":\"80010\"}",
+    "{\"medicare_item_count\":2123456701}",
+    "{\"tfn\":null}",
+    "{\"tfn_valid\":123456782}",
+    "{\"has_tfn\":123456782}",
+    "{\"medicareUrl\":\"2123456701\"}",
+    "{\"medicare\":\"https://x/2123456701\"}",
+    "{\"tfn\":\"redacted\"}",
+    "{\"tfn\":\"123\"}",
+    "{\"medicare_rebate\":\"2123.45\"}",
+    "{\"job\":\"2123456701\",\"note\":\"medicare rebate query\"}",
+    "{\"phone\":\"0412345678\"}",
+    "{\"tfn\":\"123456782-abc\"}",
+    "{\"medicare_batch\":\"2123456701\"}",
+    "{\"clinical\":\"Medicare item 291 needs a GP referral\"}",
+  ];
+  for (const text of mustBlock) {
+    for (const tier of ['paperclip_write', 'store_send']) {
+      assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+    }
+    assert.ok(!/\d{6,}/.test(redactPatientData(text, { tier: 'paperclip_write' }).text), `must mask ${text}`);
+  }
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+  for (const value of [{ tfn: '123456782' }, { taxFileNumber: 123456782 }, { medicare: '2123456701' }, { medicareCardNumber: '2123456701' }, { a: [{ medicare_no: '2123 45670 1' }] }]) {
+    assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, true, `must block ${JSON.stringify(value)}`);
+  }
+  for (const value of [{ tfn: null }, { tfn: 'redacted' }, { id: 123456782 }, { medicareItem: '80010' }, { medicare: true }]) {
+    assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, false, `must pass ${JSON.stringify(value)}`);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

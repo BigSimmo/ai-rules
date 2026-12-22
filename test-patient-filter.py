@@ -765,6 +765,50 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
             self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
 
+    def test_core_filter_catches_tax_and_medicare_numbers_in_json(self):
+        # Every number here is made up.
+        must_block = [
+            '{"medicare":"2123456701"}',
+            '{"medicareNumber":"2123456701"}',
+            '{"tfn":"123456782"}',
+            '{"taxFileNumber":"123 456 782"}',
+            '{"tax_file_number": 123456782}',
+            '{"medicare_no":"2123 45670 1"}',
+            '{"medicareCardNumber":"2123456701"}',
+            '{\\"tfn\\":\\"123456782\\"}',
+            "{'medicare': '2123456701'}",
+        ]
+        must_pass = [
+            '{"id":"123456782"}',
+            '{"run_id":2123456701}',
+            '{"medicare":true}',
+            '{"medicareItem":"80010"}',
+            '{"medicare_item_count":2123456701}',
+            '{"tfn":null}',
+            '{"tfn_valid":123456782}',
+            '{"has_tfn":123456782}',
+            '{"medicareUrl":"2123456701"}',
+            '{"medicare":"https://x/2123456701"}',
+            '{"tfn":"redacted"}',
+            '{"tfn":"123"}',
+            '{"medicare_rebate":"2123.45"}',
+            '{"job":"2123456701","note":"medicare rebate query"}',
+            '{"phone":"0412345678"}',
+            '{"tfn":"123456782-abc"}',
+            '{"medicare_batch":"2123456701"}',
+            '{"clinical":"Medicare item 291 needs a GP referral"}',
+        ]
+        for text in must_block:
+            for tier in ('paperclip_write', 'store_send'):
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+        for text in must_pass:
+            self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
+        for value in ({'tfn': '123456782'}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
+                      {'medicareCardNumber': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
+            self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+        for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'medicare': True}):
+            self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+
     def test_proximity_spans_match_the_pairwise_rule(self):
         import random
         rng = random.Random(7)
