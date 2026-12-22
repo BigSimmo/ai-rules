@@ -80,8 +80,8 @@ if (a[0] === 'whoami') { if (sc.whoami_signed_out) { process.stderr.write('[ERRO
 if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
-if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); if (sc.save_new) { const nid = 'n'.repeat(26); const v = a[a.indexOf('--vault') + 1]; if (!sc.create_loses) sc.details[nid] = { ...tpl, id: nid, version: 1, ...(sc.new_site ? { urls: [{ href: sc.new_site }] } : {}) }; (sc.items[v] ||= []).push({ id: nid, title: tpl.title, category: tpl.category, vault: { id: v } }); if (sc.fail_last) sc.fail_get = true; if (sc.rotate) { const o = sc.details[sc.rotate]; o.version += 1; o.fields[1].value = 'rotated-by-someone'; } fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); out({ id: nid }); } out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
-if (a[0] === 'item' && a[1] === 'edit') { const input = fs.fstatSync(0).isCharacterDevice() ? '' : fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); if (!sc.edit_ignored) { const was = sc.details[a[2]].version ?? 1; const d = input ? JSON.parse(input) : sc.details[a[2]]; d.version = was + 1 + (sc.other_writer ?? 0); for (const x of a.slice(3)) { const m = /^([^-=][^=]*?)(\\[text\\])?=(.*)$/s.exec(x); if (m) { const l = m[1].split('.').pop(); const f = d.fields.find(f => f.label === l); if (f) f.value = m[3]; else d.fields.push({ id: 'new' + d.fields.length, label: l, type: 'STRING', value: m[3] }); } if (x.startsWith('--title=')) { d.title = x.slice(8); for (const l of Object.values(sc.items)) for (const it of l) if (it.id === a[2]) it.title = d.title; } if (x.startsWith('--tags=')) d.tags = x.slice(7).split(',').filter(Boolean); } if (a.some(x => x.startsWith('--generate-password'))) d.fields.find(f => f.id === 'password').value = 'GENERATED-SECRET'; sc.details[a[2]] = d; fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); } out({ id: a[2], fields: [{ id: 'password', value: 'ECHOED-SECRET' }] }); }
+if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); if (sc.save_new) { const nid = 'n'.repeat(26); const v = a[a.indexOf('--vault') + 1]; if (!sc.create_loses) { if (a.some(x => x.startsWith('--generate-password'))) tpl.fields.push({ id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: sc.same_password ? 'old-password' : 'GENERATED-SECRET' }); const made = { ...tpl, id: nid, version: 1, ...sc.new_top }; if (sc.new_field) made.fields[0] = { ...made.fields[0], ...sc.new_field }; if (sc.extra_field) made.fields.push(sc.extra_field); sc.details[nid] = made; } (sc.items[v] ||= []).push({ id: nid, title: tpl.title, category: tpl.category, vault: { id: v } }); if (sc.swap_file) { fs.rmSync(sc.swap_file); fs.writeFileSync(sc.swap_file, 'someone-elses-file'); } if (sc.fail_last) sc.fail_get = true; if (sc.rotate) { const o = sc.details[sc.rotate]; o.version += 1; o.fields[1].value = 'rotated-by-someone'; } fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); out({ id: nid }); } out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
+if (a[0] === 'item' && a[1] === 'edit') { fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a }) + '\\n'); out({ id: a[2] }); } // nothing should ever get here
 if (a[0] === 'item' && a[1] === 'get') { if (sc.fail_get && a[2] !== 'n'.repeat(26)) { process.stderr.write('timeout'); process.exit(1); } const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
 process.stderr.write('[ERROR] unknown command'); process.exit(1);
 `);
@@ -748,8 +748,7 @@ function updateScenario() {
   sc.details[id('a')] = { id: id('a'), title: 'OpenAI key', version: 4, category: 'API_CREDENTIAL', vault: { id: API.id }, updated_at: '2026-12-01T00:00:00Z',
     fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: 'old-credential-value' }, { id: 'x1', label: 'client secret', type: 'CONCEALED', value: 'old-client-secret' }] };
   sc.details[id('w')] = { id: id('w'), title: 'Example login', version: 7, category: 'LOGIN', vault: { id: WEB.id }, urls: [{ primary: true, href: 'https://example.com/login' }],
-    fields: [{ id: 'username', purpose: 'USERNAME', label: 'username', type: 'STRING', value: 'old' }, { id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: 'old-password' },
-      { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' }] };
+    fields: [{ id: 'username', purpose: 'USERNAME', label: 'username', type: 'STRING', value: 'old' }, { id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: 'old-password' }] };
   return sc;
 }
 
@@ -772,57 +771,48 @@ test('update: a rotated key goes into a new item beside the old one, which is ne
   assert.match((await v.update({ vault: 'api-keys', item: id('a'), secret_file: f })).title, /^OpenAI key \(new (?!2026-01-01)[\d-]+ [\d:]+\)$/);
 });
 
-test('update: plain login changes and generate send no template, so a passkey is left alone', { skip: !posix }, async () => {
-  const { v, m } = vaultWith(updateScenario());
-  await v.update({ vault: 'browser-logins', item: id('w'), username: 'new', tags: ['a', 'b'] });
-  await v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true });
-  for (const label of ['-v', 'a.b', 'a=b', 'a[b]']) await refuses(v.update({ vault: 'browser-logins', item: id('w'), fields: [{ label, value: 'x' }] }), /label/);
-  const [a, b] = m.edits();
-  assert.equal(a.input, ''); assert.ok(['username=new', '--tags=a,b'].every(x => a.argv.includes(x)));
-  assert.equal(b.input, ''); assert.ok(b.argv.some(x => x.startsWith('--generate-password')));
-});
-
-test('update: a secret_file value never goes into an existing login', { skip: !posix }, async () => {
-  const { v, m } = vaultWith(updateScenario());
-  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
-  const web = { vault: 'browser-logins', item: 'Example login' };
-  await refuses(v.update({ ...web, secret_file: f }), /passkey/); await refuses(v.update({ ...web, fields: [{ label: 'pin', secret_file: f }] }), /passkey/);
-  assert.equal(m.edits().length, 0); assert.ok(existsSync(f));
-});
-
-test('update: plain changes to any item name only what they change, so a rotation in between survives', { skip: !posix }, async () => {
+test('update: username, tags, fields and a generated password all go into a new item; nothing is edited in place', { skip: !posix }, async () => {
   const sc = updateScenario();
   sc.details[id('a')].fields.push({ id: 'x2', label: 'region', type: 'STRING', value: 'old', section: { id: 's', label: 'Extra' } });
   const { v, m } = vaultWith(sc);
   await v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'], fields: [{ label: 'region', value: 'au' }, { label: 'owner', value: 'me' }] });
-  const [e] = m.edits();
-  assert.equal(e.input, ''); assert.ok(['Extra.region=au', 'owner[text]=me', '--tags=x'].every(x => e.argv.includes(x))); assert.ok(!JSON.stringify(e.argv).includes('old-'));
+  m.update(s => {
+    const made = s.details[NEW_ID]; assert.deepEqual(made.tags, ['x']);
+    assert.deepEqual(made.fields.map(f => f.value), ['old-credential-value', 'old-client-secret', 'au', 'me']); assert.equal(made.fields[2].section.label, 'Extra');
+    assert.equal(s.details[id('a')].fields[2].value, 'old');
+  });
+  const r = await v.update({ vault: 'browser-logins', item: 'Example login', username: 'new', generate_password: true });
+  assert.deepEqual(r.changed, ['username', 'password']); assert.match(r.note, /passkey/); assert.equal(r.secret_file_deleted, undefined);
+  m.update(s => { assert.equal(s.details[NEW_ID].fields[0].value, 'new'); assert.equal(s.details[id('w')].fields[1].value, 'old-password'); assert.equal(s.details[NEW_ID].urls[0].href, 'https://example.com/login'); });
+  assert.equal(m.edits().length, 0); assert.ok(!/old-|GENERATED/.test(JSON.stringify([r, m.creates().map(c => c.argv)])));
+  assert.ok(!m.creates().at(-1).input.includes('old-password'), 'the old password is not sent when a new one is generated');
 });
 
-test('update: a competing change is reported, and a key replacement never writes to the old item', { skip: !posix }, async () => {
+test('update: a new item that is not exactly what was meant is never reported as done, and secret_file is kept', { skip: !posix }, async () => {
   const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
   const args = { vault: 'api-keys', item: 'OpenAI key', secret_file: f };
+  for (const fault of [{ fail_last: true }, { create_loses: true }, { new_top: { urls: [{ href: 'https://other.example/' }] } }, { new_top: { tags: ['z'] } }, { new_top: { category: 'LOGIN' } },
+    { new_top: { vault: { id: WEB.id } } }, { new_top: { title: 'Other' } }, { new_field: { section: { id: 's', label: 'Moved' } } }, { new_field: { type: 'STRING' } }, { new_field: { value: 'other-value' } },
+    { extra_field: { id: 'credential', label: 'credential', type: 'CONCEALED', value: 'second-value' } }]) {
+    const { v, m } = vaultWith({ ...updateScenario(), ...fault });
+    await assert.rejects(v.update(args), e => /could not be confirmed.*old item was not changed/.test(e.message) && e.message.includes(NEW_ID), JSON.stringify(fault));
+    assert.equal(m.edits().length, 0); assert.ok(existsSync(f));
+  }
+  await refuses(vaultWith({ ...updateScenario(), same_password: true }).v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /could not be confirmed/);
   const { v, m } = vaultWith({ ...updateScenario(), rotate: id('a') });
   await assert.rejects(v.update(args), e => /same moment/.test(e.message) && e.message.includes(id('a')) && e.message.includes(NEW_ID));
-  m.update(s => { assert.equal(s.details[id('a')].title, 'OpenAI key'); assert.equal(s.details[id('a')].fields[1].value, 'rotated-by-someone'); });
-  for (const fault of [{ fail_last: true }, { create_loses: true }, { new_site: 'https://other.example/' }]) {
-    const lost = vaultWith({ ...updateScenario(), ...fault });
-    await refuses(lost.v.update(args), /could not be confirmed.*did not change the old item/); assert.equal(lost.m.edits().length, 0);
-  }
-  assert.equal(m.edits().length, 0); assert.ok(existsSync(f));
-  // A plain change or a generated password edits in place, so a second writer shows as an extra version.
-  const generate = { vault: 'browser-logins', item: 'Example login', generate_password: true };
-  await refuses(vaultWith({ ...updateScenario(), other_writer: 1 }).v.update(generate), /same moment/);
-  await refuses(vaultWith({ ...updateScenario(), other_writer: 1 }).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /same moment/);
-  const sc = updateScenario(); delete sc.details[id('a')].version; delete sc.details[id('w')].version;
-  await refuses(vaultWith(sc).v.update(args), /version/); await refuses(vaultWith(sc).v.update(generate), /version/);
+  m.update(s => assert.equal(s.details[id('a')].fields[1].value, 'rotated-by-someone')); assert.ok(existsSync(f));
+  const sc = updateScenario(); delete sc.details[id('a')].version;
+  await refuses(vaultWith(sc).v.update(args), /version/);
+  const otp = updateScenario(); otp.details[id('w')].fields.push({ id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' });
+  await refuses(vaultWith(otp).v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /one-time code/);
 });
 
-test('update: after a failed edit the next list is fresh, because op may still have made the change', { skip: !posix }, async () => {
-  const { v, m } = vaultWith({ ...updateScenario(), fail: { on: 'item edit', stderr: 'timeout' } });
-  await refuses(v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /may still have been made/);
-  m.update(s => { s.items[WEB.id].find(i => i.id === id('w')).title = 'Changed since'; });
-  assert.ok((await v.list({ vault: 'browser-logins' })).items.some(i => i.title === 'Changed since'));
+test('update: only the file that was read is deleted, never one put in its place', { skip: !posix }, async () => {
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
+  const { v } = vaultWith({ ...updateScenario(), swap_file: f });
+  const r = await v.update({ vault: 'api-keys', item: 'OpenAI key', secret_file: f });
+  assert.equal(r.updated, true); assert.equal(r.secret_file_deleted, false); assert.equal(readFileSync(f, 'utf8'), 'someone-elses-file');
 });
 
 test('update: a title that moved to another item is looked up afresh, and a rename in between is refused', { skip: !posix }, async () => {
@@ -838,9 +828,9 @@ test('update: a title that moved to another item is looked up afresh, and a rena
 test('update checks a top-level website too, and op messages are withheld on value-bearing calls', { skip: !posix }, async () => {
   const sc = updateScenario(); sc.details[id('a')].url = 'https://www.commbank.com.au/';
   await refuses(vaultWith(sc).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /sensitive site/);
-  for (const on of ['item get', 'item edit']) {
+  for (const [on, re] of [['item get', /withheld/], ['item create', /could not be confirmed/]]) {
     const bad = updateScenario(); bad.fail = { on, stderr: 'bad value: abc' };
-    await assert.rejects(vaultWith(bad).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), e => /withheld/.test(e.message) && !e.message.includes('abc'));
+    await assert.rejects(vaultWith(bad).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), e => re.test(e.message) && !e.message.includes('abc'));
   }
 });
 
@@ -875,21 +865,17 @@ test('update refuses commas in tags, odd or mixed generate, and hidden key mater
   const web = { vault: 'browser-logins', item: 'Example login' }, api = { vault: 'api-keys', tags: ['x'] };
   for (const [args, re] of [
     [{ ...web, tags: ['a,b'] }, /no comma/], [{ ...web, username: 'n', generate_password: 'true' }, /true or false/],
-    [{ ...web, username: 'n', generate_password: true }, /only change/],
     [{ ...api, item: 'Key file' }, /never change it/], [{ ...api, item: 'PAPERCLIP_BACKUPS' }, /never change it/], [{ ...api, item: 'Site codes' }, /never change it/],
   ]) await refuses(v.update(args), re);
   assert.equal(m.edits().length, 0);
 });
 
-test('update reports an unconfirmed change, and scrubs note text from op errors', { skip: !posix }, async () => {
-  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
-  const lost = vaultWith({ ...updateScenario(), edit_ignored: true });
-  await refuses(lost.v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /could not be confirmed/);
-  await refuses(vaultWith({ ...updateScenario(), version: '2.20.0' }).v.update({ vault: 'api-keys', item: 'OpenAI key', secret_file: f }), /needs op/);
-  const sc = updateScenario(); sc.fail = { on: 'item edit', stderr: 'bad template: old-note-text' };
+test('update needs a recent op, and scrubs note text from op errors', { skip: !posix }, async () => {
+  await refuses(vaultWith({ ...updateScenario(), version: '2.20.0' }).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['t'] }), /needs op/);
+  const sc = updateScenario(); sc.fail = { on: 'item create', stderr: 'bad template: old-note-text' };
   sc.items[API.id].push({ id: id('m'), title: 'Note', category: 'SECURE_NOTE', vault: { id: API.id } });
   sc.details[id('m')] = { id: id('m'), title: 'Note', version: 1, category: 'SECURE_NOTE', vault: { id: API.id }, fields: [{ id: 'notesPlain', label: 'notesPlain', type: 'STRING', value: 'old-note-text' }] };
-  await assert.rejects(vaultWith(sc).v.update({ vault: 'api-keys', item: 'Note', tags: ['t'] }), e => !e.message.includes('old-note-text'));
+  await assert.rejects(vaultWith(sc).v.update({ vault: 'api-keys', item: 'Note', tags: ['t'] }), e => /could not be confirmed/.test(e.message) && !e.message.includes('old-note-text'));
 });
 
 test('secret_file outside the temporary folder is refused and left alone', { skip: !posix }, async () => {
