@@ -83,6 +83,15 @@ async function ensureSupermemoryPatientFilter() {
   }
 }
 
+// The same for the Codex plugin's hooks. A file that cannot be guarded is switched off, so saving stops rather than leaks.
+async function ensureCodexMemoryGuard() {
+  try {
+    const { ensure, isSafe } = await import("./scripts/codex-supermemory-guard.mjs");
+    if (isSafe(ensure())) return "";
+  } catch { /* reported below */ }
+  return "WARNING (patient filter): the filter in front of automatic Codex memory could not be put back, so text from this session may be saved unfiltered. Tell Josh now, and run node scripts/codex-supermemory-guard.mjs --off in ai-rules.";
+}
+
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
   // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
@@ -266,7 +275,7 @@ async function main() {
   }
   // Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch, so it is
   // put back before this session's first capture. Done before the banner modules load; advisory, never stops a session.
-  const patientFilterNote = target === "session" && hostName === "claude" ? await ensureSupermemoryPatientFilter() : "";
+  const patientFilterNote = target !== "session" ? "" : hostName === "claude" ? await ensureSupermemoryPatientFilter() : await ensureCodexMemoryGuard();
   const { ownershipContext, wardContext } = await host();
   if (target === "session") {
     const context = [patientFilterNote, ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");
