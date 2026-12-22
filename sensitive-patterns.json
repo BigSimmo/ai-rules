@@ -17,7 +17,7 @@
     "s1a_umrn_slot": {
       "s1a_calibrated": true,
       "notes": "S1a-calibrated WA Health WebPAS UMRN format (1 letter + 7 digits, case-insensitive on prefix/letter, plus labelled UMRN/MRN/URN 6-8 digits) paired with patient-name rule within 240 chars. Zero blanket WA Health / health.wa.gov.au / MHA blocks.",
-      "umrn_regex": "\\b(?:UMRN\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b)|(?<![0-9A-Za-z]-)[A-Z](?:[ \\t\\u00a0\\u2010-\\u2013-]{1,3}(?!\\d[ \\t\\u00a0\\u2010-\\u2013-]\\d{3}[ \\t\\u00a0\\u2010-\\u2013-]\\d{3}\\b)\\d(?:[ \\t\\u00a0\\u2010-\\u2013-]?\\d){6}|\\d{3}[ \\t\\u00a0\\u2010-\\u2013-]\\d{4})\\b(?![ \\t\\u00a0\\u2010-\\u2013-]?\\d|-[0-9A-Fa-f]{4}))",
+      "umrn_regex": "\\b(?:UMRN\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b)|(?<![0-9A-Za-z]-)(?!S-1-\\d{1,2}-)[A-Z](?:[ \\t\\u00a0\\u2010-\\u2013-]{1,3}(?!\\d[ \\t\\u00a0\\u2010-\\u2013-]\\d{3}[ \\t\\u00a0\\u2010-\\u2013-]\\d{3}\\b)\\d(?:[ \\t\\u00a0\\u2010-\\u2013-]?\\d){6}|\\d{3}[ \\t\\u00a0\\u2010-\\u2013-]\\d{4})\\b(?![ \\t\\u00a0\\u2010-\\u2013-]?\\d|-[0-9A-Fa-f]{4}))",
       "umrn_flags": "i",
       "labelled_umrn_regex": "\\b(?:UMRN|MRN|URN)\\s*(?:(?:no\\.?|number|#)\\s*)?(?:[:#-]\\s*)?(?:[A-Z][ \\t\\u00a0\\u2010-\\u2013-]{0,3})?(?!\\d{4}[ \\t\\u00a0\\u2010-\\u2013-]\\d{2}[ \\t\\u00a0\\u2010-\\u2013-]\\d{2}\\b)\\d(?:[ \\t\\u00a0\\u2010-\\u2013-]?\\d){5,7}\\b",
       "labelled_umrn_flags": "i",

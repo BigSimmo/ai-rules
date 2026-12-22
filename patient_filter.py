@@ -30,7 +30,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)|(?<![0-9A-Za-z]-)[A-Z](?:[ \t\u00a0\u2010-\u2013-]{1,3}(?!\d[ \t\u00a0\u2010-\u2013-]\d{3}[ \t\u00a0\u2010-\u2013-]\d{3}\b)\d(?:[ \t\u00a0\u2010-\u2013-]?\d){6}|\d{3}[ \t\u00a0\u2010-\u2013-]\d{4})\b(?![ \t\u00a0\u2010-\u2013-]?\d|-[0-9A-Fa-f]{4}))',
+        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)|(?<![0-9A-Za-z]-)(?!S-1-\d{1,2}-)[A-Z](?:[ \t\u00a0\u2010-\u2013-]{1,3}(?!\d[ \t\u00a0\u2010-\u2013-]\d{3}[ \t\u00a0\u2010-\u2013-]\d{3}\b)\d(?:[ \t\u00a0\u2010-\u2013-]?\d){6}|\d{3}[ \t\u00a0\u2010-\u2013-]\d{4})\b(?![ \t\u00a0\u2010-\u2013-]?\d|-[0-9A-Fa-f]{4}))',
         'umrn_flags': 'i',
         'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?(?:[A-Z][ \t\u00a0\u2010-\u2013-]{0,3})?(?!\d{4}[ \t\u00a0\u2010-\u2013-]\d{2}[ \t\u00a0\u2010-\u2013-]\d{2}\b)\d(?:[ \t\u00a0\u2010-\u2013-]?\d){5,7}\b',
         'labelled_umrn_flags': 'i',
@@ -488,12 +488,12 @@ _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 # only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
-# both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
+# be the same kind, and both plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
 # when any item is such a number, so masking it leaves nothing behind.
-_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*\[[^\[\]{}]+""", re.I | _A)
-_CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*\[[^\[\]{}]+""", re.I | _A)
+_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')\s*:\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')\s*:\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')\s*:\s*\[""", re.I | _A)
+_CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')\s*:\s*\[""", re.I | _A)
 _CORE_TFN_ITEM_RE = re.compile(r"""[\[,]\s*(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,]\s*(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
@@ -568,6 +568,43 @@ def _luhn_ok(digits: str) -> bool:
         total += d
         dbl = not dbl
     return len(digits) >= 13 and total % 10 == 0
+
+
+# Where a JSON list ends: at the first bracket or brace outside a quoted string. A string closes at the same kind of
+# quote at the same level of escaping. One with no end (a stray apostrophe in prose), or a very long one, is not
+# treated as a string, so the list then ends at the first bracket or brace of any kind.
+_CORE_LIST_TOKEN_RE = re.compile(r"""(\\*)(["'])|[\[\]{}]""")
+_CORE_LIST_STRING_MAX = 10000
+
+
+def _json_list_end(text: str, start: int) -> int:
+    quote = ''
+    level = opened = 0
+    first_bracket = -1
+    for m in _CORE_LIST_TOKEN_RE.finditer(text, start):
+        if quote and m.start() - opened > _CORE_LIST_STRING_MAX:
+            break
+        if not m.group(2):
+            if not quote:
+                return m.start()
+            if first_bracket < 0:
+                first_bracket = m.start()
+        elif not quote:
+            quote, level, opened, first_bracket = m.group(2), len(m.group(1)), m.start(), -1
+        elif m.group(2) == quote and len(m.group(1)) % (2 * (level + 1)) == level:
+            quote = ''
+    return first_bracket if quote and first_bracket >= 0 else len(text)
+
+
+def _json_list_spans(key_re: re.Pattern[str], item_re: re.Pattern[str], text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    m = key_re.search(text)
+    while m:
+        end = _json_list_end(text, m.end())
+        if item_re.search(text[m.end() - 1:end]):
+            out.append((m.start(), end))
+        m = key_re.search(text, end)
+    return out
 
 
 def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list[tuple[int, int]]:
@@ -749,9 +786,9 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
     add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
     add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text)
-        + _match_spans(_CORE_TFN_JSON_LIST_RE, text, lambda m: _CORE_TFN_ITEM_RE.search(m.group(0))))
+        + _json_list_spans(_CORE_TFN_JSON_LIST_RE, _CORE_TFN_ITEM_RE, text))
     add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text) + _match_spans(_CORE_MEDICARE_JSON_RE, text)
-        + _match_spans(_CORE_MEDICARE_JSON_LIST_RE, text, lambda m: _CORE_MEDICARE_ITEM_RE.search(m.group(0))))
+        + _json_list_spans(_CORE_MEDICARE_JSON_LIST_RE, _CORE_MEDICARE_ITEM_RE, text))
     add(CORE_REASONS['passport'], _match_spans(_CORE_PASSPORT_RE, text))
     return out
 
