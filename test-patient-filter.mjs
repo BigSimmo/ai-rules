@@ -741,4 +741,161 @@ check('core secret filter catches password and other secret keys in serialised J
   }
 });
 
+// Every name and number here is made up.
+check('a UMRN typed with a space or hyphen beside a name is masked; dates, phones and other ids pass', () => {
+  const mustBlock = [
+    "Jane Citizen UMRN A 1234567",
+    "Jane Citizen UMRN A-1234567",
+    "Jane Citizen, A 1234567",
+    "Jane Citizen, A-1234567",
+    "Jane Citizen UMRN A123 4567",
+    "Jane Citizen UMRN A123-4567",
+    "Jane Citizen A123-4567",
+    "Jane Citizen A123 4567",
+    "Jane Citizen UMRN 123 4567",
+    "Jane Citizen UMRN 123-4567",
+    "Jane Citizen MRN: 12 34 567",
+    "Patient: Jane Citizen (A 1234567) reviewed",
+    "Jane Citizen UMRN: A\u00a01234567",
+    "Jane Citizen UMRN A\u20111234567",
+    "A-1234567 Jane Citizen",
+    "Re Jane Citizen\nUMRN A 123 4567",
+    "Jane Citizen UMRN 1234567",
+    "Jane Citizen A1234567",
+    "Jane Citizen A - 1234567",
+    "Jane Citizen A-123-4567",
+    "Jane Citizen A 1234 567",
+    "Jane Citizen A 12 34 567",
+    "Jane Citizen A 1 2 3 4 5 6 7",
+    "Jane Citizen UMRN A-123-4567",
+    "Jane Citizen MRN: 12 34 56 78",
+    "Jane Citizen URN no. 123 4567",
+    "Jane Citizen UMRN 123 - 4567",
+    '{"patient_name":"Jane Citizen","umrn":"a1234567"}',
+    '{"patient_name":"Jane Citizen","mrn": 1234567}',
+    '{\\"patient_name\\":\\"Jane Citizen\\",\\"umrn\\":\\"a1234567\\"}',
+    "Jane Citizen UMRN A\u2009123\u20094567",
+  ];
+  const mustPass = [
+    "Jane Citizen phone 9224 1234",
+    "Jane Citizen T 9224 1234",
+    "Jane Citizen M 0412 345 678",
+    "Jane Citizen on 2026-12-22",
+    "Jane Citizen MRN reviewed 2026-12-22",
+    "Jane Citizen UMRN 2026-12-22",
+    "Jane Citizen UMRN 2026 - 12 - 22",
+    "Smith J 2019 234 Lancet",
+    "Jane Citizen 3f2a1b4c-b123-4567-8abc-1234567890ab",
+    "Jane Citizen vitamin B 12 dose 100 mg",
+    "Jane Citizen Form 1A 2026",
+    "UMRN A 1234567",
+    "A-1234567 is a made up id",
+    "Jane Citizen took lithium 450 mg at 8 am",
+    "Jane Citizen Section A 100-200",
+    "Plan B 2025-2026 Jane Citizen",
+    "Jane Citizen PR 1234",
+    "Jane Citizen paid a 1 200 000 grant",
+    "Jane Citizen Q4 2026-27 roster",
+    "Jane Citizen B 2026-12-22",
+    "Jane Citizen order AB 1234567",
+    "Jane Citizen A1234567890",
+    "Jane Citizen ref 550e8400-e29b-41d4-a716-446655440000",
+    "Jane Citizen INV-M1670-032",
+    "Jane Citizen account S-1-5-32-544",
+    "Jane Citizen account S-1-5-80-3139",
+    "Perth WA 6000 Jane Citizen ph 08 9224 1234",
+    "Jane Citizen ICD F 32.1, F 33.2",
+    '{"name":"Jane Citizen","umrn":"2026-12-22"}',
+    '{"name":"Jane Citizen","mrn":null,"pages":1234567}',
+  ];
+  for (const tier of ['paperclip_write', 'store_send']) {
+    for (const text of mustBlock) {
+      assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+      assert.ok(!/\d{4,}/.test(redactPatientData(text, { tier }).text), `must mask ${text} on ${tier}`);
+    }
+    for (const text of mustPass) assert.equal(checkPatientData(text, { tier }).blocked, false, `must pass ${text} on ${tier}`);
+  }
+  const split = redactObjectPatientData({ name: 'Jane Citizen', mrn: 'A123 4567', note: 'lithium level' });
+  assert.doesNotMatch(JSON.stringify(split), /123|4567/);
+});
+
+// Every number here is made up.
+check('core filter catches tax file and Medicare numbers held as JSON keys and object fields', () => {
+  const mustBlock = [
+    "{\"medicare\":\"2123456701\"}",
+    "{\"medicareNumber\":\"2123456701\"}",
+    "{\"tfn\":\"123456782\"}",
+    "{\"tfn\":\" 123456782\"}",
+    "{\"tfn\":[\"123456782\",\"987654321\"]}",
+    "{\"tfn\":[null, 123456782]}",
+    '{"tfn":[{"n":1},"987654321"]}',
+    '{"medicare":[["n/a"],["2123456701"]]}',
+    '{"tfn":"\u202f123456782"}',
+    "{\"tfn\":[\"123456782\",\"[unknown]\",\"987654321\"]}",
+    "{\"tfn\":[\"[unknown]\",\"987654321\"]}",
+    "{\"medicare\":[\"{none}\",\"2123456701\"]}",
+    "{\\\"tfn\\\":[\\\"[unknown]\\\",\\\"987654321\\\"]}",
+    "{\"tfn\":[\"a \\\"]\\\" b\",\"987654321\"]}",
+    "{\"tfn\":[\"it's [x]\",\"987654321\"]}",
+    "{'tfn':['[x]','987654321']}",
+    "{\"tfn\":['open, 987654321 [x]",
+    "{\"medicare\":[\"n/a\",\"2123456701\",\"3123456701\"]}",
+    "{\"tfn\":\"\u00a0123456782\"}",
+    "{\"medicare\": [ \"2123456701\" ]}",
+    "{\\\"tfn\\\":[\\\" 123 456 782\\\"]}",
+    "{\"taxFileNumber\":\"123 456 782\"}",
+    "{\"tax_file_number\": 123456782}",
+    "{\"medicare_no\":\"2123 45670 1\"}",
+    "{\"medicareCardNumber\":\"2123456701\"}",
+    "{\\\"tfn\\\":\\\"123456782\\\"}",
+    "{'medicare': '2123456701'}",
+  ];
+  const mustPass = [
+    "{\"id\":\"123456782\"}",
+    "{\"run_id\":2123456701}",
+    "{\"medicare\":true}",
+    "{\"medicareItem\":\"80010\"}",
+    "{\"medicare_item_count\":2123456701}",
+    "{\"tfn\":null}",
+    "{\"tfn_valid\":123456782}",
+    "{\"tfn\":[null,\"redacted\"]}",
+    "{\"tfn\":[],\"id\":123456782}",
+    "{\"medicare\":[80010,80110]}",
+    "{\"note \\\"tfn\":123456782}",
+    "{\"note 'tfn\":123456782}",
+    "{\"note 'medicare\":2123456701}",
+    "{\"note 'tfn\":[\"123456782\"]}",
+    "{\"tfn\":[\"[none]\"],\"id\":[\"123456782\"]}",
+    "{\"note \\\"medicare\":\"2123456701\"}",
+    "{\"has_tfn\":123456782}",
+    "{\"previous tfn\":123456782}",
+    "{\"item.medicare\":2123456701}",
+    "{\"medicareUrl\":\"2123456701\"}",
+    "{\"medicare\":\"https://x/2123456701\"}",
+    "{\"tfn\":\"redacted\"}",
+    "{\"tfn\":\"123\"}",
+    "{\"medicare_rebate\":\"2123.45\"}",
+    "{\"job\":\"2123456701\",\"note\":\"medicare rebate query\"}",
+    "{\"phone\":\"0412345678\"}",
+    "{\"tfn\":\"123456782-abc\"}",
+    "{\"medicare_batch\":\"2123456701\"}",
+    "{\"clinical\":\"Medicare item 291 needs a GP referral\"}",
+  ];
+  for (const text of mustBlock) {
+    for (const tier of ['paperclip_write', 'store_send']) {
+      assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+    }
+    assert.ok(!/\d{6,}/.test(redactPatientData(text, { tier: 'paperclip_write' }).text), `must mask ${text}`);
+  }
+  for (const text of mustPass) {
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
+  }
+  for (const value of [{ tfn: '123456782' }, { tfn: '\u00a0123456782' }, { medicare: ['2123456701'] }, { taxFileNumber: 123456782 }, { medicare: '2123456701' }, { medicareCardNumber: '2123456701' }, { 'medicare-number': '2123456701' }, { 'medicare number': '2123456701' }, { a: [{ medicare_no: '2123 45670 1' }] }]) {
+    assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, true, `must block ${JSON.stringify(value)}`);
+  }
+  for (const value of [{ tfn: null }, { tfn: 'redacted' }, { id: 123456782 }, { medicareItem: '80010' }, { 'item.medicare': 2123456701 }, { medicare: true }]) {
+    assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, false, `must pass ${JSON.stringify(value)}`);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

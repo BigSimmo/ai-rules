@@ -765,6 +765,156 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
             self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
 
+    def test_umrn_typed_with_a_space_or_hyphen_beside_a_name(self):
+        # Every name and number here is made up.
+        must_block = [
+            'Jane Citizen UMRN A 1234567',
+            'Jane Citizen UMRN A-1234567',
+            'Jane Citizen, A 1234567',
+            'Jane Citizen, A-1234567',
+            'Jane Citizen UMRN A123 4567',
+            'Jane Citizen UMRN A123-4567',
+            'Jane Citizen A123-4567',
+            'Jane Citizen A123 4567',
+            'Jane Citizen UMRN 123 4567',
+            'Jane Citizen UMRN 123-4567',
+            'Jane Citizen MRN: 12 34 567',
+            'Patient: Jane Citizen (A 1234567) reviewed',
+            'Jane Citizen UMRN: A\xa01234567',
+            'Jane Citizen UMRN A\u20111234567',
+            'A-1234567 Jane Citizen',
+            'Re Jane Citizen\nUMRN A 123 4567',
+            'Jane Citizen UMRN 1234567',
+            'Jane Citizen A1234567',
+            'Jane Citizen A - 1234567',
+            'Jane Citizen A-123-4567',
+            'Jane Citizen A 1234 567',
+            'Jane Citizen A 12 34 567',
+            'Jane Citizen A 1 2 3 4 5 6 7',
+            'Jane Citizen UMRN A-123-4567',
+            'Jane Citizen MRN: 12 34 56 78',
+            'Jane Citizen URN no. 123 4567',
+            'Jane Citizen UMRN 123 - 4567',
+            '{"patient_name":"Jane Citizen","umrn":"a1234567"}',
+            '{"patient_name":"Jane Citizen","mrn": 1234567}',
+            '{\\"patient_name\\":\\"Jane Citizen\\",\\"umrn\\":\\"a1234567\\"}',
+            'Jane Citizen UMRN A\u2009123\u20094567',
+        ]
+        must_pass = [
+            'Jane Citizen phone 9224 1234',
+            'Jane Citizen T 9224 1234',
+            'Jane Citizen M 0412 345 678',
+            'Jane Citizen on 2026-12-22',
+            'Jane Citizen MRN reviewed 2026-12-22',
+            'Jane Citizen UMRN 2026-12-22',
+            'Jane Citizen UMRN 2026 - 12 - 22',
+            'Smith J 2019 234 Lancet',
+            'Jane Citizen 3f2a1b4c-b123-4567-8abc-1234567890ab',
+            'Jane Citizen vitamin B 12 dose 100 mg',
+            'Jane Citizen Form 1A 2026',
+            'UMRN A 1234567',
+            'A-1234567 is a made up id',
+            'Jane Citizen took lithium 450 mg at 8 am',
+            'Jane Citizen Section A 100-200',
+            'Plan B 2025-2026 Jane Citizen',
+            'Jane Citizen PR 1234',
+            'Jane Citizen paid a 1 200 000 grant',
+            'Jane Citizen Q4 2026-27 roster',
+            'Jane Citizen B 2026-12-22',
+            'Jane Citizen order AB 1234567',
+            'Jane Citizen A1234567890',
+            'Jane Citizen ref 550e8400-e29b-41d4-a716-446655440000',
+            'Jane Citizen INV-M1670-032',
+            'Jane Citizen account S-1-5-32-544',
+            'Jane Citizen account S-1-5-80-3139',
+            'Perth WA 6000 Jane Citizen ph 08 9224 1234',
+            'Jane Citizen ICD F 32.1, F 33.2',
+            '{"name":"Jane Citizen","umrn":"2026-12-22"}',
+            '{"name":"Jane Citizen","mrn":null,"pages":1234567}',
+        ]
+        for tier in ('paperclip_write', 'store_send'):
+            for text in must_block:
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+                self.assertNotRegex(pf.redact_patient_data(text, tier=tier)[0], r'\d{4,}', (tier, text))
+            for text in must_pass:
+                self.assertFalse(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+        split = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': 'A123 4567', 'note': 'lithium level'})
+        self.assertNotRegex(json.dumps(split), r'123|4567')
+
+    def test_core_filter_catches_tax_and_medicare_numbers_in_json(self):
+        # Every number here is made up.
+        must_block = [
+            '{"medicare":"2123456701"}',
+            '{"medicareNumber":"2123456701"}',
+            '{"tfn":"123456782"}',
+            '{"tfn":" 123456782"}',
+            '{"tfn":["123456782","987654321"]}',
+            '{"tfn":[null, 123456782]}',
+            '{"tfn":[{"n":1},"987654321"]}',
+            '{"medicare":[["n/a"],["2123456701"]]}',
+            '{"tfn":"\u202f123456782"}',
+            '{"tfn":["123456782","[unknown]","987654321"]}',
+            '{"tfn":["[unknown]","987654321"]}',
+            '{"medicare":["{none}","2123456701"]}',
+            '{\\"tfn\\":[\\"[unknown]\\",\\"987654321\\"]}',
+            '{"tfn":["a \\"]\\" b","987654321"]}',
+            '{"tfn":["it\'s [x]","987654321"]}',
+            "{'tfn':['[x]','987654321']}",
+            '{"tfn":[\'open, 987654321 [x]',
+            '{"medicare":["n/a","2123456701","3123456701"]}',
+            '{"tfn":"\xa0123456782"}',
+            '{"medicare": [ "2123456701" ]}',
+            '{\\"tfn\\":[\\" 123 456 782\\"]}',
+            '{"taxFileNumber":"123 456 782"}',
+            '{"tax_file_number": 123456782}',
+            '{"medicare_no":"2123 45670 1"}',
+            '{"medicareCardNumber":"2123456701"}',
+            '{\\"tfn\\":\\"123456782\\"}',
+            "{'medicare': '2123456701'}",
+        ]
+        must_pass = [
+            '{"id":"123456782"}',
+            '{"run_id":2123456701}',
+            '{"medicare":true}',
+            '{"medicareItem":"80010"}',
+            '{"medicare_item_count":2123456701}',
+            '{"tfn":null}',
+            '{"tfn_valid":123456782}',
+            '{"tfn":[null,"redacted"]}',
+            '{"tfn":[],"id":123456782}',
+            '{"medicare":[80010,80110]}',
+            '{"note \\"tfn":123456782}',
+            '{"note \'tfn":123456782}',
+            '{"note \'medicare":2123456701}',
+            '{"note \'tfn":["123456782"]}',
+            '{"tfn":["[none]"],"id":["123456782"]}',
+            '{"note \\"medicare":"2123456701"}',
+            '{"has_tfn":123456782}',
+            '{"previous tfn":123456782}',
+            '{"item.medicare":2123456701}',
+            '{"medicareUrl":"2123456701"}',
+            '{"medicare":"https://x/2123456701"}',
+            '{"tfn":"redacted"}',
+            '{"tfn":"123"}',
+            '{"medicare_rebate":"2123.45"}',
+            '{"job":"2123456701","note":"medicare rebate query"}',
+            '{"phone":"0412345678"}',
+            '{"tfn":"123456782-abc"}',
+            '{"medicare_batch":"2123456701"}',
+            '{"clinical":"Medicare item 291 needs a GP referral"}',
+        ]
+        for text in must_block:
+            for tier in ('paperclip_write', 'store_send'):
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+            self.assertNotRegex(pf.redact_patient_data(text, tier='paperclip_write')[0], r'\d{6,}', text)
+        for text in must_pass:
+            self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
+        for value in ({'tfn': '123456782'}, {'tfn': '\u00a0123456782'}, {'medicare': ['2123456701']}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
+                      {'medicareCardNumber': '2123456701'}, {'medicare-number': '2123456701'}, {'medicare number': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
+            self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+        for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'item.medicare': 2123456701}, {'medicare': True}):
+            self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+
     def test_proximity_spans_match_the_pairwise_rule(self):
         import random
         rng = random.Random(7)
