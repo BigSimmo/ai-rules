@@ -30,9 +30,9 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
+        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)|(?<![0-9A-Za-z]-)[A-Z](?:[ \t\u00a0\u2010-\u2013-]{1,3}(?!\d[ \t\u00a0\u2010-\u2013-]\d{3}[ \t\u00a0\u2010-\u2013-]\d{3}\b)\d(?:[ \t\u00a0\u2010-\u2013-]?\d){6}|\d{3}[ \t\u00a0\u2010-\u2013-]\d{4})\b(?![ \t\u00a0\u2010-\u2013-]?\d|-[0-9A-Fa-f]{4}))',
         'umrn_flags': 'i',
-        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?[A-Z]?\d{6,8}\b',
+        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?(?:[A-Z][ \t\u00a0\u2010-\u2013-]{0,3})?(?!\d{4}[ \t\u00a0\u2010-\u2013-]\d{2}[ \t\u00a0\u2010-\u2013-]\d{2}\b)\d(?:[ \t\u00a0\u2010-\u2013-]?\d){5,7}\b',
         'labelled_umrn_flags': 'i',
         'patient_name_regex': (
             r"(?:\b(?:[Pp]atient|PATIENT|[Pp]t|PT)\s+[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|"
@@ -1430,7 +1430,7 @@ def redact_object_patient_data(
         out = _map_strings(
             out,
             lambda s, k: replacement
-            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d(?:[ \t\u00a0\u2010-\u2013-]?\d){4,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
             else _mask_identifiers(s, c, replacement),
         )
         res = check_object_patient_data(out, tier=tier, spec=resolved_spec)

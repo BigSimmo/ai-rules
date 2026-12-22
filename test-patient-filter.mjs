@@ -741,6 +741,74 @@ check('core secret filter catches password and other secret keys in serialised J
   }
 });
 
+// Every name and number here is made up.
+check('a UMRN typed with a space or hyphen beside a name is masked; dates, phones and other ids pass', () => {
+  const mustBlock = [
+    "Jane Citizen UMRN A 1234567",
+    "Jane Citizen UMRN A-1234567",
+    "Jane Citizen, A 1234567",
+    "Jane Citizen, A-1234567",
+    "Jane Citizen UMRN A123 4567",
+    "Jane Citizen UMRN A123-4567",
+    "Jane Citizen A123-4567",
+    "Jane Citizen A123 4567",
+    "Jane Citizen UMRN 123 4567",
+    "Jane Citizen UMRN 123-4567",
+    "Jane Citizen MRN: 12 34 567",
+    "Patient: Jane Citizen (A 1234567) reviewed",
+    "Jane Citizen UMRN: A\u00a01234567",
+    "Jane Citizen UMRN A\u20111234567",
+    "A-1234567 Jane Citizen",
+    "Re Jane Citizen\nUMRN A 123 4567",
+    "Jane Citizen UMRN 1234567",
+    "Jane Citizen A1234567",
+    "Jane Citizen A - 1234567",
+    "Jane Citizen A-123-4567",
+    "Jane Citizen A 1234 567",
+    "Jane Citizen A 12 34 567",
+    "Jane Citizen A 1 2 3 4 5 6 7",
+    "Jane Citizen UMRN A-123-4567",
+    "Jane Citizen MRN: 12 34 56 78",
+    "Jane Citizen URN no. 123 4567",
+  ];
+  const mustPass = [
+    "Jane Citizen phone 9224 1234",
+    "Jane Citizen T 9224 1234",
+    "Jane Citizen M 0412 345 678",
+    "Jane Citizen on 2026-12-22",
+    "Jane Citizen MRN reviewed 2026-12-22",
+    "Jane Citizen UMRN 2026-12-22",
+    "Smith J 2019 234 Lancet",
+    "Jane Citizen 3f2a1b4c-b123-4567-8abc-1234567890ab",
+    "Jane Citizen vitamin B 12 dose 100 mg",
+    "Jane Citizen Form 1A 2026",
+    "UMRN A 1234567",
+    "A-1234567 is a made up id",
+    "Jane Citizen took lithium 450 mg at 8 am",
+    "Jane Citizen Section A 100-200",
+    "Plan B 2025-2026 Jane Citizen",
+    "Jane Citizen PR 1234",
+    "Jane Citizen paid a 1 200 000 grant",
+    "Jane Citizen Q4 2026-27 roster",
+    "Jane Citizen B 2026-12-22",
+    "Jane Citizen order AB 1234567",
+    "Jane Citizen A1234567890",
+    "Jane Citizen ref 550e8400-e29b-41d4-a716-446655440000",
+    "Jane Citizen INV-M1670-032",
+    "Perth WA 6000 Jane Citizen ph 08 9224 1234",
+    "Jane Citizen ICD F 32.1, F 33.2",
+  ];
+  for (const tier of ['paperclip_write', 'store_send']) {
+    for (const text of mustBlock) {
+      assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+      assert.ok(!/\d{4,}/.test(redactPatientData(text, { tier }).text), `must mask ${text} on ${tier}`);
+    }
+    for (const text of mustPass) assert.equal(checkPatientData(text, { tier }).blocked, false, `must pass ${text} on ${tier}`);
+  }
+  const split = redactObjectPatientData({ name: 'Jane Citizen', mrn: 'A123 4567', note: 'lithium level' });
+  assert.doesNotMatch(JSON.stringify(split), /123|4567/);
+});
+
 // Every number here is made up.
 check('core filter catches tax file and Medicare numbers held as JSON keys and object fields', () => {
   const mustBlock = [

@@ -765,6 +765,72 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
             self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
 
+    def test_umrn_typed_with_a_space_or_hyphen_beside_a_name(self):
+        # Every name and number here is made up.
+        must_block = [
+            'Jane Citizen UMRN A 1234567',
+            'Jane Citizen UMRN A-1234567',
+            'Jane Citizen, A 1234567',
+            'Jane Citizen, A-1234567',
+            'Jane Citizen UMRN A123 4567',
+            'Jane Citizen UMRN A123-4567',
+            'Jane Citizen A123-4567',
+            'Jane Citizen A123 4567',
+            'Jane Citizen UMRN 123 4567',
+            'Jane Citizen UMRN 123-4567',
+            'Jane Citizen MRN: 12 34 567',
+            'Patient: Jane Citizen (A 1234567) reviewed',
+            'Jane Citizen UMRN: A\xa01234567',
+            'Jane Citizen UMRN A\u20111234567',
+            'A-1234567 Jane Citizen',
+            'Re Jane Citizen\nUMRN A 123 4567',
+            'Jane Citizen UMRN 1234567',
+            'Jane Citizen A1234567',
+            'Jane Citizen A - 1234567',
+            'Jane Citizen A-123-4567',
+            'Jane Citizen A 1234 567',
+            'Jane Citizen A 12 34 567',
+            'Jane Citizen A 1 2 3 4 5 6 7',
+            'Jane Citizen UMRN A-123-4567',
+            'Jane Citizen MRN: 12 34 56 78',
+            'Jane Citizen URN no. 123 4567',
+        ]
+        must_pass = [
+            'Jane Citizen phone 9224 1234',
+            'Jane Citizen T 9224 1234',
+            'Jane Citizen M 0412 345 678',
+            'Jane Citizen on 2026-12-22',
+            'Jane Citizen MRN reviewed 2026-12-22',
+            'Jane Citizen UMRN 2026-12-22',
+            'Smith J 2019 234 Lancet',
+            'Jane Citizen 3f2a1b4c-b123-4567-8abc-1234567890ab',
+            'Jane Citizen vitamin B 12 dose 100 mg',
+            'Jane Citizen Form 1A 2026',
+            'UMRN A 1234567',
+            'A-1234567 is a made up id',
+            'Jane Citizen took lithium 450 mg at 8 am',
+            'Jane Citizen Section A 100-200',
+            'Plan B 2025-2026 Jane Citizen',
+            'Jane Citizen PR 1234',
+            'Jane Citizen paid a 1 200 000 grant',
+            'Jane Citizen Q4 2026-27 roster',
+            'Jane Citizen B 2026-12-22',
+            'Jane Citizen order AB 1234567',
+            'Jane Citizen A1234567890',
+            'Jane Citizen ref 550e8400-e29b-41d4-a716-446655440000',
+            'Jane Citizen INV-M1670-032',
+            'Perth WA 6000 Jane Citizen ph 08 9224 1234',
+            'Jane Citizen ICD F 32.1, F 33.2',
+        ]
+        for tier in ('paperclip_write', 'store_send'):
+            for text in must_block:
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+                self.assertNotRegex(pf.redact_patient_data(text, tier=tier)[0], r'\d{4,}', (tier, text))
+            for text in must_pass:
+                self.assertFalse(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+        split = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': 'A123 4567', 'note': 'lithium level'})
+        self.assertNotRegex(json.dumps(split), r'123|4567')
+
     def test_core_filter_catches_tax_and_medicare_numbers_in_json(self):
         # Every number here is made up.
         must_block = [
