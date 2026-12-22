@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Copies the hub's public emergency-stop status to this PC, so apps opened here obey a stop set there.
 
+usage: estop_hub_mirror.py <https address of the hub's public stop status>
 Run once a minute by the scheduled task "Josh ESTOP hub mirror" (scripts/install-estop-hub-mirror.ps1).
 Writes one file, <hermes>/scripts/state/estop-edge-cache.json, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
 
@@ -21,7 +22,6 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import hardstops  # noqa: E402
 
-URL = "https://edge.joshsimpson.me/api/estop/state"
 TIMEOUT_S = 10
 MAX_BYTES = 64 * 1024
 MAX_SKEW_MS = 120_000  # same window as the server relay
@@ -35,8 +35,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch() -> object:
-    request = urllib.request.Request(URL, headers={"accept": "application/json", "user-agent": "estop-hub-mirror/1"})
+def fetch(url: str) -> object:
+    if not url.startswith("https://"):
+        raise ValueError("the hub address must be https")
+    request = urllib.request.Request(url, headers={"accept": "application/json", "user-agent": "estop-hub-mirror/1"})
     with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT_S) as response:
         body = response.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
@@ -88,9 +90,9 @@ def write_cache(target: pathlib.Path, cache: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def main(target: pathlib.Path | None = None, fetcher=fetch, now: dt.datetime | None = None) -> int:
+def main(url: str, target: pathlib.Path | None = None, fetcher=fetch, now: dt.datetime | None = None) -> int:
     try:
-        cache = build_cache(fetcher(), now or dt.datetime.now(dt.timezone.utc))
+        cache = build_cache(fetcher(url), now or dt.datetime.now(dt.timezone.utc))
         write_cache(target or cache_path(), cache)
     except Exception as exc:  # the last copy stays in place
         print(f"estop-hub-mirror: no change ({type(exc).__name__})", file=sys.stderr)
@@ -99,4 +101,6 @@ def main(target: pathlib.Path | None = None, fetcher=fetch, now: dt.datetime | N
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if len(sys.argv) != 2:
+        sys.exit("usage: estop_hub_mirror.py <https address of the hub's public stop status>")
+    sys.exit(main(sys.argv[1]))

@@ -26,7 +26,7 @@ console.log(JSON.stringify([estopStatus({ estopPath, now: Number(now) }).blocked
 """
 
 
-def fail():
+def fail(_url):
     raise OSError("made-up outage")
 
 
@@ -38,7 +38,7 @@ class MirrorTest(unittest.TestCase):
         self.target = self.dir / "scripts" / "state" / "estop-edge-cache.json"
 
     def poll(self, body, now=NOW):
-        return mirror.main(self.target, (lambda: body) if body is not None else fail, now)
+        return mirror.main("https://hub.invalid", self.target, (lambda _url: body) if body is not None else fail, now)
 
     def blocked(self, now=NOW):
         """Every reader must give the same answer."""
@@ -106,6 +106,10 @@ class MirrorTest(unittest.TestCase):
             self.assertTrue(self.blocked(), text)
         self.poll(CLEAR)
         self.assertFalse(self.blocked())
+
+    def test_plain_http_address_is_refused(self):
+        self.assertEqual(mirror.main("http://hub.invalid", self.target, now=NOW), 1)
+        self.assertFalse(self.target.exists())
 
     def test_no_temporary_files_are_left(self):
         self.poll(STOPPED)
