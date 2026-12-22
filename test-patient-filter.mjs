@@ -951,4 +951,28 @@ check('"hospital number" and "UMRN is" count as labels beside a name, not alone'
   }
 });
 
+check('masking a patient keeps the medicine and the dose beside them', () => {
+  const cases = [
+    ["Jane Citizen A1234567 Lithium Carbonate 450 mg bd", "Lithium Carbonate 450 mg bd"],
+    ["Sodium Valproate 500 mg bd, Jane Citizen, UMRN A1234567", "Sodium Valproate 500 mg bd"],
+    ["Jane Citizen MRN 1234567 5 mg diazepam", " 5 mg diazepam"],
+    ["Jane Citizen UMRN A1234567 2.5 mg", " 2.5 mg"],
+    ["Jane Citizen MRN 1234567 50 000 IU", " 50 000 IU"],
+    ["JANE CITIZEN ZUCLOPENTHIXOL DECANOATE 200 MG IM A1234567", "ZUCLOPENTHIXOL DECANOATE 200 MG IM"],
+    ["Midazolam 5 mg IM Jane Citizen A1234567", "Midazolam 5 mg IM"],
+  ];
+  for (const tier of ['paperclip_write', 'store_send', 'read']) {
+    for (const [text, kept] of cases) {
+      const out = redactPatientData(text, { tier }).text;
+      assert.ok(out.includes(kept), `${tier} lost "${kept}": ${out}`);
+      assert.ok(!/citizen|1234567/i.test(out), `${tier} left a patient detail: ${out}`);
+    }
+  }
+  for (const tier of ['paperclip_write', 'store_send']) {
+    assert.equal(redactPatientData('Medicare 2345 67890 1 5 mg', { tier }).text, '[PATIENT_REDACTED] 5 mg');
+    assert.equal(redactPatientData('Medicare 2345678901/2', { tier }).text, '[PATIENT_REDACTED]');
+  }
+  assert.equal(redactPatientData('Mr Jane Citizen UMRN A1234567', { tier: 'read' }).text.includes('Citizen'), false);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

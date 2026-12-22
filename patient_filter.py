@@ -1098,6 +1098,61 @@ _READ_LABEL_WORDS = frozenset(
 )
 
 
+# A medicine beside a patient number is not a name, so it is cut from the masked part ("Jane Citizen A1234567 Lithium Carbonate"). Blocking is unchanged.
+# Endings are ones that people's names do not have; add a word only if it cannot be a surname.
+_MEDICINE_WORDS = frozenset(
+    (
+        'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone '
+        'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride '
+        'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify Chrono Consta Maintena Sustenna Trinza Hafyera Relprevv Acuphase Depot XR IU IM IV PO PRN BD TDS QID NOCTE MANE STAT SC SL PR MG MCG ML'
+    ).lower().split()
+)
+_MEDICINE_ENDING_RE = re.compile(r'[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|cillin|mycin|statin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)')
+
+
+def _is_medicine_word(word: str) -> bool:
+    w = word.lower()
+    return w in _MEDICINE_WORDS or _MEDICINE_ENDING_RE.fullmatch(w) is not None
+
+
+def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        words = list(re.finditer(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*", text[start:end]))
+        if not any(_is_medicine_word(m.group(0)) for m in words):
+            out.append((start, end))
+            continue
+        names = [
+            i for i, m in enumerate(words)
+            if not _is_medicine_word(m.group(0)) and not _is_paperclip_stopword(m.group(0))
+            and m.group(0).lower() not in _READ_LABEL_WORDS
+        ]
+        if not names:
+            continue
+        first, last = names[0], names[-1]
+        cut_before = any(_is_medicine_word(m.group(0)) for m in words[:first])
+        cut_after = any(_is_medicine_word(m.group(0)) for m in words[last + 1:])
+        out.append((start + words[first].start() if cut_before else start, start + words[last].end() if cut_after else end))
+    return out
+
+
+# A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
+# long as at least six digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+_DOSE_AFTER_RE = re.compile(r'(?:[ ,][0-9]{3})*(?:[.,][0-9]+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?[0-9]+(?:\.[0-9]+)?[ ]?m?c?g)(?![A-Za-z])', re.I)
+_DOSE_TAIL_RE = re.compile(r'[ \t\u00a0/-]+[0-9]{1,4}(?:[ ,][0-9]{3})*\Z')
+
+
+def _without_doses(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        value = text[start:end]
+        tail = _DOSE_TAIL_RE.search(value) if _DOSE_AFTER_RE.match(text[end:end + 40]) else None
+        if tail and len(re.findall(r'[0-9]', value[:tail.start()])) >= 6:
+            end = start + tail.start()
+        out.append((start, end))
+    return out
+
+
 def _read_wide_name_spans(text: str) -> list[tuple[int, int]]:
     """Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and
     label words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN."""
@@ -1159,7 +1214,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
             reasons.append(_PAPERCLIP_REASON)
-            spans.extend(prox)
+            spans.extend(_without_medicines(text, prox))
 
     run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:
@@ -1187,7 +1242,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
                     prox += _map_view_spans(view_prox, index_map, len(text))
                 if prox:
                     reasons.append('read_umrn_and_name')
-                    spans.extend(prox)
+                    spans.extend(_without_medicines(text, prox))
 
     if core_tier:
         for reason, found in find_core_spans(text).items():
@@ -1217,7 +1272,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
         'blocked': bool(unique_reasons),
         'tier': normalized_tier,
         'reasons': unique_reasons,
-        'spans': spans,
+        'spans': _without_doses(text, spans),
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
@@ -1450,7 +1505,7 @@ def _mask_identifiers(text: str, c: dict[str, Any], replacement: str) -> str:
         return text
     parts: list[str] = []
     cursor = 0
-    for start, end in _merge_spans(spans):
+    for start, end in _merge_spans(_without_doses(text, spans)):
         parts.append(text[cursor:start])
         parts.append(replacement)
         cursor = end

@@ -985,6 +985,26 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 with self.subTest(tier=tier, text=text):
                     self.assertFalse(pf.check_patient_data(text, tier=tier)["blocked"])
 
+    def test_masking_keeps_the_medicine_and_the_dose(self):
+        cases = [
+            ("Jane Citizen A1234567 Lithium Carbonate 450 mg bd", "Lithium Carbonate 450 mg bd"),
+            ("Sodium Valproate 500 mg bd, Jane Citizen, UMRN A1234567", "Sodium Valproate 500 mg bd"),
+            ("Jane Citizen MRN 1234567 5 mg diazepam", " 5 mg diazepam"),
+            ("Jane Citizen UMRN A1234567 2.5 mg", " 2.5 mg"),
+            ("Jane Citizen MRN 1234567 50 000 IU", " 50 000 IU"),
+            ("JANE CITIZEN ZUCLOPENTHIXOL DECANOATE 200 MG IM A1234567", "ZUCLOPENTHIXOL DECANOATE 200 MG IM"),
+            ("Midazolam 5 mg IM Jane Citizen A1234567", "Midazolam 5 mg IM"),
+        ]
+        for tier in ("paperclip_write", "store_send", "read"):
+            for text, kept in cases:
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertIn(kept, out)
+                    self.assertNotRegex(out.lower(), "citizen|1234567")
+        for tier in ("paperclip_write", "store_send"):
+            self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
+            self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
+
 
 if __name__ == '__main__':
     suite = unittest.TestSuite([

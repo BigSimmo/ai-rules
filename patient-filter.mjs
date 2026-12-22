@@ -881,6 +881,55 @@ function isPaperclipStopword(word) {
   return PAPERCLIP_NAME_STOPLIST.has(w) || (w.length > 3 && w.endsWith('s') && PAPERCLIP_NAME_STOPLIST.has(w.slice(0, -1)));
 }
 
+// A medicine beside a patient number is not a name, so it is cut from the masked part ("Jane Citizen A1234567 Lithium Carbonate"). Blocking is unchanged.
+// Endings are ones that people's names do not have; add a word only if it cannot be a surname.
+const MEDICINE_WORDS = new Set(
+  (
+    'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone ' +
+    'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride ' +
+    'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify Chrono Consta Maintena Sustenna Trinza Hafyera Relprevv Acuphase Depot XR IU IM IV PO PRN BD TDS QID NOCTE MANE STAT SC SL PR MG MCG ML'
+  )
+    .toLowerCase()
+    .split(' '),
+);
+const MEDICINE_ENDING_RE = /^[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|cillin|mycin|statin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)$/;
+function isMedicineWord(word) {
+  const w = word.toLowerCase();
+  return MEDICINE_WORDS.has(w) || MEDICINE_ENDING_RE.test(w);
+}
+function withoutMedicines(text, spans) {
+  const out = [];
+  for (const [start, end] of spans) {
+    const words = [...text.slice(start, end).matchAll(/[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g)];
+    if (!words.some((m) => isMedicineWord(m[0]))) {
+      out.push([start, end]);
+      continue;
+    }
+    const isName = (m) => !isMedicineWord(m[0]) && !isPaperclipStopword(m[0]) && !READ_LABEL_WORDS.has(m[0].toLowerCase());
+    const first = words.findIndex(isName);
+    if (first < 0) continue;
+    const last = words.findLastIndex(isName);
+    const from = words.slice(0, first).some((m) => isMedicineWord(m[0])) ? start + words[first].index : start;
+    const to = words.slice(last + 1).some((m) => isMedicineWord(m[0])) ? start + words[last].index + words[last][0].length : end;
+    out.push([from, to]);
+  }
+  return out;
+}
+
+// A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
+// long as at least six digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+const DOSE_AFTER_RE = /^(?:[ ,]\d{3})*(?:[.,]\d+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?\d+(?:\.\d+)?[ ]?m?c?g)(?![A-Za-z])/i;
+const DOSE_TAIL_RE = /[ \t\u00a0/-]+\d{1,4}(?:[ ,]\d{3})*$/;
+function withoutDoses(text, spans) {
+  return spans.map(([start, end]) => {
+    if (!DOSE_AFTER_RE.test(text.slice(end, end + 40))) return [start, end];
+    const value = text.slice(start, end);
+    const tail = DOSE_TAIL_RE.exec(value);
+    if (!tail || value.slice(0, tail.index).replace(/\D/g, '').length < 6) return [start, end];
+    return [start, start + tail.index];
+  });
+}
+
 function paperclipNameSpans(text) {
   const spans = [];
   for (const rx of PAPERCLIP_NAME_PATTERNS) pushAll(spans, findSpans(rx, text));
@@ -997,7 +1046,7 @@ function evaluateText(text, tier, spec) {
     }
     if (prox.length) {
       reasons.push(PAPERCLIP_REASON);
-      pushAll(spans, prox);
+      pushAll(spans, withoutMedicines(text, prox));
     }
   }
 
@@ -1031,7 +1080,7 @@ function evaluateText(text, tier, spec) {
         }
         if (prox.length) {
           reasons.push('read_umrn_and_name');
-          pushAll(spans, prox);
+          pushAll(spans, withoutMedicines(text, prox));
         }
       }
     }
@@ -1070,7 +1119,7 @@ function evaluateText(text, tier, spec) {
     blocked: uniqueReasons.length > 0,
     tier: normalizedTier,
     reasons: uniqueReasons,
-    spans,
+    spans: withoutDoses(text, spans),
     s1aCalibrated: c.s1aCalibrated,
     degraded: Boolean(resolvedSpec.degraded),
   };
@@ -1279,7 +1328,7 @@ function maskIdentifiers(text, c, replacement) {
   if (!spans.length) return text;
   let out = '';
   let cursor = 0;
-  for (const [start, end] of mergeSpans(spans)) {
+  for (const [start, end] of mergeSpans(withoutDoses(text, spans))) {
     out += text.slice(cursor, start) + replacement;
     cursor = end;
   }
