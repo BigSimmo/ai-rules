@@ -188,9 +188,9 @@ def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
     if _TFN_KEY_RE.fullmatch(key):
-        return f'TFN: {value}'
+        return f'TFN: {value.strip()}'
     if _MEDICARE_CARD_KEY_RE.fullmatch(key):
-        return f'medicare: {value}'
+        return f'medicare: {value.strip()}'
     if not _EXPLICIT_CLINICAL_KEY_RE.fullmatch(key):
         return value
     label = re.sub(r'([a-z])([A-Z])', r'\1 \2', key).replace('_', ' ').replace('.', ' ')
@@ -487,9 +487,10 @@ _CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4
 _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
-# only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass.
-_CORE_TFN_JSON_RE = re.compile(r"""(?<=["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?<=["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+# only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
+# both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. Covers padding and a list.
+_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',

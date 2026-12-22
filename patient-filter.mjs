@@ -132,8 +132,8 @@ function formatClinicalLeaf(keyPath, key, value) {
   if (typeof key === 'string' && SECRET_KEY_RE.test(key)) return `${key}=${JSON.stringify(String(value))}\n${value}`;
   const patientScope = keyPath.slice(0, -1).some(part => /^(?:patients?|client|pt)$/i.test(part));
   if (patientScope && PATIENT_SCOPED_NAME_RE.test(key)) return `patient name: ${value}`;
-  if (TFN_KEY_RE.test(key)) return `TFN: ${value}`;
-  if (MEDICARE_CARD_KEY_RE.test(key)) return `medicare: ${value}`;
+  if (TFN_KEY_RE.test(key)) return `TFN: ${value.trim()}`;
+  if (MEDICARE_CARD_KEY_RE.test(key)) return `medicare: ${value.trim()}`;
   if (!EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
   const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]/g, ' ');
   return `${label}: ${value}`;
@@ -364,9 +364,10 @@ const CORE_IBAN_RE = /\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}
 const CORE_TFN_RE = /\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b/gi;
 const CORE_MEDICARE_RE = /\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b/gi;
 // The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
-// only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass.
-const CORE_TFN_JSON_RE = /(?<=["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))(?:\\?["'])\s*:\s*(?:\\?["'])?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
-const CORE_MEDICARE_JSON_RE = /(?<=["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?(?:\\?["'])\s*:\s*(?:\\?["'])?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
+// only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
+// both be plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. Covers padding and a list.
+const CORE_TFN_JSON_RE = /(?:(?<=["'])(?<!\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))["']|(?<=\\["'])(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])/gi;
+const CORE_MEDICARE_JSON_RE = /(?:(?<=["'])(?<!\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?["']|(?<=\\["'])medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\["'])\s*:\s*(?:\[\s*)?(?:\\?["'][\s\u00a0]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])/gi;
 const CORE_PASSPORT_RE = /\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b/gi;
 
 function unquote(raw) {

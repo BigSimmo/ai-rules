@@ -747,6 +747,10 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
     "{\"medicare\":\"2123456701\"}",
     "{\"medicareNumber\":\"2123456701\"}",
     "{\"tfn\":\"123456782\"}",
+    "{\"tfn\":\" 123456782\"}",
+    "{\"tfn\":\"\u00a0123456782\"}",
+    "{\"medicare\": [ \"2123456701\" ]}",
+    "{\\\"tfn\\\":[\\\" 123 456 782\\\"]}",
     "{\"taxFileNumber\":\"123 456 782\"}",
     "{\"tax_file_number\": 123456782}",
     "{\"medicare_no\":\"2123 45670 1\"}",
@@ -762,6 +766,8 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
     "{\"medicare_item_count\":2123456701}",
     "{\"tfn\":null}",
     "{\"tfn_valid\":123456782}",
+    "{\"note \\\"tfn\":123456782}",
+    "{\"note \\\"medicare\":\"2123456701\"}",
     "{\"has_tfn\":123456782}",
     "{\"previous tfn\":123456782}",
     "{\"item.medicare\":2123456701}",
@@ -785,7 +791,7 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
   for (const text of mustPass) {
     assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
   }
-  for (const value of [{ tfn: '123456782' }, { taxFileNumber: 123456782 }, { medicare: '2123456701' }, { medicareCardNumber: '2123456701' }, { 'medicare-number': '2123456701' }, { 'medicare number': '2123456701' }, { a: [{ medicare_no: '2123 45670 1' }] }]) {
+  for (const value of [{ tfn: '123456782' }, { tfn: '\u00a0123456782' }, { medicare: ['2123456701'] }, { taxFileNumber: 123456782 }, { medicare: '2123456701' }, { medicareCardNumber: '2123456701' }, { 'medicare-number': '2123456701' }, { 'medicare number': '2123456701' }, { a: [{ medicare_no: '2123 45670 1' }] }]) {
     assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, true, `must block ${JSON.stringify(value)}`);
   }
   for (const value of [{ tfn: null }, { tfn: 'redacted' }, { id: 123456782 }, { medicareItem: '80010' }, { 'item.medicare': 2123456701 }, { medicare: true }]) {

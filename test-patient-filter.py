@@ -771,6 +771,10 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"medicare":"2123456701"}',
             '{"medicareNumber":"2123456701"}',
             '{"tfn":"123456782"}',
+            '{"tfn":" 123456782"}',
+            '{"tfn":"\xa0123456782"}',
+            '{"medicare": [ "2123456701" ]}',
+            '{\\"tfn\\":[\\" 123 456 782\\"]}',
             '{"taxFileNumber":"123 456 782"}',
             '{"tax_file_number": 123456782}',
             '{"medicare_no":"2123 45670 1"}',
@@ -786,6 +790,8 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"medicare_item_count":2123456701}',
             '{"tfn":null}',
             '{"tfn_valid":123456782}',
+            '{"note \\"tfn":123456782}',
+            '{"note \\"medicare":"2123456701"}',
             '{"has_tfn":123456782}',
             '{"previous tfn":123456782}',
             '{"item.medicare":2123456701}',
@@ -805,7 +811,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
         for text in must_pass:
             self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
-        for value in ({'tfn': '123456782'}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
+        for value in ({'tfn': '123456782'}, {'tfn': '\u00a0123456782'}, {'medicare': ['2123456701']}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
                       {'medicareCardNumber': '2123456701'}, {'medicare-number': '2123456701'}, {'medicare number': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
             self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
         for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'item.medicare': 2123456701}, {'medicare': True}):
