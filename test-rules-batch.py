@@ -1,5 +1,5 @@
 """rules-batch.py in temporary folders with a fake Hermes store; nothing is sent, pushed or merged."""
-import importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
+import datetime, importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
 from unittest.mock import patch
 from pathlib import Path
 
@@ -7,9 +7,13 @@ HERE = Path(__file__).resolve().parent
 NL = chr(10)
 
 
-def proposal(folder, name, removed, added, detected='23 Nov 2026 23:00', summary=''):
+# Proposals are dropped after 4 weeks, so a fixed date here would start failing once it is that old.
+RECENT = (datetime.datetime.now() - datetime.timedelta(days=2)).strftime('%d %b %Y %H:%M')
+
+
+def proposal(folder, name, removed, added, detected=None, summary=''):
     diff = NL.join(['--- a', '+++ b', '@@'] + ['-' + l for l in removed] + ['+' + l for l in added])
-    lines = ['# Rules proposal from .codex/AGENTS.md', '', f'- Detected: {detected} (PC clock)',
+    lines = ['# Rules proposal from .codex/AGENTS.md', '', f'- Detected: {detected or RECENT} (PC clock)',
              '- Block: josh-rules-core (source `core.md`)', f'- Edit id: {name}']
     if summary:
         lines.append(f'- Summary: {summary}')
@@ -266,7 +270,7 @@ class Batch(unittest.TestCase):
         self.rb.ROOT = root
         diff = NL.join(['--- a', '+++ b', '@@ -1 +1,2 @@', ' Intro.', '+Added 1.', '@@ -2 +3,2 @@', ' Middle.', '+Added 2.'])
         (self.props / 'multi.md').write_text(NL.join([
-            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: ' + RECENT + ' (PC clock)',
             '- Block: josh-rules-core (source `core.md`)', '- Edit id: multi', '', '```diff', diff, '```', ''
         ]), encoding='utf-8')
         self.assertEqual(self.rb.parse(self.props / 'multi.md')['before'], [])
@@ -279,7 +283,7 @@ class Batch(unittest.TestCase):
         def add_proposal(name, anchor):
             diff = NL.join(['--- a', '+++ b', '@@ -1 +1,2 @@', f' {anchor}', '+Shared addition.'])
             (self.props / f'{name}.md').write_text(NL.join([
-                '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+                '# Rules proposal from .codex/AGENTS.md', '', '- Detected: ' + RECENT + ' (PC clock)',
                 '- Block: josh-rules-core (source `core.md`)', f'- Edit id: {name}', '', '```diff', diff, '```', ''
             ]), encoding='utf-8')
         add_proposal('a', 'Anchor A.')
@@ -300,7 +304,7 @@ class Batch(unittest.TestCase):
         self.rb.ROOT = root
         diff = NL.join(['--- a', '+++ b', '@@ -1 +1,2 @@', ' Foo', '+Added line.'])
         (self.props / 'prefix.md').write_text(NL.join([
-            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: ' + RECENT + ' (PC clock)',
             '- Block: josh-rules-core (source `core.md`)', '- Edit id: prefix', '', '```diff', diff, '```', ''
         ]), encoding='utf-8')
         self.rb.build(); self.reply('approve all'); self.rb.collect()
@@ -517,7 +521,7 @@ class Batch(unittest.TestCase):
         self.rb.ROOT = root
         diff = NL.join(['--- a', '+++ b', '@@', '-' + old, '+' + new])
         (self.props / 'subagent.md').write_text(NL.join([
-            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: ' + RECENT + ' (PC clock)',
             '- Block: codex-subagent-allocation (source `codex-subagent-rule.md`)', '- Edit id: subagent',
             '', '```diff', diff, '```', ''
         ]), encoding='utf-8')
@@ -553,7 +557,7 @@ class Batch(unittest.TestCase):
         self.rb.ROOT = root
         diff = NL.join(['--- a', '+++ b', '@@', '-' + stale, '+Use Terra for visual checks.'])
         (self.props / 'stale.md').write_text(NL.join([
-            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: ' + RECENT + ' (PC clock)',
             '- Block: codex-subagent-allocation (source `codex-subagent-rule.md`)', '- Edit id: stale',
             '', '```diff', diff, '```', ''
         ]), encoding='utf-8')
