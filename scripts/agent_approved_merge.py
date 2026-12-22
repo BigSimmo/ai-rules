@@ -19,6 +19,14 @@ makes the line a hold that blocks the merge. Any line that reads like `REVIEW: C
 a sha, also blocks, including in prose, quotes, unclosed fences and HTML comments; only a closed column-0 fenced
 block hides it. A condition written on a later line is not read.
 
+Review cap (Josh, 21 Dec 2026 18:52 AWST; enforced, JOSA-1658). After two review rounds, a `REVIEW: CHANGES`
+finding blocks only when an independent reviewer marks that holding comment as a safety hole: a column-0 `SAFETY:`
+line, or `RISK: top` (patient data/PHI, secrets/keys, ESTOP, an approval or identity bypass). The author's own
+safety label does not count. Any other finding does not block once an independent reviewer has approved the exact
+head and the author has recorded one column-0 `FOLLOW-UP:` line (a Paperclip id such as JOSA-123, or a github.com
+issue or pull URL). A new head still needs that approval. Checks, ESTOP, the patient filter and owner override are
+unchanged: a standing changes verdict still blocks an owner override, and a failing check still blocks.
+
 Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_REPOSITORY)
        agent_approved_merge.py --sha SHA [--dry-run] (workflow_run: finds open PRs whose head is SHA)
 """
@@ -585,8 +593,87 @@ def declared_reviewer(body: str) -> str | None:
     return None
 
 
+def _review_comment_parts(comments: list[dict]):
+    """Trusted comments the verdict walk reads, skipping the merge bot's own github-actions notes."""
+    for c in comments:
+        if not trusted_commenter(c):
+            continue
+        user = c.get("user") or {}
+        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+            continue
+        body = c.get("body") or ""
+        login = (user.get("login") or "").lower()
+        yield c, login, declared_reviewer(body), body
+
+
+def eligible_reviewer(c: dict, author: str | None, author_agent: str | None) -> bool:
+    """True when this comment is an independent reviewer, the same test a clean approval must pass.
+
+    The author's login counts only when the comment names a REVIEWER other than the PR's AUTHOR-AGENT (every agent
+    shares one GitHub login). The shared agents App must name a reviewer that is not the author agent. A self-approval
+    is not eligible and never clears anyone's CHANGES.
+    """
+    if not trusted_commenter(c):
+        return False
+    user = c.get("user") or {}
+    if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+        return False
+    login = (user.get("login") or "").lower()
+    reviewer = declared_reviewer(c.get("body") or "")
+    if author and login == author.lower():
+        if not author_agent or not reviewer or reviewer == author_agent.lower():
+            return False
+    if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
+        return False
+    return True
+
+
+# A safety hole is a mark the reviewer puts on the holding comment. Any non-empty SAFETY token blocks, so a typo
+# cannot waive a real hole. Expected tokens: phi, patient, patient-filter, secret, key, estop, approval, identity,
+# top, guard, hard-line. `RISK: top` on that same comment is the same mark. The author's own label never counts.
+SAFETY_LINE_RE = re.compile(r"^SAFETY:[ \t]*\S.*$", re.I)
+
+
+def safety_mark(body: str) -> bool:
+    """True when a visible column-0 line marks the comment as a safety hole."""
+    for line in visible_lines(body):
+        if SAFETY_LINE_RE.fullmatch(line) or RISK_TOP_RE.fullmatch(line):
+            return True
+    return False
+
+
+def is_any_hold(body: str) -> bool:
+    """True when the comment carries any hold line (for any head)."""
+    reviewer = declared_reviewer(body)
+    return any(_is_hold_line(line, reviewer) for line in hold_lines(body))
+
+
+def reviewer_safety_hold(comments: list[dict], heads: list[str], author: str | None,
+                         author_agent: str | None) -> bool:
+    """True when an independent reviewer has a standing safety-marked hold not yet explicitly resolved.
+
+    A safety-marked hold on any head persists across later unmarked REVIEW: CHANGES comments and across
+    new commits / changed diffs until that same reviewer explicitly posts a later clean approval for one
+    of the current `heads`. A SAFETY or `RISK: top` line on the author's own comment does not count, and
+    a safety line not on a holding comment does not either.
+    """
+    latest: dict[tuple[str, str | None], bool] = {}
+    for c, login, reviewer, body in _review_comment_parts(comments):
+        key = (login, reviewer)
+        if is_any_hold(body):
+            if eligible_reviewer(c, author, author_agent) and safety_mark(body):
+                latest[key] = True
+            continue
+        if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in heads):
+            continue
+        if not eligible_reviewer(c, author, author_agent):
+            continue
+        latest[key] = False
+    return any(latest.values())
+
+
 def review_state(comments: list[dict], head: str, author: str | None,
-                 author_agent: str | None = None) -> str:
+                 author_agent: str | None = None, ignore_holds: bool = False) -> str:
     """Return `changes`, `approved` or `none` for the current head.
 
     Trusted comments are read in order. A reviewer is their login plus the REVIEWER name their comment declares.
@@ -598,29 +685,22 @@ def review_state(comments: list[dict], head: str, author: str | None,
 
     Eligible: a different login than the PR author; or, on the same (shared agent) login, the PR declares its author
     agent, the comment declares a REVIEWER, and the two names differ.
+
+    ignore_holds is only for the review-cap waiver, after reviewer_safety_hold has already said there is no
+    safety hole. Hold comments are then skipped entirely: they do not block and they do not clear an earlier approval.
     """
     heads = [head] if isinstance(head, str) else list(head)
     latest: dict[tuple[str, str | None], str] = {}
-    for c in comments:
-        if not trusted_commenter(c):
-            continue
-        user = c.get("user") or {}
-        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
-            continue
-        body = c.get("body") or ""
-        login = (user.get("login") or "").lower()
-        reviewer = declared_reviewer(body)
+    for c, login, reviewer, body in _review_comment_parts(comments):
         key = (login, reviewer)
         if any(holds_for_head(body, h) for h in heads):
-            latest[key] = "changes"
+            if not ignore_holds:
+                latest[key] = "changes"
             continue
         if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in heads):
             continue
-        if author and login == author.lower():
-            if not author_agent or not reviewer or reviewer == author_agent.lower():
-                continue  # self-approval: ignored, and it never clears anyone's CHANGES
-        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
-            continue  # the shared agents App must name a REVIEWER, and never its own agent
+        if not eligible_reviewer(c, author, author_agent):
+            continue
         latest[key] = "approve"
     if any(v == "changes" for v in latest.values()):
         return "changes"
@@ -653,12 +733,72 @@ def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
+_PAPERCLIP_ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{1,9}-\d+\Z")
+_GITHUB_TASK_RE = re.compile(
+    r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+/?\Z", re.I)
+_FOLLOW_UP_RE = re.compile(r"^FOLLOW-UP:[ \t]*(\S+)(?:[ \t].*)?$", re.I)
+_CHANGES_BLOCK = "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
+
+
+def follow_up_target(line: str) -> str | None:
+    """The task id or GitHub issue/pull URL on a column-0 FOLLOW-UP line, else None.
+
+    Records a task the author has already filed. This gate does not create one.
+    """
+    m = _FOLLOW_UP_RE.fullmatch(line)
+    if not m:
+        return None
+    target = m.group(1).rstrip(").,")
+    if _PAPERCLIP_ID_RE.fullmatch(target) or _GITHUB_TASK_RE.fullmatch(target):
+        return target
+    return None
+
+
+def author_follow_up(pr: dict, comments: list[dict], author: str | None, author_agent: str | None) -> bool:
+    """True when the author recorded one linked follow-up, in the PR body or in their own comment.
+
+    A comment that counts as an independent reviewer does not record it, including on the shared login.
+    """
+    if any(follow_up_target(line) for line in visible_lines(pr.get("body") or "")):
+        return True
+    if not author:
+        return False
+    for c, login, _reviewer, body in _review_comment_parts(comments):
+        if login != author.lower() or eligible_reviewer(c, author, author_agent):
+            continue
+        if any(follow_up_target(line) for line in visible_lines(body)):
+            return True
+    return False
+
+
+def cap_waive_changes(pr: dict, comments: list[dict], reviews, head: str, heads: list[str],
+                      author: str | None, author_agent: str | None) -> tuple[bool, str]:
+    """From round 3, waive non-safety holds when the exact head is approved and one follow-up is recorded.
+
+    Returns (waived, reason). A reviewer-marked safety hole is never waived. At or under the cap, nothing is waived.
+    """
+    if review_rounds(comments, reviews) <= REVIEW_CAP_ROUNDS:
+        return False, _CHANGES_BLOCK
+    if reviewer_safety_hold(comments, heads, author, author_agent):
+        return False, ("a reviewer marked a safety hole (patient data/PHI, secrets/keys, ESTOP, "
+                       "approval or identity bypass, or RISK: top); it still blocks after the review cap")
+    # Exact head only: a same-diff carry-over, or an approval of an older commit, does not waive findings on new code.
+    if review_state(comments, [head], author, author_agent, ignore_holds=True) != "approved":
+        return False, ("review cap: non-safety findings do not block, but this head still needs an "
+                       "independent REVIEW: APPROVE of the exact head")
+    if not author_follow_up(pr, comments, author, author_agent):
+        return False, ("review cap: non-safety findings need one linked follow-up from the author "
+                       "(column-0 FOLLOW-UP: JOSA-123 or a github.com issue/pull URL)")
+    return True, ""
+
+
 def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict,
-           same_diff: tuple[str, ...] | list[str] = ()) -> tuple[str, str]:
+           same_diff: tuple[str, ...] | list[str] = (), reviews: list | tuple = ()) -> tuple[str, str]:
     """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline.
 
     same_diff: earlier heads whose PR diff against the current base is byte-for-byte the same (see same_diff_heads).
     Their verdicts (approvals, self-reviews and holds) count as if posted for the current head; Codex states do not.
+    reviews: pull-request reviews. Codex bot reviews on distinct commits count toward the review cap.
     """
     head = (pr.get("head") or {}).get("sha", "")
     heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
@@ -670,12 +810,20 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR is from a fork"
     if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
         return "skip", f"label {HOLD_LABEL} present"
-    if not (pr.get("user") or {}).get("login"):
+    author = (pr.get("user") or {}).get("login")
+    if not author:
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
-    state = review_state(comments, heads, (pr.get("user") or {}).get("login"),
-                         declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE))
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    rounds = review_rounds(comments, reviews)
+    if rounds > REVIEW_CAP_ROUNDS and reviewer_safety_hold(comments, heads, author, author_agent):
+        return "skip", ("a reviewer marked a safety hole (patient data/PHI, secrets/keys, ESTOP, "
+                        "approval or identity bypass, or RISK: top); it still blocks after the review cap")
+    state = review_state(comments, heads, author, author_agent)
     if state == "changes":
-        return "skip", "a reviewer's latest verdict for the current head is REVIEW: CHANGES (or a conditional approval)"
+        waived, why = cap_waive_changes(pr, comments, reviews, head, heads, author, author_agent)
+        if not waived:
+            return "skip", why
+        state = "approved"
     if not files or len(files) >= 3000:
         return "skip", "file list empty or truncated"
     # The top level is worked out first: a top path or `RISK: top` is always high risk, even when no high-risk
@@ -684,8 +832,6 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     risky = high_risk_paths(files) or top
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
-    author = (pr.get("user") or {}).get("login")
-    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
     if risky:
         if state == "approved":
             verdict = "REVIEW: APPROVE"
@@ -704,6 +850,10 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
                             + ") needs a REVIEW: APPROVE from any other agent, or a clean automatic Codex review "
                             "(comment @codex review) of the current head plus the author's SELF-REVIEW: PASS")
     else:
+        # After round 2, new code needs an independent current-head approval even on low-risk paths.
+        if rounds > REVIEW_CAP_ROUNDS and state != "approved":
+            return "skip", ("review cap: new code after round "
+                            f"{REVIEW_CAP_ROUNDS} needs an independent REVIEW: APPROVE of the exact head")
         # Low risk (Josh, 21 Dec 2026 22:22 AWST, friction item 23): green checks and resolved threads are enough. A
         # standing REVIEW: CHANGES was already handled above; no SELF-REVIEW line is needed.
         verdict = "LOW-RISK: green checks"
@@ -716,19 +866,27 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     return "merge", verdict
 
 
-# Review cap (Josh, 21 Dec 2026 18:52 AWST; AGENT-CONTRACT.md): at most two review rounds per PR. This counter only
-# flags a PR that has gone past the cap with one comment; it never blocks or allows a merge, so a real safety fix is
-# never held behind it. A round is one comment carrying a column-0 REVIEW verdict, or one automatic Codex review
-# (a pull request review by the Codex bot) on a distinct commit.
+# Review cap (Josh, 21 Dec 2026 18:52 AWST; AGENT-CONTRACT.md; enforced, JOSA-1658). At most two review rounds per PR.
+# From round 3, decide() blocks only for a reviewer-marked safety hole. Other findings do not block once the exact
+# head is approved and the author has recorded one FOLLOW-UP. This counter is what decide() uses. A round is one
+# trusted comment carrying a column-0 REVIEW verdict, or one automatic Codex review (a pull request review by the
+# Codex bot) on a distinct commit. An untrusted comment is not a round. The note below only explains a PR that is
+# still blocked; it is not itself a verdict.
 REVIEW_CAP_ROUNDS = 2
 REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
 VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b", re.I)
 
 
 def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
-    """Count review rounds: verdict comments plus Codex bot reviews on distinct commits. Pure, for offline tests."""
+    """Count review rounds: trusted verdict comments plus Codex bot reviews on distinct commits.
+
+    An untrusted comment (association NONE, or any login the approval walk ignores) is not a round. The count
+    waives non-safety holds after the cap, so a drive-by verdict must not be able to open that waiver.
+    """
     rounds = 0
     for c in comments:
+        if not trusted_commenter(c):
+            continue
         body = c.get("body") or ""
         if REVIEW_CAP_MARKER in body:
             continue
@@ -741,10 +899,12 @@ def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
 
 def review_cap_note(rounds: int) -> str:
     return (f"{REVIEW_CAP_MARKER}\nReview cap: this PR has had {rounds} review rounds (cap {REVIEW_CAP_ROUNDS}). "
-            "From now on a reviewer holds it only for a real safety hole (an unreviewed merge path, a bypass of "
-            "ESTOP, the patient filter, a guard or a hard line, an exposed secret or patient detail, or a broken "
-            "required check). Other findings: approve, list them as follow-ups, and the author defers them to a new "
-            "PR without further pushes here. This note only flags; it does not change whether the PR merges.")
+            "The merge gate enforces the cap. A finding blocks only when an independent reviewer marks that holding "
+            "comment with a column-0 SAFETY line, or with RISK: top (patient data, secrets or keys, ESTOP, an "
+            "approval or identity bypass). The author's own safety label does not count. Any other finding does not "
+            "block once an independent reviewer has approved the exact head and the author has recorded one column-0 "
+            "FOLLOW-UP line (a Paperclip id such as JOSA-123, or a github.com issue or pull URL). A new head still "
+            "needs that approval. Checks are unchanged.")
 
 
 # Carry-over (Josh, 21 Dec 2026 21:00 AWST: "fix the issue that means push needs a fresh approval... this is causing
@@ -858,7 +1018,7 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
                            lambda sha: _call("GET", f"/repos/{repo}/compare/{base}...{sha}", token).get("files"))
     if same:
         print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")
-    action, detail = decide(pr, files, comments, runs, statuses, same)
+    action, detail = decide(pr, files, comments, runs, statuses, same, reviews)
     print(f"PR #{number} head {head[:12]}: {action} ({detail})")
     rounds = review_rounds(comments, reviews)
     flag = action != "merge" and rounds > REVIEW_CAP_ROUNDS and not any(
