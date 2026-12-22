@@ -93,10 +93,11 @@ class MayPublishMatrix(unittest.TestCase):
         for r in (None, [], "x", 3, {}, {"kind": "other"}):
             self.assertFalse(lcs.may_publish(r, "private", True)[0], r)
 
-    def test_folder_documents_never_public(self):
-        self.assertFalse(lcs.may_publish({"kind": "folder"}, "public", True)[0])
-        self.assertFalse(lcs.may_publish({"kind": "folder"}, "private", False)[0])
-        self.assertTrue(lcs.may_publish({"kind": "folder"}, "private", True)[0])
+    def test_folder_documents_always_refused(self):
+        # Josh, 22 Dec 2026 (privacy list #1): unlabelled folder documents are refused on both public and private routes.
+        for route in ("public", "private"):
+            for grant in (True, False):
+                self.assertEqual(lcs.may_publish({"kind": "folder"}, route, grant), (False, "unlabelled_folder_refused"))
 
     def test_grant_dates(self):
         import datetime as dt
@@ -244,15 +245,16 @@ class SinkTests(unittest.TestCase):
         self.assertIn("all 2 rows refused", str(cm.exception))
         self.assertEqual(sink.uploads, [])
 
-    def test_folder_sources_never_go_public_and_need_the_grant(self):
+    def test_folder_sources_always_refused(self):
         lib = self.base / "Library"
         lib.mkdir()
         (lib / "guide.md").write_text(TEXT, encoding="utf-8")
         cfg = {"sources": [{"source": "library", "root": str(lib)}], "cloud_grants": GRANT}
-        for route, grant, n in (("public", True, 0), ("private", False, 0), (None, True, 0), ("private", True, 1)):
+        for route, grant, why in (("public", True, "unlabelled_folder_refused"), ("private", False, "unlabelled_folder_refused"), (None, True, "route_unknown"), ("private", True, "unlabelled_folder_refused")):
             sink = RecordingSink()
-            self.run_sync(cfg, route, sink, grant=grant)
-            self.assertEqual(len(sink.uploads), n, (route, grant))
+            _, rep = self.run_sync(cfg, route, sink, grant=grant)
+            self.assertEqual(len(sink.uploads), 0, (route, grant))
+            self.assertEqual(rep.skipped.get(why), 1, (route, grant))
 
 
 AP = {"zq1": {"private": "2026-12-19"}}   # invented ids only
@@ -627,11 +629,75 @@ class RouteConfigTests(unittest.TestCase):
 
 
 class FolderSourceRuleTests(unittest.TestCase):
-    def test_folder_items_carry_screened_label_no_tier(self):
+    def test_folder_items_refused_on_all_routes(self):
         self.assertEqual(lcs.admission_metadata({"kind": "folder"}), {"screening": "f:pf"})
-        self.assertEqual(lcs.may_publish({"kind": "folder"}, "public", True), (False, "unlabelled_not_public"))
-        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", False), (False, "no_current_grant"))
-        self.assertEqual(lcs.may_publish({"kind": "folder"}, "private", True), (True, "ok"))
+        for route in ("public", "private"):
+            for grant in (True, False):
+                self.assertEqual(lcs.may_publish({"kind": "folder"}, route, grant), (False, "unlabelled_folder_refused"))
+
+
+class GroupDItem1Tests(unittest.TestCase):
+    """Privacy list #1 (22 Dec 2026): clear B1/B2 only; refuse B3/blank/ambiguous/misspelt/folder; propagate label changes."""
+    setUp, tearDown, catalogue = SinkTests.setUp, SinkTests.tearDown, SinkTests.catalogue
+
+    def test_misspelt_and_ambiguous_buckets_and_folder_refused(self):
+        for route in ("public", "private"):
+            for bad in (B3, "", " ", "BUKET_1_PUBLIC", "B1", "BUCKET_0_X", "BUCKET_10_X", [B1, B2], [B1, B3], [B2, ""]):
+                buckets = bad if isinstance(bad, list) else [bad]
+                self.assertFalse(lcs.may_publish({"buckets": buckets, "phi_flags": 0}, route, True)[0], (route, bad))
+            self.assertEqual(lcs.may_publish({"kind": "folder"}, route, True), (False, "unlabelled_folder_refused"))
+        self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": 0}, "private", True), (True, "ok"))
+        self.assertEqual(lcs.may_publish({"buckets": [B2], "phi_flags": 0}, "private", True), (True, "ok"))
+        self.assertEqual(lcs.may_publish({"buckets": [B1], "phi_flags": 0}, "public", True), (True, "ok"))
+        self.assertFalse(lcs.may_publish({"buckets": [B2], "phi_flags": 0}, "public", True)[0])
+
+    def _cfg(self, root, hold_file=None):
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": "off",
+               "allowed_buckets": ["BUCKET_1_*", "BUCKET_2_*"], "require_source_under": [str(self.drive)],
+               "owner_approvals_optional": True}
+        if hold_file is not None:
+            src["hold_doc_ids_file"] = str(hold_file)
+        return {"sources": [src], "cloud_grants": GRANT}
+
+    def _run(self, cfg, state, sink):
+        state["synced_at"] = "2026-12-22T00:00:00+00:00"
+        rep = lcs.Report()
+        keep, readable = lcs.collect(cfg, state, rep, state["synced_at"], route="private")
+        uploads, deletes = lcs.plan(keep, readable, state, rep)
+        lcs.apply(uploads, deletes, state, rep, sink, 10**9, True, self.state_path, route="private", grant=True)
+        return state, rep
+
+    def test_b2_to_b3_same_text_removes_unheld_and_flags_held_without_deleting(self):
+        root = self.catalogue([("h1", B2, 0), ("u1", B2, 0), ("k1", B1, 0)])
+        st = {"items": {}}
+        self._run(self._cfg(root), st, RecordingSink())
+        self.assertEqual(len(st["items"]), 3)
+        hold = self.base / "hold.txt"
+        hold.write_text("h1\n", encoding="utf-8")
+        # Both h1 (held) and u1 (unheld) move B2 -> B3 with IDENTICAL text.
+        root = self.catalogue([("h1", B3, 0), ("u1", B3, 0), ("k1", B1, 0)])
+        sink = RecordingSink()
+        st, rep = self._run(self._cfg(root, hold_file=hold), st, sink)
+        origins = {v["origin"] for v in st["items"].values()}
+        self.assertIn("h1", origins)
+        self.assertNotIn("u1", origins)
+        self.assertIn("k1", origins)
+        self.assertIn("h1", rep.held_label_flagged)
+        self.assertEqual(lcs.summary(rep, False)["held_label_changed_flagged"], 1)
+        self.assertEqual(rep.skipped.get("held_by_josh_label_flagged"), 1)
+
+    def test_b1_to_b2_same_text_propagates_new_screening_label(self):
+        root = self.catalogue([("m1", B1, 0)])
+        st = {"items": {}}
+        self._run(self._cfg(root), st, RecordingSink())
+        self.assertEqual(next(iter(st["items"].values()))["meta"], {"screening": "c:B1:0"})
+        # Text unchanged, bucket moves B1 -> B2.
+        root = self.catalogue([("m1", B2, 0)])
+        sink = RecordingSink()
+        st, rep = self._run(self._cfg(root), st, sink)
+        self.assertEqual(len(sink.uploads), 1)
+        self.assertEqual(sink.uploads[0][1]["screening"], "c:B2:0")
+        self.assertEqual(next(iter(st["items"].values()))["meta"], {"screening": "c:B2:0"})
 
 
 if __name__ == "__main__":

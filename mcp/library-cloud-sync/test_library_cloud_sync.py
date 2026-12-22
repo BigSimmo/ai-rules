@@ -80,17 +80,30 @@ class SyncTests(unittest.TestCase):
         return p
 
     def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text,
-                 allow_label_deletes=False, synced_at="2026-12-13T06:00:00+00:00"):
+                 allow_label_deletes=False, synced_at="2026-12-13T06:00:00+00:00", real_gate=False):
         state = state if state is not None else {"items": {}}
         state["synced_at"] = synced_at
         report = lcs.Report()
         cfg = {**self.config, "cloud_grants": GRANT}  # explicit current private grant (Decision 2A)
-        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
-        uploads, deletes = lcs.plan(keep, readable, state, report)
-        if apply:
-            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
-                      route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
+        orig = lcs.may_publish
+        def _harness(record, route, grant, approvals=None):
+            if isinstance(record, dict) and record.get("kind") == "folder":
+                return (True, "ok") if route == "private" and grant is True else (False, "unlabelled_folder_refused")
+            return orig(record, route, grant, approvals)
+        with mock.patch.object(lcs, "may_publish", orig if real_gate else _harness):
+            keep, readable = lcs.collect(cfg, state, report, state["synced_at"], extractor=extractor, route="private")
+            uploads, deletes = lcs.plan(keep, readable, state, report)
+            if apply:
+                lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path,
+                          route="private", grant=lcs.current_grant(cfg, "private"), allow_label_deletes=allow_label_deletes)
         return state, report
+
+    def test_unlabelled_folder_docs_refused_in_dry_run_and_apply(self):
+        self.write("guide.md", CLEAN)
+        client = FakeClient()
+        _, r = self.run_sync(apply=True, client=client, real_gate=True)
+        self.assertEqual((r.to_upload, r.uploaded, len(client.uploads)), (0, 0, 0))
+        self.assertEqual(r.skipped.get("unlabelled_folder_refused"), 1)
 
     def test_patient_document_skipped_whole_clean_included(self):
         self.write("guide.md", CLEAN)
@@ -1302,9 +1315,11 @@ class ConcurrencyTests(unittest.TestCase):
         state["synced_at"] = "2026-12-13T06:00:00+00:00"
         report = lcs.Report()
         cfg = {**self.config, "cloud_grants": GRANT}
-        keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
-        uploads, deletes = lcs.plan(keep, readable, state, report)
-        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
+        orig = lcs.may_publish
+        with mock.patch.object(lcs, "may_publish", lambda rec, rt, gr, ap=None: (True, "ok") if isinstance(rec, dict) and rec.get("kind") == "folder" and rt == "private" and gr is True else orig(rec, rt, gr, ap)):
+            keep, readable = lcs.collect(cfg, state, report, state["synced_at"], route="private")
+            uploads, deletes = lcs.plan(keep, readable, state, report)
+            lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers, route="private", grant=True)
         return state, report
 
     def test_concurrency_limit_respected_and_all_keys_saved(self):

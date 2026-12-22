@@ -1,5 +1,5 @@
 {
-  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document except the clinical RAG catalogue, where Josh's Drive folder decides (14 Dec 2026). Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Only documents clearly labelled BUCKET_1 or BUCKET_2 may upload to the private cloud route (B1 only on public); B3, blank, ambiguous, misspelt, and unlabelled folder documents are refused by may_publish() (Josh, 22 Dec 2026). Patient folders are hard-excluded in code; the clinical RAG catalogue keeps patient_match off (folder rule decides). Edit roots on the PC if a folder moves. 13-22 Dec 2026.",
   "_freeze": "ONLY JOSH ADDS (Josh, 21 Dec 2026 21:57-21:59 AWST): the cloud copy keeps what it holds now; a document reaches it only if Josh puts it in RAG\\_Inbox, uploads it on the dashboard, or tells an agent to send that file. No automatic drops into RAG\\_Inbox; never enable a source, relabel or re-bucket a document to admit it. See README.",
   "route": "private",
   "_route_note": "josh-private-library serves the private route only (Decision 2A, 19 Dec 2026).",
@@ -51,7 +51,7 @@
         "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK",
         "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
       ],
-      "_buckets_note": "josh, 20 Dec 2026 19:39 AWST decision card: the private cloud library holds public (B1) AND health-service (B2) documents, private route only. BUCKET_3 stays refused.",
+      "_buckets_note": "josh, 20 Dec 2026 19:39 AWST decision card & 22 Dec 2026 privacy list #1: only clearly labelled B1 or B2 documents may go to the private cloud library (B1 only on public). BUCKET_3, blank, ambiguous, misspelt, and unlabelled folder documents stay refused.",
       "patient_match": "off",
       "_note": "patient_match off (Josh, 14 Dec 2026 11:32 AWST): 'For RAG documents. NO masking and no filters applied. However... Please ensure you only accept RAG documents which are all stored in the correct location/folder in google drive'. 11:44 AWST Josh chose the whole Clinical-OCR-Library ('everything in the file RAG counts... whole clinical OCR library'). A document goes only if its drive_catalog_cache.json rel_path folder exists inside that Drive folder; documents with no cache record are refused. Doc ids Josh keeps out (flagged screenshot guide) are in the PC-only exclude file; the run stops if it can't be read. BUCKET_3 labels and secrets are still refused.",
       "require_source_under": [
