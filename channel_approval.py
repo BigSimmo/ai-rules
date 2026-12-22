@@ -293,6 +293,19 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
+        if active_log is not None:
+            try:
+                active_log.record(
+                    request_id=existing.get("request_id") or pending.request_id,
+                    action=f"{pending.target}:{pending.step}",
+                    decision="yes",
+                    decider="josh",
+                    channel=existing.get("channel") or ev.channel,
+                    recorded_by=existing.get("taken_by") or taken_by,
+                    at=now,
+                )
+            except ValueError:
+                pass
         _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         return existing
     sent = ar._t(ev.sent_at, "sent_at")

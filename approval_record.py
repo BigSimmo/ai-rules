@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -33,6 +34,7 @@ _REPO_ROOT = Path(__file__).resolve().parent
 _DECISION_VALUES = frozenset({"yes", "no"})
 _SECRET_SHAPE_RE = re.compile(r"(-----BEGIN|\bsk-[A-Za-z0-9]{12,}|\bgh[pousr]_[A-Za-z0-9]{12,}|\bop://)")
 _NUMERIC_ID_RE = re.compile(r"^\d{6,20}$")
+_STRUCTURED_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _PR_ACTION_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\d+@[0-9a-fA-F]{12,40}$")
 _SCOPED_ACTION_RE = re.compile(r"^[A-Za-z0-9._/-]+:[A-Za-z0-9._/-]+$")
 _ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|patient|ssn)\b|@|\d{6,20})", re.I)
@@ -218,7 +220,7 @@ def default_decision_log_path() -> Path:
 
 
 def _clean_decision_field(name: str, value: Any, *, max_len: int = 160, block_numeric_id: bool = False) -> str:
-    text = " ".join(str(value or "").strip().split())
+    text = str(value or "").strip()
     if not text:
         raise ValueError(f"decision log field {name!r} is empty")
     if len(text) > max_len:
@@ -227,6 +229,8 @@ def _clean_decision_field(name: str, value: Any, *, max_len: int = 160, block_nu
         raise ValueError(f"decision log field {name!r} looks like a secret")
     if block_numeric_id and _NUMERIC_ID_RE.fullmatch(text):
         raise ValueError(f"decision log field {name!r} must not be a raw numeric account ID")
+    if not _STRUCTURED_ID_RE.fullmatch(text) or _ACTION_FORBIDDEN_RE.search(text):
+        raise ValueError(f"decision log field {name!r} must be a canonical identifier with no free text, PHI hints, or embedded account IDs")
     return text
 
 
@@ -334,25 +338,38 @@ class DecisionLog:
         return rows
 
     def _write_pending_spool(self, rows: list[dict[str, str]]) -> bool:
+        tmp_path: Optional[str] = None
         try:
-            if not rows:
-                if self.pending_path.exists():
-                    with open(self.pending_path, "w", encoding="utf-8") as fh:
-                        fh.write("")
+            if not rows and not self.pending_path.exists():
                 return True
             self.pending_path.parent.mkdir(parents=True, exist_ok=True)
-            existed = self.pending_path.exists()
-            with open(self.pending_path, "w", encoding="utf-8") as fh:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(self.pending_path.parent),
+                prefix=self.pending_path.name + ".",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = fh.name
                 for row in rows[:_MAX_PENDING_DECISIONS]:
                     fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
-            if not existed:
-                try:
-                    os.chmod(self.pending_path, 0o600)
-                except OSError:
-                    pass
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp_path, self.pending_path)
+            tmp_path = None
             return True
         except OSError as exc:
             logger.warning("approval decision log spool write failed (err=%s)", type(exc).__name__)
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
             return False
 
     def _append_row(self, row: dict[str, str]) -> None:

@@ -355,6 +355,64 @@ class DecisionLogTests(unittest.TestCase):
         # Held low-risk PR with zero review verdict produces no synthetic approval entry.
         self.assertIsNone(aam.observed_pr_decision(pr, ["docs/note.md"], []))
 
+    def test_atomic_spool_replace_non_action_field_validation_and_replay_healing(self):
+        dl = ar.DecisionLog(self.log_path)
+        # Non-action fields must be canonical identifiers (no free text, PHI hints, emails, or embedded account IDs).
+        for kw in (
+            dict(request_id="req with spaces"),
+            dict(request_id="req-123456789"),
+            dict(decider="Josh free text"),
+            dict(decider="patient-josh"),
+            dict(channel="telegram 123456"),
+            dict(recorded_by="agent@example.invalid"),
+        ):
+            args = dict(request_id="req-ok", action="svc:restart", decision="yes", decider="josh",
+                        channel="claude-chat", recorded_by="hermes-local", at=NOW)
+            args.update(kw)
+            with self.assertRaises(ValueError, msg=str(kw)):
+                dl.record(**args)
+        # Spool rewrites use atomic os.replace (tempfile + flush + fsync + replace).
+        real_replace = os.replace
+        replaced = []
+
+        def track_replace(src, dst):
+            replaced.append((Path(src), Path(dst)))
+            return real_replace(src, dst)
+
+        with mock.patch("approval_record.os.replace", side_effect=track_replace):
+            self.assertTrue(dl._write_pending_spool([{
+                "at_awst": "2026-12-22T12:00:00+08:00",
+                "request_id": "req-atom",
+                "action": "svc:restart",
+                "decision": "yes",
+                "decider": "josh",
+                "channel": "claude-chat",
+                "recorded_by": "hermes-local",
+            }]))
+        self.assertEqual(len(replaced), 1)
+        self.assertEqual(replaced[0][1], dl.pending_path)
+        self.assertEqual(replaced[0][0].parent, dl.pending_path.parent)
+        self.assertFalse(replaced[0][0].exists())
+        # Replay of a stored approval heals a missing DecisionLog entry without duplicating on repeat.
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records.jsonl"))
+        replay_log = self.tmp / "replay.jsonl"
+        pending = ca.Pending(request_id="req-replay", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                             target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="81", text="yes, restart it", sent_at=SENT)
+        first_log = ar.DecisionLog(self.tmp / "first-only.jsonl")
+        ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                         signer=key, store=store, sinks=[], now=NOW, decision_log=first_log)
+        healed = ar.DecisionLog(replay_log)
+        ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                         signer=key, store=store, sinks=[], now=NOW, decision_log=healed)
+        ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                         signer=key, store=store, sinks=[], now=NOW, decision_log=healed)
+        rows = [json.loads(line) for line in replay_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["request_id"], rows[0]["decision"], rows[0]["decider"]), ("req-replay", "yes", "josh"))
+
 
 if __name__ == "__main__":
     unittest.main()
