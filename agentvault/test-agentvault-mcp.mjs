@@ -81,7 +81,7 @@ if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
 if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
-if (a[0] === 'item' && a[1] === 'edit') { const input = fs.fstatSync(0).isCharacterDevice() ? '' : fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); if (!sc.edit_ignored) { const d = input ? JSON.parse(input) : sc.details[a[2]]; for (const x of a) { if (x.startsWith('username=')) d.fields.find(f => f.id === 'username').value = x.slice(9); if (x.startsWith('--url=')) d.urls = [{ href: x.slice(6), primary: true }, ...(sc.url_drops ? [] : d.urls.slice(1))]; if (x.startsWith('--tags=')) d.tags = x.slice(7).split(',').filter(Boolean); } if (a.some(x => x.startsWith('--generate-password'))) d.fields.find(f => f.id === 'password').value = 'GENERATED-SECRET'; sc.details[a[2]] = d; fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); } out({ id: a[2], fields: [{ id: 'password', value: 'ECHOED-SECRET' }] }); }
+if (a[0] === 'item' && a[1] === 'edit') { const input = fs.fstatSync(0).isCharacterDevice() ? '' : fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); if (!sc.edit_ignored) { const was = sc.details[a[2]].version ?? 1; const d = input ? JSON.parse(input) : sc.details[a[2]]; d.version = was + 1 + (sc.other_writer ?? 0); for (const x of a.slice(3)) { const m = /^([^-=][^=]*?)(\\[text\\])?=(.*)$/s.exec(x); if (m) { const l = m[1].split('.').pop(); const f = d.fields.find(f => f.label === l); if (f) f.value = m[3]; else d.fields.push({ id: 'new' + d.fields.length, label: l, type: 'STRING', value: m[3] }); } if (x.startsWith('--url=')) d.urls = [{ href: x.slice(6), primary: true }, ...(sc.url_drops ? [] : d.urls.slice(1))]; if (x.startsWith('--tags=')) d.tags = x.slice(7).split(',').filter(Boolean); } if (a.some(x => x.startsWith('--generate-password'))) d.fields.find(f => f.id === 'password').value = 'GENERATED-SECRET'; sc.details[a[2]] = d; fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); } out({ id: a[2], fields: [{ id: 'password', value: 'ECHOED-SECRET' }] }); }
 if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
 process.stderr.write('[ERROR] unknown command'); process.exit(1);
 `);
@@ -745,7 +745,7 @@ test('save refuses OTP seeds, built-in or repeated labels, token-shaped plain va
 
 function updateScenario() {
   const sc = baseScenario();
-  sc.details[id('a')] = { id: id('a'), title: 'OpenAI key', category: 'API_CREDENTIAL', vault: { id: API.id }, updated_at: '2026-12-01T00:00:00Z',
+  sc.details[id('a')] = { id: id('a'), title: 'OpenAI key', version: 4, category: 'API_CREDENTIAL', vault: { id: API.id }, updated_at: '2026-12-01T00:00:00Z',
     fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: 'old-credential-value' }, { id: 'x1', label: 'client secret', type: 'CONCEALED', value: 'old-client-secret' }] };
   sc.details[id('w')] = { id: id('w'), title: 'Example login', category: 'LOGIN', vault: { id: WEB.id }, urls: [{ primary: true, href: 'https://example.com/login' }],
     fields: [{ id: 'username', purpose: 'USERNAME', label: 'username', type: 'STRING', value: 'old' }, { id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: 'old-password' },
@@ -774,15 +774,37 @@ test('update: plain login changes and generate send no template, so a passkey is
   assert.equal(b.input, ''); assert.ok(b.argv.some(x => x.startsWith('--generate-password')));
 });
 
-test('update: a secret_file value for a login needs passkey_absent, then keeps the OTP seed and stays off argv', { skip: !posix }, async () => {
+test('update: a secret_file value never goes into an existing login', { skip: !posix }, async () => {
   const { v, m } = vaultWith(updateScenario());
   const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
-  const args = { vault: 'browser-logins', item: 'Example login', secret_file: f };
-  await refuses(v.update(args), /passkey/); await refuses(v.update({ ...args, passkey_absent: 'yes' }), /passkey_absent/);
-  assert.equal(m.edits().length, 0);
-  await v.update({ ...args, passkey_absent: true });
-  const [e] = m.edits(); const sent = JSON.parse(e.input);
-  assert.equal(sent.fields[1].value, SECRET); assert.equal(sent.fields[2].value, 'AB2DEFGH23JKLMN2'); assert.ok(!JSON.stringify(e.argv).includes(SECRET));
+  const web = { vault: 'browser-logins', item: 'Example login' };
+  await refuses(v.update({ ...web, secret_file: f }), /passkey/); await refuses(v.update({ ...web, fields: [{ label: 'pin', secret_file: f }] }), /passkey/);
+  assert.equal(m.edits().length, 0); assert.ok(existsSync(f));
+});
+
+test('update: plain changes to any item name only what they change, so a rotation in between survives', { skip: !posix }, async () => {
+  const sc = updateScenario();
+  sc.details[id('a')].fields.push({ id: 'x2', label: 'region', type: 'STRING', value: 'old', section: { id: 's', label: 'Extra' } });
+  sc.details[id('w')].urls.push({ href: 'https://other.example.org/' });
+  const { v, m } = vaultWith(sc);
+  await v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'], fields: [{ label: 'region', value: 'au' }, { label: 'owner', value: 'me' }] });
+  const [e] = m.edits();
+  assert.equal(e.input, ''); assert.ok(['Extra.region=au', 'owner[text]=me', '--tags=x'].every(x => e.argv.includes(x))); assert.ok(!JSON.stringify(e.argv).includes('old-'));
+  await refuses(v.update({ vault: 'browser-logins', item: 'Example login', url: 'https://other.example.org/new' }), /main website/);
+});
+
+test('update: a secret change notices another writer, needs a version, and updates run one at a time', { skip: !posix }, async () => {
+  const file = () => { const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET); return f; };
+  const f = file(), api = { vault: 'api-keys', item: 'OpenAI key' };
+  await refuses(vaultWith({ ...updateScenario(), other_writer: 1 }).v.update({ ...api, secret_file: f }), /same moment/);
+  const sc = updateScenario(); delete sc.details[id('a')].version;
+  await refuses(vaultWith(sc).v.update({ ...api, secret_file: f }), /version/);
+  assert.ok(existsSync(f));
+  const { v, m } = vaultWith(updateScenario());
+  const g = file(); writeFileSync(g, 'second-made-up-value');
+  await Promise.all([v.update({ ...api, secret_file: f }), v.update({ ...api, fields: [{ label: 'client secret', secret_file: g }] })]);
+  const last = JSON.parse(m.edits()[1].input);
+  assert.equal(last.fields[0].value, SECRET); assert.equal(last.fields[1].value, 'second-made-up-value');
 });
 
 test('update: a title that moved to another item is looked up afresh, and a rename in between is refused', { skip: !posix }, async () => {
