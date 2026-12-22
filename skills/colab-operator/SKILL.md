@@ -18,7 +18,7 @@ Delegate **automatically without asking Josh first** whenever a task involves no
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-Do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**
