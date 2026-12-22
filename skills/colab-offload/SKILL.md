@@ -3,7 +3,7 @@ name: colab-offload
 description: "Quick start for sending heavy compute (OCR, embeddings, index rebuilds, big batch jobs) to a Colab GPU from Josh's PC with colab.cmd, verified end to end, with output and cleanup rules. Use when a job would be meaningfully faster on a GPU than locally."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
+  version: "1.1.0"
   last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), session stopped, usage back to 0 active assignments; cascade stepping seen on a refused L4 run"
 ---
 
@@ -17,10 +17,13 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
 models) whenever it is meaningfully faster than running locally. Do not ask first.
 
-- Use only verified non-patient, non-confidential or synthetic inputs. Never send
-  patient or work-mail content, even masked, or B3 to Colab. B3 stays out of cloud sync.
-- Name + UMRN masking stays on, and the PC wrapper's guards (patient filter, secret
-  scan, ESTOP) still run. Never put secrets, keys or tokens in a Colab script.
+- Josh's own private Colab may take all content, original documents in full and unmasked,
+  patient, work-mail and B3 content included (Josh, 22 Dec 2026 22:51 AWST; global rules §1).
+- Never share a notebook or file or make one public. Don't save patient or private content
+  to `AI-Agent-Storage`, which a second account can open; delete uploads when the run ends.
+- The PC wrapper's guards (patient filter, secret scan, ESTOP) still run. If one refuses
+  a file, report it to Josh; don't work around it. Never put secrets, keys or tokens in Colab.
+- B3 stays out of cloud sync and the cloud library copy.
 
 ## The one-shot route (preferred, tested)
 
