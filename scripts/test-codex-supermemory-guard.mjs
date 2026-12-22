@@ -382,9 +382,9 @@ test('turning on refuses a copy that does nothing or is unknown', (t) => {
 // --- Helper chats: each has its own rollout file, and its answer reaches the main chat without the tool calls ----------
 const MAIL_CALL = line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' });
 const IDS = [1, 2, 3, 4, 5].map((n) => `019ab3c4-1111-7222-8333-44445555666${n}`);
-const starts = (name, id = 'c1') => [
+const starts = (name, id = 'c1', from = '/root') => [
   line({ type: 'function_call', namespace: 'collaboration', name: 'spawn_agent', call_id: id, arguments: '{}' }),
-  line({ type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: `/root/${name}` }) }),
+  line({ type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: `${from}/${name}` }) }),
 ];
 /** Writes one made-up rollout. `minute` is its start time. */
 function rollout(root, id, minute, meta, lines, { dir = 'sessions/2026/12/22', zst = false } = {}) {
@@ -413,13 +413,13 @@ test('a chat is not saved when any of its helpers read mail, and the helper is n
   rollout(root, other, 4, {}, [MAIL_CALL]); // another chat altogether
   assert.equal(await sends(file), true);
   assert.equal(await sends(first), true);
-  rollout(root, two, 3, helper(main, 'two'), [...starts('deep')]);
+  rollout(root, two, 3, helper(main, 'two'), starts('deep', 'c1', '/root/two'));
   assert.equal(await sends(file), false); // the helper's own helper is missing
-  rollout(root, deep, 5, helper(main, 'deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
+  rollout(root, deep, 5, helper(main, 'two/deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
   assert.equal(await sends(file), true);
-  rollout(root, deep, 5, helper(main, 'deep', two), [MAIL_CALL], { dir: 'archived_sessions' });
+  rollout(root, deep, 5, helper(main, 'two/deep', two), [MAIL_CALL], { dir: 'archived_sessions' });
   for (const each of [file, first, second]) assert.equal(await sends(each), false);
-  rollout(root, deep, 5, helper(main, 'deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
+  rollout(root, deep, 5, helper(main, 'two/deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
   rollout(root, main, 1, {}, [MAIL_CALL, ...starts('one'), ...starts('two', 'c2')]);
   for (const each of [file, first, second]) assert.equal(await sends(each), false);
 });
@@ -442,6 +442,37 @@ test('a chat is not saved when a helper or its main chat is missing, damaged or 
   const inside = line({ type: 'custom_tool_call', name: 'exec', call_id: 'c1', input: 'await tools.spawn_agent({})' });
   assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), false);
   assert.equal(await sends(transcript(folder(t), ...starts('one'))), false);
+});
+
+test('weak spots an independent check found', async (t) => {
+  const [main, one, two, three, fork] = IDS;
+  // Two helpers from code cells, or with an answer that names none: one lost file is not noticed by counting.
+  const cell = (id) => line({ type: 'custom_tool_call', name: 'exec', call_id: id, input: 'await tools.spawn_agent({})' });
+  let root = folder(t);
+  let file = rollout(root, main, 1, {}, [cell('c1'), cell('c2')]);
+  rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
+  assert.equal(await sends(file), false);
+  // The same last name under two parents.
+  root = folder(t);
+  file = rollout(root, main, 1, {}, [...starts('check'), ...starts('b', 'c2')]);
+  rollout(root, one, 2, helper(main, 'check'), [said(CLEAN)]);
+  rollout(root, two, 3, helper(main, 'b'), starts('check', 'c1', '/root/b'));
+  assert.equal(await sends(file), false);
+  rollout(root, three, 4, helper(main, 'b/check', two), [said(CLEAN)]);
+  assert.equal(await sends(file), true);
+  // A damaged line; and a helper stamped before its main chat.
+  rollout(root, three, 4, helper(main, 'b/check', two), [`\0\0${MAIL_CALL}`]);
+  assert.equal(await sends(file), false);
+  rmSync(path.join(path.dirname(file), `rollout-2026-12-22T11-04-00-${three}.jsonl`));
+  rollout(root, three, 0, helper(main, 'b/check', two), [MAIL_CALL]);
+  assert.equal(await sends(file), false);
+  // Ordinary chats: naming the tool in a search, and a fork of a chat that had clean helpers.
+  const search = line({ type: 'function_call', name: 'exec_command', call_id: 'c1', arguments: '{"cmd":"grep -rn spawn_agent src"}' });
+  assert.equal(await sends(rollout(folder(t), main, 1, {}, [search])), true);
+  root = folder(t);
+  rollout(root, main, 1, {}, starts('one'));
+  rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
+  assert.equal(await sends(rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), said(CLEAN)])), true);
 });
 
 test('compressed helper chats and the chat a fork came from are read too', async (t) => {

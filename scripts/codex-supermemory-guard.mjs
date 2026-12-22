@@ -273,37 +273,48 @@ function headOf(file) {
   } finally { fs.closeSync(fd); }
 }
 
-/** The helpers a transcript started: null when none, else the names Codex gave them. */
+/** The names Codex gave the helpers that a transcript started. null stands for one that cannot be matched to a chat. */
 function helpersStarted(records) {
-  const calls = new Set();
-  const names = [];
+  const calls = new Map();
   for (const { payload } of records) {
     if (!payload || typeof payload.type !== 'string') continue;
     if (payload.type.endsWith('_call')) {
-      const asked = [payload.name, payload.arguments, payload.input].map((v) => (typeof v === 'string' ? v : JSON.stringify(v ?? '')));
-      if (asked.some((v) => /spawn_?agent/i.test(v))) calls.add(payload.call_id);
+      // A code cell can start helpers too, but its output does not name them.
+      const cell = payload.type === 'custom_tool_call' && /spawn_agent/i.test(String(payload.input));
+      if (cell || /spawn_?agent/i.test(String(payload.name))) calls.set(payload.call_id, null);
     } else if (payload.type.endsWith('_output') && calls.has(payload.call_id)) {
       try {
         const name = JSON.parse(payload.output).task_name;
-        if (typeof name === 'string') names.push(name.split('/').pop());
-      } catch { /* a refused start, or an answer from inside a code cell */ }
+        if (typeof name === 'string' && name) calls.set(payload.call_id, name);
+      } catch { /* it stays unmatched */ }
     }
   }
-  return calls.size ? names : null;
+  return [...calls.values()];
 }
+
+// Every finished line has to be readable: a damaged one could be a call to a mail tool.
+function rolloutRecords(text) {
+  return text.split('\n').slice(0, -1).filter((l) => l.trim()).map((l) => {
+    const record = JSON.parse(l);
+    if (!record || typeof record !== 'object') throw new Error('a damaged line');
+    return record;
+  });
+}
+
+// rollout-<local start time>-<id>.jsonl. A helper starts after its main chat, give or take a changed clock or time zone.
+const ROLLOUT_RE = /^rollout-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-.*\.jsonl(?:\.zst)?$/;
+const startOf = (file) => { const [, day, h, m, s] = ROLLOUT_RE.exec(path.basename(file)); return Date.parse(`${day}T${h}:${m}:${s}Z`); };
+const CLOCK_MARGIN = 2 * 24 * 60 * 60 * 1000;
 
 /** The text of this transcript and of every other chat that fed it: its main chat, that chat's helpers, and what it was
  *  forked from. Throws when one is missing. Each rollout's first line holds the id of its main chat (session_id). */
-export function transcriptFamily(file, read = readFileSync, seen = new Set()) {
-  const text = rolloutText(file, read);
-  let head = null;
-  try { head = rolloutHead(text); } catch { /* not a rollout: it still may not have started helpers */ }
-  const started = helpersStarted(parsedRecords(text));
-  const main = head?.session_id ?? head?.id;
+export function transcriptFamily(file, read = readFileSync) {
+  const own = rolloutText(file, read);
+  const records = rolloutRecords(own);
+  const head = records[0]?.type === 'session_meta' ? records[0].payload : null;
   if (head?.parent_thread_id && !head.session_id) throw new Error('no main chat named');
-  if (!started && main === head?.id && !head?.forked_from_id) return [text];
-  if (!main || seen.has(main)) { if (main) return [text]; throw new Error('helpers without a session'); }
-  seen.add(main);
+  if (!helpersStarted(records).length && !head?.forked_from_id && (head?.session_id ?? head?.id) === head?.id) return [own];
+  if (!head?.id) throw new Error('helpers without a session');
 
   const parts = path.resolve(file).split(path.sep);
   const at = parts.findLastIndex((part) => part === 'sessions' || part === 'archived_sessions');
@@ -311,26 +322,36 @@ export function transcriptFamily(file, read = readFileSync, seen = new Set()) {
   const all = ['sessions', 'archived_sessions'].flatMap((name) => {
     const dir = path.join(parts.slice(0, at).join(path.sep), name);
     return existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)) : [];
-  }).filter((f) => /^rollout-.*\.jsonl(?:\.zst)?$/.test(path.basename(f)));
-  const byId = (id) => {
-    const found = all.find((f) => path.basename(f).includes(id));
-    if (!found) throw new Error('a chat behind this one is missing');
-    return found;
-  };
-  // rollout-<start time>-<id>: a helper starts after its main chat.
-  const mainFile = byId(main);
-  const time = (f) => path.basename(f).slice(0, 'rollout-0000-00-00T00-00-00'.length);
-  const family = all.filter((f) => time(f) >= time(mainFile)).map((f) => ({ f, head: f === mainFile ? { id: main, session_id: main } : headOf(f) }))
-    .filter(({ head: h }) => !h || (h.session_id ?? h.id) === main);
-  if (family.some(({ head: h }) => !h)) throw new Error('a chat could not be read');
-  const texts = family.map(({ f }) => (path.resolve(f) === path.resolve(file) ? text : rolloutText(f)));
-  const names = new Set(family.map(({ head: h }) => String(h.agent_path ?? '').split('/').pop()));
-  for (const each of new Set([text, ...texts])) {
-    const wanted = helpersStarted(parsedRecords(each));
-    if (wanted && (family.length < 2 || wanted.some((name) => !names.has(name)))) throw new Error('a helper chat is missing');
+  }).filter((f) => ROLLOUT_RE.test(path.basename(f)));
+  const heads = new Map();
+  const headed = (f) => { if (!heads.has(f)) heads.set(f, headOf(f)); return heads.get(f); };
+
+  const chats = [{ head, text: own }];
+  const seen = new Set();
+  const queue = [head.session_id ?? head.id, ...(head.forked_from_id ? [head.forked_from_id] : [])];
+  while (queue.length) {
+    const main = queue.pop();
+    if (seen.has(main)) continue;
+    seen.add(main);
+    const mainFile = all.find((f) => path.basename(f).includes(main));
+    if (!mainFile) throw new Error('a chat behind this one is missing');
+    for (const f of all) {
+      if (startOf(f) < startOf(mainFile) - CLOCK_MARGIN) continue;
+      const each = headed(f);
+      if (!each) throw new Error('a chat could not be read');
+      if (f !== mainFile && (each.session_id ?? each.id) !== main) continue;
+      if (each.id !== head.id) chats.push({ head: each, text: rolloutText(f) });
+      // A fork copies the turns it started from, so the chats behind those count too.
+      queue.push(...[each.session_id, each.forked_from_id].filter(Boolean));
+    }
   }
-  const forks = [head, ...family.map(({ f }) => headOf(f))].map((h) => h?.forked_from_id).filter((id) => id && !family.some(({ head: h }) => h.id === id));
-  return [text, ...texts, ...[...new Set(forks)].flatMap((id) => transcriptFamily(byId(id), readFileSync, seen))];
+  const paths = new Set(chats.map(({ head: h }) => h.agent_path).filter(Boolean));
+  for (const { head: h, text } of chats) {
+    for (const name of helpersStarted(rolloutRecords(text))) {
+      if (!name || !paths.has(name.startsWith('/') ? name : `${h.agent_path ?? '/root'}/${name}`)) throw new Error('a helper chat is missing');
+    }
+  }
+  return chats.map(({ text }) => text);
 }
 
 // The hook's input names the transcript. It is noted as the plugin reads it from stdin.
