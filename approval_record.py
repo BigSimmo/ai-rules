@@ -36,6 +36,7 @@ _SECRET_SHAPE_RE = re.compile(r"(-----BEGIN|\bsk-[A-Za-z0-9]{12,}|\bgh[pousr]_[A
 _NUMERIC_ID_RE = re.compile(r"^\d{6,20}$")
 _STRUCTURED_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _PR_ACTION_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#\d+@[0-9a-fA-F]{12,40}$")
+_PR_STEP_ACTION_RE = re.compile(r"^(?:[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+#\d+:[A-Za-z0-9._-]+$")
 _SCOPED_ACTION_RE = re.compile(r"^[A-Za-z0-9._/-]+:[A-Za-z0-9._/-]+$")
 _ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|patient|ssn)\b|@|\d{6,20})", re.I)
 _MAX_PENDING_DECISIONS = 500
@@ -244,7 +245,7 @@ def _clean_decision_action(value: Any) -> str:
         raise ValueError("decision log field 'action' looks like a secret")
     if _PR_ACTION_RE.fullmatch(text):
         return text
-    if _SCOPED_ACTION_RE.fullmatch(text) and not _ACTION_FORBIDDEN_RE.search(text):
+    if (_SCOPED_ACTION_RE.fullmatch(text) or _PR_STEP_ACTION_RE.fullmatch(text)) and not _ACTION_FORBIDDEN_RE.search(text):
         return text
     raise ValueError("decision log field 'action' must be a structured identifier (repo#pr@sha or target:step) with no free text or IDs")
 

@@ -413,6 +413,30 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["request_id"], rows[0]["decision"], rows[0]["decider"]), ("req-replay", "yes", "josh"))
 
+    def test_repo_qualified_pr_target_logs_on_initial_and_replay_without_duplicating(self):
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records-pr.jsonl"))
+        dl = ar.DecisionLog(self.log_path)
+        pending = ca.Pending(request_id="req-repo-pr", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                             target="BigSimmo/ai-rules#12", step="merge",
+                             question="Merge BigSimmo/ai-rules#12?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="92", text="yes, go ahead", sent_at=SENT, reply_to="req-repo-pr")
+        ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                         signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
+        # Replay must not create a duplicate row.
+        ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                         signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["action"], "BigSimmo/ai-rules#12:merge")
+        self.assertEqual((rows[0]["request_id"], rows[0]["decision"], rows[0]["decider"]), ("req-repo-pr", "yes", "josh"))
+        # Still rejects PHI hints, spaces, and 6+ digit IDs in PR-step actions.
+        for bad in ("BigSimmo/patient#12:merge", "BigSimmo/ai-rules#1234567:merge", "BigSimmo/ai-rules#12:merge please"):
+            with self.assertRaises(ValueError, msg=bad):
+                dl.record(request_id="req-bad2", action=bad, decision="yes", decider="josh",
+                          channel="telegram", recorded_by="hermes-local", at=NOW)
+
 
 if __name__ == "__main__":
     unittest.main()
