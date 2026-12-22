@@ -251,17 +251,30 @@ def _explicit_target_conflict(text: str, pending: Pending) -> bool:
     return bool(known) and any(int(n) not in allowed for n in re.findall(r"\d+", rest))
 
 
+# Placeholders and bare verbs that any request could carry: naming one identifies nothing.
+_GENERIC_NAMES = frozenset({
+    "hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run", "merge", "deploy",
+    "send", "delete", "push", "release", "publish",
+})
+
+
 def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
-    """Typed words must name the action: the whole target (or step when unambiguous), or two content words of question."""
-    if _explicit_target_conflict(text, pending):
+    """True only when typed words identify this request: its PR number(s), its whole non-generic target,
+    or (one request waiting, not a hard line) its non-generic step. Question words never identify."""
+    if not isinstance(text, str) or _explicit_target_conflict(text, pending):
         return False
-    said = _words(text)
-    wholes = (pending.target, pending.step) if allow_step_only else (pending.target,)
+    known = {n for _, _, n in _pr_refs(pending.target)[0]}
+    if known and known <= {n for _, _, n in _pr_refs(text)[0]}:
+        return True
+    said = " " + " ".join(re.findall(r"[a-z0-9]+", text.lower())) + " "
+    wholes = [pending.target]
+    if allow_step_only and not hard_line_of(pending):
+        wholes.append(pending.step)
     for whole in wholes:
-        parts = _words(whole)
-        if parts and parts <= said:
+        parts = re.findall(r"[a-z0-9]+", (whole or "").lower())
+        if parts and str(whole).strip().lower() not in _GENERIC_NAMES and f" {' '.join(parts)} " in said:
             return True
-    return len(_words(pending.question) & said) >= 2
+    return False
 
 
 def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[str]],
@@ -320,11 +333,11 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("target-mismatch", "message names a different request")
     direct_reply = bool(ev.reply_to and ev.reply_to == pending.request_id)
-    named = _names_the_action(ev.text, pending, allow_step_only=(pending_count == 1))
+    named = _names_the_action(ev.text, pending, allow_step_only=(pending_count == 1 and not hard))
     if ev.is_tap and hard:
         raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
     if hard and not named:
-        raise Declined("hard-line-needs-explicit-words", "a hard line must name the action")
+        raise Declined("hard-line-needs-explicit-words", "a hard line must name the exact action")
     if pending_count > 1 and not direct_reply and not named:
         raise Declined("ambiguous-pending", "multiple requests waiting; reply directly or name the request")
     if _is_bare(ev.text) and not direct_reply:

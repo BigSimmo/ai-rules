@@ -104,7 +104,7 @@ class Phase2(unittest.TestCase):
         p2 = pend(target="wa-mail", step="send", question="Send the WA Health reply?")
         with self.assertRaises(ca.Declined):
             self.take(ev(is_tap=True), p2)
-        rec = self.take(ev(text="Yes, send the WA Health reply"), p)
+        rec = self.take(ev(text="Yes, send the WA Health reply for wa-mail"), p)
         self.assertEqual((rec["risk"], rec["kind"]), ("hard_line", "typed"))
         self.assertTrue(ar.verify(rec, {"target": "wa-mail", "step": "send", "hard_line": "wa-health-send"},
                                   public_keys=self.pub, agent="dot", now=NOW)["ok"])
@@ -246,7 +246,7 @@ class Phase2(unittest.TestCase):
                  question="Please confirm you want to send this WA Health reply?")
         for t in ("yes please confirm", "yes, confirm this please", "yes I want that", "yes go ahead"):
             self.assertIn(self.code(ev(text=t), p), ("hard-line-needs-explicit-words", "not-affirmative"), t)
-        rec = self.take(ev(text="yes, send the WA Health reply", message_id="h1"), p)
+        rec = self.take(ev(text="yes, wa-health-send WA Health reply", message_id="h1"), p)
         self.assertEqual(rec["risk"], "hard_line")
         print("[PROOF] check=r4 filler words never satisfy a hard line; naming the action does")
 
