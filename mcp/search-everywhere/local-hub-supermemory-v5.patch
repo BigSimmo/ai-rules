@@ -1,24 +1,33 @@
 --- a/scripts/local-mcp-hub.mjs
 +++ b/scripts/local-mcp-hub.mjs
-@@ -1263,4 +1263,8 @@
--const SEARCH_SUPERMEMORY_URL = 'https://api.supermemory.ai/v4/search';
+@@ -1262,13 +1262,9 @@
+ const SEARCH_SUPERMEMORY_TARGET = 'HermesSecrets/SEARCH_SUPERMEMORY_KEY';
+-// Supermemory v5 (21 Dec 2026): /v3 and /v4 stop on 31 Dec 2026. Search is POST /ns/<namespace>/search with
+-// { query, limit, searchMode }; the adapter still sends the old { q, namespace, limit, searchMode } shape.
+ const SEARCH_SUPERMEMORY_BASE = 'https://api.supermemory.ai';
+-function supermemoryV5Search(body) {
+-  const { q, query, namespace, containerTag, ...rest } = body || {};
+-  const ns = namespace || containerTag;
+-  if (!ns) throw new Error('Supermemory v5 search needs a namespace');
+-  return { url: `${SEARCH_SUPERMEMORY_BASE}/ns/${encodeURIComponent(ns)}/search`, body: { query: query ?? q, ...rest } };
+-}
 -
 -async function searchMemory(body, { timeoutMs = 10_000 } = {}) {
-+const SEARCH_SUPERMEMORY_BASE_URL = 'https://api.supermemory.ai';
 +
 +async function searchMemory({ namespace, q, limit, searchMode }, { timeoutMs = 10_000, signal } = {}) {
 +  if (typeof namespace !== 'string' || !/^[a-zA-Z0-9_:-]{1,100}$/.test(namespace)) {
 +    throw new Error('Supermemory search requires a valid namespace');
 +  }
-+  const url = new URL(`/ns/${encodeURIComponent(namespace)}/search`, SEARCH_SUPERMEMORY_BASE_URL);
++  const url = new URL(`/ns/${encodeURIComponent(namespace)}/search`, SEARCH_SUPERMEMORY_BASE);
    let key;
-@@ -1275,7 +1279,7 @@
+@@ -1283,8 +1279,7 @@
    }
--  const res = await fetch(SEARCH_SUPERMEMORY_URL, {
+-  const v5 = supermemoryV5Search(body);
+-  const res = await fetch(v5.url, {
 +  const res = await fetch(url, {
      method: 'POST',
-     headers: { 'Content-Type': 'application/json', Authorization: /^Bearer\s/i.test(key) ? key : `Bearer ${key}`, 'User-Agent': 'search-everywhere/1.0' },
--    body: JSON.stringify(body),
+     headers: { 'Content-Type': 'application/json', Authorization: /^Bearer\s/i.test(key) ? key : `Bearer ${key}`, 'User-Agent': 'search-everywhere/1.0', 'x-sm-source': 'search-everywhere' },
+-    body: JSON.stringify(v5.body),
 -    signal: AbortSignal.timeout(timeoutMs),
 +    body: JSON.stringify({ query: q, limit, searchMode, threshold: 0.6, rerank: 'none', rewriteQuery: false }),
 +    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
