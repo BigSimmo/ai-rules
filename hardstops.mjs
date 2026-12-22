@@ -1009,15 +1009,9 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
  */
 function checkEstopMirror(mirrorPath, now) {
   const corrupt = { blocked: true, reason: 'BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)' };
-  let raw;
   try {
-    raw = readFileSync(mirrorPath, 'utf8');
-  } catch (err) {
-    return err?.code === 'ENOENT' ? { blocked: false, reason: 'estop_clear' } : corrupt;
-  }
-  try {
-    const cache = JSON.parse(raw.replace(/^\uFEFF/, ''));
-    if (!cache || typeof cache !== 'object' || Array.isArray(cache)) return corrupt;
+    const cache = readHubCopy(mirrorPath);
+    if (cache === undefined) return { blocked: false, reason: 'estop_clear' };
     if (parseEstopTimestampMs(cache.last_success_at) === null) return corrupt;
     if (cache.estop === null) return { blocked: false, reason: 'estop_clear' };
     if (typeof cache.estop !== 'object' || cache.estop.schema_version !== 2) return corrupt;
@@ -1025,6 +1019,28 @@ function checkEstopMirror(mirrorPath, now) {
   } catch {
     return corrupt;
   }
+}
+
+/**
+ * Reads the PC's copy of the hub stop (estop-edge-cache.json, written by scripts/estop_hub_mirror.py). Returns the parsed copy, or
+ * undefined when there is no file. Throws on anything the writer would not produce, so odd content blocks in every reader.
+ * The same function is in protect-ward-flow.mjs, and hardstops.py has the same rules: change all three together.
+ */
+function readHubCopy(file) {
+  try {
+    lstatSync(file); // a dangling link counts as present, and so as unreadable
+  } catch (err) {
+    if (err?.code === 'ENOENT') return undefined;
+    throw err;
+  }
+  const bytes = readFileSync(file);
+  if (bytes.length > 8192) throw new Error('hub copy too large');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text)) throw new Error('hub copy has an unexpected shape');
+  const copy = JSON.parse(text);
+  if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
+  if (!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(copy.last_success_at)) throw new Error('hub copy has no valid time');
+  return copy;
 }
 
 function checkEstopFile(estopPath, now) {

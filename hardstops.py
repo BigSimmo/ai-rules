@@ -1232,16 +1232,10 @@ def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
     """
     corrupt = {"blocked": True, "reason": "BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)"}
     try:
-        raw = mirror.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return {"blocked": False, "reason": "estop_clear"}
-    except (OSError, ValueError):
-        return corrupt
-    try:
-        cache = json.loads(raw)
-        if not isinstance(cache, dict) or _parse_estop_timestamp_ms(cache.get("last_success_at")) is None:
-            return corrupt
-        if "estop" not in cache:
+        cache = _read_hub_copy(mirror)
+        if cache is None:
+            return {"blocked": False, "reason": "estop_clear"}
+        if _parse_estop_timestamp_ms(cache["last_success_at"]) is None:
             return corrupt
         record = cache["estop"]
         if record is None:
@@ -1252,6 +1246,36 @@ def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
         return _evaluate_estop_text(json.dumps(record), now, expires=False)
     except Exception:
         return corrupt
+
+
+_HUB_COPY_TIME_RE = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _read_hub_copy(file: pathlib.Path) -> dict | None:
+    """Same rules as readHubCopy in hardstops.mjs and protect-ward-flow.mjs: change all three together.
+
+    Returns the parsed copy, or None when there is no file. Raises on anything the writer would not produce.
+    """
+    try:
+        os.lstat(file)  # a dangling link counts as present, and so as unreadable
+    except FileNotFoundError:
+        return None
+    data = file.read_bytes()
+    if len(data) > 8192:
+        raise ValueError("hub copy too large")
+    text = data.decode("utf-8-sig")
+    if "[" in text or text.count("{") > 3 or re.search(r"[0-9]{20}", text):
+        raise ValueError("hub copy has an unexpected shape")
+    copy = json.loads(text, parse_constant=_reject_constant)
+    if not isinstance(copy, dict) or "estop" not in copy:
+        raise ValueError("hub copy is incomplete")
+    if not isinstance(copy.get("last_success_at"), str) or not _HUB_COPY_TIME_RE.fullmatch(copy["last_success_at"]):
+        raise ValueError("hub copy has no valid time")
+    return copy
 
 
 def _check_estop_file(p: pathlib.Path, now: int) -> dict:

@@ -1,6 +1,7 @@
 """Offline tests for estop_hub_mirror.py. Made-up answers and temporary folders only; the live hub is never contacted."""
 import datetime as dt
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -115,6 +116,27 @@ class MirrorTest(unittest.TestCase):
             self.assertTrue(self.blocked(), text)
         self.poll(CLEAR)
         self.assertFalse(self.blocked())
+
+    def test_odd_content_blocks_in_every_reader(self):
+        self.poll(CLEAR)
+        good = self.target.read_text(encoding="utf-8")
+        copy = json.loads(good)
+        extra = lambda value: good[:-1].encode() + b', "x": ' + value + b"}"
+        odd = [extra(b"NaN"), extra(b"Infinity"), extra(b'"\xff"'), extra(b"9" * 5000), extra(b"[" * 3000 + b"]" * 3000), extra(b'"' + b"a" * 9000 + b'"')]
+        for time in ("22/12/2026", "22 Dec 2026", "2026-1-2", "2026-13-01T00:00:00Z", "2026-02-30T00:00:00Z", "0099-01-01T00:00:00Z",
+                     "\ufeff2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z\n", "2026-12-20T00:00:00Z\x85", "\uff12026-12-20T00:00:00Z", None, 5, True):
+            odd.append(json.dumps({**copy, "last_success_at": time}).encode())
+        for data in odd:
+            self.target.write_bytes(data)
+            self.assertTrue(self.blocked(), data[:80])
+        self.target.write_bytes(b"\xef\xbb\xbf" + good.encode())
+        self.assertFalse(self.blocked(), "a byte order mark is fine")
+
+    @unittest.skipIf(os.name == "nt", "links need extra rights on Windows")
+    def test_a_link_to_nowhere_blocks(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.symlink_to(self.dir / "nowhere")
+        self.assertTrue(self.blocked())
 
     def test_plain_http_address_is_refused(self):
         self.assertEqual(mirror.main("http://hub.invalid", self.target, now=NOW), 1)

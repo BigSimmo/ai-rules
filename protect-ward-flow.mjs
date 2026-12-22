@@ -798,14 +798,36 @@ export function classifyToolRisk(rawOrPayload) {
   return { actionClass, isUnattended };
 }
 
-function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn }) {
-  let exists = false;
-  try { lstatSync(edgeCachePath); exists = true; } catch (err) {
-    if (err?.code !== 'ENOENT') {
-      return `BLOCKED: Edge Hub ESTOP cache (${path.basename(edgeCachePath)}) could not be verified (fail-closed).`;
-    }
+/**
+ * Reads the PC's copy of the hub stop (estop-edge-cache.json, written by scripts/estop_hub_mirror.py). Returns the parsed copy, or
+ * undefined when there is no file. Throws on anything the writer would not produce, so odd content blocks in every reader.
+ * The same function is in hardstops.mjs, and hardstops.py has the same rules: change all three together.
+ */
+function readHubCopy(file) {
+  try {
+    lstatSync(file); // a dangling link counts as present, and so as unreadable
+  } catch (err) {
+    if (err?.code === 'ENOENT') return undefined;
+    throw err;
   }
-  if (!exists) {
+  const bytes = readFileSync(file);
+  if (bytes.length > 8192) throw new Error('hub copy too large');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text)) throw new Error('hub copy has an unexpected shape');
+  const copy = JSON.parse(text);
+  if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
+  if (!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(copy.last_success_at)) throw new Error('hub copy has no valid time');
+  return copy;
+}
+
+function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn }) {
+  let cache;
+  try {
+    cache = readHubCopy(edgeCachePath);
+  } catch (err) {
+    return `BLOCKED: Edge Hub ESTOP cache (${path.basename(edgeCachePath)}) is unreadable, corrupt or tampered (fail-closed, ${err?.code || err?.message}).`;
+  }
+  if (cache === undefined) {
     if (process.env.ESTOP_EDGE_REQUIRED === '1') {
       // 19 Dec 2026 guard strip: alert only, unless HARDSTOPS_STRICT=1.
       warn(STRICT()
@@ -816,18 +838,6 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
       }
     }
     return null;
-  }
-  let cache;
-  try {
-    cache = JSON.parse(readFileSync(edgeCachePath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, invalid_json).`;
-  }
-  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
-    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, invalid_schema).`;
-  }
-  if (cache.estop === undefined) {
-    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, incomplete).`;
   }
   if (cache.estop !== null) {
     if (typeof cache.estop !== 'object' || Array.isArray(cache.estop)) {
