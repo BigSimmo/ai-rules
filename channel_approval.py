@@ -248,14 +248,14 @@ def _get_default_decision_log() -> Optional[ar.DecisionLog]:
 
 
 def _log_decision(log: Optional[ar.DecisionLog], **fields: Any) -> None:
-    """Best-effort side record. The signed RecordStore entry is the approval; a log fault is reported (error type
-    only, never its text) and must not block, change or invent a decision."""
-    if log is None:
-        return
-    try:
-        log.record(**fields)
-    except Exception as exc:  # noqa: BLE001 - no log fault may reach the approval path
-        ar.logger.warning("approval decision not logged (err=%s)", type(exc).__name__)
+    """Best-effort side record. The signed RecordStore entry is the approval; a log fault or stall is reported (error
+    type only, never its text) and must not block, change or invent a decision."""
+    def write() -> None:
+        target = log if log is not None else _get_default_decision_log()
+        if target is not None:
+            target.record(**fields)
+
+    ar.write_decision_bounded(write)
 
 
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
@@ -270,50 +270,50 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
     now = now or dt.datetime.now(dt.timezone.utc)
-    active_log = decision_log if decision_log is not None else _get_default_decision_log()
     try:
         risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
     except Declined as exc:
-        if active_log is not None:
-            is_owner = (
-                (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
-                or (ev.channel != "telegram" and ev.host_verified_owner)
-            )
-            owner_said_no = (
-                is_owner
-                and ev.inbound
-                and not ev.forwarded
-                and not ev.via_bot
-                and not ev.edited
-                and exc.code == "not-affirmative"
-                and bool(NO_RE.search(ar._norm(ev.text)))
-            )
-            _log_decision(
-                active_log,
-                request_id=pending.request_id,
-                action=f"{pending.target}:{pending.step}",
-                decision="no",
-                decider="josh" if owner_said_no else "system",
-                channel=ev.channel if ev.channel in CHANNELS else "unknown",
-                recorded_by=taken_by,
-                at=now,
-            )
+        is_owner = (
+            (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
+            or (ev.channel != "telegram" and ev.host_verified_owner)
+        )
+        owner_said_no = (
+            is_owner
+            and ev.inbound
+            and not ev.forwarded
+            and not ev.via_bot
+            and not ev.edited
+            and exc.code == "not-affirmative"
+            and bool(NO_RE.search(ar._norm(ev.text)))
+        )
+        _log_decision(
+            decision_log,
+            request_id=pending.request_id,
+            action=f"{pending.target}:{pending.step}",
+            decision="no",
+            decider="josh" if owner_said_no else "system",
+            channel=ev.channel if ev.channel in CHANNELS else "unknown",
+            recorded_by=taken_by,
+            at=now,
+        )
         raise
     rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
-        _log_decision(
-            active_log,
-            request_id=existing.get("request_id") or pending.request_id,
-            action=f"{pending.target}:{pending.step}",
-            decision="yes",
-            decider="josh",
-            channel=existing.get("channel") or ev.channel,
-            recorded_by=existing.get("taken_by") or taken_by,
-            at=now,
-        )
-        _deliver(existing, named, store)   # same signed record, only the sinks that never got it
+        try:
+            _deliver(existing, named, store)   # same signed record, only the sinks that never got it
+        finally:   # logged after delivery, and also when delivery raises
+            _log_decision(
+                decision_log,
+                request_id=existing.get("request_id") or pending.request_id,
+                action=f"{pending.target}:{pending.step}",
+                decision="yes",
+                decider="josh",
+                channel=existing.get("channel") or ev.channel,
+                recorded_by=existing.get("taken_by") or taken_by,
+                at=now,
+            )
         return existing
     sent = ar._t(ev.sent_at, "sent_at")
     ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
@@ -328,17 +328,19 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
     store.add(rec)
-    _log_decision(
-        active_log,
-        request_id=pending.request_id,
-        action=f"{pending.target}:{pending.step}",
-        decision="yes",
-        decider="josh",
-        channel=ev.channel,
-        recorded_by=taken_by,
-        at=now,
-    )
-    _deliver(rec, named, store)
+    try:
+        _deliver(rec, named, store)
+    finally:   # logged after delivery, and also when delivery raises
+        _log_decision(
+            decision_log,
+            request_id=pending.request_id,
+            action=f"{pending.target}:{pending.step}",
+            decision="yes",
+            decider="josh",
+            channel=ev.channel,
+            recorded_by=taken_by,
+            at=now,
+        )
     return rec
 
 

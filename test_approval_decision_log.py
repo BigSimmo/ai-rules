@@ -1,8 +1,13 @@
 """Tests for the append-only private approval decision log (Item 25). Synthetic data only."""
+import dataclasses
 import datetime as dt
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -728,6 +733,212 @@ class LogFailureNeverAffectsDecisionTests(unittest.TestCase):
                                                      action="merge", decider="codex", decision_log=log))
         self.assertIn("OSError", err.getvalue())
         self.assertNotIn("secret-detail", err.getvalue())
+
+
+class DeliverFirstTests(unittest.TestCase):
+    """Delivery comes before the log row, and a stalled log write never holds up the return."""
+
+    setUp = LogFailureNeverAffectsDecisionTests.setUp
+
+    def go(self, log, sinks, text="yes, restart it", mid="300", request_id="req-lf"):
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id=mid, text=text, sent_at=SENT)
+        pending = dataclasses.replace(self.pending, request_id=request_id)
+        return ca.take_approval(ev, pending, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                                signer=self.key, store=self.store, sinks=sinks, now=NOW, decision_log=log)
+
+    def rows(self):
+        return [json.loads(x) for x in self.log_path.read_text(encoding="utf-8").splitlines()]
+
+    def test_delivery_runs_before_the_log_on_new_and_replayed_approvals(self):
+        order = []
+        log = mock.Mock()
+        log.record.side_effect = lambda **kw: order.append("log")
+        self.go(log, {"a": lambda r: order.append("a")})
+        self.go(log, {"a": lambda r: order.append("again"), "b": lambda r: order.append("b")})
+        self.assertEqual(order, ["a", "log", "b", "log"])
+
+    def test_delivery_failure_is_raised_unchanged_and_still_logged(self):
+        def broken(rec):
+            raise ConnectionError("private-detail")
+
+        log = ar.DecisionLog(self.log_path)
+        for _ in range(2):   # first try, then replay
+            with self.assertRaises(ca.DeliveryFailed) as cx:
+                self.go(log, {"hub": broken})
+            self.assertEqual(cx.exception.failed, {"hub": "ConnectionError"})
+            self.assertEqual(self.store.find(cx.exception.record["id"]), cx.exception.record)
+        self.assertEqual([(r["request_id"], r["decision"]) for r in self.rows()], [("req-lf", "yes")])
+        with mock.patch.object(self.store, "delivered", side_effect=OSError("disk")), self.assertRaises(OSError):
+            self.go(ar.DecisionLog(self.tmp / "other.jsonl"), {})
+        self.assertTrue((self.tmp / "other.jsonl").exists())
+
+    def test_stalled_write_never_blocks_and_rows_land_once_in_order(self):
+        log, gate, real = ar.DecisionLog(self.log_path), threading.Event(), ar.DecisionLog._append_row
+        got = []
+
+        def stalled(this, row):
+            gate.wait(20)
+            real(this, row)
+
+        try:
+            with mock.patch.object(ar.DecisionLog, "_append_row", stalled), \
+                    mock.patch.object(ar, "_LOG_WAIT_S", 0.1, create=True), \
+                    self.assertLogs(ar.logger.name, level="WARNING") as cm:
+                started = time.monotonic()
+                self.go(log, [got.append], mid="1", request_id="req-1")
+                self.go(log, [got.append], mid="1", request_id="req-1")
+                self.go(log, [got.append], mid="2", request_id="req-2")
+                with self.assertRaises(ca.Declined):
+                    self.go(log, [], text="no", mid="3", request_id="req-3")
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(len(got), 2)
+                self.assertFalse(self.log_path.exists())
+                self.assertEqual(len(cm.records), 4)
+                self.assertTrue(all("TimeoutError" in x and "req-" not in x for x in cm.output))
+                gate.set()
+                self.go(log, [], mid="4", request_id="req-4")
+                self.assertTrue(ar.wait_for_decision_writes(10))
+        finally:
+            gate.set()
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-1", "req-2", "req-3", "req-4"])
+
+    def test_stalled_default_path_lookup_does_not_block(self):
+        gate = threading.Event()
+
+        def stalled():
+            gate.wait(20)
+            return self.log_path
+
+        try:
+            with mock.patch.object(ar, "default_decision_log_path", stalled), \
+                    mock.patch.object(ar, "_LOG_WAIT_S", 0.1, create=True), \
+                    self.assertLogs(ar.logger.name, level="WARNING"):
+                started = time.monotonic()
+                self.go(None, [])
+                self.assertLess(time.monotonic() - started, 5)
+                gate.set()
+                self.assertTrue(ar.wait_for_decision_writes(10))
+        finally:
+            gate.set()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_full_backlog_or_no_thread_is_reported_and_kept(self):
+        log = ar.DecisionLog(self.log_path)
+        with mock.patch.object(ar.threading.Thread, "start", side_effect=RuntimeError("secret-detail")), \
+                self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            self.go(log, [], mid="1", request_id="req-1")
+        self.assertIn("RuntimeError", cm.output[0])
+        self.assertNotIn("secret-detail", cm.output[0])
+        self.go(log, [], mid="2", request_id="req-2")   # next call also writes the one that could not start
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-1", "req-2"])
+        with mock.patch.object(ar, "_MAX_PENDING_DECISIONS", 0), self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            self.go(log, [], mid="3", request_id="req-3")
+        self.assertIn("NOT logged", cm.output[0])
+
+    def test_one_shot_process_writes_its_row_and_exits_when_stalled(self):
+        code = (
+            "import sys, time, approval_record as ar\n"
+            "log = ar.DecisionLog(sys.argv[1])\n"
+            "if sys.argv[2] == 'stall': ar._LOG_WAIT_S = 0.2; log._append_row = lambda row: time.sleep(60)\n"
+            "ar.write_decision_bounded(lambda: log.record(request_id='req-cli', action='svc:restart', decision='yes',"
+            " decider='josh', channel='telegram', recorded_by='codex'))\n")
+        for mode in ("ok", "stall"):
+            path = self.tmp / f"{mode}.jsonl"
+            run = subprocess.run([sys.executable, "-B", "-c", code, str(path), mode], cwd=Path(ar.__file__).parent,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(path.exists(), mode == "ok")
+            self.assertEqual("TimeoutError" in run.stderr, mode == "stall")
+
+
+class SpoolRevalidationTests(unittest.TestCase):
+    GOOD = {"at_awst": "2026-12-22T12:00:00+08:00", "request_id": "req-good", "action": "svc:restart", "decision": "yes",
+            "decider": "josh", "channel": "claude-chat", "recorded_by": "hermes-local"}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log = ar.DecisionLog(self.tmp / "log.jsonl")
+
+    def rows(self):
+        return [json.loads(x) for x in self.log.path.read_text(encoding="utf-8").splitlines()]
+
+    def record(self, request_id, log=None):
+        return (log or self.log).record(request_id=request_id, action="svc:restart", decision="yes", decider="josh",
+                                        channel="claude-chat", recorded_by="hermes-local", at=NOW)
+
+    def test_bad_spool_rows_are_set_aside_and_later_rows_still_land(self):
+        bad = [json.dumps({**self.GOOD, **kw}).encode() for kw in (
+            {"action": "call Jane Doe"}, {"decider": "patient-x"}, {"request_id": "123456789"}, {"decision": "maybe"},
+            {"at_awst": "private words"}, {"at_awst": "2026-12-22T12:00:00"}, {"at_awst": "0001-01-01T00:00:00+14:00"},
+            {"channel": None}, {"channel": ["x"]})]
+        bad += [b'{"request_id": "only"}', b"[1]", b"{not json", b"\xff\xfe", b"[" * 100000]
+        late = {**self.GOOD, "request_id": "req-late", "note": "Jane Doe free text"}
+        self.log.pending_path.write_bytes(b"\n".join(
+            [bad[0], json.dumps(self.GOOD).encode(), *bad[1:], json.dumps(late).encode()]) + b"\n")
+        with self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            self.assertTrue(self.record("req-new")["written"])
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-good", "req-late", "req-new"])
+        self.assertTrue(all(set(r) == set(self.GOOD) for r in self.rows()))
+        # Bad rows stay only where they were, for a person to look at; no other file holds their content.
+        self.assertEqual(self.log.pending_path.read_bytes().splitlines(), bad)
+        for f in self.tmp.iterdir():
+            if f != self.log.pending_path:
+                self.assertNotIn(b"Jane", f.read_bytes(), f.name)
+        out = "\n".join(cm.output)
+        self.assertIn("ValueError", out)
+        for private in ("Jane", "private words", "123456789"):
+            self.assertNotIn(private, out)
+        # Set-aside rows survive another failed write, and that row still recovers.
+        with mock.patch.object(ar.DecisionLog, "_append_row", side_effect=OSError("disk full")), \
+                self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertTrue(self.record("req-retry")["queued_retry"])
+        self.assertEqual(self.log.pending_path.read_bytes().splitlines()[:len(bad)], bad)
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertEqual(ar.DecisionLog(self.log.path).flush_retries(), 1)
+        self.assertEqual(self.log.pending_path.read_bytes().splitlines(), bad)
+
+    def test_unreadable_spool_is_left_alone_and_new_rows_still_land(self):
+        self.log.pending_path.mkdir()   # reading it fails with an OSError on every platform
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertTrue(self.record("req-new")["written"])
+            with mock.patch.object(ar.DecisionLog, "_append_row", side_effect=OSError("disk full")):
+                self.assertTrue(self.record("req-mem")["queued_retry"])
+        self.log.pending_path.rmdir()
+        self.assertEqual(self.log.flush_retries(), 1)
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-new", "req-mem"])
+
+    def test_corrupt_or_cut_off_log_line_does_not_break_dedup_or_swallow_a_row(self):
+        self.record("req-1")
+        self.record("req-2")
+        first, second = self.log.path.read_bytes().splitlines()
+        self.log.path.write_bytes(first + b"\n\xff{bad\n" + second + b'\n{"cut": "of')
+        with self.assertLogs(ar.logger.name, level="WARNING"):
+            self.assertTrue(self.record("req-2")["duplicate"])
+            self.assertTrue(self.record("req-3")["written"])
+        self.assertEqual(json.loads(self.log.path.read_bytes().splitlines()[-1])["request_id"], "req-3")
+
+    def test_row_queued_by_another_thread_during_a_flush_is_kept(self):
+        self.log._pending = [dict(self.GOOD)]
+        real = self.log._append_row
+
+        def append(row):
+            real(row)
+            if row["request_id"] == "req-good":
+                self.log._remember({**self.GOOD, "request_id": "req-mid"})
+
+        with mock.patch.object(self.log, "_append_row", append):
+            self.assertEqual(self.log.flush_retries(), 1)
+        self.assertEqual(self.log.flush_retries(), 1)
+        self.assertEqual([r["request_id"] for r in self.rows()], ["req-good", "req-mid"])
+
+    def test_rows_over_the_retry_cap_are_reported(self):
+        with mock.patch.object(ar, "_MAX_PENDING_DECISIONS", 1), \
+                mock.patch.object(ar.DecisionLog, "_append_row", side_effect=OSError("disk full")), \
+                self.assertLogs(ar.logger.name, level="WARNING") as cm:
+            self.record("req-1")
+            self.record("req-2")
+        self.assertIn("NOT logged", "\n".join(cm.output))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ relayable; tampered, expired, out-of-scope or replayed records are refused. Stdl
 from __future__ import annotations
 
 import base64
+import collections
 import contextlib
 import datetime as dt
 import json
@@ -19,10 +20,11 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 if os.name == "nt":
     import msvcrt
@@ -42,6 +44,7 @@ _SCOPED_ACTION_RE = re.compile(r"^[A-Za-z0-9._/-]+:[A-Za-z0-9._/-]+$")
 _ACTION_FORBIDDEN_RE = re.compile(r"(?:\b(?:umrn|mrn|tfn|medicare|passport|dob|patient|ssn)\b|@|\d{6,20})", re.I)
 _MAX_PENDING_DECISIONS = 500
 _LOCK_TIMEOUT_S = 5.0   # the log lock must never hold up an approval indefinitely
+_LOG_WAIT_S = 2.0       # how long an approval waits for its (already delivered) log row before returning anyway
 
 VERSION = 1
 AGENTS = ("hermes-local", "hermes-cloud", "openclaw-local", "openclaw-cloud", "codex",
@@ -252,6 +255,119 @@ def _clean_decision_action(value: Any) -> str:
     raise ValueError("decision log field 'action' must be a structured identifier (repo#pr@sha or target:step) with no free text or IDs")
 
 
+_ROW_FIELDS = ("at_awst", "request_id", "action", "decision", "decider", "channel", "recorded_by")
+
+
+def _clean_decision_row(at_awst: str, request_id: Any, action: Any, decision: Any, decider: Any, channel: Any,
+                        recorded_by: Any) -> dict[str, str]:
+    """The one gate for every logged row, new or retried. Raises ValueError."""
+    dec = str(decision or "").strip().lower()
+    if dec not in _DECISION_VALUES:
+        raise ValueError(f"decision must be yes or no, got {decision!r}")
+    return {
+        "at_awst": at_awst,
+        "request_id": _clean_decision_field("request_id", request_id, max_len=128, block_numeric_id=True),
+        "action": _clean_decision_action(action),
+        "decision": dec,
+        "decider": _clean_decision_field("decider", decider, max_len=80, block_numeric_id=True),
+        "channel": _clean_decision_field("channel", channel, max_len=64, block_numeric_id=True),
+        "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
+    }
+
+
+def _parse_spool_row(line: bytes) -> dict[str, str]:
+    """Re-check a retry row exactly like a new one; unknown fields are dropped."""
+    item = json.loads(line.decode("utf-8"))
+    if not isinstance(item, dict) or not all(isinstance(item.get(f), str) for f in _ROW_FIELDS):
+        raise ValueError("retry row does not have the seven text fields")
+    at = dt.datetime.fromisoformat(item["at_awst"].replace("Z", "+00:00"))
+    if at.tzinfo is None:
+        raise ValueError("retry row time has no timezone")
+    return _clean_decision_row(**{**{f: item[f] for f in _ROW_FIELDS},
+                                  "at_awst": at.astimezone(AWST).isoformat(timespec="seconds")})
+
+
+def _parse_lines(path: Path, parse: Callable[[bytes], Any], what: str) -> tuple[list[Any], list[bytes]]:
+    """Parse each line on its own, so one bad line never hides the rest. Returns (parsed, bad raw lines)."""
+    good: list[Any] = []
+    bad: list[bytes] = []
+    errs: set[str] = set()
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return good, bad
+    for line in filter(None, (x.strip() for x in data.split(b"\n"))):
+        try:
+            good.append(parse(line))
+        except (ValueError, OverflowError, RecursionError) as exc:
+            bad.append(line)
+            errs.add(type(exc).__name__)
+    if bad:
+        logger.warning("approval decision log: %d bad %s row(s) set aside (err=%s)", len(bad), what, ",".join(sorted(errs)))
+    return good, bad
+
+
+def _cap_pending(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    if len(rows) > _MAX_PENDING_DECISIONS:
+        logger.warning("approval decision log retry queue full; %d row(s) NOT logged", len(rows) - _MAX_PENDING_DECISIONS)
+    return rows[:_MAX_PENDING_DECISIONS]
+
+
+# One short-lived daemon thread drains this queue, so rows keep their order and a stalled disk holds up neither the
+# approval nor process exit, and never piles up threads.
+_writes: "collections.deque[tuple[Callable[[], Any], threading.Event]]" = collections.deque()
+_writes_cv = threading.Condition()
+_writer_busy = False
+
+
+def _drain_decision_writes() -> None:
+    global _writer_busy
+    while True:
+        with _writes_cv:
+            if not _writes:
+                _writer_busy = False
+                _writes_cv.notify_all()
+                return
+            write, done = _writes.popleft()
+        try:
+            write()
+        except BaseException as exc:  # noqa: BLE001 - no log fault may reach the approval path or stop later rows
+            logger.warning("approval decision not logged (err=%s)", type(exc).__name__)
+        finally:
+            done.set()
+
+
+def write_decision_bounded(write: Callable[[], Any]) -> None:
+    """Run one log write in order, waiting at most `_LOG_WAIT_S`. Never raises for a log fault; always warns."""
+    global _writer_busy
+    done = threading.Event()
+    with _writes_cv:
+        full = len(_writes) >= _MAX_PENDING_DECISIONS
+        if not full:
+            _writes.append((write, done))
+            start, _writer_busy = not _writer_busy, True
+    if full:
+        logger.warning("approval decision log backlog full; 1 row NOT logged")
+        return
+    if start:
+        try:
+            threading.Thread(target=_drain_decision_writes, name="approval-decision-log", daemon=True).start()
+        except RuntimeError as exc:
+            with _writes_cv:
+                _writer_busy = False
+            logger.warning("approval decision not logged yet (err=%s); kept for the next decision", type(exc).__name__)
+            return
+    if not done.wait(_LOG_WAIT_S):
+        logger.warning("approval decision log write is stalled (err=TimeoutError); the row is lost if this process "
+                       "exits before the write finishes")
+
+
+def wait_for_decision_writes(timeout: float) -> bool:
+    """True once every queued log write has finished (for a host that is about to shut down)."""
+    with _writes_cv:
+        return _writes_cv.wait_for(lambda: not _writer_busy and not _writes, timeout)
+
+
 @contextlib.contextmanager
 def _file_lock(lock_path: Path):
     """Cross-process exclusive file lock for atomic dedup+append. Raises TimeoutError (an OSError), never hangs."""
@@ -293,6 +409,7 @@ class DecisionLog:
     Idempotent on ``(request_id, action, decision, decider, channel)`` with an exclusive sidecar file lock for
     atomic cross-writer deduplication. Write failures log one warning and persist the row to a sibling
     ``.pending.jsonl`` retry spool so failed entries survive process restarts without losing or inventing an approval.
+    Retry rows are re-checked like new ones; a bad one is skipped and left where it is in the spool.
     """
 
     def __init__(self, path: Optional[os.PathLike[str] | str] = None):
@@ -304,67 +421,38 @@ class DecisionLog:
         self.pending_path = target.with_name(target.name + ".pending.jsonl")
         self.lock_path = target.with_name(target.name + ".lock")
         self._pending: list[dict[str, str]] = []
-        self._seen: Optional[set[tuple[str, str, str, str, str]]] = None
+        self._pending_mutex = threading.Lock()   # guards the list only, never held during file work
 
     @staticmethod
     def _key(row: dict[str, str]) -> tuple[str, str, str, str, str]:
         return (row["request_id"], row["action"], row["decision"], row["decider"], row["channel"])
 
     def _load_seen(self) -> set[tuple[str, str, str, str, str]]:
-        seen: set[tuple[str, str, str, str, str]] = set()
-        if self.path.exists():
-            try:
-                with open(self.path, encoding="utf-8") as fh:
-                    for line in fh:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        row = json.loads(line)
-                        if isinstance(row, dict):
-                            seen.add((
-                                str(row.get("request_id", "")),
-                                str(row.get("action", "")),
-                                str(row.get("decision", "")),
-                                str(row.get("decider", "")),
-                                str(row.get("channel", "")),
-                            ))
-            except (OSError, ValueError) as exc:
-                logger.warning("approval decision log read failed (err=%s)", type(exc).__name__)
-        return seen
+        try:
+            rows, _ = _parse_lines(self.path, lambda line: json.loads(line.decode("utf-8")), "log")
+        except OSError as exc:
+            logger.warning("approval decision log read failed (err=%s)", type(exc).__name__)
+            return set()
+        return {self._key({f: str(row.get(f, "")) for f in _ROW_FIELDS}) for row in rows if isinstance(row, dict)}
 
-    def _load_pending_spool(self) -> list[dict[str, str]]:
-        rows: list[dict[str, str]] = []
-        if self.pending_path.exists():
-            try:
-                with open(self.pending_path, encoding="utf-8") as fh:
-                    for line in fh:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        item = json.loads(line)
-                        if isinstance(item, dict):
-                            rows.append({str(k): str(v) for k, v in item.items()})
-            except (OSError, ValueError) as exc:
-                logger.warning("approval decision log spool read failed (err=%s)", type(exc).__name__)
-        return rows
-
-    def _write_pending_spool(self, rows: list[dict[str, str]]) -> bool:
+    def _write_pending_spool(self, rows: list[dict[str, str]], bad: Sequence[bytes] = ()) -> bool:
         tmp_path: Optional[str] = None
         try:
-            if not rows and not self.pending_path.exists():
+            if not rows and not bad and not self.pending_path.exists():
                 return True
             self.pending_path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
+                mode="wb",
                 dir=str(self.pending_path.parent),
                 prefix=self.pending_path.name + ".",
                 suffix=".tmp",
                 delete=False,
             ) as fh:
                 tmp_path = fh.name
-                for row in rows[:_MAX_PENDING_DECISIONS]:
-                    fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
+                for line in bad:   # set-aside rows stay in this same file, unchanged
+                    fh.write(line + b"\n")
+                for row in _cap_pending(rows):
+                    fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode() + b"\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             try:
@@ -386,34 +474,50 @@ class DecisionLog:
     def _append_row(self, row: dict[str, str]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         existed = self.path.exists()
+        cut_off = False   # a write cut short earlier must not swallow this row
+        if existed and self.path.stat().st_size:
+            with open(self.path, "rb") as fh:
+                fh.seek(-1, os.SEEK_END)
+                cut_off = fh.read(1) != b"\n"
         with open(self.path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
+            fh.write(("\n" if cut_off else "") + json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
         if not existed:
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
 
-    def _combined_pending(self) -> list[dict[str, str]]:
-        merged: list[dict[str, str]] = []
-        keys: set[tuple[str, str, str, str, str]] = set()
-        for row in [*self._load_pending_spool(), *self._pending]:
-            k = self._key(row)
-            if k not in keys:
-                keys.add(k)
-                merged.append(row)
-        return merged[:_MAX_PENDING_DECISIONS]
+    def _remember(self, row: dict[str, str]) -> None:
+        with self._pending_mutex:
+            self._pending = _cap_pending([*self._pending, row])
+
+    def _store_pending(self, rows: list[dict[str, str]], bad: Optional[list[bytes]], taken: list[dict[str, str]]) -> None:
+        """Keep `rows` for retry: in the spool, else in memory. `taken` are the in-memory rows this pass dealt with."""
+        if bad is not None and self._write_pending_spool(rows, bad):
+            rows = []
+        with self._pending_mutex:   # keep anything another thread queued meanwhile
+            self._pending = _cap_pending([*rows, *(r for r in self._pending if not any(r is t for t in taken))])
 
     def flush_retries(self) -> int:
         """Attempt to persist any queued retry entries (from disk spool or memory). Returns count newly persisted."""
         with _file_lock(self.lock_path):
-            return self._flush_retries_locked()
+            return self._flush_retries_locked()[0]
 
-    def _flush_retries_locked(self) -> int:
-        pending = self._combined_pending()
-        if not pending:
-            return 0
+    def _flush_retries_locked(self) -> tuple[int, set[tuple[str, str, str, str, str]], list[dict[str, str]], Optional[list[bytes]]]:
+        """Returns (count written, keys in the log, rows still waiting, set-aside spool lines or None if unreadable)."""
+        with self._pending_mutex:
+            taken = list(self._pending)
+        bad: Optional[list[bytes]]
+        try:
+            spooled, bad = _parse_lines(self.pending_path, _parse_spool_row, "retry")
+        except OSError as exc:   # never overwrite a spool we could not read
+            logger.warning("approval decision log spool read failed (err=%s)", type(exc).__name__)
+            spooled, bad = [], None
         seen = self._load_seen()
+        unique: dict[tuple[str, str, str, str, str], dict[str, str]] = {}
+        for r in [*spooled, *taken]:
+            unique.setdefault(self._key(r), r)
+        pending = list(unique.values())
         written = 0
         remaining: list[dict[str, str]] = []
         for idx, row in enumerate(pending):
@@ -426,58 +530,37 @@ class DecisionLog:
                 written += 1
             except OSError as exc:
                 logger.warning("approval decision log retry failed (err=%s)", type(exc).__name__)
-                remaining.extend(pending[idx:])
+                remaining = pending[idx:]
                 break
-        if self._write_pending_spool(remaining):
-            self._pending = []
-        else:
-            self._pending = remaining[:_MAX_PENDING_DECISIONS]
-        self._seen = seen
-        return written
+        if pending:
+            self._store_pending(remaining, bad, taken)
+        return written, seen, remaining, bad
 
     def record(self, *, request_id: str, action: str, decision: str, decider: str,
                channel: str, recorded_by: str, at: Optional[dt.datetime] = None) -> dict[str, Any]:
-        dec = str(decision or "").strip().lower()
-        if dec not in _DECISION_VALUES:
-            raise ValueError(f"decision must be yes or no, got {decision!r}")
         ts = (at or dt.datetime.now(dt.timezone.utc)).astimezone(AWST).isoformat(timespec="seconds")
-        row = {
-            "at_awst": ts,
-            "request_id": _clean_decision_field("request_id", request_id, max_len=128, block_numeric_id=True),
-            "action": _clean_decision_action(action),
-            "decision": dec,
-            "decider": _clean_decision_field("decider", decider, max_len=80, block_numeric_id=True),
-            "channel": _clean_decision_field("channel", channel, max_len=64, block_numeric_id=True),
-            "recorded_by": _clean_decision_field("recorded_by", recorded_by, max_len=80, block_numeric_id=True),
-        }
+        row = _clean_decision_row(ts, request_id, action, decision, decider, channel, recorded_by)
         try:
             return self._record_locked(row)
         except OSError as exc:   # lock or path unusable: the spool is not safe to touch, so keep the row in memory
             logger.warning("approval decision log unavailable (err=%s); queued in memory", type(exc).__name__)
-            self._pending = [*self._pending, row][:_MAX_PENDING_DECISIONS]
+            self._remember(row)
             return {"written": False, "duplicate": False, "queued_retry": True}
 
     def _record_locked(self, row: dict[str, str]) -> dict[str, Any]:
         with _file_lock(self.lock_path):
-            self._flush_retries_locked()
-            seen = self._load_seen()
-            self._seen = seen
-            pending = self._combined_pending()
+            _, seen, remaining, bad = self._flush_retries_locked()
             k = self._key(row)
-            if k in seen or any(self._key(p) == k for p in pending):
+            if k in seen or any(self._key(p) == k for p in remaining):
                 return {"written": False, "duplicate": True, "queued_retry": False}
-            try:
-                self._append_row(row)
-                seen.add(k)
-                return {"written": True, "duplicate": False, "queued_retry": False}
-            except OSError as exc:
-                logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)
-                pending.append(row)
-                if self._write_pending_spool(pending):
-                    self._pending = []
-                else:
-                    self._pending = pending[:_MAX_PENDING_DECISIONS]
-                return {"written": False, "duplicate": False, "queued_retry": True}
+            if not remaining:   # otherwise the log just refused an older row: queue behind it to keep the order
+                try:
+                    self._append_row(row)
+                    return {"written": True, "duplicate": False, "queued_retry": False}
+                except OSError as exc:
+                    logger.warning("approval decision log write failed (err=%s); queued retry", type(exc).__name__)
+            self._store_pending([*remaining, row], bad, remaining)
+            return {"written": False, "duplicate": False, "queued_retry": True}
 
 
 class AgentLedger:
