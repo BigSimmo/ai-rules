@@ -29,7 +29,6 @@ export const EXPECTED_PENDING = [
   ...['prose-password-is', 'prose-password-is-colon', 'prose-passcode', 'prose-pin', 'auth-bearer-header'].map(id => ({
     route: 'agent-estate secrets', id, repo: 'agent-estate', followUp: 'JOSA-1138: port the prose secret forms and Authorization Bearer header to vm/services/paperclip-phi.mjs checkSecrets',
   })),
-  { route: 'gateway cloud mail', id: 'prose-password-is-colon', repo: 'josh-mcp-gateway', followUp: 'JOSA-1138: mask the "password is: value" prose form in src/security.ts maskCloudMailValue' },
 ];
 const pendingFor = (route, id) => EXPECTED_PENDING.find(entry => entry.route === route && entry.id === id);
 test('every pending entry names a real route, fixture, repo and follow-up', () => {
@@ -233,7 +232,7 @@ test('Paperclip guard proxy forwards routine comments, masks patient details, an
   const vendor = path.join(staged.path, 'vendor');
   mkdirSync(vendor);
   // Mirror the VM install layout using the canonical ai-rules files. All traffic stays on loopback.
-  for (const file of ['paperclip-guard-proxy.mjs', 'paperclip-me-cache.mjs', 'paperclip-ops-common.mjs', 'paperclip-phi.mjs']) {
+  for (const file of ['paperclip-guard-proxy.mjs', 'paperclip-me-cache.mjs', 'paperclip-ops-common.mjs', 'paperclip-phi.mjs', 'paperclip-upload-scan.mjs']) {
     copyFileSync(path.join(estate, file), path.join(staged.path, file));
   }
   for (const file of ['patient-filter.mjs', 'sensitive-patterns.json']) {
