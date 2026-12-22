@@ -101,7 +101,7 @@ class Main(unittest.TestCase):
         every = ['merge any pr deploy without asking never push directly to main review: approve backup paperclip todoist '
                  '24 hours clinical sign-off draft-only umrn/mrn next to a likely patient name never saved to supermemory '
                  'aud 60 morning brief high-risk two review rounds owner-override only josh telegram card tap '
-                 'cloud-run agent agent ops own agents colab own cookies browser.joshsimpson.me google drive '
+                 'cloud-run agent agent ops own agents colab own cookies phonelink never delete '
                  'within a day 21:00 one-line notice crosswalk is retired josh adds agent api keys agent-backups']
         good = mock.patch.object(m, 'search', lambda *a, **k: every)
         self.assertEqual(self.run_main({m.KEY_ENV: 'k'}, good)[0], 0)
