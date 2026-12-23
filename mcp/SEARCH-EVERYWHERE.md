@@ -106,3 +106,11 @@ Josh picked three saved searches. They run daily at 7:30 AM AWST (scheduled task
 
 When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node mcp/search-everywhere/saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
 
+
+## Local hub Supermemory v5 cutover
+
+The Search Everywhere adapter supplies one namespace per search. The installed Codex hub in `%USERPROFILE%\.codex\scripts\local-mcp-hub.mjs` already sends `POST /ns/{namespace}/search`. The 21 December cutover is recorded in [PR #739](https://github.com/BigSimmo/ai-rules/pull/739).
+
+The [draft hub patch](search-everywhere/local-hub-supermemory-v5.patch) targets that v5 installation. It preserves the previous memories mode (used when the adapter names no search mode) and ranking defaults, leaves `threshold` unset so Supermemory v5 keeps its current default (0.3, avoiding a `0.6` override that would drop 0.3–0.6 hits), validates the namespace supplied by the adapter, and passes caller cancellation to the HTTP request.
+
+For an approved install, back up the installed script and record its SHA-256. From a staging directory containing a copy at `scripts/local-mcp-hub.mjs`, run `git apply --check <absolute-patch-path>`, `git apply <absolute-patch-path>`, and `node --check scripts/local-mcp-hub.mjs`. Confirm that the loaded adapter passes `namespace` to `memorySearch`. Install the checked copy and restart only the hub using the existing `Codex_Local_MCP_Hub` scheduled task. Confirm that `/search` advertises `search_everywhere` and run the focused adapter and mocked transport checks. Authenticated recall requires the approved synthetic destination. To undo the draft's changes, restore the backed-up v5 copy and restart the same hub.

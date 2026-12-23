@@ -21,6 +21,24 @@ DB_PATTERNS = ['*.sqlite', '*.db']  # only under a folder named like restore/dri
 DB_FOLDER_WORDS = ('restore', 'drill')
 SKIP_EXACT = {'.git', 'node_modules'}
 SKIP_WORDS = ('clinical', 'patient', 'health wa')
+SKIP_EXACT_NAMES = frozenset({
+    'browser-secret-guard.mjs',
+    'check-client-bundle-secrets.mjs',
+    'client-bundle-secret-redaction.test.ts',
+    'vendored-filter-prose-secrets.test.ts',
+    'cloud-secrets.map.example',
+    'fetch-cloud-secrets.sh',
+    '.env.example',
+})
+SKIP_PATH_SUFFIXES = (
+    ('certifi', 'cacert.pem'),
+    ('registry', 'data-map', 'secrets-and-keys.json'),
+    ('registry', 'automations', 'pc-hermes-secrets-refresh.json'),
+    ('vitest', '.vitest-secret-token'),
+    ('fixtures', 'mcp-config-audit', 'secrets.json'),
+    ('fixtures', 'mcp-config-audit', 'secrets.toml'),
+    ('fixtures', 'mcp-config-audit', 'secrets.yaml'),
+)
 PAPERCLIP_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea'  # Josh Agents (JOSA) / Agent Ops
 PAPERCLIP_KEY_VAR = 'PAPERCLIP_AGENT_KEY_HERMES_LOCAL'
 USER_AGENT = 'keyfile-check/1 (ai-rules)'  # Cloudflare in front of Paperclip refuses Python's default
@@ -34,6 +52,14 @@ def skip_dir(name):
 def private_name(name):
     low = name.lower()
     return any(w in low for w in SKIP_WORDS)
+
+
+def is_false_positive(name, folders=()):
+    low = name.lower()
+    if low in SKIP_EXACT_NAMES:
+        return True
+    parts = tuple(f.lower() for f in folders) + (low,)
+    return any(len(parts) >= len(suf) and parts[-len(suf):] == suf for suf in SKIP_PATH_SUFFIXES)
 
 
 def is_link_dir(path):
@@ -75,6 +101,8 @@ def scan_root(root, stats=None):
         folders = (root.name,) + rel
         for f in files:
             pat = match_pattern(f, folders)
+            if pat and is_false_positive(f, folders):
+                continue
             if pat and private_name(f):
                 if stats is not None:
                     stats['filtered'] = stats.get('filtered', 0) + 1
@@ -116,6 +144,8 @@ def scan_recycle(bin_dir, stats=None):
             continue
         orig = original_name(bin_dir / ('$I' + n[2:]))
         pat = match_pattern(orig or n) or match_pattern(n)
+        if pat and is_false_positive(orig or n):
+            continue
         if pat and (private_name(orig or '') or private_name(n)):
             if stats is not None:
                 stats['filtered'] = stats.get('filtered', 0) + 1

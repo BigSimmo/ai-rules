@@ -36,3 +36,6 @@ jobs:
       - name: keyfile-check unit tests
         shell: bash
         run: python -I -B tools/keyfile-check/test_keyfile_check.py
+      - name: filter-switch unit tests
+        shell: bash
+        run: python -I -B tools/filter-switch/test_filter_switches.py

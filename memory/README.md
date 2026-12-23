@@ -55,6 +55,15 @@ A FAIL line names the question and whether a stale hit ranked first or no curren
 Edit `memory/recall-questions.json`. Each entry needs `id`, `question`, `current_markers`, `stale_markers` (may be empty), and `source` (document and date). Markers are case-insensitive substrings. Only Josh's rules: the loader rejects entries that trip the shared patient/secret filter. When Josh replaces a rule, update the question's markers in the same change and move the old wording into `stale_markers`.
 
 
+## Weekly per-agent save and recall (JOSA-885)
+
+The recall scorer above checks ranking for an existing space. The per-agent check verifies that an agent's own configured v5 writer and reader can round-trip a fresh marker in an isolated namespace. Record those bindings and the outcome on JOSA-885.
+
+1. Confirm the runner's effective writer and reader on the target host. Both must support the same explicitly approved isolated namespace without changing their default scope or selecting another writer. Mark a runner blocked if either binding is unverified, legacy, or cannot be scoped.
+2. After approval for the isolated destination, create one unique synthetic marker per agent and weekly run. Include its opaque ID in the marker text. Submit it once through that agent's configured writer and keep the returned receipt for the run. If the write outcome is uncertain, check recall for that marker before any further write.
+3. Through that agent's configured v5 reader, search only the approved namespace. Allow up to five attempts with a 15-second delay between attempts for indexing. Require the exact marker ID and text from the same namespace to pass. An accepted write without exact recall is unverified.
+4. Report the runner, writer and reader protocols, elapsed time, and pass or blocked with the reason. Keep raw payloads and search hits out of the report. Use synthetic mocks until the destination is approved. Scheduler activation needs separate approval and must use the existing weekly scheduling route.
+
 ## Retiring duplicates and replaced notes
 
 Josh approved (19 Dec 2026 14:39 AWST) forgetting only **exact duplicates** and **replaced decisions**. Everything else is kept.
