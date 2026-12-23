@@ -29,6 +29,6 @@
      headers: { 'Content-Type': 'application/json', Authorization: /^Bearer\s/i.test(key) ? key : `Bearer ${key}`, 'User-Agent': 'search-everywhere/1.0', 'x-sm-source': 'search-everywhere' },
 -    body: JSON.stringify(v5.body),
 -    signal: AbortSignal.timeout(timeoutMs),
-+    body: JSON.stringify({ query: q, limit, searchMode, threshold: 0.6, rerank: 'none', rewriteQuery: false }),
++    body: JSON.stringify({ query: q, limit, searchMode: searchMode ?? 'memories', threshold: 0.6, rerank: 'none', rewriteQuery: false }),
 +    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
    });
