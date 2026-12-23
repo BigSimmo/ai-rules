@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "18d310fc0375266cb7aea6fd8f8bd811b7d9a2a7c97f323fc47335e50ad71cec",
+    "sha256": "5453913ae8559740e164662e48b6a1861c86fbe0566dddf418437189fb0c3a1c",
     "core_sha256": "94a458fca853402f39b6a7cf4ed902c75a47f4d17b648611c0066b0ebe06e47d",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "e9a50544222176b91c88e996fdc2bf0f2cc244e1b353f31bf69f1d9a57f0434e",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "18d310fc0375266cb7aea6fd8f8bd811b7d9a2a7c97f323fc47335e50ad71cec"
+      "sha256": "5453913ae8559740e164662e48b6a1861c86fbe0566dddf418437189fb0c3a1c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -566,7 +566,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "1f0f3e8e5012d8eb6e7e7a6c55ed724094546048ff8abb0a77f00804d398861b"
+      "sha256": "df48269c0a0ad92734c8f35a52dfc3e39e3aeb9d6ea45c65d99fcae2539bd3cd"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
@@ -1507,10 +1507,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-23T12:46:22Z",
-    "reviewed": "history line for the 23 Dec 2026 helper model family rule, author-checked by hermes-cloud",
+    "utc": "2026-12-23T12:48:20Z",
+    "reviewed": "Josh's 23 Dec 2026 helper model family rule, author-checked by hermes-cloud",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 34bb19ed3123 -> 69a6e7f94a19"
+      "source_master.sha256: ca9ed53ae4ba -> 5453913ae855",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: ca9ed53ae4ba -> 5453913ae855",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 34bb19ed3123 -> 69a6e7f94a19",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: 257fc308c338 -> 3050d184f63a"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
