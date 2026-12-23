@@ -7,7 +7,7 @@ command = 'C:\Program Files\nodejs\node.exe'
 args = ['C:\Users\joshs\ai-rules\agentvault\launch-agentvault.mjs']
 # No env_vars: the launcher reads the service-account token from Windows Credential Manager (target
 # agentvault/OP_SERVICE_ACCOUNT_TOKEN), so it no longer needs to be a user environment variable.
-enabled_tools = ["check", "list", "find_login", "run", "save"]
+enabled_tools = ["check", "list", "find_login", "run", "save", "update"]
 startup_timeout_sec = 30.0
 # run allows up to 600 s for its child command.
 tool_timeout_sec = 660.0
