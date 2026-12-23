@@ -7,6 +7,107 @@ const nodeUrl = nodeRuntime?.getBuiltinModule?.('node:url');
 const nodeFs = nodeRuntime?.getBuiltinModule?.('node:fs');
 export const DEFAULT_SPEC_PATH = nodeUrl?.fileURLToPath(new URL('./sensitive-patterns.json', import.meta.url));
 
+// --- Filter switches (shared/filter-switch spec, 23 Dec 2026) --------------------------------------------------------
+// Hot-reload on/off switches read from JOSH_FILTER_SWITCHES_PATH or ~/.config/josh-filters/switches.json.
+// They live here, with no import, so every copy of this file (pc-monitor, vendored gateway and hub copies, Workers)
+// keeps loading on its own. shared-safety/filter-switches.mjs re-exports them; shared-safety/filter_switches.py is the
+// Python twin. A missing, unreadable or malformed file, or no node:fs (Workers), means DEFAULT_SWITCHES.
+// Hard lines: mail_wa_health_draft_only and outbound_secret_filter always read true, whatever the file says. A hard line
+// only changes in code, with Josh's own words.
+const nodeOs = nodeRuntime?.getBuiltinModule?.('node:os');
+const nodePath = nodeRuntime?.getBuiltinModule?.('node:path');
+
+export const DEFAULT_SWITCHES = Object.freeze({
+  paperclip_privacy_filter: false,
+  paperclip_secret_filter: false,
+  paperclip_upload_scan: false,
+  memory_auto_capture: true,
+  memory_patient_filter: true,
+  documents_cloud_privacy_gate: true,
+  documents_unlabelled_strict: false,
+  documents_colab_filter: false,
+  mail_wa_health_draft_only: true,
+  outbound_secret_filter: true,
+});
+
+export const HARDLINE_SWITCHES = Object.freeze(['mail_wa_health_draft_only', 'outbound_secret_filter']);
+const HARDLINE_SWITCH_SET = new Set(HARDLINE_SWITCHES);
+export const SWITCH_CACHE_MAX_MS = 2000;
+const switchCache = new Map();
+
+export function defaultSwitchesPath(env = nodeRuntime?.env ?? {}) {
+  const override = String(env?.JOSH_FILTER_SWITCHES_PATH ?? '').trim();
+  if (override) return override;
+  if (!nodeOs || !nodePath) return null;
+  try {
+    return nodePath.join(nodeOs.homedir(), '.config', 'josh-filters', 'switches.json');
+  } catch {
+    return null;
+  }
+}
+
+export function clearSwitchesCache() {
+  switchCache.clear();
+}
+
+export function isHardlineSwitch(name) {
+  return HARDLINE_SWITCH_SET.has(name);
+}
+
+/** Known keys only, booleans only; hard lines are forced true. */
+export function normalizeSwitches(raw) {
+  const out = { ...DEFAULT_SWITCHES };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const key of Object.keys(DEFAULT_SWITCHES)) {
+      if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    }
+  }
+  for (const key of HARDLINE_SWITCHES) out[key] = true;
+  return Object.freeze(out);
+}
+
+/** All switches, re-read when the file changes (cached at most SWITCH_CACHE_MAX_MS). Never throws. */
+export function readSwitches(options = {}) {
+  let target;
+  try {
+    target = options.path !== undefined ? options.path : defaultSwitchesPath(options.env);
+  } catch {
+    return DEFAULT_SWITCHES;
+  }
+  if (!target || !nodeFs) return DEFAULT_SWITCHES;
+  const now = Date.now();
+  const cached = switchCache.get(target);
+  let stat;
+  try {
+    stat = nodeFs.statSync(target, { bigint: true });
+  } catch {
+    switchCache.delete(target);
+    return DEFAULT_SWITCHES;
+  }
+  if (
+    !options.fresh && cached && cached.mtimeNs === stat.mtimeNs && cached.size === stat.size
+    && now - cached.loadedAt < SWITCH_CACHE_MAX_MS
+  ) {
+    return cached.switches;
+  }
+  try {
+    const switches = normalizeSwitches(JSON.parse(nodeFs.readFileSync(target, 'utf8').replace(/^\uFEFF/, '')));
+    switchCache.set(target, { mtimeNs: stat.mtimeNs, size: stat.size, loadedAt: now, switches });
+    return switches;
+  } catch {
+    switchCache.delete(target);
+    return DEFAULT_SWITCHES;
+  }
+}
+
+/** One switch. A hard line is always true. An unknown name gives options.fallback (default true). Never throws. */
+export function isFilterEnabled(name, options = {}) {
+  if (HARDLINE_SWITCH_SET.has(name)) return true;
+  const switches = readSwitches(options);
+  if (Object.hasOwn(switches, name)) return Boolean(switches[name]);
+  return options.fallback !== undefined ? Boolean(options.fallback) : true;
+}
+
 const EMBEDDED_FALLBACK_WA_ROUTING = Object.freeze({
   wa_health_email_regex: '@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b',
   wa_health_domain_regex: '(?:^|[^\\w.-])(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b',
@@ -881,6 +982,86 @@ function isPaperclipStopword(word) {
   return PAPERCLIP_NAME_STOPLIST.has(w) || (w.length > 3 && w.endsWith('s') && PAPERCLIP_NAME_STOPLIST.has(w.slice(0, -1)));
 }
 
+// A medicine beside a patient number is not a name, so it is cut from the masked part ("Jane Citizen A1234567 Lithium Carbonate"). Blocking is unchanged.
+// Endings are ones that people's names do not have; add a word only if it cannot be a surname.
+const MEDICINE_WORDS = new Set(
+  (
+    'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone ' +
+    'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride ' +
+    'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify'
+  )
+    .toLowerCase()
+    .split(' '),
+);
+const MEDICINE_ENDING_RE = /^[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|(?:i|xa)cillin|mycin|vastatin|nystatin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)$/;
+function isMedicineWord(word) {
+  const w = word.toLowerCase();
+  return MEDICINE_WORDS.has(w) || MEDICINE_ENDING_RE.test(w);
+}
+// These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
+// ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM", but not "5 mg Im Jane").
+const PRODUCT_WORD_RE = /^(?:chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr)$/i;
+const DOSE_UNIT_WORD_RE = /^(?:mg|mcg|ml|iu)$/i;
+const DOSE_ROUTE_WORD_RE = /^(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)$/i;
+const SHORT_FIGURE_BEFORE_RE = /(?:^|[^A-Za-z0-9-])\d{1,4}(?:[ ,]\d{3})?(?:\.\d+)?[ \t]*$/;
+const DOSE_BEFORE_RE = /(?:^|[^A-Za-z0-9-])\d{1,4}(?:[ ,]\d{3})?(?:\.\d+)?[ \t]*(?:mg|mcg|micrograms?|ug|ng|g|ml|mmol|units?|iu)[ \t]+(?:(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)[ \t]+)*$/i;
+function medicineFlags(text, offset, words) {
+  const flags = [];
+  words.forEach((m, i) => {
+    const before = () => text.slice(Math.max(0, offset + m.index - 40), offset + m.index);
+    flags.push(
+      isMedicineWord(m[0]) ||
+        (PRODUCT_WORD_RE.test(m[0]) && i > 0 && flags[i - 1]) ||
+        (DOSE_UNIT_WORD_RE.test(m[0]) && SHORT_FIGURE_BEFORE_RE.test(before())) ||
+        (DOSE_ROUTE_WORD_RE.test(m[0]) && !/^[A-Z][a-z]/.test(m[0]) && DOSE_BEFORE_RE.test(before())),
+    );
+  });
+  return flags;
+}
+function withoutMedicines(text, spans) {
+  const out = [];
+  for (const [start, end] of spans) {
+    const words = [...text.slice(start, end).matchAll(/[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g)];
+    const medicine = medicineFlags(text, start, words);
+    if (!medicine.includes(true)) {
+      out.push([start, end]);
+      continue;
+    }
+    // Every other word of the span stays masked, whatever it is ("Jane May Lithium" masks "Jane May").
+    for (let i = 0; i < words.length; i += 1) {
+      if (medicine[i]) continue;
+      const first = i;
+      while (i + 1 < words.length && !medicine[i + 1]) i += 1;
+      const run = words.slice(first, i + 1);
+      if (first === 0 && run.every((m) => READ_LABEL_WORDS.has(m[0].toLowerCase()) && !/^to$/i.test(m[0]))) continue; // only "Re:"; To is also a surname
+      out.push([
+        first === 0 ? start : start + words[first].index,
+        i === words.length - 1 ? end : start + words[i].index + words[i][0].length,
+      ]);
+    }
+  }
+  return out;
+}
+
+// A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
+// long as at least five digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+const DOSE_AFTER_RE = /^(?:[ ,]000)?(?:[.,]\d+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?\d+(?:\.\d+)?[ ]?m?c?g)(?![A-Za-z])/i;
+const DOSE_TAIL_RE = /[ \t\u00a0]+(?:[-\u2013][ \t\u00a0]+)?\d{1,4}(?:[ ,]000)?$/;
+// "123456 7 500 units" could be 7 500 units or the end of the number and 500 units. Mask it all, so that
+// part of a figure never stands as if it were the dose.
+const UNITS_REST_RE = /^[ ,\u00a0]\d{3}[ \t\u00a0]*(?:units?|iu)(?![A-Za-z])/i;
+const UNCLEAR_TAIL_RE = /(?:^|\D)\d{1,3}[ \t\u00a0]+(?!000)\d{3}$/;
+function withoutDoses(text, spans) {
+  return spans.map(([start, end]) => {
+    const after = text.slice(end, end + 40);
+    const value = text.slice(start, end);
+    const tail = DOSE_AFTER_RE.test(after) && !UNCLEAR_TAIL_RE.test(value) ? DOSE_TAIL_RE.exec(value) : null;
+    if (tail && value.slice(0, tail.index).replace(/\D/g, '').length >= 5) return [start, start + tail.index];
+    const rest = /(?:^|\D)\d{1,3}$/.test(value) ? UNITS_REST_RE.exec(after) : null;
+    return [start, rest ? end + rest[0].length : end];
+  });
+}
+
 function paperclipNameSpans(text) {
   const spans = [];
   for (const rx of PAPERCLIP_NAME_PATTERNS) pushAll(spans, findSpans(rx, text));
@@ -947,7 +1128,12 @@ function normalizeTier(tier) {
   return 'store_send';
 }
 
-function evaluateText(text, tier, spec) {
+function resolveSwitchState(switchName) {
+  // The secret check (outbound_secret_filter) is a hard line: it is always on and no switch or caller turns it off.
+  return { patient: switchName ? isFilterEnabled(switchName) : true, secret: true };
+}
+
+function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
   const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
@@ -965,11 +1151,15 @@ function evaluateText(text, tier, spec) {
     };
   }
 
+  // Optional switchName lets callers gate patient-detail checks via the switch file while keeping defaults unchanged.
+  // switchState.secret is ignored: secrets, card, bank and ID numbers are always checked (hard line).
+  const state = switchState ?? resolveSwitchState(switchName);
+  const patientCheckEnabled = state.patient !== false;
   // Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
   const legacyStoreSend = normalizedTier === 'store_send' && coreFilterStrict();
   const coreTier = normalizedTier !== 'read';
   let views = null; // built once, when a check below first needs it
-  if (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend)) {
+  if (patientCheckEnabled && (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend))) {
     // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
     // everything the read tier blocks, so it never allows what the read tier would refuse.
     const prox = [];
@@ -997,12 +1187,12 @@ function evaluateText(text, tier, spec) {
     }
     if (prox.length) {
       reasons.push(PAPERCLIP_REASON);
-      pushAll(spans, prox);
+      pushAll(spans, withoutMedicines(text, prox));
     }
   }
 
   // store_send keeps inheriting the read-tier name+UMRN check in both modes, so the shared filter never allows what main blocked.
-  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
+  const runRead = patientCheckEnabled && (normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier));
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
@@ -1031,7 +1221,7 @@ function evaluateText(text, tier, spec) {
         }
         if (prox.length) {
           reasons.push('read_umrn_and_name');
-          pushAll(spans, prox);
+          pushAll(spans, withoutMedicines(text, prox));
         }
       }
     }
@@ -1044,7 +1234,7 @@ function evaluateText(text, tier, spec) {
     }
   }
 
-  if (legacyStoreSend) {
+  if (patientCheckEnabled && legacyStoreSend) {
     for (const pat of c.patterns) {
       if (pat.keywordRe && !pat.keywordRe.test(text)) continue;
       const found = findSpans(pat.re, text);
@@ -1070,17 +1260,17 @@ function evaluateText(text, tier, spec) {
     blocked: uniqueReasons.length > 0,
     tier: normalizedTier,
     reasons: uniqueReasons,
-    spans,
+    spans: withoutDoses(text, spans),
     s1aCalibrated: c.s1aCalibrated,
     degraded: Boolean(resolvedSpec.degraded),
   };
 }
 
-export function checkPatientData(text, { tier = 'store_send', spec, sourcePath } = {}) {
+export function checkPatientData(text, { tier = 'store_send', spec, sourcePath, switchName, switchState } = {}) {
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const normalizedTier = normalizeTier(tier);
   const fixture = normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec);
-  const res = evaluateText(fixture ? '' : text, normalizedTier, resolvedSpec);
+  const res = evaluateText(fixture ? '' : text, normalizedTier, resolvedSpec, { switchName, switchState });
   return {
     blocked: res.blocked,
     tier: res.tier,
@@ -1108,12 +1298,12 @@ function mergeSpans(spans) {
 
 export function redactPatientData(
   text,
-  { tier = 'store_send', spec, replacement = '[PATIENT_REDACTED]' } = {},
+  { tier = 'store_send', spec, replacement = '[PATIENT_REDACTED]', switchName, switchState } = {},
 ) {
   if (typeof text !== 'string' || !text) {
     return { text: typeof text === 'string' ? text : '', redacted: false, reasons: [] };
   }
-  const res = evaluateText(text, tier, spec);
+  const res = evaluateText(text, tier, spec, { switchName, switchState });
   if (!res.blocked || !res.spans.length) {
     return { text, redacted: false, reasons: [] };
   }
@@ -1200,14 +1390,15 @@ function* chunkProjection(parts) {
   if (buf) yield buf;
 }
 
-export function checkObjectPatientData(value, { tier = 'store_send', spec, sourcePath } = {}) {
+export function checkObjectPatientData(value, { tier = 'store_send', spec, sourcePath, switchName, switchState } = {}) {
   const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = new Set();
+  const state = switchState ?? resolveSwitchState(switchName);
 
   if (typeof value === 'string' || (normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec))) {
-    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath });
+    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath, switchName, switchState: state });
   }
 
   const leaves = [];
@@ -1215,18 +1406,18 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec, sourc
   collectStrings(value, leaves, siblingGroups, new Set(), 0);
 
   for (const leaf of leaves) {
-    const res = evaluateText(leaf, normalizedTier, resolvedSpec);
+    const res = evaluateText(leaf, normalizedTier, resolvedSpec, { switchState: state });
     for (const r of res.reasons) reasons.add(r);
   }
   for (const group of siblingGroups) {
     for (const chunk of chunkProjection(group)) {
-      const res = evaluateText(chunk, normalizedTier, resolvedSpec);
+      const res = evaluateText(chunk, normalizedTier, resolvedSpec, { switchState: state });
       for (const r of res.reasons) reasons.add(r);
     }
   }
   if (leaves.length > 1) {
     for (const chunk of chunkProjection(leaves)) {
-      const res = evaluateText(chunk, normalizedTier, resolvedSpec);
+      const res = evaluateText(chunk, normalizedTier, resolvedSpec, { switchState: state });
       for (const r of res.reasons) reasons.add(r);
     }
   }
@@ -1279,7 +1470,7 @@ function maskIdentifiers(text, c, replacement) {
   if (!spans.length) return text;
   let out = '';
   let cursor = 0;
-  for (const [start, end] of mergeSpans(spans)) {
+  for (const [start, end] of mergeSpans(withoutDoses(text, spans))) {
     out += text.slice(cursor, start) + replacement;
     cursor = end;
   }
@@ -1292,8 +1483,9 @@ function maskIdentifiers(text, c, replacement) {
  * - changed=true, blocked=false: `value` is the input with the name and number masked; send that instead.
  * - blocked=true: masking could not clear it; refuse the call.
  */
-export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK, maskCore = false } = {}) {
-  const first = checkObjectPatientData(value, { tier, spec });
+export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK, maskCore = false, switchName, switchState } = {}) {
+  const state = switchState ?? resolveSwitchState(switchName);
+  const first = checkObjectPatientData(value, { tier, spec, switchState: state });
   if (!first.blocked) return { value, changed: false, blocked: false, reasons: [] };
   // Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
   // maskCore (internal routes, Josh 19 Dec 2026 20:10 AWST: mask and pass) masks those too; the default still refuses.
@@ -1301,8 +1493,8 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   // Pass 1: mask the matched name and number inside each text field.
-  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement }).text);
-  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement, switchState: state }).text);
+  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec, switchState: state });
   if (res.blocked) {
     // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the
     // numbers, and any field that holds the name outright. A name left in free text with no number beside it is
@@ -1310,7 +1502,7 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
     out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}/.test(s)) || (NAME_KEY_RE.test(key) && s.trim())
       ? replacement
       : maskIdentifiers(s, c, replacement));
-    res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+    res = checkObjectPatientData(out, { tier, spec: resolvedSpec, switchState: state });
   }
   return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };
 }

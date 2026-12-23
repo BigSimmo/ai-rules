@@ -204,14 +204,49 @@ export function touchesSigningKey(text) {
   if (PROD_KEY_FILE_RE.test(raw)) return true;
   return normalizeKeyText(raw).some((norm, i) => SIGNING_KEY_NORM_RE.test(norm) || (i < 2 && wildcardReachesSigningKey(norm)));
 }
+// Exempt prose mentions inside Antigravity scratch Markdown writes only; never exempt shell commands or path fields.
+const SCRATCH_MD_WRITE_TOOL_RE = /^(?:write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file)$/i;
+const SCRATCH_MD_PATH_RE = /^[a-z]:\/users\/[^/]+\/\.gemini\/antigravity\/brain\/[0-9a-f-]{8,}\/scratch\/.+\.md$/i;
+function isScratchMarkdownDocWrite(command, request) {
+  if (command && String(command).trim()) return false;
+  const toolName = String(request?.toolName ?? request?.tool_name ?? request?.tool ?? '').trim();
+  if (!SCRATCH_MD_WRITE_TOOL_RE.test(toolName)) return false;
+  const inp = request?.toolInput ?? request?.tool_input ?? request?.args;
+  const candidates = [
+    request?.targetPath, request?.target_path, request?.path, request?.filePath,
+    inp && typeof inp === 'object' ? inp.Path : null,
+    inp && typeof inp === 'object' ? inp.TargetFile : null,
+    inp && typeof inp === 'object' ? inp.file_path : null,
+    inp && typeof inp === 'object' ? inp.path : null,
+  ].filter(v => typeof v === 'string' && v.trim());
+  if (!candidates.length) return false;
+  return candidates.every(raw => {
+    const norm = raw.trim().replace(/\\+/g, '/');
+    if (/(?:^|\/)\.\.(?:\/|$)/.test(norm)) return false;
+    if (touchesSigningKey(norm)) return false;
+    return SCRATCH_MD_PATH_RE.test(norm);
+  });
+}
 // Josh, 12 Dec 2026 (review): also the configured file's own name (HERMES_PROD_KEY_FILE) and normalized path fields such as targetPath.
 function touchesProdKeyFile(command, request) {
+  const inp = request?.toolInput ?? request?.tool_input ?? request?.args;
+  const pathFields = [
+    request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '',
+    inp && typeof inp === 'object' ? (inp.Path ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.TargetFile ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.file_path ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.path ?? '') : '',
+  ];
+  const own = path.basename(String(defaultProdKeyFile()).replace(/\\/g, '/'));
+  const checkOwn = (s) => own.length > 0 && String(s).toLowerCase().replace(/\\\\/g, '/').includes(own.toLowerCase());
+  if (isScratchMarkdownDocWrite(command, request)) {
+    return pathFields.some(p => touchesSigningKey(String(p)) || checkOwn(p));
+  }
   let extra = '';
-  try { extra = JSON.stringify([request?.toolInput ?? request?.args ?? '', request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '']) ?? ''; } catch { extra = ''; }
+  try { extra = JSON.stringify([inp ?? '', request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '']) ?? ''; } catch { extra = ''; }
   const text = `${command ?? ''}\n${extra}`;
   if (touchesSigningKey(text)) return true;
-  const own = path.basename(String(defaultProdKeyFile()).replace(/\\/g, '/'));
-  return own.length > 0 && text.toLowerCase().replace(/\\\\/g, '/').includes(own.toLowerCase());
+  return checkOwn(text);
 }
 const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$/i;
 const SECRET_VAR_TOKEN_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b/gi;

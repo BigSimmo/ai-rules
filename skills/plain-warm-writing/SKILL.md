@@ -4,7 +4,7 @@ description: "Use when drafting or editing letters, emails and summaries for Jos
 metadata:
   owner: ai-rules
   version: "1.0.0"
-  last-verified: ""
+  last-verified: "2026-12-23 antigravity: static walk-through of rules, hard lines, Australian spelling, and before/after example"
 ---
 
 # Plain, Warm Writing

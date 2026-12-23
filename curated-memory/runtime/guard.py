@@ -65,6 +65,37 @@ def checked_text(text, *, max_chars=None):
 
 
 _PATIENT_FILTER_MOD = None
+_FILTER_SWITCHES_MOD = None
+_FILTER_SWITCHES_LOADED = False
+
+
+def _is_filter_enabled(name, default=True):
+    global _FILTER_SWITCHES_MOD, _FILTER_SWITCHES_LOADED
+    if not _FILTER_SWITCHES_LOADED:
+        _FILTER_SWITCHES_LOADED = True
+        import importlib.util
+        here = pathlib.Path(__file__).resolve()
+        candidates = [
+            here.parent / 'filter_switches.py',
+            here.parents[2] / 'shared-safety' / 'filter_switches.py',
+            pathlib.Path.home() / 'ai-rules' / 'shared-safety' / 'filter_switches.py',
+        ]
+        path = next((c for c in candidates if c.is_file()), None)
+        if path is not None:
+            try:
+                spec = importlib.util.spec_from_file_location('ai_rules_filter_switches_curated', str(path))
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    _FILTER_SWITCHES_MOD = mod
+            except Exception:
+                pass
+    if _FILTER_SWITCHES_MOD is None:
+        return default
+    try:
+        return bool(_FILTER_SWITCHES_MOD.is_filter_enabled(name, fallback=default))
+    except Exception:
+        return default
 
 
 def _patient_filter():
@@ -104,7 +135,13 @@ def candidate(arguments):
         raise ValueError('Use a concise nonempty Unicode summary')
     # Merged-PR audit item 5 (Josh, 11 Dec 2026): the one shared patient rule. A UMRN/MRN number next to a likely
     # patient name is masked before saving; if masking cannot clear it, nothing is saved.
-    masked = _patient_filter().redact_object_patient_data(content)
+    # Always called: memory_patient_filter only turns off the name and number part inside the shared filter. Secrets,
+    # card, bank and ID numbers are still refused there (outbound_secret_filter is a hard line).
+    pf = _patient_filter()
+    try:
+        masked = pf.redact_object_patient_data(content, switch_state=(_is_filter_enabled('memory_patient_filter', True), True))
+    except TypeError:  # an older shared filter without switches: the full check runs
+        masked = pf.redact_object_patient_data(content)
     if masked['blocked']:
         raise ValueError('Patient details (a UMRN/MRN with a name) could not be masked; do not save it')
     content = masked['value']
@@ -114,14 +151,15 @@ def candidate(arguments):
     if any(unicodedata.category(c) in {'Cc', 'Cf'} and c not in '\n\t' for c in body):
         raise ValueError('Control or hidden formatting characters rejected')
     # These are additional tripwires, not a semantic privacy or clinical classifier.
-    if re.search(r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=])'
-                 r'|-----BEGIN .*PRIVATE KEY)', body):
+    # The secret check is a hard line (outbound_secret_filter): always on, never read from the switch file.
+    if re.search(r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=])|-----BEGIN .*PRIVATE KEY)', body):
         raise ValueError('Potential sensitive content; do not save it')
     privacy_check(body)
     return arguments['namespace'], topic, body, hashlib.sha256(body.encode('utf-8')).hexdigest()
 
 
 def privacy_check(text):
+    # Always runs: the secret check is a hard line (outbound_secret_filter) and no switch turns it off.
     # Defence in depth after agent curation; deliberately not a semantic classifier.
     # Josh, 19 Dec 2026 (guard strip): fewer false positives. The "user:/assistant:/system:" role marker, "ignore instructions" and
     # "do not save" patterns are gone, and a password/secret/token keyword only counts with ":" or "=" after it or when followed by

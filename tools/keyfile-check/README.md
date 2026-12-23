@@ -11,6 +11,12 @@ Downloads, Desktop, Documents or the Recycle Bin.
   The one exception is the Recycle Bin's own `$I` bookkeeping file, which holds the original file name.
 - **Skipped folders:** `.git`, `node_modules`, and any folder whose name contains `clinical`, `patient` or `Health WA`
   (it does not go inside them).
+- **Skipped false positives:** exact benign guard/test scripts and templates (`browser-secret-guard.mjs`,
+  `check-client-bundle-secrets.mjs`, `client-bundle-secret-redaction.test.ts`, `vendored-filter-prose-secrets.test.ts`,
+  `cloud-secrets.map.example`, `fetch-cloud-secrets.sh`, `.env.example`) plus exact benign path suffixes
+  (`certifi/cacert.pem`, `registry/data-map/secrets-and-keys.json`, `registry/automations/pc-hermes-secrets-refresh.json`,
+  `vitest/.vitest-secret-token`, `fixtures/mcp-config-audit/secrets.{json,toml,yaml}`). Real `client_secret*`, `.pem`,
+  `.key`, `id_rsa*`, `.env` and arbitrary `*secret*` files are never skipped.
 - **Output:** one line per file (path, size, modified date, matched pattern), or `--json`. Exit code 0 if none
   found, 3 if some were found.
 - **Alert:** with `--paperclip`, one task `Loose key files found: N` in Josh Agents / Agent Ops, listing paths only

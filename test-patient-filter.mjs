@@ -951,4 +951,58 @@ check('"hospital number" and "UMRN is" count as labels beside a name, not alone'
   }
 });
 
+check('masking a patient keeps the medicine and the dose beside them', () => {
+  const cases = [
+    ["Jane Citizen A1234567 Lithium Carbonate 450 mg bd", "Lithium Carbonate 450 mg bd"],
+    ["Sodium Valproate 500 mg bd, Jane Citizen, UMRN A1234567", "Sodium Valproate 500 mg bd"],
+    ["Jane Citizen MRN 1234567 5 mg diazepam", " 5 mg diazepam"],
+    ["Jane Citizen UMRN A1234567 2.5 mg", " 2.5 mg"],
+    ["Jane Citizen MRN 1234567 50 000 IU", " 50 000 IU"],
+    ["JANE CITIZEN ZUCLOPENTHIXOL DECANOATE 200 MG IM A1234567", "ZUCLOPENTHIXOL DECANOATE 200 MG IM"],
+    ["Midazolam 5 mg IM Jane Citizen A1234567", "Midazolam 5 mg IM"],
+  ];
+  for (const tier of ['paperclip_write', 'store_send', 'read']) {
+    for (const [text, kept] of cases) {
+      const out = redactPatientData(text, { tier }).text;
+      assert.ok(out.includes(kept), `${tier} lost "${kept}": ${out}`);
+      assert.ok(!/citizen|1234567/i.test(out), `${tier} left a patient detail: ${out}`);
+    }
+  }
+  for (const tier of ['paperclip_write', 'store_send']) {
+    assert.equal(redactPatientData('Medicare 2345 67890 1 5 mg', { tier }).text, '[PATIENT_REDACTED] 5 mg');
+    assert.equal(redactPatientData('Medicare 2345678901/2', { tier }).text, '[PATIENT_REDACTED]');
+  }
+  // No digit of the number shows, and an unclear figure is never cut into a wrong dose.
+  for (const [text, want] of [
+    ["Patient: Jane Citizen, MRN 123456-78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"],
+    ["Patient: Jane Citizen, MRN 123456 78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"],
+    ["Patient: Jane Citizen, MRN 123456 7 500 units", "[PATIENT_REDACTED], [PATIENT_REDACTED]"],
+  ]) {
+    for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(redactPatientData(text, { tier }).text, want);
+  }
+  // Surnames that look like a dose word stay masked.
+  for (const text of [
+    "Patient: Jane Im, UMRN A1234567",
+    "Midazolam 5 mg Im Jane, UMRN A1234567",
+    "Patient: Jane May Lithium Carbonate 450 mg, UMRN A1234567",
+    "Lithium Carbonate May Jane A1234567",
+    "Patient: May West Lithium Carbonate, UMRN A1234567",
+    "Jane May Lithium Carbonate West A1234567",
+    "JANE IM A1234567",
+    "A1234567 Im Jane",
+    "MRN 1234567 Im Jane",
+    "Jane Po UMRN A1234567",
+    "Jane Consta A1234567",
+    "Jane Depot A1234567 5 mg",
+    "Jane Pr, 5 mg, UMRN A1234567",
+    "Jane McCillin A1234567",
+  ]) {
+    for (const tier of ['paperclip_write', 'store_send', 'read']) {
+      const out = redactPatientData(text, { tier }).text;
+      assert.ok(!/\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b/i.test(out), `${tier} left a name: ${out}`);
+    }
+  }
+  assert.equal(redactPatientData('Mr Jane Citizen UMRN A1234567', { tier: 'read' }).text.includes('Citizen'), false);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
