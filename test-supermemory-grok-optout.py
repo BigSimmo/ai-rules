@@ -17,7 +17,7 @@ def run(cases):
         def mock_post(key, route, doc, **kw):
             saved.append(doc['content'])
             return {'id':'synthetic','status':'done'},200,None
-        with patch.multiple(h,_state_dir_for=lambda _:state,temporary=lambda *a:False,log_event=lambda *a,**kw:None,load_api_key=lambda *a:'fixture',api_post_with_status=mock_post, resolve_scope=lambda *a,**kw:('fixture','synthetic','synthetic')):
+        with patch.multiple(h,_state_dir_for=lambda _:state,temporary=lambda *a,**kw:False,log_event=lambda *a,**kw:None,load_api_key=lambda *a:'fixture',api_post_with_status=mock_post, resolve_scope=lambda *a,**kw:('fixture','synthetic','synthetic')):
             for records, fallback, expected, forbidden in cases:
                 transcript.write_text(''.join(json.dumps(x)+'\n' for x in records))
                 h._handle_stop_grok({'session_id':'fixture','transcript_path':str(transcript),'lastAssistantMessage':fallback})
@@ -33,7 +33,7 @@ run([([private],'',[],['SILVERKITE']),([private,secret],'SILVERKITE',[],['SILVER
 run([([ordinary,public_reply,private,secret],'SILVERKITE',['Public summary'],['SILVERKITE'])])
 with tempfile.TemporaryDirectory() as tmp:
     state=pathlib.Path(tmp); saved=[]
-    with patch.multiple(h,_state_dir_for=lambda _:state,temporary=lambda *a:False,log_event=lambda *a,**kw:None,load_api_key=lambda *a:None,api_post_with_status=lambda *a,**kw:saved.append(a),_find_transcript_path=lambda *a:None):
+    with patch.multiple(h,_state_dir_for=lambda _:state,temporary=lambda *a,**kw:False,log_event=lambda *a,**kw:None,load_api_key=lambda *a:None,api_post_with_status=lambda *a,**kw:saved.append(a),_find_transcript_path=lambda *a:None):
         h.handle_user_prompt({'session_id':'fixture','prompt':'Do not save this: synthetic marker SILVERKITE.'})
         assert h.slot_path_for('fixture','excluded_user_turn',state).is_file()
         h._handle_stop_grok({'session_id':'fixture','lastAssistantMessage':'SILVERKITE'})
@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert h.slot_path_for('fixture','eligible_after_optout',state).is_file()
 run([([ordinary,public_reply,user('Patient: Jane Citizen UMRN: 1234567. Do not save this.')],'',[],['Public summary','1234567'])])
 run([([ordinary,public_reply,private],'Patient: Jane Citizen UMRN: 1234567.',[],['Public summary','1234567'])])
-run([([ordinary,public_reply,user('<private> Restricted synthetic phrase')],'',[],['Public summary','Restricted synthetic phrase'])])
+# Josh, 24 Dec 2026: a <private> tag skips only its own turn; the earlier ordinary turn is still saved.
+run([([ordinary,public_reply,user('<private> Restricted synthetic phrase')],'',['Public summary'],['Restricted synthetic phrase'])])
 def run_ordered_hooks(case):
     with tempfile.TemporaryDirectory() as tmp:
         state=pathlib.Path(tmp); transcript=state/'fixture.jsonl'; saved=[]
@@ -60,7 +61,7 @@ def run_ordered_hooks(case):
         def stop(fallback=''):
             h._handle_stop_grok({'session_id':'fixture','lastAssistantMessage':fallback})
         with patch.multiple(
-            h,_state_dir_for=lambda _:state,temporary=lambda *a:False,
+            h,_state_dir_for=lambda _:state,temporary=lambda *a,**kw:False,
             log_event=lambda *a,**kw:None,load_api_key=lambda *a:'fixture',
             api_post_with_status=mock_post,resolve_scope=lambda *a,**kw:('fixture','synthetic','synthetic'),
             _search_all_spaces=lambda *a,**kw:([],{}),

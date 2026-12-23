@@ -1104,20 +1104,97 @@ def _host_mail_flag(payload: dict) -> bool:
 
 
 def _host_privacy_signal(payload: dict, client: str) -> bool:
+    """Signals that keep the whole session unsaved: a clear "keep this chat private" or "turn off memory",
+    and (Grok) any work mail use."""
     return (
         # Grok has no reliable binding between a host-only flag and a delayed reply.
         # A Grok chat that used a work mail tool stays unsaved, because its later replies can repeat the mail.
         (client == 'grok' and (_host_mail_flag(payload) or _antigravity_step_has_patient_mail_tool(payload)))
         or os.environ.get('SUPERMEMORY_DISABLED') == '1'
-        or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
-        or any(payload.get(k) is True for k in (
-            'temporary', 'incognito', 'private', 'isTemporary', 'is_temporary',
-            'isPrivate', 'is_private', 'isIncognito', 'is_incognito',
-        ))
         # Only explicit user fields are authoritative outside prompt events.
         or any(_has_session_private_directive(_extract_text_value(payload[key], user_only=True).strip())
                for key in ('lastUserInput', 'userPrompt', 'user_prompt') if key in payload)
     )
+
+
+# Josh, 24 Dec 2026 ("much less sensitive"): a temporary, incognito or private flag on one event skips only that
+# event and the capture batch it belongs to. It no longer marks the whole session private.
+_TRANSIENT_PRIVACY_KEYS = (
+    'temporary', 'incognito', 'private', 'isTemporary', 'is_temporary',
+    'isPrivate', 'is_private', 'isIncognito', 'is_incognito',
+)
+SKIP_CAPTURE_SLOT = 'skip_next_capture'
+
+
+def _transient_privacy_signal(payload: dict) -> bool:
+    return (os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
+            or any(payload.get(k) is True for k in _TRANSIENT_PRIVACY_KEYS))
+
+
+def _turn_hash(text: str) -> str:
+    """Identifies a user turn the same way in prompt events and transcript rows."""
+    cleaned = clean_text(text) if isinstance(text, str) else ''
+    return sha16(cleaned) if cleaned else ''
+
+
+def _mark_skip_capture(ids, state_dir: pathlib.Path, client: str, turn_hash: str) -> None:
+    # The token names a user turn by its prompt hash. Stop keeps dropping batches until a transcript user row with that
+    # hash has been seen, so a lagging transcript cannot use the skip up on an earlier turn (PR 844 review). A flag with
+    # no prompt text (tool or Stop events) names the next prompt instead, filled in by temporary(): that turn comes
+    # after the flagged one, so dropping through it also drops the flagged turn.
+    # A fresh random part per flagged event, so a Stop that read an older token cannot clear a newer one.
+    # If the skip cannot be recorded, fall back to the old whole-session hold.
+    for sid in ids:
+        try:
+            ok = _atomic_write_text(slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir),
+                                    f'{os.urandom(12).hex()}:{turn_hash}')
+        except OSError:
+            ok = False
+        if not ok:
+            _mark_private_session(sid, state_dir, client)
+
+
+def _name_pending_skip(ids, state_dir: pathlib.Path, client: str, turn_hash: str) -> None:
+    for sid, tok in _skip_capture_tokens(ids, state_dir).items():
+        rand, _, named = tok.partition(':')
+        if not named:
+            slot = slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir)
+            try:
+                ok = _atomic_write_text(slot, f'{rand}:{turn_hash}')
+            except OSError:
+                ok = False
+            if not ok:
+                _mark_private_session(sid, state_dir, client)
+
+
+def _skip_capture_tokens(ids, state_dir: pathlib.Path) -> dict[str, str]:
+    return {sid: tok for sid in ids if (tok := pop_slot(sid, SKIP_CAPTURE_SLOT, state_dir, consume=False))}
+
+
+def _skip_satisfied(tokens: dict[str, str], seen_user_hashes: set[str]) -> bool:
+    """True once every flagged turn's user row has been seen (and dropped) in this batch."""
+    return all((named := tok.partition(':')[2]) and named in seen_user_hashes for tok in tokens.values())
+
+
+def _clear_skip_capture(tokens: dict[str, str], state_dir: pathlib.Path) -> None:
+    # Move the slot aside before comparing, so a flag written by another hook in between is not deleted.
+    for sid, tok in tokens.items():
+        slot = slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir)
+        aside = slot.with_name(f'{slot.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.clear')
+        try:
+            os.replace(slot, aside)
+        except OSError:
+            continue
+        try:
+            if aside.read_text(encoding='utf-8').strip() != tok and not slot.exists():
+                os.replace(aside, slot)
+        except OSError:
+            pass
+        finally:
+            try:
+                aside.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _privacy_marker_paths(sid: str | None, state_dir: pathlib.Path) -> tuple[pathlib.Path, ...]:
@@ -1182,18 +1259,38 @@ def _read_guard(payload: dict, client: str, state_dir: pathlib.Path,
     key = _mail_turn_key(payload, '') if states else None
     if key:
         markers.extend(_mail_hold_dir(sid, state_dir) / key for sid in ids)
+    skips = _skip_capture_tokens(ids, state_dir)
 
     def blocked() -> bool:
         return (any(path.exists() for path in markers)
+                or _skip_capture_tokens(ids, state_dir) != skips
                 or any(not _mail_state_current(sid, state, state_dir) for sid, state in (states or {}).items()))
 
     return blocked
 
 
-def temporary(payload: dict, client: str = 'antigravity', user_text: str = '') -> bool:
+def temporary(payload: dict, client: str = 'antigravity', user_text: str = '', *, pending: bool = True,
+              prompt_event: bool = False) -> bool:
+    """True when memory must stay out of this event.
+
+    pending=False is for Stop: it ignores a skip already recorded for the batch, which Stop itself drops and clears."""
     ids = _event_ids(payload, client)
     state_dir = _state_dir_for(client)
     blocked = _host_privacy_signal(payload, client) or _has_session_private_directive(user_text)
+    prompt_hash = _turn_hash(user_text or next(
+        (t for k in ('prompt', 'lastUserInput', 'userPrompt', 'user_prompt')
+         if (t := _extract_text_value(payload.get(k), user_only=True).strip())), ''))
+    if not blocked and _transient_privacy_signal(payload):
+        # Skip this turn only: Stop drops batches, unsaved, until the flagged turn's user row has been seen.
+        _mark_skip_capture(ids, state_dir, client, prompt_hash)
+        return True
+    if prompt_hash and prompt_event:
+        # Only a new prompt names a skip that had no text. A late Stop or tool event can carry an earlier turn's text
+        # (PR 844 review round 2).
+        _name_pending_skip(ids, state_dir, client, prompt_hash)
+    if not blocked and pending and _skip_capture_tokens(ids, state_dir):
+        # Until that Stop, recall and memory tools stay off, so the flagged turn's text is not sent as a query.
+        return True
     for sid in ids or ('default',):
         state = load_state(sid, state_dir, client=client)
         if state.get('privacyBlocked') or any(p.exists() for p in _privacy_marker_paths(sid, state_dir)):
@@ -1219,6 +1316,7 @@ def prune_old_state(state_dir: pathlib.Path, max_age_days: int = 7) -> None:
                 try:
                     if (item.stat().st_mtime < cutoff
                             and not item.name.endswith('.privacy_blocked.txt')
+                            and not item.name.endswith(f'.{SKIP_CAPTURE_SLOT}.txt')
                             and not item.name.endswith('.work_mail_skip.flag')
                             and not (item.suffix == '.json' and _state_has_privacy_marker(item))):
                         item.unlink(missing_ok=True)
@@ -1752,7 +1850,7 @@ def _antigravity_subagent(payload: dict) -> bool:
 
 
 def handle_pre_invocation(payload: dict) -> dict:
-    if _antigravity_subagent(payload) or temporary(payload, 'antigravity', get_prompt_text(payload)):
+    if _antigravity_subagent(payload) or temporary(payload, 'antigravity', get_prompt_text(payload), prompt_event=True):
         return {}
     raw_query = payload.get('lastUserInput')
     raw_query = raw_query.strip() if isinstance(raw_query, str) else ''
@@ -1829,7 +1927,7 @@ def handle_user_prompt(payload: dict) -> dict:
     sid = get_session_id(payload)
     state_dir = _state_dir_for('grok')
     raw_query = get_prompt_text(payload)
-    if temporary(payload, 'grok', raw_query):
+    if temporary(payload, 'grok', raw_query, prompt_event=True):
         log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
         return {}
     if _has_direct_optout(raw_query) or _has_unquoted_private_tag(raw_query):
@@ -1919,7 +2017,7 @@ def handle_user_prompt(payload: dict) -> dict:
 
 def handle_post_tool(payload: dict) -> dict:
     """Inject queued startup profile and prompt recall via PostToolUse additionalContext."""
-    if _host_privacy_signal(payload, 'grok'):
+    if _host_privacy_signal(payload, 'grok') or _transient_privacy_signal(payload):
         temporary(payload, 'grok')
         return {}
     sid = get_session_id(payload)
@@ -2005,7 +2103,7 @@ def _extract_grok_entry(obj: dict) -> tuple[str | None, str]:
 def _handle_stop_grok(payload: dict) -> dict:
     if payload.get('subagentType') or payload.get('subagent_type'):
         return {}
-    if _host_privacy_signal(payload, 'grok'):
+    if _host_privacy_signal(payload, 'grok') or _transient_privacy_signal(payload):
         temporary(payload, 'grok')
         return {}
     sid = get_session_id(payload)
@@ -2036,11 +2134,17 @@ def _handle_stop_grok(payload: dict) -> dict:
     if transcript_path is None and not pending_exists and not fallback_msg:
         return {}
 
-    if temporary(payload, 'grok'):
+    if temporary(payload, 'grok', pending=False):
         log_event('Stop', sid, payload, status='privacy_blocked')
         return {}
 
     state = load_state(sid, state_dir, client='grok')
+    # Read before the transcript, so a flag that lands while this Stop runs is kept for the next one.
+    skip_tokens = _skip_capture_tokens((sid,), state_dir)
+    # Replies to a user entry in a skipped batch stay skipped when they are flushed later.
+    skip_through_line = int(state.get('grokSkipThroughLine', -1))
+    last_user_line = -1
+    seen_user_hashes: set[str] = set()
     t_size: int | None = None
     t_mtime_ns: int | None = None
     if transcript_path is not None:
@@ -2097,9 +2201,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             if role == 'user' and _has_session_private_directive(text):
                 temporary(payload, 'grok', text)
                 return {}
-            if role and _has_unquoted_private_tag(text):
-                log_event('Stop', sid, payload, status='aborted_private_tag')
-                return {}
+            # A <private> tag no longer stops the whole session: it skips only its own turn below (Josh, 24 Dec 2026).
 
         for idx, raw_line in enumerate(lines):
             if not raw_line.strip():
@@ -2111,14 +2213,22 @@ def _handle_stop_grok(payload: dict) -> dict:
             role, raw_text = _extract_grok_entry(obj)
             if role == 'user':
                 has_user_in_transcript = True
-                excluded_user_turn = _has_direct_optout(strip_private(_strip_wrappers(raw_text)))
+                last_user_line = idx
+                excluded_user_turn = (_has_direct_optout(strip_private(_strip_wrappers(raw_text)))
+                                      or _has_unquoted_private_tag(raw_text)
+                                      or idx <= skip_through_line)
                 transcript_required_for_reply |= excluded_user_turn
             if idx <= last_line:
                 continue
+            if role == 'user':
+                seen_user_hashes.add(_turn_hash(raw_text))
             max_seen_line = max(max_seen_line, idx)
             if role == 'user':
                 latest_new_transcript_user_excluded = excluded_user_turn
             if not role or not raw_text.strip():
+                continue
+            if _has_unquoted_private_tag(raw_text):
+                # Skip this entry; a tagged user entry also excludes the replies to it (excluded_user_turn).
                 continue
             visible = strip_private(_strip_wrappers(raw_text))
             # Scope only explicit per-turn opt-outs. Patient data, tracebacks and session
@@ -2181,10 +2291,16 @@ def _handle_stop_grok(payload: dict) -> dict:
             has_new_user_in_batch = True
             new_user_hash = uh
 
+    if fallback_msg and _has_unquoted_private_tag(fallback_msg):
+        # Skip only this reply; its transcript row is skipped too when it is flushed.
+        log_event('Stop', sid, payload, status='skipped_private_tag_reply')
+        fallback_msg = ''
+    if skip_tokens:
+        # A temporary/incognito flag arrived for this batch: drop all of it, unsaved, and move past it.
+        captured_turns = []
+        fallback_msg = ''
+        state['grokSkipThroughLine'] = max(skip_through_line, last_user_line)
     if fallback_msg:
-        if _has_unquoted_private_tag(fallback_msg):
-            log_event('Stop', sid, payload, status='aborted_private_tag')
-            return {}
         visible_fb = strip_private(_strip_wrappers(fallback_msg))
         if _is_phi_or_optout(visible_fb, user_origin=False):
             log_event('Stop', sid, payload, status='aborted_phi_or_optout')
@@ -2213,6 +2329,8 @@ def _handle_stop_grok(payload: dict) -> dict:
                 state['lastTranscriptSize'] = t_size
                 state['lastTranscriptMtimeNs'] = t_mtime_ns
             save_state(sid, state, state_dir)
+            if skip_tokens and _skip_satisfied(skip_tokens, seen_user_hashes):
+                _clear_skip_capture(skip_tokens, state_dir)
         log_event('Stop', sid, payload, status='no_new_turns', lines_seen=max_seen_line + 1)
         return {}
 
@@ -2230,7 +2348,8 @@ def _handle_stop_grok(payload: dict) -> dict:
         log_event('Stop', sid, payload, status='missing_api_key')
         return {}
 
-    if (temporary(payload, 'grok')
+    if (temporary(payload, 'grok', pending=False)
+            or _skip_capture_tokens((sid,), state_dir) != skip_tokens
             or exclusion_marker != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)):
         log_event('Stop', sid, payload, status='privacy_changed_before_capture')
         return {}
@@ -2258,7 +2377,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
-        if temporary(payload, 'grok'):
+        if temporary(payload, 'grok', pending=False):
             log_event('Stop', sid, payload, ns=capture_ns, status='accepted_before_privacy_check', http_status=http_status)
             return {}
         state['lastCapturedLine'] = max_seen_line
@@ -2745,7 +2864,7 @@ def _antigravity_capture_id(payload: dict, sid: str, state: dict, state_dir: pat
 def _handle_stop_antigravity(payload: dict) -> dict:
     if _antigravity_subagent(payload) or not _event_ids(payload, 'antigravity'):
         return {}
-    if temporary(payload, 'antigravity'):
+    if temporary(payload, 'antigravity', pending=False):
         return {}
     state_dir = _state_dir_for('antigravity')
     states = _event_states(payload, state_dir)
@@ -2753,8 +2872,11 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
     conv_id = _capture_owner(states, state_dir)
     state = states[conv_id]
+    # Read before the transcript, so a flag that lands while this Stop runs is kept for the next one.
+    skip_tokens = _skip_capture_tokens(states, state_dir)
+    seen_user_hashes: set[str] = set()
     if _observe_mail_hold(payload, states, state_dir, stop=True):
-        if temporary(payload, 'antigravity'):
+        if temporary(payload, 'antigravity', pending=False):
             return {}
     raw_path = payload.get('transcriptPath') or payload.get('transcript_path')
     if not isinstance(raw_path, str) or not raw_path.strip():
@@ -2803,10 +2925,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                     content = full_map.get(idx)
                 visible = cleaned = ''
                 has_text = isinstance(content, str) and bool(content.strip())
-                # Ineligible rows can still carry a whole-session privacy directive.
+                # Ineligible rows can still carry a whole-session privacy directive. A <private> tag is
+                # handled below and skips only its own turn (Josh, 24 Dec 2026).
                 for text in (preview, content):
-                    if isinstance(text, str) and _has_unquoted_private_tag(text):
-                        return {}
                     if is_user_row and _has_session_private_directive(text):
                         temporary(payload, 'antigravity', text)
                         return {}
@@ -2814,6 +2935,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                     visible = strip_private(_strip_wrappers(content))
                     if idx > last_step and (is_user_row or is_final):
                         cleaned = clean_text(content)
+                if is_user_row and idx > last_step:
+                    seen_user_hashes.add(_turn_hash(content))
                 if idx <= last_step:
                     continue
                 if idx <= max_seen_step:
@@ -2846,6 +2969,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                         or _antigravity_mail_marker(obj)
                         or _antigravity_patient_mail_text(preview)
                         or _antigravity_patient_mail_text(content)
+                        or _has_unquoted_private_tag(preview)
+                        or _has_unquoted_private_tag(content)
                         or _is_phi_or_optout(visible, user_origin=is_user_row)
                         or _is_phi_or_optout(cleaned, user_origin=is_user_row)
                         or (is_user_row and _REMEMBER_USER_RE.match(cleaned))):
@@ -2873,6 +2998,10 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         else:
             # Replay unfinished turns on the next Stop without persisting their text.
             checkpoint = turn_start - 1
+    if skip_tokens:
+        # A temporary/incognito flag arrived for this batch: drop all of it, unsaved, and move past it.
+        captured_turns = []
+        checkpoint = max_seen_step
 
     def release_finished_holds(record: dict) -> None:
         if not text_pending:
@@ -2881,9 +3010,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
             record.pop('patientMailPending', None)
             record.pop('mailNextClean', None)
 
-    def save_progress() -> None:
-        if temporary(payload, 'antigravity'):
-            return
+    def save_progress() -> bool:
+        if temporary(payload, 'antigravity', pending=False):
+            return False
         current = load_state(conv_id, state_dir)
         if current == state:
             current['lastTurnExcluded'] = excluded_turn
@@ -2897,16 +3026,18 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                     if updated != earlier and load_state(alias, state_dir) == earlier:
                         save_state(alias, updated, state_dir)
         elif not captured_turns or checkpoint <= int(current.get('lastCapturedStep', -1)):
-            return
+            return False
         # If a new hold arrived in flight, record only the old acknowledgement.
         current['lastCapturedStep'] = checkpoint
         if captured_turns:
             _atomic_write_text(state_path_for(conv_id, state_dir).with_suffix('.accepted.flag'), str(checkpoint))
         save_state(conv_id, current, state_dir)
+        return True
 
     if not captured_turns:
-        if checkpoint > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
-            save_progress()
+        if ((checkpoint > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn)
+                and save_progress() and skip_tokens and _skip_satisfied(skip_tokens, seen_user_hashes)):
+            _clear_skip_capture(skip_tokens, state_dir)
         return {}
 
     api_key = load_api_key('antigravity')
@@ -2937,7 +3068,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         source='antigravity',
         untrusted=False,
     )
-    if temporary(payload, 'antigravity') or _event_states(payload, state_dir) != states:
+    if (temporary(payload, 'antigravity', pending=False) or _event_states(payload, state_dir) != states
+            or _skip_capture_tokens(states, state_dir) != skip_tokens):
         return {}
     res = api_post(
         api_key,
@@ -5146,7 +5278,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     # Gemini uses Antigravity's lifecycle and state, with its own decision format.
     memory_client = 'grok' if client == 'grok' else 'antigravity'
     if not is_sm:
-        if _host_privacy_signal(payload, client):
+        if _host_privacy_signal(payload, client) or _transient_privacy_signal(payload):
             temporary(payload, memory_client)
         elif client != 'grok' and _antigravity_mail_marker(payload):
             _mail_read_blocked(payload, _state_dir_for(memory_client))
