@@ -2,14 +2,18 @@
 // Puts the shared patient filter in front of the Claude Code Supermemory plugin's automatic capture.
 //
 // The official plugin (supermemoryai/claude-supermemory) saves each turn from its own Stop hook, which is not a tool
-// call, so the PreToolUse patient filter never sees it. This script appends a marked block to two plugin files in
-// each installed copy, both loading scripts/supermemory-capture-filter.mjs:
+// call, so the PreToolUse patient filter never sees it. This script appends a marked block to three plugin files in
+// each installed copy, all loading scripts/supermemory-capture-filter.mjs:
 //   hooks/lib/redact.js  every string passed to `redactSecrets` (each JSON field on the default v5 path, the whole
 //                        text on the older path) has every known patient identifier masked, name or no name.
 //   hooks/lib/api.js     the write functions get the whole payload: `addSession` (v5 transcript records, checked
 //                        together so a name and a number in different fields or records are never missed) and
 //                        `addMemory`. Any other exported write function the plugin adds later is refused, and
-//                        --check reports a copy whose api.js no longer exports both as functions.
+//                        --check reports a copy whose api.js no longer exports both as functions. The text of a recall
+//                        search (`searchMemories`, `getProfile`) is masked too.
+//   hooks/lib/session-scope.js  `getSkipReason`, which the plugin asks before each save and each prompt search, also
+//                        skips a session that has used a work-mail or patient-lookup tool (`mailHoldReason`), or one
+//                        that cannot be checked.
 // If the filter cannot load, the capture text is withheld (fail closed).
 //
 // A plugin update replaces these files. `--ensure` re-applies a missing or outdated patch and logs what it did; it
@@ -32,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
 export const DEFAULT_LOG = process.env.AI_RULES_SUPERMEMORY_FILTER_LOG || path.join(REPO, 'supermemory-patient-filter.log');
-export const VERSION = 2;
+export const VERSION = 3;
 const START = `// >>> ai-rules patient filter v${VERSION} (scripts/supermemory-patient-filter.mjs) >>>`;
 const ANY_START_RE = /\/\/ >>> ai-rules patient filter v(\d+)\b[^\n]*/;
 const END = '// <<< ai-rules patient filter <<<';
@@ -66,6 +70,24 @@ ${END}
 `;
 }
 
+// session-scope.js: one more reason to skip a hook run. Nothing is sent and the plugin's place in the transcript stays.
+function scopeBlock(filterPath) {
+  return `${blockHead(filterPath)}
+  const base = module.exports.getSkipReason;
+  const wrapped = function getSkipReasonWithMailHold(input, settings) {
+    const reason = base(input, settings);
+    if (reason) return reason;
+    // A filter that loads but has no mail check is the version before this one: the change was undone, so this does nothing.
+    if (filter && typeof filter.maskSessionRaw === 'function' && filter.mailHoldReason === undefined) return null;
+    try { return filter.mailHoldReason(input); } catch (_) { return 'patient-filter-unavailable'; }
+  };
+  wrapped.aiRulesPatientFilter = ${VERSION};
+  module.exports.getSkipReason = wrapped;
+})();
+${END}
+`;
+}
+
 // api.js: the whole payload of each write is masked before it leaves; an unknown write function is refused.
 function apiBlock(filterPath) {
   return `${blockHead(filterPath)}
@@ -75,7 +97,19 @@ function apiBlock(filterPath) {
   const exp = module.exports;
   for (const name of Object.keys(exp)) {
     const orig = exp[name];
-    if (typeof orig !== 'function' || !WRITE_RE.test(name)) continue;
+    if (typeof orig !== 'function') continue;
+    if (name === 'searchMemories' || name === 'getProfile') {
+      exp[name] = function patientFilteredSearch(...args) {
+        const a = args.slice();
+        if (a[3] !== undefined && a[3] !== null) {
+          try { a[3] = ok ? filter.maskCaptureText(a[3]) : UNAVAILABLE; } catch (_) { a[3] = UNAVAILABLE; }
+        }
+        return orig.apply(this, a);
+      };
+      exp[name].aiRulesPatientFilter = ${VERSION};
+      continue;
+    }
+    if (!WRITE_RE.test(name)) continue;
     const idx = CONTENT_ARG[name];
     const wrapped = function patientFilteredWrite(...args) {
       if (idx === undefined) {
@@ -97,7 +131,7 @@ ${END}
 }
 
 export function patchBlock(filterPath, kind = 'redact') {
-  return kind === 'api' ? apiBlock(filterPath) : redactBlock(filterPath);
+  return kind === 'api' ? apiBlock(filterPath) : kind === 'scope' ? scopeBlock(filterPath) : redactBlock(filterPath);
 }
 
 // Installed copies: a hooks/lib/redact.js that exports redactSecrets, beside hooks/capture.js,
@@ -121,6 +155,7 @@ export function findTargets(root, depth = 0, out = []) {
 }
 
 export const apiFileFor = (redactFile) => path.join(path.dirname(redactFile), 'api.js');
+export const scopeFileFor = (redactFile) => path.join(path.dirname(redactFile), 'session-scope.js');
 
 // The version of the block in a file (0 when there is none).
 function patchVersion(text) {
@@ -161,11 +196,13 @@ function applyFile(file, block, filterPath) {
   return 'patched';
 }
 
-// Patch redact.js and the api.js beside it. Returns one status for the pair.
+// Patch redact.js and the api.js and session-scope.js beside it. Returns one status for the set.
 export function apply(redactFile, filterPath = DEFAULT_FILTER) {
   const results = [applyFile(redactFile, redactBlock(filterPath), filterPath)];
   const api = apiFileFor(redactFile);
   if (existsSync(api)) results.push(applyFile(api, apiBlock(filterPath), filterPath));
+  const scope = scopeFileFor(redactFile);
+  if (existsSync(scope)) results.push(applyFile(scope, scopeBlock(filterPath), filterPath));
   if (results.every((r) => r === 'already patched')) return 'already patched';
   return results.includes('patched') ? 'patched' : 'repatched';
 }
@@ -173,7 +210,7 @@ export function apply(redactFile, filterPath = DEFAULT_FILTER) {
 // Take out only the marked blocks, so the plugin's current code stays even if it changed since the backup.
 export function remove(redactFile) {
   let removed = false;
-  for (const file of [redactFile, apiFileFor(redactFile)]) {
+  for (const file of [redactFile, apiFileFor(redactFile), scopeFileFor(redactFile)]) {
     if (!existsSync(file)) continue;
     const text = readFileSync(file, 'utf8');
     if (!patchVersion(text)) continue;
@@ -185,7 +222,7 @@ export function remove(redactFile) {
 
 // Can the plugin's own Node load the ESM filter with require()? Needs require(esm) (Node 20.19+ / 22.12+).
 export function filterLoads(filterPath = DEFAULT_FILTER) {
-  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(filterPath)});process.exit(typeof f.maskCaptureText==='function'&&typeof f.maskSessionRaw==='function'?0:3)`],
+  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(filterPath)});process.exit(typeof f.maskCaptureText==='function'&&typeof f.maskSessionRaw==='function'&&typeof f.mailHoldReason==='function'?0:3)`],
     { encoding: 'utf8', timeout: 20000 });
   return r.status === 0;
 }
@@ -206,6 +243,23 @@ function probe(redactFile) {
       if (typeof a[k] !== 'function') process.exit(8);
       if (a[k].aiRulesPatientFilter !== ${VERSION}) process.exit(7);
     }
+    // The skip check must really hold an invented mail session, and both hooks must still ask it.
+    const s = require(${JSON.stringify(scopeFileFor(redactFile))});
+    if (s.getSkipReason.aiRulesPatientFilter !== ${VERSION}) process.exit(9);
+    const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-hold-'));
+    try {
+      const reason = (name) => {
+        const file = path.join(dir, name + '.jsonl');
+        fs.writeFileSync(file, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input: {} }] } }) + '\\n');
+        return s.getSkipReason({ hook_event_name: 'Stop', transcript_path: file }, { captureHeadless: true, captureOrchestrated: true });
+      };
+      if (reason('mail_read') !== 'work-mail' || reason('Bash') !== null) process.exit(9);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    for (const hook of ['capture.js', 'recall-directive.js']) {
+      const file = path.join(${JSON.stringify(path.dirname(path.dirname(redactFile)))}, hook);
+      if (fs.existsSync(file) && !fs.readFileSync(file, 'utf8').includes('getSkipReason(input')) process.exit(10);
+    }
     process.exit(0);`;
   return spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 20000, cwd: path.dirname(redactFile) }).status;
 }
@@ -214,18 +268,24 @@ function probe(redactFile) {
 export function checkTarget(redactFile, filterPath = DEFAULT_FILTER) {
   const api = apiFileFor(redactFile);
   if (!existsSync(api)) return 'NO API FILE';
-  let redactText, apiText;
-  try { redactText = readFileSync(redactFile, 'utf8'); apiText = readFileSync(api, 'utf8'); } catch { return 'UNREADABLE'; }
+  const scope = scopeFileFor(redactFile);
+  if (!existsSync(scope)) return 'NO SESSION CHECK FILE';
+  let redactText, apiText, scopeText;
+  try { redactText = readFileSync(redactFile, 'utf8'); apiText = readFileSync(api, 'utf8'); scopeText = readFileSync(scope, 'utf8'); } catch { return 'UNREADABLE'; }
   const rv = patchVersion(redactText);
   const av = patchVersion(apiText);
-  if (!rv && !av) return 'NOT PATCHED';
+  const sv = patchVersion(scopeText);
+  if (!rv && !av && !sv) return 'NOT PATCHED';
   if (!rv) return 'REDACT NOT PATCHED';
   if (!av) return 'API NOT PATCHED';
-  if (rv !== VERSION || av !== VERSION) return 'OUTDATED PATCH';
-  if (patchedFilterPath(redactFile) !== filterPath || patchedFilterPath(api) !== filterPath) return 'STALE FILTER PATH';
+  if ((rv !== VERSION) || (av !== VERSION) || (sv && sv !== VERSION)) return 'OUTDATED PATCH';
+  if (!sv) return 'SESSION CHECK NOT PATCHED';
+  if (patchedFilterPath(redactFile) !== filterPath || patchedFilterPath(api) !== filterPath || patchedFilterPath(scope) !== filterPath) return 'STALE FILTER PATH';
   const status = probe(redactFile);
   if (status === 0) return 'patched';
   if (status === 8) return 'API WRITES NOT FOUND';
+  if (status === 9) return 'SESSION CHECK FAILS';
+  if (status === 10) return 'SESSION CHECK NOT ASKED';
   return status === 6 ? 'FILTER FAILS' : 'PROBE FAILED';
 }
 

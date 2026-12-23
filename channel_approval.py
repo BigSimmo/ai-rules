@@ -40,6 +40,11 @@ YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|yes|yep|yeah|y|ok|okay|go ahead|go
 SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
 NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later"
                    r"|maybe|unsure|undo)\b")
+# Words that turn a yes into its opposite ("yes, keep the backup bucket" answering "delete it?"). One counts as plain
+# wording only when the asked target or step itself uses it (step "keep-logs"). The question is not enough: "Delete it or
+# keep it?" names both. A refused answer just means the agent asks again.
+CONTRARY_RE = re.compile(r"\b(abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except"
+                         r"|without|instead)\b")
 CONDITIONAL_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|but not|not yet)\b")
 QUESTION_LEAD_RE = re.compile(r"^(?:should|shall|could|would|can|may|is|are|do|does|did|will|what|which|when|where|why|how)\b")
 QUOTE_RE = re.compile(
@@ -160,13 +165,16 @@ def _is_bare(text: str) -> bool:
     return bool(BARE_YES_RE.fullmatch(ar._norm(t)))
 
 
-def _affirmative(text: str) -> bool:
+def _affirmative(text: str, action: str = "") -> bool:
+    """`action` is the asked target and step; see CONTRARY_RE."""
     t = (text or "").strip()
     n = ar._norm(t)
     if not n or len(t) > 400 or _is_question(t, n) or QUOTE_RE.search(t):
         return False
     cleaned = " ".join(SAFE_IDIOM_RE.sub(" ", n).split())
-    return bool(cleaned) and bool(YES_RE.match(cleaned)) and not NO_RE.search(cleaned) and not CONDITIONAL_RE.search(cleaned)
+    asked = set(ar._norm(action).split())
+    return (bool(cleaned) and bool(YES_RE.match(cleaned)) and not NO_RE.search(cleaned)
+            and not CONDITIONAL_RE.search(cleaned) and all(w in asked for w in CONTRARY_RE.findall(n)))
 
 
 # Prompt filler that never names an action (so "yes please confirm" cannot pass as explicit words).
@@ -352,7 +360,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     hard = hard_line_of(pending)
     if hard and hard not in ar.HARD_LINES:
         raise Declined("unknown-hard-line", hard)
-    if not _affirmative(ev.text):   # a tap counts only when its option label is itself a plain yes
+    if not _affirmative(ev.text, f"{pending.target} {pending.step}"):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("target-mismatch", "message names a different request")

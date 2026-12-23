@@ -8,9 +8,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, patchBlock,
+  findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, scopeFileFor, patchBlock,
 } from './supermemory-patient-filter.mjs';
-import { maskCaptureText, maskCaptureValue, maskSessionRaw, WITHHELD } from './supermemory-capture-filter.mjs';
+import { maskCaptureText, maskCaptureValue, maskSessionRaw, mailHoldReason, WITHHELD } from './supermemory-capture-filter.mjs';
 
 // Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): by default Supermemory captures get the one shared core filter;
 // the identifier-on-its-own masking these tests cover comes back with HARDSTOPS_STRICT=1, so they run under it (child
@@ -40,13 +40,18 @@ async function getProfile() { return {}; }
 function useV5() { return true; }
 module.exports = { addMemory, addSession, getProfile, useV5, sent };
 `;
+const SCOPE = `'use strict';
+function getSkipReason(input, settings) { return settings.stop ? 'orchestrated' : null; }
+module.exports = { getSkipReason };
+`;
 
 function pluginUnder(root) {
   const hooks = path.join(root, 'cache', 'supermemory-plugins', 'claude-supermemory', '0.4.0', 'plugin', 'hooks');
   mkdirSync(path.join(hooks, 'lib'), { recursive: true });
-  writeFileSync(path.join(hooks, 'capture.js'), '// capture\n');
+  writeFileSync(path.join(hooks, 'capture.js'), 'const skipReason = getSkipReason(input, settings);\n');
   writeFileSync(path.join(hooks, 'lib', 'redact.js'), ORIGINAL);
   writeFileSync(path.join(hooks, 'lib', 'api.js'), API);
+  writeFileSync(path.join(hooks, 'lib', 'session-scope.js'), SCOPE);
   return { root, redact: path.join(hooks, 'lib', 'redact.js'), api: path.join(hooks, 'lib', 'api.js') };
 }
 
@@ -116,12 +121,15 @@ test('capture screens mixed boundary and internal separators without losing adja
   const payload = text => ({ content: [{ text }], note: 'Keep the SOP' });
   for (const gap of invisibleSeparators) {
     const split = id.slice(0, 4) + gap + id.slice(4);
-    for (const text of ['note' + gap + split, split + gap + 'post', 'Jane Citizen note' + gap + split]) {
+    for (const text of ['note' + gap + split, split + gap + 'post']) {
       assert.equal(maskCaptureText(text), held);
       assert.deepEqual(maskCaptureValue(payload(text)), payload(held));
       const session = value => asSession([{ text: 'Previous' }, payload(value), { text: 'Next' }]);
       assert.equal(maskSessionRaw(session(text)), session(held));
     }
+    // Beside a name the number is found and masked, so the rest of the text can stay.
+    const named = 'Jane Citizen note' + gap + split;
+    assert.doesNotMatch(maskCaptureText(named) + JSON.stringify(maskCaptureValue(payload(named))) + maskSessionRaw(asSession([payload(named)])), /Jane|Citizen|Q000|0000/);
     for (let i = 1; i < id.length; i++) {
       assert.equal(maskCaptureText('note' + gap + id.slice(0, i) + gap + gap + id.slice(i) + gap + 'post'), held);
     }
@@ -178,7 +186,7 @@ test('apply masks patient details, keeps secret redaction and is idempotent', ne
   const { redact, api } = fakePlugin(t);
   assert.equal(apply(redact, FILTER), 'patched');
   assert.equal(apply(redact, FILTER), 'already patched');
-  for (const f of [redact, api]) assert.equal(readFileSync(f, 'utf8').split('ai-rules patient filter v2').length, 2);
+  for (const f of [redact, api]) assert.equal(readFileSync(f, 'utf8').split('ai-rules patient filter v3').length, 2);
   const out = run(redact, CLINICAL);
   assert.ok(!out.includes('1234567'), out);
   assert.ok(out.includes('[patient details removed]'), out);
@@ -661,7 +669,7 @@ test('--check names each way the patch can be lost: overwritten file, one file o
   writeFileSync(api, API); // ... or api.js
   assert.equal(checkTarget(redact, FILTER), 'API NOT PATCHED');
   apply(redact, FILTER);
-  writeFileSync(redact, readFileSync(redact, 'utf8').replace('ai-rules patient filter v2', 'ai-rules patient filter v1'));
+  writeFileSync(redact, readFileSync(redact, 'utf8').replace('ai-rules patient filter v3', 'ai-rules patient filter v1'));
   assert.equal(checkTarget(redact, FILTER), 'OUTDATED PATCH');
   assert.equal(apply(redact, FILTER), 'repatched');
   apply(redact, path.join(tmpdir(), 'moved-away', 'supermemory-capture-filter.mjs'));
@@ -686,7 +694,7 @@ test('--ensure restores a patch a plugin update removed, and logs it', needsEsm,
   writeFileSync(api, API);
   r = ensureRun();
   assert.equal(r.status, 0, r.stdout);
-  assert.match(r.stdout, /patched \(was NOT PATCHED\)/);
+  assert.match(r.stdout, /patched \(was REDACT NOT PATCHED\)/);
   assert.match(readFileSync(log, 'utf8'), /restored .*\(was NOT PATCHED, now patched\)/);
   const before = readFileSync(log, 'utf8');
   assert.equal(ensureRun().status, 0);
@@ -775,4 +783,158 @@ test('default (core filter): a bare UMRN and a date of birth are kept; a UMRN ne
   } finally {
     process.env.HARDSTOPS_STRICT = '1';
   }
+});
+
+// --- Work-mail and patient-lookup hold. Everything here is invented. ---
+const STORY = 'Marlena Quibbleton was admitted with psychosis and is on lithium';
+const use = (name, input = {}, id = 't1') => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+const result = (content, id = 't1') => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] }, toolUseResult: content });
+const says = (text) => ({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+const asks = (text) => ({ type: 'user', message: { content: text } });
+// What the patched plugin answers for a chat, in a fresh Node. `subagents` maps a path under the session folder to records.
+function hold(plugin, rows, { event = 'Stop', subagents = {}, eol = '\n', settings = {} } = {}) {
+  const dir = mkdtempSync(path.join(plugin.root, 'chat-'));
+  const file = path.join(dir, 'sess-1.jsonl');
+  const lines = (list) => list.map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).join(eol) + eol;
+  if (rows) writeFileSync(file, lines(rows));
+  for (const [rel, list] of Object.entries(subagents)) {
+    mkdirSync(path.dirname(path.join(dir, 'sess-1', rel)), { recursive: true });
+    writeFileSync(path.join(dir, 'sess-1', rel), lines(list));
+  }
+  const input = { hook_event_name: event, transcript_path: file, session_id: 'sess-1' };
+  const r = spawnSync(process.execPath, ['-e', `process.stdout.write(String(require(${JSON.stringify(scopeFileFor(plugin.redact))}).getSkipReason(${JSON.stringify(input)}, ${JSON.stringify(settings)})))`], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+const patched = (t) => { const plugin = fakePlugin(t); apply(plugin.redact, FILTER); return plugin; };
+
+test('a chat that used work mail or a patient lookup is skipped for saving and for searching', needsEsm, (t) => {
+  const plugin = patched(t);
+  for (const name of ['mcp__claude_ai_Josh_Mail_MCP__mail_read', 'mcp__Josh_Mail_MCP__mail_search', 'mcp__7fa9__mail_outlook_list', 'mail_read',
+    'mcp__outlook-local__outlook_search', 'mcp__outlook-local__documents_search', 'mcp__outlook-local__patient_lookup',
+    'mcp__claude_ai_Josh_Personal_MCP__mail_triage_summary', 'mcp__claude_ai_Gmail__search_threads', 'mcp__gmail__get_thread']) {
+    const chat = [asks('Check it'), use(name), result(STORY), says('Done'), asks('Thanks'), says(STORY)];
+    assert.equal(hold(plugin, chat), 'work-mail', name);
+    assert.equal(hold(plugin, chat, { event: 'UserPromptSubmit', eol: '\r\n' }), 'work-mail', name);
+  }
+  assert.equal(hold(plugin, [use('ReadMcpResourceTool', { server: 'outlook-local', uri: 'x' })]), 'work-mail');
+  assert.equal(hold(plugin, [asks('Hi')], { settings: { stop: true } }), 'orchestrated');
+});
+
+test('mail read by a subagent, at any depth, holds the main chat', needsEsm, (t) => {
+  const plugin = patched(t);
+  const main = [asks('Sum it up'), use('Agent'), result(STORY), says(STORY)];
+  for (const rel of ['subagents/agent-a.jsonl', 'subagents/workflows/w1/journal.jsonl']) {
+    assert.equal(hold(plugin, main, { subagents: { [rel]: [use('mail_read')] } }), 'work-mail', rel);
+    assert.equal(hold(plugin, main, { subagents: { [rel]: [use('Bash')] } }), 'null', rel);
+  }
+});
+
+test('a chat copied from another is judged on the turns and subagents it left behind', needsEsm, (t) => {
+  const plugin = patched(t);
+  const launch = { ...result('launched'), toolUseResult: { status: 'async_launched', agentId: 'a1' } };
+  const copy = [asks('Sum it up'), use('Agent'), launch, says(STORY)];
+  const source = (tool) => ({ '../sess-0/subagents/agent-a1.jsonl': [use('Bash')], '../sess-0/subagents/agent-b2.jsonl': [use(tool)] });
+  assert.equal(hold(plugin, copy, { subagents: source('mail_read') }), 'work-mail');
+  assert.equal(hold(plugin, copy, { subagents: source('Read') }), 'null');
+  assert.equal(hold(plugin, copy, { subagents: { '../agent-a1.jsonl': [use('mail_read')] } }), 'work-mail');
+  assert.equal(hold(plugin, copy), 'work-mail-check-failed');
+  const boundary = { type: 'system', subtype: 'compact_boundary', logicalParentUuid: 'gone' };
+  assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks('Summary'), says(STORY)]), 'work-mail-check-failed');
+  assert.equal(hold(plugin, [asks('Hi'), says('Hello'), boundary, asks('Summary'), says('Fixed it')]), 'null');
+});
+
+test('the list Claude Code keeps of used tools counts when a copied chat has no record of the call', needsEsm, (t) => {
+  const plugin = patched(t);
+  const listed = (...tools) => ({ type: 'tools-used', tools, sessionId: 'sess-1' });
+  const forkedSkill = [asks('<command-name>/sum-up</command-name>'), asks(`<local-command-stdout>${STORY}</local-command-stdout>`)];
+  const workflow = [asks('Sum it up'), use('Workflow'), { ...result('launched'), toolUseResult: { runId: 'w1', transcriptDir: '/gone' } }, says(STORY)];
+  for (const copy of [forkedSkill, workflow]) {
+    assert.equal(hold(plugin, [listed('Workflow', 'mcp__Josh_Mail_MCP__mail_read'), ...copy]), 'work-mail');
+    assert.equal(hold(plugin, [listed('Workflow', 'Bash', 'mcp__Josh_Mail_MCP__mail_status'), ...copy]), 'null');
+    for (const name of ['mcp__search-everywhere__search_everywhere', 'mcp__hermes__ask', 'ReadMcpResourceTool']) {
+      assert.equal(hold(plugin, [...copy, listed(name)]), 'work-mail-check-failed', name);
+      assert.equal(hold(plugin, [...copy, listed(name)], { subagents: { 'subagents/agent-a.jsonl': [use(name)] } }), 'null', name);
+    }
+  }
+  assert.equal(hold(plugin, [asks('What is "tools-used"?'), result('{"type":"tools-used","tools":["mail_read"]}'), says('A list')]), 'null');
+});
+
+test('tools that reach many places hold a chat only when mail was asked for or came back', needsEsm, (t) => {
+  const plugin = patched(t);
+  const reply = (source) => [{ type: 'text', text: JSON.stringify({ results: [{ source, title: 'T', snippet: 'S' }],
+    sources: { mail_wa_health: { status: 'ok', count: 0 } }, dropped: { patient: 0 } }) }];
+  const search = (source) => [use('mcp__search-everywhere__search_everywhere'), result(reply(source))];
+  for (const source of ['mail_wa_health', 'mail_archive', 'calendar_wa_health']) assert.equal(hold(plugin, search(source)), 'work-mail', source);
+  assert.equal(hold(plugin, search('github')), 'null');
+  assert.equal(hold(plugin, [use('mcp__composio__run', { tool: 'OUTLOOK_GET_MESSAGE' }), result(STORY)]), 'work-mail');
+  assert.equal(hold(plugin, [use('mcp__hermes__ask', { text: 'Read my WA Health inbox' }), result(STORY)]), 'work-mail');
+  assert.equal(hold(plugin, [use('mcp__hermes__ask', { text: 'Anything new?' }), result('One email: ' + STORY)]), 'work-mail');
+  assert.equal(hold(plugin, [use('mcp__openclaw-tray__send', { text: 'Any mail from Outlook?' }), result(STORY)]), 'work-mail');
+  assert.equal(hold(plugin, [use('mcp__openclaw-tray__send', { text: 'Anything new?' }), result('One email: ' + STORY)]), 'work-mail');
+  assert.equal(hold(plugin, [use('mcp__openclaw-tray__status'), result('running')]), 'null');
+  assert.equal(hold(plugin, [use('mcp__composio__run', { tool: 'GITHUB_LIST' }), result('two repositories')]), 'null');
+});
+
+test('coding chats, status checks and talk about mail tools are not held', needsEsm, (t) => {
+  const plugin = patched(t);
+  const chat = [asks('why is "name":"mail_search" slow, tool_use?'), use('Bash', { command: 'grep -rn patient_lookup outlook-local' }),
+    result('src/a.js: {"type":"tool_use","name":"mail_read"}'), use('Edit', { file_path: 'mail_read.js' }), says('Fixed the sort function')];
+  assert.equal(hold(plugin, chat), 'null');
+  for (const name of ['mcp__Josh_Mail_MCP__mail_status', 'mcp__pc-monitor__pc_outlook_status', 'mcp__outlook-local__mail_notifications',
+    'mcp__crosswalk__mail_send_and_manage_subscriptions']) assert.equal(hold(plugin, [use(name)]), 'null', name);
+});
+
+test('a chat that cannot be checked is skipped, but the first prompt of a new one is not', needsEsm, (t) => {
+  const plugin = patched(t);
+  assert.equal(hold(plugin, null), 'work-mail-check-failed');
+  assert.equal(hold(plugin, null, { event: 'UserPromptSubmit' }), 'null');
+  assert.equal(hold(plugin, ['{"type":"tool_use" "tool_use" "name":"mcp__outlook-local__outlook_read"']), 'work-mail');
+  for (const damaged of ['{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"', '{"type":"tools-used","tools":["Bash"',
+    '{"type":"assistant","message":{"content":[{"type":"tool_use","na', '{"type":"user","toolUseResult":{"agentId":"a1"']) {
+    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'work-mail-check-failed', damaged);
+  }
+  const cutAnswer = '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"One em';
+  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'work-mail-check-failed');
+  assert.equal(hold(plugin, [asks('Hi'), '', says('Hello'), '']), 'null');
+  assert.equal(mailHoldReason({ hook_event_name: 'Stop' }), 'no-transcript');
+  assert.equal(mailHoldReason({ hook_event_name: 'SessionStart' }), null);
+  apply(plugin.redact, path.join(tmpdir(), 'moved-away', 'supermemory-capture-filter.mjs'));
+  assert.equal(hold(plugin, [asks('Hi')]), 'patient-filter-unavailable');
+});
+
+test('undo: with the earlier filter back in place, the session check does nothing', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  const earlier = path.join(plugin.root, 'earlier-filter.cjs');
+  writeFileSync(earlier, 'module.exports = { maskCaptureText: (x) => x, maskSessionRaw: (x) => x };\n');
+  apply(plugin.redact, earlier);
+  assert.equal(hold(plugin, [asks('Hi')]), 'null');
+  writeFileSync(earlier, 'module.exports = {};\n');
+  assert.equal(hold(plugin, [asks('Hi')]), 'patient-filter-unavailable');
+});
+
+test('the text of a recall search is masked like a save', needsEsm, (t) => {
+  const plugin = patched(t);
+  const code = `const fs = require('node:fs'); const file = ${JSON.stringify(plugin.api)};
+    const real = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, real.replace('module.exports = {', "async function searchMemories(b, k, n, q) { sent.push(q); }\\nmodule.exports = { searchMemories,"));
+    const api = require(file);
+    api.searchMemories('u', 'k', 'ns', 'Patient: Jane Citizen UMRN A1234567').then(() => process.stdout.write(api.sent.join('')));`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout && !r.stdout.includes('1234567'), r.stdout);
+});
+
+test('--check names a missing, overwritten or unused session check, and --ensure restores it', needsEsm, (t) => {
+  const plugin = patched(t);
+  const scope = scopeFileFor(plugin.redact);
+  assert.equal(checkTarget(plugin.redact, FILTER), 'patched');
+  writeFileSync(scope, SCOPE);
+  assert.equal(checkTarget(plugin.redact, FILTER), 'SESSION CHECK NOT PATCHED');
+  assert.equal(ensure({ root: plugin.root, filterPath: FILTER, log: path.join(plugin.root, 'log') }).ok, true);
+  writeFileSync(path.join(path.dirname(scope), '..', 'capture.js'), '// no longer asks\n');
+  assert.equal(checkTarget(plugin.redact, FILTER), 'SESSION CHECK NOT ASKED');
+  rmSync(scope);
+  assert.equal(checkTarget(plugin.redact, FILTER), 'NO SESSION CHECK FILE');
+  assert.equal(remove(plugin.redact), 'removed');
 });

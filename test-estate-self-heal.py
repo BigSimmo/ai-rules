@@ -44,6 +44,36 @@ class EstateSelfHealTest(unittest.TestCase):
         self.write(self.cloud, {"completed_utc": (self.now + timedelta(minutes=1)).isoformat()})
         self.assertIn("cloud-snapshot", self.diagnose())
 
+    def test_weekly_export_overdue_or_missing_is_reported(self):
+        root = self.home / "cloudflare-export"
+        now = datetime(2026, 12, 20, 4, tzinfo=timezone.utc)
+
+        def finding():
+            return diagnose(self.home, self.cloud, now, root).get("cloudflare-export")
+
+        def made(days, suffix=""):
+            stamp = (now - timedelta(days=days)).astimezone().strftime("%Y%m%d-%H%M")
+            (root / (stamp + suffix)).mkdir(parents=True)
+
+        self.assertIn("No completed run found", finding())
+        made(9)
+        made(1, ".partial1")
+        self.assertIn("overdue. Last completed run", finding())
+        first = finding()
+        self.assertEqual(first, finding())
+        made(7)
+        self.assertIsNone(finding())
+        self.assertNotIn("cloudflare-export", diagnose(self.home, self.cloud, now))
+
+    def test_weekly_export_ignores_files_future_and_impossible_names(self):
+        root = self.home / "cloudflare-export"
+        root.mkdir()
+        (root / "20261204-1000").write_text("a file, not a run")
+        (root / "20261399-9999").mkdir()
+        (root / "20271201-1000").mkdir()
+        found = diagnose(self.home, self.cloud, self.now, root)
+        self.assertIn("No completed run found", found["cloudflare-export"])
+
     def test_recovery_requires_later_healthy_check(self):
         self.write(self.home / "pc-control/watchdog/known-faults.json", {"faults": [{
             "id": "gateway-down", "check": "gateway",

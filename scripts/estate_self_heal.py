@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -93,7 +94,31 @@ def recent_attempts(path, faults, now):
     return attempts
 
 
-def diagnose(home, cloud_path, now):
+def export_overdue(root, now, days=8):
+    """Return a finding when no completed weekly Cloudflare export is recent enough, else None."""
+    newest = None
+    try:
+        for entry in root.iterdir():
+            # Only finished runs: a failed run keeps a ".partial" suffix and never matches.
+            if not re.fullmatch(r"\d{8}-\d{4}", entry.name) or not entry.is_dir():
+                continue
+            try:
+                when = datetime.strptime(entry.name, "%Y%m%d-%H%M").astimezone(timezone.utc)
+            except (ValueError, OverflowError, OSError):
+                continue
+            if when <= now + timedelta(days=1) and (newest is None or when > newest):
+                newest = when
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return "The Cloudflare export folder could not be read. Check it on the PC."
+    if newest is not None and now - newest <= timedelta(days=days):
+        return None
+    last = f"Last completed run {newest.astimezone():%d %b %Y}." if newest else "No completed run found."
+    return f"Weekly Cloudflare export is overdue. {last} Check the task Estate_Cloudflare_Export_Weekly."
+
+
+def diagnose(home, cloud_path, now, export_root=None):
     watchdog = read_json(home / "logs" / "watchdog-v2-state.json")
     observed = timestamp(watchdog.get("observed_utc"))
     checks = watchdog.get("checks")
@@ -144,6 +169,10 @@ def diagnose(home, cloud_path, now):
         } if isinstance(problems, list) else set()
         detail = ", ".join(sorted(labels)) if labels else "Cloud health check"
         findings["cloud-health"] = f"{detail}. Cloud Hermes needs to inspect the underlying probe results."
+    if export_root is not None:
+        overdue = export_overdue(export_root, now)
+        if overdue:
+            findings["cloudflare-export"] = overdue
     return findings
 
 
@@ -159,8 +188,8 @@ def atomic_json(path, payload):
             temp_path.unlink(missing_ok=True)
 
 
-def run(home, cloud_path, now, notify):
-    findings = diagnose(home, cloud_path, now)
+def run(home, cloud_path, now, notify, export_root=None):
+    findings = diagnose(home, cloud_path, now, export_root)
     report = {"observed_utc": now.isoformat(), "findings": findings}
     if not notify:
         return report
@@ -195,6 +224,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=Path(os.environ.get("LOCALAPPDATA", ".")) / "hermes")
     parser.add_argument("--cloud-snapshot", type=Path, default=Path.home() / "hermes-cloud-inbox" / "status" / "cloud-snapshot.json")
+    parser.add_argument("--cloudflare-exports", type=Path, default=Path.home() / "Backups" / "cloudflare-export")
     parser.add_argument("--publish", action="store_true", help="Save the report and use the existing private alert route")
     args = parser.parse_args()
 
@@ -213,7 +243,8 @@ def main():
         return bool(receipt.get("file")) or receipt.get("queued") is True
 
     try:
-        report = run(args.home, args.cloud_snapshot, datetime.now(timezone.utc), notify if args.publish else None)
+        report = run(args.home, args.cloud_snapshot, datetime.now(timezone.utc), notify if args.publish else None,
+                     args.cloudflare_exports)
     except (OSError, subprocess.SubprocessError):
         parser.exit(1, "Estate health report could not be recorded or handed to the alert route.\n")
     print(json.dumps(report, sort_keys=True))

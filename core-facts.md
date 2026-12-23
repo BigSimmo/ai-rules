@@ -2,7 +2,7 @@
 
 Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
 
-- Git: merge green PRs once threads are resolved; high-risk PRs (guards, privacy, clinical, keys, approvals, deploys) need an independent `REVIEW: APPROVE`, others the author's `SELF-REVIEW: PASS <sha>` (21 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
+- Git: merge green PRs once threads are resolved; outside review only for serious-harm risks, two at most (Agent contract, 22 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
 - Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
 - WA Health mail is draft-only (Josh sends); confirm before sending email or invites, except replies/invites naming only known contacts. Never email WA Health IT/privacy/mail management.
@@ -16,5 +16,5 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - Never print secrets. Irreversible deletes need Josh's yes; never delete Drive files (agents may move files they made to the Drive Bin).
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
-- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts; replies to Josh are fine.
+- Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts (ESTOP and safety alerts always get through); replies to Josh are fine.
 - Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).

@@ -77,8 +77,7 @@ def ruleset_problems(rs: dict) -> list[str]:
         if need not in rules:
             bad.append(f"missing {need}")
     pr = rules.get("pull_request", {})
-    if pr and not pr.get("require_code_owner_review"):
-        bad.append("code-owner review off")
+    # Code-owner review is not checked: Josh turned it off on 21 Dec 2026 (docs/STANDING-DECISIONS.md, Repository safeguards).
     if pr and not pr.get("dismiss_stale_reviews_on_push"):
         bad.append("stale reviews not dismissed")
     if rs.get("bypass_actors"):

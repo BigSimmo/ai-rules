@@ -100,7 +100,9 @@ class Main(unittest.TestCase):
     def test_exit_codes_pass_fail(self):
         every = ['merge any pr deploy without asking never push directly to main review: approve backup paperclip todoist '
                  '24 hours clinical sign-off draft-only umrn/mrn next to a likely patient name never saved to supermemory '
-                 'aud 60 morning brief']
+                 'aud 60 morning brief high-risk two review rounds owner-override only josh telegram approval routes are kept card tap '
+                 'cloud-run agent agent ops own agents colab own cookies phonelink never delete '
+                 'within a day 21:00 one-line notice crosswalk is retired josh adds agent api keys agent-backups']
         good = mock.patch.object(m, 'search', lambda *a, **k: every)
         self.assertEqual(self.run_main({m.KEY_ENV: 'k'}, good)[0], 0)
         bad = mock.patch.object(m, 'search', lambda *a, **k: ['production stays his'])
@@ -135,6 +137,29 @@ class Questions(unittest.TestCase):
     def test_rejects_missing_markers(self):
         with self.assertRaises(ValueError):
             m.load_questions(self.write({'questions': [q(current_markers=[])]}))
+
+    def test_no_current_marker_matches_stale_marker(self):
+        qs = m.load_questions(m.DEFAULT_QUESTIONS)
+        for item in qs:
+            qid = item['id']
+            cur = item['current_markers']
+            stale = item.get('stale_markers', [])
+            for stale_marker in stale:
+                stale_low = stale_marker.lower()
+                for cur_marker in cur:
+                    with self.subTest(id=qid, current=cur_marker, stale=stale_marker):
+                        self.assertNotIn(
+                            cur_marker.lower(),
+                            stale_low,
+                            f'{qid}: current marker {cur_marker!r} is a substring of stale marker {stale_marker!r}',
+                        )
+                with self.subTest(id=qid, eval_stale=stale_marker):
+                    status, _reason = m.evaluate([stale_marker], cur, stale)
+                    self.assertNotEqual(
+                        status,
+                        'PASS',
+                        f'{qid}: stale marker {stale_marker!r} alone must not PASS',
+                    )
 
 
 class FromFile(unittest.TestCase):

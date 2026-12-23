@@ -3,14 +3,14 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.0"
+  version: "2.0.1"
   last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
 ---
 
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, allowlisted public material only, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail, `phi_flags != 0`, quarantined `BUCKET_3` / `read_umrn_and_name` collision docs) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive. Never send patient or work-mail content, even masked, to Colab.
+> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, allowlisted public material only, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive. Never send patient or work-mail content, even masked, to Colab. **Private library documents** (`BUCKET_2`, `BUCKET_3`, `phi_flags != 0`) may be processed on the PC route, but **each run that uploads them needs Josh's yes first** (Josh, 22 Dec 2026): say which documents and why, keep name+UMRN masking on the upload, never change the library's own text, and delete the uploaded copies when the run ends.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
 Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data (including verified `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents with `phi_flags == 0`) AND fits any of:
@@ -18,7 +18,7 @@ Delegate **automatically without asking Josh first** whenever a task involves no
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-Do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, (not private library documents) do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**

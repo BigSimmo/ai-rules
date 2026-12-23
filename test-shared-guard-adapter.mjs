@@ -258,8 +258,8 @@ try {
       assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
     }
   }
-  // Josh, 19 Dec 2026: Telegram and SMS are no longer an approval route. A gateway session that arrived over Telegram or SMS never asks, even from
-  // the former allowlisted chat or number; only the terminal asks. All ids below are obvious fakes.
+  // Tool-hook interactive asks never fire for a gateway session arriving over Telegram or SMS (verified Telegram owner
+  // approvals go through channel_approval.py, JOSA-993); only the terminal asks here. All ids below are obvious fakes.
   const TG = 'FAKE-TG-CHAT-0001';
   const SMS = '+15550100001';
   const allowFile = (name, body) => { const f = join(tmp, name); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f; };
@@ -278,7 +278,7 @@ try {
     assert.equal(r.status, 2, `${label}: must deny, got ${r.status} ${r.stdout}`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: action`);
   };
-  // The terminal still asks; Telegram and SMS no longer do.
+  // The terminal still asks; gateway Telegram/SMS hook asks stay denied (approvals use channel_approval.py).
   remoteAsks('terminal', gated, hermesInteractiveEnv);
   remoteDenies('own telegram DM', withOrigin(tgDm), gwEnv);
   remoteDenies('own telegram DM, as the gateway sets it', withOrigin(tgDm), { ...gwEnv, HERMES_EXEC_ASK: '1', HERMES_GATEWAY_SESSION: '1' });

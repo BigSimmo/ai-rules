@@ -238,6 +238,19 @@ class Phase2(unittest.TestCase):
             self.assertEqual(self.code(ev(text=t), p), "not-affirmative", t)
         print("[PROOF] check=r5 curly-apostrophe and other contractions refused as negations")
 
+    def test_yes_with_the_opposite_action_is_refused(self):
+        bucket = pend(target="backup-bucket", step="delete", question="Delete the backup bucket or keep it?",
+                      hard_line="unrecoverable-delete")
+        for t, p in (("yes, keep the backup bucket", bucket), ("Yes, leave the backup bucket alone", bucket),
+                     ("ok, retain the backup bucket", bucket), ("yes, abort", pend()), ("yes merge nothing", pend()),
+                     ("yes, skip it", pend()), ("ok, leave it running", pend())):
+            self.assertEqual(self.code(ev(text=t), p), "not-affirmative", t)
+        self.assertEqual(self.code(ev(is_tap=True, text="Yes, keep it"), pend()), "not-affirmative")
+        self.assertEqual(ca.check_event(ev(text="yes, delete the backup bucket"), bucket, allowlist=ALLOW, now=NOW), "hard_line")
+        keep = pend(target="old-logs", step="keep", question="Keep the old logs?")
+        self.assertEqual(ca.check_event(ev(text="yes, keep them"), keep, allowlist=ALLOW, now=NOW), "low")
+        print("[PROOF] check=r7 a yes that names the opposite action is refused")
+
     def test_review6_verify_checks_signed_question(self):
         t = NOW.isoformat()
         rec = ar.issue(self.k, rec_id="q-1", kind="typed", claude_msg_id="", said_at=SENT, issued_at=t,
