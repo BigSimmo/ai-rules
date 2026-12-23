@@ -213,6 +213,21 @@ _DOC_RE = re.compile(r"\.(?:md|txt|rst)$")
 # A test is known by its own name: a helper or data file in a tests/ or fixtures/ folder may be used by running code.
 _TEST_RE = re.compile(r"(?:^|/)test[-_][^/]*\.(?:mjs|cjs|js|ts|py)$|\.(?:test|spec|e2e)\.[a-z0-9]+$|_test\.py$")
 _NOT_DOC_BASE_RE = re.compile(r"^(?:agents|claude|gemini|skill)\.md$|^requirements.*\.txt$|^codeowners$")
+# Most text outside these folders is installed on agents as instructions (the sync-contract.json sources, public/, the
+# skills and their references), so only a README or a page in one of these is an ordinary document. A page the core
+# rules send agents to by path is rule text too, wherever it is kept.
+DOC_FOLDERS = ("docs/", "archive/", "proposals/", "drafts/")
+INSTRUCTION_FOLDERS = ("skills/", "public/")
+RULE_TEXTS = ("core.md", "global-rules.md", "hard-lines.md", "working-rules.md", "AGENT-CONTRACT.md")
+
+
+def ordinary_document(low: str) -> bool:
+    """True for a lower-case document path that no agent is told to follow. Raises if the core rules cannot be read."""
+    if not _DOC_RE.search(low) or low.startswith(INSTRUCTION_FOLDERS):
+        return False
+    if not low.startswith(DOC_FOLDERS) and not low.rsplit("/", 1)[-1].startswith("readme"):
+        return False
+    return not any(low in (ROOT / name).read_text(encoding="utf-8").lower() for name in RULE_TEXTS)
 
 
 def never_reviewed(path: str) -> bool:
@@ -229,7 +244,7 @@ def never_reviewed(path: str) -> bool:
     rules, guards = _load("check_rules_approval", "check-rules-approval.py").changes_needing_approval([path])
     if rules or guards:
         return False
-    return bool(_TEST_RE.search(low)) or bool(_DOC_RE.search(low))
+    return bool(_TEST_RE.search(low)) or ordinary_document(low)
 
 
 def high_risk_paths(files: list[str]) -> list[str]:

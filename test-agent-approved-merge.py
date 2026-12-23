@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline dry-run tests for scripts/agent_approved_merge.py (sha, path and decision logic)."""
 import importlib.util
+import json
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -865,6 +866,19 @@ class TwoRounds(unittest.TestCase):
                     [{"filename": "docs/a.md"}] if path.endswith("/files") else GREEN if key else [])
         with mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged):
             self.assertEqual(aam.process("o/r", 9, "t", True), "skip")
+
+    def test_installed_instructions_are_not_ordinary_documents(self):
+        root = Path(aam.ROOT)
+        sources = {b["source"] for b in json.loads((root / "sync-contract.json").read_text(encoding="utf-8"))["blocks"]}
+        self.assertIn("codex-subagent-rule.md", sources)
+        for f in sorted(sources) + ["public/shared-working-rules.md", "skills/remember/references/hosts.md", "chat-preferences.md",
+                                    "skills/x/README.md", "docs/approval-records.md", "docs/agent-pause.md"]:
+            self.assertFalse(aam.never_reviewed(f), f)
+            edit = lambda text: {"filename": f, "status": "modified", "patch": f"@@ -1 +1 @@\n-a\n+{text}"}  # noqa: B023
+            self.assertNotEqual(aam.diff_signature([edit("b")]), aam.diff_signature([edit("c")]), f)
+        self.assertEqual(aam.top_risk_paths(["clinical-rag-agent-keys.md"]), ["clinical-rag-agent-keys.md"])
+        for f in ("tools/x/README.md", "docs/notes.md", "archive/x/core-notes.md"):
+            self.assertTrue(aam.never_reviewed(f), f)
 
     def test_approval_survives_base_updates_and_document_edits(self):
         code = {"filename": "a.py", "status": "modified", "patch": "@@ -1,2 +1,2 @@ f\n-x\n+y\n z"}
