@@ -39,10 +39,8 @@ import {
 
 // --- Default (core filter) path -----------------------------------------------------------------------------------
 function resolveMemorySwitchState() {
-  return {
-    patient: isFilterEnabled('memory_patient_filter'),
-    secret: isFilterEnabled('outbound_secret_filter'),
-  };
+  // Only the patient check has a switch. Secrets, card, bank and ID numbers are always masked (hard line).
+  return { patient: isFilterEnabled('memory_patient_filter'), secret: true };
 }
 function coreMaskText(text, switchState = resolveMemorySwitchState()) {
   if (typeof text !== 'string' || !text) return text;

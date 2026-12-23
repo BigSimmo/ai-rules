@@ -135,28 +135,31 @@ def candidate(arguments):
         raise ValueError('Use a concise nonempty Unicode summary')
     # Merged-PR audit item 5 (Josh, 11 Dec 2026): the one shared patient rule. A UMRN/MRN number next to a likely
     # patient name is masked before saving; if masking cannot clear it, nothing is saved.
-    if _is_filter_enabled('memory_patient_filter', True):
-        masked = _patient_filter().redact_object_patient_data(content, switch_name='memory_patient_filter')
-        if masked['blocked']:
-            raise ValueError('Patient details (a UMRN/MRN with a name) could not be masked; do not save it')
-        content = masked['value']
+    # Always called: memory_patient_filter only turns off the name and number part inside the shared filter. Secrets,
+    # card, bank and ID numbers are still refused there (outbound_secret_filter is a hard line).
+    pf = _patient_filter()
+    try:
+        masked = pf.redact_object_patient_data(content, switch_state=(_is_filter_enabled('memory_patient_filter', True), True))
+    except TypeError:  # an older shared filter without switches: the full check runs
+        masked = pf.redact_object_patient_data(content)
+    if masked['blocked']:
+        raise ValueError('Patient details (a UMRN/MRN with a name) could not be masked; do not save it')
+    content = masked['value']
     body = f'Topic key: {topic}\n{content}'
     if len(body.encode('utf-8')) > 4096:
         raise ValueError('Summary exceeds the 4096 UTF-8 byte spending bound; shorten it without truncation')
     if any(unicodedata.category(c) in {'Cc', 'Cf'} and c not in '\n\t' for c in body):
         raise ValueError('Control or hidden formatting characters rejected')
     # These are additional tripwires, not a semantic privacy or clinical classifier.
-    if _is_filter_enabled('outbound_secret_filter', True) and re.search(
-        r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=])|-----BEGIN .*PRIVATE KEY)', body
-    ):
+    # The secret check is a hard line (outbound_secret_filter): always on, never read from the switch file.
+    if re.search(r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=])|-----BEGIN .*PRIVATE KEY)', body):
         raise ValueError('Potential sensitive content; do not save it')
     privacy_check(body)
     return arguments['namespace'], topic, body, hashlib.sha256(body.encode('utf-8')).hexdigest()
 
 
 def privacy_check(text):
-    if not _is_filter_enabled('outbound_secret_filter', True):
-        return
+    # Always runs: the secret check is a hard line (outbound_secret_filter) and no switch turns it off.
     # Defence in depth after agent curation; deliberately not a semantic classifier.
     # Josh, 19 Dec 2026 (guard strip): fewer false positives. The "user:/assistant:/system:" role marker, "ignore instructions" and
     # "do not save" patterns are gone, and a password/secret/token keyword only counts with ":" or "=" after it or when followed by

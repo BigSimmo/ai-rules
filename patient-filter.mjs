@@ -1,4 +1,3 @@
-import { isFilterEnabled } from './shared-safety/filter-switches.mjs';
 // Shared zero-dependency two-tier patient data filter (Phase A4, S1a-calibrated).
 // Canonical spec: ./sensitive-patterns.json (v2.0.0). Fails closed to embedded v2 spec
 // if the JSON file is missing or corrupt.
@@ -7,6 +6,107 @@ const nodeRuntime = globalThis.process;
 const nodeUrl = nodeRuntime?.getBuiltinModule?.('node:url');
 const nodeFs = nodeRuntime?.getBuiltinModule?.('node:fs');
 export const DEFAULT_SPEC_PATH = nodeUrl?.fileURLToPath(new URL('./sensitive-patterns.json', import.meta.url));
+
+// --- Filter switches (shared/filter-switch spec, 23 Dec 2026) --------------------------------------------------------
+// Hot-reload on/off switches read from JOSH_FILTER_SWITCHES_PATH or ~/.config/josh-filters/switches.json.
+// They live here, with no import, so every copy of this file (pc-monitor, vendored gateway and hub copies, Workers)
+// keeps loading on its own. shared-safety/filter-switches.mjs re-exports them; shared-safety/filter_switches.py is the
+// Python twin. A missing, unreadable or malformed file, or no node:fs (Workers), means DEFAULT_SWITCHES.
+// Hard lines: mail_wa_health_draft_only and outbound_secret_filter always read true, whatever the file says. A hard line
+// only changes in code, with Josh's own words.
+const nodeOs = nodeRuntime?.getBuiltinModule?.('node:os');
+const nodePath = nodeRuntime?.getBuiltinModule?.('node:path');
+
+export const DEFAULT_SWITCHES = Object.freeze({
+  paperclip_privacy_filter: false,
+  paperclip_secret_filter: false,
+  paperclip_upload_scan: false,
+  memory_auto_capture: true,
+  memory_patient_filter: true,
+  documents_cloud_privacy_gate: true,
+  documents_unlabelled_strict: false,
+  documents_colab_filter: false,
+  mail_wa_health_draft_only: true,
+  outbound_secret_filter: true,
+});
+
+export const HARDLINE_SWITCHES = Object.freeze(['mail_wa_health_draft_only', 'outbound_secret_filter']);
+const HARDLINE_SWITCH_SET = new Set(HARDLINE_SWITCHES);
+export const SWITCH_CACHE_MAX_MS = 2000;
+const switchCache = new Map();
+
+export function defaultSwitchesPath(env = nodeRuntime?.env ?? {}) {
+  const override = String(env?.JOSH_FILTER_SWITCHES_PATH ?? '').trim();
+  if (override) return override;
+  if (!nodeOs || !nodePath) return null;
+  try {
+    return nodePath.join(nodeOs.homedir(), '.config', 'josh-filters', 'switches.json');
+  } catch {
+    return null;
+  }
+}
+
+export function clearSwitchesCache() {
+  switchCache.clear();
+}
+
+export function isHardlineSwitch(name) {
+  return HARDLINE_SWITCH_SET.has(name);
+}
+
+/** Known keys only, booleans only; hard lines are forced true. */
+export function normalizeSwitches(raw) {
+  const out = { ...DEFAULT_SWITCHES };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const key of Object.keys(DEFAULT_SWITCHES)) {
+      if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    }
+  }
+  for (const key of HARDLINE_SWITCHES) out[key] = true;
+  return Object.freeze(out);
+}
+
+/** All switches, re-read when the file changes (cached at most SWITCH_CACHE_MAX_MS). Never throws. */
+export function readSwitches(options = {}) {
+  let target;
+  try {
+    target = options.path !== undefined ? options.path : defaultSwitchesPath(options.env);
+  } catch {
+    return DEFAULT_SWITCHES;
+  }
+  if (!target || !nodeFs) return DEFAULT_SWITCHES;
+  const now = Date.now();
+  const cached = switchCache.get(target);
+  let stat;
+  try {
+    stat = nodeFs.statSync(target, { bigint: true });
+  } catch {
+    switchCache.delete(target);
+    return DEFAULT_SWITCHES;
+  }
+  if (
+    !options.fresh && cached && cached.mtimeNs === stat.mtimeNs && cached.size === stat.size
+    && now - cached.loadedAt < SWITCH_CACHE_MAX_MS
+  ) {
+    return cached.switches;
+  }
+  try {
+    const switches = normalizeSwitches(JSON.parse(nodeFs.readFileSync(target, 'utf8').replace(/^\uFEFF/, '')));
+    switchCache.set(target, { mtimeNs: stat.mtimeNs, size: stat.size, loadedAt: now, switches });
+    return switches;
+  } catch {
+    switchCache.delete(target);
+    return DEFAULT_SWITCHES;
+  }
+}
+
+/** One switch. A hard line is always true. An unknown name gives options.fallback (default true). Never throws. */
+export function isFilterEnabled(name, options = {}) {
+  if (HARDLINE_SWITCH_SET.has(name)) return true;
+  const switches = readSwitches(options);
+  if (Object.hasOwn(switches, name)) return Boolean(switches[name]);
+  return options.fallback !== undefined ? Boolean(options.fallback) : true;
+}
 
 const EMBEDDED_FALLBACK_WA_ROUTING = Object.freeze({
   wa_health_email_regex: '@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b',
@@ -1029,10 +1129,8 @@ function normalizeTier(tier) {
 }
 
 function resolveSwitchState(switchName) {
-  return {
-    patient: switchName ? isFilterEnabled(switchName) : true,
-    secret: isFilterEnabled('outbound_secret_filter'),
-  };
+  // The secret check (outbound_secret_filter) is a hard line: it is always on and no switch or caller turns it off.
+  return { patient: switchName ? isFilterEnabled(switchName) : true, secret: true };
 }
 
 function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
@@ -1053,10 +1151,10 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
     };
   }
 
-  // Optional switchName lets callers gate patient-detail checks via filter-switches.json while keeping defaults unchanged.
+  // Optional switchName lets callers gate patient-detail checks via the switch file while keeping defaults unchanged.
+  // switchState.secret is ignored: secrets, card, bank and ID numbers are always checked (hard line).
   const state = switchState ?? resolveSwitchState(switchName);
-  const patientCheckEnabled = state.patient;
-  const secretCheckEnabled = state.secret;
+  const patientCheckEnabled = state.patient !== false;
   // Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
   const legacyStoreSend = normalizedTier === 'store_send' && coreFilterStrict();
   const coreTier = normalizedTier !== 'read';
@@ -1129,7 +1227,7 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
     }
   }
 
-  if (coreTier && secretCheckEnabled) {
+  if (coreTier) {
     for (const [reason, found] of Object.entries(findCoreSpans(text))) {
       reasons.push(reason);
       pushAll(spans, found);

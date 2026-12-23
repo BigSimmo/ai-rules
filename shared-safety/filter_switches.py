@@ -4,6 +4,11 @@ Reads JOSH_FILTER_SWITCHES_PATH or ~/.config/josh-filters/switches.json.
 Caches by file (st_mtime_ns, st_size) with <=2s refresh so toggles take effect
 live with zero restarts. Falls back safely to DEFAULT_SWITCHES on missing or
 malformed JSON.
+
+Defaults follow the shared filter switch spec (23 Dec 2026) and match the JS
+reader in ../patient-filter.mjs. Hard lines (mail_wa_health_draft_only,
+outbound_secret_filter) always read True, whatever the file says. A hard line
+only changes in code, with Josh's own words.
 """
 from __future__ import annotations
 
@@ -50,13 +55,15 @@ def clear_switches_cache() -> None:
 
 
 def normalize_switches(raw: Any) -> dict[str, bool]:
+    """Known keys only, booleans only; hard lines are forced True."""
     out = dict(DEFAULT_SWITCHES)
-    if not isinstance(raw, dict):
-        return out
-    for key in DEFAULT_SWITCHES:
-        val = raw.get(key)
-        if isinstance(val, bool):
-            out[key] = val
+    if isinstance(raw, dict):
+        for key in DEFAULT_SWITCHES:
+            val = raw.get(key)
+            if isinstance(val, bool):
+                out[key] = val
+    for key in HARDLINE_SWITCHES:
+        out[key] = True
     return out
 
 
@@ -70,13 +77,16 @@ def read_switches(
 
     Never raises: falls back to DEFAULT_SWITCHES if missing, unreadable, or malformed.
     """
-    target = default_switches_path(env) if path is None else pathlib.Path(path)
+    try:
+        target = default_switches_path(env) if path is None else pathlib.Path(path)
+    except Exception:
+        return DEFAULT_SWITCHES
     key = str(target)
     now = time.monotonic()
 
     try:
         st = target.stat()
-    except OSError:
+    except (OSError, ValueError):
         _cache.pop(key, None)
         return DEFAULT_SWITCHES
 
@@ -111,7 +121,9 @@ def is_filter_enabled(
     fallback: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> bool:
-    """Return boolean state for switch `name`. Never raises."""
+    """Return boolean state for switch `name`. A hard line is always True. Never raises."""
+    if name in HARDLINE_SWITCHES:
+        return True
     switches = read_switches(path, fresh=fresh, env=env)
     if name in switches:
         return bool(switches[name])

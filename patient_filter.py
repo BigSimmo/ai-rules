@@ -1247,10 +1247,8 @@ def _normalize_tier(tier: str) -> str:
 
 
 def _resolve_switch_state(switch_name: str | None) -> tuple[bool, bool]:
-    return (
-        _is_filter_enabled(switch_name, True) if switch_name else True,
-        _is_filter_enabled('outbound_secret_filter', True),
-    )
+    # The secret check (outbound_secret_filter) is a hard line: always on, and no switch or caller turns it off.
+    return (_is_filter_enabled(switch_name, True) if switch_name else True, True)
 
 
 def _evaluate_text(
@@ -1277,10 +1275,11 @@ def _evaluate_text(
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
-    # Optional switch_name gates patient-detail checks via filter-switches.json while keeping defaults identical.
-    patient_check_enabled, secret_check_enabled = (
+    # Optional switch_name gates patient-detail checks via the switch file while keeping defaults identical.
+    # switch_state[1] is ignored: secrets, card, bank and ID numbers are always checked (hard line).
+    patient_check_enabled = (
         switch_state if switch_state is not None else _resolve_switch_state(switch_name)
-    )
+    )[0] is not False
     # Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
     legacy_store_send = normalized_tier == 'store_send' and core_filter_strict()
     core_tier = normalized_tier != 'read'
@@ -1343,7 +1342,7 @@ def _evaluate_text(
                     reasons.append('read_umrn_and_name')
                     spans.extend(_without_medicines(text, prox))
 
-    if core_tier and secret_check_enabled:
+    if core_tier:
         for reason, found in find_core_spans(text).items():
             reasons.append(reason)
             spans.extend(found)

@@ -4,8 +4,14 @@
 Commands:
   filters [status] [--json] [--local-only]
   filters on <name> [--local-only] [--no-ledger]
-  filters off <name> [--confirm-hardline] [--local-only] [--no-ledger]
-  filters preset <josh-default|all-on|paperclip-off> [--confirm-hardline] [--local-only] [--no-ledger]
+  filters off <name> [--local-only] [--no-ledger]
+  filters preset <josh-default|all-on|paperclip-off> [--local-only] [--no-ledger]
+
+Hard lines (mail_wa_health_draft_only, outbound_secret_filter) are LOCKED ON. This
+tool refuses to turn them off, and every reader treats them as on whatever the
+file says. A hard line only changes in code, with Josh's own words.
+--confirm-hardline is still accepted so older callers do not break, but it no
+longer unlocks anything.
 
 Works both inside BigSimmo/ai-rules (tools/filter-switch/) and when installed
 standalone with sibling filter_switches.py. Zero third-party dependencies.
@@ -167,8 +173,13 @@ def read_local_state(path: pathlib.Path) -> tuple[str, dict[str, bool] | None]:
         return 'INVALID', None
 
 
+def _ordered(data: dict[str, bool]) -> dict[str, bool]:
+    """Every key in spec order; hard lines always written as true."""
+    return {k: True if k in HARDLINE_SWITCHES else bool(data.get(k, DEFAULT_SWITCHES[k])) for k in SWITCH_KEYS}
+
+
 def write_json_atomic(path: pathlib.Path, data: dict[str, bool]) -> None:
-    ordered = {k: bool(data.get(k, DEFAULT_SWITCHES[k])) for k in SWITCH_KEYS}
+    ordered = _ordered(data)
     payload = json.dumps(ordered, indent=2) + '\n'
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix='.switches-', suffix='.tmp', dir=str(path.parent))
@@ -222,7 +233,7 @@ def read_remote_state(host_cfg: dict[str, str]) -> tuple[str, dict[str, bool] | 
 
 
 def sync_remote_state(host_cfg: dict[str, str], data: dict[str, bool]) -> tuple[str, str]:
-    ordered = {k: bool(data.get(k, DEFAULT_SWITCHES[k])) for k in SWITCH_KEYS}
+    ordered = _ordered(data)
     payload = json.dumps(ordered, indent=2) + '\n'
     rpath = host_cfg['path']
     rdir = os.path.dirname(rpath).replace('\\', '/')
@@ -300,6 +311,8 @@ def log_to_estate_ledger(summary: str, target_path: pathlib.Path, change_detail:
 
 
 def _fmt_val(state: str, data: dict[str, bool] | None, key: str) -> str:
+    if key in HARDLINE_SWITCHES:
+        return 'ON'  # every reader treats a hard line as on, whatever a file says
     if state == 'OK' and data is not None:
         return 'ON' if data.get(key, False) else 'OFF'
     return state
@@ -332,6 +345,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                 for label, st, data in host_states
             },
             'drift': drifted,
+            'locked': sorted(HARDLINE_SWITCHES),
         }
         print(json.dumps(payload, indent=2))
         return 0
@@ -362,6 +376,13 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+HARDLINE_REFUSAL = (
+    'REFUSED: {names} is a hard line and stays ON. This tool cannot turn it off, with or without any flag.\n'
+    'A hard line only changes in code, with Josh\'s own words.'
+)
+CONFIRM_HARDLINE_NOTE = 'Note: --confirm-hardline no longer unlocks anything. Hard lines stay ON.'
+
+
 def _apply_changes(
     updates: dict[str, bool],
     *,
@@ -370,20 +391,18 @@ def _apply_changes(
     no_ledger: bool,
     action_label: str,
 ) -> int:
+    if confirm_hardline:
+        print(CONFIRM_HARDLINE_NOTE, file=sys.stderr)
     blocked = [k for k, v in updates.items() if k in HARDLINE_SWITCHES and v is False]
-    if blocked and not confirm_hardline:
-        names = ', '.join(blocked)
-        print(
-            f'REFUSED: {names} is a hard-line protected safety rule.\n'
-            f'Re-run with --confirm-hardline only if Josh explicitly asked to turn it OFF.',
-            file=sys.stderr,
-        )
+    if blocked:
+        print(HARDLINE_REFUSAL.format(names=', '.join(blocked)), file=sys.stderr)
         return 2
 
     local_path = FS.default_switches_path()
     _state, current = read_local_state(local_path)
     next_data = dict(current if current is not None else DEFAULT_SWITCHES)
     next_data.update({k: bool(v) for k, v in updates.items()})
+    next_data.update({k: True for k in HARDLINE_SWITCHES})
 
     write_json_atomic(local_path, next_data)
     FS.clear_switches_cache()
@@ -480,13 +499,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_off = sub.add_parser('off', help='Turn a filter switch (or alias) OFF.')
     p_off.add_argument('name', help='Switch key or alias.')
-    p_off.add_argument('--confirm-hardline', action='store_true', help='Required to disable protected hard-line rules.')
+    p_off.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
     p_off.add_argument('--local-only', action='store_true')
     p_off.add_argument('--no-ledger', action='store_true')
 
     p_preset = sub.add_parser('preset', help='Apply a named preset (josh-default, all-on, paperclip-off).')
     p_preset.add_argument('preset', choices=('josh-default', 'all-on', 'paperclip-off'))
-    p_preset.add_argument('--confirm-hardline', action='store_true')
+    p_preset.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
     p_preset.add_argument('--local-only', action='store_true')
     p_preset.add_argument('--no-ledger', action='store_true')
 

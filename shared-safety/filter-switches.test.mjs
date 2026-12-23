@@ -90,3 +90,67 @@ test('hot-reloads updated switches.json with zero restart and honours env overri
     clearSwitchesCache();
   }
 });
+
+test('hard lines always read true, whatever the file says', () => {
+  clearSwitchesCache();
+  const dir = mkdtempSync(path.join(tmpdir(), 'josh-filters-hardline-'));
+  try {
+    const file = path.join(dir, 'switches.json');
+    writeFileSync(file, JSON.stringify({
+      mail_wa_health_draft_only: false,
+      outbound_secret_filter: false,
+      memory_patient_filter: false,
+    }), 'utf8');
+    const s = readSwitches({ path: file });
+    assert.equal(s.mail_wa_health_draft_only, true);
+    assert.equal(s.outbound_secret_filter, true);
+    assert.equal(s.memory_patient_filter, false);
+    for (const name of HARDLINE_SWITCHES) {
+      assert.equal(isFilterEnabled(name, { path: file }), true);
+      assert.equal(isFilterEnabled(name, { path: file, fallback: false }), true);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    clearSwitchesCache();
+  }
+});
+
+test('the switch file never turns off the secret check in the shared patient filter', async () => {
+  const { checkPatientData, checkObjectPatientData, redactObjectPatientData } = await import('../patient-filter.mjs');
+  clearSwitchesCache();
+  const dir = mkdtempSync(path.join(tmpdir(), 'josh-filters-secret-'));
+  const file = path.join(dir, 'switches.json');
+  const prevEnv = process.env.JOSH_FILTER_SWITCHES_PATH;
+  try {
+    process.env.JOSH_FILTER_SWITCHES_PATH = file;
+    writeFileSync(file, JSON.stringify({ outbound_secret_filter: false, memory_patient_filter: false }), 'utf8');
+    const card = 'Card 4111 1111 1111 1111';
+    assert.ok(checkPatientData(card, { switchName: 'memory_patient_filter' }).reasons.includes('card_number'));
+    assert.ok(checkPatientData(card, { switchState: { patient: false, secret: false } }).reasons.includes('card_number'));
+    assert.equal(checkObjectPatientData({ a: card }, { switchState: { patient: true, secret: false } }).blocked, true);
+    assert.equal(redactObjectPatientData({ a: card }, { switchName: 'memory_patient_filter' }).blocked, true);
+  } finally {
+    if (prevEnv === undefined) delete process.env.JOSH_FILTER_SWITCHES_PATH;
+    else process.env.JOSH_FILTER_SWITCHES_PATH = prevEnv;
+    rmSync(dir, { recursive: true, force: true });
+    clearSwitchesCache();
+  }
+});
+
+test('patient-filter.mjs loads on its own, as pc-monitor and vendored copies install it', async () => {
+  const { copyFileSync, readFileSync } = await import('node:fs');
+  const { pathToFileURL, fileURLToPath } = await import('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  // No import at all, so a copy without shared-safety/ beside it keeps working.
+  assert.doesNotMatch(readFileSync(path.join(root, 'patient-filter.mjs'), 'utf8'), /^\s*import\s/m);
+  const dir = mkdtempSync(path.join(tmpdir(), 'pf-standalone-'));
+  try {
+    for (const f of ['patient-filter.mjs', 'sensitive-patterns.json']) copyFileSync(path.join(root, f), path.join(dir, f));
+    const pf = await import(pathToFileURL(path.join(dir, 'patient-filter.mjs')).href);
+    assert.equal(pf.checkPatientData('Card 4111 1111 1111 1111', { switchName: 'memory_patient_filter' }).blocked, true);
+    assert.equal(pf.isFilterEnabled('outbound_secret_filter'), true);
+    assert.deepEqual(pf.DEFAULT_SWITCHES, DEFAULT_SWITCHES);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
