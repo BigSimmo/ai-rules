@@ -351,10 +351,20 @@ console.log('\n== Guard speed (in-process)');
   // while a real slowdown still shows in every pass. Payloads that name git are timed separately: the
   // guard starts a read-only git process for them (about 5 ms each on this PC), which is process start-up,
   // not guard logic, so they get a looser budget.
+  // The save-before-delete lookups (G4) are left out of both budgets: on a PC where the test worktrees really
+  // exist, they run `git add -A` into a throwaway index across the whole worktree, which takes as long as that
+  // worktree is big (about 2 s on Josh's PC, 23 Dec 2026), not as long as the guard thinks. save-before-delete
+  // has its own tests. HARDSTOPS_NO_AUTOSAVE is set only while timing and put back afterwards.
   const timed = list => {
-    const pass = () => { const t = performance.now(); for (let i = 0; i < 20; i++) for (const p of list) protectDecision(p); return (performance.now() - t) / (20 * list.length); };
-    for (const p of list) protectDecision(p);
-    return [pass(), pass(), pass()].sort((a, b) => a - b)[1];
+    const before = process.env.HARDSTOPS_NO_AUTOSAVE;
+    process.env.HARDSTOPS_NO_AUTOSAVE = '1';
+    try {
+      const pass = () => { const t = performance.now(); for (let i = 0; i < 20; i++) for (const p of list) protectDecision(p); return (performance.now() - t) / (20 * list.length); };
+      for (const p of list) protectDecision(p);
+      return [pass(), pass(), pass()].sort((a, b) => a - b)[1];
+    } finally {
+      if (before === undefined) delete process.env.HARDSTOPS_NO_AUTOSAVE; else process.env.HARDSTOPS_NO_AUTOSAVE = before;
+    }
   };
   const per = timed(payloads.filter(p => !/\bgit\b/.test(p)));
   check('speed', 'deletion guard decision under 5 ms', per < 5, `${per.toFixed(3)} ms per call`);
