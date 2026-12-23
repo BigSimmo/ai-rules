@@ -12,7 +12,10 @@ Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - An agent may look up a patient for a task Josh gave it (that patient only, each lookup logged); changing or sharing a record needs Josh's yes (Josh, 21 Dec 2026). Ward Flow: synthetic data only. Keep PsychSift and Ward Flow separate.
 - A question with no owner answer in 24 hours defaults to the agent's recommended option. Record the choice and undo on the task. Hard lines wait for Josh.
 - Paperclip is the only task ledger (parked work in `Deferred`, lessons in `Lessons`). Crosswalk is retired. Todoist: Josh's work and personal life only (never projects or code); its inbox is the capture inbox, sorted daily. Docs in Notion.
-- Paperclip's cap: AUD 60 a month. Railway alerts at 50/75/90%. MiniMax is the only paid fallback. Give each phase a token and money estimate; stop for a check at 50% over.
+- Paperclip has NO run-blocking content filter (Josh, 23 Dec 2026); public/external route secret guards stay ON. Any clinical library document (`B1+B2+B3`) may go to Josh's Colab with no filter and no per-run approval (raw WA Health patient emails stay off Colab).
+- WA Health `ai_read.py` allows `minimax-oauth::MiniMax-M3` fallback strictly after fail-closed name+UMRN and secret masking (`joshmail` chat keeps `fallback_providers: []`).
+- Automatic Supermemory capture is ON across all 8 non-WA-Health agents (Antigravity, Claude Code, Codex, Grok CLI, Hermes Local `default`, Hermes Cloud, OpenClaw Cloud, Gemini CLI); `joshmail` stays `auto_capture: false`; local read-only recall stays as-is (23 Dec 2026).
+- Spend: zero per-run caps; Paperclip A$60/mo; standing allowances A$5/mo per service / A$20/mo total; Railway US$75/mo (50/75/90% alert-only). MiniMax is the only paid fallback. Give each phase a token and money estimate; stop for a check at 50% over.
 - Never print secrets. Irreversible deletes need Josh's yes; never delete Drive files (agents may move files they made to the Drive Bin).
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
