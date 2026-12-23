@@ -116,6 +116,15 @@ def trusted_commenter(c: dict) -> bool:
     return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
             and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
+
+
+def hold_label(pr: dict) -> str | None:
+    """The first label that stops this robot: josh-merge, hold, or an agent's own `hold: <agent>`, in any letter case."""
+    for label in pr.get("labels") or []:
+        name = str(label.get("name") or "")
+        if re.fullmatch(rf"{HOLD_LABEL}|hold(\s*:.*)?", name.strip(), re.I | re.S):
+            return name
+    return None
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
 # "skipped" = job condition was false (GitHub treats it as passing).
@@ -204,6 +213,21 @@ _DOC_RE = re.compile(r"\.(?:md|txt|rst)$")
 # A test is known by its own name: a helper or data file in a tests/ or fixtures/ folder may be used by running code.
 _TEST_RE = re.compile(r"(?:^|/)test[-_][^/]*\.(?:mjs|cjs|js|ts|py)$|\.(?:test|spec|e2e)\.[a-z0-9]+$|_test\.py$")
 _NOT_DOC_BASE_RE = re.compile(r"^(?:agents|claude|gemini|skill)\.md$|^requirements.*\.txt$|^codeowners$")
+# Most text outside these folders is installed on agents as instructions (the sync-contract.json sources, public/, the
+# skills and their references), so only a README or a page in one of these is an ordinary document. A page the core
+# rules send agents to by path is rule text too, wherever it is kept.
+DOC_FOLDERS = ("docs/", "archive/", "proposals/", "drafts/")
+INSTRUCTION_FOLDERS = ("skills/", "public/")
+RULE_TEXTS = ("core.md", "global-rules.md", "hard-lines.md", "working-rules.md", "AGENT-CONTRACT.md")
+
+
+def ordinary_document(low: str) -> bool:
+    """True for a lower-case document path that no agent is told to follow. Raises if the core rules cannot be read."""
+    if not _DOC_RE.search(low) or low.startswith(INSTRUCTION_FOLDERS):
+        return False
+    if not low.startswith(DOC_FOLDERS) and not low.rsplit("/", 1)[-1].startswith("readme"):
+        return False
+    return not any(low in (ROOT / name).read_text(encoding="utf-8").lower() for name in RULE_TEXTS)
 
 
 def never_reviewed(path: str) -> bool:
@@ -220,7 +244,7 @@ def never_reviewed(path: str) -> bool:
     rules, guards = _load("check_rules_approval", "check-rules-approval.py").changes_needing_approval([path])
     if rules or guards:
         return False
-    return bool(_TEST_RE.search(low)) or bool(_DOC_RE.search(low))
+    return bool(_TEST_RE.search(low)) or ordinary_document(low)
 
 
 def high_risk_paths(files: list[str]) -> list[str]:
@@ -911,8 +935,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR is a draft"
     if (pr.get("head") or {}).get("repo", {}).get("full_name") != (pr.get("base") or {}).get("repo", {}).get("full_name"):
         return "skip", "PR is from a fork"
-    if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
-        return "skip", f"label {HOLD_LABEL} present"
+    if held := hold_label(pr):
+        return "skip", f"label {held} present"
     author = (pr.get("user") or {}).get("login")
     if not author:
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
@@ -969,7 +993,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         verdict = "LOW-RISK: green checks"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
-    # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
+    # protected_paths() stays for reporting; anyone can still hold a PR with the josh-merge or hold label.
     ok, why = checks_green(check_runs, statuses)
     if not ok:
         return "skip", why
