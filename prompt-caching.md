@@ -57,7 +57,7 @@ Josh asked (23 Dec 2026) that every agent gets the benefit of prompt caching "ac
 
 | Agent | Models it uses | Caching |
 | --- | --- | --- |
-| Hermes (Local and Cloud) | Claude, OpenAI Codex, OpenRouter, MiniMax and others | Built in for every route: 4 Claude markers with a fixed-prefix split, content-addressed `prompt_cache_key`, xAI and OpenRouter session keys, auto lifetime (1 hour for chats, 5 minutes for machine runs). One gap: GPT-6.2+ on `api.openai.com` sends the system prompt as top-level `instructions` (unused while the API lane is off). |
+| Hermes (Local and Cloud) | Claude, OpenAI Codex, OpenRouter, MiniMax and others | Built in for every route: 4 Claude markers with a fixed-prefix split, content-addressed `prompt_cache_key`, xAI and OpenRouter session keys, auto lifetime (1 hour for chats, 5 minutes for machine runs). One gap: GPT-6.2+ on `api.openai.com` sends the system prompt as top-level `instructions` (unused while the API lane is off). Fix in hermes-agent PR 22. |
 | OpenClaw (PC and Cloud) | OpenAI GPT-6.x through the Codex subscription, `openrouter/auto` fallback | Codex caches automatically. Uses `contextPruning.mode: cache-ttl`. |
 | Claude Code (incl. Paperclip Claude runs, Telegram relay routines) | Claude | Caches on its own. |
 | Codex (incl. Paperclip Codex runs) | OpenAI | Caches on its own. |
