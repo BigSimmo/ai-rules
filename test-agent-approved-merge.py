@@ -260,7 +260,10 @@ class Tests(unittest.TestCase):
                                    k.get("runs", GREEN), k.get("st", {}))[0]
         self.assertEqual(d(), "merge")
         self.assertEqual(d(pr=pr(draft=True)), "skip")
-        self.assertEqual(d(pr=pr(labels=[{"name": "josh-merge"}])), "skip")
+        for name in ("josh-merge", "hold", "Hold", "hold: claude-code"):
+            self.assertEqual(d(pr=pr(labels=[{"name": "docs"}, {"name": name}])), "skip", name)
+        for name in ("on hold list", "holdout", "threshold"):  # only the hold labels themselves stop it
+            self.assertEqual(d(pr=pr(labels=[{"name": name}])), "merge", name)
         self.assertEqual(d(comments=[]), "skip")
         # Josh, 19 Dec 2026: rule-text and guard PRs merge like any other once reviewed and green.
         self.assertEqual(d(files=["global-rules.md"]), "merge")

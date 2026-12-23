@@ -116,6 +116,15 @@ def trusted_commenter(c: dict) -> bool:
     return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
             and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
+
+
+def hold_label(pr: dict) -> str | None:
+    """The first label that stops this robot: josh-merge, hold, or an agent's own `hold: <agent>`, in any letter case."""
+    for label in pr.get("labels") or []:
+        name = str(label.get("name") or "")
+        if re.fullmatch(rf"{HOLD_LABEL}|hold(\s*:.*)?", name.strip(), re.I | re.S):
+            return name
+    return None
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
 # "skipped" = job condition was false (GitHub treats it as passing).
@@ -911,8 +920,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR is a draft"
     if (pr.get("head") or {}).get("repo", {}).get("full_name") != (pr.get("base") or {}).get("repo", {}).get("full_name"):
         return "skip", "PR is from a fork"
-    if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
-        return "skip", f"label {HOLD_LABEL} present"
+    if held := hold_label(pr):
+        return "skip", f"label {held} present"
     author = (pr.get("user") or {}).get("login")
     if not author:
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
@@ -969,7 +978,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         verdict = "LOW-RISK: green checks"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
-    # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
+    # protected_paths() stays for reporting; anyone can still hold a PR with the josh-merge or hold label.
     ok, why = checks_green(check_runs, statuses)
     if not ok:
         return "skip", why
