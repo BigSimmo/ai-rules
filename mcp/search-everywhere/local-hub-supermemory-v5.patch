@@ -1,6 +1,6 @@
 --- a/scripts/local-mcp-hub.mjs
 +++ b/scripts/local-mcp-hub.mjs
-@@ -1262,13 +1262,9 @@
+@@ -1216,13 +1216,9 @@
  const SEARCH_SUPERMEMORY_TARGET = 'HermesSecrets/SEARCH_SUPERMEMORY_KEY';
 -// Supermemory v5 (21 Dec 2026): /v3 and /v4 stop on 31 Dec 2026. Search is POST /ns/<namespace>/search with
 -// { query, limit, searchMode }; the adapter still sends the old { q, namespace, limit, searchMode } shape.
@@ -20,7 +20,7 @@
 +  }
 +  const url = new URL(`/ns/${encodeURIComponent(namespace)}/search`, SEARCH_SUPERMEMORY_BASE);
    let key;
-@@ -1283,8 +1279,7 @@
+@@ -1237,8 +1233,7 @@
    }
 -  const v5 = supermemoryV5Search(body);
 -  const res = await fetch(v5.url, {
@@ -29,6 +29,6 @@
      headers: { 'Content-Type': 'application/json', Authorization: /^Bearer\s/i.test(key) ? key : `Bearer ${key}`, 'User-Agent': 'search-everywhere/1.0', 'x-sm-source': 'search-everywhere' },
 -    body: JSON.stringify(v5.body),
 -    signal: AbortSignal.timeout(timeoutMs),
-+    body: JSON.stringify({ query: q, limit, searchMode: searchMode ?? 'memories', threshold: 0.6, rerank: 'none', rewriteQuery: false }),
++    body: JSON.stringify({ query: q, limit, searchMode: searchMode ?? 'memories', rerank: 'none', rewriteQuery: false }),
 +    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
    });
