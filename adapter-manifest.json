@@ -309,7 +309,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
-      "sha256": "da6e1759631bcf1faef2a9c6bdb5987d289c3386bce176d94dd80dab3850e786"
+      "sha256": "14051d70aca0a86f45b33b5bc833f7957862e4630f12e18a368db6214a9f0c34"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -1507,14 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-23T05:14:11Z",
-    "reviewed": "Josh card 23 Dec 2026 13:09 AWST: restore Colab limits; removed duplicate ESTOP wording to stay within core budget",
+    "utc": "2026-12-23T09:25:31Z",
+    "reviewed": "Josh card 23 Dec 2026 13:09 AWST: restore Colab limits; removed duplicate ESTOP wording to stay within core budget; regenerated hard-lines.md",
     "recorded_changes": [
-      "source_master.sha256: 6a65162e24f3 -> 133cd0edd691",
-      "source_master.core_sha256: bc62492c5fa5 -> cd0e25f87378",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6a65162e24f3 -> 133cd0edd691",
-      "C:\\Users\\joshs\\ai-rules\\core.md: bc62492c5fa5 -> cd0e25f87378",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 08aa289a518d -> b60f40b0ed31"
+      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: da6e1759631b -> 14051d70aca0"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
