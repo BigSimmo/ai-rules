@@ -485,28 +485,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--local-only', action='store_true', help='Only read/update local PC switches.json (no SSH or ledger).')
     parser.add_argument('--json', action='store_true', help='Emit machine-readable JSON for status.')
+    # The same flags after the command use SUPPRESS, so a subparser default never resets one given before the command
+    # (`filters --local-only off paperclip` must stay local, not sync to the cloud hosts).
+    local_only = {'action': 'store_true', 'default': argparse.SUPPRESS}
 
     sub = parser.add_subparsers(dest='command')
 
     p_status = sub.add_parser('status', help='Show ON/OFF status across PC and cloud hosts.')
-    p_status.add_argument('--json', action='store_true', help='Emit machine-readable JSON.')
-    p_status.add_argument('--local-only', action='store_true', help='Check local PC only.')
+    p_status.add_argument('--json', action='store_true', default=argparse.SUPPRESS, help='Emit machine-readable JSON.')
+    p_status.add_argument('--local-only', help='Check local PC only.', **local_only)
 
     p_on = sub.add_parser('on', help='Turn a filter switch (or alias) ON.')
     p_on.add_argument('name', help='Switch key or alias (e.g. paperclip, memory-filter, docs-cloud).')
-    p_on.add_argument('--local-only', action='store_true')
+    p_on.add_argument('--local-only', **local_only)
     p_on.add_argument('--no-ledger', action='store_true')
 
     p_off = sub.add_parser('off', help='Turn a filter switch (or alias) OFF.')
     p_off.add_argument('name', help='Switch key or alias.')
     p_off.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
-    p_off.add_argument('--local-only', action='store_true')
+    p_off.add_argument('--local-only', **local_only)
     p_off.add_argument('--no-ledger', action='store_true')
 
     p_preset = sub.add_parser('preset', help='Apply a named preset (josh-default, all-on, paperclip-off).')
     p_preset.add_argument('preset', choices=('josh-default', 'all-on', 'paperclip-off'))
     p_preset.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
-    p_preset.add_argument('--local-only', action='store_true')
+    p_preset.add_argument('--local-only', **local_only)
     p_preset.add_argument('--no-ledger', action='store_true')
 
     return parser

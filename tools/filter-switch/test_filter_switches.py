@@ -197,6 +197,22 @@ class FilterSwitchCliTests(unittest.TestCase):
         self.assertEqual(saved, SPEC_DEFAULTS)
         self.assertEqual(list(saved), list(SPEC_DEFAULTS))
 
+    def test_flags_before_the_command_are_kept(self) -> None:
+        # A subparser default must not reset --local-only or --json given before the command: a local-only change
+        # that silently synced to the cloud hosts would change live servers.
+        parser = filter_switch.build_parser()
+        for argv in (['--local-only', 'off', 'paperclip'], ['off', 'paperclip', '--local-only'],
+                     ['--local-only', 'preset', 'josh-default'], ['--local-only', 'on', 'docs-colab'],
+                     ['--local-only', 'status'], ['--local-only']):
+            self.assertTrue(parser.parse_args(argv).local_only, argv)
+        for argv in (['off', 'paperclip'], ['status'], []):
+            self.assertFalse(parser.parse_args(argv).local_only, argv)
+        self.assertTrue(parser.parse_args(['--json', 'status']).json)
+        self.assertTrue(parser.parse_args(['status', '--json']).json)
+        rc, out, _ = self._run(['--local-only', '--json', 'status'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(list(json.loads(out)['hosts']), ['PC'])
+
     def test_drift_detection(self) -> None:
         drifted = filter_switch.detect_drift([
             ('PC', 'OK', dict(filter_switches.DEFAULT_SWITCHES)),
