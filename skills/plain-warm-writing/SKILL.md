@@ -1,6 +1,6 @@
 ---
 name: plain-warm-writing
-description: "Use when drafting or editing letters, emails and summaries for Josh: answer first, short plain sentences, warm but not gushing, no AI tells, numbered actions, Australian spelling."
+description: "Draft letters/emails/summaries for Josh: answer first, short plain Australian English, warm, numbered actions."
 metadata:
   owner: ai-rules
   version: "1.0.0"
