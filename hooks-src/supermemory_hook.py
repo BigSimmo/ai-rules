@@ -444,7 +444,7 @@ _SESSION_PRIVATE_RE = re.compile(
     r"(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:"
     r"(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)"
     r"|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)"
-    r"|this\s+is\s+off\s+the\s+record"
+    r"|(?:this\s+is\s+)?off\s+the\s+record"
     r")\b"
     r"|(?:^|[\n.!?:;,]\s*)(?:(?P<subj>\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?"
     r"(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b",
