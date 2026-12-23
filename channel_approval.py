@@ -397,7 +397,7 @@ def _is_plain_approval(text: str, pending: Pending, *, require_target: bool = Fa
     rest = re.sub(r"\bto\s+((doctor|professor|dr|prof|mrs|mr|ms|mx|miss)\.?\s+([a-z][a-z'-]*))", recipient, rest)
     step = re.findall(r"[a-z0-9]+", (pending.step or "").lower())
     words = [w.strip(",.!:;") for w in rest.split()]
-    return all(not w or w in _STRICT_FILLER or w in step for w in words)
+    return all(not w or w in _STRICT_FILLER or w in step or (len(step) > 1 and w == "-".join(step)) for w in words)
 
 
 def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[str]],
