@@ -1243,7 +1243,8 @@ def _read_guard(payload: dict, client: str, state_dir: pathlib.Path,
     return blocked
 
 
-def temporary(payload: dict, client: str = 'antigravity', user_text: str = '', *, pending: bool = True) -> bool:
+def temporary(payload: dict, client: str = 'antigravity', user_text: str = '', *, pending: bool = True,
+              prompt_event: bool = False) -> bool:
     """True when memory must stay out of this event.
 
     pending=False is for Stop: it ignores a skip already recorded for the batch, which Stop itself drops and clears."""
@@ -1257,7 +1258,9 @@ def temporary(payload: dict, client: str = 'antigravity', user_text: str = '', *
         # Skip this turn only: Stop drops batches, unsaved, until the flagged turn's user row has been seen.
         _mark_skip_capture(ids, state_dir, client, prompt_hash)
         return True
-    if prompt_hash:
+    if prompt_hash and prompt_event:
+        # Only a new prompt names a skip that had no text. A late Stop or tool event can carry an earlier turn's text
+        # (PR 844 review round 2).
         _name_pending_skip(ids, state_dir, client, prompt_hash)
     if not blocked and pending and _skip_capture_tokens(ids, state_dir):
         # Until that Stop, recall and memory tools stay off, so the flagged turn's text is not sent as a query.
@@ -1820,7 +1823,7 @@ def _antigravity_subagent(payload: dict) -> bool:
 
 
 def handle_pre_invocation(payload: dict) -> dict:
-    if _antigravity_subagent(payload) or temporary(payload, 'antigravity', get_prompt_text(payload)):
+    if _antigravity_subagent(payload) or temporary(payload, 'antigravity', get_prompt_text(payload), prompt_event=True):
         return {}
     raw_query = payload.get('lastUserInput')
     raw_query = raw_query.strip() if isinstance(raw_query, str) else ''
@@ -1897,7 +1900,7 @@ def handle_user_prompt(payload: dict) -> dict:
     sid = get_session_id(payload)
     state_dir = _state_dir_for('grok')
     raw_query = get_prompt_text(payload)
-    if temporary(payload, 'grok', raw_query):
+    if temporary(payload, 'grok', raw_query, prompt_event=True):
         log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
         return {}
     if _has_direct_optout(raw_query) or _has_unquoted_private_tag(raw_query):

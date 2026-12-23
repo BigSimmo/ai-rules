@@ -925,6 +925,29 @@ class PrivacyTests(unittest.TestCase):
                 self.assertFalse([d for d in docs if 'FLAGGED' in d])
                 self.assertTrue(any(t4 in d for d in docs))
 
+    def test_textless_flag_is_not_named_by_a_late_stop(self):
+        # PR 844 review round 2: a late Stop carrying an earlier turn's text must not name a skip that had no text.
+        m = self.module
+        client = 'antigravity'
+        t1 = 'Explain the synthetic build pipeline please, in detail.'
+        t2 = 'FLAGGED synthetic incognito question about holidays.'
+        t3 = 'Describe the synthetic deployment checklist steps please.'
+        u = lambda i, t: {'type': 'USER_INPUT', 'step_index': i, 'content': t}
+        a = lambda i, t: {'type': 'PLANNER_RESPONSE', 'step_index': i, 'source': 'MODEL', 'content': t}
+        path = self.root / 'textless.jsonl'
+        write = lambda rows: path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+        self.prompt(client, t1)
+        write([u(0, t1)])
+        self.stop(client, path)
+        self.prompt(client, t2)
+        m.temporary(self.payload(client, incognito=True), client)
+        write([u(0, t1), a(1, 'Reply one.')])
+        self.stop(client, path, lastUserInput=t1)
+        self.prompt(client, t3)
+        write([u(0, t1), a(1, 'Reply one.'), u(2, t2), a(3, 'FLAGGED reply two.'), u(4, t3), a(5, 'Reply three.')])
+        self.stop(client, path)
+        self.assertFalse([d for d in self.documents() if 'FLAGGED' in d])
+
     def test_private_flag_survives_ordinary_pruning(self):
         for client in ('grok', 'antigravity'):
             self.prompt(client, SOP, temporary=True)
