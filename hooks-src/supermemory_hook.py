@@ -444,7 +444,7 @@ _SESSION_PRIVATE_RE = re.compile(
     r"(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:"
     r"(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)"
     r"|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)"
-    r"|(?:this\s+is\s+)?off\s+the\s+record"
+    r"|this\s+is\s+off\s+the\s+record"
     r")\b"
     r"|(?:^|[\n.!?:;,]\s*)(?:(?P<subj>\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?"
     r"(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b",
@@ -618,9 +618,9 @@ def _has_unquoted_private_tag(text: str) -> bool:
 def _is_phi_or_optout(text: str, *, user_origin: bool = True) -> bool:
     if not isinstance(text, str) or not text:
         return False
+    # Josh, 24 Dec 2026: an error traceback is ordinary coding work and is no longer excluded.
     return (
         bool(check_patient_data(text, tier=PATIENT_WRITE_TIER)['blocked'])
-        or bool(_TRACEBACK_RE.search(text))
         or (user_origin and (_has_direct_optout(text) or _has_session_private_directive(text)))
     )
 
@@ -2461,8 +2461,10 @@ def _antigravity_mail_marker(record: dict) -> bool:
 
 
 def _antigravity_mail_event(payload: dict) -> bool:
-    return (_antigravity_mail_marker(payload)
-            or _antigravity_patient_mail_text(payload.get('lastUserInput') or get_prompt_text(payload, user_only=False)))
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): only a host mail flag or a real mail or patient tool holds the
+    # session. Words such as "patient mail" in a prompt no longer mark the whole session private; that turn alone is
+    # still left out of the automatic capture below.
+    return _antigravity_mail_marker(payload)
 
 
 def _mail_turn_key(record: dict, text: str) -> str | None:
@@ -4809,15 +4811,16 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     is_read_only = sm_action in _SM_READ_ONLY_TOOLS
 
     texts = list(_iter_strings(inner_args))
-    combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): a save is refused only for a patient identifier next to a
+    # name, a secret, or a real <private> tag. Logs, tracebacks and wording that sounds like an opt-out are allowed in
+    # a save the agent chose to make; the user's own opt-out still stops automatic capture.
     hard_blocked = (
         check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)['blocked']
-        or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
-        or bool(re.search(r'<\/?private\b', raw, re.I))
+        or any(_has_unquoted_private_tag(t) or redact_secrets(t) != t for t in texts)
         or redact_secrets(raw) != raw
     )
-    if hard_blocked or (not is_read_only and (any(is_excluded_turn(t) for t in texts) or is_excluded_turn(combined_text))):
+    if hard_blocked:
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
 
     action = str(inner_args.get('action') or '').strip().lower()

@@ -838,9 +838,11 @@ test('a chat copied from another is judged on the turns and subagents it left be
   assert.equal(hold(plugin, copy, { subagents: source('mail_read') }), 'work-mail');
   assert.equal(hold(plugin, copy, { subagents: source('Read') }), 'null');
   assert.equal(hold(plugin, copy, { subagents: { '../agent-a1.jsonl': [use('mail_read')] } }), 'work-mail');
-  assert.equal(hold(plugin, copy), 'work-mail-check-failed');
+  // Josh, 24 Dec 2026 ("significantly less sensitive"): a subagent transcript that can't be found, or turns before a
+  // summary, no longer stop the whole session from saving. Mail found in what can be read still holds it (above).
+  assert.equal(hold(plugin, copy), 'null');
   const boundary = { type: 'system', subtype: 'compact_boundary', logicalParentUuid: 'gone' };
-  assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks('Summary'), says(STORY)]), 'work-mail-check-failed');
+  assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks('Summary'), says(STORY)]), 'null');
   assert.equal(hold(plugin, [asks('Hi'), says('Hello'), boundary, asks('Summary'), says('Fixed it')]), 'null');
 });
 
@@ -853,7 +855,7 @@ test('the list Claude Code keeps of used tools counts when a copied chat has no 
     assert.equal(hold(plugin, [listed('Workflow', 'mcp__Josh_Mail_MCP__mail_read'), ...copy]), 'work-mail');
     assert.equal(hold(plugin, [listed('Workflow', 'Bash', 'mcp__Josh_Mail_MCP__mail_status'), ...copy]), 'null');
     for (const name of ['mcp__search-everywhere__search_everywhere', 'mcp__hermes__ask', 'ReadMcpResourceTool']) {
-      assert.equal(hold(plugin, [...copy, listed(name)]), 'work-mail-check-failed', name);
+      assert.equal(hold(plugin, [...copy, listed(name)]), 'null', name); // Josh, 24 Dec 2026: a listed call alone no longer holds
       assert.equal(hold(plugin, [...copy, listed(name)], { subagents: { 'subagents/agent-a.jsonl': [use(name)] } }), 'null', name);
     }
   }
@@ -874,6 +876,9 @@ test('tools that reach many places hold a chat only when mail was asked for or c
   assert.equal(hold(plugin, [use('mcp__openclaw-tray__send', { text: 'Anything new?' }), result('One email: ' + STORY)]), 'work-mail');
   assert.equal(hold(plugin, [use('mcp__openclaw-tray__status'), result('running')]), 'null');
   assert.equal(hold(plugin, [use('mcp__composio__run', { tool: 'GITHUB_LIST' }), result('two repositories')]), 'null');
+  // Josh, 24 Dec 2026: Ward Flow work through Composio that only mentions patients or email is not held.
+  assert.equal(hold(plugin, [use('mcp__composio__COMPOSIO_SEARCH_TOOLS', { queries: [{ use_case: 'Notion page on patient flow, UMRN rules' }] }), result('Contact email: help desk')]), 'null');
+  assert.equal(hold(plugin, [use('mcp__composio__run', { tool: 'GMAIL_FETCH_EMAILS' }), result(STORY)]), 'work-mail');
 });
 
 test('coding chats, status checks and talk about mail tools are not held', needsEsm, (t) => {
@@ -890,12 +895,14 @@ test('a chat that cannot be checked is skipped, but the first prompt of a new on
   assert.equal(hold(plugin, null), 'work-mail-check-failed');
   assert.equal(hold(plugin, null, { event: 'UserPromptSubmit' }), 'null');
   assert.equal(hold(plugin, ['{"type":"tool_use" "tool_use" "name":"mcp__outlook-local__outlook_read"']), 'work-mail');
-  for (const damaged of ['{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"', '{"type":"tools-used","tools":["Bash"',
+  // Josh, 24 Dec 2026: a damaged line holds the chat only when it names a mail tool; otherwise it is skipped.
+  assert.equal(hold(plugin, [asks('Hi'), says('Hello'), '{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"']), 'work-mail');
+  for (const damaged of ['{"type":"tools-used","tools":["Bash"',
     '{"type":"assistant","message":{"content":[{"type":"tool_use","na', '{"type":"user","toolUseResult":{"agentId":"a1"']) {
-    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'work-mail-check-failed', damaged);
+    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'null', damaged);
   }
   const cutAnswer = '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"One em';
-  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'work-mail-check-failed');
+  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'null');
   assert.equal(hold(plugin, [asks('Hi'), '', says('Hello'), '']), 'null');
   assert.equal(mailHoldReason({ hook_event_name: 'Stop' }), 'no-transcript');
   assert.equal(mailHoldReason({ hook_event_name: 'SessionStart' }), null);

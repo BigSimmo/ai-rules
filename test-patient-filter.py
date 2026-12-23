@@ -169,7 +169,8 @@ def main() -> int:
     check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
     check('sm_phi_allows_bare_umrn_word', sm_hook._is_phi_or_optout('Refactor the UMRN regex slot in patient_filter.py') is False)
     check('sm_phi_allows_labelled_umrn_alone', sm_hook._is_phi_or_optout('Follow up UMRN: A1234567 on Monday') is False)  # identifier alone allowed in memory (option A)
-    check('sm_phi_blocks_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is True)
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): a traceback is ordinary coding work and is saved.
+    check('sm_phi_allows_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is False)
 
     check('colab_allows_wa_health_sop', sm_hook._colab_privacy_deny({'script': 'print("WA Health clozapine SOP benchmark")'}) is None)
     # Josh, 19 Dec 2026 13:51 AWST: Colab uses the shared core filter plus the secrets refusal; its own name+DOB and

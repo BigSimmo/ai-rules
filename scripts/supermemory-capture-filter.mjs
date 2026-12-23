@@ -695,7 +695,13 @@ const RESOURCE_TOOL_RE = /^(?:Read|List)McpResource/;
 const SEARCH_TOOL_RE = /search_everywhere$/i;
 const SEARCH_MAIL_RE = /\\*"source\\*"\s*:\s*\\*"[^"\\]*(?:mail|outlook|patient|referral|calendar)/i;
 const AGENT_TOOL_RE = /^mcp__[\w-]*(?:composio|hermes|openclaw)/i;
-const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|e-?mail|mailbox|inbox|patient|u?mrn/i;
+// Josh, 24 Dec 2026 ("significantly less sensitive"): only a mail or patient-lookup action counts, not the words
+// "patient", "email" or "MRN" anywhere in a request or answer (Ward Flow work names patients all the time).
+// Hermes and OpenClaw read Josh's mail, so a mention of email in their request or answer still counts. Composio is a
+// general tool router: only a mail or patient-lookup tool in its request counts, never words in its answer.
+const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|e-?mail|mailbox|inbox|patient[-_ ]?lookup/i;
+const COMPOSIO_TOOL_RE = /^mcp__[\w-]*composio/i;
+const COMPOSIO_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|mailbox|inbox|patient[-_ ]?lookup/i;
 
 const isMailTool = (name) => MAIL_TOOL_RE.test(name) && !NO_MESSAGE_RE.test(name);
 const dependsOnUse = (name) => RESOURCE_TOOL_RE.test(name) || SEARCH_TOOL_RE.test(name) || AGENT_TOOL_RE.test(name);
@@ -730,7 +736,10 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
   return (line) => {
     // Claude Code's own list of the tools a chat and its subagents used. A copied chat carries it.
     if (line.includes('"tools-used"')) {
-      const entry = JSON.parse(line); // a damaged list can't be judged, so the check fails and nothing is saved
+      let entry = null;
+      try { entry = JSON.parse(line); } catch { // a damaged list counts only when it names a mail tool (Josh, 24 Dec 2026)
+        return (line.match(/"[^"]*"/g) || []).some((q) => isMailTool(q.slice(1, -1)));
+      }
       if (entry?.type === 'tools-used' && Array.isArray(entry.tools)) {
         const names = entry.tools.filter((name) => typeof name === 'string');
         names.filter(dependsOnUse).forEach((name) => seen.listed.add(name));
@@ -739,10 +748,9 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
     }
     if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
     let entry;
-    // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails.
-    try { entry = JSON.parse(line); } catch (err) {
-      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
-      throw err;
+    // A damaged line: a mail tool's name still counts. Without one it is skipped (Josh, 24 Dec 2026).
+    try { entry = JSON.parse(line); } catch {
+      return /"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line);
     }
     const content = entry?.message?.content;
     if (!Array.isArray(content)) return false;
@@ -753,7 +761,9 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
         seen.called.add(name);
         if (RESOURCE_TOOL_RE.test(name) && MAIL_TOOL_RE.test(textOf(block.input))) return true;
         if (SEARCH_TOOL_RE.test(name)) pending.set(block.id, SEARCH_MAIL_RE);
-        if (AGENT_TOOL_RE.test(name)) {
+        if (COMPOSIO_TOOL_RE.test(name)) {
+          if (COMPOSIO_MAIL_RE.test(name + textOf(block.input))) return true;
+        } else if (AGENT_TOOL_RE.test(name)) {
           if (AGENT_MAIL_RE.test(name + textOf(block.input))) return true;
           pending.set(block.id, AGENT_MAIL_RE);
         }
@@ -782,7 +792,8 @@ function gapWatcher() {
   let started = false;
   const onLine = (line) => {
     if (!line.trim() || (started && !line.includes('"agentId"'))) return false;
-    const entry = JSON.parse(line);
+    let entry;
+    try { entry = JSON.parse(line); } catch { return false; } // a damaged line is skipped (Josh, 24 Dec 2026)
     if (!started && entry?.subtype === 'compact_boundary') return (found.cut = true);
     started ||= entry?.type === 'user' || entry?.type === 'assistant';
     if (typeof entry?.toolUseResult?.agentId === 'string') found.agents.add(entry.toolUseResult.agentId);
@@ -803,7 +814,7 @@ function borrowedTranscripts(projectDir, ids) {
     hits.forEach((file) => wanted.delete(path.basename(file)));
     files.push(...here);
   }
-  if (wanted.size) throw new Error('a subagent transcript is missing');
+  // A subagent transcript that cannot be found is skipped (Josh, 24 Dec 2026); the ones found are still read.
   return files;
 }
 
@@ -815,13 +826,16 @@ export function sessionUsedMail(transcriptPath) {
   const seen = { listed: new Set(), called: new Set() };
   const usedMail = (file) => readLines(file, mailToolWatcher(seen));
   if (usedMail(transcriptPath) || subagents.some(usedMail)) return true;
+  // Josh, 24 Dec 2026 ("significantly less sensitive"): a gap in what can be read (turns before a summary, a subagent
+  // transcript kept elsewhere, a listed tool whose call is not in this file) no longer stops saving the whole session.
+  // Subagent transcripts that can be found are still read; the content filter still masks every capture.
   const { found, onLine } = gapWatcher();
   readLines(transcriptPath, onLine);
-  if (found.cut) throw new Error('the turns before the summary are missing');
   const names = new Set(subagents.map((file) => path.basename(file)));
   const missing = [...found.agents].filter((id) => !names.has(`agent-${id}.jsonl`));
-  if (missing.length && borrowedTranscripts(path.dirname(transcriptPath), missing).some(usedMail)) return true;
-  if ([...seen.listed].some((name) => !seen.called.has(name))) throw new Error('a tool call is missing');
+  if (missing.length) {
+    if (borrowedTranscripts(path.dirname(transcriptPath), missing).some(usedMail)) return true;
+  }
   return false;
 }
 
