@@ -57,6 +57,20 @@ CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|yes|yep|yeah|y|ok|okay|go|go 
 CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
 CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
 CARD_COND_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|but not|not yet)\b")
+# Same contrary words, "no" emoji and sarcasm markers channel_approval refuses; emoji and "/s" read on the raw option.
+CARD_CONTRARY_RE = re.compile(r"\b(veto|vetoed|forget|scratch|keeping|kept|abort|aborts|aborted|aborting|deny|denies|denied"
+                              r"|disregard|nevermind|revoke|retract|halt|yeah right|yea right)\b")
+CARD_RAW_NO_RE = re.compile("[\U0001F44E\U0001F645\u274C\u274E\u2716\U0001F6D1\u26D4\U0001F6AB\u270B\U0001F621\U0001F620"
+                            "\U0001F92C\U0001F644\U0001F612\U0001F928]|(?<!\\S)/s(?![\\w/])")
+
+
+def _card_mixed_script(text: str) -> bool:
+    """A word that mixes Latin letters with look-alikes from another script (Cyrillic "о" in "nоt")."""
+    for word in re.findall(r"\w+", unicodedata.normalize("NFKC", text or "")):
+        letters = [unicodedata.name(c, "").startswith("LATIN") for c in word if c.isalpha()]
+        if any(letters) and not all(letters):
+            return True
+    return False
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -176,7 +190,8 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         opt_raw = str(rec["card"].get("option") or "")
         opt_norm = " ".join(CARD_SAFE_IDIOM_RE.sub(" ", _norm(opt_raw)).split())
         if ("?" in opt_raw or not CARD_YES_RE.match(opt_norm)
-                or CARD_NO_RE.search(opt_norm) or CARD_COND_RE.search(opt_norm)):
+                or CARD_NO_RE.search(opt_norm) or CARD_COND_RE.search(opt_norm) or CARD_CONTRARY_RE.search(opt_norm)
+                or CARD_RAW_NO_RE.search(opt_raw) or _card_mixed_script(opt_raw)):
             raise Refused("card-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")

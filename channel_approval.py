@@ -43,8 +43,13 @@ NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|
 # Words that turn a yes into its opposite ("yes, keep the backup bucket" answering "delete it?"). One counts as plain
 # wording only when the asked target or step itself uses it (step "keep-logs"). The question is not enough: "Delete it or
 # keep it?" names both. A refused answer just means the agent asks again.
-CONTRARY_RE = re.compile(r"\b(abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except"
-                         r"|without|instead)\b")
+CONTRARY_RE = re.compile(r"\b(abort|aborts|aborted|aborting|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|keeping|kept"
+                         r"|leave|retain|preserve|except|without|instead|veto|vetoed|forget|scratch|deny|denies|denied"
+                         r"|disregard|nevermind|revoke|retract|halt)\b")
+# Read on the raw text, because _norm() drops them: thumbs-down and other "no" emoji, and sarcasm markers.
+NEG_EMOJI_RE = re.compile("[\U0001F44E\U0001F645\u274C\u274E\u2716\U0001F6D1\u26D4\U0001F6AB\u270B\U0001F621\U0001F620"
+                          "\U0001F92C\U0001F644\U0001F612\U0001F928]")
+SARCASM_RE = re.compile(r"(?<!\S)/s(?![\w/])|\byeah,?\s+right\b|\byea,?\s+right\b", re.I)
 CONDITIONAL_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|but not|not yet)\b")
 QUESTION_LEAD_RE = re.compile(r"^(?:should|shall|could|would|can|may|is|are|do|does|did|will|what|which|when|where|why|how)\b")
 QUOTE_RE = re.compile(
@@ -165,11 +170,33 @@ def _is_bare(text: str) -> bool:
     return bool(BARE_YES_RE.fullmatch(ar._norm(t)))
 
 
+def _mixed_script(text: str) -> bool:
+    """True when any word mixes Latin letters with look-alike letters of another script (a Cyrillic "о" in "dо")."""
+    for word in re.findall(r"\w+", unicodedata.normalize("NFKC", text or "")):
+        latin = other = False
+        for ch in word:
+            if ch.isalpha():
+                if unicodedata.name(ch, "").startswith("LATIN"):
+                    latin = True
+                else:
+                    other = True
+        if latin and other:
+            return True
+    return False
+
+
+def _non_ascii_letters(text: str) -> bool:
+    """True when, after NFKC, any letter is outside ASCII (hard lines accept plain ASCII words only)."""
+    return any(ch.isalpha() and not ch.isascii() for ch in unicodedata.normalize("NFKC", text or ""))
+
+
 def _affirmative(text: str, action: str = "") -> bool:
     """`action` is the asked target and step; see CONTRARY_RE."""
     t = (text or "").strip()
     n = ar._norm(t)
     if not n or len(t) > 400 or _is_question(t, n) or QUOTE_RE.search(t):
+        return False
+    if _mixed_script(t) or NEG_EMOJI_RE.search(t) or SARCASM_RE.search(t):
         return False
     cleaned = " ".join(SAFE_IDIOM_RE.sub(" ", n).split())
     asked = set(ar._norm(action).split())
@@ -298,8 +325,11 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     known = {n for _, _, n in _pr_refs(pending.target)[0]}
     if known and known <= {n for _, _, n in _pr_refs(text)[0]}:
         return True
+    target = (pending.target or "").strip()
+    if target and target.lower() not in _GENERIC_NAMES and _exact_target_re(target).search(_clean(text)):
+        return True
     said = " " + " ".join(re.findall(r"[a-z0-9]+", text.lower())) + " "
-    wholes = [pending.target]
+    wholes = []
     if allow_step_only and not hard:
         wholes.append(pending.step)
     for whole in wholes:
@@ -307,6 +337,67 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
         if parts and str(whole).strip().lower() not in _GENERIC_NAMES and f" {' '.join(parts)} " in said:
             return True
     return False
+
+
+def _exact_target_re(target: str) -> re.Pattern:
+    """The whole target as typed: never a piece of a longer name such as ``prod-db-backup`` (as Hermes)."""
+    body = r"\s+".join(re.escape(part) for part in target.split())
+    # Delimited only by space or ordinary punctuation, so U+2011 and other look-alike joiners never split a name.
+    return re.compile(rf"""(?<![^\s(\[<`'",:;!]){body}(?![./:]\w)(?![^\s,.!?:;)\]>`'"])""", re.IGNORECASE)
+
+
+# A named recipient: a titled name ("Dr Smith") or an email address. One named in the reply must be one the request named.
+_TITLES = {"dr": "dr", "doctor": "dr", "prof": "prof", "professor": "prof", "mr": "mr", "mrs": "mrs", "ms": "ms",
+           "mx": "mx", "miss": "miss"}
+RECIPIENT_RE = re.compile(r"\b(doctor|professor|dr|prof|mrs|mr|ms|mx|miss)\.?\s+([a-z][a-z'-]*)", re.I)
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _recipients(text: str) -> set[str]:
+    t = _clean(text).lower()
+    out = {f"{_TITLES[m.group(1)]} {m.group(2)}" for m in RECIPIENT_RE.finditer(t)}
+    return out | {m.group(0).rstrip(".") for m in EMAIL_RE.finditer(t)}
+
+
+def _recipient_conflict(text: str, pending: Pending) -> bool:
+    """True when the reply names a recipient the request did not ask about ("to Dr Jones" for "to Dr Smith?")."""
+    return bool(_recipients(text) - _recipients(f"{pending.question} {pending.target}"))
+
+
+_NO_ASK_AGAIN_RE = re.compile(r"\b(?:no need to|don['\u2019]?t need to) ask(?: me)? again\b", re.IGNORECASE)
+_STRICT_FILLER = frozenset(
+    "yes yeah yep yup y ok okay sure i approve approved confirm confirmed go ahead do it please proceed "
+    "the a an this that these those it them for to of now".split()
+)
+
+
+def _is_plain_approval(text: str, pending: Pending, *, require_target: bool = False) -> bool:
+    """Affirmation, operation and exact target, with nothing else of substance (ported from Hermes, every step).
+    A named recipient is dropped only when it is the asked one."""
+    rest = _NO_ASK_AGAIN_RE.sub(" ", _clean(text)).lower()
+    target = (pending.target or "").strip()
+    known = {n for _, _, n in _pr_refs(target)[0]}
+    named = bool(target) and bool(_exact_target_re(target).search(rest))
+    if named:
+        rest = _exact_target_re(target).sub(" ", rest)
+    if known and known <= {n for _, _, n in _pr_refs(rest)[0]}:
+        named, rest = True, re.sub(r"<\s*>|\(\s*\)", " ", _pr_refs(rest)[1])
+    if require_target and not named:
+        return False
+    # The question's own words are allowed only when repeated whole and in order.
+    asked = re.findall(r"[a-z0-9]+", _exact_target_re(target).sub(" ", (pending.question or "").lower())) if target else \
+        re.findall(r"[a-z0-9]+", (pending.question or "").lower())
+    if len(asked) >= 2:
+        rest = re.sub(r"(?<![\w-])" + r"\s+".join(asked) + r"(?![\w-])", " ", rest)
+    allowed = _recipients(f"{pending.question} {target}")
+
+    def recipient(m: re.Match) -> str:
+        return " " if f"{_TITLES[m.group(2)]} {m.group(3)}" in allowed else m.group(0)
+
+    rest = re.sub(r"\bto\s+((doctor|professor|dr|prof|mrs|mr|ms|mx|miss)\.?\s+([a-z][a-z'-]*))", recipient, rest)
+    step = re.findall(r"[a-z0-9]+", (pending.step or "").lower())
+    words = [w.strip(",.!:;") for w in rest.split()]
+    return all(not w or w in _STRICT_FILLER or w in step for w in words)
 
 
 def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[str]],
@@ -362,8 +453,13 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("unknown-hard-line", hard)
     if not _affirmative(ev.text, f"{pending.target} {pending.step}"):   # a tap counts only when its option label is itself a plain yes
         raise Declined("not-affirmative")
-    if _explicit_target_conflict(ev.text, pending):
+    if _explicit_target_conflict(ev.text, pending) or _recipient_conflict(ev.text, pending):
         raise Declined("target-mismatch", "message names a different request")
+    if hard and _non_ascii_letters(ev.text):
+        raise Declined("hard-line-needs-explicit-words", "a hard line accepts plain ASCII words only")
+    if not _is_plain_approval(ev.text, pending, require_target=bool(hard)):
+        raise Declined("hard-line-needs-explicit-words" if hard else "not-affirmative",
+                       "only the affirmation, operation and exact target may be said")
     direct_reply = bool(ev.reply_to and ev.reply_to == pending.request_id)
     named = _names_the_action(ev.text, pending, allow_step_only=(pending_count == 1 and not hard))
     if ev.is_tap and hard:

@@ -246,7 +246,9 @@ class Phase2(unittest.TestCase):
                      ("yes, skip it", pend()), ("ok, leave it running", pend())):
             self.assertEqual(self.code(ev(text=t), p), "not-affirmative", t)
         self.assertEqual(self.code(ev(is_tap=True, text="Yes, keep it"), pend()), "not-affirmative")
-        self.assertEqual(ca.check_event(ev(text="yes, delete the backup bucket"), bucket, allowlist=ALLOW, now=NOW), "hard_line")
+        # Hard lines need the exact target as typed (as Hermes): "backup bucket" is not "backup-bucket".
+        self.assertEqual(ca.check_event(ev(text="yes, delete backup-bucket"), bucket, allowlist=ALLOW, now=NOW), "hard_line")
+        self.assertEqual(self.code(ev(text="yes, delete the backup bucket"), bucket), "hard-line-needs-explicit-words")
         keep = pend(target="old-logs", step="keep", question="Keep the old logs?")
         self.assertEqual(ca.check_event(ev(text="yes, keep them"), keep, allowlist=ALLOW, now=NOW), "low")
         print("[PROOF] check=r7 a yes that names the opposite action is refused")
@@ -266,7 +268,9 @@ class Phase2(unittest.TestCase):
                  question="Please confirm you want to send this WA Health reply?")
         for t in ("yes please confirm", "yes, confirm this please", "yes I want that", "yes go ahead"):
             self.assertIn(self.code(ev(text=t), p), ("hard-line-needs-explicit-words", "not-affirmative"), t)
-        rec = self.take(ev(text="yes, send WA Health reply for wa-health-send", message_id="h1"), p)
+        # Plain wording only: words beyond the affirmation, operation and exact target are refused on a hard line.
+        self.assertEqual(self.code(ev(text="yes, send WA Health reply for wa-health-send"), p), "hard-line-needs-explicit-words")
+        rec = self.take(ev(text="yes, send wa-health-send", message_id="h1"), p)
         self.assertEqual(rec["risk"], "hard_line")
         print("[PROOF] check=r4 filler words never satisfy a hard line; naming the action does")
 
@@ -354,7 +358,9 @@ class Phase2(unittest.TestCase):
                             public_keys=self.pub, agent="openclaw-cloud", now=NOW)
             self.assertTrue(res["ok"], opt)
         # Conditional or negated card options must still fail verify().
-        for bad in ("approve if tests pass", "yes, no need to ask again, don't merge", "do you want me to merge?"):
+        for bad in ("approve if tests pass", "yes, no need to ask again, don't merge", "do you want me to merge?",
+                    "ok veto", "yes, forget it", "ok, scratch that", "ok, keeping it", "ok, aborting", "yes, denied",
+                    "ok \U0001F44E", "ok /s", "yeah right", "y\u0435s, d\u043e it"):
             t = NOW.isoformat()
             rec = ar.issue(self.k, rec_id="cb-1", kind="card", claude_msg_id="m-1", said_at=SENT, issued_at=t,
                            expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["pr-12"], steps=["merge"],
@@ -363,6 +369,36 @@ class Phase2(unittest.TestCase):
                 ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
                           public_keys=self.pub, agent="openclaw-cloud", now=NOW)
             self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
+
+    def test_review8_hard_line_exact_target_plain_words_and_recipient(self):
+        """Independent review (23 Dec 2026): each phrase is refused with the expected code; plain approvals still pass."""
+        db = pend(target="prod-db", step="delete", question="Delete prod-db?", hard_line="unrecoverable-delete")
+        for t in ("approve delete prod-db-backup", "approve delete old-prod-db", "approve delete prod-db-2",
+                  "approve delete the backup of prod-db", "ok, keeping prod-db, delete the logs",
+                  "approve delete staging-db, forget prod-db", "ok veto delete prod-db",
+                  "yes, d\u043e n\u043et delete prod-db", "yeah right, delete prod-db", "yes delete prod-db /s"):
+            self.assertIn(self.code(ev(text=t, reply_to="req1"), db),
+                          ("hard-line-needs-explicit-words", "not-affirmative", "target-mismatch"), t)
+        self.assertEqual(ca.check_event(ev(text="approve delete prod-db", reply_to="req1"), db,
+                                        allowlist=ALLOW, now=NOW), "hard_line")
+        merge = pend(target="pr-12", step="merge", question="Merge PR 12?")
+        for t in ("yes, forget it", "ok, scratch that", "ok, keeping it", "ok, aborting", "yes, denied",
+                  "ok \U0001F44E", "yeah right", "ok /s", "y\u0435s, go ahead"):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), merge), "not-affirmative", t)
+        self.assertEqual(ca.check_event(ev(text="yes", reply_to="req1"), merge, allowlist=ALLOW, now=NOW), "low")
+        logs = pend(target="bucket-logs", step="delete", question="Delete old files in bucket-logs?")
+        self.assertIn(self.code(ev(text="yes, delete staging-logs", reply_to="req1"), logs),
+                      ("not-affirmative", "target-mismatch"))
+        self.assertEqual(ca.check_event(ev(text="yes, delete bucket-logs", reply_to="req1"), logs,
+                                        allowlist=ALLOW, now=NOW), "low")
+        for hard in (None, "patient-data"):
+            ds = pend(target="discharge-summary", step="send", question="Send discharge-summary to Dr Smith?",
+                      hard_line=hard)
+            self.assertEqual(self.code(ev(text="yes send discharge-summary to Dr Jones", reply_to="req1"), ds),
+                             "target-mismatch")
+            self.assertEqual(ca.check_event(ev(text="yes send discharge-summary to Dr Smith", reply_to="req1"), ds,
+                                            allowlist=ALLOW, now=NOW), "hard_line" if hard else "low")
+        print("[PROOF] check=r8 exact target, plain hard-line words, contrary words, look-alikes and recipient")
 
     def test_question_pr_mention_never_overrides_authoritative_target(self):
         p = pend(
