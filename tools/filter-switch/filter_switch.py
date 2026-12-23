@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Unified plain-English ON/OFF switch CLI for Josh's estate filters.
+
+Commands:
+  filters [status] [--json] [--local-only]
+  filters on <name> [--local-only] [--no-ledger]
+  filters off <name> [--confirm-hardline] [--local-only] [--no-ledger]
+  filters preset <josh-default|all-on|paperclip-off> [--confirm-hardline] [--local-only] [--no-ledger]
+
+Works both inside BigSimmo/ai-rules (tools/filter-switch/) and when installed
+standalone with sibling filter_switches.py. Zero third-party dependencies.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import pathlib
+import shlex
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def _load_filter_switches():
+    candidates = [
+        HERE / 'filter_switches.py',
+        HERE.parents[1] / 'shared-safety' / 'filter_switches.py' if len(HERE.parents) > 1 else HERE / 'filter_switches.py',
+    ]
+    for path in candidates:
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location('josh_filter_switches', str(path))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise RuntimeError('filter_switches.py not found next to filter_switch.py or in shared-safety/')
+
+
+FS = _load_filter_switches()
+DEFAULT_SWITCHES: dict[str, bool] = dict(FS.DEFAULT_SWITCHES)
+HARDLINE_SWITCHES: frozenset[str] = frozenset(FS.HARDLINE_SWITCHES)
+SWITCH_KEYS: tuple[str, ...] = tuple(DEFAULT_SWITCHES.keys())
+
+LABELS: dict[str, str] = {
+    'paperclip_privacy_filter': 'Paperclip privacy filter',
+    'paperclip_secret_filter': 'Paperclip secret filter',
+    'paperclip_upload_scan': 'Paperclip upload scan',
+    'memory_auto_capture': 'Memory auto-capture (non-WA-Health)',
+    'memory_patient_filter': 'Memory patient filter',
+    'documents_cloud_privacy_gate': 'Docs cloud privacy gate (keeps B3 local)',
+    'documents_unlabelled_strict': 'Docs unlabelled strict mode',
+    'documents_colab_filter': 'Docs Colab filter',
+    'mail_wa_health_draft_only': 'WA Health mail draft-only',
+    'outbound_secret_filter': 'Outbound secret filter',
+}
+
+ALIASES: dict[str, list[str]] = {
+    'paperclip': ['paperclip_privacy_filter'],
+    'paperclip-privacy': ['paperclip_privacy_filter'],
+    'paperclip-all': ['paperclip_privacy_filter', 'paperclip_secret_filter', 'paperclip_upload_scan'],
+    'paperclip-secrets': ['paperclip_secret_filter'],
+    'paperclip-uploads': ['paperclip_upload_scan'],
+    'memory-save': ['memory_auto_capture'],
+    'memory-filter': ['memory_patient_filter'],
+    'docs-cloud': ['documents_cloud_privacy_gate'],
+    'docs-strict': ['documents_unlabelled_strict'],
+    'docs-colab': ['documents_colab_filter'],
+    'wa-mail': ['mail_wa_health_draft_only'],
+    'outbound-secrets': ['outbound_secret_filter'],
+}
+
+PRIMARY_ALIAS: dict[str, str] = {
+    'paperclip_privacy_filter': 'paperclip',
+    'paperclip_secret_filter': 'paperclip-secrets',
+    'paperclip_upload_scan': 'paperclip-uploads',
+    'memory_auto_capture': 'memory-save',
+    'memory_patient_filter': 'memory-filter',
+    'documents_cloud_privacy_gate': 'docs-cloud',
+    'documents_unlabelled_strict': 'docs-strict',
+    'documents_colab_filter': 'docs-colab',
+    'mail_wa_health_draft_only': 'wa-mail',
+    'outbound_secret_filter': 'outbound-secrets',
+}
+
+DEFAULT_REMOTE_HOSTS: list[dict[str, str]] = [
+    {
+        'id': 'paperclip-vm',
+        'label': 'VM',
+        'env_host': 'JOSH_FILTERS_HOST_PAPERCLIP',
+        'host': 'paperclip-vm',
+        'path': '/etc/paperclip/filter-switches.json',
+    },
+    {
+        'id': 'hermes-cloud',
+        'label': 'Hermes',
+        'env_host': 'JOSH_FILTERS_HOST_HERMES',
+        'host': 'hermes-cloud',
+        'path': '/opt/data/filter-switches.json',
+    },
+    {
+        'id': 'openclaw-cloud',
+        'label': 'OpenClaw',
+        'env_host': 'JOSH_FILTERS_HOST_OPENCLAW',
+        'host': 'openclaw-cloud',
+        'path': '/data/.openclaw/filter-switches.json',
+    },
+]
+
+
+def resolve_target_keys(name: str) -> list[str]:
+    norm = name.strip().lower()
+    if norm in ALIASES:
+        return list(ALIASES[norm])
+    exact = norm.replace('-', '_')
+    if exact in DEFAULT_SWITCHES:
+        return [exact]
+    valid = ', '.join(sorted(ALIASES.keys()))
+    raise ValueError(f'Unknown filter switch {name!r}. Try one of: {valid}')
+
+
+def load_remote_hosts() -> list[dict[str, str]]:
+    hosts_file = pathlib.Path(
+        os.environ.get('JOSH_FILTERS_HOSTS_PATH')
+        or (pathlib.Path.home() / '.config' / 'josh-filters' / 'hosts.json')
+    )
+    overrides: dict[str, Any] = {}
+    if hosts_file.is_file():
+        try:
+            loaded = json.loads(hosts_file.read_text(encoding='utf-8-sig'))
+            if isinstance(loaded, dict):
+                overrides = loaded
+        except Exception:
+            overrides = {}
+
+    result: list[dict[str, str]] = []
+    for entry in DEFAULT_REMOTE_HOSTS:
+        item = dict(entry)
+        env_val = os.environ.get(item['env_host'], '').strip()
+        cfg = overrides.get(item['id'])
+        if isinstance(cfg, dict):
+            if isinstance(cfg.get('host'), str) and cfg['host'].strip():
+                item['host'] = cfg['host'].strip()
+            if isinstance(cfg.get('path'), str) and cfg['path'].strip():
+                item['path'] = cfg['path'].strip()
+            if isinstance(cfg.get('label'), str) and cfg['label'].strip():
+                item['label'] = cfg['label'].strip()
+        if env_val:
+            item['host'] = env_val
+        result.append(item)
+    return result
+
+
+def read_local_state(path: pathlib.Path) -> tuple[str, dict[str, bool] | None]:
+    if not path.is_file():
+        return 'MISSING', None
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8-sig'))
+        if not isinstance(raw, dict):
+            return 'INVALID', None
+        return 'OK', FS.normalize_switches(raw)
+    except Exception:
+        return 'INVALID', None
+
+
+def write_json_atomic(path: pathlib.Path, data: dict[str, bool]) -> None:
+    ordered = {k: bool(data.get(k, DEFAULT_SWITCHES[k])) for k in SWITCH_KEYS}
+    payload = json.dumps(ordered, indent=2) + '\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix='.switches-', suffix='.tmp', dir=str(path.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(payload)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _ssh_base(host: str) -> list[str]:
+    return [
+        'ssh',
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=4',
+        '-o', 'StrictHostKeyChecking=accept-new',
+        host,
+    ]
+
+
+def read_remote_state(host_cfg: dict[str, str]) -> tuple[str, dict[str, bool] | None]:
+    rpath = shlex.quote(host_cfg['path'])
+    cmd = _ssh_base(host_cfg['host']) + [f"cat {rpath} 2>/dev/null || echo '__MISSING__'"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=8, encoding='utf-8', errors='replace')
+    except (OSError, subprocess.TimeoutExpired):
+        return 'OFFLINE', None
+    if proc.returncode != 0:
+        return 'OFFLINE', None
+    out = proc.stdout.strip()
+    if not out or out == '__MISSING__':
+        return 'MISSING', None
+    try:
+        raw = json.loads(out)
+        if not isinstance(raw, dict):
+            return 'INVALID', None
+        return 'OK', FS.normalize_switches(raw)
+    except Exception:
+        return 'INVALID', None
+
+
+def sync_remote_state(host_cfg: dict[str, str], data: dict[str, bool]) -> tuple[str, str]:
+    ordered = {k: bool(data.get(k, DEFAULT_SWITCHES[k])) for k in SWITCH_KEYS}
+    payload = json.dumps(ordered, indent=2) + '\n'
+    rpath = host_cfg['path']
+    rdir = os.path.dirname(rpath).replace('\\', '/')
+    rtmp = f'{rpath}.tmp-filter-switch'
+    remote_cmd = (
+        f'mkdir -p {shlex.quote(rdir)} '
+        f'&& cat > {shlex.quote(rtmp)} '
+        f'&& chmod 644 {shlex.quote(rtmp)} '
+        f'&& mv -f {shlex.quote(rtmp)} {shlex.quote(rpath)} '
+        f'&& cat {shlex.quote(rpath)}'
+    )
+    cmd = _ssh_base(host_cfg['host']) + [remote_cmd]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            encoding='utf-8',
+            errors='replace',
+        )
+    except subprocess.TimeoutExpired:
+        return 'OFFLINE', 'timed out'
+    except OSError as exc:
+        return 'OFFLINE', str(exc)
+    if proc.returncode != 0:
+        stderr = (proc.stderr or '').strip().splitlines()
+        msg = stderr[0] if stderr else f'ssh exit {proc.returncode}'
+        if 'could not resolve' in msg.lower() or 'connection refused' in msg.lower() or 'timed out' in msg.lower() or 'no route' in msg.lower():
+            return 'OFFLINE', msg
+        return 'FAILED', msg
+    try:
+        readback = FS.normalize_switches(json.loads(proc.stdout.strip()))
+    except Exception:
+        return 'FAILED', 'readback JSON invalid'
+    if readback != ordered:
+        return 'FAILED', 'readback mismatch'
+    return 'SYNCED', 'verified'
+
+
+def log_to_estate_ledger(summary: str, target_path: pathlib.Path, change_detail: str) -> str | None:
+    ledger_script = pathlib.Path(
+        os.environ.get('JOSH_ESTATE_LEDGER_PATH')
+        or (pathlib.Path.home() / 'ai-rules' / 'ledger' / 'estate_ledger.py')
+    )
+    if not ledger_script.is_file():
+        return None
+    cmd = [
+        sys.executable,
+        '-B',
+        str(ledger_script),
+        'add',
+        '--component', 'pc-filter-switches',
+        '--kind', 'config',
+        '--summary', summary,
+        '--paths', str(target_path),
+        '--undo', 'filters preset josh-default (or toggle switch back)',
+        '--notes', change_detail,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, encoding='utf-8', errors='replace')
+    except Exception:
+        return None
+    if proc.returncode == 0:
+        out = proc.stdout.strip()
+        return out.splitlines()[-1] if out else 'logged'
+    return None
+
+
+def _fmt_val(state: str, data: dict[str, bool] | None, key: str) -> str:
+    if state == 'OK' and data is not None:
+        return 'ON' if data.get(key, False) else 'OFF'
+    return state
+
+
+def detect_drift(host_states: list[tuple[str, str, dict[str, bool] | None]]) -> list[str]:
+    drifted: list[str] = []
+    for key in SWITCH_KEYS:
+        vals = {data[key] for _label, st, data in host_states if st == 'OK' and data is not None}
+        if len(vals) > 1:
+            drifted.append(key)
+    return drifted
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    local_path = FS.default_switches_path()
+    local_state, local_data = read_local_state(local_path)
+    host_states: list[tuple[str, str, dict[str, bool] | None]] = [('PC', local_state, local_data)]
+    if not args.local_only:
+        for hcfg in load_remote_hosts():
+            st, data = read_remote_state(hcfg)
+            host_states.append((hcfg['label'], st, data))
+
+    drifted = detect_drift(host_states)
+    if args.json:
+        payload = {
+            'path': str(local_path),
+            'hosts': {
+                label: {'state': st, 'switches': data}
+                for label, st, data in host_states
+            },
+            'drift': drifted,
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    if local_state == 'MISSING':
+        print(f'Note: local switch file not created yet ({local_path}); showing safe defaults when read.')
+    if drifted:
+        print(f'DRIFT DETECTED on {len(drifted)} switch(es): ' + ', '.join(drifted))
+    else:
+        print('All reachable hosts are in sync.')
+
+    labels = [h[0] for h in host_states]
+    col_widths = [max(len(lbl), 7) for lbl in labels]
+    header = f'{"Filter":<39} {"Alias":<17} ' + ' '.join(f'{lbl:<{w}}' for lbl, w in zip(labels, col_widths)) + ' Notes'
+    print(header)
+    print('-' * len(header))
+    for key in SWITCH_KEYS:
+        note_parts: list[str] = []
+        if key in HARDLINE_SWITCHES:
+            note_parts.append('LOCKED')
+        if key in drifted:
+            note_parts.append('DRIFT')
+        cells = ' '.join(
+            f'{_fmt_val(st, data, key):<{w}}'
+            for (_lbl, st, data), w in zip(host_states, col_widths)
+        )
+        print(f'{LABELS[key]:<39} {PRIMARY_ALIAS[key]:<17} {cells} {" ".join(note_parts)}'.rstrip())
+    return 0
+
+
+def _apply_changes(
+    updates: dict[str, bool],
+    *,
+    confirm_hardline: bool,
+    local_only: bool,
+    no_ledger: bool,
+    action_label: str,
+) -> int:
+    blocked = [k for k, v in updates.items() if k in HARDLINE_SWITCHES and v is False]
+    if blocked and not confirm_hardline:
+        names = ', '.join(blocked)
+        print(
+            f'REFUSED: {names} is a hard-line protected safety rule.\n'
+            f'Re-run with --confirm-hardline only if Josh explicitly asked to turn it OFF.',
+            file=sys.stderr,
+        )
+        return 2
+
+    local_path = FS.default_switches_path()
+    _state, current = read_local_state(local_path)
+    next_data = dict(current if current is not None else DEFAULT_SWITCHES)
+    next_data.update({k: bool(v) for k, v in updates.items()})
+
+    write_json_atomic(local_path, next_data)
+    FS.clear_switches_cache()
+    readback_state, readback = read_local_state(local_path)
+    if readback_state != 'OK' or readback != next_data:
+        print(f'ERROR: local readback check failed for {local_path}', file=sys.stderr)
+        return 1
+
+    changed_desc = ', '.join(f'{k}={"ON" if v else "OFF"}' for k, v in updates.items())
+    print(f'PC: UPDATED ({local_path}) -> {changed_desc}')
+
+    receipts: list[str] = [f'PC=UPDATED']
+    exit_code = 0
+    if not local_only:
+        for hcfg in load_remote_hosts():
+            st, msg = sync_remote_state(hcfg, next_data)
+            print(f'{hcfg["label"]}: {st} ({msg})')
+            receipts.append(f'{hcfg["label"]}={st}')
+            if st == 'FAILED':
+                exit_code = 1
+
+    if not local_only and not no_ledger:
+        ledger_out = log_to_estate_ledger(
+            f'Filter switch {action_label}: {changed_desc}',
+            local_path,
+            '; '.join(receipts),
+        )
+        if ledger_out:
+            print(f'Ledger: {ledger_out}')
+
+    return exit_code
+
+
+def cmd_toggle(args: argparse.Namespace, value: bool) -> int:
+    try:
+        keys = resolve_target_keys(args.name)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    updates = {k: value for k in keys}
+    return _apply_changes(
+        updates,
+        confirm_hardline=bool(getattr(args, 'confirm_hardline', False)),
+        local_only=bool(args.local_only),
+        no_ledger=bool(args.no_ledger),
+        action_label=f'{"on" if value else "off"} {args.name}',
+    )
+
+
+def cmd_preset(args: argparse.Namespace) -> int:
+    preset = args.preset.strip().lower()
+    local_path = FS.default_switches_path()
+    _state, current = read_local_state(local_path)
+    if preset == 'josh-default':
+        updates = dict(DEFAULT_SWITCHES)
+    elif preset == 'all-on':
+        updates = {k: True for k in SWITCH_KEYS}
+    elif preset == 'paperclip-off':
+        updates = dict(current if current is not None else DEFAULT_SWITCHES)
+        updates['paperclip_privacy_filter'] = False
+        updates['paperclip_secret_filter'] = False
+        updates['paperclip_upload_scan'] = False
+    else:
+        print(f'Unknown preset {args.preset!r}. Choose: josh-default, all-on, paperclip-off', file=sys.stderr)
+        return 2
+
+    return _apply_changes(
+        updates,
+        confirm_hardline=bool(args.confirm_hardline),
+        local_only=bool(args.local_only),
+        no_ledger=bool(args.no_ledger),
+        action_label=f'preset {preset}',
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='filters',
+        description='Simple ON/OFF switch for all estate filters (memory, docs, Paperclip, outbound).',
+    )
+    parser.add_argument('--local-only', action='store_true', help='Only read/update local PC switches.json (no SSH or ledger).')
+    parser.add_argument('--json', action='store_true', help='Emit machine-readable JSON for status.')
+
+    sub = parser.add_subparsers(dest='command')
+
+    p_status = sub.add_parser('status', help='Show ON/OFF status across PC and cloud hosts.')
+    p_status.add_argument('--json', action='store_true', help='Emit machine-readable JSON.')
+    p_status.add_argument('--local-only', action='store_true', help='Check local PC only.')
+
+    p_on = sub.add_parser('on', help='Turn a filter switch (or alias) ON.')
+    p_on.add_argument('name', help='Switch key or alias (e.g. paperclip, memory-filter, docs-cloud).')
+    p_on.add_argument('--local-only', action='store_true')
+    p_on.add_argument('--no-ledger', action='store_true')
+
+    p_off = sub.add_parser('off', help='Turn a filter switch (or alias) OFF.')
+    p_off.add_argument('name', help='Switch key or alias.')
+    p_off.add_argument('--confirm-hardline', action='store_true', help='Required to disable protected hard-line rules.')
+    p_off.add_argument('--local-only', action='store_true')
+    p_off.add_argument('--no-ledger', action='store_true')
+
+    p_preset = sub.add_parser('preset', help='Apply a named preset (josh-default, all-on, paperclip-off).')
+    p_preset.add_argument('preset', choices=('josh-default', 'all-on', 'paperclip-off'))
+    p_preset.add_argument('--confirm-hardline', action='store_true')
+    p_preset.add_argument('--local-only', action='store_true')
+    p_preset.add_argument('--no-ledger', action='store_true')
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command is None or args.command == 'status':
+        return cmd_status(args)
+    if args.command == 'on':
+        return cmd_toggle(args, True)
+    if args.command == 'off':
+        return cmd_toggle(args, False)
+    if args.command == 'preset':
+        return cmd_preset(args)
+    parser.error(f'Unknown command: {args.command}')
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

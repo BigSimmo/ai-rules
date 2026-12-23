@@ -1,3 +1,4 @@
+import { isFilterEnabled } from './shared-safety/filter-switches.mjs';
 // Shared zero-dependency two-tier patient data filter (Phase A4, S1a-calibrated).
 // Canonical spec: ./sensitive-patterns.json (v2.0.0). Fails closed to embedded v2 spec
 // if the JSON file is missing or corrupt.
@@ -1027,7 +1028,14 @@ function normalizeTier(tier) {
   return 'store_send';
 }
 
-function evaluateText(text, tier, spec) {
+function resolveSwitchState(switchName) {
+  return {
+    patient: switchName ? isFilterEnabled(switchName) : true,
+    secret: isFilterEnabled('outbound_secret_filter'),
+  };
+}
+
+function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
   const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
@@ -1045,11 +1053,15 @@ function evaluateText(text, tier, spec) {
     };
   }
 
+  // Optional switchName lets callers gate patient-detail checks via filter-switches.json while keeping defaults unchanged.
+  const state = switchState ?? resolveSwitchState(switchName);
+  const patientCheckEnabled = state.patient;
+  const secretCheckEnabled = state.secret;
   // Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
   const legacyStoreSend = normalizedTier === 'store_send' && coreFilterStrict();
   const coreTier = normalizedTier !== 'read';
   let views = null; // built once, when a check below first needs it
-  if (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend)) {
+  if (patientCheckEnabled && (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend))) {
     // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
     // everything the read tier blocks, so it never allows what the read tier would refuse.
     const prox = [];
@@ -1082,7 +1094,7 @@ function evaluateText(text, tier, spec) {
   }
 
   // store_send keeps inheriting the read-tier name+UMRN check in both modes, so the shared filter never allows what main blocked.
-  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
+  const runRead = patientCheckEnabled && (normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier));
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
@@ -1117,14 +1129,14 @@ function evaluateText(text, tier, spec) {
     }
   }
 
-  if (coreTier) {
+  if (coreTier && secretCheckEnabled) {
     for (const [reason, found] of Object.entries(findCoreSpans(text))) {
       reasons.push(reason);
       pushAll(spans, found);
     }
   }
 
-  if (legacyStoreSend) {
+  if (patientCheckEnabled && legacyStoreSend) {
     for (const pat of c.patterns) {
       if (pat.keywordRe && !pat.keywordRe.test(text)) continue;
       const found = findSpans(pat.re, text);
@@ -1156,11 +1168,11 @@ function evaluateText(text, tier, spec) {
   };
 }
 
-export function checkPatientData(text, { tier = 'store_send', spec, sourcePath } = {}) {
+export function checkPatientData(text, { tier = 'store_send', spec, sourcePath, switchName, switchState } = {}) {
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const normalizedTier = normalizeTier(tier);
   const fixture = normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec);
-  const res = evaluateText(fixture ? '' : text, normalizedTier, resolvedSpec);
+  const res = evaluateText(fixture ? '' : text, normalizedTier, resolvedSpec, { switchName, switchState });
   return {
     blocked: res.blocked,
     tier: res.tier,
@@ -1188,12 +1200,12 @@ function mergeSpans(spans) {
 
 export function redactPatientData(
   text,
-  { tier = 'store_send', spec, replacement = '[PATIENT_REDACTED]' } = {},
+  { tier = 'store_send', spec, replacement = '[PATIENT_REDACTED]', switchName, switchState } = {},
 ) {
   if (typeof text !== 'string' || !text) {
     return { text: typeof text === 'string' ? text : '', redacted: false, reasons: [] };
   }
-  const res = evaluateText(text, tier, spec);
+  const res = evaluateText(text, tier, spec, { switchName, switchState });
   if (!res.blocked || !res.spans.length) {
     return { text, redacted: false, reasons: [] };
   }
@@ -1280,14 +1292,15 @@ function* chunkProjection(parts) {
   if (buf) yield buf;
 }
 
-export function checkObjectPatientData(value, { tier = 'store_send', spec, sourcePath } = {}) {
+export function checkObjectPatientData(value, { tier = 'store_send', spec, sourcePath, switchName, switchState } = {}) {
   const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = new Set();
+  const state = switchState ?? resolveSwitchState(switchName);
 
   if (typeof value === 'string' || (normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec))) {
-    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath });
+    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath, switchName });
   }
 
   const leaves = [];
@@ -1295,18 +1308,18 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec, sourc
   collectStrings(value, leaves, siblingGroups, new Set(), 0);
 
   for (const leaf of leaves) {
-    const res = evaluateText(leaf, normalizedTier, resolvedSpec);
+    const res = evaluateText(leaf, normalizedTier, resolvedSpec, { switchState: state });
     for (const r of res.reasons) reasons.add(r);
   }
   for (const group of siblingGroups) {
     for (const chunk of chunkProjection(group)) {
-      const res = evaluateText(chunk, normalizedTier, resolvedSpec);
+      const res = evaluateText(chunk, normalizedTier, resolvedSpec, { switchState: state });
       for (const r of res.reasons) reasons.add(r);
     }
   }
   if (leaves.length > 1) {
     for (const chunk of chunkProjection(leaves)) {
-      const res = evaluateText(chunk, normalizedTier, resolvedSpec);
+      const res = evaluateText(chunk, normalizedTier, resolvedSpec, { switchState: state });
       for (const r of res.reasons) reasons.add(r);
     }
   }
@@ -1372,8 +1385,9 @@ function maskIdentifiers(text, c, replacement) {
  * - changed=true, blocked=false: `value` is the input with the name and number masked; send that instead.
  * - blocked=true: masking could not clear it; refuse the call.
  */
-export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK, maskCore = false } = {}) {
-  const first = checkObjectPatientData(value, { tier, spec });
+export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK, maskCore = false, switchName, switchState } = {}) {
+  const state = switchState ?? resolveSwitchState(switchName);
+  const first = checkObjectPatientData(value, { tier, spec, switchState: state });
   if (!first.blocked) return { value, changed: false, blocked: false, reasons: [] };
   // Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
   // maskCore (internal routes, Josh 19 Dec 2026 20:10 AWST: mask and pass) masks those too; the default still refuses.
@@ -1381,8 +1395,8 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   // Pass 1: mask the matched name and number inside each text field.
-  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement }).text);
-  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement, switchState: state }).text);
+  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec, switchState: state });
   if (res.blocked) {
     // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the
     // numbers, and any field that holds the name outright. A name left in free text with no number beside it is
@@ -1390,7 +1404,7 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
     out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}/.test(s)) || (NAME_KEY_RE.test(key) && s.trim())
       ? replacement
       : maskIdentifiers(s, c, replacement));
-    res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+    res = checkObjectPatientData(out, { tier, spec: resolvedSpec, switchState: state });
   }
   return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };
 }

@@ -8,4 +8,14 @@ export {
   readEstop,
 } from './estop-client.mjs';
 export { bearerMatches, parseBearer, tokensEqual } from './bearer.mjs';
+export {
+  DEFAULT_SWITCHES,
+  HARDLINE_SWITCHES,
+  SWITCH_CACHE_MAX_MS,
+  clearSwitchesCache,
+  defaultSwitchesPath,
+  isFilterEnabled,
+  isHardlineSwitch,
+  readSwitches,
+} from './filter-switches.mjs';
 export * from './patient-filter.mjs';
