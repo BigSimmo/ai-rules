@@ -11,7 +11,7 @@ Josh asked (23 Dec 2026) that every agent gets the benefit of prompt caching "ac
 3. **Keep the conversation's settings still.** Within one conversation, do not change the model, the tool list, the system prompt, reasoning effort or thinking settings unless the task needs it. Each change throws away the cache. Where the provider has an in-conversation way to change these, use it (see the per-provider notes).
 4. **Append, never rewrite.** Add new turns to the end. Do not edit, reorder or delete earlier turns, and do not inject a reminder and then remove it next turn. Compaction or summarising resets the cache, so do it rarely and at natural pauses (§2a "Long sessions").
 5. **One conversation, one cache key.** Where the provider takes a routing key (OpenAI `prompt_cache_key`, OpenRouter `session_id` or `x-session-id`, xAI `x-grok-conv-id`), send one stable value per conversation or per recurring job. Derive it from the conversation, never from the request or the clock, so cron fires of one job share it and unrelated chats do not.
-6. **Side calls reuse the parent's prefix.** A summary, sub-agent, reviewer or retry that should hit the parent's cache must copy the parent's model, tools and system prompt exactly and add its own text at the end.
+6. **Side calls reuse the parent's prefix.** A summary, sub-agent, reviewer or retry that should hit the parent's cache must copy the parent's model, tools and system prompt exactly and add its own text at the end. An independent reviewer keeps its own context and never inherits the author's conversation.
 7. **Don't pay for caches nobody reads.** A one-shot request with no follow-up should not carry a paid cache write marker (Anthropic writes cost more than normal input). Short prompts below the provider's minimum never cache, so don't pad them.
 8. **Measure before you claim.** Check the provider's cached-token field (below) on two back-to-back requests. If reads stay at zero, diff the two request bodies and find the first byte that differs. Report savings as unknown unless measured (§2a "Honesty").
 
@@ -28,9 +28,9 @@ Josh asked (23 Dec 2026) that every agent gets the benefit of prompt caching "ac
 - Claude Code caches on its own. Use `/usage` to see the hit rate.
 
 ### OpenAI (API, Codex, ChatGPT backend)
-- Caching is automatic for prompts of at least 1,024 tokens. No marker needed.
+- Caching is automatic. No marker needed. The minimum is 1,024 tokens on GPT-5.6 and later. For earlier models OpenAI says it varies with request settings.
 - GPT-5.6 and later: optional explicit breakpoints (up to 4). Lifetime through `prompt_cache_options.ttl`: `"30m"` (default) or `"12h"`. Writes cost 1.25x (30 minutes) or 2.5x (12 hours), reads 0.1x (0.05x on several GPT-6.x models).
-- Earlier models: `prompt_cache_retention` `in_memory` or `24h`, no write charge.
+- Earlier models: `prompt_cache_retention` `in_memory` or `24h` (GPT-5.5 and GPT-5.5 Pro accept only `24h`), no write charge.
 - `prompt_cache_key`: send one stable key per conversation (rule 5). Keep each key under about 15 requests a minute, or spread busy traffic across several fixed keys.
 - **GPT-6.2 and later on the Responses API:** top-level `instructions` are placed after `input` and billed at the full uncached rate on every request. Put reusable instructions in the first `developer` message at the start of `input` instead, and keep `instructions` for one-off guidance.
 - Change reasoning effort on GPT-6 and later by appending a `configuration_update` input item. Leave the top-level `reasoning.effort` as it was.
@@ -44,14 +44,14 @@ Josh asked (23 Dec 2026) that every agent gets the benefit of prompt caching "ac
 
 ### OpenRouter
 - Passes each provider's caching through. Anthropic, Gemini explicit and Qwen need `cache_control` markers. OpenAI, Grok, Moonshot, DeepSeek and Gemini implicit cache automatically.
-- Send a stable `session_id` (body) or `x-session-id` (header) per conversation. Without one, OpenRouter falls back to `prompt_cache_key`, then to a hash of the first messages. It pins the same provider for 10 minutes after the last success so the cache stays warm. A manual `provider.order` overrides this.
+- Send a stable `session_id` (body) or `x-session-id` (header) per conversation. Without one, OpenRouter falls back to `prompt_cache_key`, then to a hash of the first messages. It keeps the same provider for the session so the cache stays warm. The session ends after 60 minutes with no requests, and each successful request resets that timer. A manual `provider.order` overrides this.
 - `openrouter/auto` may pick a different model on a later turn, which loses the cache. Prefer a fixed model for long chats.
 - Check: `usage.prompt_tokens_details.cached_tokens`, `cache_write_tokens` and `cache_discount`.
 
 ### Others
-- xAI (Grok): automatic. Send `prompt_cache_key` in the body and `x-grok-conv-id` per conversation.
+- xAI (Grok): automatic. Send one per conversation: `prompt_cache_key` in the body or the `x-grok-conv-id` header. They do the same job, and the key wins if both are sent.
 - DeepSeek, Moonshot: automatic.
-- MiniMax M3: automatic prefix caching, so explicit markers are wasted.
+- MiniMax: its own API caches prefixes automatically. Its Anthropic-compatible endpoint uses explicit `cache_control` markers with paid writes (documented for the M2.x models). Whether M3 follows the same pattern was not confirmed on 23 Dec 2026, so keep markers on the Anthropic-compatible route.
 
 ## Where the agents stand (23 Dec 2026 check)
 
