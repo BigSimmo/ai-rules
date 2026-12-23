@@ -1,6 +1,6 @@
 ---
 name: colab-offload
-description: "Quick start for sending heavy compute (OCR, embeddings, index rebuilds, big batch jobs) to a Colab GPU from Josh's PC with colab.cmd, verified end to end, with output and cleanup rules. Use when a job would be meaningfully faster on a GPU than locally."
+description: "Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up."
 metadata:
   owner: ai-rules
   version: "1.0.1"
