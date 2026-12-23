@@ -1154,17 +1154,22 @@ _DOSE_BEFORE_RE = re.compile(
     r'(?:(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)[ \t]+)*\Z', re.I)
 
 
+_TITLE_CASE_START_RE = re.compile(r'[A-Z][a-z]')
+_SPAN_WORD_RE = re.compile(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*")
+
+
 def _medicine_flags(text: str, offset: int, words: list[re.Match[str]]) -> list[bool]:
     flags: list[bool] = []
     for i, m in enumerate(words):
         word, at = m.group(0), offset + m.start()
-        before = text[max(0, at - 40):at]
+        # The 40 characters before the word are read only for a unit or route word (speed: most words are neither).
         flags.append(
             _is_medicine_word(word)
             or (_PRODUCT_WORD_RE.fullmatch(word) is not None and i > 0 and flags[i - 1])
-            or (_DOSE_UNIT_WORD_RE.fullmatch(word) is not None and _SHORT_FIGURE_BEFORE_RE.search(before) is not None)
-            or (_DOSE_ROUTE_WORD_RE.fullmatch(word) is not None and not re.match(r'[A-Z][a-z]', word)
-                and _DOSE_BEFORE_RE.search(before) is not None)
+            or (_DOSE_UNIT_WORD_RE.fullmatch(word) is not None
+                and _SHORT_FIGURE_BEFORE_RE.search(text[max(0, at - 40):at]) is not None)
+            or (_DOSE_ROUTE_WORD_RE.fullmatch(word) is not None and not _TITLE_CASE_START_RE.match(word)
+                and _DOSE_BEFORE_RE.search(text[max(0, at - 40):at]) is not None)
         )
     return flags
 
@@ -1172,7 +1177,7 @@ def _medicine_flags(text: str, offset: int, words: list[re.Match[str]]) -> list[
 def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for start, end in spans:
-        words = list(re.finditer(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*", text[start:end]))
+        words = list(_SPAN_WORD_RE.finditer(text[start:end]))
         medicine = _medicine_flags(text, start, words)
         if not any(medicine):
             out.append((start, end))
@@ -1279,11 +1284,19 @@ def _evaluate_text(
     # Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
     legacy_store_send = normalized_tier == 'store_send' and core_filter_strict()
     core_tier = normalized_tier != 'read'
+    # The normalised views depend only on the text, so both checks below share one copy (speed, 23 Dec 2026).
+    views_cache: list[list[tuple[str, list[int] | None]]] = []
+
+    def views() -> list[tuple[str, list[int] | None]]:
+        if not views_cache:
+            views_cache.append(_paperclip_views(text))
+        return views_cache[0]
+
     if patient_check_enabled and (normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send)):
         # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
         # everything the read tier blocks, so it never allows what the read tier would refuse.
         prox: list[tuple[int, int]] = []
-        for view_text, index_map in _paperclip_views(text):
+        for view_text, index_map in views():
             umrn_spans = _find_spans(c['umrn_re'], view_text) + _find_spans(c['labelled_umrn_re'], view_text)
             if not umrn_spans:
                 continue
@@ -1319,7 +1332,7 @@ def _evaluate_text(
                 # A bare letter+7-digit id counts only with an upper-case start (lower-case hex such as a short git
                 # commit id is not a UMRN); a labelled UMRN/MRN/URN counts in any case. The Paperclip tier's
                 # normalised views (underscores, letter-hyphen joins, zero-width characters) are checked too.
-                for view_text, index_map in _paperclip_views(text):
+                for view_text, index_map in views():
                     view_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]].isupper()]
                     view_umrns += _find_spans(c['labelled_umrn_re'], view_text)
                     if not view_umrns:
