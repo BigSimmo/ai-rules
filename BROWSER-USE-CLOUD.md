@@ -49,7 +49,7 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | `metadata` | none | `{"agent": "<agent name>", "task": "<a few plain words>"}` | Josh sees in the dashboard which agent started each browser and why, so he can stop the right one. The task words never carry a name, patient or clinical detail, or WA Health material. |
 | `enableRecording` | `false` | leave `false` | A recording of a signed-in page is a copy of what was on screen. |
 | `allowResizing` | `false` | `true` only when Josh wants the phone view | Resizing makes the browser easier for sites to spot as automated. |
-| `networkPolicyId` | none | the sensitive-site block policy, once Josh has approved creating it; until then not set | The policy blocks WA Health, bank, government, webmail and 1Password sites on the service itself, so cloud agents are covered where the PC guards do not reach. |
+| `networkPolicyId` | none | `sensitive-site-block` (live, enforced by default in `bu_session.py` and `bu_mcp_wrapper.py`; `--no-network-policy` refused) | Verified 23 Dec 2026 via read-only Browser Use API: `sensitive-site-block` (version 2, `defaultAction: allow`, 40 blocked domains, 0 allow exceptions) contains all 27 `JOSA-438` approved domains including `icloud.com` (public health info sites such as TGA/PBS/Healthdirect are not blocked). A separate unused `josh-hard-lines-blocklist` policy (24 domains) exists from `bu_v4_extras.py` and is missing 8 of the 27 approved domains; tracked separately in `agent-estate`. |
 
 A client that cannot set one of these fields (for example a hosted runner without `browserSettings`) says so in
 its report, and does not start a browser on `josh-shared` until it can set `profileId`.

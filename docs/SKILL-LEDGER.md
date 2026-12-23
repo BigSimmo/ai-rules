@@ -98,7 +98,7 @@ sets the fields without hand-editing YAML. Say how it was checked, honestly:
   Paths on the PC or cloud hosts are not checked.
 - `ran on a test task in <agent>`: the skill was actually invoked and worked.
 
-The 23 delivered skills were stamped at the first level on 14 Dec 2026.
+31 skills are currently tracked in `skills-contract.json` (23 were originally stamped at the first level on 14 Dec 2026).
 
 ## Daily scan
 
@@ -129,8 +129,7 @@ skills, and Claude Code can edit skill files. Those stay local until promoted:
    `scripts/generate-skills-index.py`, and open a PR. CI runs the gate.
 4. **Merge:** keep the independent skill review in step 2. Once required checks
    pass and all review threads are resolved, follow the repository's merge rules.
-   A skill that changes a guard follows [Lane 2](../RULES-ROLLOUT.md#three-lane-approval-model):
-   the same independent `REVIEW: APPROVE <sha>`; weakening a hard line is not allowed.
+   A skill that could harm a patient, expose patient data/keys, or weaken a safeguard needs independent review under the [Agent contract](../AGENT-CONTRACT.md#rules) (two rounds max; weakening a hard line is not allowed).
    Hermes Cloud skill activation needs no Josh step.
 5. **Verify:** after `sync.sh` delivers it, run it once on a test task in at
    least one agent and set `last-verified`.

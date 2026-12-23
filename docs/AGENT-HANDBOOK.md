@@ -47,8 +47,10 @@ Crosswalk is retired. Josh stopped using it on 15 Dec 2026, and the relay and Op
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | No replacement wake route documented | Check acceptance and the result separately. A delivered offer can expire before pickup. A later success on 19 Dec 2026 confirmed pickup for that run only. |
-| Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Active (`idle`/`ready` in Paperclip) |
-| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`). Grok CLI is a separate interactive local client | Headless Paperclip seat paused. No replacement wake route documented | Do not assign headless Paperclip runs while paused |
+| Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Full worker on demand (check live Paperclip state for transient error/exit-75 holds) |
+| Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`). Grok CLI is a separate interactive local client | Headless Paperclip seat paused. No replacement wake route documented | Do not assign headless Paperclip runs while paused (check live Paperclip state) |
+| Claude Duet (`claude-duet`) | Cloud worker | Claude cloud | Paperclip cloud/connector | Included in live 12-agent Paperclip org roster |
+| Summarizer (`summarizer`) | Summary helper | Cloud | Paperclip (paused) | Paused pending owner review; do not assign or resume without Josh |
 | Unified Notion Agent (`Josh Command`) | Documentation | Notion Cloud | Interactive access | Keep tasks and agent requests in Paperclip. Preserve the existing holds on legacy custom agents. |
 
 Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
@@ -67,7 +69,7 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
 | Production and git | Agents may deploy and write to production (Josh, 19 Dec 2026; never push main directly, main changes only through PRs, Josh 19 Dec 09:44), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. The guard code matches this since PR 580 (`HARDSTOPS_STRICT=1` restores the old asks); irreversible infra deletes (any SQL DROP/TRUNCATE, DELETE with no WHERE, deleting a service, volume, project or repo), stopping the gateway, public repo creation and mutating gcloud still ask. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
 | Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
-| Irreversible deletes | Keep everything saved in Google Drive. Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*`, `drive-write-guard.mjs` |
+| Irreversible deletes | Keep everything saved in Google Drive (agents may move files they made to the Drive Bin, 21 Dec 2026). Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*`, `drive-write-guard.mjs` |
 | Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
 | Emergency stop | Any agent may set ESTOP; only Josh clears it. | `emergency_stop_holds.py`, Paperclip lease sidecar, OpenClaw ESTOP plugin |
 | Clinical sign-off | Only Josh. Agents never mark clinical review as done. | Rules; Paperclip `clinical` label (planned) |
@@ -153,7 +155,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 
 ### Core facts (from `core-facts.md`)
 
-Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
+Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
 
 - Git: merge green PRs once threads are resolved; outside review only for serious-harm risks, two at most (Agent contract, 22 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
@@ -214,6 +216,8 @@ Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - Dot (`dot`, ChatGPT): Worker through its own PC door and gateway mail (runs on ChatGPT + PC door; woken by No replacement wake route documented)
 - Antigravity (`antigravity`): Engineer / IDE & CLI worker (runs on Josh's PC; woken by PC worker)
 - Grok Bot (`grokbot`): Research & triage (runs on Cloud (`grokbot-box`). Grok CLI is a separate interactive local client; woken by Headless Paperclip seat paused. No replacement wake route documented)
+- Claude Duet (`claude-duet`): Cloud worker (runs on Claude cloud; woken by Paperclip cloud/connector)
+- Summarizer (`summarizer`): Summary helper (runs on Cloud; woken by Paperclip (paused))
 - Unified Notion Agent (`Josh Command`): Documentation (runs on Notion Cloud; woken by Interactive access)
 
 ### How to get rules and memory

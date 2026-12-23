@@ -44,3 +44,6 @@ memory-recall-report.json
 # memory-retire plans hold memory text and the retire log: local only
 memory/plans/
 memory/retire-log.jsonl
+
+# Local git worktrees created under repo root
+.worktrees/
