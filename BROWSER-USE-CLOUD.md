@@ -22,6 +22,8 @@ logs, memory, PRs, posts or other agents.
 
 ## How a session works (all agents)
 
+The legacy Browser Use window launcher is retired. It omitted the required network policy and Australian proxy and enforced the retired weekly cap. Use only a supported Browser Use runner that sends the approved profile, network policy and proxy. On Hermes Cloud, use `run_cloud.py`. If the runner cannot send all three, do not start the browser.
+
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
 2. Pick the profile first: `josh-shared` (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`) for signed-in work, and
    `ephemeral-clean` (`e2c444f5-c18e-4d94-9808-97246d0812fa`, no saved sign-ins) for any untrusted public page;
@@ -51,8 +53,7 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | `allowResizing` | `false` | `true` only when Josh wants the phone view | Resizing makes the browser easier for sites to spot as automated. |
 | `networkPolicyId` | none | `sensitive-site-block` (live, enforced by default in `bu_session.py` and `bu_mcp_wrapper.py`; `--no-network-policy` refused) | Verified 23 Dec 2026 via read-only Browser Use API: `sensitive-site-block` (version 2, `defaultAction: allow`, 40 blocked domains, 0 allow exceptions) contains all 27 `JOSA-438` approved domains including `icloud.com` (public health info sites such as TGA/PBS/Healthdirect are not blocked). A separate unused `josh-hard-lines-blocklist` policy (24 domains) exists from `bu_v4_extras.py` and is missing 8 of the 27 approved domains; tracked separately in `agent-estate`. |
 
-A client that cannot set one of these fields (for example a hosted runner without `browserSettings`) says so in
-its report, and does not start a browser on `josh-shared` until it can set `profileId`.
+If a client cannot set a required field, report what is missing. Do not start a browser without the approved profile, network policy and proxy.
 
 ## How Josh sees and controls the browsers
 
