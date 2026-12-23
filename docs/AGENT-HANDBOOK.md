@@ -186,6 +186,7 @@ Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - `browser-use-cloud` (shared-core): Run Browser Use Cloud (josh-shared) with 1Password auth and phone-friendly handover across local/cloud agents.
 - `clinical-rag` (shared-core): Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 - `cloud-coder` (shared-core): Run on-demand Google Cloud Run Jobs on 'turn cloud on', 'use cloud', or 'Google Cloud max'.
+- `cloud-gpu` (shared-core): Run $0-idle Google Cloud Run L4 GPUs (3 Singapore slots) or Colab Enterprise on 'turn cloud GPU on' / 'use cloud GPU'.
 - `colab-offload` (shared-core): Quick start for sending heavy compute (OCR, embeddings, index rebuilds, big batch jobs) to a Colab GPU from Josh's PC with colab.cmd, verified end to end, with output and cleanup rules. Use when a job would be meaningfully faster on a GPU than locally.
 - `colab-operator` (shared-core): Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab.
 - `confirm-with-josh-on-phone` (josh-ops): Send Josh a phone-safe confirmation or takeover link via Cloudflare Access (never bare localhost or *.ts.net).
