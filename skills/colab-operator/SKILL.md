@@ -3,22 +3,22 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.1.0"
+  version: "2.0.1"
   last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
 ---
 
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Privacy boundary (Josh, 22 Dec 2026 22:51 AWST: "Colab can have ALL content"; replaces his 16 Dec limits; full text in global rules §1):** Josh's own private Colab may take **all content, original documents in full and unmasked**, patient, WA Health, work-mail and every library bucket (`BUCKET_1`-`BUCKET_3`, any `phi_flags`) included, with no yes for each run. **Never:** share a notebook or file or make one public; use anyone else's account; save patient or private content in `AI-Agent-Storage` or `Colab-Notebooks` (a second account can open them); or send secrets or credentials (`D:\secrets`, API keys, DPAPI tokens), which stay in 1Password or on the PC. Upload private files to the session, and delete uploads and outputs from Colab when the run ends. Results going to chat, Supermemory, GitHub or any other service keep those services' own rules. The live filter (`colab_privacy_guard.py`) and the cloud route still refuse some of this: if one refuses, report it to Josh and don't work around it.
+> **Clinical & Colab library boundary (updated Josh, 23 Dec 2026 16:25/16:44 AWST):** **ANY clinical library document (`BUCKET_1`, `BUCKET_2`, `BUCKET_3`, including nonzero or unknown `phi_flags`)** may go to Josh's own Google Colab account with **no filter and no per-run approval** (open datasets, synthetic data, Python stats/charts, and ML/GPU prototyping included). **Raw WA Health patient emails (`Outlook` mail) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never change the library's own text on disk.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
-Delegate **automatically without asking Josh first** whenever a task fits any of these, whatever its content (secrets excepted):
+Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data or any clinical library document (`B1+B2+B3`, Josh 23 Dec 2026) AND fits any of:
 1. **GPU/TPU workloads:** All GPU workloads run on Google Colab GPUs — never Josh's local laptop RTX 3050 Ti (force CPU-only for local serving/evals/tests). Offload PyTorch/CUDA, Transformers, embeddings/rerankers, Whisper, OCR/VLM vision models, fine-tuning, or neural inference.
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-Tell Josh in a line or two when Colab could help a task, with any catch (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, (not private library documents) do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**
@@ -26,7 +26,7 @@ Tell Josh in a line or two when Colab could help a task, with any catch (Josh, 2
    - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
 2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
    - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
-   - For now the endpoint accepts only inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
+   - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
 3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
    - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
    - Automatically translates Windows drive paths (`C:\...`, `D:\...`) to `/mnt/<drive>/...`.

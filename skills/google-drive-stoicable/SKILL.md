@@ -77,7 +77,7 @@ Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agen
 
 ## 5. Colab 30 TB Exception & Hard Safety Rules
 
-1. **Colab 30 TB exception (never patient or private content: both places are open to a second account; global rules §1):** Save finished notebooks (`Colab-Notebooks`) and public/synthetic exports (`Research-Exports`) to `josh@stoicable.com` (`colab_headless_mcp.py` falls back to `drive-store put --category notebooks` when `gdrive` is absent from PATH). Keep bulky training datasets, GGUF models, and native Colab VM `drive.mount()` on `examinedlearning@gmail.com`'s 30 TB Drive (`Colab Notebooks`, `1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`, `AGY_ACCOUNT=examinedlearning@gmail.com`).
+1. **Colab 30 TB exception:** Save finished notebooks (`Colab-Notebooks`) and public/synthetic exports (`Research-Exports`) to `josh@stoicable.com` (`colab_headless_mcp.py` falls back to `drive-store put --category notebooks` when `gdrive` is absent from PATH). Keep bulky training datasets, GGUF models, and native Colab VM `drive.mount()` on `examinedlearning@gmail.com`'s 30 TB Drive (`Colab Notebooks`, `1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`, `AGY_ACCOUNT=examinedlearning@gmail.com`).
 2. **Save to Google Drive.** OneDrive is available for reading and use within the relevant access boundaries.
 3. **Keep every file saved in Google Drive.** Never delete, trash or empty the trash. Public sharing still requires explicit approval.
 4. **Email, clinical & project boundaries:** Never route WA Health mail through `Emails` or `AI-Agent-Storage`. Keep `PsychSift`, `Ward-Flow-Synthetic` (synthetic-only), and `Caring-Contacts` strictly separate. Never save secrets, `.env`, keys, tokens, raw DB dumps, or browser profiles.
