@@ -210,11 +210,13 @@ class PrivacyTests(unittest.TestCase):
                 m.handle_pre_invocation(dict(flagged, private=True))
                 m.handle_pre_invocation(dict(retry, lastUserInput=SOP))
                 m.handle_session_start(retry, client)
-                m.handle_stop(dict(retry, transcriptPath=str(self.write_transcript(client))), client)
                 with patch.dict(os.environ, {'SUPERMEMORY_HOOK_CLIENT': client}):
                     tool = m.handle_pre_tool(dict(retry, tool_name='mcp__supermemory__search_memory', tool_input={'query': SOP}))
+                m.handle_stop(dict(retry, transcriptPath=str(self.write_transcript(client))), client)
                 self.assertFalse(self.requests)
                 self.assertEqual(tool['decision'], 'deny')
+                # Josh, 24 Dec 2026: the flag covers only its own batch, so the session is not private afterwards.
+                self.assertFalse(m.temporary(retry, client))
         self.assert_sop(client)
 
     def test_mail_retry_across_aliases_is_blocked_but_confirmed_clean_turn_works(self):
@@ -633,13 +635,14 @@ class PrivacyTests(unittest.TestCase):
                 self.assertFalse(self.module.temporary(self.payload(client), client))
                 self.assertFalse(self.requests)
 
-    def test_mail_screening_still_applies_to_non_user_envelopes(self):
+    def test_mail_wording_in_non_user_envelope_no_longer_holds(self):
+        # Josh, 24 Dec 2026 (ai-rules 841): wording alone in an event envelope no longer holds the session.
         client = 'antigravity'
         self.module.handle_pre_invocation(self.payload(client, message={
             'role': 'assistant', 'content': 'Synthetic patient mail fixture.'}))
         self.stop(client, self.write_transcript(client))
-        self.assertFalse(self.requests)
-        self.assertTrue(self.module.load_state(SESSION, self.state_dir(client)).get('mailTextPending'))
+        self.assertEqual(len(self.documents()), 1)
+        self.assertFalse(self.module.load_state(SESSION, self.state_dir(client)).get('mailTextPending'))
 
     def test_mail_hold_during_recall_survives_older_search(self):
         client = 'antigravity'
@@ -700,10 +703,10 @@ class PrivacyTests(unittest.TestCase):
                 self.assertFalse(self.module.state_path_for(SESSION, self.state_dir(client)).exists())
         self.prompt(client, SOP, private=True)
         self.module.handle_pre_invocation(dict(child, lastUserInput=SOP))
-        self.stop(client, path)
-        self.assertFalse(self.requests)
         tool = dict(child, tool_name='mcp__supermemory__search', tool_input={'query': SOP})
         self.assertEqual(self.module.handle_pre_tool(tool)['decision'], 'deny')
+        self.stop(client, path)
+        self.assertFalse(self.requests)
 
     def test_explicit_user_fields_and_structured_text(self):
         for client in ('grok', 'antigravity'):
@@ -816,6 +819,77 @@ class PrivacyTests(unittest.TestCase):
         self.stop('antigravity', self.write_transcript('antigravity'))
         self.assertEqual(len(self.requests), 0)
 
+    def _two_turn_rows(self, client, first_user, first_reply, second_user, second_reply):
+        if client == 'grok':
+            return [
+                {'type': 'user', 'prompt_index': 0, 'content': first_user},
+                {'type': 'assistant', 'content': first_reply},
+                {'type': 'user', 'prompt_index': 1, 'content': second_user},
+                {'type': 'assistant', 'content': second_reply},
+            ]
+        return [
+            {'type': 'USER_INPUT', 'step_index': 0, 'content': first_user},
+            {'type': 'PLANNER_RESPONSE', 'step_index': 1, 'source': 'MODEL', 'content': first_reply},
+            {'type': 'USER_INPUT', 'step_index': 2, 'content': second_user},
+            {'type': 'PLANNER_RESPONSE', 'step_index': 3, 'source': 'MODEL', 'content': second_reply},
+        ]
+
+    def test_private_tag_skips_only_its_turn(self):
+        # Josh, 24 Dec 2026 ("much less sensitive"): a <private> tag no longer stops the whole session.
+        for client in ('grok', 'antigravity'):
+            with self.subTest(client=client):
+                self.requests.clear()
+                path = self.root / (client + '.jsonl')
+                rows = self._two_turn_rows(client, '<private>Synthetic local-only note.</private> Please keep that aside.',
+                                           'PRIVATE-TURN-REPLY', SOP, REPLY)
+                path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+                self.stop(client, path)
+                docs = self.documents()
+                self.assertEqual(len(docs), 1)
+                self.assertIn(SOP, docs[0])
+                self.assertNotIn('PRIVATE-TURN-REPLY', docs[0])
+                self.assertNotIn('local-only', docs[0])
+                self.assertFalse(self.module.temporary(self.payload(client), client))
+
+    def test_temporary_flag_skips_its_batch_then_saving_resumes(self):
+        # Josh, 24 Dec 2026: a temporary flag drops the batch it arrives with, unsaved; later turns save as normal.
+        for client in ('grok', 'antigravity'):
+            with self.subTest(client=client):
+                self.requests.clear()
+                self.prompt(client, 'Flagged synthetic question.', temporary=True)
+                path = self.root / (client + '.jsonl')
+                first = self._two_turn_rows(client, 'Flagged synthetic question.', 'FLAGGED-REPLY', SOP, REPLY)[:2]
+                path.write_text(''.join(json.dumps(r) + '\n' for r in first), encoding='utf-8')
+                self.stop(client, path)
+                self.assertFalse(self.documents())
+                rows = self._two_turn_rows(client, 'Flagged synthetic question.', 'FLAGGED-REPLY', SOP, REPLY)
+                path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+                self.prompt(client, SOP)
+                self.stop(client, path)
+                docs = self.documents()
+                self.assertEqual(len(docs), 1)
+                self.assertIn(SOP, docs[0])
+                self.assertNotIn('FLAGGED', docs[0])
+                self.assertFalse(self.module.load_state(SESSION, self.state_dir(client), client).get('privacyBlocked'))
+
+    def test_late_flushed_reply_to_flagged_turn_stays_unsaved(self):
+        # The skipped batch's reply can reach the transcript after its Stop; it must not be saved with the next turn.
+        for client in ('grok', 'antigravity'):
+            with self.subTest(client=client):
+                self.requests.clear()
+                self.prompt(client, 'Flagged synthetic question.', temporary=True)
+                path = self.root / (client + '.jsonl')
+                rows = self._two_turn_rows(client, 'Flagged synthetic question.', 'FLAGGED-REPLY', SOP, REPLY)
+                path.write_text(json.dumps(rows[0]) + '\n', encoding='utf-8')
+                self.stop(client, path)
+                path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+                self.prompt(client, SOP)
+                self.stop(client, path)
+                docs = self.documents()
+                self.assertEqual(len(docs), 1)
+                self.assertNotIn('FLAGGED', docs[0])
+                self.assertIn(SOP, docs[0])
+
     def test_private_flag_survives_ordinary_pruning(self):
         for client in ('grok', 'antigravity'):
             self.prompt(client, SOP, temporary=True)
@@ -891,8 +965,8 @@ class PrivacyTests(unittest.TestCase):
                 path = self.write_transcript(client)
                 with patch.object(self.module, method, accept):
                     self.stop(client, path)
-                state = self.module.load_state(SESSION, self.state_dir(client), client)
-                self.assertTrue(state.get('privacyBlocked'))
+                # Josh, 24 Dec 2026: the late flag is held as a one-batch skip, not a session-wide hold.
+                self.assertTrue(self.module._skip_capture_tokens((SESSION,), self.state_dir(client)))
                 self.stop(client, path)
                 self.assertEqual(len(self.documents()), 1)
 

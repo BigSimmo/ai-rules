@@ -373,10 +373,11 @@ class Capture(unittest.TestCase):
         self.assertNotIn('patientMailPending', self.state())
 
     def test_visible_mail_text_does_not_disable_later_idless_work(self):
+        # Josh, 24 Dec 2026 (ai-rules 841): prompt wording alone no longer holds recall; the transcript row is still skipped.
         prompt = 'Summarize the patient mail fixture'
         event = {'conversationId': 'sandbox', 'lastUserInput': prompt}
         hook.handle_pre_invocation(event)
-        self.search.assert_not_called()
+        self.search.assert_called_once()
         self.row('USER_INPUT', prompt)
         self.model('NOT-FOR-CAPTURE')
         self.stop(lastUserInput=prompt)
@@ -384,24 +385,31 @@ class Capture(unittest.TestCase):
         self.assertNotIn('patientMailPending', self.state())
         hook.handle_pre_invocation({'conversationId': 'sandbox',
                                     'lastUserInput': 'Explain the prism build fixture'})
-        self.search.assert_called_once()
+        self.assertEqual(self.search.call_count, 2)
         self.clean_turn()
         self.stop()
         self.assert_only_clean_turn()
 
-    def test_delayed_text_resumes_after_visible_boundary(self):
+    def test_mail_wording_prompt_no_longer_holds_other_turns(self):
+        # Josh, 24 Dec 2026 (ai-rules 841): mail wording in a prompt event no longer holds the session.
+        # The row that carries the wording is still skipped; ordinary turns around it are saved.
         prompt = 'Summarize patient email fixture'
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': prompt})
         self.stop()
         self.row('USER_INPUT', 'Earlier unread row')
         self.model('UNRELATED')
         self.stop()
-        self.api.assert_not_called()
+        self.api.assert_called_once()
+        self.assertIn('Earlier unread row', self.api.call_args.args[2]['content'])
         self.row('USER_INPUT', prompt)
         self.model('NOT-FOR-CAPTURE')
         self.clean_turn()
         self.stop()
-        self.assert_only_clean_turn()
+        self.assertEqual(self.api.call_count, 2)
+        content = self.api.call_args.args[2]['content']
+        self.assertNotIn('NOT-FOR-CAPTURE', content)
+        self.assertNotIn('patient email', content)
+        self.assertIn('CLEAN-PRISM fixture result', content)
 
     def test_visible_text_does_not_cancel_an_opaque_flag(self):
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'patientMail': True})
@@ -414,9 +422,10 @@ class Capture(unittest.TestCase):
         self.assertTrue(self.state()['patientMailPending'])
         self.api.assert_not_called()
 
-    def test_patient_mail_prompt_skips_recall(self):
+    def test_patient_mail_wording_alone_does_not_skip_recall(self):
+        # Josh, 24 Dec 2026 (ai-rules 841): only real mail tool use or a host mail flag holds; wording alone does not.
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Summarize the patient mail fixture'})
-        self.search.assert_not_called()
+        self.search.assert_called_once()
 
     def test_pre_invocation_flag_survives_missing_transcript(self):
         hook.handle_pre_invocation({'session_id': 'sandbox', 'metadata': {'patientMail': True}})
@@ -461,13 +470,17 @@ class Capture(unittest.TestCase):
         self.stop(patientMail=False)
         self.assert_only_clean_turn()
 
-    def test_private_flag_remains_session_sticky(self):
+    def test_private_flag_skips_only_its_batch(self):
+        # Josh, 24 Dec 2026: an incognito flag drops the batch it arrives with, unsaved, then ordinary saving resumes.
         self.clean_turn()
         self.stop(incognito=True)
         self.clean_turn()
         self.stop()
         self.api.assert_not_called()
-        self.assertTrue(self.state()['privacyBlocked'])
+        self.assertFalse(self.state().get('privacyBlocked'))
+        self.clean_turn()
+        self.stop()
+        self.assert_only_clean_turn()
 
     def test_unfinished_clean_turn_waits_without_losing_prompt(self):
         self.row('USER_INPUT', 'Explain the prism build fixture')

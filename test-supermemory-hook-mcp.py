@@ -19,6 +19,9 @@ SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermem
 # session that has been marked as touching patient mail stays held. Each run therefore gets its own session ids, so a
 # mark left by an earlier run can't turn this run's "allow" cases into "deny". Calls within one run still share a session.
 RUN_TAG = f"run{os.getpid()}-{uuid.uuid4().hex[:8]}"
+# Each group of cases gets its own session too (24 Dec 2026): a hold left by one group, such as a private save in the
+# hooks-src group, must not turn a later group's "allow" into "deny" (this is why "sm normal allow" failed on the PC).
+GROUP = ["main"]
 SESSION_KEYS = ("conversationId", "conversation_id", "session_id", "sessionId")
 
 
@@ -28,7 +31,7 @@ def tag_session(payload):
     tagged = dict(payload)
     for key in SESSION_KEYS:
         if isinstance(tagged.get(key), str):
-            tagged[key] = f"{tagged[key]}-{RUN_TAG}"
+            tagged[key] = f"{tagged[key]}-{GROUP[0]}-{RUN_TAG}"
     return tagged
 
 
@@ -231,12 +234,14 @@ def main():
         ("src supabase execute_sql COMMENT ON ask (strict, no prod window)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "COMMENT ON TABLE notes IS 'x'"}), "ask"),
         ("src supabase execute_sql comment hiding semicolon ask (strict, no prod window)", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "SELECT 1 -- ; DROP TABLE x"}), "ask"),
     ]
+    GROUP[0] = "src"
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
 
     # #10: Gemini CLI BeforeTool compatibility (never emit 'ask'; deny->exit 2, allow->exit 0).
     import os
+    GROUP[0] = "gemini"
     gemini_allow, rc_allow = run_hook(
         {"hook_event_name": "BeforeTool", "session_id": "gem-1", "tool_name": "mcp__supermemory__search_memory", "tool_input": {"query": "Perth weather"}},
         hook_path=SRC_HOOK,
@@ -648,6 +653,7 @@ def main():
         ("unknown revoke ask", mcp("brand_new_plugin", "revoke_access"), "ask"),
         ("unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
     ]
+    GROUP[0] = "host"
     for label, payload, want in cases:
         got = run_hook(payload)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
@@ -681,6 +687,7 @@ def full_autonomy_cases():
         ("autonomy billing still ask", mcp("notion", "create_checkout_session", {}), "ask"),
         ("autonomy WA send still deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),
     ]
+    GROUP[0] = "autonomy"
     for label, payload, want in cases:
         got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
