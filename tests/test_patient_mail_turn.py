@@ -506,15 +506,20 @@ class Capture(unittest.TestCase):
         self.assertNotIn('patientMailPending', self.state())
 
     def test_visible_mail_text_does_not_disable_later_idless_work(self):
+        # PR #841: plain "patient mail" wording no longer locks the session or skips PreInvocation recall;
+        # that turn alone is still excluded from automatic capture on Stop.
         prompt = 'Summarize the patient mail fixture'
         event = {'conversationId': 'sandbox', 'lastUserInput': prompt}
         hook.handle_pre_invocation(event)
-        self.search.assert_not_called()
+        self.search.assert_called_once()
         self.row('USER_INPUT', prompt)
         self.model('NOT-FOR-CAPTURE')
         self.stop(lastUserInput=prompt)
         self.api.assert_not_called()
         self.assertNotIn('patientMailPending', self.state())
+        self.assertNotIn('mailTextPending', self.state())
+        self.assertFalse(self.state().get('privacyBlocked'))
+        self.search.reset_mock()
         hook.handle_pre_invocation({'conversationId': 'sandbox',
                                     'lastUserInput': 'Explain the prism build fixture'})
         self.search.assert_called_once()
@@ -523,13 +528,17 @@ class Capture(unittest.TestCase):
         self.assert_only_clean_turn()
 
     def test_delayed_text_resumes_after_visible_boundary(self):
+        # PR #841: plain "patient email" wording in PreInvocation does not hold unrelated turns;
+        # when that turn itself appears in the transcript, only that turn is excluded from auto-capture.
         prompt = 'Summarize patient email fixture'
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': prompt})
         self.stop()
         self.row('USER_INPUT', 'Earlier unread row')
         self.model('UNRELATED')
         self.stop()
-        self.api.assert_not_called()
+        self.api.assert_called_once()
+        self.assertNotIn('mailTextPending', self.state())
+        self.api.reset_mock()
         self.row('USER_INPUT', prompt)
         self.model('NOT-FOR-CAPTURE')
         self.clean_turn()
@@ -547,9 +556,23 @@ class Capture(unittest.TestCase):
         self.assertTrue(self.state()['patientMailPending'])
         self.api.assert_not_called()
 
-    def test_patient_mail_prompt_skips_recall(self):
+    def test_patient_mail_prompt_allows_recall_while_host_markers_skip_recall(self):
+        # PR #841: plain prompt wording allows recall without holding the session;
+        # real host mail flags and mail metadata markers still skip recall and set patientMailPending.
         hook.handle_pre_invocation({'conversationId': 'sandbox', 'lastUserInput': 'Summarize the patient mail fixture'})
-        self.search.assert_not_called()
+        self.search.assert_called_once()
+        self.assertNotIn('patientMailPending', self.state())
+        self.assertNotIn('mailTextPending', self.state())
+
+        for cid, extra in (
+            ('sandbox-flagged', {'patientMail': True}),
+            ('sandbox-meta', {'metadata': {'classification': 'patient-mail'}}),
+        ):
+            with self.subTest(cid=cid):
+                self.search.reset_mock()
+                hook.handle_pre_invocation({'conversationId': cid, 'lastUserInput': 'Explain the prism build fixture', **extra})
+                self.search.assert_not_called()
+                self.assertTrue(hook.load_state(cid, self.state_dir).get('patientMailPending'))
 
     def test_pre_invocation_flag_survives_missing_transcript(self):
         hook.handle_pre_invocation({'session_id': 'sandbox', 'metadata': {'patientMail': True}})
