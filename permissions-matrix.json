@@ -207,7 +207,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-10-18",
-      "notes": "Hard line: patient/WA Health data stays strictly offline on Josh's Windows PC and out of shared memory. Josh, 19 Dec 2026 13:51 AWST (\"Keep mask and mail rule\"): the guard is the one shared core content filter used on every route (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name); WA Health mail is never saved to Supermemory. Clinical-word, name+DOB, WA Health mention, Colab, notification, Drive and extracted-text screens are removed (HARDSTOPS_STRICT=1 restores them)."
+      "notes": "Hard line: patient-identifiable data, WA Health mail and secrets stay out of Supermemory and shared memory, and raw WA Health patient emails and secrets stay offline on Josh's Windows PC. Separately, clinical library documents (B1+B2+B3) may go to Josh's own Colab except patient-named ones, which are held and listed for Josh (Josh, 23 Dec 2026 18:02 AWST). Josh, 19 Dec 2026 13:51 AWST (\"Keep mask and mail rule\"): the guard is the one shared core content filter used on every route (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name); WA Health mail is never saved to Supermemory. Clinical-word, name+DOB, WA Health mention, Colab, notification, Drive and extracted-text screens are removed (HARDSTOPS_STRICT=1 restores them)."
     },
     {
       "id": "spending.standing_allowances",
