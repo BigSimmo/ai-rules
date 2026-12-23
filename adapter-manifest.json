@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "6a65162e24f3a4d8afbfd5839262bd3791be6cf9eba3b980458d6a710544a215",
-    "core_sha256": "bc62492c5fa5fd4cb3e224ed0e695d31fa5bec54ef729c197884f675fadcc58b",
+    "sha256": "133cd0edd69150c4cbbc7b3e93fc0fa134ebbb3d95aa713aa832bc579064fe8a",
+    "core_sha256": "cd0e25f8737814f162b4b0d8511287d9b1d8069dc976eb1aa0fd6787e018b41f",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "a2e2bcba9c3e769a0bca3c0145e41a41ba058c8c986f773fb673d7fa9ecb97e3",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "6a65162e24f3a4d8afbfd5839262bd3791be6cf9eba3b980458d6a710544a215"
+      "sha256": "133cd0edd69150c4cbbc7b3e93fc0fa134ebbb3d95aa713aa832bc579064fe8a"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "bc62492c5fa5fd4cb3e224ed0e695d31fa5bec54ef729c197884f675fadcc58b"
+      "sha256": "cd0e25f8737814f162b4b0d8511287d9b1d8069dc976eb1aa0fd6787e018b41f"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "08aa289a518db81c981acf2fd2f3bea57ff08dea708e746961fab6517ebe1a47"
+      "sha256": "b60f40b0ed314357316840156d8868438fee54c31b9826028241b85ebfdfb081"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -1507,15 +1507,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-23T05:11:44Z",
-    "reviewed": "Josh card 23 Dec 2026 13:09 AWST: restore Colab limits",
+    "utc": "2026-12-23T05:14:11Z",
+    "reviewed": "Josh card 23 Dec 2026 13:09 AWST: restore Colab limits; removed duplicate ESTOP wording to stay within core budget",
     "recorded_changes": [
-      "source_master.sha256: caba9ca91bd0 -> 6a65162e24f3",
-      "source_master.core_sha256: 119ffe83625e -> bc62492c5fa5",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: caba9ca91bd0 -> 6a65162e24f3",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 119ffe83625e -> bc62492c5fa5",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: d474b62d1a21 -> 08aa289a518d",
-      "public_projection.reviewed_private_sections: {'core': '25 -> {'core': '9a"
+      "source_master.sha256: 6a65162e24f3 -> 133cd0edd691",
+      "source_master.core_sha256: bc62492c5fa5 -> cd0e25f87378",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6a65162e24f3 -> 133cd0edd691",
+      "C:\\Users\\joshs\\ai-rules\\core.md: bc62492c5fa5 -> cd0e25f87378",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 08aa289a518d -> b60f40b0ed31"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
