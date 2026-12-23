@@ -1300,7 +1300,7 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec, sourc
   const state = switchState ?? resolveSwitchState(switchName);
 
   if (typeof value === 'string' || (normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec))) {
-    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath, switchName });
+    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath, switchName, switchState: state });
   }
 
   const leaves = [];

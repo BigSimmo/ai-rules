@@ -1527,7 +1527,7 @@ def check_object_patient_data(
     ):
         return check_patient_data(
             value if isinstance(value, str) else '', tier=normalized_tier, spec=resolved_spec, source_path=source_path,
-            switch_name=switch_name,
+            switch_name=switch_name, switch_state=state,
         )
 
     leaves: list[str] = []
