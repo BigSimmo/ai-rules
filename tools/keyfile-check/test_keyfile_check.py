@@ -180,6 +180,74 @@ class KeyfileTests(unittest.TestCase):
         code, out, _, _ = run_main(['--root', str(self.root)])
         self.assertEqual(self.names(out), ['real.pem'])
 
+    def test_known_false_positives_skipped_without_blinding_real_secrets(self):
+        # All 15 verified false-positive path patterns from JOSA-1889 (guard scripts, templates, fixtures, certifi CA).
+        false_positives = [
+            'work/close18/docs/snapshot/browser-secret-guard.mjs',
+            'work/close18/d25/fixtures-16rbn7a3/source/browser-secret-guard.mjs',
+            'Ward-Flow-source/scripts/check-client-bundle-secrets.mjs',
+            'Ward-Flow-source/tests/client-bundle-secret-redaction.test.ts',
+            'edge-platform/test/vendored-filter-prose-secrets.test.ts',
+            'Medication-App-Clean/.env.example',
+            'sdk-probe/certifi/cacert.pem',
+            'psychsift215/vitest/.vitest-secret-token',
+            'pr347/registry/data-map/secrets-and-keys.json',
+            'pr347/registry/automations/pc-hermes-secrets-refresh.json',
+            'delivery/vm/worker/cloud-secrets.map.example',
+            'delivery/vm/worker/fetch-cloud-secrets.sh',
+            'delivery/vm/verification/fixtures/mcp-config-audit/secrets.json',
+            'delivery/vm/verification/fixtures/mcp-config-audit/secrets.toml',
+            'delivery/vm/verification/fixtures/mcp-config-audit/secrets.yaml',
+        ]
+        for rel in false_positives:
+            self.touch(rel)
+        code, out, _, _ = run_main(['--root', str(self.root)])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('\t', out)
+
+        # Real-looking secrets (including synthetic client_secret JSON, .pem, .key, id_rsa, and same filenames outside benign paths) stay flagged.
+        must_flag = [
+            'Downloads/client_secret_test.apps.googleusercontent.com.json',
+            'Downloads/cacert.pem',
+            'Downloads/real.pem',
+            'Downloads/private.key',
+            'Downloads/id_rsa',
+            'Downloads/.env',
+            'Downloads/.env.local',
+            'Downloads/secrets.json',
+            'Downloads/.vitest-secret-token',
+            'fixtures-other/secrets.json',
+            'fixtures-other/client_secret_test.apps.googleusercontent.com.json',
+            'registry/data-map/other-secrets.json',
+        ]
+        for rel in must_flag:
+            self.touch(rel, CANARY)
+        code, out, err, opened = run_main(['--root', str(self.root)])
+        self.assertEqual(code, 3)
+        self.assertEqual(len([ln for ln in out.splitlines() if '\t' in ln]), len(must_flag), out)
+        self.assertNotIn(CANARY, out + err)
+        self.assertFalse([o for o in opened if 'client_secret_test' in o])
+
+    def test_recycle_bin_skips_benign_basename_but_flags_client_secret(self):
+        rb = Path(self._d.name) / 'recycle'
+        rb.mkdir()
+        def meta(name):
+            raw = name.encode('utf-16-le') + b'\0\0'
+            return struct.pack('<qqqI', 2, 5, 0, len(raw) // 2) + raw
+        (rb / '$RAAAAAA.mjs').write_text('x')
+        (rb / '$IAAAAAA.mjs').write_bytes(meta(r'C:\Users\x\Documents\browser-secret-guard.mjs'))
+        (rb / '$RBBBBBB.example').write_text('x')
+        (rb / '$IBBBBBB.example').write_bytes(meta(r'C:\Users\x\Documents\.env.example'))
+        (rb / '$RCCCCCC.json').write_text(CANARY)
+        (rb / '$ICCCCCC.json').write_bytes(meta(r'C:\Users\x\Downloads\client_secret_test.apps.googleusercontent.com.json'))
+        code, out, err, _ = run_main(['--root', str(self.root), '--recycle', str(rb)])
+        self.assertEqual(code, 3)
+        self.assertNotIn('$RAAAAAA', out)
+        self.assertNotIn('$RBBBBBB', out)
+        self.assertIn('$RCCCCCC.json', out)
+        self.assertIn('client_secret_test.apps.googleusercontent.com.json', out)
+        self.assertNotIn(CANARY, out + err)
+
 
 if __name__ == '__main__':
     unittest.main()
