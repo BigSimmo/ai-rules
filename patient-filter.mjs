@@ -1506,3 +1506,161 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
   }
   return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };
 }
+
+// --- Colab tier (Josh, 23 Dec 2026, "Hold patient-named docs") ------------------------------------------------
+// Specific, not sensitive. A Colab call is held back only when it names a patient: a labelled UMRN/MRN/URN beside a
+// person's name (same line or the line next to it), or an unlabelled UMRN-style number beside a name on a patient line
+// ("Patient:", "Name:"). A number with no name, a name more than a line from the number, a staff or author name, unknown
+// phi_flags and a known example number in a template or form all pass. The core filter's other refusals (secrets,
+// card/bank, TFN/Medicare/passport) stay. Used only for Colab calls; every other route keeps the core filter above.
+// Mirrors _colab_patient_named / _colab_privacy_deny in hooks-src/supermemory_hook.py (tests/regression/colab-tier.mjs).
+export const COLAB_NAME_REASONS = new Set(['paperclip_umrn_and_name', 'read_umrn_and_name']);
+const COLAB_LABELLED_ID_RE = /(?<![A-Za-z0-9])(?:patient[ _-]?)?(?:u?mrn|urn)(?:[ _-]?(?:no\.?|num(?:ber)?|#))?(?![A-Za-z])[ \t]*["']?[ \t]*[:=#-]?[ \t]*["']?[ \t]*([A-Za-z]?\d(?:[ -]?\d){4,9})(?!\d)/gi;
+const COLAB_BARE_ID_RE = /(?<![A-Za-z0-9])([A-Z]?\d{7,8})(?![A-Za-z0-9])/g;
+const COLAB_PATIENT_LINE_SRC = String.raw`(?:^|[^A-Za-z])(?:patient(?:[ _-]?(?:full[ _-]?)?name)?|pt|name|full[ _-]?name|surname|given[ _-]?names?|client(?:[ _-]?name)?)["']?[ \t]*[:=][ \t]*["']?[ \t]*`;
+const COLAB_PATIENT_LINE_RE = new RegExp(COLAB_PATIENT_LINE_SRC, 'gi');
+const COLAB_PATIENT_LINE_TEST_RE = new RegExp(COLAB_PATIENT_LINE_SRC, 'i');
+const COLAB_NAME_TOKEN = String.raw`(?:[A-Z][a-z]+(?:['\u2019-][A-Z]?[a-z]+)?|[A-Z]{2,}(?:['\u2019-][A-Z]+)?)`;
+const COLAB_NAME_RE = new RegExp(
+  String.raw`(?<![A-Za-z])${COLAB_NAME_TOKEN},[ \t]*${COLAB_NAME_TOKEN}(?![A-Za-z])` +
+  String.raw`|(?<![A-Za-z])${COLAB_NAME_TOKEN}(?:[ \t]+${COLAB_NAME_TOKEN}){1,3}(?![A-Za-z])`, 'g');
+const COLAB_NAME_TOKEN_RE = new RegExp(COLAB_NAME_TOKEN, 'g');
+const COLAB_ONE_NAME_RE = new RegExp(String.raw`${COLAB_NAME_TOKEN}(?:,?[ \t]+${COLAB_NAME_TOKEN}){0,3}`, 'y');
+const COLAB_ANY_CASE_NAME_RE = /[A-Za-z][A-Za-z'\u2019-]+(?:,?[ \t]+[A-Za-z][A-Za-z'\u2019-]+){0,3}/y;
+const COLAB_NOT_NAME_WORDS = new Set([
+  'patient', 'patients', 'name', 'names', 'surname', 'given', 'umrn', 'mrn', 'urn', 'dob', 'date', 'pt', 'client',
+  'ward', 'hospital', 'health', 'mental', 'service', 'services', 'clinic', 'centre', 'center', 'unit', 'department',
+  'wa', 'north', 'south', 'east', 'west', 'metropolitan', 'royal', 'campus', 'team', 'emergency', 'community',
+  'policy', 'procedure', 'guideline', 'guidelines', 'sop', 'form', 'template', 'version', 'page', 'section', 'table',
+  'example', 'sample', 'test', 'note', 'notes', 'review', 'reviewed', 'author', 'approved', 'prepared', 'contact',
+  'number', 'no', 'id', 'record', 'records', 'medical', 'admission', 'discharge', 'referral', 'print', 'import',
+  'true', 'false', 'none', 'null', 'the', 'and', 'for', 'of', 'see', 'check', 'total', 'gpu', 'cpu', 'run',
+]);
+const COLAB_STAFF_BEFORE_RE = /(?:\b(?:dr|doctor|prof|professor|a\/prof|assoc|author|authors|by|prepared|reviewed|approved|endorsed|written|signed|contact|owner|consultant|registrar|psychiatrist|clinician|nurse|rn|cns|cnc|pharmacist|manager|director|coordinator|sponsor|custodian|staff|lead|chair|presenter|supervisor)\b\.?[:,]?[ \t]*(?:dr\.?[ \t]+|prof\.?[ \t]+)?)$/i;
+const COLAB_TEMPLATE_RE = /\be\.?g\.?(?![a-z])|\bfor example\b|\bexample\b|\bsample\b|\btemplate\b|\bplaceholder\b|\bformat\b|\bdummy\b|\bspecimen\b|_{3,}|\[[^\]\n]*(?:name|surname|umrn|mrn|urn)[^\]\n]*\]|<[^>\n]*(?:name|surname|umrn|mrn|urn)[^>\n]*>/i;
+// Python str.splitlines() boundaries.
+const COLAB_LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
+
+const colabWord = (w) => w.toLowerCase().replace(/^['\u2019-]+|['\u2019-]+$/g, '');
+
+function colabSplitLines(s) {
+  if (s === '') return [''];
+  const parts = s.split(COLAB_LINE_BREAK_RE);
+  if (parts.length > 1 && parts.at(-1) === '') parts.pop();
+  return parts;
+}
+
+// Flatten call arguments into text lines in order. A field reads as "key: value", so sibling fields such as
+// patient_name and umrn sit on neighbouring lines, as they would on a form.
+function colabLines(value, out, depth = 0, key = '') {
+  if (depth > 32 || out.length > 20000) return;
+  if (Array.isArray(value)) {
+    for (const v of value) colabLines(v, out, depth + 1, key);
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) colabLines(v, out, depth + 1, String(k));
+    return;
+  }
+  if (typeof value === 'number' || typeof value === 'bigint') value = String(value);
+  if (typeof value !== 'string') return;
+  colabSplitLines(value).forEach((line, i) => out.push(key && i === 0 ? `${key}: ${line}` : line));
+}
+
+function colabIsExampleNumber(num) {
+  const digits = String(num).replace(/\D/g, '');
+  if (digits.length < 5) return false;
+  if (new Set(digits).size === 1) return true;
+  return '0123456789'.includes(digits) || '1234567890'.includes(digits);
+}
+
+// Person names on a line: two to four capitalised name words in a row (label words such as Patient, UMRN or Ward are not
+// name words). A staff or author name (a title or role just before it, such as "Dr", "Author:" or "Reviewed by") is left out.
+function colabNames(line) {
+  const found = [];
+  for (const m of line.matchAll(COLAB_NAME_RE)) {
+    const toks = [...m[0].matchAll(COLAB_NAME_TOKEN_RE)].map((t) => [t[0], m.index + t.index, m.index + t.index + t[0].length]);
+    let run = [];
+    for (const tok of [...toks, null]) {
+      if (tok !== null && !COLAB_NOT_NAME_WORDS.has(colabWord(tok[0]))) {
+        run.push(tok);
+        continue;
+      }
+      if (run.length >= 2) {
+        const s = run[0][1];
+        const e = run.at(-1)[2];
+        const before = line.slice(0, s);
+        if (!(COLAB_STAFF_BEFORE_RE.test(before) && !COLAB_PATIENT_LINE_TEST_RE.test(before.slice(-40)))) found.push([s, e]);
+      }
+      run = [];
+    }
+  }
+  return found;
+}
+
+// Names that follow a patient label on this line ("Patient: Jane Testcase", "name: TESTCASE, Jane"). With anyCase (used
+// only beside a labelled UMRN/MRN/URN) a lower-case name after the label counts too.
+function colabPatientLineNames(line, anyCase = false) {
+  const out = [];
+  const nameRe = anyCase ? COLAB_ANY_CASE_NAME_RE : COLAB_ONE_NAME_RE;
+  for (const m of line.matchAll(COLAB_PATIENT_LINE_RE)) {
+    nameRe.lastIndex = m.index + m[0].length;
+    const nm = nameRe.exec(line);
+    if (!nm) continue;
+    // The name stops at the first label word ("Jane Testcase UMRN" -> "Jane Testcase").
+    let end = nm.index;
+    for (const w of nm[0].matchAll(/[^ \t,]+/g)) {
+      if (COLAB_NOT_NAME_WORDS.has(colabWord(w[0]))) break;
+      end = nm.index + w.index + w[0].length;
+    }
+    if (end > nm.index) out.push([nm.index, end]);
+  }
+  return out;
+}
+
+/** A short reason (line number only, never the name or number) when the arguments name a patient under the Colab tier, else null. */
+export function colabPatientNamed(value) {
+  const lines = [];
+  colabLines(value, lines);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const window = lines.slice(Math.max(0, i - 1), i + 2);
+    const isTemplate = window.some((w) => COLAB_TEMPLATE_RE.test(w));
+    // 1. A labelled UMRN/MRN/URN with a person's name on the same line or the line either side.
+    for (const m of line.matchAll(COLAB_LABELLED_ID_RE)) {
+      if (isTemplate && colabIsExampleNumber(m[1])) continue;
+      const same = [...colabNames(line), ...colabPatientLineNames(line, true)].filter((n) => !(n[0] <= m.index && m.index < n[1]));
+      const near = same.length ? same : [i > 0 ? window[0] : '', i + 1 < lines.length ? window.at(-1) : '']
+        .flatMap((w) => [...colabNames(w), ...colabPatientLineNames(w, true)]);
+      if (near.length) return `a labelled patient number next to a name (line ${i + 1})`;
+    }
+    // 2. An unlabelled UMRN-style number on a patient line that also carries the name.
+    const pNames = colabPatientLineNames(line);
+    if (pNames.length) {
+      for (const m of line.matchAll(COLAB_BARE_ID_RE)) {
+        if (isTemplate && colabIsExampleNumber(m[1])) continue;
+        if (pNames.some((n) => n[0] <= m.index && m.index < n[1])) continue;
+        return `a patient line with a name and a UMRN-style number (line ${i + 1})`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The Colab check (Josh, 23 Dec 2026). Returns null when the call may go, else { kind, reasons, message }:
+ * kind 'core' for a secret, card/bank or ID number (refused as before), kind 'held' for a call that names a patient.
+ * HARDSTOPS_STRICT=1 keeps the older store_send boundary unchanged.
+ */
+export function colabPrivacyDecision(value, { strict = coreFilterStrict(), spec } = {}) {
+  const phi = checkObjectPatientData(value, { tier: strict ? 'store_send' : PATIENT_WRITE_TIER, spec });
+  const reasons = strict ? [...phi.reasons] : phi.reasons.filter((r) => !COLAB_NAME_REASONS.has(r));
+  if (reasons.length) {
+    return { kind: 'core', reasons, message: `found ${describeFilterReasons(reasons)} in this Colab call (${reasons.join(', ')}).` };
+  }
+  if (strict) return null;
+  const held = colabPatientNamed(value);
+  return held
+    ? { kind: 'held', reasons: ['colab_patient_named'], message: `held back because it names a patient (${held}). If this is a false alarm, Josh can release it.` }
+    : null;
+}

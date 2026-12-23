@@ -2865,21 +2865,172 @@ def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> boo
     return not found['bad'] and bool(found['ids']) and all(_op_vault_ok(i) for i in found['ids'])
 
 
-def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Colab arguments get the one shared core filter plus the secrets refusal.
+# Colab tier (Josh, 23 Dec 2026, "Hold patient-named docs"): specific, not sensitive. Colab holds a call back only when it
+# names a patient: a labelled UMRN/MRN/URN beside a person's name (same line or the line next to it), or an unlabelled
+# UMRN-style number beside a name on a patient line ("Patient:", "Name:"). A number with no name, a name more than a line
+# from the number, a staff or author name, unknown phi_flags and a known example number in a template or form all pass.
+# The shared core filter's other refusals (secrets, card/bank, TFN/Medicare/passport) stay as they were.
+_COLAB_NAME_REASONS = frozenset({'paperclip_umrn_and_name', 'read_umrn_and_name'})
+_COLAB_LABELLED_ID_RE = re.compile(
+    r'(?<![A-Za-z0-9])(?:patient[ _-]?)?(?:u?mrn|urn)(?:[ _-]?(?:no\.?|num(?:ber)?|#))?(?![A-Za-z])[ \t]*["\']?[ \t]*[:=#-]?[ \t]*["\']?[ \t]*'
+    r'([A-Za-z]?\d(?:[ -]?\d){4,9})(?!\d)',
+    re.I,
+)
+_COLAB_BARE_ID_RE = re.compile(r'(?<![A-Za-z0-9])([A-Z]?\d{7,8})(?![A-Za-z0-9])')
+_COLAB_PATIENT_LINE_RE = re.compile(
+    r'(?:^|[^A-Za-z])(?:patient(?:[ _-]?(?:full[ _-]?)?name)?|pt|name|full[ _-]?name|surname|given[ _-]?names?|client(?:[ _-]?name)?)'
+    r'["\']?[ \t]*[:=][ \t]*["\']?[ \t]*',
+    re.I,
+)
+_COLAB_NAME_TOKEN = r"(?:[A-Z][a-z]+(?:['\u2019-][A-Z]?[a-z]+)?|[A-Z]{2,}(?:['\u2019-][A-Z]+)?)"
+_COLAB_NAME_RE = re.compile(
+    rf'(?<![A-Za-z]){_COLAB_NAME_TOKEN},[ \t]*{_COLAB_NAME_TOKEN}(?![A-Za-z])'
+    rf'|(?<![A-Za-z]){_COLAB_NAME_TOKEN}(?:[ \t]+{_COLAB_NAME_TOKEN}){{1,3}}(?![A-Za-z])'
+)
+_COLAB_ONE_NAME_RE = re.compile(rf'{_COLAB_NAME_TOKEN}(?:,?[ \t]+{_COLAB_NAME_TOKEN}){{0,3}}')
+_COLAB_ANY_CASE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019-]+(?:,?[ \t]+[A-Za-z][A-Za-z'\u2019-]+){0,3}")
+_COLAB_NOT_NAME_WORDS = frozenset(w.lower() for w in (
+    'patient', 'patients', 'name', 'names', 'surname', 'given', 'umrn', 'mrn', 'urn', 'dob', 'date', 'pt', 'client',
+    'ward', 'hospital', 'health', 'mental', 'service', 'services', 'clinic', 'centre', 'center', 'unit', 'department',
+    'wa', 'north', 'south', 'east', 'west', 'metropolitan', 'royal', 'campus', 'team', 'emergency', 'community',
+    'policy', 'procedure', 'guideline', 'guidelines', 'sop', 'form', 'template', 'version', 'page', 'section', 'table',
+    'example', 'sample', 'test', 'note', 'notes', 'review', 'reviewed', 'author', 'approved', 'prepared', 'contact',
+    'number', 'no', 'id', 'record', 'records', 'medical', 'admission', 'discharge', 'referral', 'print', 'import',
+    'true', 'false', 'none', 'null', 'the', 'and', 'for', 'of', 'see', 'check', 'total', 'gpu', 'cpu', 'run',
+))
+_COLAB_STAFF_BEFORE_RE = re.compile(
+    r'(?:\b(?:dr|doctor|prof|professor|a/prof|assoc|author|authors|by|prepared|reviewed|approved|endorsed|written|signed|'
+    r'contact|owner|consultant|registrar|psychiatrist|clinician|nurse|rn|cns|cnc|pharmacist|manager|director|'
+    r'coordinator|sponsor|custodian|staff|lead|chair|presenter|supervisor)\b\.?[:,]?[ \t]*(?:dr\.?[ \t]+|prof\.?[ \t]+)?)$',
+    re.I,
+)
+_COLAB_TEMPLATE_RE = re.compile(
+    r'\be\.?g\.?(?![a-z])|\bfor example\b|\bexample\b|\bsample\b|\btemplate\b|\bplaceholder\b|\bformat\b|\bdummy\b|\bspecimen\b'
+    r'|_{3,}|\[[^\]\n]*(?:name|surname|umrn|mrn|urn)[^\]\n]*\]|<[^>\n]*(?:name|surname|umrn|mrn|urn)[^>\n]*>',
+    re.I,
+)
 
-    Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab no longer has its own content checks (the strict
-    store_send patient tier and the secret-path/WA Health/patient-folder name ban are gone). The shared core filter flags
-    secrets, card/bank numbers, TFN/Medicare/passport numbers and a UMRN/MRN next to a likely patient name; real
-    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are refused. HARDSTOPS_STRICT=1 restores
-    the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
+
+def _colab_lines(value: object, out: list, depth: int = 0, key: str = '') -> None:
+    """Flatten call arguments into text lines in order. A dict value reads as "key: value", so sibling fields such as
+    patient_name and umrn sit on neighbouring lines, as they would on a form."""
+    if depth > 32 or len(out) > 20000:
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _colab_lines(v, out, depth + 1, str(k))
+        return
+    if isinstance(value, (list, tuple)):
+        for v in value:
+            _colab_lines(v, out, depth + 1, key)
+        return
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (int, float)):
+        value = str(value)
+    if not isinstance(value, str):
+        return
+    for i, line in enumerate(value.splitlines() or ['']):
+        out.append(f'{key}: {line}' if key and i == 0 else line)
+
+
+def _colab_is_example_number(num: str) -> bool:
+    digits = re.sub(r'\D', '', num)
+    if len(digits) < 5:
+        return False
+    if len(set(digits)) == 1:
+        return True
+    return digits in '0123456789' or digits in '1234567890'
+
+
+def _colab_names(line: str) -> list:
+    """Person names on a line: two to four capitalised name words in a row (label words such as Patient, UMRN or Ward
+    are not name words). A staff or author name (a title or role just before it, such as "Dr", "Author:" or
+    "Reviewed by") is left out."""
+    found = []
+    for m in _COLAB_NAME_RE.finditer(line):
+        toks = [(t.group(0), m.start() + t.start(), m.start() + t.end()) for t in re.finditer(_COLAB_NAME_TOKEN, m.group(0))]
+        run: list = []
+        for tok in toks + [None]:
+            if tok is not None and tok[0].lower().strip("'\u2019-") not in _COLAB_NOT_NAME_WORDS:
+                run.append(tok)
+                continue
+            if len(run) >= 2:
+                s, e = run[0][1], run[-1][2]
+                before = line[:s]
+                if not (_COLAB_STAFF_BEFORE_RE.search(before) and not _COLAB_PATIENT_LINE_RE.search(before[-40:])):
+                    found.append((s, e))
+            run = []
+    return found
+
+
+def _colab_patient_line_names(line: str, any_case: bool = False) -> list:
+    """Names that follow a patient label on this line ("Patient: Jane Testcase", "name: TESTCASE, Jane"). With any_case
+    (used only beside a labelled UMRN/MRN/URN) a lower-case name after the label counts too."""
+    out = []
+    for m in _COLAB_PATIENT_LINE_RE.finditer(line):
+        nm = (_COLAB_ANY_CASE_NAME_RE if any_case else _COLAB_ONE_NAME_RE).match(line, m.end())
+        if not nm:
+            continue
+        # The name stops at the first label word ("Jane Testcase UMRN" -> "Jane Testcase").
+        end = nm.start()
+        for w in re.finditer(r"[^ \t,]+", nm.group(0)):
+            if w.group(0).lower().strip("'\u2019-") in _COLAB_NOT_NAME_WORDS:
+                break
+            end = nm.start() + w.end()
+        if end > nm.start():
+            out.append((nm.start(), end))
+    return out
+
+
+def _colab_patient_named(inner_args: object) -> str | None:
+    """Return a short reason (no name, no number) when the arguments name a patient under the Colab tier, else None."""
+    lines: list = []
+    _colab_lines(inner_args, lines)
+    for i, line in enumerate(lines):
+        window = lines[max(0, i - 1):i + 2]
+        is_template = any(_COLAB_TEMPLATE_RE.search(w) for w in window)
+        # 1. A labelled UMRN/MRN/URN with a person's name on the same line or the line either side.
+        for m in _COLAB_LABELLED_ID_RE.finditer(line):
+            if is_template and _colab_is_example_number(m.group(1)):
+                continue
+            same = [n for n in _colab_names(line) + _colab_patient_line_names(line, any_case=True) if not (n[0] <= m.start() < n[1])]
+            near = same or [n for w in (window[0] if i > 0 else '', window[-1] if i + 1 < len(lines) else '')
+                            for n in (_colab_names(w) + _colab_patient_line_names(w, any_case=True))]
+            if near:
+                return f'a labelled patient number next to a name (line {i + 1})'
+        # 2. An unlabelled UMRN-style number on a patient line that also carries the name.
+        p_names = _colab_patient_line_names(line)
+        if p_names:
+            for m in _COLAB_BARE_ID_RE.finditer(line):
+                if is_template and _colab_is_example_number(m.group(1)):
+                    continue
+                if any(n[0] <= m.start() < n[1] for n in p_names):
+                    continue
+                return f'a patient line with a name and a UMRN-style number (line {i + 1})'
+    return None
+
+
+def _colab_privacy_deny(inner_args: dict) -> str | None:
+    """Colab arguments get the Colab tier for patient names plus the core filter's other refusals and the secrets refusal.
+
+    Josh, 23 Dec 2026 ("Hold patient-named docs"): the shared core filter's broad UMRN-near-a-name match (200 characters,
+    wide name guesses) no longer decides Colab. A call is held only when it names a patient (_colab_patient_named);
+    secrets, card/bank, TFN/Medicare/passport numbers and real credentials are still refused. Before that, Josh, 19 Dec
+    2026 13:51 AWST ("Keep mask and mail rule"): Colab has no content checks of its own beyond these. HARDSTOPS_STRICT=1
+    restores the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
     strict = _strict()
     phi = check_object_patient_data(inner_args, tier='store_send' if strict else PATIENT_WRITE_TIER)
-    if phi['blocked']:
+    reasons = list(phi['reasons']) if strict else [r for r in phi['reasons'] if r not in _COLAB_NAME_REASONS]
+    if reasons:
         return (
             'Colab privacy boundary: '
-            f"{_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in Colab arguments."
+            f"{_filter_what(reasons)} ({', '.join(reasons)}) in Colab arguments."
         )
+    if not strict:
+        held = _colab_patient_named(inner_args)
+        if held:
+            return f'Colab: held back because it names a patient ({held}). If this is a false alarm, Josh can release it.'
     for s in _iter_strings(inner_args):
         if strict:
             s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)

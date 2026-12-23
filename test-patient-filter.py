@@ -179,6 +179,37 @@ def main() -> int:
     check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
     check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
     check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is not None)
+    # Josh, 23 Dec 2026 ("Hold patient-named docs"): Colab holds a call only when it names a patient. All records made up.
+    _colab_held = (
+        ('colab_holds_patient_line_umrn', {'script': 'print("Patient: Jane Testcase  UMRN 0000000")'}),
+        ('colab_holds_name_beside_labelled_umrn', {'text': 'Jane Testcase UMRN 4455667'}),
+        ('colab_holds_labelled_mrn_then_name', {'text': 'MRN 4455667 - TESTCASE, Jane'}),
+        ('colab_holds_name_on_line_above_umrn', {'text': 'Jane Testcase\nUMRN: 4455667'}),
+        ('colab_holds_name_and_umrn_fields', {'patient_name': 'Jane Testcase', 'umrn': '4455667'}),
+        ('colab_holds_unlabelled_number_on_patient_line', {'text': 'Name: TESTCASE, Jane  A4455667'}),
+        ('colab_holds_lower_case_patient_line', {'text': 'patient: jane testcase, umrn 4455667'}),
+    )
+    for _name, _args in _colab_held:
+        _r = sm_hook._colab_privacy_deny(_args)
+        check(_name, _r is not None and 'names a patient' in _r and 'Testcase' not in _r and '4455667' not in _r, repr(_r))
+    _colab_passes = (
+        ('colab_passes_staff_name_alone', {'text': 'Author: Dr Alex Testwriter, Consultant Psychiatrist. Reviewed 2026.'}),
+        ('colab_passes_staff_name_beside_umrn', {'text': 'Reviewed by Dr Alex Testwriter. Audit UMRN 4455667'}),
+        ('colab_passes_number_no_name', {'text': 'UMRN 4455667 checked against the list'}),
+        ('colab_passes_unlabelled_number_off_patient_line', {'text': 'Jane Testcase A4455667'}),
+        ('colab_passes_name_two_lines_from_number', {'text': 'Patient: Jane Testcase\n\nclozapine level 350\nUMRN 4455667'}),
+        ('colab_passes_template_example', {'text': 'Form field, e.g. Patient: Jane Testcase  UMRN 1234567'}),
+        ('colab_passes_template_placeholder', {'text': 'Patient: [Surname], [Given name]  UMRN 0000000 (example)'}),
+        ('colab_passes_unknown_phi_flags', {'library_id': 'B3-TEST-0001', 'phi_flags': None, 'text': 'Clozapine titration guideline'}),
+        ('colab_passes_umrn_column_code', {'code': 'import pandas as pd\ndf = pd.read_csv("x.csv")\nprint(df.umrn.nunique())\nSEED = 1234567'}),
+        ('colab_passes_hospital_name', {'text': 'Fiona Stanley Hospital: UMRN format is 7 digits, e.g. 1234567'}),
+    )
+    for _name, _args in _colab_passes:
+        _r = sm_hook._colab_privacy_deny(_args)
+        check(_name, _r is None, repr(_r))
+    _fake_tok = 'sk-' + 'proj-' + '1234567890abcdefghij'
+    check('colab_still_refuses_secret', sm_hook._colab_privacy_deny({'code': f'key = "{_fake_tok}"'}) is not None)
+    check('colab_still_refuses_pem', sm_hook._colab_privacy_deny({'code': '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIE'}) is not None)
     with strict():
         check('colab_strict_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
         check('colab_strict_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
