@@ -1131,26 +1131,70 @@ def _transient_privacy_signal(payload: dict) -> bool:
             or any(payload.get(k) is True for k in _TRANSIENT_PRIVACY_KEYS))
 
 
-def _mark_skip_capture(ids, state_dir: pathlib.Path, client: str) -> None:
-    # A fresh token per flagged event, so a Stop that read an older token cannot clear a newer one.
-    # If the skip cannot be recorded, fall back to the old whole-session hold rather than risk saving the turn.
+def _turn_hash(text: str) -> str:
+    """Identifies a user turn the same way in prompt events and transcript rows."""
+    cleaned = clean_text(text) if isinstance(text, str) else ''
+    return sha16(cleaned) if cleaned else ''
+
+
+def _mark_skip_capture(ids, state_dir: pathlib.Path, client: str, turn_hash: str) -> None:
+    # The token names a user turn by its prompt hash. Stop keeps dropping batches until a transcript user row with that
+    # hash has been seen, so a lagging transcript cannot use the skip up on an earlier turn (PR 844 review). A flag with
+    # no prompt text (tool or Stop events) names the next prompt instead, filled in by temporary(): that turn comes
+    # after the flagged one, so dropping through it also drops the flagged turn.
+    # A fresh random part per flagged event, so a Stop that read an older token cannot clear a newer one.
+    # If the skip cannot be recorded, fall back to the old whole-session hold.
     for sid in ids:
         try:
-            ok = _atomic_write_text(slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir), os.urandom(12).hex())
+            ok = _atomic_write_text(slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir),
+                                    f'{os.urandom(12).hex()}:{turn_hash}')
         except OSError:
             ok = False
         if not ok:
             _mark_private_session(sid, state_dir, client)
 
 
+def _name_pending_skip(ids, state_dir: pathlib.Path, client: str, turn_hash: str) -> None:
+    for sid, tok in _skip_capture_tokens(ids, state_dir).items():
+        rand, _, named = tok.partition(':')
+        if not named:
+            slot = slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir)
+            try:
+                ok = _atomic_write_text(slot, f'{rand}:{turn_hash}')
+            except OSError:
+                ok = False
+            if not ok:
+                _mark_private_session(sid, state_dir, client)
+
+
 def _skip_capture_tokens(ids, state_dir: pathlib.Path) -> dict[str, str]:
     return {sid: tok for sid in ids if (tok := pop_slot(sid, SKIP_CAPTURE_SLOT, state_dir, consume=False))}
 
 
+def _skip_satisfied(tokens: dict[str, str], seen_user_hashes: set[str]) -> bool:
+    """True once every flagged turn's user row has been seen (and dropped) in this batch."""
+    return all((named := tok.partition(':')[2]) and named in seen_user_hashes for tok in tokens.values())
+
+
 def _clear_skip_capture(tokens: dict[str, str], state_dir: pathlib.Path) -> None:
+    # Move the slot aside before comparing, so a flag written by another hook in between is not deleted.
     for sid, tok in tokens.items():
-        if pop_slot(sid, SKIP_CAPTURE_SLOT, state_dir, consume=False) == tok:
-            pop_slot(sid, SKIP_CAPTURE_SLOT, state_dir, consume=True)
+        slot = slot_path_for(sid, SKIP_CAPTURE_SLOT, state_dir)
+        aside = slot.with_name(f'{slot.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.clear')
+        try:
+            os.replace(slot, aside)
+        except OSError:
+            continue
+        try:
+            if aside.read_text(encoding='utf-8').strip() != tok and not slot.exists():
+                os.replace(aside, slot)
+        except OSError:
+            pass
+        finally:
+            try:
+                aside.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _privacy_marker_paths(sid: str | None, state_dir: pathlib.Path) -> tuple[pathlib.Path, ...]:
@@ -1206,10 +1250,15 @@ def temporary(payload: dict, client: str = 'antigravity', user_text: str = '', *
     ids = _event_ids(payload, client)
     state_dir = _state_dir_for(client)
     blocked = _host_privacy_signal(payload, client) or _has_session_private_directive(user_text)
+    prompt_hash = _turn_hash(user_text or next(
+        (t for k in ('prompt', 'lastUserInput', 'userPrompt', 'user_prompt')
+         if (t := _extract_text_value(payload.get(k), user_only=True).strip())), ''))
     if not blocked and _transient_privacy_signal(payload):
-        # Skip this event only. The next Stop drops the batch it belongs to without saving it.
-        _mark_skip_capture(ids, state_dir, client)
+        # Skip this turn only: Stop drops batches, unsaved, until the flagged turn's user row has been seen.
+        _mark_skip_capture(ids, state_dir, client, prompt_hash)
         return True
+    if prompt_hash:
+        _name_pending_skip(ids, state_dir, client, prompt_hash)
     if not blocked and pending and _skip_capture_tokens(ids, state_dir):
         # Until that Stop, recall and memory tools stay off, so the flagged turn's text is not sent as a query.
         return True
@@ -2065,6 +2114,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     # Replies to a user entry in a skipped batch stay skipped when they are flushed later.
     skip_through_line = int(state.get('grokSkipThroughLine', -1))
     last_user_line = -1
+    seen_user_hashes: set[str] = set()
     t_size: int | None = None
     t_mtime_ns: int | None = None
     if transcript_path is not None:
@@ -2140,6 +2190,8 @@ def _handle_stop_grok(payload: dict) -> dict:
                 transcript_required_for_reply |= excluded_user_turn
             if idx <= last_line:
                 continue
+            if role == 'user':
+                seen_user_hashes.add(_turn_hash(raw_text))
             max_seen_line = max(max_seen_line, idx)
             if role == 'user':
                 latest_new_transcript_user_excluded = excluded_user_turn
@@ -2247,7 +2299,7 @@ def _handle_stop_grok(payload: dict) -> dict:
                 state['lastTranscriptSize'] = t_size
                 state['lastTranscriptMtimeNs'] = t_mtime_ns
             save_state(sid, state, state_dir)
-            if skip_tokens:
+            if skip_tokens and _skip_satisfied(skip_tokens, seen_user_hashes):
                 _clear_skip_capture(skip_tokens, state_dir)
         log_event('Stop', sid, payload, status='no_new_turns', lines_seen=max_seen_line + 1)
         return {}
@@ -2621,6 +2673,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     state = states[conv_id]
     # Read before the transcript, so a flag that lands while this Stop runs is kept for the next one.
     skip_tokens = _skip_capture_tokens(states, state_dir)
+    seen_user_hashes: set[str] = set()
     if _observe_mail_hold(payload, states, state_dir, stop=True):
         if temporary(payload, 'antigravity', pending=False):
             return {}
@@ -2681,6 +2734,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                     visible = strip_private(_strip_wrappers(content))
                     if idx > last_step and (is_user_row or is_final):
                         cleaned = clean_text(content)
+                if is_user_row and idx > last_step:
+                    seen_user_hashes.add(_turn_hash(content))
                 if idx <= last_step:
                     continue
                 if idx <= max_seen_step:
@@ -2780,7 +2835,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
 
     if not captured_turns:
         if ((checkpoint > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn)
-                and save_progress() and skip_tokens and checkpoint > last_step):
+                and save_progress() and skip_tokens and _skip_satisfied(skip_tokens, seen_user_hashes)):
             _clear_skip_capture(skip_tokens, state_dir)
         return {}
 

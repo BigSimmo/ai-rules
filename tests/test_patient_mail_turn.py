@@ -472,12 +472,16 @@ class Capture(unittest.TestCase):
 
     def test_private_flag_skips_only_its_batch(self):
         # Josh, 24 Dec 2026: an incognito flag drops the batch it arrives with, unsaved, then ordinary saving resumes.
+        # A flag with no prompt text names the next prompt, so the batch through that turn is dropped too.
+        prompt = {'conversationId': 'sandbox', 'lastUserInput': 'Explain the prism build fixture'}
         self.clean_turn()
         self.stop(incognito=True)
+        hook.handle_pre_invocation(prompt)
         self.clean_turn()
         self.stop()
         self.api.assert_not_called()
         self.assertFalse(self.state().get('privacyBlocked'))
+        hook.handle_pre_invocation(prompt)
         self.clean_turn()
         self.stop()
         self.assert_only_clean_turn()

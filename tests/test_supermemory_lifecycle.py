@@ -890,6 +890,41 @@ class PrivacyTests(unittest.TestCase):
                 self.assertNotIn('FLAGGED', docs[0])
                 self.assertIn(SOP, docs[0])
 
+    def test_lagging_transcript_cannot_use_up_skip_on_earlier_turn(self):
+        # PR 844 review: the flagged turn's rows can reach the transcript after a Stop that only shows earlier turns.
+        t1 = 'Explain the synthetic build pipeline please, in detail.'
+        t2 = 'FLAGGED synthetic incognito question about holidays.'
+        t3 = 'Describe the synthetic deployment checklist steps please.'
+        t4 = 'Summarise the synthetic release notes format please.'
+        for client in ('grok', 'antigravity'):
+            with self.subTest(client=client):
+                self.requests.clear()
+                path = self.root / (client + '.jsonl')
+                if client == 'grok':
+                    u = lambda i, t: {'type': 'user', 'prompt_index': i, 'content': t}
+                    a = lambda i, t: {'type': 'assistant', 'content': t}
+                else:
+                    u = lambda i, t: {'type': 'USER_INPUT', 'step_index': i, 'content': t}
+                    a = lambda i, t: {'type': 'PLANNER_RESPONSE', 'step_index': i, 'source': 'MODEL', 'content': t}
+                write = lambda rows: path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+                self.prompt(client, t1)
+                write([u(0, t1)])
+                self.stop(client, path)
+                self.prompt(client, t2, incognito=True)
+                write([u(0, t1), a(1, 'Reply one.')])
+                self.stop(client, path)
+                self.prompt(client, t3)
+                write([u(0, t1), a(1, 'Reply one.'), u(2, t2), a(3, 'FLAGGED reply two.'), u(4, t3), a(5, 'Reply three.')])
+                self.stop(client, path)
+                self.assertFalse([d for d in self.documents() if 'FLAGGED' in d])
+                self.prompt(client, t4)
+                write([u(0, t1), a(1, 'Reply one.'), u(2, t2), a(3, 'FLAGGED reply two.'), u(4, t3), a(5, 'Reply three.'),
+                       u(6, t4), a(7, 'Reply four.')])
+                self.stop(client, path)
+                docs = self.documents()
+                self.assertFalse([d for d in docs if 'FLAGGED' in d])
+                self.assertTrue(any(t4 in d for d in docs))
+
     def test_private_flag_survives_ordinary_pruning(self):
         for client in ('grok', 'antigravity'):
             self.prompt(client, SOP, temporary=True)
