@@ -15,16 +15,10 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 ## When to use it
 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
-models) whenever it is meaningfully faster than running locally. Do not ask first, except for
-private library documents (below).
+models) whenever it is meaningfully faster than running locally. Do not ask first (scope below).
 
-- Without asking, use only verified non-patient, non-confidential or synthetic inputs.
-  Never send patient or work-mail content, even masked, to Colab.
-- Private library documents (B2 and B3) may be processed here, but each run that uploads
-  them needs Josh's yes first (Josh, 22 Dec 2026). Delete the uploaded copies afterwards.
-  B3 stays out of cloud sync, and the library's own text is never masked or changed.
-- Name + UMRN masking stays on, and the PC wrapper's guards (patient filter, secret
-  scan, ESTOP) still run. Never put secrets, keys or tokens in a Colab script.
+- Without asking, you may use non-patient, synthetic, or **any clinical library document (`B1`, `B2`, `B3`)** on Josh's own Google Colab account with **no filter and no per-run approval** (Josh, 23 Dec 2026 16:25/16:44 AWST). Never change the library's own text.
+- **Raw WA Health patient emails** and secrets/keys/tokens stay off Colab. Never put secrets, keys or tokens in a Colab script.
 
 ## The one-shot route (preferred, tested)
 
