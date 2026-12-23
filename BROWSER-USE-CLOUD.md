@@ -22,8 +22,6 @@ logs, memory, PRs, posts or other agents.
 
 ## How a session works (all agents)
 
-Use one browser per agent. Never run two agents against the same saved profile at once. Queue until the current agent has stopped its browser.
-
 The legacy Browser Use window launcher is retired. It omitted the required network policy and Australian proxy and enforced the retired weekly cap. Use only a supported Browser Use runner that sends the approved profile, network policy and proxy. On Hermes Cloud, use `run_cloud.py`. If the runner cannot send all three, do not start the browser.
 
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
@@ -35,7 +33,7 @@ The legacy Browser Use window launcher is retired. It omitted the required netwo
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
    `PATCH /api/v4/browsers/{id}` with `{"action":"stop"}`). Stopping ends billing; in the US region the
-   profile already saves cookies live. Never run
+   profile already saves cookies live. Several agents share `josh-shared` at once, so never run
    `stop-all` without Josh's word (see below); use `stop-mine` on the PC.
 4. Report duration and cost (`browserCost`, `proxyCost`).
 

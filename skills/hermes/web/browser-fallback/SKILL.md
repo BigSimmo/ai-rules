@@ -14,7 +14,6 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Browser fallback and handoff
 
-- Use one browser per agent. Never run two agents against the same saved profile at once. Queue until the current agent has stopped its browser.
 - The legacy Browser Use window launcher is retired. Use only a supported Browser Use runner that sends the approved profile, network policy and proxy, as in `BROWSER-USE-CLOUD.md`. If it cannot send all three, do not start the browser.
 - Start with the host's approved default. On Windows, after a Chrome or Edge launch, session connection, or rendering failure, try the other browser once if the client has an approved isolated route for it. Use the appropriate launcher and a separate agent-owned or throwaway profile for each browser. The fallback starts with its own session and sign-in state. Check the prior outcome before retrying any action that may have completed.
 - On other hosts, use an approved host-native browser route. Continue the ladder within its existing permissions and spending limits when there is no approved alternate browser.
