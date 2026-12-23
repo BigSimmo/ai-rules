@@ -356,7 +356,8 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
     assert.equal(plain.status, 0, plain.stderr);
     assert.ok(!/updatedInput|"deny"|"ask"/.test(plain.stdout), plain.stdout);
   }
-  // Colab keeps its stricter boundary: a bare UMRN is refused there, on both hosts (Codex review, PR 283).
+  // Colab keeps its stricter boundary: a bare UMRN is refused there, on both hosts (Codex review, PR 283). This file runs with
+  // HARDSTOPS_STRICT=1, which keeps that boundary; the default Colab tier (23 Dec 2026) is tested in tests/regression/colab-tier.mjs.
   for (const host of ['claude', 'codex']) {
     const colab = runWardHook(['guard', host], { hook_event_name: 'PreToolUse', tool_name: 'mcp__colab-headless__colab_run_script', tool_input: { code: "print('UMRN: A1234567')" } });
     assert.equal(JSON.parse(colab.stdout).hookSpecificOutput.permissionDecision, 'deny', host);

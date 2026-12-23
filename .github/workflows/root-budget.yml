@@ -206,6 +206,7 @@ jobs:
           set -euo pipefail
           node --test test-patient-filter.mjs
           python -B test-patient-filter.py
+          node --test tests/regression/colab-tier.mjs
           node --test test-paperclip-router.mjs
           node --test test-estate-hardening.mjs
       - name: Instruction files editable and op-search false positive (12 Dec 2026)

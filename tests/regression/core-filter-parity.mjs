@@ -56,7 +56,7 @@ async function jsRoutes() {
   const capture = await mod('scripts/supermemory-capture-filter.mjs');
   const { filterReply } = await mod('pc-monitor/server.mjs');
   const { filterOutput } = await mod('pc-shell-gate.mjs');
-  const adapter = (tool, input) => nonSupermemoryMcpDecision({ tool_name: tool, tool_input: input }, '', { canAsk: true, checkObjectPatientData: pf.checkObjectPatientData })?.decision === 'deny';
+  const adapter = (tool, input) => nonSupermemoryMcpDecision({ tool_name: tool, tool_input: input }, '', { canAsk: true, checkObjectPatientData: pf.checkObjectPatientData, colabPrivacyDecision: pf.colabPrivacyDecision })?.decision === 'deny';
   return {
     'js filter (core)': t => pf.checkCoreContent(t).blocked,
     'js filter (store_send)': t => pf.checkPatientData(t, { tier: 'store_send' }).blocked,

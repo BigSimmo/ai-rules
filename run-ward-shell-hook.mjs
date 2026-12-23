@@ -246,12 +246,17 @@ async function main() {
         (!storeName || /health/i.test(storeName));
       // Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab gets the one shared core filter like every other route
       // (its stricter store_send boundary comes back with HARDSTOPS_STRICT=1). Checked before masking, reads included.
+      // Josh, 23 Dec 2026 ("Hold patient-named docs"): for Colab the core filter's broad UMRN-near-a-name match is replaced by
+      // the Colab tier (colabPrivacyDecision): a call is held only when it names a patient; secrets, card/bank and ID numbers
+      // are still refused. Colab calls then skip the name+UMRN masking below. HARDSTOPS_STRICT=1 keeps the older boundary.
+      let colabSkipsMask = false;
       if (/colab/i.test(toolName) && cmdInput && typeof cmdInput === "object") {
-        const { checkObjectPatientData, describeFilterReasons, coreFilterStrict } = await import("./patient-filter.mjs");
-        const colab = checkObjectPatientData(cmdInput, { tier: coreFilterStrict() ? "store_send" : "paperclip_write" });
-        if (colab.blocked && check({ deny: `BLOCKED (Colab privacy boundary): found ${describeFilterReasons(colab.reasons)} in this Colab call (${colab.reasons.join(", ")}).` })) return;
+        const { colabPrivacyDecision, coreFilterStrict } = await import("./patient-filter.mjs");
+        const colab = colabPrivacyDecision(cmdInput);
+        if (colab && check({ deny: colab.kind === "held" ? `HELD (Colab): ${colab.message}` : `BLOCKED (Colab privacy boundary): ${colab.message}` })) return;
+        colabSkipsMask = !coreFilterStrict();
       }
-      if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
+      if (isMutatingMcpAction && !isWaHealthMailboxDraft && !colabSkipsMask && cmdInput && typeof cmdInput === "object") {
         const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason } = await import("./patient-filter.mjs");
         const masked = redactObjectPatientData(cmdInput, { maskCore: true });
         if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
