@@ -232,7 +232,10 @@ function touchesProdKeyFile(command, request) {
   const inp = request?.toolInput ?? request?.tool_input ?? request?.args;
   const pathFields = [
     request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '',
-    inp && typeof inp === 'object' ? (inp.Path ?? inp.TargetFile ?? inp.file_path ?? inp.path ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.Path ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.TargetFile ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.file_path ?? '') : '',
+    inp && typeof inp === 'object' ? (inp.path ?? '') : '',
   ];
   const own = path.basename(String(defaultProdKeyFile()).replace(/\\/g, '/'));
   const checkOwn = (s) => own.length > 0 && String(s).toLowerCase().replace(/\\\\/g, '/').includes(own.toLowerCase());

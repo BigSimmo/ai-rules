@@ -15,8 +15,7 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 ## When to use it
 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
-models) whenever it is meaningfully faster than running locally. Do not ask first, except for
-private library documents (below).
+models) whenever it is meaningfully faster than running locally. Do not ask first (scope below).
 
 - Without asking, you may use non-patient, synthetic, or **any clinical library document (`B1`, `B2`, `B3`)** on Josh's own Google Colab account with **no filter and no per-run approval** (Josh, 23 Dec 2026 16:25/16:44 AWST). Never change the library's own text.
 - **Raw WA Health patient emails** and secrets/keys/tokens stay off Colab. Never put secrets, keys or tokens in a Colab script.

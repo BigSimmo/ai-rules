@@ -202,6 +202,21 @@ test('PROD_KEY_BLOCKED allows prose mentions in Antigravity scratch Markdown wri
       toolInput: { Path: trav, Content: keyFile },
       sessionId: 's1',
     }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: signing key name in the target scratch .md filename itself
+    const keyScratch = `C:/Users/joshs/.gemini/antigravity/brain/13ab0bed-55c6-4ac6-9956-2c6a46a89726/scratch/${keyFile}.md`;
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: keyScratch,
+      toolInput: { Path: keyScratch, Content: 'notes' },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: signing key name in secondary path alias field even when Path is clean
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: scratchMd,
+      toolInput: { Path: scratchMd, file_path: keyScratch, Content: 'notes' },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
