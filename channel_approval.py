@@ -340,7 +340,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                 store,
                 signer,
                 request_id=existing.get("request_id") or pending.request_id,
-                action=f"{pending.target}:{pending.step}",
+                # The stored record's own scope: a replay under another pending must not log a yes for that action.
+                action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
                 decision="yes",
                 decider="josh",
                 channel=existing.get("channel") or ev.channel,

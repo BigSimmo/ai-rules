@@ -419,6 +419,27 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["request_id"], rows[0]["decision"], rows[0]["decider"]), ("req-replay", "yes", "josh"))
 
+    def test_replay_under_another_pending_logs_the_stored_action_only(self):
+        # One "yes" approved svc:restart. Replaying that message with a different pending must not log a yes
+        # for the other action: the row comes from the signed record's own scope.
+        key = Ed25519PrivateKey.generate()
+        store = ca.RecordStore(str(self.tmp / "records-cross.jsonl"))
+        dl = ar.DecisionLog(self.tmp / "cross.jsonl")
+        first = ca.Pending(request_id="req-a", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                           target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        other = ca.Pending(request_id="req-b", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="93", text="yes", sent_at=SENT)
+        rec = ca.take_approval(ev, first, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                               signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
+        again = ca.take_approval(ev, other, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
+                                 signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
+        self.assertEqual(again, rec)
+        rows = [json.loads(line) for line in (self.tmp / "cross.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({row["action"] for row in rows}, {"svc:restart"})
+        self.assertNotIn("web:reload", {row["action"] for row in rows})
+
     def test_repo_qualified_pr_target_logs_on_initial_and_replay_without_duplicating(self):
         key = Ed25519PrivateKey.generate()
         store = ca.RecordStore(str(self.tmp / "records-pr.jsonl"))
