@@ -57,23 +57,144 @@ class Capture(unittest.TestCase):
         self.stop()
         self.api.assert_not_called()
 
-    def test_online_mail_and_search_everywhere_keep_the_chat_unsaved(self):
-        for number, name in enumerate(('mail_search', 'mcp__josh_gateway__mail_read', 'mail_thread', 'search_everywhere',
-                                       'mcp__search-everywhere__search_everywhere')):
+    def test_online_mail_tools_skip_auto_capture_without_marking_session_private(self):
+        for number, name in enumerate(('mail_search', 'mcp__josh_gateway__mail_read', 'mail_thread',
+                                       'outlook_read', 'patient_lookup')):
             with self.subTest(name=name):
+                self.api.reset_mock()
                 self.tp = self.tmp / f'chat-{number}.jsonl'
                 self.next_step = 0
+                cid = f'chat-{number}'
                 self.clean_turn()
                 self.model('WORKING', toolCall={'name': name})
                 self.clean_turn()
-                hook.handle_stop(dict(conversationId=f'chat-{number}', transcriptPath=str(self.tp)), 'gemini')
+                hook.handle_stop(dict(conversationId=cid, transcriptPath=str(self.tp)), 'gemini')
                 self.api.assert_not_called()
+                st = hook.load_state(cid, self.state_dir)
+                self.assertTrue(st.get('workMailAutoSkip'))
+                self.assertFalse(st.get('privacyBlocked'))
+                self.assertFalse((self.state_dir / f'{cid}.privacy_blocked.txt').exists())
+                # Explicit /remember MCP calls still work behind the shared content filter.
+                allow = hook.handle_pre_tool({
+                    'conversationId': cid,
+                    'tool_name': 'call_mcp_tool',
+                    'tool_input': {'ServerName': 'supermemory', 'ToolName': 'add_memory', 'Arguments': {'content': 'Clean architecture note.'}},
+                })
+                self.assertEqual(allow.get('decision'), 'allow')
+                deny = hook.handle_pre_tool({
+                    'conversationId': cid,
+                    'tool_name': 'call_mcp_tool',
+                    'tool_input': {'ServerName': 'supermemory', 'ToolName': 'add_memory', 'Arguments': {'content': 'Patient: Jane Citizen, UMRN A1234567'}},
+                })
+                self.assertEqual(deny.get('decision'), 'deny')
 
-    def test_search_everywhere_as_the_server_name_counts_too(self):
+    def test_search_everywhere_is_source_and_result_aware(self):
+        # Explicit non-mail sources allow capture and never mark private.
         self.clean_turn()
-        self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {'ServerName': 'search-everywhere', 'ToolName': 'search'}})
+        self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {
+            'ServerName': 'search-everywhere', 'ToolName': 'search_everywhere',
+            'Arguments': {'query': 'switchboard', 'sources': ['pc_files', 'drive']},
+        }})
         self.stop()
-        self.assert_never_saved()
+        self.assert_only_clean_turn()
+        self.assertFalse(self.state().get('privacyBlocked'))
+        self.assertFalse(self.state().get('workMailAutoSkip'))
+
+        # Omitted sources with non-mail results (and zero-count mail status) allow capture.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-nonmail-result.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'mcp__search-everywhere__search_everywhere', 'args': {'query': 'switchboard'}})
+        self.row('TOOL_RESULT', json.dumps({
+            'results': [{'source': 'pc_files', 'title': 'plan.md'}],
+            'statuses': [{'source': 'mail_wa_health', 'count': 0}],
+        }))
+        hook.handle_stop(dict(conversationId='se-nonmail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_called_once()
+
+        # Explicit mail_wa_health source skips auto-capture without setting privacyBlocked.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-wamail-source.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'call_mcp_tool', 'args': {
+            'ServerName': 'search-everywhere', 'ToolName': 'search',
+            'Arguments': json.dumps({'query': 'roster', 'sources': ['mail_wa_health']}),
+        }})
+        hook.handle_stop(dict(conversationId='se-wamail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        st = hook.load_state('se-wamail', self.state_dir)
+        self.assertTrue(st.get('workMailAutoSkip'))
+        self.assertFalse(st.get('privacyBlocked'))
+
+        # Omitted sources whose result contains mail_archive skips auto-capture.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-wamail-result.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'roster'}})
+        self.row('TOOL_RESULT', json.dumps({'results': [{'source': 'mail_archive', 'title': 'old mail'}]}))
+        hook.handle_stop(dict(conversationId='se-archive', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        self.assertTrue(hook.load_state('se-archive', self.state_dir).get('workMailAutoSkip'))
+
+        # Prefixed Antigravity tool output with escaped quotes: WA Health result holds; zero-hit status allows.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-prefixed-mail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'roster'}})
+        self.row('TOOL_RESULT', 'Created At: 2026-12-24\nDuration: 14s\n' + json.dumps({'results': [{'source': 'mail_wa_health', 'title': 'inbox'}]}))
+        hook.handle_stop(dict(conversationId='se-prefixed-mail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        self.assertTrue(hook.load_state('se-prefixed-mail', self.state_dir).get('workMailAutoSkip'))
+
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-prefixed-nomail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'plan'}})
+        self.row('TOOL_RESULT', 'Created At: 2026-12-24\nDuration: 2s\n' + json.dumps({
+            'results': [{'source': 'notion', 'title': 'Plan'}],
+            'sources': {'mail_wa_health': {'status': 'ok', 'count': 0}},
+        }))
+        hook.handle_stop(dict(conversationId='se-prefixed-nomail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_called_once()
+
+        # Parallel tool batch: 6 unrelated tool results before the mail_wa_health result still skip auto-capture.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-batch-mail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'roster'}})
+        for i in range(6):
+            self.row('TOOL_RESULT', f'unrelated tool output {i}')
+        self.row('TOOL_RESULT', 'Duration: 14s\n' + json.dumps({'results': [{'source': 'mail_wa_health', 'title': 'late result'}]}))
+        hook.handle_stop(dict(conversationId='se-batch-mail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        self.assertTrue(hook.load_state('se-batch-mail', self.state_dir).get('workMailAutoSkip'))
+
+    def test_outlook_and_mail_metadata_tools_allow_capture(self):
+        for number, call in enumerate((
+            {'name': 'outlook_stores'},
+            {'name': 'outlook_folders'},
+            {'name': 'outlook_calendar'},
+            {'name': 'outlook_shifts'},
+            {'name': 'outlook_tasks'},
+            {'name': 'mail_notifications'},
+            {'name': 'mail_rule_list'},
+            {'name': 'documents_search'},
+            {'name': 'call_mcp_tool', 'args': {'ServerName': 'outlook-local', 'ToolName': 'outlook_calendar'}},
+        )):
+            with self.subTest(call=call):
+                self.api.reset_mock()
+                self.tp = self.tmp / f'meta-{number}.jsonl'
+                self.next_step = 0
+                self.clean_turn()
+                self.model('WORKING', toolCall=call)
+                hook.handle_stop(dict(conversationId=f'meta-{number}', transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_called_once()
 
     CHILD = '11111111-2222-4333-8444-555555555555'
 
@@ -103,14 +224,14 @@ class Capture(unittest.TestCase):
         self.api.assert_called_once()
         self.assertIn('CLEAN-PRISM fixture result', self.api.call_args.args[2]['content'])
 
-    def test_helper_without_a_record_holds_the_chat(self):
+    def test_helper_without_a_record_allows_ordinary_capture(self):
         self.clean_turn()
         self.model('', tool_calls=[{'name': 'invoke_subagent'}])
         self.row('GENERIC', f'Created helper {self.CHILD}')
         self.stop()
-        self.api.assert_not_called()
+        self.assert_only_clean_turn()
 
-    def test_one_call_that_starts_two_helpers_needs_both_records(self):
+    def test_one_call_that_starts_two_helpers_checks_readable_records(self):
         self.chat_folder(self.CHILD)
         self.clean_turn()
         self.clean_turn()
@@ -119,7 +240,7 @@ class Capture(unittest.TestCase):
         self.model('', tool_calls=[{'name': 'invoke_subagent', 'args': {'Subagents': [{'Role': 'a'}, {'Role': 'b'}]}}])
         self.row('GENERIC', f'Created helper {self.CHILD}')
         self.stop()
-        self.api.assert_not_called()
+        self.assert_only_clean_turn()
 
     def test_helper_named_only_in_the_full_record_is_checked(self):
         self.chat_folder(self.CHILD)
@@ -134,34 +255,46 @@ class Capture(unittest.TestCase):
         self.stop()
         self.assert_never_saved()
 
-    def test_damaged_or_empty_helper_record_holds_the_parent(self):
-        for number, damage in enumerate(('{"step_index": 9, "tool_calls": [{"name": "mail_re', '')):
+    def test_damaged_helper_with_mail_tool_holds_but_empty_or_nonmail_allows(self):
+        child = self.CHILD[:-1] + '0'
+        self.chat_folder(child)
+        self.tp.write_text('{"step_index": 9, "tool_calls": [{"name": "mail_read', encoding='utf-8')
+        self.chat_folder('parent-mail')
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent'}])
+        self.row('GENERIC', f'Created helper {child}')
+        self.stop()
+        self.api.assert_not_called()
+
+        for number, damage in enumerate(('{"step_index": 9, "tool_calls": [{"name": "read_fi', '')):
             with self.subTest(damage=damage):
-                child = self.CHILD[:-1] + str(number)
+                self.api.reset_mock()
+                child = self.CHILD[:-1] + str(number + 1)
                 self.chat_folder(child)
                 self.tp.write_text(damage, encoding='utf-8')
-                self.chat_folder(f'parent-{number}')
+                self.chat_folder(f'parent-ok-{number}')
                 self.clean_turn()
                 self.model('', tool_calls=[{'name': 'invoke_subagent'}])
                 self.row('GENERIC', f'Created helper {child}')
-                self.stop()
-                self.api.assert_not_called()
+                hook.handle_stop(dict(conversationId=f'parent-ok-{number}', transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_called_once()
 
-    def test_cut_short_tool_arguments_hold_the_chat(self):
+    def test_cut_short_nonmail_tool_arguments_allow_capture(self):
         for field in ('args', 'arguments', 'tool_input', 'toolInput', 'metadata'):
             with self.subTest(field=field):
+                self.api.reset_mock()
                 self.tp = self.tmp / f'{field}.jsonl'
                 self.next_step = 0
                 self.model('WORKING', name='call_mcp_tool', truncated_fields=[field])
                 self.clean_turn()
                 hook.handle_stop(dict(conversationId=field, transcriptPath=str(self.tp)), 'gemini')
-                self.api.assert_not_called()
+                self.api.assert_called_once()
 
-    def test_cut_short_list_written_as_text_still_counts(self):
+    def test_cut_short_list_written_as_text_allows_ordinary_capture(self):
         self.model('WORKING', truncated_fields='tool_calls')
         self.clean_turn()
         self.stop()
-        self.api.assert_not_called()
+        self.assert_only_clean_turn()
 
     def test_cut_short_tool_call_is_read_from_the_full_record(self):
         self.model('WORKING', truncated_fields=['tool_calls'])

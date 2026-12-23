@@ -1033,7 +1033,7 @@ def _state_has_privacy_marker(path: pathlib.Path) -> bool:
     if path.stem == 'default' and isinstance(data.get('lastCapturedStep'), int) and data['lastCapturedStep'] >= 0:
         return True
     return any(data.get(key) for key in (
-        'privacyBlocked', 'patientMailPending', 'mailTextPending', 'mailHeldIds', 'mailGeneration',
+        'privacyBlocked', 'workMailAutoSkip', 'patientMailPending', 'mailTextPending', 'mailHeldIds', 'mailGeneration',
     ))
 
 
@@ -1148,6 +1148,32 @@ def _mark_private_session(sid: str | None, state_dir: pathlib.Path, client: str)
             pop_slot(sid, slot, state_dir, consume=True)
 
 
+def _work_mail_skip_path(sid: str, state_dir: pathlib.Path) -> pathlib.Path:
+    return slot_path_for(sid, 'work_mail_skip', state_dir).with_suffix('.flag')
+
+
+def _mark_work_mail_auto_skip(sid: str | None, state_dir: pathlib.Path, client: str) -> None:
+    """Skip automatic Stop-hook capture for work-mail chats without marking the session private."""
+    if sid is None:
+        return
+    try:
+        _atomic_write_text(_work_mail_skip_path(sid, state_dir), '1')
+    except OSError:
+        pass
+    state = load_state(sid, state_dir, client=client)
+    state['workMailAutoSkip'] = True
+    try:
+        save_state(sid, state, state_dir)
+    except OSError:
+        pass
+
+
+def _is_work_mail_auto_skipped(sid: str, state_dir: pathlib.Path, client: str) -> bool:
+    if _work_mail_skip_path(sid, state_dir).is_file():
+        return True
+    return bool(load_state(sid, state_dir, client=client).get('workMailAutoSkip'))
+
+
 def _read_guard(payload: dict, client: str, state_dir: pathlib.Path,
                 states: dict[str, dict] | None = None) -> Callable[[], bool]:
     """Recheck only the relevant independent markers in each fan-out worker."""
@@ -1193,6 +1219,7 @@ def prune_old_state(state_dir: pathlib.Path, max_age_days: int = 7) -> None:
                 try:
                     if (item.stat().st_mtime < cutoff
                             and not item.name.endswith('.privacy_blocked.txt')
+                            and not item.name.endswith('.work_mail_skip.flag')
                             and not (item.suffix == '.json' and _state_has_privacy_marker(item))):
                         item.unlink(missing_ok=True)
                 except Exception:
@@ -1986,7 +2013,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     if sid == 'default':
         return {}
     state_dir = _state_dir_for('grok')
-    if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
+    if slot_path_for(sid, 'privacy_blocked', state_dir).is_file() or _is_work_mail_auto_skipped(sid, state_dir, 'grok'):
         return {}
 
     # Check every Stop, also an interrupted one: a later transcript may have been shortened.
@@ -1994,7 +2021,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     mail_use = _work_mail_use(transcript_path, 'grok') if transcript_path is not None else ''
     if mail_use:
         if mail_use == 'mail':
-            _mark_private_session(sid, state_dir, 'grok')
+            _mark_work_mail_auto_skip(sid, state_dir, 'grok')
         log_event('Stop', sid, payload, status=f'work_mail_{mail_use}')
         return {}
     reason = str(payload.get('reason') or '').strip()
@@ -2267,19 +2294,69 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:search[ _-]?everywhere|outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail|(?<![a-z])mail[_-])',
+    r'(?:outlook_(?:read|list|search|smart_search|thread|inbox_all|needs_me|brief|deep_retrieve|draft|draft_update|drafts_list|attachment_text|archive_search|archive_scan|save|save_attachments(?:_to_library)?)'
+    r'|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)'
+    r'|patient_lookup|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail)',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
-    r'(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?outlook_(?:stores|archive_stats)\Z',
+    r'(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?(?:'
+    r'outlook_(?:stores|archive_stats|folders|calendar|shifts|tasks|task|task_done|event|categorise|flag|mark|move|create_folder|undo_last|archive_organise|archive_sync)'
+    r'|mail_(?:notifications|status|rule_(?:list|toggle|test|create|update|delete|run)|setting_quick_change|action|control)'
+    r'|documents_search)\Z',
+    re.IGNORECASE,
+)
+_SEARCH_EVERYWHERE_TOOL_RE = re.compile(r'search[ _-]?everywhere', re.IGNORECASE)
+_WA_MAIL_SEARCH_SOURCE_RE = re.compile(r'(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)', re.IGNORECASE)
+_SEARCH_EVERYWHERE_MAIL_RESULT_RE = re.compile(
+    r'\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)\\*"',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_TOOL_FIELDS = ('tool_call', 'toolCall', 'tool_calls', 'toolCalls',
                            'tool_name', 'toolName', 'ToolName', 'tool')
 
 
-def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
-    """Return True if an Antigravity transcript step invoked an outlook-local / mail tool."""
+def _unwrap_call_args(args: object) -> dict | None:
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            return None
+    if not isinstance(args, dict):
+        return None
+    inner = args.get('Arguments') if 'Arguments' in args else args.get('arguments')
+    if isinstance(inner, str):
+        try:
+            inner = json.loads(inner)
+        except Exception:
+            inner = None
+    if isinstance(inner, dict):
+        return inner
+    return args
+
+
+def _search_everywhere_sources(args: object) -> tuple[bool, bool]:
+    """Return (has_wa_mail, explicit_non_mail) for a search_everywhere call's args."""
+    unwrapped = _unwrap_call_args(args)
+    if not isinstance(unwrapped, dict):
+        return False, False
+    sources = unwrapped.get('sources')
+    if isinstance(sources, str):
+        try:
+            sources = json.loads(sources)
+        except Exception:
+            return False, False
+    if not isinstance(sources, list) or not sources:
+        return False, False
+    items = [str(s).strip() for s in sources if isinstance(s, str) and str(s).strip()]
+    if not items:
+        return False, False
+    if any(_WA_MAIL_SEARCH_SOURCE_RE.search(s) for s in items):
+        return True, False
+    return False, True
+
+
+def _extract_step_calls(obj: dict) -> list:
     calls = [obj]
     for key in _ANTIGRAVITY_TOOL_FIELDS[:4]:
         group = obj.get(key)
@@ -2287,7 +2364,96 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
             calls.extend(group)
         elif isinstance(group, (dict, str)):
             calls.append(group)
-    for tc in calls:
+    return calls
+
+
+def _step_search_everywhere_state(obj: dict) -> str:
+    """Return 'wa_mail', 'check_result', 'non_mail', or '' for an Antigravity step."""
+    needs_check = False
+    saw_non_mail = False
+    for tc in _extract_step_calls(obj):
+        if isinstance(tc, str):
+            if _SEARCH_EVERYWHERE_TOOL_RE.search(tc):
+                needs_check = True
+            continue
+        if not isinstance(tc, dict):
+            continue
+        function = tc.get('function') if isinstance(tc.get('function'), dict) else {}
+        tc_name = str(function.get('name') or tc.get('name') or tc.get('tool_name')
+                      or tc.get('toolName') or tc.get('ToolName') or tc.get('tool') or '').strip()
+        args = (function.get('arguments') or tc.get('args') or tc.get('arguments')
+                or tc.get('tool_input') or tc.get('toolInput') or tc.get('input'))
+        parsed_args = _unwrap_call_args(args)
+        raw_args = args
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except Exception:
+                raw_args = None
+        server = str(tc.get('ServerName') or tc.get('serverName') or tc.get('server_name') or tc.get('server') or '').strip()
+        tool = ''
+        if isinstance(raw_args, dict):
+            server = str(raw_args.get('ServerName') or raw_args.get('serverName') or raw_args.get('server_name') or raw_args.get('server') or server).strip().strip('"')
+            tool = str(raw_args.get('ToolName') or raw_args.get('toolName') or raw_args.get('tool_name') or raw_args.get('tool') or '').strip().strip('"')
+        if any(c and _SEARCH_EVERYWHERE_TOOL_RE.search(c) for c in (tc_name, tool, server)):
+            has_wa_mail, explicit_non_mail = _search_everywhere_sources(parsed_args if parsed_args is not None else raw_args)
+            if has_wa_mail:
+                return 'wa_mail'
+            if explicit_non_mail:
+                saw_non_mail = True
+            else:
+                needs_check = True
+    if needs_check:
+        return 'check_result'
+    if saw_non_mail:
+        return 'non_mail'
+    return ''
+
+
+def _result_row_has_wa_mail_source(row: dict) -> bool:
+    """True when a search_everywhere tool result contains a WA Health mail result item."""
+    def _inspect(value: object, depth: int = 0) -> bool | None:
+        if depth > 6:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith(('{', '[')):
+                try:
+                    return _inspect(json.loads(stripped), depth + 1)
+                except Exception:
+                    return None
+            brace = stripped.find('{')
+            if brace > 0:
+                try:
+                    parsed, _ = json.JSONDecoder().raw_decode(stripped[brace:])
+                    return _inspect(parsed, depth + 1)
+                except Exception:
+                    return None
+            return None
+        if isinstance(value, dict):
+            results = value.get('results')
+            if isinstance(results, list):
+                return any(
+                    isinstance(item, dict) and _WA_MAIL_SEARCH_SOURCE_RE.search(str(item.get('source') or ''))
+                    for item in results
+                )
+            for key in ('content', 'result', 'output', 'tool_result', 'toolResult'):
+                if key in value:
+                    verdict = _inspect(value[key], depth + 1)
+                    if verdict is not None:
+                        return verdict
+            return None
+        return None
+
+    verdict = _inspect(row)
+    if verdict is not None:
+        return verdict
+    return bool(_SEARCH_EVERYWHERE_MAIL_RESULT_RE.search(json.dumps(row)))
+
+
+def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
+    """Return True if an Antigravity transcript step invoked a WA Health mail content / patient-lookup tool."""
+    for tc in _extract_step_calls(obj):
         if isinstance(tc, str):
             if _ANTIGRAVITY_PATIENT_TOOL_RE.search(tc) and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(tc):
                 return True
@@ -2321,9 +2487,16 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
                         return True
         # One wrapper call can run several named tools.
         batch = args.get('tools') if isinstance(args, dict) else None
-        if any(isinstance(item, dict) and _ANTIGRAVITY_PATIENT_TOOL_RE.search(str(item.get('tool_slug') or item.get('name') or ''))
+        if any(isinstance(item, dict)
+               and _ANTIGRAVITY_PATIENT_TOOL_RE.search(str(item.get('tool_slug') or item.get('name') or ''))
+               and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(str(item.get('tool_slug') or item.get('name') or ''))
                for item in (batch if isinstance(batch, list) else [])):
             return True
+        if any(c and _SEARCH_EVERYWHERE_TOOL_RE.search(c) for c in (tc_name, tool, server)):
+            has_wa_mail, _ = _search_everywhere_sources(args)
+            if has_wa_mail:
+                return True
+            continue
         primary_tool = tool or tc_name
         if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
@@ -2404,50 +2577,73 @@ def _tool_field_cut(row: dict) -> bool:
     return not isinstance(cut, list) or any(key not in ('content', 'thinking') for key in cut)
 
 
-def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
-    """Return 'mail' once the chat or one of its helpers called a work mail tool, 'unknown' when that cannot be checked, else ''.
+def _chat_rows_checked(path: pathlib.Path) -> tuple[list[dict], bool]:
+    """Return readable dict rows, and whether any damaged line itself named a WA Health mail tool."""
+    rows, damaged_mail = [], False
+    with path.open(encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if isinstance(row, dict):
+                rows.append(row)
+            elif _ANTIGRAVITY_PATIENT_TOOL_RE.search(line):
+                damaged_mail = True
+    return rows, damaged_mail
 
-    Later turns can repeat the mail, so callers leave the whole chat unsaved.
+
+def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
+    """Return 'mail' when the chat or a readable helper called a WA Health mail tool, else ''.
+
+    Missing helpers, truncated non-mail rows and damaged non-mail lines do not hold the chat.
     """
     seen = seen if seen is not None else set()
     seen.add(path)
     try:
-        rows, whole = _chat_rows(path)
+        rows, damaged_mail = _chat_rows_checked(path)
+        if damaged_mail:
+            return 'mail'
         if any(row.get('truncated_fields') for row in rows):
             full_path = path.with_name('transcript_full.jsonl')
-            full_rows, full_whole = _chat_rows(full_path) if full_path.is_file() else ([], False)
-            helpers_used = any(_helpers_started(row) for row in rows + full_rows)
-            full = {row['step_index']: row for row in full_rows if type(row.get('step_index')) is int}
-            for number, row in enumerate(rows):
-                if row.get('truncated_fields'):
-                    step = row.get('step_index')
-                    known = full.get(step) if type(step) is int else None
-                    # The save step already holds back a turn whose own text is missing.
-                    # A cut-short tool call, or a cut-short row after a helper starts, must be readable here.
-                    whole = whole and (known is not None or not (helpers_used or _tool_field_cut(row)))
-                    rows[number] = known or row
-            whole = whole and (full_whole or not full_path.is_file())
+            if full_path.is_file():
+                full_rows, full_damaged_mail = _chat_rows_checked(full_path)
+                if full_damaged_mail:
+                    return 'mail'
+                full = {row['step_index']: row for row in full_rows if type(row.get('step_index')) is int}
+                for number, row in enumerate(rows):
+                    if row.get('truncated_fields'):
+                        step = row.get('step_index')
+                        known = full.get(step) if type(step) is int else None
+                        if known is not None:
+                            rows[number] = known
     except (OSError, ValueError, TypeError):
-        return 'unknown'
-    result = '' if rows and whole else 'unknown'
+        return ''
     for number, row in enumerate(rows):
         if _antigravity_step_has_patient_mail_tool(row):
             return 'mail'
+        se_state = _step_search_everywhere_state(row)
+        if se_state == 'wa_mail':
+            return 'mail'
+        if se_state == 'check_result':
+            for follow in rows[number + 1:]:
+                if follow.get('type') == 'USER_INPUT':
+                    break
+                if _result_row_has_wa_mail_source(follow):
+                    return 'mail'
         started = _helpers_started(row)
         if not started:
             continue
-        # The rows just after the call name the helper's own chat record.
+        # The rows just after the call name the helper's own chat record; check every one that exists.
         named = dict.fromkeys(_CHAT_ID_RE.findall(json.dumps(rows[number + 1:number + 3 + started])))
         helpers = [found for found in (_helper_transcript(path, chat_id, client) for chat_id in named)
                    if found is not None and found != path]
-        if len(helpers) < started:
-            result = 'unknown'
         for helper in helpers:
-            used = _work_mail_use(helper, client, seen) if helper not in seen else ''
-            if used == 'mail':
+            if helper not in seen and _work_mail_use(helper, client, seen) == 'mail':
                 return 'mail'
-            result = used or result
-    return result
+    return ''
 
 
 def _antigravity_patient_mail_text(value: object) -> bool:
@@ -2553,6 +2749,8 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
     state_dir = _state_dir_for('antigravity')
     states = _event_states(payload, state_dir)
+    if any(_is_work_mail_auto_skipped(sid, state_dir, 'antigravity') for sid in states):
+        return {}
     conv_id = _capture_owner(states, state_dir)
     state = states[conv_id]
     if _observe_mail_hold(payload, states, state_dir, stop=True):
@@ -2567,7 +2765,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     mail_use = _work_mail_use(transcript_path, 'antigravity')
     if mail_use:
         for sid in states if mail_use == 'mail' else ():
-            _mark_private_session(sid, state_dir, 'antigravity')
+            _mark_work_mail_auto_skip(sid, state_dir, 'antigravity')
         log_event('Stop', conv_id, payload, status=f'work_mail_{mail_use}')
         return {}
 

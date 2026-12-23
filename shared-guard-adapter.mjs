@@ -576,7 +576,7 @@ function* walkMcpStrings(value, depth = 0) {
   }
 }
 
-const SM_PHI_RE = /\/o=HealthWA\b|Traceback \(most recent call last\):/i;
+const SM_PHI_RE = /\/o=HealthWA\b/i;
 const SM_READ_ONLY_TOOLS = new Set([
   'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
   'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
@@ -591,7 +591,7 @@ const SM_URL_CRED_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^\s/<>"'`]*:[^\s/<>"'`]*?)@/gi
 const SM_CRED_ASSIGN_RE = /\b(?:[A-Z][A-Z0-9]*_)*(?:API_?KEY|ACCESS_?KEY_?ID|SECRET_?ACCESS_?KEY|ACCESS_?TOKEN|AUTH_?TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_?SECRET|PRIVATE_?KEY)["']?\s*[:=]\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;"'`<>]+)/gi;
 const SM_CLI_SECRET_RE = /--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;"'`<>]+)/gi;
 const SM_LOG_LINE_RE = /^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?:\s+\[?(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]?\b|\s+\S+\s+(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\b)|\[(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]\s+\S|at\s+\S+\s+\([^)]+:\d+:\d+\))/i;
-const SM_SESSION_PRIVATE_RE = /(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)|(?:this\s+is\s+)?off\s+the\s+record)\b|(?:^|[\n.!?:;,]\s*)(?:(?:\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b/i;
+const SM_SESSION_PRIVATE_RE = /(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)|this\s+is\s+off\s+the\s+record)\b|(?:^|[\n.!?:;,]\s*)(?:(?:\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b/i;
 
 function smHasSecret(text) {
   if (!text || typeof text !== 'string') return false;
@@ -626,9 +626,13 @@ function smStripQuoted(text) {
     .replace(/(?:^|[\s(\[:,])'[^'\n]{4,200}'/g, ' ');
 }
 
+function smHasUnquotedPrivateTag(text) {
+  return typeof text === 'string' && /<\/?private\b/i.test(smStripQuoted(text));
+}
+
 function smIsExcluded(text) {
   if (!text || typeof text !== 'string') return false;
-  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
+  if (smHasUnquotedPrivateTag(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
   if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (lines.length >= 5) {
@@ -662,17 +666,14 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
   }
 
-  const smAction = (mcpToolName || mcpPayload.tool_name.replace(/^mcp_+(?:supermemory_+)*/i, '')).toLowerCase();
-  const isReadOnly = SM_READ_ONLY_TOOLS.has(smAction);
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
   const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'paperclip_write' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
-  const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
   const hardBlocked = phi.blocked
-    || texts.some(t => smHasSecret(t) || SM_PHI_RE.test(t) || /<\/?private\b/i.test(t))
-    || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson);
-  if (hardBlocked || (!isReadOnly && (texts.some(smIsExcluded) || smIsExcluded(combined)))) {
+    || texts.some(t => smHasSecret(t) || SM_PHI_RE.test(t) || smHasUnquotedPrivateTag(t))
+    || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson);
+  if (hardBlocked) {
     return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
   }
   return null;
