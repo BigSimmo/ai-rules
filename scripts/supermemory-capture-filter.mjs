@@ -25,6 +25,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { isFilterEnabled } from '../shared-safety/filter-switches.mjs';
 import {
   checkPatientData,
   coreFilterStrict,
@@ -37,30 +38,34 @@ import {
 } from '../patient-filter.mjs';
 
 // --- Default (core filter) path -----------------------------------------------------------------------------------
-function coreMaskText(text) {
-  if (typeof text !== 'string' || !text) return text;
-  const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK }).text;
-  return checkPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? WITHHELD : out;
+function resolveMemorySwitchState() {
+  // Only the patient check has a switch. Secrets, card, bank and ID numbers are always masked (hard line).
+  return { patient: isFilterEnabled('memory_patient_filter'), secret: true };
 }
-function coreMaskValue(value, depth = 0) {
+function coreMaskText(text, switchState = resolveMemorySwitchState()) {
+  if (typeof text !== 'string' || !text) return text;
+  const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK, switchState }).text;
+  return checkPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked ? WITHHELD : out;
+}
+function coreMaskValue(value, depth = 0, switchState = resolveMemorySwitchState()) {
   if (depth > 64) return WITHHELD;
-  if (typeof value === 'string') return coreMaskText(value);
-  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1));
+  if (typeof value === 'string') return coreMaskText(value, switchState);
+  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1, switchState));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1);
+    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1, switchState);
     return out;
   }
   return value;
 }
-function coreCaptureValue(value) {
-  let out = coreMaskValue(value);
-  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked) return out;
+function coreCaptureValue(value, switchState = resolveMemorySwitchState()) {
+  let out = coreMaskValue(value, 0, switchState);
+  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked) return out;
   // A name and a number in different fields: the shared masking step clears them, or the capture is withheld.
-  const masked = redactObjectPatientData(out);
+  const masked = redactObjectPatientData(out, { switchState });
   if (masked.blocked) return null;
   out = masked.value;
-  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? null : out;
+  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked ? null : out;
 }
 
 export const MASK = PATIENT_MASK;
@@ -473,7 +478,7 @@ function maskIdBlocks(text) {
 }
 
 // Text that is itself JSON (an object or array) is parsed, masked field by field and written back in the same layout.
-function maskJsonText(text, depth) {
+function maskJsonText(text, depth, switchState) {
   const trimmed = text.trim();
   if (!/^[[{]/.test(trimmed) || !/[\]}]$/.test(trimmed)) return text;
   let parsed;
@@ -482,15 +487,17 @@ function maskJsonText(text, depth) {
   const indent = /^[[{]\s*\n([ \t]+)/.exec(trimmed)?.[1] || (/\n/.test(trimmed) ? 2 : undefined);
   const lead = text.slice(0, text.indexOf(trimmed[0]));
   const tail = text.slice(text.lastIndexOf(trimmed[trimmed.length - 1]) + 1);
-  return lead + JSON.stringify(maskValue(parsed, '', depth + 1), null, indent) + tail;
+  return lead + JSON.stringify(maskValue(parsed, '', depth + 1, switchState), null, indent) + tail;
 }
 
 /** Mask one piece of capture text. Never returns text that still holds a known identifier. */
 export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
-  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text);
+  const switchState = resolveMemorySwitchState();
+  if (!switchState.patient) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
+  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
   if (depth > 64) return WITHHELD;
-  const masked = maskText(text, depth);
+  const masked = maskText(text, depth, switchState);
   // Finish the original name and identifier scan before suppressing a record.
   // Nested strings are screened at their enclosing record boundary.
   if (masked === WITHHELD || !mayHaveKey(text)) return masked;
@@ -516,12 +523,12 @@ export function maskCaptureText(text, depth = 0) {
   return out.join('\n');
 }
 
-function maskText(text, depth) {
-  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth)))))));
-  const named = redactObjectPatientData(text);
+function maskText(text, depth, switchState = resolveMemorySwitchState()) {
+  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth, switchState)))))));
+  const named = redactObjectPatientData(text, { switchState });
   let out = named.blocked ? MASK : named.changed ? named.value : text;
-  out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
-  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC }).blocked;
+  out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK, switchState }).text;
+  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC, switchState }).blocked;
   if (blocked(out)) return WITHHELD;
   // Check joined and separated zero-width characters without rewriting safe text.
   const spaced = out.replace(/_/g, ' ');
@@ -554,20 +561,20 @@ function namesIdentifier(value, depth = 0) {
 const isLineList = (value) =>
   value.length > 1 && value.every((v, i) => typeof v === 'string' && (i === value.length - 1 || v.endsWith('\n')));
 
-function maskValue(value, key = '', depth = 0) {
+function maskValue(value, key = '', depth = 0, switchState = resolveMemorySwitchState()) {
   if (depth > 64) return WITHHELD;
   if (isIdKey(key)) return maskIdSubtree(value, depth);
-  if (typeof value === 'string') return maskText(value, depth);
+  if (typeof value === 'string') return maskText(value, depth, switchState);
   if (Array.isArray(value) && isLineList(value)) {
-    const masked = depth >= 64 ? WITHHELD : maskText(value.join(''), depth + 1);
+    const masked = depth >= 64 ? WITHHELD : maskText(value.join(''), depth + 1, switchState);
     return masked === WITHHELD ? [WITHHELD] : masked.split(/(?<=\n)/);
   }
-  if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1, switchState));
   if (value && typeof value === 'object') {
     const pair = Object.entries(value).some(([k, v]) => PAIR_LABEL_KEY.test(k) && namesIdentifier(v));
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = pair && PAIR_VALUE_KEY.test(k) ? maskIdSubtree(v, depth + 1) : maskValue(v, k, depth + 1);
+      out[k] = pair && PAIR_VALUE_KEY.test(k) ? maskIdSubtree(v, depth + 1) : maskValue(v, k, depth + 1, switchState);
     }
     return out;
   }
@@ -644,9 +651,11 @@ function screenRecords(rows, out) {
 
 /** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
 export function maskCaptureValue(value) {
-  if (!coreFilterStrict()) return coreCaptureValue(value);
-  const out = maskValue(value);
-  if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked) return null;
+  const switchState = resolveMemorySwitchState();
+  if (!switchState.patient) return coreCaptureValue(value, switchState);
+  if (!coreFilterStrict()) return coreCaptureValue(value, switchState);
+  const out = maskValue(value, '', 0, switchState);
+  if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC, switchState }).blocked) return null;
   if (alignedRecords(value, out)) return screenRecords(value, out);
   return hasIdentifierKey(value) ? null : out;
 }
