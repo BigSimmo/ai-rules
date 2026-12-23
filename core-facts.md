@@ -1,6 +1,6 @@
 # Core facts (read first; newer than any memory search hit)
 
-Last checked: 2026-12-19. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
+Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
 
 - Git: merge green PRs once threads are resolved; outside review only for serious-harm risks, two at most (Agent contract, 22 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.

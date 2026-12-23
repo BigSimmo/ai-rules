@@ -73,7 +73,7 @@ Windows Credential Manager target `agentvault/OP_SERVICE_ACCOUNT_TOKEN`).
 - Some PC code is in no repo: the cloud dispatcher (`_dispatch-cloud-api.py` in the Hermes PC control folder), the local Outlook MCP server, the Paperclip PC worker and bridges under `~\.paperclip`, and the Paperclip cloud build kit. Re-create them from Drive bundles or the PC backup folders.
 - Nobody holds a read key for the Paperclip R2 backups yet and no restore from them has been tried.
 - `edge-backup.ps1` copies files that are already in git; the edge hub's own data (D1 database, hub state, OAuth store) has no backup beyond Cloudflare's built-in history, and the edge backup key is held only in this PC's Credential Manager.
-- What stops when the PC is off: the PC worker that runs Paperclip tasks for PC agents, the local mail, private clinical library and Zotero connectors behind the gateway, the Dot PC door, and every scheduled backup job in section 4. Cloud Paperclip, Crosswalk, the edge hub and the cloud agents keep running.
+- What stops when the PC is off: the PC worker that runs Paperclip tasks for PC agents, the local mail, private clinical library and Zotero connectors behind the gateway, the Dot PC door, and every scheduled backup job in section 4. Cloud Paperclip, the edge hub and the cloud agents keep running.
 
 - No elevated `.pow` power-scheme export is saved yet (needs an administrator shell).
 - The 30-minute guide still names `D:\Repos\Database`; use the repos listed in `adapter-manifest.json` instead.
