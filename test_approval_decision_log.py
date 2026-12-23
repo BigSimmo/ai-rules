@@ -440,6 +440,42 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual({row["action"] for row in rows}, {"svc:restart"})
         self.assertNotIn("web:reload", {row["action"] for row in rows})
 
+    def test_replay_never_borrows_the_current_request_id_or_logs_an_unsigned_scope(self):
+        key = Ed25519PrivateKey.generate()
+        owner = {"telegram": {OWNER}}
+        other = ca.Pending(request_id="req-b", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+        # 1. A stored record with no request id: the replay logs nothing rather than pair it with req-b.
+        store = ca.RecordStore(str(self.tmp / "records-noid.jsonl"))
+        noid = ca.Pending(request_id="", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                          target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="94", text="yes", sent_at=SENT)
+        ca.take_approval(ev, noid, taken_by="hermes-local", allowlist=owner, signer=key, store=store, sinks=[],
+                         now=NOW, decision_log=ar.DecisionLog(self.tmp / "noid-first.jsonl"))
+        noid_log = self.tmp / "noid.jsonl"
+        ca.take_approval(ev, other, taken_by="hermes-local", allowlist=owner, signer=key, store=store, sinks=[],
+                         now=NOW, decision_log=ar.DecisionLog(noid_log))
+        rows = [json.loads(line) for line in noid_log.read_text(encoding="utf-8").splitlines()] if noid_log.exists() else []
+        self.assertNotIn("req-b", {row["request_id"] for row in rows})
+        # 2. A stored record whose scope was edited after signing: the replay logs nothing for it.
+        path = self.tmp / "records-forged.jsonl"
+        store = ca.RecordStore(str(path))
+        first = ca.Pending(request_id="req-a", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                           target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="95", text="yes", sent_at=SENT)
+        ca.take_approval(ev, first, taken_by="hermes-local", allowlist=owner, signer=key, store=store, sinks=[],
+                         now=NOW, decision_log=ar.DecisionLog(self.tmp / "forged-first.jsonl"))
+        path.write_text(path.read_text(encoding="utf-8").replace('"svc"', '"db"').replace('"restart"', '"drop"'),
+                        encoding="utf-8")
+        forged_log = self.tmp / "forged.jsonl"
+        ca.take_approval(ev, other, taken_by="hermes-local", allowlist=owner, signer=key, store=ca.RecordStore(str(path)),
+                         sinks=[], now=NOW, decision_log=ar.DecisionLog(forged_log))
+        rows = [json.loads(line) for line in forged_log.read_text(encoding="utf-8").splitlines()] if forged_log.exists() else []
+        self.assertNotIn("db:drop", {row["action"] for row in rows})
+        self.assertNotIn("web:reload", {row["action"] for row in rows})
+
     def test_repo_qualified_pr_target_logs_on_initial_and_replay_without_duplicating(self):
         key = Ed25519PrivateKey.generate()
         store = ca.RecordStore(str(self.tmp / "records-pr.jsonl"))

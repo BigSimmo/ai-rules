@@ -256,14 +256,19 @@ def _get_default_decision_log() -> Optional[ar.DecisionLog]:
         return None
 
 
+def _genuine(rec: dict, signer) -> bool:
+    """True only for a record signed with this signer's key."""
+    try:
+        signer.public_key().verify(base64.b64decode(rec["sig"], validate=True), ar.canonical(rec))
+        return True
+    except Exception:  # noqa: BLE001 - forged, damaged, or signed with another key: never logged
+        return False
+
+
 def _stored_approvals(store: RecordStore, signer) -> "list[tuple[dict[str, Any], Callable[[], bool]]]":
     """Each signed approval as decision-log fields plus a signature check, for `DecisionLog.rebuild_missing`."""
     def genuine(rec: dict) -> bool:
-        try:
-            signer.public_key().verify(base64.b64decode(rec["sig"], validate=True), ar.canonical(rec))
-            return True
-        except Exception:  # noqa: BLE001 - forged, damaged, or signed with another key: never logged
-            return False
+        return _genuine(rec, signer)
 
     return [({"request_id": rec.get("request_id"),
               "action": f"{rec['scope']['targets'][0]}:{rec['scope']['steps'][0]}",
@@ -335,19 +340,19 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         try:
             _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         finally:   # logged after delivery, and also when delivery raises
-            _log_decision(
-                decision_log,
-                store,
-                signer,
-                request_id=existing.get("request_id") or pending.request_id,
-                # The stored record's own scope: a replay under another pending must not log a yes for that action.
-                action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
-                decision="yes",
-                decider="josh",
-                channel=existing.get("channel") or ev.channel,
-                recorded_by=existing.get("taken_by") or taken_by,
-                at=now,
-            )
+            # Only a genuinely signed record is logged, and every field comes from that record: a replay under
+            # another pending must never borrow its action, request id, channel or taker.
+            if _genuine(existing, signer):
+                try:
+                    fields = dict(request_id=existing.get("request_id") or "",
+                                  action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
+                                  channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
+                except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
+                    ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
+                else:
+                    _log_decision(decision_log, store, signer, decision="yes", decider="josh", at=now, **fields)
+            else:
+                ar.logger.warning("approval decision log skipped a replay whose signature does not verify")
         return existing
     sent = ar._t(ev.sent_at, "sent_at")
     ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
