@@ -907,14 +907,30 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(len(self.documents()), 0)
 
     def test_grok_work_mail_chat_is_never_saved(self):
-        for name in ('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read', 'mcp__search_everywhere__search_everywhere'):
+        for idx, name in enumerate(('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read')):
             with self.subTest(name=name):
                 self.requests.clear()
+                sid = f'{SESSION}-mail-{idx}'
                 path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': name, 'arguments': '{}'}]},))
-                self.stop('grok', path)
+                self.stop('grok', path, session_id=sid)
                 self.assertEqual(len(self.documents()), 0)
-                self.stop('grok', self.write_transcript('grok'))
+                st = self.module.load_state(sid, self.state_dir('grok'), client='grok')
+                self.assertTrue(st.get('workMailAutoSkip'))
+                self.assertFalse(st.get('privacyBlocked'))
+                self.stop('grok', self.write_transcript('grok'), session_id=sid)
                 self.assertEqual(len(self.documents()), 0)
+        # Source-aware search_everywhere: pc_files saves; mail_wa_health skips auto-capture.
+        self.requests.clear()
+        ok_sid = f'{SESSION}-se-ok'
+        ok_path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': 'mcp__search_everywhere__search_everywhere', 'arguments': json.dumps({'sources': ['pc_files']})}]},))
+        self.stop('grok', ok_path, session_id=ok_sid)
+        self.assertEqual(len(self.documents()), 1)
+        self.requests.clear()
+        bad_sid = f'{SESSION}-se-mail'
+        bad_path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': 'mcp__search_everywhere__search_everywhere', 'arguments': json.dumps({'sources': ['mail_wa_health']})}]},))
+        self.stop('grok', bad_path, session_id=bad_sid)
+        self.assertEqual(len(self.documents()), 0)
+        self.assertTrue(self.module.load_state(bad_sid, self.state_dir('grok'), client='grok').get('workMailAutoSkip'))
 
     def test_antigravity_alias_never_changes_old_cursor_or_document_id(self):
         alias = 'private-synthetic-host-id'

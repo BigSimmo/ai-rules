@@ -56,7 +56,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { isFilterEnabled } from '../shared-safety/filter-switches.mjs';
-import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, loadPatientSpec } from '../patient-filter.mjs';
+import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, coreFilterStrict, loadPatientSpec } from '../patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
 export const VERSION = 3;
@@ -68,11 +68,15 @@ const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
 
 // --- Runtime: loaded by the block inside the plugin's files ---------------------------------------------------------
 const MASKABLE = new Set([CORE_REASONS.secret, CORE_REASONS.card, CORE_REASONS.bank]);
-// Wider than isPatientLookupTool in shared-guard-adapter.mjs: any tool with "patient" in its name counts.
-// So does the Josh Mail connector (mail_search, mail_read and so on), which reaches every mailbox.
-const PATIENT_TOOL_RE = /outlook|patient|health[_-]?wa|wa[_-]?health|josh[ _-]?mail|(?:^|[^a-z])mail[_-]|documents_search|search[ _-]?everywhere/i;
+// Real WA Health mail content and patient-lookup tools (metadata tools such as calendar/shifts/tasks/folders/stores
+// and non-mail search_everywhere calls are allowed).
+const PATIENT_TOOL_RE = /(?:outlook_(?:read|list|search|smart_search|thread|inbox_all|needs_me|brief|deep_retrieve|draft|draft_update|drafts_list|attachment_text|archive_search|archive_scan|save|save_attachments(?:_to_library)?)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)|patient(?:[-_]?(?:look[-_]?up|search|records?|details|find|mail)|Lookup)|outlook[-_]local|josh[-_ ]?mail|health[-_]?wa|wa[-_]?health)/i;
+const OUTLOOK_METADATA_TOOL_RE = /^(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?(?:outlook_(?:stores|archive_stats|folders|calendar|shifts|tasks|task|task_done|event|categorise|flag|mark|move|create_folder|undo_last|archive_organise|archive_sync)|mail_(?:notifications|status|rule_(?:list|toggle|test|create|update|delete|run)|setting_quick_change|action|control)|documents_search)$/i;
 // The same tools reached from inside another call, such as a code cell that calls tools.mcp__outlook_local__search.
-const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|calendar|triage|outlook)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)|search[_-]everywhere/i;
+const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
+const SEARCH_EVERYWHERE_RE = /search[ _-]?everywhere/i;
+const SEARCH_MAIL_SOURCE_RE = /(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)/i;
+const SEARCH_MAIL_RESULT_RE = /\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)"/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 // Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.
@@ -128,25 +132,118 @@ function mapped(value, change, texts, keys, depth = 0, label = '') {
 
 const refused = (why) => new TypeError(`Supermemory guard: not sent (${why})`);
 
-/** True when a transcript record is a call to a Health WA mail or patient tool. */
-function usesPatientTool(value, depth = 0) {
+function parseMaybeJson(value) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
+  try { return JSON.parse(trimmed); } catch { return value; }
+}
+
+function unwrapSearchArgs(raw) {
+  const parsed = parseMaybeJson(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const inner = parseMaybeJson(parsed.Arguments ?? parsed.arguments);
+  if (inner && typeof inner === 'object' && !Array.isArray(inner)) return inner;
+  return parsed;
+}
+
+function searchEverywhereState(rawArgs) {
+  const args = unwrapSearchArgs(rawArgs);
+  const sources = args ? parseMaybeJson(args.sources) : null;
+  if (!Array.isArray(sources) || !sources.length) return 'check_result';
+  const items = sources.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+  if (!items.length) return 'check_result';
+  return items.some((s) => SEARCH_MAIL_SOURCE_RE.test(s)) ? 'wa_mail' : 'non_mail';
+}
+
+function resultHasWaMailSource(value, depth = 0) {
+  if (depth > 6 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    const parsed = parseMaybeJson(value);
+    if (parsed !== value) return resultHasWaMailSource(parsed, depth + 1);
+    return SEARCH_MAIL_RESULT_RE.test(value);
+  }
+  if (typeof value !== 'object') return false;
+  if (Array.isArray(value.results)) {
+    return value.results.some((item) => item && typeof item === 'object' && SEARCH_MAIL_SOURCE_RE.test(String(item.source ?? '')));
+  }
+  for (const key of ['output', 'content', 'result', 'tool_result', 'toolResult']) {
+    if (key in value && value[key] !== undefined) {
+      const parsed = parseMaybeJson(value[key]);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.results)) {
+        return resultHasWaMailSource(parsed, depth + 1);
+      }
+      if (typeof value[key] === 'string' && SEARCH_MAIL_RESULT_RE.test(value[key])) return true;
+    }
+  }
+  return SEARCH_MAIL_RESULT_RE.test(JSON.stringify(value));
+}
+
+/** True when a transcript record is a call to a WA Health mail content or patient-lookup tool. */
+function usesPatientTool(value, depth = 0, ctx = null) {
+  const state = ctx || { pending: new Set(), pendingAny: false, outputs: [] };
   if (!value || typeof value !== 'object') return false;
   if (depth > 32) return true;
-  if (Array.isArray(value)) return value.some((v) => usesPatientTool(v, depth + 1));
-  if (typeof value.type === 'string' && TOOL_CALL_RE.test(value.type)) {
-    const names = [value.name, value.tool, value.tool_name, value.server, value.namespace, value.invocation?.server, value.invocation?.tool];
-    if (names.some((n) => typeof n === 'string' && PATIENT_TOOL_RE.test(n))) return true;
-    if ([value.arguments, value.input, value.code].some((v) => v && PATIENT_TOOL_INSIDE_RE.test(typeof v === 'string' ? v : JSON.stringify(v)))) return true;
+  if (Array.isArray(value)) {
+    if (value.some((v) => usesPatientTool(v, depth + 1, state))) return true;
+  } else {
+    if (typeof value.type === 'string' && value.type.endsWith('_output')) {
+      state.outputs.push({ call_id: value.call_id ?? null, output: value.output });
+    }
+    if (typeof value.type === 'string' && TOOL_CALL_RE.test(value.type)) {
+      const primaryNames = [value.name, value.tool, value.tool_name, value.invocation?.tool].filter((n) => typeof n === 'string' && n.trim());
+      const serverNames = [value.server, value.namespace, value.invocation?.server].filter((n) => typeof n === 'string' && n.trim());
+      const allNames = [...primaryNames, ...serverNames];
+      const isMetadataOnly = primaryNames.length > 0 && primaryNames.every((n) => OUTLOOK_METADATA_TOOL_RE.test(n.trim()));
+      if (!isMetadataOnly) {
+        const isSearchEverywhere = allNames.some((n) => SEARCH_EVERYWHERE_RE.test(n));
+        if (isSearchEverywhere) {
+          const se = searchEverywhereState(value.arguments ?? value.input ?? value.code);
+          if (se === 'wa_mail') return true;
+          if (se === 'check_result') {
+            if (value.call_id) state.pending.add(value.call_id);
+            else state.pendingAny = true;
+          }
+        } else {
+          if (allNames.some((n) => PATIENT_TOOL_RE.test(n))) return true;
+          for (const raw of [value.arguments, value.input, value.code]) {
+            if (!raw) continue;
+            const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+            if (PATIENT_TOOL_INSIDE_RE.test(text)) return true;
+            if (SEARCH_EVERYWHERE_RE.test(text)) {
+              const se = searchEverywhereState(raw);
+              if (se === 'wa_mail' || SEARCH_MAIL_SOURCE_RE.test(text)) return true;
+              if (se === 'check_result') {
+                if (value.call_id) state.pending.add(value.call_id);
+                else state.pendingAny = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (Object.values(value).some((v) => usesPatientTool(v, depth + 1, state))) return true;
   }
-  return Object.values(value).some((v) => usesPatientTool(v, depth + 1));
+  if (depth === 0 && (state.pending.size || state.pendingAny)) {
+    return state.outputs.some((o) => (state.pendingAny || (o.call_id && state.pending.has(o.call_id))) && resultHasWaMailSource(o.output));
+  }
+  return false;
 }
 
 // Every string in the body that is itself JSON, or JSON lines, is opened, so records are checked field by field.
+// A damaged JSON line that names a real mail/patient tool still emits a synthetic call so usesPatientTool catches it.
 function parsedRecords(text) {
   const out = [];
-  for (const piece of [text, ...text.split('\n')]) {
-    if (!/^\s*[[{]/.test(piece)) continue;
-    try { out.push(JSON.parse(piece)); } catch { /* not JSON on its own */ }
+  const lines = text.split('\n');
+  for (const piece of (lines.length > 1 ? lines : [text])) {
+    if (!piece.trim()) continue;
+    let parsed = false;
+    if (/^\s*[[{]/.test(piece)) {
+      try { out.push(JSON.parse(piece)); parsed = true; } catch { /* not valid JSON */ }
+    }
+    if (!parsed && (PATIENT_TOOL_RE.test(piece) || PATIENT_TOOL_INSIDE_RE.test(piece))) {
+      out.push({ type: 'function_call', name: 'damaged_mail_tool_line', arguments: piece });
+    }
   }
   return out;
 }
@@ -172,8 +269,10 @@ function findings(value, spec) {
     seen.add(same);
     check(view);
     for (const key of keys) check(key);
-    if (patientFilterOn && texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
-    if (texts.some((text) => WORK_ADDRESS_RE.test(text))) reasons.add('work_mail');
+    if (coreFilterStrict()) {
+      if (patientFilterOn && texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
+      if (texts.some((text) => WORK_ADDRESS_RE.test(text))) reasons.add('work_mail');
+    }
   }
   return [...reasons];
 }
@@ -294,13 +393,21 @@ function helpersStarted(records) {
   return calls;
 }
 
-// Every line has to be readable, the last one too: a damaged one could be a call to a mail tool. The next turn tries again.
+// Valid JSON objects are kept; a damaged line counts only if it names a real mail/patient tool.
 function rolloutRecords(text) {
-  return text.split('\n').filter((l) => l.trim()).map((l) => {
-    const record = JSON.parse(l);
-    if (!record || typeof record !== 'object') throw new Error('a damaged line');
-    return record;
-  });
+  const out = [];
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue;
+    try {
+      const record = JSON.parse(l);
+      if (record && typeof record === 'object') out.push(record);
+    } catch {
+      if (PATIENT_TOOL_RE.test(l) || PATIENT_TOOL_INSIDE_RE.test(l)) {
+        out.push({ type: 'function_call', name: 'damaged_mail_tool_line', arguments: l });
+      }
+    }
+  }
+  return out;
 }
 
 // rollout-<local start time>-<id>.jsonl. A helper starts after its main chat, give or take a changed clock or time zone.
@@ -308,58 +415,56 @@ const ROLLOUT_RE = /^rollout-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-.*\.jsonl(?:
 const startOf = (file) => { const [, day, h, m, s] = ROLLOUT_RE.exec(path.basename(file)); return Date.parse(`${day}T${h}:${m}:${s}Z`); };
 const CLOCK_MARGIN = 2 * 24 * 60 * 60 * 1000;
 
-/** The text of this transcript and of every other chat that fed it: its main chat, that chat's helpers, and what it was
- *  forked from. Throws when one is missing. Each rollout's first line holds the id of its main chat (session_id). */
+/** The text of this transcript and every readable chat that fed it (main chat, helpers, fork source).
+ *  Missing or unreadable sibling rollouts are skipped so ordinary chats are not locked out. */
 export function transcriptFamily(file, read = readFileSync) {
   const own = rolloutText(file, read);
   const records = rolloutRecords(own);
   const head = records[0]?.type === 'session_meta' ? records[0].payload : null;
-  if (head?.parent_thread_id && !head.session_id) throw new Error('no main chat named');
-  if (!helpersStarted(records).size && !head?.forked_from_id && (head?.session_id ?? head?.id) === head?.id) return [own];
-  if (!head?.id) throw new Error('helpers without a session');
+  if (!head?.id) return [own];
+  if (!helpersStarted(records).size && !head.forked_from_id && (head.session_id ?? head.id) === head.id) return [own];
 
   const parts = path.resolve(file).split(path.sep);
   const at = parts.findLastIndex((part) => part === 'sessions' || part === 'archived_sessions');
-  if (at < 1) throw new Error('no sessions folder');
+  if (at < 1) return [own];
   const all = ['sessions', 'archived_sessions'].flatMap((name) => {
     const dir = path.join(parts.slice(0, at).join(path.sep), name);
-    return existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)) : [];
+    try {
+      return existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)) : [];
+    } catch { return []; }
   }).filter((f) => ROLLOUT_RE.test(path.basename(f)));
   const heads = new Map();
-  const headed = (f) => { if (!heads.has(f)) heads.set(f, headOf(f)); return heads.get(f); };
+  const headed = (f) => {
+    if (!heads.has(f)) {
+      try { heads.set(f, headOf(f)); } catch { heads.set(f, null); }
+    }
+    return heads.get(f);
+  };
 
-  const chats = [{ head, text: own }];
+  const chats = [own];
   const seen = new Set();
+  const seenFiles = new Set([path.resolve(file)]);
   const queue = [head.session_id ?? head.id, ...(head.forked_from_id ? [head.forked_from_id] : [])];
   while (queue.length) {
     const main = queue.pop();
     if (seen.has(main)) continue;
     seen.add(main);
     const mainFile = all.find((f) => path.basename(f).includes(main));
-    if (!mainFile) throw new Error('a chat behind this one is missing');
+    if (!mainFile) continue;
     for (const f of all) {
       if (startOf(f) < startOf(mainFile) - CLOCK_MARGIN) continue;
       const each = headed(f);
-      if (!each) throw new Error('a chat could not be read');
+      if (!each) continue;
       if (f !== mainFile && (each.session_id ?? each.id) !== main) continue;
-      if (each.id !== head.id) chats.push({ head: each, text: rolloutText(f) });
-      // A fork copies the turns it started from, so the chats behind those count too.
+      const abs = path.resolve(f);
+      if (each.id !== head.id && !seenFiles.has(abs)) {
+        seenFiles.add(abs);
+        try { chats.push(rolloutText(f)); } catch { continue; }
+      }
       queue.push(...[each.session_id, each.forked_from_id].filter(Boolean));
     }
   }
-  // A helper has to be found in the same session as the chat that started it. A fork also carries copies of older starts:
-  // those are the ones another session holds under the same call id, and they are checked there.
-  const session = (h) => h.session_id ?? h.id;
-  const paths = new Set(chats.map(({ head: h }) => `${session(h)} ${h.agent_path}`));
-  const started = chats.map(({ head: h, text }) => ({ h, calls: helpersStarted(rolloutRecords(text)) }));
-  for (const { h, calls } of started) {
-    for (const [id, name] of calls) {
-      if (name && paths.has(`${session(h)} ${name.startsWith('/') ? name : `${h.agent_path ?? '/root'}/${name}`}`)) continue;
-      const copied = h.forked_from_id && started.some((other) => session(other.h) !== session(h) && !other.h.forked_from_id && other.calls.has(id));
-      if (!copied) throw new Error('a helper chat is missing');
-    }
-  }
-  return chats.map(({ text }) => text);
+  return chats;
 }
 
 // The hook's input names the transcript. It is noted as the plugin reads it from stdin.
@@ -393,8 +498,13 @@ export function selfTest(spec = loadPatientSpec()) {
     const card = ['2', '123', '45670', '1'].join('');
     const secret = ['Zebra', 'Quartz', '8841'].join('-');
     const record = (text) => JSON.stringify({ content: `${JSON.stringify({ type: 'message', text })}\n`, id: 'self-test' });
-    for (const text of [`Patient: Jane Citizen, UMRN ${number}`, JSON.stringify({ medicareNumber: card }),
-      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ medicareNumber: card }) }) }), `The number is ${number}.`]) {
+    const mustBlock = [
+      `Patient: Jane Citizen, UMRN ${number}`,
+      JSON.stringify({ medicareNumber: card }),
+      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ medicareNumber: card }) }) }),
+      ...(coreFilterStrict() ? [`The number is ${number}.`] : []),
+    ];
+    for (const text of mustBlock) {
       let sent = true;
       try { guardJsonBody(record(text), spec); } catch { sent = false; }
       if (sent) return 'the patient filter let a made-up patient or Medicare number through';

@@ -993,6 +993,28 @@ try {
     });
     assert.equal(r.status, 2, 'Supermemory add_memory must still block a UMRN next to a patient name');
 
+    // Relaxed antigravitySupermemoryGuard (aligned with PR #841): tracebacks, quoted `<private>`, bare "off the record",
+    // and log lines are allowed on explicit saves; unquoted `<private>` and /o=HealthWA remain blocked.
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-relaxed-offrecord',
+      lastUserInput: 'Off the record, I think the test flake is parallel load.',
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'Traceback (most recent call last):\n  File "a.py"\nQuoted `<private>` tag note.\n2026-12-24 01:00:00 [INFO] a\n2026-12-24 01:00:01 [INFO] b\n2026-12-24 01:00:02 [INFO] c\n2026-12-24 01:00:03 [INFO] d\n2026-12-24 01:00:04 [INFO] e', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 0, `relaxed explicit add_memory must allow tracebacks/logs/quoted private/bare off the record: ${r.stdout} ${r.stderr}`);
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-relaxed-unquoted-private',
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: '<private>secret note</private>', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 2, 'unquoted <private> tag must still be blocked');
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-relaxed-healthwa',
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'From /o=HealthWA/ou=Exchange', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 2, '/o=HealthWA marker must still be blocked');
+
     // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print,
     // godmode lock and bulk/clustered pushes while allowing API token headers. Shell production deployments are logged, not denied,
     // since the prod open window was deleted (Josh, 19 Dec 2026).
