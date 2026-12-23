@@ -14,6 +14,34 @@ from typing import Any
 
 DEFAULT_SPEC_PATH = pathlib.Path(__file__).resolve().with_name('sensitive-patterns.json')
 
+_SWITCH_MOD = None
+_SWITCH_LOADED = False
+
+
+def _is_filter_enabled(name: str, default: bool = True) -> bool:
+    global _SWITCH_MOD, _SWITCH_LOADED
+    if not _SWITCH_LOADED:
+        _SWITCH_LOADED = True
+        import importlib.util
+        here = pathlib.Path(__file__).resolve().parent
+        for cand in (here / 'filter_switches.py', here / 'shared-safety' / 'filter_switches.py'):
+            if cand.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location('ai_rules_filter_switches', str(cand))
+                    if spec and spec.loader:
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                        _SWITCH_MOD = mod
+                        break
+                except Exception:
+                    pass
+    if _SWITCH_MOD is None:
+        return default
+    try:
+        return bool(_SWITCH_MOD.is_filter_enabled(name, fallback=default))
+    except Exception:
+        return default
+
 _EMBEDDED_FALLBACK_WA_ROUTING: dict[str, Any] = {
     'wa_health_email_regex': r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b',
     'wa_health_domain_regex': r'(?:^|[^\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b',
@@ -1218,7 +1246,19 @@ def _normalize_tier(tier: str) -> str:
     return 'store_send'
 
 
-def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_switch_state(switch_name: str | None) -> tuple[bool, bool]:
+    # The secret check (outbound_secret_filter) is a hard line: always on, and no switch or caller turns it off.
+    return (_is_filter_enabled(switch_name, True) if switch_name else True, True)
+
+
+def _evaluate_text(
+    text: str,
+    tier: str,
+    spec: dict[str, Any] | None,
+    *,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
+) -> dict[str, Any]:
     normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
@@ -1235,6 +1275,11 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
+    # Optional switch_name gates patient-detail checks via the switch file while keeping defaults identical.
+    # switch_state[1] is ignored: secrets, card, bank and ID numbers are always checked (hard line).
+    patient_check_enabled = (
+        switch_state if switch_state is not None else _resolve_switch_state(switch_name)
+    )[0] is not False
     # Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
     legacy_store_send = normalized_tier == 'store_send' and core_filter_strict()
     core_tier = normalized_tier != 'read'
@@ -1246,7 +1291,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             views_cache.append(_paperclip_views(text))
         return views_cache[0]
 
-    if normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send):
+    if patient_check_enabled and (normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send)):
         # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
         # everything the read tier blocks, so it never allows what the read tier would refuse.
         prox: list[tuple[int, int]] = []
@@ -1269,7 +1314,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             reasons.append(_PAPERCLIP_REASON)
             spans.extend(_without_medicines(text, prox))
 
-    run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
+    run_read = patient_check_enabled and (normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier']))
     if run_read:
         umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
         if umrn_spans:
@@ -1302,7 +1347,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             reasons.append(reason)
             spans.extend(found)
 
-    if legacy_store_send:
+    if patient_check_enabled and legacy_store_send:
         for pat in c['patterns']:
             if pat['keyword_re'] is not None and not pat['keyword_re'].search(text):
                 continue
@@ -1337,11 +1382,13 @@ def check_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     source_path: str | None = None,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     normalized_tier = _normalize_tier(tier)
     fixture = normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
-    res = _evaluate_text('' if fixture else text, normalized_tier, resolved_spec)
+    res = _evaluate_text('' if fixture else text, normalized_tier, resolved_spec, switch_name=switch_name, switch_state=switch_state)
     return {
         'blocked': res['blocked'],
         'tier': res['tier'],
@@ -1371,10 +1418,12 @@ def redact_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     replacement: str = '[PATIENT_REDACTED]',
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> tuple[str, list[str]]:
     if not isinstance(text, str) or not text:
         return (text if isinstance(text, str) else '', [])
-    res = _evaluate_text(text, tier, spec)
+    res = _evaluate_text(text, tier, spec, switch_name=switch_name, switch_state=switch_state)
     if not res['blocked'] or not res['spans']:
         return (text, [])
     merged = _merge_spans(res['spans'])
@@ -1476,17 +1525,21 @@ def check_object_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     source_path: str | None = None,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
+    state = switch_state if switch_state is not None else _resolve_switch_state(switch_name)
 
     if isinstance(value, str) or (
         normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
     ):
         return check_patient_data(
             value if isinstance(value, str) else '', tier=normalized_tier, spec=resolved_spec, source_path=source_path,
+            switch_name=switch_name, switch_state=state,
         )
 
     leaves: list[str] = []
@@ -1499,13 +1552,13 @@ def check_object_patient_data(
                 reasons.append(r)
 
     for leaf in leaves:
-        _add(_evaluate_text(leaf, normalized_tier, resolved_spec))
+        _add(_evaluate_text(leaf, normalized_tier, resolved_spec, switch_state=state))
     for group in sibling_groups:
         for chunk in _chunk_projection(group):
-            _add(_evaluate_text(chunk, normalized_tier, resolved_spec))
+            _add(_evaluate_text(chunk, normalized_tier, resolved_spec, switch_state=state))
     if len(leaves) > 1:
         for chunk in _chunk_projection(leaves):
-            _add(_evaluate_text(chunk, normalized_tier, resolved_spec))
+            _add(_evaluate_text(chunk, normalized_tier, resolved_spec, switch_state=state))
 
     return {
         'blocked': bool(reasons),
@@ -1572,9 +1625,12 @@ def redact_object_patient_data(
     tier: str = PATIENT_WRITE_TIER,
     spec: dict[str, Any] | None = None,
     replacement: str = PATIENT_MASK,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     """Mask patient details in a tool input: {'value', 'changed', 'blocked', 'reasons'} (see the JS twin)."""
-    first = check_object_patient_data(value, tier=tier, spec=spec)
+    state = switch_state if switch_state is not None else _resolve_switch_state(switch_name)
+    first = check_object_patient_data(value, tier=tier, spec=spec, switch_state=state)
     if not first['blocked']:
         return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
     # Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
@@ -1582,8 +1638,8 @@ def redact_object_patient_data(
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
-    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement)[0])
-    res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement, switch_state=state)[0])
+    res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
     if res['blocked']:
         out = _map_strings(
             out,
@@ -1591,5 +1647,5 @@ def redact_object_patient_data(
             if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
             else _mask_identifiers(s, c, replacement),
         )
-        res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+        res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
     return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}

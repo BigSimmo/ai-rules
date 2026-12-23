@@ -14,6 +14,8 @@ deploy, or switch those services over.
 | `estop-client.mjs` | Reads the hub's public `GET /api/estop` JSON. Fails closed. |
 | `patient-filter.mjs` | Re-exports the canonical `../patient-filter.mjs`. The filter itself is not copied or changed. |
 | `bearer.mjs` | Parses an `Authorization` bearer header and compares tokens in constant time. |
+| `filter-switches.mjs` | Re-exports the filter switch reader from `../patient-filter.mjs` (no copy). Missing file means the spec defaults. The two hard lines always read on. |
+| `filter_switches.py` | Python twin of the switch reader, standard library only. |
 | `index.mjs` | Re-exports the modules above. |
 | `VERSION` | Package version. Bump this when the vendored files change. |
 

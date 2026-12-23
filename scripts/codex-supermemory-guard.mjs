@@ -55,6 +55,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { isFilterEnabled } from '../shared-safety/filter-switches.mjs';
 import { CORE_FILTER_TIER, CORE_REASONS, checkObjectPatientData, loadPatientSpec } from '../patient-filter.mjs';
 import { maskCaptureText, maskCaptureValue, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
@@ -158,9 +159,10 @@ function isTranscript(text) {
 }
 /** What the filter finds, read three ways: as written, cleaned, and with nested JSON opened. */
 function findings(value, spec) {
+  const patientFilterOn = isFilterEnabled('memory_patient_filter');
   const reasons = new Set();
   const seen = new Set();
-  const check = (v) => checkObjectPatientData(v, { tier: CORE_FILTER_TIER, spec }).reasons.forEach((r) => reasons.add(r));
+  const check = (v) => checkObjectPatientData(v, { tier: CORE_FILTER_TIER, spec, switchName: 'memory_patient_filter' }).reasons.forEach((r) => reasons.add(r));
   for (const change of [(text) => text, visible, opened]) {
     const texts = [];
     const keys = new Set();
@@ -170,7 +172,7 @@ function findings(value, spec) {
     seen.add(same);
     check(view);
     for (const key of keys) check(key);
-    if (texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
+    if (patientFilterOn && texts.some((text) => UMRN_RE.test(text) || LABELLED_NUMBER_RE.test(text))) reasons.add('hospital_number');
     if (texts.some((text) => WORK_ADDRESS_RE.test(text))) reasons.add('work_mail');
   }
   return [...reasons];
@@ -409,6 +411,7 @@ export function selfTest(spec = loadPatientSpec()) {
 
 /** Called by the block. True only when every later `fetch` in this process goes through the filter. */
 export function install(target = globalThis, io = fs) {
+  if (path.basename(process.argv[1] ?? '') === 'flush.js' && !isFilterEnabled('memory_auto_capture')) return false;
   const spec = loadPatientSpec();
   if (selfTest(spec) || typeof target.fetch !== 'function') return false;
   const guarded = guardedFetch(target.fetch.bind(target), spec, transcriptReader(io));
