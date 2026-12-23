@@ -10,7 +10,7 @@ metadata:
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Clinical & Colab library boundary (updated Josh, 23 Dec 2026 16:25/16:44 AWST):** **ANY clinical library document (`BUCKET_1`, `BUCKET_2`, `BUCKET_3`, including nonzero or unknown `phi_flags`)** may go to Josh's own Google Colab account with **no filter and no per-run approval** (open datasets, synthetic data, Python stats/charts, and ML/GPU prototyping included). **Raw WA Health patient emails (`Outlook` mail) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never change the library's own text on disk.
+> **Clinical & Colab library boundary (Josh, 23 Dec 2026 18:02 AWST, narrows `#40`):** **Any clinical library document (`BUCKET_1`, `BUCKET_2`, `BUCKET_3`)** may go to Josh's own Google Colab account with **no per-run yes** (open datasets, synthetic data, Python stats/charts, and ML/GPU prototyping included), except one that **clearly names a patient**: a labelled UMRN, MRN or URN beside a person's name, or an unlabelled UMRN-style number directly beside a name in a `Patient:` or `Name:` line. Unknown `phi_flags`, a number with no name nearby, a staff or author name, a name more than a line away, or a template example number never holds a document back. Finish the job, then list held documents once for Josh by title and library ID with a short reason. His "false alarm" releases that document from then on (release list on his PC beside the library, never in a repo). The cloud route `/colab/mcp` stays `BUCKET_1` only. **Raw WA Health patient emails (`Outlook` mail) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never change the library's own text on disk.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
 Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data or any clinical library document (`B1+B2+B3`, Josh 23 Dec 2026) AND fits any of:
@@ -18,7 +18,7 @@ Delegate **automatically without asking Josh first** whenever a task involves no
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, (not private library documents) do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, including any clinical library document (patient-named ones are held and listed, as above), do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**

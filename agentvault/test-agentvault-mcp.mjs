@@ -80,15 +80,17 @@ if (a[0] === 'whoami') { if (sc.whoami_signed_out) { process.stderr.write('[ERRO
 if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
-if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
-if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
+if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); if (sc.save_new) { const nid = 'n'.repeat(26); const v = a[a.indexOf('--vault') + 1]; if (!sc.create_loses) { if (a.some(x => x.startsWith('--generate-password'))) tpl.fields.push({ id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: sc.same_password ? 'old-password' : 'GENERATED-SECRET' }); const made = { ...tpl, id: nid, version: 1, ...sc.new_top }; if (sc.new_field) made.fields[0] = { ...made.fields[0], ...sc.new_field }; if (sc.extra_field) made.fields.push(sc.extra_field); sc.details[nid] = made; } (sc.items[v] ||= []).push({ id: nid, title: tpl.title, category: tpl.category, vault: { id: v } }); if (sc.swap_file) { fs.rmSync(sc.swap_file); fs.writeFileSync(sc.swap_file, 'someone-elses-file'); } if (sc.fail_last) sc.fail_get = true; if (sc.rotate) { const o = sc.details[sc.rotate]; o.version += 1; o.fields[1].value = 'rotated-by-someone'; } fs.writeFileSync(p.join(dir, 'scenario.json'), JSON.stringify(sc)); out({ id: nid }); } out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
+if (a[0] === 'item' && a[1] === 'edit') { fs.appendFileSync(p.join(dir, 'edits.jsonl'), JSON.stringify({ argv: a }) + '\\n'); out({ id: a[2] }); } // nothing should ever get here
+if (a[0] === 'item' && a[1] === 'get') { if (sc.fail_get && a[2] !== 'n'.repeat(26)) { process.stderr.write('timeout'); process.exit(1); } const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
 process.stderr.write('[ERROR] unknown command'); process.exit(1);
 `);
   chmodSync(bin, 0o755);
   const calls = () => (existsSync(path.join(dir, 'calls.jsonl')) ? readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
   const update = fn => { const s = JSON.parse(readFileSync(path.join(dir, 'scenario.json'), 'utf8')); fn(s); writeFileSync(path.join(dir, 'scenario.json'), JSON.stringify(s)); };
   const creates = () => (existsSync(path.join(dir, 'creates.jsonl')) ? readFileSync(path.join(dir, 'creates.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
-  return { bin, dir, calls, update, creates };
+  const edits = () => (existsSync(path.join(dir, 'edits.jsonl')) ? readFileSync(path.join(dir, 'edits.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  return { bin, dir, calls, update, creates, edits };
 }
 function vaultWith(scenario = baseScenario(), extraEnv = {}) {
   const m = mockOp(scenario);
@@ -171,9 +173,9 @@ test('op version pin', () => {
   assert.equal(opVersionAllowed(parseOpVersion('garbage')), false);
 });
 
-test('five tools; save is the only writer and it only creates', () => {
-  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save']);
-  assert.ok(!TOOLS.some(t => /edit|delete|update|remove/i.test(t.name)));
+test('six tools; save and update are the only writers and nothing deletes', () => {
+  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save', 'update']);
+  assert.ok(!TOOLS.some(t => /delete|remove|archive|share/i.test(t.name)));
 });
 
 // ------------------------------------------------------------ against a mock op
@@ -361,6 +363,42 @@ test('rate limit: a "Too many requests" starts a cooldown with no further op cal
   assert.equal(m.calls().length, n);
 });
 
+test('item lists last 30 minutes, vault checks 5; a miss looks once more and a renamed item is refused', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  let t = 1_000_000;
+  const v = createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, now: () => t });
+  const since = n => m.calls().slice(n).map(c => JSON.stringify(c));
+  const lists = calls => calls.filter(c => /"item"\W+"list"/.test(c)).length;
+  const run = item => v.run({ shell: 'bash', command: 'true', env: { K: { item, vault: 'api-keys' } } });
+  await run('OpenAI key');
+  let n = m.calls().length; t += 20 * 60_000;
+  await run('OpenAI key');
+  assert.equal(lists(since(n)), 0, 'the item list is still remembered');
+  assert.ok(since(n).some(c => /"vault"\W+"list"/.test(c)) && since(n).some(c => /whoami/.test(c)), 'the account and vault checks ran again');
+  // A new item is found at once, even though the remembered list does not have it.
+  const NEW = id('e');
+  m.update(s => { s.items[API.id].push({ id: NEW, title: 'Just added', category: 'API_CREDENTIAL', vault: { id: API.id } });
+    s.details[NEW] = { id: NEW, title: 'Just added', vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET }] }; });
+  assert.equal((await run('Just added')).exit_code, 0);
+  // Asking again for a missing name inside a minute makes no call at all.
+  n = m.calls().length;
+  await refuses(run('Nope'), /no item/); await refuses(run('Nope'), /no item/);
+  assert.equal(since(n).length, 0);
+  t += 61_000;
+  assert.equal((await v.list({ vault: 'api-keys', query: 'nothing like this' })).count, 0);
+  assert.equal(lists(since(n)), 1);
+  m.update(s => { s.details[NEW].title = 'Renamed'; });
+  await refuses(run('Just added'), /renamed, so nothing was injected/);
+  assert.equal((await run(NEW)).exit_code, 0);
+  // An item that can no longer be read makes the next look-up read the list afresh.
+  m.update(s => { delete s.details[NEW]; s.items[API.id] = s.items[API.id].filter(i => i.id !== NEW); });
+  await assert.rejects(run(NEW));
+  await refuses(run(NEW), /no item/);
+  n = m.calls().length; t += 31 * 60_000;
+  await run('OpenAI key');
+  assert.equal(lists(since(n)), 1, 'the list is read again after 30 minutes');
+});
+
 test('stdio MCP: initialize, tools/list and a refused call, with no secret in any frame', { skip: !posix }, async () => {
   const m = mockOp(baseScenario());
   const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -378,12 +416,43 @@ test('stdio MCP: initialize, tools/list and a refused call, with no secret in an
   await new Promise(r => child.on('close', r));
   const frames = Object.fromEntries(out.trim().split('\n').map(l => JSON.parse(l)).map(f => [f.id, f]));
   assert.equal(frames[1].result.serverInfo.name, 'agentvault');
-  assert.deepEqual(frames[2].result.tools.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save']);
+  assert.deepEqual(frames[2].result.tools.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save', 'update']);
   assert.equal(frames[3].result.isError, true);
   assert.match(frames[3].result.content[0].text, /allowlist/);
   assert.equal(frames[4].result.isError, false);
   assert.equal(frames[5].result.isError, true);
   assert.ok(!out.includes(TOKEN) && !out.includes(SECRET));
+});
+
+test('stdio MCP: the tool list and ping are answered while a slow 1Password call runs, and tool calls stay in order', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  const slow = path.join(mkdtempSync(path.join(tmpdir(), 'av-slow-')), 'op');
+  writeFileSync(slow, `#!/bin/sh\nsleep 1\nexec '${m.bin}' "$@"\n`); chmodSync(slow, 0o755);
+  const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: slow }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  child.stdin.end([call(1, 'list', { vault: 'api-keys' }), call(2, 'nope', {}), { jsonrpc: '2.0', id: 3, method: 'initialize', params: {} },
+    { jsonrpc: '2.0', id: 4, method: 'tools/list' }, { jsonrpc: '2.0', id: 5, method: 'ping' }].map(x => JSON.stringify(x)).join('\n') + '\nnull\n');
+  await new Promise(r => child.on('close', r));
+  const frames = out.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(frames.map(f => f.id), [3, 4, 5, 1, 2]);
+  assert.equal(frames[3].result.isError, false);
+});
+
+test('stdio MCP: a long run holds up later runs but not other tools, which still go one at a time', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  const run = (id, command) => call(id, 'run', { command, shell: 'bash', env: { K: 'OpenAI key' } });
+  child.stdin.end([run(1, 'sleep 4; echo "$K"'), run(2, 'echo second'), call(3, 'list', { vault: 'api-keys' }), call(4, 'check', {})].map(x => JSON.stringify(x)).join('\n') + '\n');
+  await new Promise(r => child.on('close', r));
+  const frames = out.trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(frames.map(f => f.id), [3, 4, 1, 2]);
+  assert.ok(frames.every(f => f.result.isError === false), out);
+  assert.ok(!out.includes(SECRET) && !out.includes(TOKEN));
 });
 
 test('PowerShell gets the exact command as -EncodedCommand; bash gets it as one -c argument', () => {
@@ -708,4 +777,176 @@ test('save refuses: personal or unknown vaults, sensitive sites, duplicates, mis
   ];
   for (const [args, re] of cases) await refuses(v.save(args), re);
   assert.equal(m.creates().length, 0);
+});
+
+test('save: secure note, and a client ID beside its secret, never on the command line', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const dir = mkdtempSync(path.join(tmpdir(), 'av-save-'));
+  const f1 = path.join(dir, 'a'), f2 = path.join(dir, 'b');
+  writeFileSync(f1, 'line one\nline two\n'); writeFileSync(f2, SECRET);
+  await v.save({ vault: 'api-keys', title: 'Setup note', category: 'secure_note', secret_file: f1 });
+  writeFileSync(f1, 'main-credential-value');
+  const r = await v.save({ vault: 'api-keys', title: 'OAuth app', category: 'api_credential', secret_file: f1, fields: [{ label: 'client id', value: 'abc-123' }, { label: 'client secret', secret_file: f2 }] });
+  assert.equal(r.secret_file_deleted, true); assert.ok(!existsSync(f1) && !existsSync(f2));
+  const [note, app] = m.creates();
+  assert.equal(JSON.parse(note.input).fields[0].value, 'line one\nline two');
+  assert.deepEqual(JSON.parse(app.input).fields.map(x => [x.label, x.type]), [['credential', 'CONCEALED'], ['client id', 'STRING'], ['client secret', 'CONCEALED']]);
+  assert.ok(!JSON.stringify([app.argv, r]).includes(SECRET));
+});
+
+test('save refuses OTP seeds, built-in or repeated labels, token-shaped plain values and browser items with no site', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-save-')), 'k'); writeFileSync(f, SECRET);
+  const base = { vault: 'api-keys', title: 'x', category: 'api_credential', secret_file: f };
+  for (const [fields, re] of [
+    [[{ label: 'one-time password', secret_file: f }], /OTP/], [[{ label: 'password', secret_file: f }], /built-in/],
+    [[{ label: 'a', value: 'b' }, { label: 'A', value: 'c' }], /repeated/], [[{ label: 'a' }], /exactly one/],
+    [[{ label: 'a', value: TOKEN }], /looks like a secret/], [[{ label: 'a', value: TOKEN }], /looks like a secret/],
+  ]) await refuses(v.save({ ...base, fields }), re);
+  await refuses(v.save({ ...base, category: 'constructor' }), /category must be/);
+  await refuses(v.save({ vault: 'browser-logins', title: 'x', category: 'password', generate_password: true }), /needs its url/);
+  assert.equal(m.creates().length, 0); assert.ok(existsSync(f), 'a refused save leaves the file');
+});
+
+// ------------------------------------------------------------ update (write, Josh 22 Dec 2026)
+
+function updateScenario() {
+  const sc = baseScenario(); sc.save_new = true;
+  sc.details[id('a')] = { id: id('a'), title: 'OpenAI key', version: 4, category: 'API_CREDENTIAL', vault: { id: API.id }, updated_at: '2026-12-01T00:00:00Z',
+    fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: 'old-credential-value' }, { id: 'x1', label: 'client secret', type: 'CONCEALED', value: 'old-client-secret' }] };
+  sc.details[id('w')] = { id: id('w'), title: 'Example login', version: 7, category: 'LOGIN', vault: { id: WEB.id }, urls: [{ primary: true, href: 'https://example.com/login' }],
+    fields: [{ id: 'username', purpose: 'USERNAME', label: 'username', type: 'STRING', value: 'old' }, { id: 'password', purpose: 'PASSWORD', label: 'password', type: 'CONCEALED', value: 'old-password' }] };
+  return sc;
+}
+
+const NEW_ID = 'n'.repeat(26);
+test('update: a rotated key goes into a new item beside the old one, which is never written', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(updateScenario());
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET + '\n');
+  const r = await v.update({ vault: 'api-keys', item: 'OpenAI key', secret_file: f });
+  assert.equal(r.updated, true); assert.equal(r.id, NEW_ID); assert.match(r.title, /^OpenAI key \(new [\d-]+ [\d:]+\)$/); assert.deepEqual(r.changed, ['credential']);
+  assert.deepEqual(r.old_item, { id: id('a'), title: 'OpenAI key' });
+  assert.equal(r.secret_file_deleted, true); assert.ok(!existsSync(f));
+  assert.equal(m.edits().length, 0, 'an existing item is never written');
+  m.update(s => {
+    assert.equal(s.details[id('a')].fields[0].value, 'old-credential-value');
+    assert.equal(s.details[NEW_ID].title, r.title); assert.equal(s.details[id('a')].title, 'OpenAI key'); assert.equal(s.details[NEW_ID].fields[0].value, SECRET); assert.equal(s.details[NEW_ID].fields[1].value, 'old-client-secret');
+  });
+  assert.ok(!/agentvault-synthetic|ECHOED|old-/.test(JSON.stringify(r)));
+  // Replacing the new item again swaps the time in its title instead of adding a second one.
+  m.update(s => { s.details[id('a')].title = 'OpenAI key (new 2026-01-01 00:00:00)'; }); writeFileSync(f, SECRET);
+  assert.match((await v.update({ vault: 'api-keys', item: id('a'), secret_file: f })).title, /^OpenAI key \(new (?!2026-01-01)[\d-]+ [\d:]+\)$/);
+});
+
+test('update: username, tags, fields and a generated password all go into a new item; nothing is edited in place', { skip: !posix }, async () => {
+  const sc = updateScenario();
+  sc.details[id('a')].fields.push({ id: 'x2', label: 'region', type: 'STRING', value: 'old', section: { id: 's', label: 'Extra' } });
+  const { v, m } = vaultWith(sc);
+  await v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'], fields: [{ label: 'region', value: 'au' }, { label: 'owner', value: 'me' }] });
+  m.update(s => {
+    const made = s.details[NEW_ID]; assert.deepEqual(made.tags, ['x']);
+    assert.deepEqual(made.fields.map(f => f.value), ['old-credential-value', 'old-client-secret', 'au', 'me']); assert.equal(made.fields[2].section.label, 'Extra');
+    assert.equal(s.details[id('a')].fields[2].value, 'old');
+  });
+  const r = await v.update({ vault: 'browser-logins', item: 'Example login', username: 'new', generate_password: true });
+  assert.deepEqual(r.changed, ['username', 'password']); assert.match(r.note, /passkey/); assert.equal(r.secret_file_deleted, undefined);
+  m.update(s => { assert.equal(s.details[NEW_ID].fields[0].value, 'new'); assert.equal(s.details[id('w')].fields[1].value, 'old-password'); assert.equal(s.details[NEW_ID].urls[0].href, 'https://example.com/login'); });
+  assert.equal(m.edits().length, 0); assert.ok(!/old-|GENERATED/.test(JSON.stringify([r, m.creates().map(c => c.argv)])));
+  assert.ok(!m.creates().at(-1).input.includes('old-password'), 'the old password is not sent when a new one is generated');
+});
+
+test('update: a new item that is not exactly what was meant is never reported as done, and secret_file is kept', { skip: !posix }, async () => {
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
+  const args = { vault: 'api-keys', item: 'OpenAI key', secret_file: f };
+  for (const fault of [{ fail_last: true }, { create_loses: true }, { new_top: { urls: [{ href: 'https://other.example/' }] } }, { new_top: { tags: ['z'] } }, { new_top: { category: 'LOGIN' } },
+    { new_top: { vault: { id: WEB.id } } }, { new_top: { title: 'Other' } }, { new_field: { section: { id: 's', label: 'Moved' } } }, { new_field: { type: 'STRING' } }, { new_field: { value: 'other-value' } },
+    { extra_field: { id: 'credential', label: 'credential', type: 'CONCEALED', value: 'second-value' } }]) {
+    const { v, m } = vaultWith({ ...updateScenario(), ...fault });
+    await assert.rejects(v.update(args), e => /could not be confirmed.*old item was not changed/.test(e.message) && e.message.includes(NEW_ID), JSON.stringify(fault));
+    assert.equal(m.edits().length, 0); assert.ok(existsSync(f));
+  }
+  await refuses(vaultWith({ ...updateScenario(), same_password: true }).v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /could not be confirmed/);
+  const { v, m } = vaultWith({ ...updateScenario(), rotate: id('a') });
+  await assert.rejects(v.update(args), e => /same moment/.test(e.message) && e.message.includes(id('a')) && e.message.includes(NEW_ID));
+  m.update(s => assert.equal(s.details[id('a')].fields[1].value, 'rotated-by-someone')); assert.ok(existsSync(f));
+  const sc = updateScenario(); delete sc.details[id('a')].version;
+  await refuses(vaultWith(sc).v.update(args), /version/);
+  const otp = updateScenario(); otp.details[id('w')].fields.push({ id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' });
+  await refuses(vaultWith(otp).v.update({ vault: 'browser-logins', item: 'Example login', generate_password: true }), /one-time code/);
+});
+
+test('update: only the file that was read is deleted, never one put in its place', { skip: !posix }, async () => {
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
+  const { v } = vaultWith({ ...updateScenario(), swap_file: f });
+  const r = await v.update({ vault: 'api-keys', item: 'OpenAI key', secret_file: f });
+  assert.equal(r.updated, true); assert.equal(r.secret_file_deleted, false); assert.equal(readFileSync(f, 'utf8'), 'someone-elses-file');
+});
+
+test('update: a title that moved to another item is looked up afresh, and a rename in between is refused', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(updateScenario());
+  await v.list({});
+  m.update(s => { s.items[API.id].find(i => i.id === id('a')).title = 'Renamed'; });
+  await refuses(v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /no item/);
+  m.update(s => { s.items[API.id].find(i => i.id === id('a')).title = 'OpenAI key'; s.details[id('a')].title = 'Renamed'; });
+  await refuses(v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /renamed/);
+  assert.equal(m.edits().length, 0);
+});
+
+test('update checks a top-level website too, and op messages are withheld on value-bearing calls', { skip: !posix }, async () => {
+  const sc = updateScenario(); sc.details[id('a')].url = 'https://www.commbank.com.au/';
+  await refuses(vaultWith(sc).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), /sensitive site/);
+  for (const [on, re] of [['item get', /withheld/], ['item create', /could not be confirmed/]]) {
+    const bad = updateScenario(); bad.fail = { on, stderr: 'bad value: abc' };
+    await assert.rejects(vaultWith(bad).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['x'] }), e => re.test(e.message) && !e.message.includes('abc'));
+  }
+});
+
+test('update refuses: other sites, sensitive sites, protected keys, card items, unknown items, empty changes, plain value over a secret', { skip: !posix }, async () => {
+  const sc = updateScenario();
+  const add = (c, title, extra) => { sc.items[API.id].push({ id: id(c), title, category: 'API_CREDENTIAL', vault: { id: API.id } });
+    sc.details[id(c)] = { id: id(c), title, category: 'API_CREDENTIAL', vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: 'some-old-value' }], ...extra }; };
+  add('e', 'Agents RW 2026-12 token'); add('f', 'Plain name', { fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: TOKEN }] });
+  add('g', 'Bank', { urls: [{ href: 'https://www.commbank.com.au/' }] });
+  const { v, m } = vaultWith(sc);
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-upd-')), 'k'); writeFileSync(f, SECRET);
+  const api = { vault: 'api-keys', secret_file: f };
+  for (const [args, re] of [
+    [{ vault: 'browser-logins', item: 'Example login', url: 'https://example.com/new' }, /unknown/],
+    [{ ...api, item: 'Agents RW 2026-12 token' }, /never change it/], [{ ...api, item: 'Plain name' }, /never change it/],
+    [{ ...api, item: 'Bank' }, /sensitive site/], [{ ...api, item: 'Test card item' }, /only login/], [{ ...api, item: 'Dup' }, /share that title/],
+    [{ ...api, item: 'Nope' }, /no item/], [{ ...api, vault: 'Personal', item: 'OpenAI key' }, /allowlist|vault/], [{ vault: 'api-keys', item: 'OpenAI key' }, /nothing to change/],
+    [{ vault: 'api-keys', item: 'OpenAI key', fields: [{ label: 'client secret', value: 'plain' }] }, /concealed/],
+    [{ ...api, item: 'OpenAI key', delete: true }, /unknown/],
+  ]) await refuses(v.update(args), re);
+  assert.equal(m.edits().length, 0); assert.ok(existsSync(f), 'a refused update leaves the file');
+});
+
+test('update refuses commas in tags, odd or mixed generate, and hidden key material', { skip: !posix }, async () => {
+  const sc = updateScenario();
+  const add = (c, title, field) => { sc.items[API.id].push({ id: id(c), title, category: 'SECURE_NOTE', vault: { id: API.id } });
+    sc.details[id(c)] = { id: id(c), title, category: 'SECURE_NOTE', vault: { id: API.id }, fields: [field] }; };
+  add('i', 'Key file', { id: 'notesPlain', label: 'notesPlain', type: 'STRING', value: '# created: x\n# public key: y\nAGE-SECRET-KEY-1ABC' });
+  add('j', 'PAPERCLIP_BACKUPS', { id: 'notesPlain', label: 'notesPlain', type: 'STRING', value: 'old-note-value' });
+  add('l', 'Site codes', { id: 'z', label: 'recovery_codes', type: 'STRING', value: 'old-note-value' });
+  const { v, m } = vaultWith(sc);
+  const web = { vault: 'browser-logins', item: 'Example login' }, api = { vault: 'api-keys', tags: ['x'] };
+  for (const [args, re] of [
+    [{ ...web, tags: ['a,b'] }, /no comma/], [{ ...web, username: 'n', generate_password: 'true' }, /true or false/],
+    [{ ...api, item: 'Key file' }, /never change it/], [{ ...api, item: 'PAPERCLIP_BACKUPS' }, /never change it/], [{ ...api, item: 'Site codes' }, /never change it/],
+  ]) await refuses(v.update(args), re);
+  assert.equal(m.edits().length, 0);
+});
+
+test('update needs a recent op, and scrubs note text from op errors', { skip: !posix }, async () => {
+  await refuses(vaultWith({ ...updateScenario(), version: '2.20.0' }).v.update({ vault: 'api-keys', item: 'OpenAI key', tags: ['t'] }), /needs op/);
+  const sc = updateScenario(); sc.fail = { on: 'item create', stderr: 'bad template: old-note-text' };
+  sc.items[API.id].push({ id: id('m'), title: 'Note', category: 'SECURE_NOTE', vault: { id: API.id } });
+  sc.details[id('m')] = { id: id('m'), title: 'Note', version: 1, category: 'SECURE_NOTE', vault: { id: API.id }, fields: [{ id: 'notesPlain', label: 'notesPlain', type: 'STRING', value: 'old-note-text' }] };
+  await assert.rejects(vaultWith(sc).v.update({ vault: 'api-keys', item: 'Note', tags: ['t'] }), e => /could not be confirmed/.test(e.message) && !e.message.includes('old-note-text'));
+});
+
+test('secret_file outside the temporary folder is refused and left alone', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  await refuses(v.save({ vault: 'api-keys', title: 'x', category: 'api_credential', secret_file: path.join(HERE, 'README.md') }), /temporary folder/);
+  assert.ok(existsSync(path.join(HERE, 'README.md')));
 });

@@ -93,9 +93,31 @@ class Main(unittest.TestCase):
 
     def test_missing_key_exit_2(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            rc, rep = self.run_main({})
+            rc, rep = self.run_main({}, mock.patch.object(m, '_load_stored_api_key', return_value=''))
         self.assertEqual(rc, 2)
         self.assertEqual(rep['status'], 'UNVERIFIED')
+
+    def test_env_key_takes_precedence_over_credential_store(self):
+        seen = []
+        def fake_search(key, ns, qtext, k):
+            seen.append(key)
+            return ['merge any pr']
+        with mock.patch.dict(os.environ, {m.KEY_ENV: 'env-key'}, clear=True):
+            with mock.patch.object(m, '_load_stored_api_key', side_effect=AssertionError('should not be called')):
+                self.run_main({}, mock.patch.object(m, 'search', fake_search))
+        self.assertTrue(seen and all(k == 'env-key' for k in seen))
+
+    def test_credential_store_fallback_used_when_env_missing(self):
+        seen = []
+        def fake_search(key, ns, qtext, k):
+            seen.append(key)
+            return ['merge any pr']
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(m, '_load_stored_api_key', return_value='cred-key'):
+                rc, rep = self.run_main({}, mock.patch.object(m, 'search', fake_search))
+        self.assertIn(rc, (0, 1))
+        self.assertIn(rep['status'], ('PASS', 'FAIL'))
+        self.assertTrue(seen and all(k == 'cred-key' for k in seen))
 
     def test_exit_codes_pass_fail(self):
         every = ['merge any pr deploy without asking never push directly to main review: approve backup paperclip todoist '

@@ -25,6 +25,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { isFilterEnabled } from '../shared-safety/filter-switches.mjs';
 import {
   checkPatientData,
   coreFilterStrict,
@@ -37,30 +38,34 @@ import {
 } from '../patient-filter.mjs';
 
 // --- Default (core filter) path -----------------------------------------------------------------------------------
-function coreMaskText(text) {
-  if (typeof text !== 'string' || !text) return text;
-  const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK }).text;
-  return checkPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? WITHHELD : out;
+function resolveMemorySwitchState() {
+  // Only the patient check has a switch. Secrets, card, bank and ID numbers are always masked (hard line).
+  return { patient: isFilterEnabled('memory_patient_filter'), secret: true };
 }
-function coreMaskValue(value, depth = 0) {
+function coreMaskText(text, switchState = resolveMemorySwitchState()) {
+  if (typeof text !== 'string' || !text) return text;
+  const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK, switchState }).text;
+  return checkPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked ? WITHHELD : out;
+}
+function coreMaskValue(value, depth = 0, switchState = resolveMemorySwitchState()) {
   if (depth > 64) return WITHHELD;
-  if (typeof value === 'string') return coreMaskText(value);
-  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1));
+  if (typeof value === 'string') return coreMaskText(value, switchState);
+  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1, switchState));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1);
+    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1, switchState);
     return out;
   }
   return value;
 }
-function coreCaptureValue(value) {
-  let out = coreMaskValue(value);
-  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked) return out;
+function coreCaptureValue(value, switchState = resolveMemorySwitchState()) {
+  let out = coreMaskValue(value, 0, switchState);
+  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked) return out;
   // A name and a number in different fields: the shared masking step clears them, or the capture is withheld.
-  const masked = redactObjectPatientData(out);
+  const masked = redactObjectPatientData(out, { switchState });
   if (masked.blocked) return null;
   out = masked.value;
-  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER }).blocked ? null : out;
+  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked ? null : out;
 }
 
 export const MASK = PATIENT_MASK;
@@ -473,7 +478,7 @@ function maskIdBlocks(text) {
 }
 
 // Text that is itself JSON (an object or array) is parsed, masked field by field and written back in the same layout.
-function maskJsonText(text, depth) {
+function maskJsonText(text, depth, switchState) {
   const trimmed = text.trim();
   if (!/^[[{]/.test(trimmed) || !/[\]}]$/.test(trimmed)) return text;
   let parsed;
@@ -482,15 +487,17 @@ function maskJsonText(text, depth) {
   const indent = /^[[{]\s*\n([ \t]+)/.exec(trimmed)?.[1] || (/\n/.test(trimmed) ? 2 : undefined);
   const lead = text.slice(0, text.indexOf(trimmed[0]));
   const tail = text.slice(text.lastIndexOf(trimmed[trimmed.length - 1]) + 1);
-  return lead + JSON.stringify(maskValue(parsed, '', depth + 1), null, indent) + tail;
+  return lead + JSON.stringify(maskValue(parsed, '', depth + 1, switchState), null, indent) + tail;
 }
 
 /** Mask one piece of capture text. Never returns text that still holds a known identifier. */
 export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
-  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text);
+  const switchState = resolveMemorySwitchState();
+  if (!switchState.patient) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
+  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
   if (depth > 64) return WITHHELD;
-  const masked = maskText(text, depth);
+  const masked = maskText(text, depth, switchState);
   // Finish the original name and identifier scan before suppressing a record.
   // Nested strings are screened at their enclosing record boundary.
   if (masked === WITHHELD || !mayHaveKey(text)) return masked;
@@ -516,12 +523,12 @@ export function maskCaptureText(text, depth = 0) {
   return out.join('\n');
 }
 
-function maskText(text, depth) {
-  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth)))))));
-  const named = redactObjectPatientData(text);
+function maskText(text, depth, switchState = resolveMemorySwitchState()) {
+  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth, switchState)))))));
+  const named = redactObjectPatientData(text, { switchState });
   let out = named.blocked ? MASK : named.changed ? named.value : text;
-  out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
-  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC }).blocked;
+  out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK, switchState }).text;
+  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: SPEC, switchState }).blocked;
   if (blocked(out)) return WITHHELD;
   // Check joined and separated zero-width characters without rewriting safe text.
   const spaced = out.replace(/_/g, ' ');
@@ -554,20 +561,20 @@ function namesIdentifier(value, depth = 0) {
 const isLineList = (value) =>
   value.length > 1 && value.every((v, i) => typeof v === 'string' && (i === value.length - 1 || v.endsWith('\n')));
 
-function maskValue(value, key = '', depth = 0) {
+function maskValue(value, key = '', depth = 0, switchState = resolveMemorySwitchState()) {
   if (depth > 64) return WITHHELD;
   if (isIdKey(key)) return maskIdSubtree(value, depth);
-  if (typeof value === 'string') return maskText(value, depth);
+  if (typeof value === 'string') return maskText(value, depth, switchState);
   if (Array.isArray(value) && isLineList(value)) {
-    const masked = depth >= 64 ? WITHHELD : maskText(value.join(''), depth + 1);
+    const masked = depth >= 64 ? WITHHELD : maskText(value.join(''), depth + 1, switchState);
     return masked === WITHHELD ? [WITHHELD] : masked.split(/(?<=\n)/);
   }
-  if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1, switchState));
   if (value && typeof value === 'object') {
     const pair = Object.entries(value).some(([k, v]) => PAIR_LABEL_KEY.test(k) && namesIdentifier(v));
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = pair && PAIR_VALUE_KEY.test(k) ? maskIdSubtree(v, depth + 1) : maskValue(v, k, depth + 1);
+      out[k] = pair && PAIR_VALUE_KEY.test(k) ? maskIdSubtree(v, depth + 1) : maskValue(v, k, depth + 1, switchState);
     }
     return out;
   }
@@ -644,9 +651,11 @@ function screenRecords(rows, out) {
 
 /** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
 export function maskCaptureValue(value) {
-  if (!coreFilterStrict()) return coreCaptureValue(value);
-  const out = maskValue(value);
-  if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked) return null;
+  const switchState = resolveMemorySwitchState();
+  if (!switchState.patient) return coreCaptureValue(value, switchState);
+  if (!coreFilterStrict()) return coreCaptureValue(value, switchState);
+  const out = maskValue(value, '', 0, switchState);
+  if (checkObjectPatientData(out, { tier: 'store_send', spec: SPEC, switchState }).blocked) return null;
   if (alignedRecords(value, out)) return screenRecords(value, out);
   return hasIdentifierKey(value) ? null : out;
 }
@@ -686,7 +695,17 @@ const RESOURCE_TOOL_RE = /^(?:Read|List)McpResource/;
 const SEARCH_TOOL_RE = /search_everywhere$/i;
 const SEARCH_MAIL_RE = /\\*"source\\*"\s*:\s*\\*"[^"\\]*(?:mail|outlook|patient|referral|calendar)/i;
 const AGENT_TOOL_RE = /^mcp__[\w-]*(?:composio|hermes|openclaw)/i;
-const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|e-?mail|mailbox|inbox|patient|u?mrn/i;
+// Josh, 24 Dec 2026 ("significantly less sensitive"): only a mail or patient-lookup action counts, not the words
+// "patient", "email" or "MRN" anywhere in a request or answer (Ward Flow work names patients all the time).
+// Hermes and OpenClaw read Josh's mail, so a mention of email in their request or answer still counts. Composio is a
+// general tool router: only a mail or patient-lookup tool in its request counts, never words in its answer.
+const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|e-?mail|mailbox|inbox|patient|u?mrn/i;
+// A compaction summary that mentions any of these holds the chat (the turns it stands for can't be read).
+const SUMMARY_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|e-?mails?\b|mailbox|inbox|patient[-_ ]?lookup|mail_(?:read|search|triage)|u?mrn\b/i;
+const COMPOSIO_TOOL_RE = /^mcp__[\w-]*composio/i;
+const COMPOSIO_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|mailbox|inbox|patient[-_ ]?lookup|graph\.microsoft|\/me\/messages/i;
+// A Composio answer that carries mail fields (Microsoft Graph, Gmail) holds the chat; plain mentions of email do not.
+const COMPOSIO_ANSWER_MAIL_RE = /emailAddress|toRecipients|ccRecipients|receivedDateTime|internetMessageId|"labelIds"|wa[-_ ]?health|health[-_. ]wa/i;
 
 const isMailTool = (name) => MAIL_TOOL_RE.test(name) && !NO_MESSAGE_RE.test(name);
 const dependsOnUse = (name) => RESOURCE_TOOL_RE.test(name) || SEARCH_TOOL_RE.test(name) || AGENT_TOOL_RE.test(name);
@@ -721,7 +740,10 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
   return (line) => {
     // Claude Code's own list of the tools a chat and its subagents used. A copied chat carries it.
     if (line.includes('"tools-used"')) {
-      const entry = JSON.parse(line); // a damaged list can't be judged, so the check fails and nothing is saved
+      let entry = null;
+      try { entry = JSON.parse(line); } catch { // a damaged list counts only when it names a mail tool (Josh, 24 Dec 2026)
+        return (line.match(/"[^"]*"/g) || []).some((q) => isMailTool(q.slice(1, -1)));
+      }
       if (entry?.type === 'tools-used' && Array.isArray(entry.tools)) {
         const names = entry.tools.filter((name) => typeof name === 'string');
         names.filter(dependsOnUse).forEach((name) => seen.listed.add(name));
@@ -730,10 +752,10 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
     }
     if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
     let entry;
-    // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails.
-    try { entry = JSON.parse(line); } catch (err) {
-      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
-      throw err;
+    // A damaged line: a mail tool's name still counts. Without one it is skipped (Josh, 24 Dec 2026).
+    try { entry = JSON.parse(line); } catch {
+      // A damaged tool call whose name can't be read, or that names a mail tool, still holds the chat.
+      return /"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line) || (line.includes('"tool_use"') && !/"name"\s*:\s*"[^"]+"/.test(line));
     }
     const content = entry?.message?.content;
     if (!Array.isArray(content)) return false;
@@ -744,7 +766,10 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
         seen.called.add(name);
         if (RESOURCE_TOOL_RE.test(name) && MAIL_TOOL_RE.test(textOf(block.input))) return true;
         if (SEARCH_TOOL_RE.test(name)) pending.set(block.id, SEARCH_MAIL_RE);
-        if (AGENT_TOOL_RE.test(name)) {
+        if (COMPOSIO_TOOL_RE.test(name)) {
+          if (COMPOSIO_MAIL_RE.test(name + textOf(block.input))) return true;
+          pending.set(block.id, COMPOSIO_ANSWER_MAIL_RE);
+        } else if (AGENT_TOOL_RE.test(name)) {
           if (AGENT_MAIL_RE.test(name + textOf(block.input))) return true;
           pending.set(block.id, AGENT_MAIL_RE);
         }
@@ -769,12 +794,15 @@ function jsonlUnder(dir, depth = 0) {
 // Watches a chat's own transcript for what it leaves out. A copied (forked) chat can start at a compaction, without the
 // turns the summary came from, and its subagents' transcripts stay under the chat it was copied from.
 function gapWatcher() {
-  const found = { cut: false, agents: new Set() };
+  const found = { cut: false, agents: new Set(), summary: '' };
   let started = false;
   const onLine = (line) => {
     if (!line.trim() || (started && !line.includes('"agentId"'))) return false;
-    const entry = JSON.parse(line);
-    if (!started && entry?.subtype === 'compact_boundary') return (found.cut = true);
+    let entry;
+    try { entry = JSON.parse(line); } catch { return false; } // a damaged line is skipped (Josh, 24 Dec 2026)
+    if (!started && entry?.subtype === 'compact_boundary') { found.cut = true; return false; }
+    // The summary that stands in for the turns before a compaction is the first message after it.
+    if (!started && found.cut && entry?.type === 'user') found.summary = textOf(entry.message);
     started ||= entry?.type === 'user' || entry?.type === 'assistant';
     if (typeof entry?.toolUseResult?.agentId === 'string') found.agents.add(entry.toolUseResult.agentId);
     return false;
@@ -808,7 +836,9 @@ export function sessionUsedMail(transcriptPath) {
   if (usedMail(transcriptPath) || subagents.some(usedMail)) return true;
   const { found, onLine } = gapWatcher();
   readLines(transcriptPath, onLine);
-  if (found.cut) throw new Error('the turns before the summary are missing');
+  // Josh, 24 Dec 2026 ("significantly less sensitive"): a chat that starts from a summary is no longer held for that
+  // alone. The summary is read instead, and wording that points at work mail or a patient lookup still holds it.
+  if (found.cut && SUMMARY_MAIL_RE.test(found.summary)) return true;
   const names = new Set(subagents.map((file) => path.basename(file)));
   const missing = [...found.agents].filter((id) => !names.has(`agent-${id}.jsonl`));
   if (missing.length && borrowedTranscripts(path.dirname(transcriptPath), missing).some(usedMail)) return true;
