@@ -2236,7 +2236,7 @@ function describeCoreReasons(reasons) {
   return [...new Set(reasons.map(r => words[r]).filter(Boolean))].join(', ') || 'protected details';
 }
 
-function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
+function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, colabPrivacyDecision = null, runGh = null } = {}) {
   const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
   const { toolName, innerArgs, rawLower, server } = parsedMcp;
   let { target, targetRaw } = parsedMcp;
@@ -2544,6 +2544,30 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       return askOrOpen('Sending a Hermes message requires Josh\'s confirmation.', { vital: false });
     }
     return { decision: 'allow' };
+  }
+
+  // Josh, 23 Dec 2026 ("Hold patient-named docs"): a Colab call gets the Colab tier instead of the core filter's broad UMRN-near-a-name
+  // match: it is held only when it names a patient; secrets, card/bank and ID numbers are still refused. Mirrors the Colab check in
+  // run-ward-shell-hook.mjs and _colab_privacy_deny in supermemory_hook.py. HARDSTOPS_STRICT=1 keeps the older path below.
+  if (/colab/i.test(toolName) && !strictHardstops() && typeof colabPrivacyDecision === 'function') {
+    let colab;
+    try {
+      colab = colabPrivacyDecision(mcpPayload?.tool_input, { strict: false });
+    } catch (err) {
+      return {
+        decision: 'deny',
+        hard: true,
+        reason: `BLOCKED: Colab privacy check could not run (${err?.name || 'Error'}), so this call is refused (privacy checks fail closed).`,
+      };
+    }
+    if (!colab) return null;
+    return {
+      decision: 'deny',
+      hard: true,
+      reason: colab.kind === 'held'
+        ? `HELD (Colab): ${colab.message}`
+        : `BLOCKED: Core content filter (Colab): ${colab.message} Remove it and send it again.`,
+    };
   }
 
   // Josh, 10 Dec 2026: writes to unrecognised tool servers stay open here, as before (this adapter never asked on them); the patient
@@ -3791,8 +3815,8 @@ if (isDirect) {
             applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
           }
           if (!denyReason) {
-            const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
-            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK, checkObjectPatientData });
+            const { checkObjectPatientData, colabPrivacyDecision } = await import(siblingUrl('patient-filter.mjs'));
+            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK, checkObjectPatientData, colabPrivacyDecision });
             if (mcpHit) {
               if (mcpHit.caution) {
                 try { process.stderr.write(mcpHit.caution + '\n'); } catch {}

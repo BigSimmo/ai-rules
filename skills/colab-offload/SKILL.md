@@ -1,9 +1,9 @@
 ---
 name: colab-offload
-description: "Quick start for sending heavy compute (OCR, embeddings, index rebuilds, big batch jobs) to a Colab GPU from Josh's PC with colab.cmd, verified end to end, with output and cleanup rules. Use when a job would be meaningfully faster on a GPU than locally."
+description: "Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
+  version: "1.0.1"
   last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), session stopped, usage back to 0 active assignments; cascade stepping seen on a refused L4 run"
 ---
 
@@ -15,12 +15,10 @@ Short, tested how-to. Deeper detail (routes, GPU cascade, caps, recovery) lives 
 ## When to use it
 
 Use Colab for heavy compute (OCR, embeddings, index rebuilds, big batch jobs, GPU
-models) whenever it is meaningfully faster than running locally. Do not ask first.
+models) whenever it is meaningfully faster than running locally. Do not ask first (scope below).
 
-- Use only verified non-patient, non-confidential or synthetic inputs. Never send
-  patient or work-mail content, even masked, or B3 to Colab. B3 stays out of cloud sync.
-- Name + UMRN masking stays on, and the PC wrapper's guards (patient filter, secret
-  scan, ESTOP) still run. Never put secrets, keys or tokens in a Colab script.
+- Without asking, you may use non-patient, synthetic, or **any clinical library document (`B1`, `B2`, `B3`)** on Josh's own Google Colab account with **no per-run yes**, except one that clearly names a patient (a labelled UMRN, MRN or URN beside a name, or a UMRN-style number beside a name in a `Patient:` or `Name:` line). Hold those, finish the job, then list them once for Josh by title and library ID. His "false alarm" releases one (release list on his PC) (Josh, 23 Dec 2026 18:02 AWST). Never change the library's own text.
+- **Raw WA Health patient emails** and secrets/keys/tokens stay off Colab. Never put secrets, keys or tokens in a Colab script.
 
 ## The one-shot route (preferred, tested)
 

@@ -22,6 +22,8 @@ logs, memory, PRs, posts or other agents.
 
 ## How a session works (all agents)
 
+The legacy Browser Use window launcher is retired. It omitted the required network policy and Australian proxy and enforced the retired weekly cap. Use only a supported Browser Use runner that sends the approved profile, network policy and proxy. On Hermes Cloud, use `run_cloud.py`. If the runner cannot send all three, do not start the browser.
+
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
 2. Pick the profile first: `josh-shared` (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`) for signed-in work, and
    `ephemeral-clean` (`e2c444f5-c18e-4d94-9808-97246d0812fa`, no saved sign-ins) for any untrusted public page;
@@ -49,10 +51,9 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | `metadata` | none | `{"agent": "<agent name>", "task": "<a few plain words>"}` | Josh sees in the dashboard which agent started each browser and why, so he can stop the right one. The task words never carry a name, patient or clinical detail, or WA Health material. |
 | `enableRecording` | `false` | leave `false` | A recording of a signed-in page is a copy of what was on screen. |
 | `allowResizing` | `false` | `true` only when Josh wants the phone view | Resizing makes the browser easier for sites to spot as automated. |
-| `networkPolicyId` | none | the sensitive-site block policy, once Josh has approved creating it; until then not set | The policy blocks WA Health, bank, government, webmail and 1Password sites on the service itself, so cloud agents are covered where the PC guards do not reach. |
+| `networkPolicyId` | none | `sensitive-site-block` (live, enforced by default in `bu_session.py` and `bu_mcp_wrapper.py`; `--no-network-policy` refused) | Verified 23 Dec 2026 via read-only Browser Use API: `sensitive-site-block` (version 2, `defaultAction: allow`, 40 blocked domains, 0 allow exceptions) contains all 27 `JOSA-438` approved domains including `icloud.com` (public health info sites such as TGA/PBS/Healthdirect are not blocked). A separate unused `josh-hard-lines-blocklist` policy (24 domains) exists from `bu_v4_extras.py` and is missing 8 of the 27 approved domains; tracked separately in `agent-estate`. |
 
-A client that cannot set one of these fields (for example a hosted runner without `browserSettings`) says so in
-its report, and does not start a browser on `josh-shared` until it can set `profileId`.
+If a client cannot set a required field, report what is missing. Do not start a browser without the approved profile, network policy and proxy.
 
 ## How Josh sees and controls the browsers
 
@@ -123,7 +124,7 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
 | Copilot CLI (PC) | `browser-use` MCP in `~/.copilot/mcp-config.json` (`bu_mcp_wrapper.py`, no key in the file) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.copilot/skills/browser-use-cloud/SKILL.md` (added 14 Dec 2026) |
 | Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
 | OpenClaw Local (PC) | `bu-session` on PATH | `key` | `bu-session v4-run --item` | `~/.openclaw-windows-browser/skills/browser-use-cloud/SKILL.md` |
-| Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
+| Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host. A fallback for public pages when its everyday `browser_exec` is broken (order: `skills/hermes/web/browser-fallback/references/hermes-cloud-policy.md`) | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
 | OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
 | ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
 

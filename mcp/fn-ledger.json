@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-18",
-  "manifest_sha256": "4f3b880e3536d44b932ee9e6d67ea0e919d3c5cf3af062540840492399615090",
+  "manifest_sha256": "39b16ebc1d6b8febafc4ca980a0663c91b90ee326f450fc53b513b28b0a6a933",
   "publish_targets": [
     "edge-hub"
   ],

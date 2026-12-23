@@ -169,7 +169,8 @@ def main() -> int:
     check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
     check('sm_phi_allows_bare_umrn_word', sm_hook._is_phi_or_optout('Refactor the UMRN regex slot in patient_filter.py') is False)
     check('sm_phi_allows_labelled_umrn_alone', sm_hook._is_phi_or_optout('Follow up UMRN: A1234567 on Monday') is False)  # identifier alone allowed in memory (option A)
-    check('sm_phi_blocks_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is True)
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): a traceback is ordinary coding work and is saved.
+    check('sm_phi_allows_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is False)
 
     check('colab_allows_wa_health_sop', sm_hook._colab_privacy_deny({'script': 'print("WA Health clozapine SOP benchmark")'}) is None)
     # Josh, 19 Dec 2026 13:51 AWST: Colab uses the shared core filter plus the secrets refusal; its own name+DOB and
@@ -178,6 +179,37 @@ def main() -> int:
     check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
     check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
     check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is not None)
+    # Josh, 23 Dec 2026 ("Hold patient-named docs"): Colab holds a call only when it names a patient. All records made up.
+    _colab_held = (
+        ('colab_holds_patient_line_umrn', {'script': 'print("Patient: Jane Testcase  UMRN 0000000")'}),
+        ('colab_holds_name_beside_labelled_umrn', {'text': 'Jane Testcase UMRN 4455667'}),
+        ('colab_holds_labelled_mrn_then_name', {'text': 'MRN 4455667 - TESTCASE, Jane'}),
+        ('colab_holds_name_on_line_above_umrn', {'text': 'Jane Testcase\nUMRN: 4455667'}),
+        ('colab_holds_name_and_umrn_fields', {'patient_name': 'Jane Testcase', 'umrn': '4455667'}),
+        ('colab_holds_unlabelled_number_on_patient_line', {'text': 'Name: TESTCASE, Jane  A4455667'}),
+        ('colab_holds_lower_case_patient_line', {'text': 'patient: jane testcase, umrn 4455667'}),
+    )
+    for _name, _args in _colab_held:
+        _r = sm_hook._colab_privacy_deny(_args)
+        check(_name, _r is not None and 'names a patient' in _r and 'Testcase' not in _r and '4455667' not in _r, repr(_r))
+    _colab_passes = (
+        ('colab_passes_staff_name_alone', {'text': 'Author: Dr Alex Testwriter, Consultant Psychiatrist. Reviewed 2026.'}),
+        ('colab_passes_staff_name_beside_umrn', {'text': 'Reviewed by Dr Alex Testwriter. Audit UMRN 4455667'}),
+        ('colab_passes_number_no_name', {'text': 'UMRN 4455667 checked against the list'}),
+        ('colab_passes_unlabelled_number_off_patient_line', {'text': 'Jane Testcase A4455667'}),
+        ('colab_passes_name_two_lines_from_number', {'text': 'Patient: Jane Testcase\n\nclozapine level 350\nUMRN 4455667'}),
+        ('colab_passes_template_example', {'text': 'Form field, e.g. Patient: Jane Testcase  UMRN 1234567'}),
+        ('colab_passes_template_placeholder', {'text': 'Patient: [Surname], [Given name]  UMRN 0000000 (example)'}),
+        ('colab_passes_unknown_phi_flags', {'library_id': 'B3-TEST-0001', 'phi_flags': None, 'text': 'Clozapine titration guideline'}),
+        ('colab_passes_umrn_column_code', {'code': 'import pandas as pd\ndf = pd.read_csv("x.csv")\nprint(df.umrn.nunique())\nSEED = 1234567'}),
+        ('colab_passes_hospital_name', {'text': 'Fiona Stanley Hospital: UMRN format is 7 digits, e.g. 1234567'}),
+    )
+    for _name, _args in _colab_passes:
+        _r = sm_hook._colab_privacy_deny(_args)
+        check(_name, _r is None, repr(_r))
+    _fake_tok = 'sk-' + 'proj-' + '1234567890abcdefghij'
+    check('colab_still_refuses_secret', sm_hook._colab_privacy_deny({'code': f'key = "{_fake_tok}"'}) is not None)
+    check('colab_still_refuses_pem', sm_hook._colab_privacy_deny({'code': '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIE'}) is not None)
     with strict():
         check('colab_strict_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
         check('colab_strict_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
@@ -547,6 +579,17 @@ class StructuredPatientFilterTests(unittest.TestCase):
             ("prose_password_is_colon", "Your pass" + "word is: " + "Xy7!" + "kQ9z"),
             ("prose_password_is_quoted", 'The pass' + 'word is "' + 'mysecret' + 'phrase"'),
             ("prose_passphrase_is", "Your pass" + "phrase is: " + "correct-" + "horse-99"),
+            ('hyphenated words', 'The pass' + 'word is ' + 'blue' + '-horse-battery'),
+            ('hyphenated words and number', 'The pass' + 'word is ' + 'blue' + '-horse-42'),
+            ('capital before a description word', 'The pass' + 'word is ' + 'Blue' + '-protected'),
+            ('words around a known pair', 'The pass' + 'word is ' + 'blue' + '-user-supplied'),
+            ('digits before a description word', 'The pass' + 'word is ' + 'tige' + 'r7-protected'),
+            ('ordinary word before a description word', 'The pass' + 'word is ' + 'hors' + 'e-protected'),
+            ('four parts ending in a description word', 'The pass' + 'word is ' + 'my-b' + 'lue-horse-protected'),
+            ('description word then more', 'The pass' + 'word is ' + 'user' + '-supplied-99'),
+            ('description after a colon', 'The pass' + 'word is: ' + 'hors' + 'e-protected'),
+            ('quoted description', 'The pass' + 'word is "' + 'hors' + 'e-protected"'),
+            ('default account word', 'The pass' + 'word is ' + 'admi' + 'n-default'),
             ("passcode_colon_digits", "Pass" + "code: " + "482" + "193"),
             ("passcode_is_digits", "Your pass" + "code is " + "482" + "193."),
             ("passcode_colon_mixed", "Pass" + "code: " + "Xy7!" + "kQ9z"),
@@ -586,6 +629,12 @@ class StructuredPatientFilterTests(unittest.TestCase):
             "Your password is expired.",
             "The password is encrypted in transit.",
             "The password is case-sensitive.",
+            "The password is user-supplied.",
+            "The password is bcrypt-hashed before storage.",
+            "The staging password is operator-only.",
+            "The password is sha-256-hashed, then stored.",
+            "The passphrase is well-protected.",
+            "The passcode is server-generated.",
             "The password is 12-character minimum.",
             "The password is [REDACTED]",
             "Your password is: [REDACTED]",
@@ -765,6 +814,156 @@ class AdversarialInputTimingTests(unittest.TestCase):
             self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
             self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
 
+    def test_umrn_typed_with_a_space_or_hyphen_beside_a_name(self):
+        # Every name and number here is made up.
+        must_block = [
+            'Jane Citizen UMRN A 1234567',
+            'Jane Citizen UMRN A-1234567',
+            'Jane Citizen, A 1234567',
+            'Jane Citizen, A-1234567',
+            'Jane Citizen UMRN A123 4567',
+            'Jane Citizen UMRN A123-4567',
+            'Jane Citizen A123-4567',
+            'Jane Citizen A123 4567',
+            'Jane Citizen UMRN 123 4567',
+            'Jane Citizen UMRN 123-4567',
+            'Jane Citizen MRN: 12 34 567',
+            'Patient: Jane Citizen (A 1234567) reviewed',
+            'Jane Citizen UMRN: A\xa01234567',
+            'Jane Citizen UMRN A\u20111234567',
+            'A-1234567 Jane Citizen',
+            'Re Jane Citizen\nUMRN A 123 4567',
+            'Jane Citizen UMRN 1234567',
+            'Jane Citizen A1234567',
+            'Jane Citizen A - 1234567',
+            'Jane Citizen A-123-4567',
+            'Jane Citizen A 1234 567',
+            'Jane Citizen A 12 34 567',
+            'Jane Citizen A 1 2 3 4 5 6 7',
+            'Jane Citizen UMRN A-123-4567',
+            'Jane Citizen MRN: 12 34 56 78',
+            'Jane Citizen URN no. 123 4567',
+            'Jane Citizen UMRN 123 - 4567',
+            '{"patient_name":"Jane Citizen","umrn":"a1234567"}',
+            '{"patient_name":"Jane Citizen","mrn": 1234567}',
+            '{\\"patient_name\\":\\"Jane Citizen\\",\\"umrn\\":\\"a1234567\\"}',
+            'Jane Citizen UMRN A\u2009123\u20094567',
+        ]
+        must_pass = [
+            'Jane Citizen phone 9224 1234',
+            'Jane Citizen T 9224 1234',
+            'Jane Citizen M 0412 345 678',
+            'Jane Citizen on 2026-12-22',
+            'Jane Citizen MRN reviewed 2026-12-22',
+            'Jane Citizen UMRN 2026-12-22',
+            'Jane Citizen UMRN 2026 - 12 - 22',
+            'Smith J 2019 234 Lancet',
+            'Jane Citizen 3f2a1b4c-b123-4567-8abc-1234567890ab',
+            'Jane Citizen vitamin B 12 dose 100 mg',
+            'Jane Citizen Form 1A 2026',
+            'UMRN A 1234567',
+            'A-1234567 is a made up id',
+            'Jane Citizen took lithium 450 mg at 8 am',
+            'Jane Citizen Section A 100-200',
+            'Plan B 2025-2026 Jane Citizen',
+            'Jane Citizen PR 1234',
+            'Jane Citizen paid a 1 200 000 grant',
+            'Jane Citizen Q4 2026-27 roster',
+            'Jane Citizen B 2026-12-22',
+            'Jane Citizen order AB 1234567',
+            'Jane Citizen A1234567890',
+            'Jane Citizen ref 550e8400-e29b-41d4-a716-446655440000',
+            'Jane Citizen INV-M1670-032',
+            'Jane Citizen account S-1-5-32-544',
+            'Jane Citizen account S-1-5-80-3139',
+            'Perth WA 6000 Jane Citizen ph 08 9224 1234',
+            'Jane Citizen ICD F 32.1, F 33.2',
+            '{"name":"Jane Citizen","umrn":"2026-12-22"}',
+            '{"name":"Jane Citizen","mrn":null,"pages":1234567}',
+        ]
+        for tier in ('paperclip_write', 'store_send'):
+            for text in must_block:
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+                self.assertNotRegex(pf.redact_patient_data(text, tier=tier)[0], r'\d{4,}', (tier, text))
+            for text in must_pass:
+                self.assertFalse(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+        split = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': 'A123 4567', 'note': 'lithium level'})
+        self.assertNotRegex(json.dumps(split), r'123|4567')
+
+    def test_core_filter_catches_tax_and_medicare_numbers_in_json(self):
+        # Every number here is made up.
+        must_block = [
+            '{"medicare":"2123456701"}',
+            '{"medicareNumber":"2123456701"}',
+            '{"tfn":"123456782"}',
+            '{"tfn":" 123456782"}',
+            '{"tfn":["123456782","987654321"]}',
+            '{"tfn":[null, 123456782]}',
+            '{"tfn":[{"n":1},"987654321"]}',
+            '{"medicare":[["n/a"],["2123456701"]]}',
+            '{"tfn":"\u202f123456782"}',
+            '{"tfn":["123456782","[unknown]","987654321"]}',
+            '{"tfn":["[unknown]","987654321"]}',
+            '{"medicare":["{none}","2123456701"]}',
+            '{\\"tfn\\":[\\"[unknown]\\",\\"987654321\\"]}',
+            '{"tfn":["a \\"]\\" b","987654321"]}',
+            '{"tfn":["it\'s [x]","987654321"]}',
+            "{'tfn':['[x]','987654321']}",
+            '{"tfn":[\'open, 987654321 [x]',
+            '{"medicare":["n/a","2123456701","3123456701"]}',
+            '{"tfn":"\xa0123456782"}',
+            '{"medicare": [ "2123456701" ]}',
+            '{\\"tfn\\":[\\" 123 456 782\\"]}',
+            '{"taxFileNumber":"123 456 782"}',
+            '{"tax_file_number": 123456782}',
+            '{"medicare_no":"2123 45670 1"}',
+            '{"medicareCardNumber":"2123456701"}',
+            '{\\"tfn\\":\\"123456782\\"}',
+            "{'medicare': '2123456701'}",
+        ]
+        must_pass = [
+            '{"id":"123456782"}',
+            '{"run_id":2123456701}',
+            '{"medicare":true}',
+            '{"medicareItem":"80010"}',
+            '{"medicare_item_count":2123456701}',
+            '{"tfn":null}',
+            '{"tfn_valid":123456782}',
+            '{"tfn":[null,"redacted"]}',
+            '{"tfn":[],"id":123456782}',
+            '{"medicare":[80010,80110]}',
+            '{"note \\"tfn":123456782}',
+            '{"note \'tfn":123456782}',
+            '{"note \'medicare":2123456701}',
+            '{"note \'tfn":["123456782"]}',
+            '{"tfn":["[none]"],"id":["123456782"]}',
+            '{"note \\"medicare":"2123456701"}',
+            '{"has_tfn":123456782}',
+            '{"previous tfn":123456782}',
+            '{"item.medicare":2123456701}',
+            '{"medicareUrl":"2123456701"}',
+            '{"medicare":"https://x/2123456701"}',
+            '{"tfn":"redacted"}',
+            '{"tfn":"123"}',
+            '{"medicare_rebate":"2123.45"}',
+            '{"job":"2123456701","note":"medicare rebate query"}',
+            '{"phone":"0412345678"}',
+            '{"tfn":"123456782-abc"}',
+            '{"medicare_batch":"2123456701"}',
+            '{"clinical":"Medicare item 291 needs a GP referral"}',
+        ]
+        for text in must_block:
+            for tier in ('paperclip_write', 'store_send'):
+                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
+            self.assertNotRegex(pf.redact_patient_data(text, tier='paperclip_write')[0], r'\d{6,}', text)
+        for text in must_pass:
+            self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
+        for value in ({'tfn': '123456782'}, {'tfn': '\u00a0123456782'}, {'medicare': ['2123456701']}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
+                      {'medicareCardNumber': '2123456701'}, {'medicare-number': '2123456701'}, {'medicare number': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
+            self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+        for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'item.medicare': 2123456701}, {'medicare': True}):
+            self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+
     def test_proximity_spans_match_the_pairwise_rule(self):
         import random
         rng = random.Random(7)
@@ -778,6 +977,97 @@ class AdversarialInputTimingTests(unittest.TestCase):
                     if pf._span_distance(x, y) <= dist:
                         pairwise.update((x, y))
             self.assertEqual(set(pf._find_proximity_spans(a, b, dist)), pairwise)
+
+    def test_hospital_number_and_umrn_is_labels(self):
+        """"hospital number" and "UMRN is" count as labels beside a name, and never alone (kept in step with the JS test)."""
+        must_block = [
+            "Jane Citizen, hospital number 1234567",
+            "Jane Citizen hospital no. 1234567",
+            "Jane Citizen Hospital No: 1234567",
+            "Jane Citizen UMRN is 1234567",
+            "Jane Citizen, MRN is 1234567",
+            "Jane Citizen's hospital number is 1234567",
+            "Patient: Jane Citizen, Hospital Number: 123456",
+            "{\"name\":\"Jane Citizen\",\"hospital_number\":\"1234567\"}",
+            "Jane Citizen hospital ID 1234567",
+            "JANE CITIZEN HOSPITAL NUMBER 1234567",
+        ]
+        must_pass = [
+            "hospital number 1234567",
+            "Hospital Number 1234567",
+            "HOSPITAL NUMBER 1234567",
+            "The Hospital Number is 1234567",
+            "UMRN is 1234567",
+            "Dr Jane Citizen, hospital number 9224 2244",
+            "Jane Citizen hospital number 08 9224 2244",
+            "Jane Citizen works at the hospital, number 12",
+            "Jane Citizen: the hospital number is unknown",
+            "Royal Perth Hospital No 5 ward",
+            "Jane Citizen, hospital no 12 bed",
+            "Jane Citizen visited hospital 1234567",
+            "MRN is the medical record number. Jane Citizen wrote this.",
+            "HOSPITAL ID 1234567",
+            "Royal Perth Hospital Number 1234567",
+        ]
+        for tier in ("paperclip_write", "store_send", "read"):
+            for text in must_block:
+                with self.subTest(tier=tier, text=text):
+                    self.assertTrue(pf.check_patient_data(text, tier=tier)["blocked"])
+            for text in must_pass:
+                with self.subTest(tier=tier, text=text):
+                    self.assertFalse(pf.check_patient_data(text, tier=tier)["blocked"])
+
+    def test_masking_keeps_the_medicine_and_the_dose(self):
+        cases = [
+            ("Jane Citizen A1234567 Lithium Carbonate 450 mg bd", "Lithium Carbonate 450 mg bd"),
+            ("Sodium Valproate 500 mg bd, Jane Citizen, UMRN A1234567", "Sodium Valproate 500 mg bd"),
+            ("Jane Citizen MRN 1234567 5 mg diazepam", " 5 mg diazepam"),
+            ("Jane Citizen UMRN A1234567 2.5 mg", " 2.5 mg"),
+            ("Jane Citizen MRN 1234567 50 000 IU", " 50 000 IU"),
+            ("JANE CITIZEN ZUCLOPENTHIXOL DECANOATE 200 MG IM A1234567", "ZUCLOPENTHIXOL DECANOATE 200 MG IM"),
+            ("Midazolam 5 mg IM Jane Citizen A1234567", "Midazolam 5 mg IM"),
+        ]
+        for tier in ("paperclip_write", "store_send", "read"):
+            for text, kept in cases:
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertIn(kept, out)
+                    self.assertNotRegex(out.lower(), "citizen|1234567")
+        for tier in ("paperclip_write", "store_send"):
+            self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
+            self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
+
+    def test_no_digit_of_the_number_shows_beside_a_dose(self):
+        for text, want in [
+            ("Patient: Jane Citizen, MRN 123456-78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 78 500 mg", "[PATIENT_REDACTED], [PATIENT_REDACTED] 500 mg"),
+            ("Patient: Jane Citizen, MRN 123456 7 500 units", "[PATIENT_REDACTED], [PATIENT_REDACTED]"),
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], want)
+
+    def test_surnames_that_look_like_dose_words_stay_masked(self):
+        for text in [
+            "Patient: Jane Im, UMRN A1234567",
+            "Midazolam 5 mg Im Jane, UMRN A1234567",
+            "Patient: Jane May Lithium Carbonate 450 mg, UMRN A1234567",
+            "Lithium Carbonate May Jane A1234567",
+            "Patient: May West Lithium Carbonate, UMRN A1234567",
+            "Jane May Lithium Carbonate West A1234567",
+            "JANE IM A1234567",
+            "A1234567 Im Jane",
+            "MRN 1234567 Im Jane",
+            "Jane Po UMRN A1234567",
+            "Jane Consta A1234567",
+            "Jane Depot A1234567 5 mg",
+            "Jane Pr, 5 mg, UMRN A1234567",
+            "Jane McCillin A1234567",
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    out = pf.redact_patient_data(text, tier=tier)[0]
+                    self.assertNotRegex(out.lower(), r"\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b")
 
 
 if __name__ == '__main__':

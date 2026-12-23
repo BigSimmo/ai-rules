@@ -232,7 +232,7 @@ test('Paperclip guard proxy forwards routine comments, masks patient details, an
   const vendor = path.join(staged.path, 'vendor');
   mkdirSync(vendor);
   // Mirror the VM install layout using the canonical ai-rules files. All traffic stays on loopback.
-  for (const file of ['paperclip-guard-proxy.mjs', 'paperclip-me-cache.mjs', 'paperclip-ops-common.mjs', 'paperclip-phi.mjs', 'paperclip-upload-scan.mjs']) {
+  for (const file of ['paperclip-guard-proxy.mjs', 'paperclip-me-cache.mjs', 'paperclip-ops-common.mjs', 'paperclip-pdf-parser.mjs', 'paperclip-phi.mjs', 'paperclip-upload-scan.mjs']) {
     copyFileSync(path.join(estate, file), path.join(staged.path, file));
   }
   for (const file of ['patient-filter.mjs', 'sensitive-patterns.json']) {

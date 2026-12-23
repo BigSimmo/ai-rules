@@ -6,7 +6,8 @@ search results with --from-file) and check that a hit containing a current marke
 above every hit containing a stale marker.
 
 Exit codes: 0 all pass, 1 any fail, 2 unverified (no key, API errors, or invalid input).
-Stdlib only. The API key is read from the SUPERMEMORY_API_KEY environment variable.
+Stdlib only. The API key is read from the SUPERMEMORY_API_KEY environment variable,
+falling back on Windows to WindowsCredentialStore when the env var is unset.
 Endpoint: POST {SUPERMEMORY_API_URL or https://api.supermemory.ai}/ns/<namespace>/search
 (the same endpoint and body shape hooks-src/supermemory_hook.py uses).
 """
@@ -331,6 +332,25 @@ def format_table(report: dict) -> str:
     return '\n'.join(lines)
 
 
+def _load_stored_api_key() -> str:
+    """Optionally load the Supermemory key from Windows Credential Store."""
+    if sys.platform != 'win32':
+        return ''
+    runtime_dir = str(REPO / 'curated-memory' / 'runtime')
+    try:
+        if runtime_dir not in sys.path:
+            sys.path.insert(0, runtime_dir)
+        from credential_store import WindowsCredentialStore
+        stored = WindowsCredentialStore().load()
+        return stored.strip() if isinstance(stored, str) else ''
+    except Exception:
+        return ''
+
+
+def resolve_api_key() -> str:
+    return os.environ.get(KEY_ENV, '').strip() or _load_stored_api_key()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--namespace', default='josh_preferences')
@@ -359,7 +379,7 @@ def main(argv=None) -> int:
     if args.from_file is not None:
         report = run_from_file(questions, args.from_file, args.namespace, args.k)
     else:
-        api_key = os.environ.get(KEY_ENV, '').strip()
+        api_key = resolve_api_key()
         if not api_key:
             report = {'status': 'UNVERIFIED', 'reason': f'{KEY_ENV} not set', 'namespace': args.namespace, 'k': args.k, 'results': []}
         else:

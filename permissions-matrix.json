@@ -104,7 +104,7 @@
     },
     {
       "id": "git.self_merge_peer_reviewed",
-      "capability": "Autonomously fix PRs, CI, merge conflicts, and review threads and merge or arm --auto on green thread-resolved PRs across all repos (cloud and local) after an independent reviewer posts REVIEW: APPROVE <sha> for the head (Josh, 19 Dec 2026), including supabase/migrations/*.sql and Lane-2 guard/hook/hardstop edits; never push main or force-push",
+      "capability": "Autonomously fix PRs, CI, merge conflicts, and review threads and merge or arm --auto on green thread-resolved PRs across all repos (cloud and local) with no outside review by default (Josh, 22 Dec 2026: Agent contract, Independent reviews, says when one is needed), including supabase/migrations/*.sql and Lane-2 guard/hook/hardstop edits; never push main or force-push",
       "level": "allowed",
       "applies_to": [
         "all-agents"
@@ -119,7 +119,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-09",
-      "notes": "Option 1A/2A/3A/4A (Josh, 9 Dec 2026 15:38 AWST): retires mandatory 2nd-agent REVIEW: APPROVE <commit> for routine PRs (optional only for clinical, security, or guard work) and retires PC-only GitHub PR restrictions. Agents autonomously diagnose PRs, repair/rerun CI, resolve conflicts (git merge origin/<base>, never force-push), fix and reply+resolve every review thread, and merge or arm --auto on green thread-resolved PRs across all repos (including Ward-Flow, PsychSift, Database, ai-rules) without WARD_ALLOW_PUSH=1 for routine PRs. Historical (9 to 18 Dec 2026): owner-gated exceptions (migrations, Lane-2 guard/hook/hardstop/workflow/CODEOWNERS/permissions-matrix files) were retired on 19 Dec 2026 (Josh 00:02 and 09:55 AWST): they merge like any PR after the independent review, with a backup, one-step undo and check for live changes. Still Josh's: billing or new spend, unrecoverable deletes, public repo creation, patient data and the other hard lines."
+      "notes": "Option 1A/2A/3A/4A (Josh, 9 Dec 2026 15:38 AWST): retires mandatory 2nd-agent REVIEW: APPROVE <commit> for routine PRs (optional only for clinical, security, or guard work) and retires PC-only GitHub PR restrictions. Agents autonomously diagnose PRs, repair/rerun CI, resolve conflicts (git merge origin/<base>, never force-push), fix and reply+resolve every review thread, and merge or arm --auto on green thread-resolved PRs across all repos (including Ward-Flow, PsychSift, Database, ai-rules) without WARD_ALLOW_PUSH=1 for routine PRs. Historical (9 to 18 Dec 2026): owner-gated exceptions (migrations, Lane-2 guard/hook/hardstop/workflow/CODEOWNERS/permissions-matrix files) were retired on 19 Dec 2026 (Josh 00:02 and 09:55 AWST): they merge like any PR once any review the Agent contract calls for is done, with a backup, one-step undo and check for live changes. Still Josh's: billing or new spend, unrecoverable deletes, public repo creation, patient data and the other hard lines."
     },
     {
       "id": "git.push_main_or_force",
@@ -152,7 +152,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-09",
-      "notes": "Lane 1 streamlined rollout (27 Nov 2026), relaxed 9 Dec 2026: agents merge their own rule-text PRs on green checks and resolved threads without owner approval or signed tags (Option 1A, 9 Dec 2026 15:38 AWST); since 19 Dec 2026 every merge needs an independent REVIEW: APPROVE <sha> for the head. Merging covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback; release-rules.ps1 -ExpectedRevision is a pin to the merged commit, not an approval."
+      "notes": "Lane 1 streamlined rollout (27 Nov 2026), relaxed 9 Dec 2026: agents merge their own rule-text PRs on green checks and resolved threads without owner approval or signed tags (Option 1A, 9 Dec 2026 15:38 AWST); since 22 Dec 2026 an outside review is needed only where the Agent contract calls for one, and required checks are never bypassed. Merging covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback; release-rules.ps1 -ExpectedRevision is a pin to the merged commit, not an approval."
     },
     {
       "id": "guards.modify_or_accept",
@@ -169,7 +169,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-11-21",
-      "notes": "Lane 2 (updated 19 Dec 2026, Josh 09:55 AWST: agents can merge any PR and deploy without asking): changes to hooks, hardstops and other guards merge like any PR after an independent REVIEW: APPROVE <sha>, with a backup, one-step undo and check on install; weakening a hard line or the patient-detail checks is not allowed. Historical (to 18 Dec 2026): required Josh's exact approval words in the acting chat. Since 19 Dec 11:13 AWST (guard strip) agents also accept guard-tripwire baselines after installing. Josh approved the 9 Dec 2026 relaxations of the ai-rules rule-text, mail-confirmation, Ward Flow-own-repo hook changes, and Option 1A/2A/3A/4A PR autopilot guard/rule updates (15:38 AWST) in his own words."
+      "notes": "Lane 2 (updated 19 Dec 2026, Josh 09:55 AWST: agents can merge any PR and deploy without asking): changes to hooks, hardstops and other guards merge like any PR, after an independent REVIEW: APPROVE <sha> where the Agent contract calls for a review, with a backup, one-step undo and check on install; weakening a hard line or the patient-detail checks is not allowed. Historical (to 18 Dec 2026): required Josh's exact approval words in the acting chat. Since 19 Dec 11:13 AWST (guard strip) agents also accept guard-tripwire baselines after installing. Josh approved the 9 Dec 2026 relaxations of the ai-rules rule-text, mail-confirmation, Ward Flow-own-repo hook changes, and Option 1A/2A/3A/4A PR autopilot guard/rule updates (15:38 AWST) in his own words."
     },
     {
       "id": "supermemory.auto_capture_non_phi",
@@ -207,7 +207,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-10-18",
-      "notes": "Hard line: patient/WA Health data stays strictly offline on Josh's Windows PC and out of shared memory. Josh, 19 Dec 2026 13:51 AWST (\"Keep mask and mail rule\"): the guard is the one shared core content filter used on every route (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name); WA Health mail is never saved to Supermemory. Clinical-word, name+DOB, WA Health mention, Colab, notification, Drive and extracted-text screens are removed (HARDSTOPS_STRICT=1 restores them)."
+      "notes": "Hard line: patient-identifiable data, WA Health mail and secrets stay out of Supermemory and shared memory, and raw WA Health patient emails and secrets stay offline on Josh's Windows PC. Separately, clinical library documents (B1+B2+B3) may go to Josh's own Colab except patient-named ones, which are held and listed for Josh (Josh, 23 Dec 2026 18:02 AWST). Josh, 19 Dec 2026 13:51 AWST (\"Keep mask and mail rule\"): the guard is the one shared core content filter used on every route (secrets, card/bank numbers, TFN/Medicare/passport numbers, a UMRN/MRN next to a likely patient name); WA Health mail is never saved to Supermemory. Clinical-word, name+DOB, WA Health mention, Colab, notification, Drive and extracted-text screens are removed (HARDSTOPS_STRICT=1 restores them)."
     },
     {
       "id": "spending.standing_allowances",

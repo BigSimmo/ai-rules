@@ -11,6 +11,7 @@ import {
   checkEstop,
   checkGodmodeLock,
   computeEstopDigest,
+  defaultProdKeyFile,
   evaluateHardstops as evaluateHardstopsDefault,
   isSecretPrintCommand,
   signApproval,
@@ -163,6 +164,59 @@ test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but th
 
     // The vital fence is unchanged: push to main is still blocked even when godmode is named.
     assert.equal(evaluateHardstops({ command: 'godmode git push origin main', sessionId: 's1' }, opts).code, 'PUSH_MAIN_BLOCKED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PROD_KEY_BLOCKED allows prose mentions in Antigravity scratch Markdown writes only', () => {
+  const dir = makeTmpDir();
+  try {
+    const keyFile = path.basename(defaultProdKeyFile());
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshApproverId: JOSH_ID, now: BASE_NOW };
+    const scratchMd = 'C:/Users/joshs/.gemini/antigravity/brain/13ab0bed-55c6-4ac6-9956-2c6a46a89726/scratch/audit-report.md';
+    // Allowed: write_file prose mentioning signing key name inside scratch .md
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: scratchMd,
+      toolInput: { Path: scratchMd, Content: `Audit note: legacy ${keyFile} reference removed from docs.` },
+      sessionId: 's1',
+    }, opts).allowed, true);
+    // Blocked: shell command mentioning signing key
+    assert.equal(evaluateHardstops({
+      command: `echo ${keyFile}`,
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: non-scratch .md write mentioning signing key
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: 'C:/Users/joshs/ai-rules/notes.md',
+      toolInput: { Path: 'C:/Users/joshs/ai-rules/notes.md', Content: keyFile },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: path traversal out of scratch
+    const trav = 'C:/Users/joshs/.gemini/antigravity/brain/13ab0bed-55c6-4ac6-9956-2c6a46a89726/scratch/../../../../ai-rules/x.md';
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: trav,
+      toolInput: { Path: trav, Content: keyFile },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: signing key name in the target scratch .md filename itself
+    const keyScratch = `C:/Users/joshs/.gemini/antigravity/brain/13ab0bed-55c6-4ac6-9956-2c6a46a89726/scratch/${keyFile}.md`;
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: keyScratch,
+      toolInput: { Path: keyScratch, Content: 'notes' },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
+    // Blocked: signing key name in secondary path alias field even when Path is clean
+    assert.equal(evaluateHardstops({
+      toolName: 'write_file',
+      targetPath: scratchMd,
+      toolInput: { Path: scratchMd, file_path: keyScratch, Content: 'notes' },
+      sessionId: 's1',
+    }, opts).code, 'PROD_KEY_BLOCKED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

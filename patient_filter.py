@@ -7,12 +7,41 @@ from __future__ import annotations
 
 import bisect
 import copy
+import functools
 import json
 import pathlib
 import re
 from typing import Any
 
 DEFAULT_SPEC_PATH = pathlib.Path(__file__).resolve().with_name('sensitive-patterns.json')
+
+_SWITCH_MOD = None
+_SWITCH_LOADED = False
+
+
+def _is_filter_enabled(name: str, default: bool = True) -> bool:
+    global _SWITCH_MOD, _SWITCH_LOADED
+    if not _SWITCH_LOADED:
+        _SWITCH_LOADED = True
+        import importlib.util
+        here = pathlib.Path(__file__).resolve().parent
+        for cand in (here / 'filter_switches.py', here / 'shared-safety' / 'filter_switches.py'):
+            if cand.is_file():
+                try:
+                    spec = importlib.util.spec_from_file_location('ai_rules_filter_switches', str(cand))
+                    if spec and spec.loader:
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                        _SWITCH_MOD = mod
+                        break
+                except Exception:
+                    pass
+    if _SWITCH_MOD is None:
+        return default
+    try:
+        return bool(_SWITCH_MOD.is_filter_enabled(name, fallback=default))
+    except Exception:
+        return default
 
 _EMBEDDED_FALLBACK_WA_ROUTING: dict[str, Any] = {
     'wa_health_email_regex': r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b',
@@ -30,9 +59,9 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
+        'umrn_regex': r'\b(?:UMRN\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)|(?<![0-9A-Za-z]-)(?!S-1-\d{1,2}-)[A-Z](?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}(?!\d[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{3}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{3}\b)\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){6}|\d{3}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]\d{4})\b(?![ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d|-[0-9A-Fa-f]{4}))',
         'umrn_flags': 'i',
-        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?[A-Z]?\d{6,8}\b',
+        'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN|hospital[\s_]{0,3}(?:number|num|no|id)\b(?!\D{0,8}(?:0\d\)?[ -]?)?\d{4}[ -]\d{4}\b))(?:\\?["\x27])?\s*(?:(?:no\.?|number|#)\s*)?(?:\.\s*)?(?:is\s+)?(?:[:#-]\s*(?:\\?["\x27])?)?(?:[A-Z][ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{0,3})?(?!\d{4}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}\d{2}[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{1,3}\d{2}\b)\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]{0,3}\d){5,7}\b',
         'labelled_umrn_flags': 'i',
         'patient_name_regex': (
             r"(?:\b(?:[Pp]atient|PATIENT|[Pp]t|PT)\s+[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|"
@@ -172,6 +201,9 @@ _EXPLICIT_CLINICAL_KEY_RE = re.compile(
     r'medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$',
     re.IGNORECASE,
 )
+# Number fields the core filter reads by label ({'tfn': '...'}); medicare and medicare_number are labelled above.
+_TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
+_MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))', re.I)
 _PATIENT_SCOPED_NAME_RE = re.compile(r'^(?:full[_. ]?)?name$', re.I)
 _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)'
 
@@ -184,6 +216,10 @@ def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
     patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
+    if _TFN_KEY_RE.fullmatch(key):
+        return f'TFN: {value.strip()}'
+    if _MEDICARE_CARD_KEY_RE.fullmatch(key):
+        return f'medicare: {value.strip()}'
     if not _EXPLICIT_CLINICAL_KEY_RE.fullmatch(key):
         return value
     label = re.sub(r'([a-z])([A-Z])', r'\1 \2', key).replace('_', ' ').replace('.', ' ')
@@ -471,6 +507,12 @@ _CORE_PROSE_NOT_SECRET_RE = re.compile(
     r'(?:required|optional|mandatory|incorrect|correct|invalid|valid|expired|expiring|missing|empty|blank|hidden|masked|redacted|encrypted|decrypted|hashed|salted|stored|saved|cached|loaded|changed|unchanged|updated|rotated|reset|deleted|removed|cleared|created|checked|verified|validated|accepted|rejected|blocked|allowed|disabled|enabled|locked|unlocked|active|inactive|forgotten|compromised|deprecated|supported|unsupported|configured|unconfigured|generated|protected|unprotected|provided|supplied|specified|expected|received|returned|selected|attached|included|excluded|replaced|restored|remembered|recognized|recognised|documented|restricted|recommended|established|maintained|accessible|acceptable|available|unavailable|different|identical|forbidden|permitted|submitted|confirmed|completed|cancelled|canceled|processed|displayed|preserved|overridden|inherited|associated|registered|provisioned|authorized|authorised|authenticated|automatically|currently|previously|temporary|permanent|sensitive|confidential|plaintext|cleartext|something|everything|anything|nothing|neither|another|already|default|present|visible|readable|writable|undefined|unknown|hardcoded|working|failing|running|waiting|loading|pending|passing|testing|checking|matching|blocking|masking|sending|storing|reading|writing|leaking|sharing|keeping|holding|setting|getting|broken|failed|leaked|copied|pasted|public|private|static|manual|normal|simple|unique|custom|global|remote|secure|unsafe|strong|medium|always|before|behind|within|inside|without|through|between|against|because|instead|needed|wanted|shared|synced|logged|passed|1password|case-sensitive|read-only|one-time|non-empty|auto-generated|user-defined|pre-shared|hard-coded|two-factor|multi-factor|client-side|server-side|short-lived|long-lived|single-use|self-service|well-formed|\d+-(?:bit|char|character|digit|word|byte|day|hour|min|minute|month|year)s?)',
     re.I | _A,
 )
+# Hyphenated descriptions ("user-supplied", "bcrypt-hashed", "operator-only"): a known describing word on each side.
+# Read only in an unquoted "password is ..." sentence, never after ":" or "=". Any other hyphenated value is a secret.
+_CORE_PROSE_COMPOUND_RE = re.compile(
+    r'(?:user|client|server|system|admin|operator|owner|developer|vendor|customer|tenant|staff|team|host|app|application|service|platform|machine|browser|device|account|environment|session|project|site|vault|keychain|auto|automatically|randomly|pre|well|self|securely|externally|internally|centrally|manually|previously|properly|poorly|non|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2|sha-?\d{1,3}|md5)-(?:hashed|salted|encrypted|protected|generated|supplied|provided|defined|specified|configured|managed|controlled|stored|rotated|issued|assigned|chosen|created|derived|dependent|specific|only)',
+    _A,
+)
 _CORE_NOT_SECRET_NAME_RE = re.compile(r'(?:^|[_-])(?:page|next|prev|previous|cursor|continuation|sync|resume|csrf|xsrf|max|min|num|count)[_-]?token$', re.I | _A)
 _CORE_CARD_RE = re.compile(
     r'(?<![\w.-])(?:(?:4\d{3}|5[1-5]\d{2}|2[2-7]\d{2}|6011)(?:[ -]?\d{4}){3}|3[47]\d{2}[ -]?\d{6}[ -]?\d{5})(?![\w-]|\.\d)', _A)
@@ -479,6 +521,16 @@ _CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|nu
 _CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
 _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
 _CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+# The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
+# only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
+# be the same kind, and both plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
+# when any item is such a number, so masking it leaves nothing behind.
+_CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
+_CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
+_CORE_TFN_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
@@ -524,6 +576,8 @@ def _is_prose_password_value(has_delim: bool, raw_val: str) -> bool:
         return False
     if has_delim or quoted:
         return True
+    if _CORE_PROSE_COMPOUND_RE.fullmatch(clean):
+        return False
     return bool(re.search(r'[^A-Za-z]', clean) or re.search(r'[a-z][A-Z]', clean))
 
 
@@ -551,6 +605,48 @@ def _luhn_ok(digits: str) -> bool:
         total += d
         dbl = not dbl
     return len(digits) >= 13 and total % 10 == 0
+
+
+# Where a JSON list ends: at its own closing bracket, past any nested list or object, reading only outside a quoted string. A string closes at the same kind of
+# quote at the same level of escaping. One with no end (a stray apostrophe in prose), or a very long one, is not
+# treated as a string, so the list then ends at the first bracket or brace of any kind.
+_CORE_LIST_TOKEN_RE = re.compile(r"""(\\*)(["'])|[\[\]{}]""")
+_CORE_LIST_STRING_MAX = 10000
+
+
+def _json_list_end(text: str, start: int) -> int:
+    quote = ''
+    level = opened = depth = 0
+    first_bracket = -1
+    for m in _CORE_LIST_TOKEN_RE.finditer(text, start):
+        if quote and m.start() - opened > _CORE_LIST_STRING_MAX:
+            break
+        if not m.group(2):
+            if not quote:
+                if m.group(0) in '[{':
+                    depth += 1
+                elif depth:
+                    depth -= 1
+                else:
+                    return m.start()
+            elif first_bracket < 0:
+                first_bracket = m.start()
+        elif not quote:
+            quote, level, opened, first_bracket = m.group(2), len(m.group(1)), m.start(), -1
+        elif m.group(2) == quote and len(m.group(1)) % (2 * (level + 1)) == level:
+            quote = ''
+    return first_bracket if quote and first_bracket >= 0 else len(text)
+
+
+def _json_list_spans(key_re: re.Pattern[str], item_re: re.Pattern[str], text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    m = key_re.search(text)
+    while m:
+        end = _json_list_end(text, m.end())
+        if item_re.search(text[m.end() - 1:end]):
+            out.append((m.start(), end))
+        m = key_re.search(text, end)
+    return out
 
 
 def _match_spans(regex: re.Pattern[str], text: str, keep=lambda m: True) -> list[tuple[int, int]]:
@@ -731,8 +827,10 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
     ))
     add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
     add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
-    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text))
-    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text))
+    add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text)
+        + _json_list_spans(_CORE_TFN_JSON_LIST_RE, _CORE_TFN_ITEM_RE, text))
+    add(CORE_REASONS['medicare'], _match_spans(_CORE_MEDICARE_RE, text) + _match_spans(_CORE_MEDICARE_JSON_RE, text)
+        + _json_list_spans(_CORE_MEDICARE_JSON_LIST_RE, _CORE_MEDICARE_ITEM_RE, text))
     add(CORE_REASONS['passport'], _match_spans(_CORE_PASSPORT_RE, text))
     return out
 
@@ -857,7 +955,7 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
     w.lower()
     for w in (
         # hospital / health-system words
-        'Royal Perth Hospital Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup '
+        'Royal Perth Hospital Number ID Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup '
         'Fremantle Midland Health Service Services Mental Emergency Department Ward Clinic Unit Team Community '
         'East North South West Metropolitan Western Australia Australian WA Kalamunda Peel Osborne Park Swan '
         'Kimberley Pilbara Goldfields Wheatbelt Bunbury Albany Geraldton Kalgoorlie Broome Hospitals Centre '
@@ -889,6 +987,7 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
 )
 
 
+@functools.lru_cache(maxsize=8192)
 def _is_paperclip_stopword(word: str) -> bool:
     w = re.sub(r"['’]s?$", '', word.lower())
     # Plurals of stoplisted words ("Drafts", "Reviews") are stoplisted too.
@@ -915,8 +1014,30 @@ def _uuid_hyphen_indexes(text: str) -> set[int]:
     return keep
 
 
+# A hyphen between two ASCII letters, read as a space in the joined view (same test as the loop below).
+_PAPERCLIP_LETTER_HYPHEN_RE = re.compile(r'(?<=[A-Za-z])-(?=[A-Za-z])')
+
+
+# An identifier label word, never a name (u?mrn, urn, dob; any case).
+_ID_LABEL_WORD_RE = re.compile(r'(?i)u?mrn|urn|dob')
+
+
 def _paperclip_views(text: str) -> list[tuple[str, list[int] | None]]:
     views: list[tuple[str, list[int] | None]] = [(text, None)]
+    if not _PAPERCLIP_ZERO_WIDTH_RE.search(text):
+        # Fast path (speed, 23 Dec 2026): with no zero-width characters every change is one character for one, so the
+        # view keeps the original length and positions, and no index map is needed. Same result as the loop below.
+        joined = _PAPERCLIP_LETTER_HYPHEN_RE.sub(' ', text.replace('_', ' '))
+        if joined != text:
+            uuid_hyphens = _uuid_hyphen_indexes(text)
+            if uuid_hyphens:
+                chars = list(joined)
+                for i in uuid_hyphens:
+                    chars[i] = '-'
+                joined = ''.join(chars)
+        if joined != text:
+            views.append((joined, None))
+        return views
     chars: list[str] = []
     index_map: list[int] = []
     uuid_hyphens = _uuid_hyphen_indexes(text)
@@ -992,24 +1113,50 @@ def _labelled_umrn_after_name_spans(text: str, labelled_spans: list[tuple[int, i
         # as "Ticket mentions" is ordinary prose.
         if not m.group(1) and m.group(3)[0].isupper() != m.group(4)[0].isupper():
             continue
-        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?:u?mrn|urn|dob)', w, re.I) for w in words):
+        if all(not _is_paperclip_stopword(w) and not _ID_LABEL_WORD_RE.fullmatch(w) for w in words):
             out.append((st, en))
     return out
 
 
+# The name scans below depend only on the text. One check reads the same views twice (the Paperclip rule, then the
+# read rule), so the last few results are kept and copied out (speed, 23 Dec 2026). Results are never changed in place.
+_NAME_SPAN_CACHE: dict[tuple[str, str], list[tuple[int, int]]] = {}
+_NAME_SPAN_CACHE_MAX = 8
+
+
+def _cached_spans(kind: str, text: str, compute) -> list[tuple[int, int]]:
+    key = (kind, text)
+    hit = _NAME_SPAN_CACHE.get(key)
+    if hit is None:
+        hit = compute(text)
+        if len(_NAME_SPAN_CACHE) >= _NAME_SPAN_CACHE_MAX:
+            _NAME_SPAN_CACHE.pop(next(iter(_NAME_SPAN_CACHE)))
+        _NAME_SPAN_CACHE[key] = hit
+    return list(hit)
+
+
 def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
+    return _cached_spans('lower', text, _paperclip_lower_label_spans_uncached)
+
+
+def _paperclip_lower_label_spans_uncached(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
         lead = re.split(r'[ \t]+', m.group(1))[:2]
         # Only two leading words that are neither stoplisted nor identifier labels count as a name.
-        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
+        if all(not _is_paperclip_stopword(w) and not _ID_LABEL_WORD_RE.fullmatch(w) for w in lead):
             spans.append((m.start(1), m.end(1)))
     return spans
 
 
 def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) -> list[tuple[int, int]]:
+    if patient_name_re is None:
+        return _cached_spans('names', text, _paperclip_broad_name_spans)
+    return _find_spans(patient_name_re, text) + _paperclip_broad_name_spans(text)
+
+
+def _paperclip_broad_name_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
     for rx in _PAPERCLIP_NAME_PATTERNS:
         spans.extend(_find_spans(rx, text))
     spans.extend(_cap_word_before_dob_spans(text))
@@ -1029,13 +1176,123 @@ _READ_LABEL_WORDS = frozenset(
 )
 
 
+# A medicine beside a patient number is not a name, so it is cut from the masked part ("Jane Citizen A1234567 Lithium Carbonate"). Blocking is unchanged.
+# Endings are ones that people's names do not have; add a word only if it cannot be a surname.
+_MEDICINE_WORDS = frozenset(
+    (
+        'Lithium Sodium Potassium Magnesium Calcium Ferrous Vitamin Folic Paracetamol Melatonin Metformin Thiamine Clonidine Benztropine Benzatropine Naltrexone '
+        'Carbonate Valproate Decanoate Palmitate Pamoate Embonate Acetate Hydrochloride Sulfate Sulphate Phosphate Citrate Tartrate Maleate Mesilate Succinate Fumarate Bromide Chloride '
+        'Seroquel Efexor Epilim Invega Risperdal Zyprexa Clopixol Fluanxol Quilonum Haldol Lithicarb Tegretol Lamictal Valium Ativan Serenace Largactil Modecate Abilify'
+    ).lower().split()
+)
+_MEDICINE_ENDING_RE = re.compile(r'[a-z]{2,}(?:(?:z|ti|n)apine|zepine|(?:per|as)idone|peridol|prazole|azepam|azolam|xetine|triptyline|ipramine|alopram|faxine|thixol|phenazine|promazine|gabalin|trigine|phenidate|amfetamine|amphetamine|zodone|barbital|barbitone|morphine|norphine|codone|(?:i|xa)cillin|mycin|vastatin|nystatin|sartan|gliptin|gliflozin|glutide|pezil|stigmine|naloxone|profen|codeine|setron|semide|thiazide)')
+
+
+@functools.lru_cache(maxsize=8192)
+def _is_medicine_word(word: str) -> bool:
+    w = word.lower()
+    return w in _MEDICINE_WORDS or _MEDICINE_ENDING_RE.fullmatch(w) is not None
+
+
+# These words can also be surnames ("Jane Im"), so they count only in place: a product word straight after a medicine
+# ("Epilim Chrono"), a unit after a short figure ("450 MG"), a route or frequency after a figure and unit ("5 mg IM", but not "5 mg Im Jane").
+_PRODUCT_WORD_RE = re.compile(r'chrono|consta|maintena|sustenna|trinza|hafyera|relprevv|acuphase|depot|xr', re.I)
+_DOSE_UNIT_WORD_RE = re.compile(r'mg|mcg|ml|iu', re.I)
+_DOSE_ROUTE_WORD_RE = re.compile(r'im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat', re.I)
+_SHORT_FIGURE_BEFORE_RE = re.compile(r'(?:^|[^A-Za-z0-9-])[0-9]{1,4}(?:[ ,][0-9]{3})?(?:\.[0-9]+)?[ \t]*\Z')
+_DOSE_BEFORE_RE = re.compile(
+    r'(?:^|[^A-Za-z0-9-])[0-9]{1,4}(?:[ ,][0-9]{3})?(?:\.[0-9]+)?[ \t]*(?:mg|mcg|micrograms?|ug|ng|g|ml|mmol|units?|iu)[ \t]+'
+    r'(?:(?:im|iv|po|sc|sl|pr|prn|bd|tds|qid|nocte|mane|stat)[ \t]+)*\Z', re.I)
+
+
+_TITLE_CASE_START_RE = re.compile(r'[A-Z][a-z]')
+# The same words as the three patterns above, as sets looked up in lower case (speed, 23 Dec 2026). These only trim
+# what is masked next to a found identifier; they never decide whether text is blocked.
+_PRODUCT_WORDS = frozenset(_PRODUCT_WORD_RE.pattern.split('|'))
+_DOSE_UNIT_WORDS = frozenset(_DOSE_UNIT_WORD_RE.pattern.split('|'))
+_DOSE_ROUTE_WORDS = frozenset(_DOSE_ROUTE_WORD_RE.pattern.split('|'))
+_SPAN_WORD_RE = re.compile(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*")
+
+
+def _medicine_flags(text: str, offset: int, words: list[re.Match[str]]) -> list[bool]:
+    flags: list[bool] = []
+    for i, m in enumerate(words):
+        word, at = m.group(0), offset + m.start()
+        # The 40 characters before the word are read only for a unit or route word (speed: most words are neither).
+        low = word.lower()
+        flags.append(
+            _is_medicine_word(word)
+            or (low in _PRODUCT_WORDS and i > 0 and flags[i - 1])
+            or (low in _DOSE_UNIT_WORDS
+                and _SHORT_FIGURE_BEFORE_RE.search(text[max(0, at - 40):at]) is not None)
+            or (low in _DOSE_ROUTE_WORDS and not _TITLE_CASE_START_RE.match(word)
+                and _DOSE_BEFORE_RE.search(text[max(0, at - 40):at]) is not None)
+        )
+    return flags
+
+
+def _without_medicines(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        words = list(_SPAN_WORD_RE.finditer(text[start:end]))
+        medicine = _medicine_flags(text, start, words)
+        if not any(medicine):
+            out.append((start, end))
+            continue
+        # Every other word of the span stays masked, whatever it is ("Jane May Lithium" masks "Jane May").
+        i = 0
+        while i < len(words):
+            if medicine[i]:
+                i += 1
+                continue
+            first = i
+            while i + 1 < len(words) and not medicine[i + 1]:
+                i += 1
+            run = words[first:i + 1]
+            # Skip a run that is only a label such as "Re:"; To is also a surname, so it stays masked.
+            if first != 0 or not all(m.group(0).lower() in _READ_LABEL_WORDS - {'to'} for m in run):
+                out.append((
+                    start if first == 0 else start + words[first].start(),
+                    end if i == len(words) - 1 else start + words[i].end(),
+                ))
+            i += 1
+    return out
+
+
+# A number straight after an identifier that is really a dose ("MRN 1234567 5 mg") is cut from the masked part, as
+# long as at least five digits of the identifier stay masked. It changes only what is masked, never whether text is blocked.
+_DOSE_AFTER_RE = re.compile(r'(?:[ ,]000)?(?:[.,][0-9]+)?[ \t\u00a0]*(?:mg|mcg|micrograms?|[\u00b5\u03bc]g|ug|nanograms?|ng|k?g|grams?|ml|mmol|mega[ ]?units?|million|units?|iu|x[ ]?[0-9]+(?:\.[0-9]+)?[ ]?m?c?g)(?![A-Za-z])', re.I)
+_DOSE_TAIL_RE = re.compile(r'[ \t\u00a0]+(?:[-\u2013][ \t\u00a0]+)?[0-9]{1,4}(?:[ ,]000)?\Z')
+# "123456 7 500 units" could be 7 500 units or the end of the number and 500 units. Mask it all, so that
+# part of a figure never stands as if it were the dose.
+_UNITS_REST_RE = re.compile(r'[ ,\u00a0][0-9]{3}[ \t\u00a0]*(?:units?|iu)(?![A-Za-z])', re.I)
+_UNCLEAR_TAIL_RE = re.compile(r'(?:^|[^0-9])[0-9]{1,3}[ \t\u00a0]+(?!000)[0-9]{3}\Z')
+
+
+_SHORT_FIGURE_END_RE = re.compile(r'(?:^|[^0-9])[0-9]{1,3}\Z')
+
+
+def _without_doses(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        value, after = text[start:end], text[end:end + 40]
+        tail = _DOSE_TAIL_RE.search(value) if _DOSE_AFTER_RE.match(after) and not _UNCLEAR_TAIL_RE.search(value) else None
+        if tail and sum(ch in '0123456789' for ch in value[:tail.start()]) >= 5:
+            end = start + tail.start()
+        elif _SHORT_FIGURE_END_RE.search(value):
+            rest = _UNITS_REST_RE.match(after)
+            end += len(rest.group(0)) if rest else 0
+        out.append((start, end))
+    return out
+
+
 def _read_wide_name_spans(text: str) -> list[tuple[int, int]]:
     """Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and
     label words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN."""
     out: list[tuple[int, int]] = []
     for s_, e_ in _paperclip_name_spans(text, None) + _paperclip_lower_label_spans(text):
         words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", text[s_:e_]) if w.lower() not in _READ_LABEL_WORDS]
-        if any(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in words):
+        if any(not _is_paperclip_stopword(w) and not _ID_LABEL_WORD_RE.fullmatch(w) for w in words):
             out.append((s_, e_))
     return out
 
@@ -1049,12 +1306,28 @@ def _normalize_tier(tier: str) -> str:
     return 'store_send'
 
 
-def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_switch_state(switch_name: str | None) -> tuple[bool, bool]:
+    # The secret check (outbound_secret_filter) is a hard line: always on, and no switch or caller turns it off.
+    return (_is_filter_enabled(switch_name, True) if switch_name else True, True)
+
+
+def _evaluate_text(
+    text: str,
+    tier: str,
+    spec: dict[str, Any] | None,
+    *,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
+    need_spans: bool = True,
+) -> dict[str, Any]:
+    # need_spans=False (a yes/no check): the steps that only trim what is masked (medicines, doses) are skipped.
+    # They never change whether text is blocked (speed, 23 Dec 2026).
     normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
     spans: list[tuple[int, int]] = []
+    trim_medicines = _without_medicines if need_spans else (lambda _t, found: found)
 
     if not isinstance(text, str) or not text:
         return {
@@ -1066,35 +1339,59 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
+    # Optional switch_name gates patient-detail checks via the switch file while keeping defaults identical.
+    # switch_state[1] is ignored: secrets, card, bank and ID numbers are always checked (hard line).
+    patient_check_enabled = (
+        switch_state if switch_state is not None else _resolve_switch_state(switch_name)
+    )[0] is not False
     # Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
     legacy_store_send = normalized_tier == 'store_send' and core_filter_strict()
     core_tier = normalized_tier != 'read'
-    if normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send):
+    # The normalised views depend only on the text, so both checks below share one copy (speed, 23 Dec 2026).
+    views_cache: list[list[tuple[str, list[int] | None]]] = []
+
+    def views() -> list[tuple[str, list[int] | None]]:
+        if not views_cache:
+            views_cache.append(_paperclip_views(text))
+        return views_cache[0]
+
+    id_cache: dict[str, tuple[list[tuple[int, int]], list[tuple[int, int]]]] = {}
+
+    def id_spans(view_text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+        # (bare UMRN-shaped ids, labelled UMRN/MRN/URN numbers) in this text; callers copy before changing them.
+        if view_text not in id_cache:
+            id_cache[view_text] = (_find_spans(c['umrn_re'], view_text), _find_spans(c['labelled_umrn_re'], view_text))
+        return id_cache[view_text]
+
+    if patient_check_enabled and (normalized_tier == PAPERCLIP_WRITE_TIER or (normalized_tier == 'store_send' and not legacy_store_send)):
         # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
         # everything the read tier blocks, so it never allows what the read tier would refuse.
         prox: list[tuple[int, int]] = []
-        for view_text, index_map in _paperclip_views(text):
-            umrn_spans = _find_spans(c['umrn_re'], view_text) + _find_spans(c['labelled_umrn_re'], view_text)
+        for view_text, index_map in views():
+            # Each identifier pattern is run once per view and its spans reused (speed, 23 Dec 2026).
+            bare_ids, labelled_ids = id_spans(view_text)
+            umrn_spans = bare_ids + labelled_ids
             if not umrn_spans:
                 continue
             # Next to a broad (unlabelled) name guess, a bare id that starts with a lower-case hex letter (a-f) is
             # skipped: a short commit or object id such as "d6628497" near two capitalised words is not a UMRN. Next to
             # a labelled patient name any id still counts (josh, 19 Dec 2026 core filter).
-            broad_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]] not in 'abcdef']
-            broad_umrns += _find_spans(c['labelled_umrn_re'], view_text)
+            broad_umrns = [sp for sp in bare_ids if view_text[sp[0]] not in 'abcdef']
+            broad_umrns += labelled_ids
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
             view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
-            view_prox += _labelled_umrn_after_name_spans(view_text, _find_spans(c['labelled_umrn_re'], view_text))
+            view_prox += _labelled_umrn_after_name_spans(view_text, list(labelled_ids))
             prox += _map_view_spans(view_prox, index_map, len(text))
         if prox:
             reasons.append(_PAPERCLIP_REASON)
-            spans.extend(prox)
+            spans.extend(trim_medicines(text, prox))
 
-    run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
+    run_read = patient_check_enabled and (normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier']))
     if run_read:
-        umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
+        bare_ids, labelled_ids = id_spans(text)
+        umrn_spans = bare_ids + labelled_ids
         if umrn_spans:
             if not c['require_both_in_read_tier']:
                 reasons.append('read_umrn_and_name')
@@ -1109,23 +1406,24 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
                 # A bare letter+7-digit id counts only with an upper-case start (lower-case hex such as a short git
                 # commit id is not a UMRN); a labelled UMRN/MRN/URN counts in any case. The Paperclip tier's
                 # normalised views (underscores, letter-hyphen joins, zero-width characters) are checked too.
-                for view_text, index_map in _paperclip_views(text):
-                    view_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]].isupper()]
-                    view_umrns += _find_spans(c['labelled_umrn_re'], view_text)
+                for view_text, index_map in views():
+                    bare_ids, labelled_ids = id_spans(view_text)
+                    view_umrns = [sp for sp in bare_ids if view_text[sp[0]].isupper()]
+                    view_umrns += labelled_ids
                     if not view_umrns:
                         continue
                     view_prox = _find_proximity_spans(view_umrns, _read_wide_name_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
                     prox += _map_view_spans(view_prox, index_map, len(text))
                 if prox:
                     reasons.append('read_umrn_and_name')
-                    spans.extend(prox)
+                    spans.extend(trim_medicines(text, prox))
 
     if core_tier:
         for reason, found in find_core_spans(text).items():
             reasons.append(reason)
             spans.extend(found)
 
-    if legacy_store_send:
+    if patient_check_enabled and legacy_store_send:
         for pat in c['patterns']:
             if pat['keyword_re'] is not None and not pat['keyword_re'].search(text):
                 continue
@@ -1148,7 +1446,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
         'blocked': bool(unique_reasons),
         'tier': normalized_tier,
         'reasons': unique_reasons,
-        'spans': spans,
+        'spans': _without_doses(text, spans) if need_spans else spans,
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
@@ -1160,11 +1458,14 @@ def check_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     source_path: str | None = None,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     normalized_tier = _normalize_tier(tier)
     fixture = normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
-    res = _evaluate_text('' if fixture else text, normalized_tier, resolved_spec)
+    res = _evaluate_text('' if fixture else text, normalized_tier, resolved_spec, switch_name=switch_name, switch_state=switch_state,
+                         need_spans=False)
     return {
         'blocked': res['blocked'],
         'tier': res['tier'],
@@ -1194,10 +1495,12 @@ def redact_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     replacement: str = '[PATIENT_REDACTED]',
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> tuple[str, list[str]]:
     if not isinstance(text, str) or not text:
         return (text if isinstance(text, str) else '', [])
-    res = _evaluate_text(text, tier, spec)
+    res = _evaluate_text(text, tier, spec, switch_name=switch_name, switch_state=switch_state)
     if not res['blocked'] or not res['spans']:
         return (text, [])
     merged = _merge_spans(res['spans'])
@@ -1299,17 +1602,21 @@ def check_object_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
     source_path: str | None = None,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
+    state = switch_state if switch_state is not None else _resolve_switch_state(switch_name)
 
     if isinstance(value, str) or (
         normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
     ):
         return check_patient_data(
             value if isinstance(value, str) else '', tier=normalized_tier, spec=resolved_spec, source_path=source_path,
+            switch_name=switch_name, switch_state=state,
         )
 
     leaves: list[str] = []
@@ -1322,13 +1629,13 @@ def check_object_patient_data(
                 reasons.append(r)
 
     for leaf in leaves:
-        _add(_evaluate_text(leaf, normalized_tier, resolved_spec))
+        _add(_evaluate_text(leaf, normalized_tier, resolved_spec, switch_state=state, need_spans=False))
     for group in sibling_groups:
         for chunk in _chunk_projection(group):
-            _add(_evaluate_text(chunk, normalized_tier, resolved_spec))
+            _add(_evaluate_text(chunk, normalized_tier, resolved_spec, switch_state=state, need_spans=False))
     if len(leaves) > 1:
         for chunk in _chunk_projection(leaves):
-            _add(_evaluate_text(chunk, normalized_tier, resolved_spec))
+            _add(_evaluate_text(chunk, normalized_tier, resolved_spec, switch_state=state, need_spans=False))
 
     return {
         'blocked': bool(reasons),
@@ -1381,7 +1688,7 @@ def _mask_identifiers(text: str, c: dict[str, Any], replacement: str) -> str:
         return text
     parts: list[str] = []
     cursor = 0
-    for start, end in _merge_spans(spans):
+    for start, end in _merge_spans(_without_doses(text, spans)):
         parts.append(text[cursor:start])
         parts.append(replacement)
         cursor = end
@@ -1395,9 +1702,12 @@ def redact_object_patient_data(
     tier: str = PATIENT_WRITE_TIER,
     spec: dict[str, Any] | None = None,
     replacement: str = PATIENT_MASK,
+    switch_name: str | None = None,
+    switch_state: tuple[bool, bool] | None = None,
 ) -> dict[str, Any]:
     """Mask patient details in a tool input: {'value', 'changed', 'blocked', 'reasons'} (see the JS twin)."""
-    first = check_object_patient_data(value, tier=tier, spec=spec)
+    state = switch_state if switch_state is not None else _resolve_switch_state(switch_name)
+    first = check_object_patient_data(value, tier=tier, spec=spec, switch_state=state)
     if not first['blocked']:
         return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
     # Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
@@ -1405,14 +1715,14 @@ def redact_object_patient_data(
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
-    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement)[0])
-    res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement, switch_state=state)[0])
+    res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
     if res['blocked']:
         out = _map_strings(
             out,
             lambda s, k: replacement
-            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
             else _mask_identifiers(s, c, replacement),
         )
-        res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+        res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
     return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}

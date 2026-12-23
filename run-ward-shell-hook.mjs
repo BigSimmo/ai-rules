@@ -83,6 +83,17 @@ async function ensureSupermemoryPatientFilter() {
   }
 }
 
+// The same for the Codex plugin's hooks. A file that cannot be guarded is switched off, so saving stops rather than leaks.
+async function ensureCodexMemoryGuard() {
+  try {
+    const { ensure, isSafe, switchedOff } = await import("./scripts/codex-supermemory-guard.mjs");
+    const results = ensure();
+    if (isSafe(results)) return switchedOff(results) ? "NOTE (patient filter): automatic Codex memory was just switched off, because its plugin was changed or installed again. Tell Josh." : "";
+    if (results.address) return `WARNING (patient filter): automatic Codex memory may be saved unfiltered: ${results.address}. Tell Josh now.`;
+  } catch { /* reported below */ }
+  return "WARNING (patient filter): the filter in front of automatic Codex memory could not be put back, so text from this session may be saved unfiltered. Tell Josh now, and run node scripts/codex-supermemory-guard.mjs --off in ai-rules.";
+}
+
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
   // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
@@ -96,6 +107,9 @@ async function main() {
     process.exit(2);
   }
   const payload = parsePayload(raw);
+  // Codex saves at the end of each turn, so its memory files are looked at before each tool call too, in case the plugin was
+  // installed again during this chat. A failure here is reported at the next session start and never stops the call.
+  if (hostName === "codex" && target === "guard") await ensureCodexMemoryGuard();
 
   if (target === "guard" || target === "protect-ward-flow") {
     // 17 Nov 2026: the merged-branch clean-up exception (ward-merged-branch-cleanup.mjs) was retired.
@@ -232,12 +246,17 @@ async function main() {
         (!storeName || /health/i.test(storeName));
       // Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab gets the one shared core filter like every other route
       // (its stricter store_send boundary comes back with HARDSTOPS_STRICT=1). Checked before masking, reads included.
+      // Josh, 23 Dec 2026 ("Hold patient-named docs"): for Colab the core filter's broad UMRN-near-a-name match is replaced by
+      // the Colab tier (colabPrivacyDecision): a call is held only when it names a patient; secrets, card/bank and ID numbers
+      // are still refused. Colab calls then skip the name+UMRN masking below. HARDSTOPS_STRICT=1 keeps the older boundary.
+      let colabSkipsMask = false;
       if (/colab/i.test(toolName) && cmdInput && typeof cmdInput === "object") {
-        const { checkObjectPatientData, describeFilterReasons, coreFilterStrict } = await import("./patient-filter.mjs");
-        const colab = checkObjectPatientData(cmdInput, { tier: coreFilterStrict() ? "store_send" : "paperclip_write" });
-        if (colab.blocked && check({ deny: `BLOCKED (Colab privacy boundary): found ${describeFilterReasons(colab.reasons)} in this Colab call (${colab.reasons.join(", ")}).` })) return;
+        const { colabPrivacyDecision, coreFilterStrict } = await import("./patient-filter.mjs");
+        const colab = colabPrivacyDecision(cmdInput);
+        if (colab && check({ deny: colab.kind === "held" ? `HELD (Colab): ${colab.message}` : `BLOCKED (Colab privacy boundary): ${colab.message}` })) return;
+        colabSkipsMask = !coreFilterStrict();
       }
-      if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
+      if (isMutatingMcpAction && !isWaHealthMailboxDraft && !colabSkipsMask && cmdInput && typeof cmdInput === "object") {
         const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason } = await import("./patient-filter.mjs");
         const masked = redactObjectPatientData(cmdInput, { maskCore: true });
         if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
@@ -266,7 +285,7 @@ async function main() {
   }
   // Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch, so it is
   // put back before this session's first capture. Done before the banner modules load; advisory, never stops a session.
-  const patientFilterNote = target === "session" && hostName === "claude" ? await ensureSupermemoryPatientFilter() : "";
+  const patientFilterNote = target !== "session" ? "" : hostName === "claude" ? await ensureSupermemoryPatientFilter() : await ensureCodexMemoryGuard();
   const { ownershipContext, wardContext } = await host();
   if (target === "session") {
     const context = [patientFilterNote, ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");

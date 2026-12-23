@@ -1,10 +1,10 @@
 ---
 name: plain-warm-writing
-description: "Use when drafting or editing letters, emails and summaries for Josh: answer first, short plain sentences, warm but not gushing, no AI tells, numbered actions, Australian spelling."
+description: "Draft letters/emails/summaries for Josh: answer first, short plain Australian English, warm, numbered actions."
 metadata:
   owner: ai-rules
   version: "1.0.0"
-  last-verified: ""
+  last-verified: "2026-12-23 antigravity: static walk-through of rules, hard lines, Australian spelling, and before/after example"
 ---
 
 # Plain, Warm Writing

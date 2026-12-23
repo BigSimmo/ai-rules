@@ -180,6 +180,8 @@ jobs:
         run: node --test test-shared-guard-adapter.mjs
       - name: Supermemory plugin patient filter tests
         run: node --test scripts/test-supermemory-patient-filter.mjs
+      - name: Codex Supermemory guard tests
+        run: node --test scripts/test-codex-supermemory-guard.mjs
       - name: Privacy tripwire reports locations only (JOSA-1100)
         run: node --test scripts/test-privacy-tripwire.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
@@ -204,6 +206,7 @@ jobs:
           set -euo pipefail
           node --test test-patient-filter.mjs
           python -B test-patient-filter.py
+          node --test tests/regression/colab-tier.mjs
           node --test test-paperclip-router.mjs
           node --test test-estate-hardening.mjs
       - name: Instruction files editable and op-search false positive (12 Dec 2026)

@@ -3,22 +3,22 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.0"
+  version: "2.0.1"
   last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
 ---
 
 # Skill: Autonomous Colab Session Operator
 
 > [!CAUTION]
-> **Clinical privacy boundary (Josh 16 Dec 2026 16:40 & 16:52 AWST; bucket names follow the later unified tier):** Verified non-patient documents (`BUCKET_1_PUBLIC_LITERATURE_COLAB_OK`, `phi_flags == 0`, allowlisted public material only, passing `patient_filter` `store_send`), open datasets, de-identified benchmarks, Python stats/charts, and ML/GPU prototyping are **explicitly authorized for Google Colab GPUs** (when Josh asks to send a non-patient document to Colab GPU it carries full permission). **Patient-identifiable data (`UMRN+name`, `Patient documents`, Outlook patient mail, `phi_flags != 0`, quarantined `BUCKET_3` / `read_umrn_and_name` collision docs) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never upload them to Colab or Google Drive. Never send patient or work-mail content, even masked, to Colab.
+> **Clinical & Colab library boundary (Josh, 23 Dec 2026 18:02 AWST, narrows `#40`):** **Any clinical library document (`BUCKET_1`, `BUCKET_2`, `BUCKET_3`)** may go to Josh's own Google Colab account with **no per-run yes** (open datasets, synthetic data, Python stats/charts, and ML/GPU prototyping included), except one that **clearly names a patient**: a labelled UMRN, MRN or URN beside a person's name, or an unlabelled UMRN-style number directly beside a name in a `Patient:` or `Name:` line. Unknown `phi_flags`, a number with no name nearby, a staff or author name, a name more than a line away, or a template example number never holds a document back. Finish the job, then list held documents once for Josh by title and library ID with a short reason. His "false alarm" releases that document from then on (release list on his PC beside the library, never in a repo). The cloud route `/colab/mcp` stays `BUCKET_1` only. **Raw WA Health patient emails (`Outlook` mail) and secrets/credentials (`D:\secrets`, API keys, DPAPI tokens) stay 100% offline on Josh's Windows PC.** Never change the library's own text on disk.
 
 ## When to Auto-Delegate to Colab (Zero User Input)
-Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data (including verified `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents with `phi_flags == 0`) AND fits any of:
+Delegate **automatically without asking Josh first** whenever a task involves non-patient/public/synthetic data or any clinical library document (`B1+B2+B3`, Josh 23 Dec 2026) AND fits any of:
 1. **GPU/TPU workloads:** All GPU workloads run on Google Colab GPUs — never Josh's local laptop RTX 3050 Ti (force CPU-only for local serving/evals/tests). Offload PyTorch/CUDA, Transformers, embeddings/rerankers, Whisper, OCR/VLM vision models, fine-tuning, or neural inference.
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+Tell Josh in a line or two when Colab could help a task, with any catch such as private data needing upload (Josh, 22 Dec 2026; global rules §1). That is a flag, not a question, and approves nothing new. For the jobs above, including any clinical library document (patient-named ones are held and listed, as above), do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**

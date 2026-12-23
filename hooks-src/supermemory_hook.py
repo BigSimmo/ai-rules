@@ -618,9 +618,9 @@ def _has_unquoted_private_tag(text: str) -> bool:
 def _is_phi_or_optout(text: str, *, user_origin: bool = True) -> bool:
     if not isinstance(text, str) or not text:
         return False
+    # Josh, 24 Dec 2026: an error traceback is ordinary coding work and is no longer excluded.
     return (
         bool(check_patient_data(text, tier=PATIENT_WRITE_TIER)['blocked'])
-        or bool(_TRACEBACK_RE.search(text))
         or (user_origin and (_has_direct_optout(text) or _has_session_private_directive(text)))
     )
 
@@ -1106,7 +1106,8 @@ def _host_mail_flag(payload: dict) -> bool:
 def _host_privacy_signal(payload: dict, client: str) -> bool:
     return (
         # Grok has no reliable binding between a host-only flag and a delayed reply.
-        (client == 'grok' and _host_mail_flag(payload))
+        # A Grok chat that used a work mail tool stays unsaved, because its later replies can repeat the mail.
+        (client == 'grok' and (_host_mail_flag(payload) or _antigravity_step_has_patient_mail_tool(payload)))
         or os.environ.get('SUPERMEMORY_DISABLED') == '1'
         or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
         or any(payload.get(k) is True for k in (
@@ -1980,10 +1981,6 @@ def _handle_stop_grok(payload: dict) -> dict:
     if _host_privacy_signal(payload, 'grok'):
         temporary(payload, 'grok')
         return {}
-    reason = str(payload.get('reason') or '').strip()
-    if reason and reason != 'end_turn':
-        return {}
-
     sid = get_session_id(payload)
     # A transcript alone cannot reveal an earlier event-only private flag.
     if sid == 'default':
@@ -1992,8 +1989,19 @@ def _handle_stop_grok(payload: dict) -> dict:
     if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
         return {}
 
-    dry_run = os.environ.get('SUPERMEMORY_DRY_RUN') == '1'
+    # Check every Stop, also an interrupted one: a later transcript may have been shortened.
     transcript_path = _find_transcript_path(payload, sid)
+    mail_use = _work_mail_use(transcript_path, 'grok') if transcript_path is not None else ''
+    if mail_use:
+        if mail_use == 'mail':
+            _mark_private_session(sid, state_dir, 'grok')
+        log_event('Stop', sid, payload, status=f'work_mail_{mail_use}')
+        return {}
+    reason = str(payload.get('reason') or '').strip()
+    if reason and reason != 'end_turn':
+        return {}
+
+    dry_run = os.environ.get('SUPERMEMORY_DRY_RUN') == '1'
     pending_exists = slot_path_for(sid, 'pending_user', state_dir).is_file()
     fallback_msg = str(payload.get('lastAssistantMessage') or payload.get('last_assistant_message') or '').strip()
 
@@ -2259,7 +2267,7 @@ def _handle_stop_grok(payload: dict) -> dict:
 
 
 _ANTIGRAVITY_PATIENT_TOOL_RE = re.compile(
-    r'^(?!.*(?:^|_)mail_notifications$).*(?:outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail)',
+    r'^(?!.*(?:^|_)mail_notifications$).*(?:search[ _-]?everywhere|outlook_|mail_action|mail_control|mail_rule_|mail_inbox_|patient_lookup|documents_search|outlook[-_]local|josh[-_]mail|healthwa[-_]mail|wa[-_]health[-_]mail|patient[-_]mail|(?<![a-z])mail[_-])',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
@@ -2311,6 +2319,11 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
                     if (_ANTIGRAVITY_PATIENT_TOOL_RE.search(alias)
                             and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(alias)):
                         return True
+        # One wrapper call can run several named tools.
+        batch = args.get('tools') if isinstance(args, dict) else None
+        if any(isinstance(item, dict) and _ANTIGRAVITY_PATIENT_TOOL_RE.search(str(item.get('tool_slug') or item.get('name') or ''))
+               for item in (batch if isinstance(batch, list) else [])):
+            return True
         primary_tool = tool or tc_name
         if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
@@ -2321,6 +2334,120 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
 
 
 _ANTIGRAVITY_PATIENT_MAIL_TEXT = re.compile(r'\bpatient[ _-]+(?:e[ _-]?)?mails?\b', re.I)
+
+
+_HELPER_TOOL_RE = re.compile(r'(?:^|__)(?:invoke|spawn|start|launch)_subagent$', re.I)
+_CHAT_ID_RE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I)
+
+
+def _chat_rows(path: pathlib.Path) -> tuple[list[dict], bool]:
+    """Return the readable rows, and whether every row could be read."""
+    rows, whole = [], True
+    with path.open(encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if isinstance(row, dict):
+                rows.append(row)
+            else:
+                whole = False
+    return rows, whole
+
+
+def _helpers_started(row: dict) -> int:
+    """Count the helper agents this row started. One call can start several."""
+    calls = [row]
+    for key in _ANTIGRAVITY_TOOL_FIELDS[:4]:
+        group = row.get(key)
+        calls.extend(group if isinstance(group, list) else [group])
+    started = 0
+    for call in calls:
+        if isinstance(call, str):
+            call = {'name': call}
+        if not isinstance(call, dict):
+            continue
+        function = call.get('function') if isinstance(call.get('function'), dict) else {}
+        names = [source.get(key) for source in (call, function) for key in ('name', 'tool_name', 'toolName', 'ToolName', 'tool')]
+        if not any(isinstance(name, str) and _HELPER_TOOL_RE.search(name) for name in names):
+            continue
+        args = function.get('arguments') or call.get('args') or call.get('arguments')
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = None
+        group = next((value for key, value in args.items() if key.lower() == 'subagents'), None) if isinstance(args, dict) else None
+        if isinstance(group, str):
+            try:
+                group = json.loads(group)
+            except ValueError:
+                group = None
+        started += max(1, len(group)) if isinstance(group, list) else 1
+    return started
+
+
+def _helper_transcript(path: pathlib.Path, chat_id: str, client: str) -> pathlib.Path | None:
+    if client == 'grok':
+        found = next(iter(GROK_SESSIONS_ROOT.glob(f'*/{chat_id}/chat_history.jsonl')), None)
+    else:
+        found = path.parents[3] / chat_id / '.system_generated' / 'logs' / path.name if len(path.parents) > 3 else None
+    return found if found is not None and found.is_file() else None
+
+
+def _tool_field_cut(row: dict) -> bool:
+    cut = row.get('truncated_fields')
+    # Only plain text can be cut short without hiding which tool ran.
+    return not isinstance(cut, list) or any(key not in ('content', 'thinking') for key in cut)
+
+
+def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
+    """Return 'mail' once the chat or one of its helpers called a work mail tool, 'unknown' when that cannot be checked, else ''.
+
+    Later turns can repeat the mail, so callers leave the whole chat unsaved.
+    """
+    seen = seen if seen is not None else set()
+    seen.add(path)
+    try:
+        rows, whole = _chat_rows(path)
+        if any(row.get('truncated_fields') for row in rows):
+            full_path = path.with_name('transcript_full.jsonl')
+            full_rows, full_whole = _chat_rows(full_path) if full_path.is_file() else ([], False)
+            helpers_used = any(_helpers_started(row) for row in rows + full_rows)
+            full = {row['step_index']: row for row in full_rows if type(row.get('step_index')) is int}
+            for number, row in enumerate(rows):
+                if row.get('truncated_fields'):
+                    step = row.get('step_index')
+                    known = full.get(step) if type(step) is int else None
+                    # The save step already holds back a turn whose own text is missing.
+                    # A cut-short tool call, or a cut-short row after a helper starts, must be readable here.
+                    whole = whole and (known is not None or not (helpers_used or _tool_field_cut(row)))
+                    rows[number] = known or row
+            whole = whole and (full_whole or not full_path.is_file())
+    except (OSError, ValueError, TypeError):
+        return 'unknown'
+    result = '' if rows and whole else 'unknown'
+    for number, row in enumerate(rows):
+        if _antigravity_step_has_patient_mail_tool(row):
+            return 'mail'
+        started = _helpers_started(row)
+        if not started:
+            continue
+        # The rows just after the call name the helper's own chat record.
+        named = dict.fromkeys(_CHAT_ID_RE.findall(json.dumps(rows[number + 1:number + 3 + started])))
+        helpers = [found for found in (_helper_transcript(path, chat_id, client) for chat_id in named)
+                   if found is not None and found != path]
+        if len(helpers) < started:
+            result = 'unknown'
+        for helper in helpers:
+            used = _work_mail_use(helper, client, seen) if helper not in seen else ''
+            if used == 'mail':
+                return 'mail'
+            result = used or result
+    return result
 
 
 def _antigravity_patient_mail_text(value: object) -> bool:
@@ -2334,8 +2461,10 @@ def _antigravity_mail_marker(record: dict) -> bool:
 
 
 def _antigravity_mail_event(payload: dict) -> bool:
-    return (_antigravity_mail_marker(payload)
-            or _antigravity_patient_mail_text(payload.get('lastUserInput') or get_prompt_text(payload, user_only=False)))
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): only a host mail flag or a real mail or patient tool holds the
+    # session. Words such as "patient mail" in a prompt no longer mark the whole session private; that turn alone is
+    # still left out of the automatic capture below.
+    return _antigravity_mail_marker(payload)
 
 
 def _mail_turn_key(record: dict, text: str) -> str | None:
@@ -2434,6 +2563,12 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
     transcript_path = pathlib.Path(raw_path)
     if not transcript_path.is_file():
+        return {}
+    mail_use = _work_mail_use(transcript_path, 'antigravity')
+    if mail_use:
+        for sid in states if mail_use == 'mail' else ():
+            _mark_private_session(sid, state_dir, 'antigravity')
+        log_event('Stop', conv_id, payload, status=f'work_mail_{mail_use}')
         return {}
 
     full_map: dict[int, str] | None = None
@@ -2730,21 +2865,172 @@ def _scoped_onepassword_read_ok(server: str, tool: str, inner_args: dict) -> boo
     return not found['bad'] and bool(found['ids']) and all(_op_vault_ok(i) for i in found['ids'])
 
 
-def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Colab arguments get the one shared core filter plus the secrets refusal.
+# Colab tier (Josh, 23 Dec 2026, "Hold patient-named docs"): specific, not sensitive. Colab holds a call back only when it
+# names a patient: a labelled UMRN/MRN/URN beside a person's name (same line or the line next to it), or an unlabelled
+# UMRN-style number beside a name on a patient line ("Patient:", "Name:"). A number with no name, a name more than a line
+# from the number, a staff or author name, unknown phi_flags and a known example number in a template or form all pass.
+# The shared core filter's other refusals (secrets, card/bank, TFN/Medicare/passport) stay as they were.
+_COLAB_NAME_REASONS = frozenset({'paperclip_umrn_and_name', 'read_umrn_and_name'})
+_COLAB_LABELLED_ID_RE = re.compile(
+    r'(?<![A-Za-z0-9])(?:patient[ _-]?)?(?:u?mrn|urn)(?:[ _-]?(?:no\.?|num(?:ber)?|#))?(?![A-Za-z])[ \t]*["\']?[ \t]*[:=#-]?[ \t]*["\']?[ \t]*'
+    r'([A-Za-z]?\d(?:[ -]?\d){4,9})(?!\d)',
+    re.I,
+)
+_COLAB_BARE_ID_RE = re.compile(r'(?<![A-Za-z0-9])([A-Z]?\d{7,8})(?![A-Za-z0-9])')
+_COLAB_PATIENT_LINE_RE = re.compile(
+    r'(?:^|[^A-Za-z])(?:patient(?:[ _-]?(?:full[ _-]?)?name)?|pt|name|full[ _-]?name|surname|given[ _-]?names?|client(?:[ _-]?name)?)'
+    r'["\']?[ \t]*[:=][ \t]*["\']?[ \t]*',
+    re.I,
+)
+_COLAB_NAME_TOKEN = r"(?:[A-Z][a-z]+(?:['\u2019-][A-Z]?[a-z]+)?|[A-Z]{2,}(?:['\u2019-][A-Z]+)?)"
+_COLAB_NAME_RE = re.compile(
+    rf'(?<![A-Za-z]){_COLAB_NAME_TOKEN},[ \t]*{_COLAB_NAME_TOKEN}(?![A-Za-z])'
+    rf'|(?<![A-Za-z]){_COLAB_NAME_TOKEN}(?:[ \t]+{_COLAB_NAME_TOKEN}){{1,3}}(?![A-Za-z])'
+)
+_COLAB_ONE_NAME_RE = re.compile(rf'{_COLAB_NAME_TOKEN}(?:,?[ \t]+{_COLAB_NAME_TOKEN}){{0,3}}')
+_COLAB_ANY_CASE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019-]+(?:,?[ \t]+[A-Za-z][A-Za-z'\u2019-]+){0,3}")
+_COLAB_NOT_NAME_WORDS = frozenset(w.lower() for w in (
+    'patient', 'patients', 'name', 'names', 'surname', 'given', 'umrn', 'mrn', 'urn', 'dob', 'date', 'pt', 'client',
+    'ward', 'hospital', 'health', 'mental', 'service', 'services', 'clinic', 'centre', 'center', 'unit', 'department',
+    'wa', 'north', 'south', 'east', 'west', 'metropolitan', 'royal', 'campus', 'team', 'emergency', 'community',
+    'policy', 'procedure', 'guideline', 'guidelines', 'sop', 'form', 'template', 'version', 'page', 'section', 'table',
+    'example', 'sample', 'test', 'note', 'notes', 'review', 'reviewed', 'author', 'approved', 'prepared', 'contact',
+    'number', 'no', 'id', 'record', 'records', 'medical', 'admission', 'discharge', 'referral', 'print', 'import',
+    'true', 'false', 'none', 'null', 'the', 'and', 'for', 'of', 'see', 'check', 'total', 'gpu', 'cpu', 'run',
+))
+_COLAB_STAFF_BEFORE_RE = re.compile(
+    r'(?:\b(?:dr|doctor|prof|professor|a/prof|assoc|author|authors|by|prepared|reviewed|approved|endorsed|written|signed|'
+    r'contact|owner|consultant|registrar|psychiatrist|clinician|nurse|rn|cns|cnc|pharmacist|manager|director|'
+    r'coordinator|sponsor|custodian|staff|lead|chair|presenter|supervisor)\b\.?[:,]?[ \t]*(?:dr\.?[ \t]+|prof\.?[ \t]+)?)$',
+    re.I,
+)
+_COLAB_TEMPLATE_RE = re.compile(
+    r'\be\.?g\.?(?![a-z])|\bfor example\b|\bexample\b|\bsample\b|\btemplate\b|\bplaceholder\b|\bformat\b|\bdummy\b|\bspecimen\b'
+    r'|_{3,}|\[[^\]\n]*(?:name|surname|umrn|mrn|urn)[^\]\n]*\]|<[^>\n]*(?:name|surname|umrn|mrn|urn)[^>\n]*>',
+    re.I,
+)
 
-    Josh, 19 Dec 2026 13:51 AWST ("Keep mask and mail rule"): Colab no longer has its own content checks (the strict
-    store_send patient tier and the secret-path/WA Health/patient-folder name ban are gone). The shared core filter flags
-    secrets, card/bank numbers, TFN/Medicare/passport numbers and a UMRN/MRN next to a likely patient name; real
-    credentials (private keys, bearer and provider tokens, JWTs, URL passwords) are refused. HARDSTOPS_STRICT=1 restores
-    the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
+
+def _colab_lines(value: object, out: list, depth: int = 0, key: str = '') -> None:
+    """Flatten call arguments into text lines in order. A dict value reads as "key: value", so sibling fields such as
+    patient_name and umrn sit on neighbouring lines, as they would on a form."""
+    if depth > 32 or len(out) > 20000:
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _colab_lines(v, out, depth + 1, str(k))
+        return
+    if isinstance(value, (list, tuple)):
+        for v in value:
+            _colab_lines(v, out, depth + 1, key)
+        return
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, (int, float)):
+        value = str(value)
+    if not isinstance(value, str):
+        return
+    for i, line in enumerate(value.splitlines() or ['']):
+        out.append(f'{key}: {line}' if key and i == 0 else line)
+
+
+def _colab_is_example_number(num: str) -> bool:
+    digits = re.sub(r'\D', '', num)
+    if len(digits) < 5:
+        return False
+    if len(set(digits)) == 1:
+        return True
+    return digits in '0123456789' or digits in '1234567890'
+
+
+def _colab_names(line: str) -> list:
+    """Person names on a line: two to four capitalised name words in a row (label words such as Patient, UMRN or Ward
+    are not name words). A staff or author name (a title or role just before it, such as "Dr", "Author:" or
+    "Reviewed by") is left out."""
+    found = []
+    for m in _COLAB_NAME_RE.finditer(line):
+        toks = [(t.group(0), m.start() + t.start(), m.start() + t.end()) for t in re.finditer(_COLAB_NAME_TOKEN, m.group(0))]
+        run: list = []
+        for tok in toks + [None]:
+            if tok is not None and tok[0].lower().strip("'\u2019-") not in _COLAB_NOT_NAME_WORDS:
+                run.append(tok)
+                continue
+            if len(run) >= 2:
+                s, e = run[0][1], run[-1][2]
+                before = line[:s]
+                if not (_COLAB_STAFF_BEFORE_RE.search(before) and not _COLAB_PATIENT_LINE_RE.search(before[-40:])):
+                    found.append((s, e))
+            run = []
+    return found
+
+
+def _colab_patient_line_names(line: str, any_case: bool = False) -> list:
+    """Names that follow a patient label on this line ("Patient: Jane Testcase", "name: TESTCASE, Jane"). With any_case
+    (used only beside a labelled UMRN/MRN/URN) a lower-case name after the label counts too."""
+    out = []
+    for m in _COLAB_PATIENT_LINE_RE.finditer(line):
+        nm = (_COLAB_ANY_CASE_NAME_RE if any_case else _COLAB_ONE_NAME_RE).match(line, m.end())
+        if not nm:
+            continue
+        # The name stops at the first label word ("Jane Testcase UMRN" -> "Jane Testcase").
+        end = nm.start()
+        for w in re.finditer(r"[^ \t,]+", nm.group(0)):
+            if w.group(0).lower().strip("'\u2019-") in _COLAB_NOT_NAME_WORDS:
+                break
+            end = nm.start() + w.end()
+        if end > nm.start():
+            out.append((nm.start(), end))
+    return out
+
+
+def _colab_patient_named(inner_args: object) -> str | None:
+    """Return a short reason (no name, no number) when the arguments name a patient under the Colab tier, else None."""
+    lines: list = []
+    _colab_lines(inner_args, lines)
+    for i, line in enumerate(lines):
+        window = lines[max(0, i - 1):i + 2]
+        is_template = any(_COLAB_TEMPLATE_RE.search(w) for w in window)
+        # 1. A labelled UMRN/MRN/URN with a person's name on the same line or the line either side.
+        for m in _COLAB_LABELLED_ID_RE.finditer(line):
+            if is_template and _colab_is_example_number(m.group(1)):
+                continue
+            same = [n for n in _colab_names(line) + _colab_patient_line_names(line, any_case=True) if not (n[0] <= m.start() < n[1])]
+            near = same or [n for w in (window[0] if i > 0 else '', window[-1] if i + 1 < len(lines) else '')
+                            for n in (_colab_names(w) + _colab_patient_line_names(w, any_case=True))]
+            if near:
+                return f'a labelled patient number next to a name (line {i + 1})'
+        # 2. An unlabelled UMRN-style number on a patient line that also carries the name.
+        p_names = _colab_patient_line_names(line)
+        if p_names:
+            for m in _COLAB_BARE_ID_RE.finditer(line):
+                if is_template and _colab_is_example_number(m.group(1)):
+                    continue
+                if any(n[0] <= m.start() < n[1] for n in p_names):
+                    continue
+                return f'a patient line with a name and a UMRN-style number (line {i + 1})'
+    return None
+
+
+def _colab_privacy_deny(inner_args: dict) -> str | None:
+    """Colab arguments get the Colab tier for patient names plus the core filter's other refusals and the secrets refusal.
+
+    Josh, 23 Dec 2026 ("Hold patient-named docs"): the shared core filter's broad UMRN-near-a-name match (200 characters,
+    wide name guesses) no longer decides Colab. A call is held only when it names a patient (_colab_patient_named);
+    secrets, card/bank, TFN/Medicare/passport numbers and real credentials are still refused. Before that, Josh, 19 Dec
+    2026 13:51 AWST ("Keep mask and mail rule"): Colab has no content checks of its own beyond these. HARDSTOPS_STRICT=1
+    restores the older Colab boundary (store_send patterns, secret paths, WA Health domain)."""
     strict = _strict()
     phi = check_object_patient_data(inner_args, tier='store_send' if strict else PATIENT_WRITE_TIER)
-    if phi['blocked']:
+    reasons = list(phi['reasons']) if strict else [r for r in phi['reasons'] if r not in _COLAB_NAME_REASONS]
+    if reasons:
         return (
             'Colab privacy boundary: '
-            f"{_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) in Colab arguments."
+            f"{_filter_what(reasons)} ({', '.join(reasons)}) in Colab arguments."
         )
+    if not strict:
+        held = _colab_patient_named(inner_args)
+        if held:
+            return f'Colab: held back because it names a patient ({held}). If this is a false alarm, Josh can release it.'
     for s in _iter_strings(inner_args):
         if strict:
             s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
@@ -4676,15 +4962,16 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     is_read_only = sm_action in _SM_READ_ONLY_TOOLS
 
     texts = list(_iter_strings(inner_args))
-    combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
+    # Josh, 24 Dec 2026 ("significantly less sensitive"): a save is refused only for a patient identifier next to a
+    # name, a secret, or a real <private> tag. Logs, tracebacks and wording that sounds like an opt-out are allowed in
+    # a save the agent chose to make; the user's own opt-out still stops automatic capture.
     hard_blocked = (
         check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)['blocked']
-        or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
-        or bool(re.search(r'<\/?private\b', raw, re.I))
+        or any(_has_unquoted_private_tag(t) or redact_secrets(t) != t for t in texts)
         or redact_secrets(raw) != raw
     )
-    if hard_blocked or (not is_read_only and (any(is_excluded_turn(t) for t in texts) or is_excluded_turn(combined_text))):
+    if hard_blocked:
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
 
     action = str(inner_args.get('action') or '').strip().lower()
