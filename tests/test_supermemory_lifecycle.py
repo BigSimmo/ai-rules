@@ -634,12 +634,26 @@ class PrivacyTests(unittest.TestCase):
                 self.assertFalse(self.requests)
 
     def test_mail_screening_still_applies_to_non_user_envelopes(self):
+        # PR #841: plain "patient mail" prose in a non-user PreInvocation envelope does not hold the session;
+        # the turn itself is still skipped if that wording appears in the transcript, and real host mail
+        # markers on a non-user envelope still hold the session.
         client = 'antigravity'
         self.module.handle_pre_invocation(self.payload(client, message={
             'role': 'assistant', 'content': 'Synthetic patient mail fixture.'}))
-        self.stop(client, self.write_transcript(client))
+        state = self.module.load_state(SESSION, self.state_dir(client))
+        self.assertFalse(state.get('mailTextPending'))
+        self.assertFalse(state.get('patientMailPending'))
+        self.stop(client, self.write_transcript(client, reply='Synthetic patient mail fixture.'))
+        self.assertFalse(self.documents())
+        self.assertFalse(self.module.load_state(SESSION, self.state_dir(client)).get('patientMailPending'))
+
+        self.requests.clear()
+        flagged_sid = 'non-user-flagged'
+        self.module.handle_pre_invocation(self.payload(client, conversationId=flagged_sid, patientMail=True, message={
+            'role': 'assistant', 'content': REPLY}))
+        self.stop(client, self.write_transcript(client), conversationId=flagged_sid)
         self.assertFalse(self.requests)
-        self.assertTrue(self.module.load_state(SESSION, self.state_dir(client)).get('mailTextPending'))
+        self.assertTrue(self.module.load_state(flagged_sid, self.state_dir(client)).get('patientMailPending'))
 
     def test_mail_hold_during_recall_survives_older_search(self):
         client = 'antigravity'
