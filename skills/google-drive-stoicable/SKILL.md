@@ -10,7 +10,7 @@ metadata:
 
 # Google Drive (`josh@stoicable.com`) — Unified Saving & Routing
 
-Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised non-WA email attachments, and clean setup backups. Follow the [Agent contract](../../AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
+Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised email attachments (WA Health ones only in their own folder, below), and clean setup backups. Follow the [Agent contract](../../AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
 
 ## 1. Canonical Folder Map (`C:\Users\joshs\Tools\drive-store\folders.json`)
 
@@ -35,6 +35,7 @@ Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agen
 | `Clinical Reference & Study` | `1SNAAsQihDu-TB-1YOQXFAHLKBQBJbz4I` | `G:\My Drive\Clinical Reference & Study` | Organised study `.gdoc` guides (`Psychiatry Guides`, `Interview Prep`, `Duplicates`); scannable |
 | `Health WA\Library` | `1jIm-uV41-8MIT65Ebxe_XQi1HkPmPn7k` | `G:\My Drive\Health WA\Library` | OCR-verified clean non-patient WA Health reference docs (`mail_drive_docs.py`) |
 | `Health WA\Patient documents` | — | `G:\My Drive\Health WA\Patient documents` | Exclusively `doc_catalogue.py` under `%LOCALAPPDATA%\hermes\healthwa\PERMISSIONS.md`; never scan/read/write here |
+| `Health WA\Work Documents` | (look up; do not record here) | `G:\My Drive\Health WA\Work Documents` | WA Health email attachments, patient documents included; never shared, never deleted by a clean-up |
 
 ## 2. `drive-store` v2 CLI & `gws-stoicable` Reference
 
