@@ -35,7 +35,10 @@
     },
     {
       "name": "remember",
-      "legacy_names": ["remember-codex", "remember-openclaw"],
+      "legacy_names": [
+        "remember-codex",
+        "remember-openclaw"
+      ],
       "source": "skills/remember/SKILL.md",
       "targets": [
         ".agents/skills/remember/SKILL.md",
@@ -81,7 +84,9 @@
         "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
         "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45",
         "9f6d856d19caf76a7547f8712cf0aa144f8acdb6062fe90ce9dd93550fa3ce70",
-        "1907f101a5be1066bb958c9425f7e70fe5be4561c87bdfc51247bec7a36e332d", "11e92116e3c309d53355fd8bad195f5003300082b042ccaa6ef8c4a597d348e6", "f82ae91312179f9f25bccb00f1b71fbd1dc9ef8886c62efed387a558760e7758",
+        "1907f101a5be1066bb958c9425f7e70fe5be4561c87bdfc51247bec7a36e332d",
+        "11e92116e3c309d53355fd8bad195f5003300082b042ccaa6ef8c4a597d348e6",
+        "f82ae91312179f9f25bccb00f1b71fbd1dc9ef8886c62efed387a558760e7758",
         "ac98c447be516b680607a6257449f30fee32e549b840fa5a08766979b6c1f889"
       ]
     },
@@ -374,6 +379,20 @@
       "known_previous_sha256": [
         "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee"
       ]
+    },
+    {
+      "name": "cloudflare-publish",
+      "source": "skills/cloudflare-publish/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/cloudflare-publish/SKILL.md",
+        ".claude/skills/cloudflare-publish/SKILL.md",
+        ".gemini/config/skills/cloudflare-publish/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/cloudflare-publish/SKILL.md",
+        ".grok/skills/cloudflare-publish/SKILL.md",
+        "hermes-cloud-mirror/skills/cloudflare-publish/SKILL.md"
+      ],
+      "known_previous_sha256": []
     },
     {
       "name": "snapshot-then-act",

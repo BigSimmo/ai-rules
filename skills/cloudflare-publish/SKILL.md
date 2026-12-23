@@ -1,0 +1,39 @@
+---
+name: cloudflare-publish
+description: Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-22 claude-code: key read, publish and delete proven on a throwaway Worker through the API; cf accepted the key for whoami only; no real cf deploy yet"
+---
+
+# Cloudflare publish
+
+Do not ask Josh to run `cf auth login` or `wrangler login`, and do not use his passkey or saved login.
+Josh approved one agents' key on 22 Dec 2026 (18:58 AWST).
+
+- **Item:** `Cloudflare deploy - agents` in the `Agent API Keys` vault. Expires 22 Dec 2027.
+- **Can:** change Workers, their routes, KV, D1, queues and Secrets Store; read R2 and the zone.
+- **Cannot (by design):** billing, members, API keys, Access sign-in rules, DNS records, changing R2.
+
+## Steps
+1. Follow the target repository's own rules first: backup, one-step undo, checks, emergency stop. This key adds a route, not an approval.
+2. Run the command through agentvault `run`, so the value is never seen. Use `shell: "bash"` and
+   `env: {"CLOUDFLARE_API_TOKEN": {"item": "Cloudflare deploy - agents", "vault": "Agent API Keys"}}`.
+   Pass the repository's absolute path as `cwd`, or the command runs in agentvault's own folder, and raise
+   `timeout_sec` for a slow publish.
+3. Set the account inside the command, because plain `env` strings are read as vault item names:
+   `export CLOUDFLARE_ACCOUNT_ID=<accountId from the repository's Cloudflare config>`.
+4. Run `cf` or `wrangler` from the repository. The key takes priority over any stored login. If the `cf`
+   command hangs on Windows, start its script with `node` and a time limit.
+5. Check the live result, and undo if it fails.
+
+Without agentvault, use this host's fill-only route to the same item (such as Hermes `agent-vault.ps1 run`).
+If there is none, stop and report. Never use `op read` or `op item get`, and never copy the key into a file,
+a chat, a repository, a CI secret or another vault.
+
+## If it is refused
+- Report the exact error and permission. Do not fall back to Josh's login, another agent's key or a new key.
+- Access changes use the separate key `Cloudflare token - Access edit (agents)`, within its own rules.
+- A wider permission, a new key or a replacement needs Josh's yes.
+- Website pages: the browser pass covers Paperclip only. Josh's hub page stays his own sign-in.

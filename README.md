@@ -17,6 +17,7 @@ version for chat apps.
 | Check everything is in step | "Checking" below (also runs daily at 08:50) |
 | Set up a chat app | `powershell -NoProfile -File C:/Users/joshs/ai-rules/copy-manual-rules.ps1 -Target chat`, then paste into the app's settings |
 | Read Josh's own token-saving habits | `token-habits-cheat-sheet.md` (not loaded by any tool) |
+| Keep prompt caching working on any model | `prompt-caching.md` (on demand, from working rules §2a) |
 
 ## How it fits together
 
