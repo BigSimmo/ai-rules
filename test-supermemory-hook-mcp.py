@@ -4,6 +4,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 
 # Run in interactive mode by default so an ambient HERMES_HEADLESS_NO_ASK=1 cannot turn
@@ -14,11 +15,47 @@ HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
 
 
+# The hook keeps per-session state on disk (on the PC, in the real Antigravity and Grok Supermemory state folders), and a
+# session that has been marked as touching patient mail stays held. Each run therefore gets its own session ids, so a
+# mark left by an earlier run can't turn this run's "allow" cases into "deny". Calls within one run still share a session.
+RUN_TAG = f"run{os.getpid()}-{uuid.uuid4().hex[:8]}"
+SESSION_KEYS = ("conversationId", "conversation_id", "session_id", "sessionId")
+
+
+def tag_session(payload):
+    if not isinstance(payload, dict):
+        return payload
+    tagged = dict(payload)
+    for key in SESSION_KEYS:
+        if isinstance(tagged.get(key), str):
+            tagged[key] = f"{tagged[key]}-{RUN_TAG}"
+    return tagged
+
+
+def remove_run_state():
+    """Delete only the state files this run created (their names carry RUN_TAG). Best effort."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sm_hook_paths", SRC_HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        folders = {hook._state_dir_for("antigravity"), hook._state_dir_for("grok")}
+    except Exception:
+        return
+    for folder in folders:
+        try:
+            for entry in pathlib.Path(folder).iterdir():
+                if RUN_TAG in entry.name and entry.is_file():
+                    entry.unlink()
+        except OSError:
+            pass
+
+
 def run_hook(payload, hook_path=HOOK, event="PreToolUse", extra_args=None, env=None, allow_nonzero=False):
     cmd = [sys.executable, "-E", "-s", hook_path, event, *(extra_args or [])]
     p = subprocess.run(
         cmd,
-        input=json.dumps(payload).encode(),
+        input=json.dumps(tag_session(payload)).encode(),
         capture_output=True,
         timeout=15,
         env=env,
@@ -654,4 +691,8 @@ if __name__ == "__main__":
     # Josh, 19 Dec 2026 09:55 AWST (agents merge any PR and deploy; main pushes stay blocked): main() exercises the pre-19-Dec
     # checks, kept as HARDSTOPS_STRICT=1 (the one-step undo); full_autonomy_cases() at its end checks the new defaults.
     os.environ["HARDSTOPS_STRICT"] = "1"
-    raise SystemExit(main())
+    try:
+        code = main()
+    finally:
+        remove_run_state()
+    raise SystemExit(code)
