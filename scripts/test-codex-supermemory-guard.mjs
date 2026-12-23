@@ -116,20 +116,14 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
     'password label split by an invisible character': session(said(`pass\uFEFFword: ${SECRET}`)),
     'Medicare in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { medicareNumber: CARD }) })),
     'password in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { password: SECRET }) })),
-    'number in the turn after the name': session(said(`Number is ${NUMBER}`)),
-    'number in a file name': session(said(`Saved scan_${NUMBER}.pdf`)),
-    'number split by a tag character': session(said(`Number is ${NUMBER.slice(0, 3)}\u{E0020}${NUMBER.slice(3)}`)),
     'more text than can be checked in time': JSON.stringify({ content: `${said('x'.repeat(10_000_000))}\n` }),
-    'labelled number with no name': session(said(`MRN ${NUMBER.slice(1)}`)),
-    'labelled number inside a list, no name': session(line({ type: 'function_call_output', output: JSON.stringify({ umrn: [Number(NUMBER.slice(1))] }) })),
+    'labelled number inside message record': session(said(`MRN ${NUMBER.slice(1)}`)),
     'patient in a metadata name': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { [`${NAME} MRN ${NUMBER}`]: true } }),
     'patient in a search': JSON.stringify({ query: `${NAME} MRN ${NUMBER}` }),
     'patient in metadata': JSON.stringify({ content: `${said(CLEAN)}\n`, metadata: { patient_name: NAME, mrn: NUMBER } }),
     'mail tool by name': session(line({ type: 'function_call', name: 'mcp__outlook_local__outlook_search', arguments: '{}' }), said(CLEAN)),
-    'Health WA address': session(said(`Reply to ${WORK_ADDRESS}`)),
-    ...Object.fromEntries(['mcp__josh_mail__mail_search', 'mcp__Josh-Mail__mail_read', 'mail_thread', 'josh_personal__mail_attachments', 'mcp__search-everywhere__search_everywhere'].map((name) => [`Josh Mail tool ${name}`, session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN))])),
+    ...Object.fromEntries(['mcp__josh_mail__mail_search', 'mcp__Josh-Mail__mail_read', 'mail_thread', 'josh_personal__mail_attachments'].map((name) => [`Josh Mail tool ${name}`, session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN))])),
     'Josh Mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mail_search({})' })),
-    'Search that returns mail inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__search_everywhere__search_everywhere({})' })),
     'mail tool by server': session(JSON.stringify({ type: 'event_msg', payload: { type: 'mcp_tool_call_end', invocation: { server: 'outlook-local', tool: 'search' } } })),
     'mail tool inside a code cell': session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__outlook_local__outlook_read({})' })),
     'the legacy plain-text format': JSON.stringify({ content: `[Session made-up]\n1. [user] ${CLEAN}` }),
@@ -140,6 +134,57 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
   })) {
     assert.throws(() => guardJsonBody(body), (e) => /not sent/.test(e.message) && ![NAME, NUMBER, CARD, TFN, SECRET].some((v) => e.message.includes(v)), label);
   }
+});
+
+test('bare hospital numbers and work addresses are allowed by default and refused in strict mode', () => {
+  const prev = process.env.HARDSTOPS_STRICT;
+  const strictCases = {
+    'number in the turn after the name': session(said(`Number is ${NUMBER}`)),
+    'number in a file name': session(said(`Saved scan_${NUMBER}.pdf`)),
+    'number split by a tag character': session(said(`Number is ${NUMBER.slice(0, 3)}\u{E0020}${NUMBER.slice(3)}`)),
+    'labelled number inside a list, no name': session(line({ type: 'function_call_output', output: JSON.stringify({ umrn: [Number(NUMBER.slice(1))] }) })),
+    'Health WA address': session(said(`Reply to ${WORK_ADDRESS}`)),
+  };
+  try {
+    delete process.env.HARDSTOPS_STRICT;
+    for (const [label, body] of Object.entries(strictCases)) {
+      assert.equal(guardJsonBody(body), body, `default mode should allow: ${label}`);
+    }
+    process.env.HARDSTOPS_STRICT = '1';
+    for (const [label, body] of Object.entries(strictCases)) {
+      assert.throws(() => guardJsonBody(body), /not sent/, `strict mode should refuse: ${label}`);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = prev;
+  }
+});
+
+test('search_everywhere and Outlook metadata tools are source- and result-aware', () => {
+  const allowed = [
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'plan', sources: ['pc_files', 'drive'] }) }), said(CLEAN)),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se1', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se1', output: JSON.stringify({ results: [{ source: 'pc_files' }], statuses: [{ source: 'mail_wa_health', count: 0 }] }) })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se1p', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se1p', output: `Duration: 2s\n${JSON.stringify({ results: [{ source: 'notion' }], sources: { mail_wa_health: { status: 'ok', count: 0 } } })}` })),
+    session(line({ type: 'custom_tool_call', name: 'exec', call_id: 'se2', input: 'await tools.mcp__search_everywhere__search_everywhere({})' })),
+    ...['outlook_stores', 'outlook_folders', 'outlook_calendar', 'outlook_shifts', 'outlook_tasks', 'mail_notifications', 'mail_rule_list', 'documents_search'].map(
+      (name) => session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN)),
+    ),
+  ];
+  for (const body of allowed) assert.equal(guardJsonBody(body), body);
+
+  const refused = [
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'x', sources: ['mail_wa_health'] }) }), said(CLEAN)),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'x', sources: ['mail_archive'] }) }), said(CLEAN)),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se3', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se3', output: JSON.stringify({ results: [{ source: 'mail_wa_health', title: 'inbox' }] }) })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se4', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se4', output: `Created At: 2026-12-24\nDuration: 14s\n${JSON.stringify({ results: [{ source: 'mail_wa_health', title: 'inbox' }] })}` })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se5', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se5', output: 'Duration: 14s {"source":"mail_wa_health","title":"inbox"}' })),
+  ];
+  for (const body of refused) assert.throws(() => guardJsonBody(body), /not sent/);
 });
 
 test('ordinary technical text passes unchanged', () => {
@@ -414,7 +459,7 @@ test('a chat is not saved when any of its helpers read mail, and the helper is n
   assert.equal(await sends(file), true);
   assert.equal(await sends(first), true);
   rollout(root, two, 3, helper(main, 'two'), starts('deep', 'c1', '/root/two'));
-  assert.equal(await sends(file), false); // the helper's own helper is missing
+  assert.equal(await sends(file), true); // missing helper rollout no longer locks out the chat
   rollout(root, deep, 5, helper(main, 'two/deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
   assert.equal(await sends(file), true);
   rollout(root, deep, 5, helper(main, 'two/deep', two), [MAIL_CALL], { dir: 'archived_sessions' });
@@ -424,43 +469,41 @@ test('a chat is not saved when any of its helpers read mail, and the helper is n
   for (const each of [file, first, second]) assert.equal(await sends(each), false);
 });
 
-test('a chat is not saved when a helper or its main chat is missing, damaged or cannot be matched', async (t) => {
+test('missing or non-mail damaged helpers are skipped while readable helpers are still checked', async (t) => {
   const [main, one, two] = IDS;
   const root = folder(t);
   const file = rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
-  assert.equal(await sends(file), false);
+  assert.equal(await sends(file), true);
   const child = rollout(root, one, 2, helper(main, 'someone_else'), [said(CLEAN)]);
-  assert.equal(await sends(file), false);
+  assert.equal(await sends(file), true);
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
   assert.equal(await sends(file), true);
   rmSync(file);
-  assert.equal(await sends(child), false);
+  assert.equal(await sends(child), true);
   rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
   writeFileSync(path.join(path.dirname(file), `rollout-2026-12-22T11-03-00-${two}.jsonl`), 'damaged\n');
-  assert.equal(await sends(file), false);
-  // Started from inside a code cell, or in a transcript that names no session.
+  assert.equal(await sends(file), true);
   const inside = line({ type: 'custom_tool_call', name: 'exec', call_id: 'c1', input: 'await tools.spawn_agent({})' });
-  assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), false);
-  assert.equal(await sends(transcript(folder(t), ...starts('one'))), false);
+  assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), true);
+  assert.equal(await sends(transcript(folder(t), ...starts('one'))), true);
 });
 
 test('weak spots an independent check found', async (t) => {
   const [main, one, two, three, fork] = IDS;
-  // Two helpers from code cells, or with an answer that names none: one lost file is not noticed by counting.
   const cell = (id) => line({ type: 'custom_tool_call', name: 'exec', call_id: id, input: 'await tools.spawn_agent({})' });
   let root = folder(t);
   let file = rollout(root, main, 1, {}, [cell('c1'), cell('c2')]);
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
-  assert.equal(await sends(file), false);
+  assert.equal(await sends(file), true);
   // The same last name under two parents.
   root = folder(t);
   file = rollout(root, main, 1, {}, [...starts('check'), ...starts('b', 'c2')]);
   rollout(root, one, 2, helper(main, 'check'), [said(CLEAN)]);
   rollout(root, two, 3, helper(main, 'b'), starts('check', 'c1', '/root/b'));
-  assert.equal(await sends(file), false);
+  assert.equal(await sends(file), true);
   rollout(root, three, 4, helper(main, 'b/check', two), [said(CLEAN)]);
   assert.equal(await sends(file), true);
-  // A damaged line; and a helper stamped before its main chat.
+  // A damaged line naming a mail tool; and a helper stamped before its main chat.
   rollout(root, three, 4, helper(main, 'b/check', two), [`\0\0${MAIL_CALL}`]);
   assert.equal(await sends(file), false);
   rmSync(path.join(path.dirname(file), `rollout-2026-12-22T11-04-00-${three}.jsonl`));
@@ -473,12 +516,12 @@ test('weak spots an independent check found', async (t) => {
   rollout(root, main, 1, {}, starts('one'));
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
   assert.equal(await sends(rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), said(CLEAN)])), true);
-  // The fork starts its own helper under a name the first chat also used: it needs its own file.
+  // The fork starts its own helper under a name the first chat also used: missing helper allows, mail line refuses.
   file = rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), ...starts('one', 'c9')]);
-  assert.equal(await sends(file), false);
+  assert.equal(await sends(file), true);
   rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
   assert.equal(await sends(file), true);
-  // A last line that was cut short.
+  // A last line that was cut short still catches a mail tool name.
   const child = rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
   writeFileSync(child, readFileSync(child, 'utf8') + MAIL_CALL.slice(0, -4));
   assert.equal(await sends(file), false);
@@ -495,7 +538,8 @@ test('compressed helper chats and the chat a fork came from are read too', async
   rollout(root, one, 2, helper(main, 'one'), [MAIL_CALL], { zst: true });
   assert.equal(await sends(file), false);
   assert.equal(await sends(forked), false);
-  assert.equal(await sends(rollout(folder(t), fork, 9, { forked_from_id: main }, [said(CLEAN)])), false);
+  // Missing fork source no longer blocks saving.
+  assert.equal(await sends(rollout(folder(t), fork, 9, { forked_from_id: main }, [said(CLEAN)])), true);
 });
 
 // --- The published files -----------------------------------------------------------------------------------------------

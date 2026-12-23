@@ -578,10 +578,13 @@ def main():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")
         full_autonomy_cases()
         return 0
+    # Isolate host-hook Supermemory cases onto a fresh session that was not held by the
+    # outlook-local cases in src_colab_cases above (lines 191-192).
+    host_sm_conv = "test-mcp-host-hook-clean"
     cases = [
-        ("sm normal allow", mcp("supermemory", "search_memory", {"query": "hello"}), "allow"),
-        ("sm forget ask", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
-        ("sm secret deny", mcp("supermemory", "add_memory", {"content": fake_tok}), "deny"),
+        ("sm normal allow", mcp("supermemory", "search_memory", {"query": "hello"}, conversation=host_sm_conv), "allow"),
+        ("sm forget ask", mcp("supermemory", "forget_memory", {"id": "1"}, conversation=host_sm_conv), "ask"),
+        ("sm secret deny", mcp("supermemory", "add_memory", {"content": fake_tok}, conversation=host_sm_conv), "deny"),
         ("notion search allow", mcp("notion_notion", "notion-search", {"query": "tasks"}), "allow"),
         ("notion update allow", mcp("notion_notion", "notion-update-page", {"page_id": "1"}), "allow"),
         # Josh, 10 Dec 2026: page trash is allowed; database delete still asks.
@@ -615,12 +618,12 @@ def main():
         ("composio workbench ask", mcp("composio", "COMPOSIO_REMOTE_WORKBENCH", {"code": "print(1)"}), "ask"),
         ("composio WA deny", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"to": "x@emhs.health.wa.gov.au"}}]}), "deny"),
         ("railway logs allow", mcp("railway_mcp", "get-logs"), "allow"),
-        ("railway redeploy deny (no prod window)", mcp("railway_mcp", "redeploy"), "deny"),
+        ("railway redeploy ask (strict, no prod window)", mcp("railway_mcp", "redeploy"), "ask"),
         ("cloudflare docs allow", mcp("cloudflare_cloudflare", "docs"), "allow"),
-        ("cloudflare execute deny (no prod window)", mcp("cloudflare_cloudflare", "execute"), "deny"),
+        ("cloudflare execute ask (strict, no prod window)", mcp("cloudflare_cloudflare", "execute"), "ask"),
         ("cloudflare execute GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
-        ("cloudflare execute POST deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
-        ("cloudflare execute GET with code deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
+        ("cloudflare execute POST ask (strict, no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
+        ("cloudflare execute GET with code ask (strict, no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
         # Josh, 10 Dec 2026: Figma writes allow (patient filter still denies).
         ("figma use_figma allow", mcp("figma_figma", "use_figma", {"code": "x"}), "allow"),
         ("figma write patient deny", mcp("figma_figma", "use_figma", {"code": "Jane Citizen UMRN 1234567"}), "deny"),

@@ -635,14 +635,27 @@ class PrivacyTests(unittest.TestCase):
                 self.assertFalse(self.module.temporary(self.payload(client), client))
                 self.assertFalse(self.requests)
 
-    def test_mail_wording_in_non_user_envelope_no_longer_holds(self):
-        # Josh, 24 Dec 2026 (ai-rules 841): wording alone in an event envelope no longer holds the session.
+    def test_mail_screening_still_applies_to_non_user_envelopes(self):
+        # PR #841: plain "patient mail" prose in a non-user PreInvocation envelope does not hold the session;
+        # the turn itself is still skipped if that wording appears in the transcript, and real host mail
+        # markers on a non-user envelope still hold the session.
         client = 'antigravity'
         self.module.handle_pre_invocation(self.payload(client, message={
             'role': 'assistant', 'content': 'Synthetic patient mail fixture.'}))
-        self.stop(client, self.write_transcript(client))
-        self.assertEqual(len(self.documents()), 1)
-        self.assertFalse(self.module.load_state(SESSION, self.state_dir(client)).get('mailTextPending'))
+        state = self.module.load_state(SESSION, self.state_dir(client))
+        self.assertFalse(state.get('mailTextPending'))
+        self.assertFalse(state.get('patientMailPending'))
+        self.stop(client, self.write_transcript(client, reply='Synthetic patient mail fixture.'))
+        self.assertFalse(self.documents())
+        self.assertFalse(self.module.load_state(SESSION, self.state_dir(client)).get('patientMailPending'))
+
+        self.requests.clear()
+        flagged_sid = 'non-user-flagged'
+        self.module.handle_pre_invocation(self.payload(client, conversationId=flagged_sid, patientMail=True, message={
+            'role': 'assistant', 'content': REPLY}))
+        self.stop(client, self.write_transcript(client), conversationId=flagged_sid)
+        self.assertFalse(self.requests)
+        self.assertTrue(self.module.load_state(flagged_sid, self.state_dir(client)).get('patientMailPending'))
 
     def test_mail_hold_during_recall_survives_older_search(self):
         client = 'antigravity'
@@ -1039,14 +1052,30 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(len(self.documents()), 0)
 
     def test_grok_work_mail_chat_is_never_saved(self):
-        for name in ('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read', 'mcp__search_everywhere__search_everywhere'):
+        for idx, name in enumerate(('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read')):
             with self.subTest(name=name):
                 self.requests.clear()
+                sid = f'{SESSION}-mail-{idx}'
                 path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': name, 'arguments': '{}'}]},))
-                self.stop('grok', path)
+                self.stop('grok', path, session_id=sid)
                 self.assertEqual(len(self.documents()), 0)
-                self.stop('grok', self.write_transcript('grok'))
+                st = self.module.load_state(sid, self.state_dir('grok'), client='grok')
+                self.assertTrue(st.get('workMailAutoSkip'))
+                self.assertFalse(st.get('privacyBlocked'))
+                self.stop('grok', self.write_transcript('grok'), session_id=sid)
                 self.assertEqual(len(self.documents()), 0)
+        # Source-aware search_everywhere: pc_files saves; mail_wa_health skips auto-capture.
+        self.requests.clear()
+        ok_sid = f'{SESSION}-se-ok'
+        ok_path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': 'mcp__search_everywhere__search_everywhere', 'arguments': json.dumps({'sources': ['pc_files']})}]},))
+        self.stop('grok', ok_path, session_id=ok_sid)
+        self.assertEqual(len(self.documents()), 1)
+        self.requests.clear()
+        bad_sid = f'{SESSION}-se-mail'
+        bad_path = self.write_transcript('grok', extra=({'type': 'assistant', 'content': '', 'tool_calls': [{'name': 'mcp__search_everywhere__search_everywhere', 'arguments': json.dumps({'sources': ['mail_wa_health']})}]},))
+        self.stop('grok', bad_path, session_id=bad_sid)
+        self.assertEqual(len(self.documents()), 0)
+        self.assertTrue(self.module.load_state(bad_sid, self.state_dir('grok'), client='grok').get('workMailAutoSkip'))
 
     def test_antigravity_alias_never_changes_old_cursor_or_document_id(self):
         alias = 'private-synthetic-host-id'
