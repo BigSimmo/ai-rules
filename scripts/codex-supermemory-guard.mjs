@@ -76,7 +76,7 @@ const OUTLOOK_METADATA_TOOL_RE = /^(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail
 const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
 const SEARCH_EVERYWHERE_RE = /search[ _-]?everywhere/i;
 const SEARCH_MAIL_SOURCE_RE = /(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)/i;
-const SEARCH_MAIL_RESULT_RE = /\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)"/i;
+const SEARCH_MAIL_RESULT_RE = /\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)\\*"/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 // Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.
@@ -161,6 +161,13 @@ function resultHasWaMailSource(value, depth = 0) {
   if (typeof value === 'string') {
     const parsed = parseMaybeJson(value);
     if (parsed !== value) return resultHasWaMailSource(parsed, depth + 1);
+    const brace = value.indexOf('{');
+    if (brace > 0) {
+      const sliced = parseMaybeJson(value.slice(brace));
+      if (sliced !== value.slice(brace) && sliced && typeof sliced === 'object' && Array.isArray(sliced.results)) {
+        return resultHasWaMailSource(sliced, depth + 1);
+      }
+    }
     return SEARCH_MAIL_RESULT_RE.test(value);
   }
   if (typeof value !== 'object') return false;

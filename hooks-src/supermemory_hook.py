@@ -2309,7 +2309,7 @@ _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
 _SEARCH_EVERYWHERE_TOOL_RE = re.compile(r'search[ _-]?everywhere', re.IGNORECASE)
 _WA_MAIL_SEARCH_SOURCE_RE = re.compile(r'(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)', re.IGNORECASE)
 _SEARCH_EVERYWHERE_MAIL_RESULT_RE = re.compile(
-    r'\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)"',
+    r'\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)\\*"',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_TOOL_FIELDS = ('tool_call', 'toolCall', 'tool_calls', 'toolCalls',
@@ -2420,6 +2420,13 @@ def _result_row_has_wa_mail_source(row: dict) -> bool:
             if stripped.startswith(('{', '[')):
                 try:
                     return _inspect(json.loads(stripped), depth + 1)
+                except Exception:
+                    return None
+            brace = stripped.find('{')
+            if brace > 0:
+                try:
+                    parsed, _ = json.JSONDecoder().raw_decode(stripped[brace:])
+                    return _inspect(parsed, depth + 1)
                 except Exception:
                     return None
             return None
@@ -2621,7 +2628,7 @@ def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | No
         if se_state == 'wa_mail':
             return 'mail'
         if se_state == 'check_result':
-            for follow in rows[number + 1:number + 5]:
+            for follow in rows[number + 1:]:
                 if follow.get('type') == 'USER_INPUT':
                     break
                 if _result_row_has_wa_mail_source(follow):

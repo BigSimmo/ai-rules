@@ -165,6 +165,8 @@ test('search_everywhere and Outlook metadata tools are source- and result-aware'
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'plan', sources: ['pc_files', 'drive'] }) }), said(CLEAN)),
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se1', arguments: '{}' }),
       line({ type: 'function_call_output', call_id: 'se1', output: JSON.stringify({ results: [{ source: 'pc_files' }], statuses: [{ source: 'mail_wa_health', count: 0 }] }) })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se1p', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se1p', output: `Duration: 2s\n${JSON.stringify({ results: [{ source: 'notion' }], sources: { mail_wa_health: { status: 'ok', count: 0 } } })}` })),
     session(line({ type: 'custom_tool_call', name: 'exec', call_id: 'se2', input: 'await tools.mcp__search_everywhere__search_everywhere({})' })),
     ...['outlook_stores', 'outlook_folders', 'outlook_calendar', 'outlook_shifts', 'outlook_tasks', 'mail_notifications', 'mail_rule_list', 'documents_search'].map(
       (name) => session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN)),
@@ -177,6 +179,10 @@ test('search_everywhere and Outlook metadata tools are source- and result-aware'
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'x', sources: ['mail_archive'] }) }), said(CLEAN)),
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se3', arguments: '{}' }),
       line({ type: 'function_call_output', call_id: 'se3', output: JSON.stringify({ results: [{ source: 'mail_wa_health', title: 'inbox' }] }) })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se4', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se4', output: `Created At: 2026-12-24\nDuration: 14s\n${JSON.stringify({ results: [{ source: 'mail_wa_health', title: 'inbox' }] })}` })),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se5', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se5', output: 'Duration: 14s {"source":"mail_wa_health","title":"inbox"}' })),
   ];
   for (const body of refused) assert.throws(() => guardJsonBody(body), /not sent/);
 });

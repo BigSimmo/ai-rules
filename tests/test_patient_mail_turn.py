@@ -139,6 +139,42 @@ class Capture(unittest.TestCase):
         self.api.assert_not_called()
         self.assertTrue(hook.load_state('se-archive', self.state_dir).get('workMailAutoSkip'))
 
+        # Prefixed Antigravity tool output with escaped quotes: WA Health result holds; zero-hit status allows.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-prefixed-mail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'roster'}})
+        self.row('TOOL_RESULT', 'Created At: 2026-12-24\nDuration: 14s\n' + json.dumps({'results': [{'source': 'mail_wa_health', 'title': 'inbox'}]}))
+        hook.handle_stop(dict(conversationId='se-prefixed-mail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        self.assertTrue(hook.load_state('se-prefixed-mail', self.state_dir).get('workMailAutoSkip'))
+
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-prefixed-nomail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'plan'}})
+        self.row('TOOL_RESULT', 'Created At: 2026-12-24\nDuration: 2s\n' + json.dumps({
+            'results': [{'source': 'notion', 'title': 'Plan'}],
+            'sources': {'mail_wa_health': {'status': 'ok', 'count': 0}},
+        }))
+        hook.handle_stop(dict(conversationId='se-prefixed-nomail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_called_once()
+
+        # Parallel tool batch: 6 unrelated tool results before the mail_wa_health result still skip auto-capture.
+        self.api.reset_mock()
+        self.tp = self.tmp / 'se-batch-mail.jsonl'
+        self.next_step = 0
+        self.clean_turn()
+        self.model('WORKING', toolCall={'name': 'search_everywhere', 'args': {'query': 'roster'}})
+        for i in range(6):
+            self.row('TOOL_RESULT', f'unrelated tool output {i}')
+        self.row('TOOL_RESULT', 'Duration: 14s\n' + json.dumps({'results': [{'source': 'mail_wa_health', 'title': 'late result'}]}))
+        hook.handle_stop(dict(conversationId='se-batch-mail', transcriptPath=str(self.tp)), 'gemini')
+        self.api.assert_not_called()
+        self.assertTrue(hook.load_state('se-batch-mail', self.state_dir).get('workMailAutoSkip'))
+
     def test_outlook_and_mail_metadata_tools_allow_capture(self):
         for number, call in enumerate((
             {'name': 'outlook_stores'},
