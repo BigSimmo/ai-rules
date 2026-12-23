@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "c4393140ee396ed8b6eb3a2bd443206468156ae22f087d6839e2a084fa5355da",
+    "sha256": "392f351d1a6f79dccee240fcd91030ff1743bf5c54aed5fc04ccaa687985a8f1",
     "core_sha256": "5275449ea25191f21cad9e17a453fae67ee0932d3a760bc0ec06320ecf3c03d6",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "997f16424659e5a0ec277a2fd0beb62c7faa46447da28947073f09450c2f89ae",
+    "detail_sha256": "775b15f1fb69e77c48dd0ba23c00e89c73c476b8fd2e32ac84d7a022798a9582",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "c4393140ee396ed8b6eb3a2bd443206468156ae22f087d6839e2a084fa5355da"
+      "sha256": "392f351d1a6f79dccee240fcd91030ff1743bf5c54aed5fc04ccaa687985a8f1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "997f16424659e5a0ec277a2fd0beb62c7faa46447da28947073f09450c2f89ae"
+      "sha256": "775b15f1fb69e77c48dd0ba23c00e89c73c476b8fd2e32ac84d7a022798a9582"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "62aa209b45fa0be4c9dcbba97e69cd3c323bd5cf9022d1c753872dc94e491c8f"
+      "sha256": "e06601ab5cb341eb62727f93164c3ffde50c5df446a4fd316674649bf404d94a"
     }
   ],
   "loading_gaps": [
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "1fbdd395fe3ad78e04cb14d6ac8f16997e70a95dae1f55eba6b47ae7142d3d9e",
-      "detail": "997f16424659e5a0ec277a2fd0beb62c7faa46447da28947073f09450c2f89ae"
+      "detail": "775b15f1fb69e77c48dd0ba23c00e89c73c476b8fd2e32ac84d7a022798a9582"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,15 +1507,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-23T09:41:12Z",
-    "reviewed": "PR 790 reworked on main 92cf7280 after Josh kept #820 (card 23 Dec 2026 17:38 AWST): #820 Colab wording kept; 790's eight other rules unchanged",
+    "utc": "2026-12-23T09:51:24Z",
+    "reviewed": "PR 790: leave every Colab line as main (#820) has it (review of 938aa9ec)",
     "recorded_changes": [
-      "source_master.sha256: 4ad26e1a5d62 -> c4393140ee39",
-      "source_master.core_sha256: 2e26b3d27b84 -> 5275449ea251",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 4ad26e1a5d62 -> c4393140ee39",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 2d0f36711853 -> 0d7a3ba94388",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 2e26b3d27b84 -> 5275449ea251",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 8080f88a2f4a -> 06c4b5697547"
+      "source_master.sha256: c4393140ee39 -> 392f351d1a6f",
+      "source_master.detail_sha256: 997f16424659 -> 775b15f1fb69",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c4393140ee39 -> 392f351d1a6f",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 997f16424659 -> 775b15f1fb69",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 62aa209b45fa -> e06601ab5cb3",
+      "public_projection.reviewed_private_sections: {'core': '1f -> {'core': '1f"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
