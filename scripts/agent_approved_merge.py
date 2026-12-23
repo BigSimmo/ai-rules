@@ -37,9 +37,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import datetime
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unicodedata
 import urllib.error
@@ -116,6 +119,15 @@ def trusted_commenter(c: dict) -> bool:
     return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
             and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
+
+
+def hold_label(pr: dict) -> str | None:
+    """The first label that stops this robot: josh-merge, hold, or an agent's own `hold: <agent>`, in any letter case."""
+    for label in pr.get("labels") or []:
+        name = str(label.get("name") or "")
+        if re.fullmatch(rf"{HOLD_LABEL}|hold(\s*:.*)?", name.strip(), re.I | re.S):
+            return name
+    return None
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
 # "skipped" = job condition was false (GitHub treats it as passing).
@@ -204,6 +216,21 @@ _DOC_RE = re.compile(r"\.(?:md|txt|rst)$")
 # A test is known by its own name: a helper or data file in a tests/ or fixtures/ folder may be used by running code.
 _TEST_RE = re.compile(r"(?:^|/)test[-_][^/]*\.(?:mjs|cjs|js|ts|py)$|\.(?:test|spec|e2e)\.[a-z0-9]+$|_test\.py$")
 _NOT_DOC_BASE_RE = re.compile(r"^(?:agents|claude|gemini|skill)\.md$|^requirements.*\.txt$|^codeowners$")
+# Most text outside these folders is installed on agents as instructions (the sync-contract.json sources, public/, the
+# skills and their references), so only a README or a page in one of these is an ordinary document. A page the core
+# rules send agents to by path is rule text too, wherever it is kept.
+DOC_FOLDERS = ("docs/", "archive/", "proposals/", "drafts/")
+INSTRUCTION_FOLDERS = ("skills/", "public/")
+RULE_TEXTS = ("core.md", "global-rules.md", "hard-lines.md", "working-rules.md", "AGENT-CONTRACT.md")
+
+
+def ordinary_document(low: str) -> bool:
+    """True for a lower-case document path that no agent is told to follow. Raises if the core rules cannot be read."""
+    if not _DOC_RE.search(low) or low.startswith(INSTRUCTION_FOLDERS):
+        return False
+    if not low.startswith(DOC_FOLDERS) and not low.rsplit("/", 1)[-1].startswith("readme"):
+        return False
+    return not any(low in (ROOT / name).read_text(encoding="utf-8").lower() for name in RULE_TEXTS)
 
 
 def never_reviewed(path: str) -> bool:
@@ -220,7 +247,7 @@ def never_reviewed(path: str) -> bool:
     rules, guards = _load("check_rules_approval", "check-rules-approval.py").changes_needing_approval([path])
     if rules or guards:
         return False
-    return bool(_TEST_RE.search(low)) or bool(_DOC_RE.search(low))
+    return bool(_TEST_RE.search(low)) or ordinary_document(low)
 
 
 def high_risk_paths(files: list[str]) -> list[str]:
@@ -911,8 +938,8 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         return "skip", "PR is a draft"
     if (pr.get("head") or {}).get("repo", {}).get("full_name") != (pr.get("base") or {}).get("repo", {}).get("full_name"):
         return "skip", "PR is from a fork"
-    if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
-        return "skip", f"label {HOLD_LABEL} present"
+    if held := hold_label(pr):
+        return "skip", f"label {held} present"
     author = (pr.get("user") or {}).get("login")
     if not author:
         return "skip", "PR author unknown; cannot prove the reviewer is independent"
@@ -969,7 +996,7 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
         verdict = "LOW-RISK: green checks"
     # Josh, 19 Dec 2026 00:02 + 09:44 AWST (full autonomy, main only through PRs): guard, hook, rule-text and workflow
     # PRs merge like any other once an independent reviewer approved the exact head and checks are green.
-    # protected_paths() stays for reporting; josh can still hold any PR with the josh-merge label.
+    # protected_paths() stays for reporting; anyone can still hold a PR with the josh-merge or hold label.
     ok, why = checks_green(check_runs, statuses)
     if not ok:
         return "skip", why
@@ -1124,7 +1151,21 @@ def with_modes(files, tree):
 
 # ---- GitHub I/O -------------------------------------------------------------------------------------------
 
+GH_CLI_TOKEN = "__GH_CLI__"
+
+
 def _call(method: str, path: str, token: str, body: dict | None = None):
+    if token == GH_CLI_TOKEN:
+        if method != "GET":
+            raise ValueError("gh-cli mode is strictly read-only (GET only)")
+        gh_bin = shutil.which("gh") or "gh"
+        proc = subprocess.run(
+            [gh_bin, "api", "--method", "GET", path.lstrip("/")],
+            capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"gh api GET {path} failed with exit {proc.returncode}")
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
     req = urllib.request.Request(
         API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -1144,6 +1185,187 @@ def _paged(path: str, token: str, key: str | None = None) -> list:
         if len(items) < 100:
             break
     return out
+
+
+_DECISION_LOG = None
+
+
+def _get_decision_log():
+    global _DECISION_LOG
+    if _DECISION_LOG is None:
+        root = str(ROOT)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import approval_record as ar  # noqa: PLC0415
+        _DECISION_LOG = ar.DecisionLog()
+    return _DECISION_LOG
+
+
+def review_decider(comments: list[dict], heads: list[str] | str, author: str | None,
+                   author_agent: str | None, verdict: str) -> str:
+    """Return the actual decider slug for a merge or CHANGES decision (never the raw gate description)."""
+    if verdict == "OWNER-OVERRIDE + SELF-REVIEW: PASS":
+        return "josh"
+    if verdict.startswith("CODEX-REVIEW: CLEAN"):
+        return "codex"
+    if verdict.startswith("LOW-RISK"):
+        return "policy:low-risk"
+    head_list = [heads] if isinstance(heads, str) else list(heads)
+    if verdict == "CHANGES":
+        holder = None
+        for c in comments:
+            if not trusted_commenter(c):
+                continue
+            user = c.get("user") or {}
+            if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+                continue
+            body = c.get("body") or ""
+            if any(holds_for_head(body, h) for h in head_list):
+                holder = declared_reviewer(body) or (user.get("login") or "").lower() or None
+        return holder or "unknown-reviewer"
+    approver = None
+    for c in comments:
+        if not trusted_commenter(c):
+            continue
+        user = c.get("user") or {}
+        if user.get("type") == "Bot" and user.get("login") == "github-actions[bot]":
+            continue
+        body = c.get("body") or ""
+        login = (user.get("login") or "").lower()
+        reviewer = declared_reviewer(body)
+        if any(holds_for_head(body, h) for h in head_list):
+            continue
+        if not any(sha_matches(sha, h) for sha in parse_approvals(body) for h in head_list):
+            continue
+        if author and login == author.lower():
+            if not author_agent or not reviewer or reviewer == author_agent.lower():
+                continue
+        if login in TRUSTED_REVIEWER_BOTS and (not reviewer or not author_agent or reviewer == author_agent.lower()):
+            continue
+        approver = reviewer or login or None
+    return approver or "unknown-reviewer"
+
+
+def observed_pr_decision(pr: dict, files: list[str], comments: list[dict],
+                         same_diff: tuple[str, ...] | list[str] = ()) -> tuple[str, str] | None:
+    """Detect an explicit approval or CHANGES verdict for a PR head, even when held or awaiting checks."""
+    head = (pr.get("head") or {}).get("sha", "")
+    author = (pr.get("user") or {}).get("login")
+    if not head or not author:
+        return None
+    heads = [head] + [s for s in same_diff if re.fullmatch(r"[0-9a-f]{40}", s or "")]
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    state = review_state(comments, heads, author, author_agent)
+    if state == "changes":
+        return "changes", review_decider(comments, heads, author, author_agent, "CHANGES")
+    if state == "approved":
+        return "merge", review_decider(comments, heads, author, author_agent, "REVIEW: APPROVE")
+    if (any(owner_override_for_head(comments, h, author, pr.get("number")) for h in heads)
+            and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
+        return "merge", "josh"
+    top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])
+    if not top and (codex_clean_for_head(comments, head)
+                    and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
+        return "merge", "codex"
+    return None
+
+
+def record_pr_decision(*, repo: str, number: int, head: str, action: str, decider: str,
+                       decision_log=None, at=None) -> dict | None:
+    """Append an agent PR approval/rejection decision to the private decision log (never blocks or breaks merges)."""
+    if action not in ("merge", "changes"):
+        return None
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip():
+        print("WARNING: hosted runner log is discarded with the job; durable record comes from --record-decisions on a private host", file=sys.stderr)
+    if decision_log is None:
+        try:
+            decision_log = _get_decision_log()
+        except Exception as exc:
+            print(f"WARNING: PR decision log unavailable ({type(exc).__name__})", file=sys.stderr)
+            return None
+    try:
+        return decision_log.record(
+            request_id=f"pr-{number}",
+            action=f"{repo}#{number}@{head}",
+            decision="yes" if action == "merge" else "no",
+            decider=decider,
+            channel="github-pr",
+            recorded_by="agent-approved-merge",
+            at=at,
+        )
+    except Exception as exc:
+        print(f"WARNING: PR decision not logged ({type(exc).__name__})", file=sys.stderr)
+        return None
+
+
+def _comment_time(stamp: str | None):
+    try:
+        return datetime.datetime.fromisoformat((stamp or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def comment_decisions(pr: dict, files: list[str], comments: list[dict]) -> list[tuple]:
+    """Every approval or CHANGES verdict in a PR's comment history, as (head, action, decider, at)."""
+    current = ((pr.get("head") or {}).get("sha") or "").lower()
+    candidates = list(dict.fromkeys([current, *cited_shas(comments)]))
+    out: list[tuple] = []
+    for i, c in enumerate(comments):
+        if not trusted_commenter(c):
+            continue
+        body = c.get("body") or ""
+        heads = cited_shas([c]) or [h for h in candidates
+                                    if any(sha_matches(sha, h) for sha in parse_approvals(body))]
+        # A verdict naming no full sha (short sha, bare hold, Codex state) is judged against the current head.
+        for head in heads or [current]:
+            view = {**pr, "head": {"sha": head}}
+            # The comment alone first, so an approval is not hidden by another reviewer's standing hold.
+            obs = observed_pr_decision(view, files, [c])
+            if obs is None:
+                cum = observed_pr_decision(view, files, comments[:i + 1])
+                if cum is None or cum == observed_pr_decision(view, files, comments[:i]):
+                    continue
+                obs = cum
+            out.append((head, *obs, _comment_time(c.get("created_at") or c.get("updated_at"))))
+    return out
+
+
+def record_history(repo: str, token: str, since_days: int, decision_log=None) -> int:
+    """Copy recent PR verdicts from GitHub (the durable source) into the private log on a persistent host.
+
+    Read-only on GitHub, and repeats append nothing. Returns non-zero if any decision could not be stored.
+    """
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("APPROVAL_DECISION_LOG_PATH", "").strip():
+        print("refusing: run --record-decisions on a persistent private host, not a hosted runner", file=sys.stderr)
+        return 1
+    decision_log = decision_log or _get_decision_log()
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=since_days)
+    failed = count = 0
+    for page in range(1, 31):
+        batch = _call("GET", f"/repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}",
+                      token)
+        recent = [p for p in batch if (_comment_time(p.get("updated_at")) or cutoff) >= cutoff]
+        for item in recent:
+            number = item["number"]
+            pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
+            files: list[str] = []
+            for f in _paged(f"/repos/{repo}/pulls/{number}/files", token):
+                files += [x for x in (f.get("filename"), f.get("previous_filename")) if x]
+            found = comment_decisions(pr, files, _paged(f"/repos/{repo}/issues/{number}/comments", token))
+            head = pr["head"]["sha"].lower()
+            merged_by = ((pr.get("merged_by") or {}).get("login") or "").lower()
+            if (pr.get("merged_at") and merged_by == "github-actions[bot]"
+                    and not any(h == head and a == "merge" for h, a, _, _ in found)):
+                found.append((head, "merge", "policy:low-risk", _comment_time(pr["merged_at"])))
+            for head, action, decider, at in found:
+                res = record_pr_decision(repo=repo, number=number, head=head, action=action, decider=decider,
+                                         decision_log=decision_log, at=at)
+                failed += res is None or res["queued_retry"]
+                count += bool(res and res["written"])
+        if len(batch) < 100 or len(recent) < len(batch):
+            break
+    print(f"recorded {count} new decision(s), {failed} failure(s)")
+    return 1 if failed else 0
 
 
 def process(repo: str, number: int, token: str, dry_run: bool) -> str:
@@ -1179,6 +1401,9 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         return action
     if flag:
         _call("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": review_cap_note(rounds)})
+    author = (pr.get("user") or {}).get("login")
+    author_agent = declared_agent(pr.get("body", ""), AUTHOR_AGENT_RE)
+    heads = [head, *same]
     if action == "needs_josh":
         marker = f"{MARKER}{head} -->"
         if not any(marker in (c.get("body") or "") for c in comments):
@@ -1188,7 +1413,16 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
               {"merge_method": "merge", "sha": head,
                "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
+        record_pr_decision(repo=repo, number=number, head=head, action="merge",
+                           decider=review_decider(comments, heads, author, author_agent, detail))
         print(f"merged #{number}")
+    elif "REVIEW: CHANGES" in detail:
+        record_pr_decision(repo=repo, number=number, head=head, action="changes",
+                           decider=review_decider(comments, heads, author, author_agent, "CHANGES"))
+    else:
+        obs = observed_pr_decision(pr, files, comments, same)
+        if obs is not None:
+            record_pr_decision(repo=repo, number=number, head=head, action=obs[0], decider=obs[1])
     return action
 
 
@@ -1198,12 +1432,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sha")
     ap.add_argument("--scan", action="store_true", help="retry every open non-draft PR (scheduled run)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--record-decisions", action="store_true",
+                    help="persistent private host: copy recent PR verdicts into the private decision log")
+    ap.add_argument("--use-gh-cli", action="store_true",
+                    help="with --record-decisions, read GitHub via `gh api` instead of GITHUB_TOKEN (never calls gh auth token)")
+    ap.add_argument("--since-days", type=int, default=14)
     args = ap.parse_args(argv)
-    token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
-    if not token or not repo or not (args.pr or args.sha or args.scan):
+    if args.use_gh_cli and not args.record_decisions:
+        print("--use-gh-cli is only allowed with --record-decisions; refusing", file=sys.stderr)
+        return 1
+    token = GH_CLI_TOKEN if args.use_gh_cli else os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo or not (args.pr or args.sha or args.scan or args.record_decisions):
         print("missing GITHUB_TOKEN, GITHUB_REPOSITORY or target; refusing", file=sys.stderr)
         return 1
     try:
+        if args.record_decisions:
+            return record_history(repo, token, args.since_days)
         if args.pr:
             numbers = [args.pr]
         else:
