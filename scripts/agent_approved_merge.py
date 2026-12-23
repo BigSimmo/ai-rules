@@ -1236,7 +1236,7 @@ def observed_pr_decision(pr: dict, files: list[str], comments: list[dict],
         return "changes", review_decider(comments, heads, author, author_agent, "CHANGES")
     if state == "approved":
         return "merge", review_decider(comments, heads, author, author_agent, "REVIEW: APPROVE")
-    if (any(owner_override_for_head(comments, h, author) for h in heads)
+    if (any(owner_override_for_head(comments, h, author, pr.get("number")) for h in heads)
             and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
         return "merge", "josh"
     top = top_risk_paths(files) or (["RISK: top declared"] if declared_top_risk(pr.get("body", ""), comments) else [])

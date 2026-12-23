@@ -647,7 +647,7 @@ class DecisionLogTests(unittest.TestCase):
 
         # Combined verdict (owner override + self-review) uses the comment that completed the verdict, not a later chat note.
         combined = [
-            msg(f'OWNER-OVERRIDE: {head}\nJOSH-WORDS: "approve merge" (2026-12-22 19:00 AWST)', "2026-12-22T01:00:00Z"),
+            msg(f'OWNER-OVERRIDE: {head}\nJOSH-WORDS: "override the review on PR 42" (2026-12-22 19:00 AWST)', "2026-12-22T01:00:00Z"),
             msg(f"SELF-REVIEW: PASS {head}\nREVIEWER: alpha", "2026-12-22T02:00:00Z"),
             msg("Nice, ready to go.", "2026-12-22T04:00:00Z"),
         ]
