@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "924cad6a87f19528723feac1f4a64720480707beec7f04f2a71cdcd8da8ef4b7",
+    "sha256": "0dcfb9e8b407ea8e531d382fa4742f244cc4bd87a3e773091b25764d8790287d",
     "core_sha256": "8fb8b3289145935ef6a73fad08f330f3fa6300a3ffcf71e05ae5579d0ac36afa",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "15d1c9bf8bc12aac590356f6e499e9043220075edcfe7e9b55ae05394b21c4ba",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "924cad6a87f19528723feac1f4a64720480707beec7f04f2a71cdcd8da8ef4b7"
+      "sha256": "0dcfb9e8b407ea8e531d382fa4742f244cc4bd87a3e773091b25764d8790287d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -566,7 +566,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "1f0f3e8e5012d8eb6e7e7a6c55ed724094546048ff8abb0a77f00804d398861b"
+      "sha256": "df48269c0a0ad92734c8f35a52dfc3e39e3aeb9d6ea45c65d99fcae2539bd3cd"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
@@ -1507,13 +1507,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-23T12:39:04Z",
-    "reviewed": "Colab wording matched to Josh's 23 Dec 2026 18:02 AWST rule (patient-named docs held and listed, false alarm releases; no per-run yes otherwise); core line 4, detail Colab lines, core-facts and clinical-rag-keys regenerated; public/cloud sections have no Colab text, so the public projection needs no change. Drafted by Claude, pending Josh's merge approval",
+    "utc": "2026-12-23T12:52:20Z",
+    "reviewed": "Main merged into #829: Colab wording matched to Josh's 23 Dec 2026 18:02 AWST rule (patient-named docs held and listed, false alarm releases; no per-run yes otherwise) kept, main's chat-preferences Colab flag kept; generated core, detail, core-facts and clinical-rag-keys match the master; public projection text unchanged. Independent Claude review",
     "recorded_changes": [
-      "source_master.sha256: 80c4caaca023 -> 924cad6a87f1",
+      "source_master.sha256: ca9ed53ae4ba -> 0dcfb9e8b407",
       "source_master.core_sha256: 94a458fca853 -> 8fb8b3289145",
       "source_master.detail_sha256: e9a505442221 -> 15d1c9bf8bc1",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 80c4caaca023 -> 924cad6a87f1",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: ca9ed53ae4ba -> 0dcfb9e8b407",
       "C:\\Users\\joshs\\ai-rules\\core.md: 94a458fca853 -> 8fb8b3289145",
       "C:\\Users\\joshs\\ai-rules\\working-rules.md: e9a505442221 -> 15d1c9bf8bc1",
       "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: ee0fe4e54cac -> ea3bc47aab39",

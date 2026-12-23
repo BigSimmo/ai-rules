@@ -531,6 +531,20 @@
       "known_previous_sha256": [
         "fbb5555ca95e0dd8e32f8ac1952800a7902df0f95047f1a662e499bb92baf91a"
       ]
+    },
+    {
+      "name": "cloud-gpu",
+      "source": "skills/cloud-gpu/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/cloud-gpu/SKILL.md",
+        ".claude/skills/cloud-gpu/SKILL.md",
+        ".gemini/config/skills/cloud-gpu/SKILL.md",
+        ".grok/skills/cloud-gpu/SKILL.md",
+        "AppData/Local/hermes/skills/josh-ops/cloud-gpu/SKILL.md",
+        "hermes-cloud-mirror/skills/cloud-gpu/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }

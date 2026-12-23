@@ -51,7 +51,7 @@ Josh asked (23 Dec 2026) that every agent gets the benefit of prompt caching "ac
 ### Others
 - xAI (Grok): automatic. Send one per conversation: `prompt_cache_key` in the body or the `x-grok-conv-id` header. They do the same job, and the key wins if both are sent.
 - DeepSeek, Moonshot: automatic.
-- MiniMax: its own API caches prefixes automatically. Its Anthropic-compatible endpoint uses explicit `cache_control` markers with paid writes (documented for the M2.x models). Whether M3 follows the same pattern was not confirmed on 23 Dec 2026, so keep markers on the Anthropic-compatible route.
+- MiniMax: caching is automatic on both its own API and its Anthropic-compatible `/anthropic` endpoint, with no markers needed and only a cache-read price listed (M3 included, checked 23 Dec 2026). The docs don't say whether existing `cache_control` markers are honoured or ignored, so leave any that are already there.
 
 ## Where the agents stand (23 Dec 2026 check)
 
