@@ -512,7 +512,9 @@
         "99d179fea3557aff5825033cfdd6bf8dd8321fe16884571f537b5adc8c64ab40",
         "d18bf25e126674420a1b7c93bde6814c2c3f54178c0803486e1dd7991420ace6",
         "edcea2dedfbb46769f57195830c50da944e4fb19c1ddeb9258e0cf26a6610202",
-        "38ecccf2bdb1982f0f80fa7c6925c5653acfc8d67b7786d0a313ac5b7e2b006d"
+        "38ecccf2bdb1982f0f80fa7c6925c5653acfc8d67b7786d0a313ac5b7e2b006d",
+        "d9a69daf504a02abdedd2ffd1910735720e37a508ca73ab2fac151a10c2d6efd",
+        "c68c51108768cff62e070d761ba4fc06e051fc1b3f334edb1df7baea071080a2"
       ]
     },
     {
@@ -529,7 +531,9 @@
         "hermes-cloud-mirror/skills/colab-offload/SKILL.md"
       ],
       "known_previous_sha256": [
-        "fbb5555ca95e0dd8e32f8ac1952800a7902df0f95047f1a662e499bb92baf91a"
+        "fbb5555ca95e0dd8e32f8ac1952800a7902df0f95047f1a662e499bb92baf91a",
+        "3ab588b9ea992e7cbdc19ee17f0c0ab4f3623182f0ab974381ef951c8509142d",
+        "3ddf602989a3420bb964af6ff0bcbc0aad89cca2fe3a345f0291bdcde5fd5281"
       ]
     },
     {
@@ -539,12 +543,15 @@
       "targets": [
         ".agents/skills/cloud-gpu/SKILL.md",
         ".claude/skills/cloud-gpu/SKILL.md",
+        ".codex/skills/cloud-gpu/SKILL.md",
         ".gemini/config/skills/cloud-gpu/SKILL.md",
         ".grok/skills/cloud-gpu/SKILL.md",
         "AppData/Local/hermes/skills/josh-ops/cloud-gpu/SKILL.md",
         "hermes-cloud-mirror/skills/cloud-gpu/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "c5747f4625f5d3b67596d85c3b1a81e401c70a79bd4c0c1995b06597206dff3f"
+      ]
     }
   ]
 }

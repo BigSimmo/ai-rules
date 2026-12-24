@@ -1,22 +1,26 @@
 ---
 name: cloud-gpu
-description: "Run $0-idle Google Cloud Run L4 GPUs (3 Singapore slots) or Colab Enterprise on 'turn cloud GPU on' / 'use cloud GPU'."
+description: "On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-23 antigravity: verified gpu-runner-l4 PyTorch CUDA on asia-southeast1 L4 and sync_delivery"
+  version: "1.1.0"
+  last-verified: "2026-12-24 antigravity: added 'start Cloud GPU' trigger, usual-Colab-first queue order, and Colab Enterprise launch/stop modes"
 ---
 
 # Cloud GPU (Google Cloud Run L4 + Colab Enterprise)
 
-Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ slots are denied or full, flag this lane to Josh in a line instead of starting a run.
+Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ slots are denied or full **without** one of those trigger phrases, flag this lane to Josh in a line instead of starting a paid run.
+
+## Queue Order (Usual Colab Pro+ First, Then Cloud GPU)
+1. **Queue the first GPU job on usual consumer Colab Pro+ first** (`$0` GCP spend): check `colab_status` / `colab usage` (also shown by `cloud-gpu -Mode status`). If no usual Colab Pro+ GPU job is already running or queued, start/queue the **first** job there via `colab-headless` MCP or `colab.cmd` (cascade `L4 -> G4 -> A100 -> H100 -> T4`, see `colab-operator`).
+2. **Route any more / overflow jobs to guaranteed Cloud GPU (`cloud-gpu`):** send **any additional concurrent GPU jobs (2nd+)** — or any job refused, 503'd, or full on consumer Colab Pro+ — straight to the guaranteed Cloud GPU lane below.
 
 ## Primary Lane: Cloud Run L4 GPUs (Ready Now, $0 Idle)
 - **Project / Region / Job:** `gen-lang-client-0689052844` / `asia-southeast1` (Singapore) / `gpu-runner-l4`.
 - **Hardware & Quota:** `3` concurrent **NVIDIA L4 (24 GB VRAM)** slots auto-granted (`4 vCPU / 16 GiB RAM`, PyTorch CUDA image, max `30m` default timeout, auto-stops to `$0`).
 - **Commands:**
   ```powershell
-  # Check live Singapore L4 quota, recent runs, and Stoicable Colab Enterprise status ($0)
+  # Check usual Colab Pro+ usage, Singapore L4 quota, recent runs, and Colab Enterprise status ($0)
   cloud-gpu -Mode status
 
   # Quick GPU + PyTorch CUDA check (exits straight back to $0)
@@ -34,7 +38,15 @@ Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"turn cloud GPU on"`, `"
 - Pre-built `$0` runtime templates with `30m` idle auto-shutdown:
   - `singapore-l4-colab` (`asia-southeast1`, `g2-standard-4`, `NVIDIA_L4` x1)
   - `sydney-t4-colab` (`australia-southeast1`, `n1-standard-4`, `NVIDIA_TESLA_T4` x1)
-- Usable once `GPUS_ALL_REGIONS >= 1` (check via `cloud-gpu -Mode status`).
+- Usable once `GPUS_ALL_REGIONS >= 1` (check via `cloud-gpu -Mode status`):
+  ```powershell
+  # Start/create a Colab Enterprise runtime (exits safely with guidance if quota is still 0)
+  cloud-gpu -Mode colab-start -Template singapore-l4-colab
+
+  # Stop any running Colab Enterprise runtimes (keeps templates intact)
+  cloud-gpu -Mode colab-stop
+  ```
+- While `GPUS_ALL_REGIONS` is `0`, `cloud-gpu -Mode colab-start` exits without creating a VM or spending credits — fall back immediately to Primary Lane Cloud Run L4 (`cloud-gpu -Mode py|shell`).
 
 ## Hard Rules
 - **Never create or start a paid Compute Engine VM.** Use `$0`-idle Cloud Run GPU jobs (or Colab Enterprise templates once quota is approved).
