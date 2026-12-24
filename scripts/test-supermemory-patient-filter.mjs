@@ -584,20 +584,22 @@ test('ordinary numbers away from identifier labels are kept', () => {
   assert.equal(maskCaptureText('name,mrn,port\nJane,1234567,8742'), 'name,mrn,port\nJane,[patient details removed],8742');
 });
 
-// Under a second, with up to three more goes for a busy machine.
+// A guard against text whose cost explodes with its length, not a speed target. The slowest GitHub machine takes about a
+// second for the largest case here, so the limit leaves room for it; up to three more goes for a busy machine.
+const LIMIT_MS = 2500;
 function inTime(name, fn) {
   let ms = Infinity;
   let out;
-  for (let i = 0; i < 4 && ms >= 1000; i += 1) {
+  for (let i = 0; i < 4 && ms >= LIMIT_MS; i += 1) {
     const t = performance.now();
     out = fn();
     ms = Math.min(ms, performance.now() - t);
   }
-  assert.ok(ms < 1000, `${name} took ${ms} ms`);
+  assert.ok(ms < LIMIT_MS, `${name} took ${ms} ms`);
   return out;
 }
 
-test('a ~1 MB capture is masked in well under a second', () => {
+test('a ~1 MB capture is masked within the time limit', () => {
   const line = 'Fixed the deploy script on port 8742 for PR 326 (commit 50f8cf4); MRN 1234567 | mrn: ["7654321"] dob\n';
   const big = line.repeat(Math.ceil(1e6 / line.length));
   const out = inTime('capture', () => maskCaptureText(big));
@@ -620,7 +622,7 @@ test('a ~1 MB capture is masked in well under a second', () => {
 });
 
 // This file runs in strict mode, the only mode that looks doses up in the original text.
-test('a long note full of doses is masked in well under a second', () => {
+test('a long note full of doses is masked within the time limit', () => {
   for (const row of [
     () => 'Jane Citizen MRN 1234567 5-10 mg nocte then lorazepam 1-2 mg',
     (i) => `Jane Citizen MRN 1234567 5-${10 + i} mg nocte`,
