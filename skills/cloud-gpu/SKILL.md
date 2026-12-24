@@ -4,7 +4,7 @@ description: "On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual C
 metadata:
   owner: ai-rules
   version: "1.2.0"
-  last-verified: "2026-12-24 antigravity: added 'start Cloud GPU' trigger, usual-Colab-first queue order, and Colab Enterprise launch/stop modes"
+  last-verified: "2026-12-24 claude: credit rule from Josh, 24 Dec 20:26 AWST; pc bridge checked by antigravity"
 ---
 
 # Cloud GPU (Google Cloud Run L4 + Colab Enterprise)
@@ -47,6 +47,18 @@ Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"tu
   cloud-gpu -Mode colab-stop
   ```
 - While `GPUS_ALL_REGIONS` is `0`, `cloud-gpu -Mode colab-start` exits without creating a VM or spending credits — fall back immediately to Primary Lane Cloud Run L4 (`cloud-gpu -Mode py|shell`).
+
+## Cloud Agents (Hermes Cloud / OpenClaw Cloud)
+`cloud-gpu` runs on Josh's Windows PC (`cloud-gpu.cmd`), not on the cloud host itself. When the PC is awake/online, invoke it over the PC SSH bridge (same `pc` helper as `colab-operator`; `/opt/data/bin/pc` if not on `PATH`):
+```bash
+# Check status ($0; allow ~2 min for Colab + gcloud checks)
+pc 'cloud-gpu -Mode status'
+
+# Run a PC-local script on Cloud Run L4 (credit confirmed first, or Josh's yes to the price)
+pc 'cloud-gpu -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
+```
+- Verified 24 Dec 2026 from Hermes Cloud (`cloudflare` then `tailscale` route order).
+- If the PC is offline or the bridge cannot open a route, report that plainly — do not claim a GPU run started or succeeded.
 
 ## Hard Rules
 - **Never create or start a paid Compute Engine VM.** Use `$0`-idle Cloud Run GPU jobs (or Colab Enterprise templates once quota is approved).
