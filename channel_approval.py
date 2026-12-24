@@ -59,6 +59,8 @@ JOINING_WORDS = frozenset("""and to for on of in with at from""".split())
 ARTICLES = frozenset("""a an the my our""".split())
 PLAIN_THINGS = frozenset("""service server worker app bot job task container program file files folder bucket database
 project repo command script message email mail reply""".split())
+# Of those, the ones that are also steps: "reply" is only half of "reply-file".
+ALSO_VERBS = frozenset("""file message email mail reply""".split())
 NO_WORDS = frozenset("""no nope nah not dont wont cant cannot didnt doesnt shouldnt never stop wait hold hang cancel
 decline reject refuse later maybe unsure undo abort nothing none neither nor avoid skip keep leave retain preserve except
 without instead forget ignore disregard scrap disagree disapprove nevermind nvm wrong revoke withdraw isnt arent wasnt werent
@@ -259,30 +261,50 @@ def _said(text: str) -> str:
     return " ".join(out)
 
 
+def _names_other_than_whole(line: str, target: str, steps: set[str]) -> bool:
+    """He uses the target's words, but not as its whole name (already "@" in `line`), every name of a list, or "the service"."""
+    refs, rest, _ = _pr_refs(target)
+    things = {w for w in ar._norm(rest).split() if w not in JOINING_WORDS and w != "prref"} - steps
+    if not things & set(line.split()):
+        return False
+    if refs:
+        return True   # "deploy web" answering an ask about a PR and web
+    names = [ar._norm(x) for x in re.split(r"[,;&+|\n]|\band\b", rest) if ar._norm(x)]
+    if len(names) > 1:
+        left = line
+        for x in sorted(names, key=len, reverse=True):   # "api-2" before "api"
+            if f" {x} " not in left:
+                return True
+            left = _swap(left, x, "@")
+        return bool(things & set(left.split()))
+    # Only a plain "the service" still means the whole of test-service-x.
+    plain = re.findall(rf"(?<= )(?:the|this|that) ({'|'.join(sorted(PLAIN_THINGS))})(?= )", line)
+    return bool(re.search(r"[/:\s]", target.strip())) or len(things & PLAIN_THINGS) > 1 or not things & set(line.split()) <= set(plain)
+
+
 def _part_only(line: str, name: str, target: str, step: str, steps: set[str]) -> bool:
     """He names a part of the ask, or its opposite: "yes, just restart web" answering "restart web, worker"."""
-    said = set(line.split())
-    named = [w for w in ar._norm(step).split() if w not in JOINING_WORDS]
-    if any(a in ar._norm(step).split() and b in said - steps for x, y in OPPOSITE_WORDS for a, b in ((x, y), (y, x))):
+    said, words = set(line.split()), ar._norm(step).split()
+    if any(a in words and b in said - steps for x, y in OPPOSITE_WORDS for a, b in ((x, y), (y, x))):
         return True
-    refs, rest, _ = _pr_refs(target)
-    things = {w for w in ar._norm(rest).split() if w not in JOINING_WORDS and w != "prref"}
-    if refs and things & said - steps:
-        return True   # "deploy web" answering an ask about a PR and web
-    if not refs and things & said - steps and not things <= said:
-        # He used some of its words. Only a plain "the service" still means the whole of test-service-x.
-        several = bool(re.search(r"[,;&+/\s]", target.strip())) or len(things & PLAIN_THINGS) > 1
-        plain = re.findall(rf"(?<= )(?:the|this|that) (?={'|'.join(sorted(PLAIN_THINGS))})(\S+)", line)
-        if several or things & said - steps - PLAIN_THINGS or not things & said - steps <= set(plain):
-            return True
-    # "stop it" answering "stop-and-delete": every word of the step, or none of them.
+    if _names_other_than_whole(line, target, steps):
+        return True
+    # The step's words in the step's order: "merge live into main" is not "merge main into live".
+    at = [min(k for k, w in enumerate(line.split()) if w in _forms(x)) for x in dict.fromkeys(words) if _forms(x) & said]
+    if at != sorted(at):
+        return True
+    # "stop it" answering "stop-and-delete": every word of the step, or none of them. "Send it" still answers "send-email".
+    named = [w for w in words if w not in JOINING_WORDS]
     missed = [w for w in named if not _forms(w) & said]
-    return len(missed) < len(named) and any(w not in PLAIN_THINGS | PR_WORDS | set(name.split()) for w in missed)
+    if not missed or len(missed) == len(named):
+        return False
+    two_steps = "and" in words or bool(re.search(r"[,;&+|/]", step)) or named[0] in ALSO_VERBS or named[0] in missed
+    return any(two_steps or w not in PLAIN_THINGS | PR_WORDS for w in missed if w not in name.split() or two_steps)
 
 
 def really_says_no(text: str, target: str = "", step: str = "") -> bool:
     """For the decision log: his no, and not a reply that only says he is unsure or asks something."""
-    text = (text or "")[:MAX_REPLY]
+    text = POLITE_NO_RE.sub(" ", text[:MAX_REPLY] if isinstance(text, str) else "")
     said = ar._norm(text)
     if re.match(r"(?:no|nope|nah|stop|cancel|don t|dont|do not)\b(?! (?:idea|know|think|understand)\b)", said):
         return True   # "no, maybe later"
@@ -387,7 +409,8 @@ def _all_prs(text: str, target: str) -> bool:
     mixed = bool(set(ar._norm(rest).split()) - {"prref"} - JOINING_WORDS)
     if len(asked) == 1 and not mixed:
         return True   # a different number is refused by _explicit_target_conflict
-    if re.search(r"\d", left) or set(ar._norm(left).split()) & PR_WORDS or (said and mixed):
+    repos = {w for owner, repo, _ in asked for w in ar._norm(f"{owner or ''} {repo or ''}").split()}   # "merge psychsift", one of two
+    if re.search(r"\d", left) or set(ar._norm(left).split()) & (PR_WORDS | repos - JOINING_WORDS) or (said and mixed):
         return False
     return not said or all(any(n == s_n and s_r in (None, repo) and s_o in (None, owner) for s_o, s_r, s_n in said) for owner, repo, n in asked)
 
@@ -412,7 +435,10 @@ def _yes(text: str, target: str = "", step: str = "", question: str = "", hard: 
 
 
 def _command_words(command: str) -> tuple[set[str], set[str]]:
-    """(verbs, things) he may use for a shown command: fixed words, and those of them the command starts with (Restart-Service)."""
+    """(verbs, things) he may use for a shown command: fixed words, and those of them the command starts with (Restart-Service).
+    A command that does more than one thing, or to more than one, takes only the fixed words."""
+    if re.search(r"[;&|\n(){}`]", command.strip()) or "," in re.sub(r"\s#.*", "", command):   # a comment's comma is no list
+        return {"run", "running"}, {"command"}
     start = set(ar._norm(command).split()[:2])
     return {"run", "running"} | (start & COMMAND_VERBS), {"command"} | (start & PLAIN_THINGS)
 
@@ -432,6 +458,8 @@ def _names_every_disk(text: str, command: str) -> bool:
     """He names no disk at all, or exactly the ones the command touches, each as the kind of thing it is there. A command whose
     disks can't all be read off it ("-Number 1,2", a variable, a pipe) takes only the wording that names none."""
     his = _disk_ids(text)
+    if any(re.search(rf"\b{x}s?\b", text) and not re.search(x, COMMENT_RE.sub(" ", command), re.I) for x in ("partition", "volume")):
+        return False
     if not his and not re.search(r"\d|\b[b-hj-z]\b", text):
         return True
     if re.search(r"\d|\b[b-hj-z]\b", re.sub(_DISK_ID, " ", text)):
@@ -444,8 +472,11 @@ def _names_every_disk(text: str, command: str) -> bool:
         return False
     if set(re.findall(r"\d+", seen)) != {v for _, v in theirs if v.isdigit()}:
         return False
+    # "Clear-Disk -Number 1" is disk 1, never partition 1.
+    numbered = {"number"} | ({"disk", "drive"} if "-disk" in seen else set()) | {x for x in ("partition", "volume") if f"-{x}" in seen}
+
     def fits(a: tuple[str, str], b: tuple[str, str]) -> bool:
-        return a[1] == b[1] and (a[0] == b[0] or b[0] == "number")
+        return a[1] == b[1] and (a[0] == b[0] or b[0] == "number" and a[0] in numbered)
     return all(any(fits(h, t) for t in theirs) for h in his) and all(any(fits(h, t) for h in his) for t in theirs)
 
 
