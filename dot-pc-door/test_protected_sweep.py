@@ -1,9 +1,11 @@
 """Offline tests for protected_sweep.py: made-up folders, and a stand-in for icacls."""
 import contextlib
+import ctypes
 import io
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import struct
 import subprocess
@@ -15,6 +17,7 @@ from unittest import mock
 import protected_sweep as ps
 
 SID = "S-1-5-21-1-2-3-1001"
+JOSH = "S-1-5-21-1-2-3-1000"
 
 
 class SweepTests(unittest.TestCase):
@@ -28,6 +31,7 @@ class SweepTests(unittest.TestCase):
             folder.mkdir()
         self.beat = self.root / "beat"
         self.calls, self.refuse, self.now = [], set(), 1_000_000.0
+        self.owner, self.locks = {}, {}  # stand-ins for what Windows holds: path to owner, path to Deny
 
     def make(self, base, *paths):
         for rel in paths:
@@ -40,15 +44,27 @@ class SweepTests(unittest.TestCase):
 
     def icacls(self, args):
         self.calls.append(args)
-        return args[0] not in self.refuse
+        if args[0] in self.refuse:
+            return False
+        if args[1] == "/setowner":
+            self.owner[args[0]] = args[2].lstrip("*")
+        elif args[1] == "/deny":
+            self.locks[args[0]] = "(D;OICI;FA;;;" if "(OI)(CI)" in args[2] else "(D;;FA;;;"
+        else:
+            self.locks.pop(args[0], None)
+        return True
+
+    def security(self, path):
+        lock = self.locks.get(path)
+        return f"O:{self.owner.get(path, JOSH)}D:AI{lock + SID + ')' if lock else ''}(A;ID;FA;;;SY)"
 
     def sweep(self):
         self.calls = []
         return ps.sweep([str(self.docs), str(self.work)], [str(self.work)], [str(self.drive)], SID, self.state, self.beat,
-                        run=self.icacls, now=lambda: self.now)
+                        run=self.icacls, now=lambda: self.now, read=self.security)
 
     def denied(self):
-        return sorted(os.path.relpath(args[0], self.root).replace(os.sep, "/") for args in self.calls)
+        return sorted(os.path.relpath(args[0], self.root).replace(os.sep, "/") for args in self.calls if args[1] == "/deny")
 
     def test_locks_private_names_at_any_depth_and_nothing_else(self):
         self.make(self.docs, "a/b/c/d/e/Clinic letters/x/y.txt", "a/b/c/d/Vault/", "a/b/c/d/e/key.pem", "a/ok/notes.txt", "a/Passwords.xlsx")
@@ -133,11 +149,11 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(self.denied(), ["Worktrees/app/libs/vault/notes.csv", "Worktrees/app/more/vault/.git", "Worktrees/app/more/vault/notes.csv"])
 
     def test_a_private_checkout_opens_only_what_its_own_list_names(self):
-        self.make(self.work, "app/libs/vault/list.csv", "app/libs/vault/x", "Patients/list.csv", "Patients/x", "Patients/new/a.txt",
+        self.make(self.work, "app/libs/vault/list.csv", "app/libs/vault/x.py", "Patients/list.csv", "Patients/x.py", "Patients/new/a.txt",
                   "Patients/sub/b.py", "Patients/sub/c.csv", "Patients/node_modules/x/a.js")
         self.track("app", "libs/vault", mode=0o160000)
-        self.track("app/libs/vault", "x")
-        self.track("Patients", "x", "sub/b.py")
+        self.track("app/libs/vault", "x.py")
+        self.track("Patients", "x.py", "sub/b.py")
         self.sweep()
         self.assertEqual(self.denied(), ["Worktrees/Patients/list.csv", "Worktrees/Patients/new", "Worktrees/Patients/sub/c.csv",
                                          "Worktrees/app/libs/vault/list.csv"])
@@ -237,8 +253,55 @@ class SweepTests(unittest.TestCase):
         self.make(self.docs, "Vault/", "Clinic/")
         self.sweep()
         self.calls = []
-        self.assertEqual(ps.undo(SID, self.state, keep=[str(self.docs / "Clinic")], run=self.icacls), {"removed": 1, "failed": 0})
-        self.assertEqual(self.calls, [[str(self.docs / "Vault"), "/remove:d", f"*{SID}"]])
+        self.assertEqual(ps.undo(SID, self.state, keep=[str(self.docs / "Clinic")], run=self.icacls),
+                         {"removed": 1, "failed": 0, "not_found": 0})
+        self.assertEqual(self.calls, [[str(self.docs / "Vault"), "/remove:d", f"*{SID}", "/T", "/L"]])
+
+    def test_undo_finds_renamed_folders_and_survives_a_damaged_record(self):
+        self.make(self.docs, "Vault/", "Clinic/")
+        self.sweep()
+        (self.docs / "Vault").rename(self.docs / "Old vault")
+        find = lambda: ps.find_protected([str(self.docs)])[0]
+        self.calls = []
+        self.assertEqual(ps.undo(SID, self.state, run=self.icacls, find=find), {"removed": 2, "failed": 0, "not_found": 1})
+        self.assertIn(str(self.docs / "Old vault"), [args[0] for args in self.calls])
+        for damage in ("{broken", "[]", '{"x": 1}'):
+            (self.state / "denied.json").write_text(damage)
+            self.assertEqual(ps.undo(SID, self.state, run=self.icacls, find=find), {"removed": 2, "failed": 0, "not_found": 0})
+
+    def test_a_lock_that_was_taken_off_is_put_back_on_the_next_pass(self):
+        self.make(self.docs, "Vault/")
+        self.sweep()
+        vault = str(self.docs / "Vault")
+        for lock in (None, "(A;;FA;;;WD)(D;OICI;FA;;;", "(D;OICI;FR;;;", "(D;;FA;;;"):
+            self.locks[vault] = lock
+            self.assertTrue(self.sweep()["complete"], lock)
+            self.assertEqual(self.denied(), ["Documents/Vault"], lock)
+
+    def test_items_dot_owns_change_hands(self):
+        self.make(self.docs, "Vault/in/a.txt", "Vault/b.txt")
+        vault, inner = str(self.docs / "Vault"), str(self.docs / "Vault" / "in")
+        self.owner = {vault: SID, inner: SID}
+        self.assertTrue(self.sweep()["complete"])
+        self.assertEqual(self.owner, {vault: ps.ADMINISTRATORS, inner: ps.ADMINISTRATORS})
+        self.assertEqual(self.denied(), ["Documents/Vault", "Documents/Vault/in"])
+        self.owner[vault] = SID
+        self.sweep()
+        self.assertEqual(self.owner[vault], ps.ADMINISTRATORS)
+
+    def test_a_lock_windows_does_not_show_leaves_no_heartbeat(self):
+        self.make(self.docs, "Vault/")
+        self.security = lambda path: f"O:{JOSH}D:(A;;FA;;;SY)"
+        self.assertEqual(self.sweep()["not_locked"], 1)
+        self.assertFalse(self.beat.exists())
+
+    def test_git_tracking_never_opens_a_key_or_a_document(self):
+        self.make(self.work, "app/Patients/list.csv", "app/Patients/a.pdf", "app/Patients/a.py", "app/Patients/a.md", "app/.env", "app/id_rsa")
+        self.track("app", "Patients/list.csv", "Patients/list.csv/x", "Patients/a.pdf", "Patients/a.py", "Patients/a.md", ".env", "id_rsa")
+        self.sweep()
+        self.assertEqual(self.denied(), [f"Worktrees/app/{name}" for name in (".env", "Patients/a.pdf", "Patients/list.csv", "id_rsa")])
+        for name, closed in (("Patients/list.csv", True), ("Patients/a.pdf", True), (".env", True), ("Patients/a.py", False), ("Patients", False)):
+            self.assertEqual(ps.protected_names.protected_path(str(self.work / "app" / name), [str(self.work)]), closed, name)
 
     def test_damaged_record_is_kept_and_locks_are_reapplied(self):
         self.make(self.docs, "Vault/")
@@ -254,10 +317,84 @@ class SweepTests(unittest.TestCase):
         for sid, code in (("S-1-5-32-544", 2), ("", 2), (SID, 0)):
             record.write_text("\ufeff" + json.dumps({"account_sid": sid, "profile_folders": [str(self.docs)], "work_folders": []}), encoding="utf-8")
             out = io.StringIO()
-            with mock.patch.object(ps.subprocess, "run", return_value=mock.Mock(returncode=0)), contextlib.redirect_stdout(out), \
+            shown = f"O:{JOSH}D:(D;OICI;FA;;;{sid})"
+            with mock.patch.object(ps.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                    mock.patch.object(ps, "_security", return_value=shown), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(ps.main(args), code)
             self.assertNotIn("Patients", out.getvalue())
+
+
+@unittest.skipUnless(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
+                     "makes a Windows account, so it runs only on a throwaway GitHub machine")
+class RealWindowsTests(unittest.TestCase):
+    """The same sweep against real permissions, looked at through a real second account."""
+
+    def setUp(self):
+        self.name, password = "dot-sweep-test", secrets.token_urlsafe(12) + "aA1!"
+        subprocess.run(["net", "user", self.name, password, "/add"], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ["net", "user", self.name, "/delete"], capture_output=True)
+        self.sid = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-LocalUser {self.name}).SID.Value"],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        self.advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        self.token = ctypes.c_void_p()
+        self.assertTrue(self.advapi.LogonUserW(self.name, ".", password, 3, 0, ctypes.byref(self.token)), ctypes.get_last_error())
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="dot-sweep-", dir="C:\\"))
+        self.addCleanup(shutil.rmtree, "\\\\?\\" + str(self.root), ignore_errors=True)
+        self.work, self.state = self.root / "Work", self.root / "state"
+        self.work.mkdir()
+        self.state.mkdir()
+        self.assertTrue(ps._icacls([str(self.work), "/grant", f"*{self.sid}:(OI)(CI)M"]))
+
+    @contextlib.contextmanager
+    def as_dot(self):
+        self.assertTrue(self.advapi.ImpersonateLoggedOnUser(self.token))
+        try:
+            yield
+        finally:
+            self.advapi.RevertToSelf()
+
+    def reopen(self, path):
+        """Try what an owner may do: replace the permission list. 0 means it worked, 5 means refused."""
+        with self.as_dot():
+            return self.advapi.SetNamedSecurityInfoW(ctypes.c_wchar_p(str(path)), 1, 4, None, None, None, None)
+
+    def closed(self, path):
+        with self.as_dot():
+            try:
+                os.listdir(path) if os.path.isdir(path) else open(path).close()
+            except PermissionError:
+                return True
+            return False
+
+    def sweep(self):
+        return ps.sweep([str(self.work)], [], [], self.sid, self.state, self.root / "beat")
+
+    def test_a_real_account_is_shut_out_and_let_back_in(self):
+        vault, odd, plain = self.work / "Vault", "\\\\?\\" + str(self.work / "Patients."), self.work / "plain"
+        with self.as_dot():  # so the other account owns these
+            for folder in (vault, vault / "in", plain):
+                folder.mkdir()
+            (vault / "in" / "a.txt").write_text("made up")
+        (vault / "b.txt").write_text("made up")
+        (self.work / "key.pem").write_text("made up")
+        os.mkdir(odd)
+        items = (vault, vault / "in", vault / "in" / "a.txt", vault / "b.txt", self.work / "key.pem", odd)
+        self.assertFalse([str(path) for path in items if self.closed(path)])
+        self.assertEqual(self.reopen(plain), 0)  # shows that an owner can, so the refusals below mean something
+
+        self.assertTrue(self.sweep()["complete"], (self.state / "last-problems.json").read_text())
+        self.assertFalse([str(path) for path in items if not self.closed(path)])
+        self.assertEqual([self.reopen(path) for path in (vault, vault / "in", vault / "in" / "a.txt")], [5, 5, 5])
+        self.assertFalse(self.closed(plain))
+
+        self.assertTrue(ps._icacls([str(vault), "/remove:d", f"*{self.sid}"]))
+        self.assertFalse(self.closed(vault))
+        self.assertTrue(self.sweep()["complete"])
+        self.assertTrue(self.closed(vault))
+
+        self.assertEqual(ps.undo(self.sid, self.state)["failed"], 0)
+        self.assertFalse([str(path) for path in items if self.closed(path)])
 
 
 if __name__ == "__main__":

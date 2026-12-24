@@ -2,11 +2,12 @@
 
 The door's name check cannot see what a recursive command reads, so Windows itself has to refuse. The installer locks
 matching folders once; this finds the ones that are deeper, or made later, and adds the same Deny for dot-agent.
-It only ever adds a Deny for that one account. It never opens a file, and never changes anyone else's access.
+It only ever adds a Deny for that one account. It never opens a file, and never changes anyone else's access. An item
+that dot-agent owns is handed to Administrators first, because an owner can always rewrite the permissions.
 
 Code is left alone only when Git already tracks it, in a checkout inside one of Dot's work folders. A private folder
 dropped into a checkout is not tracked, so it is locked, and an empty `.git` folder earns nothing. In a tracked folder
-with a private name, every untracked item is locked too.
+with a private name, every untracked item is locked too, and so is any file that is not of a type code is made of.
 
 The heartbeat is written only after a complete sweep. If any part could not be read or locked, the heartbeat goes
 stale and the door stops running commands.
@@ -14,6 +15,7 @@ stale and the door stops running commands.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import pathlib
@@ -30,12 +32,13 @@ SKIP_AT_DRIVE_ROOT = {"windows", "users", "programdata", "program files", "progr
                       "system volume information", "recovery", "$winreagent", "config.msi"}
 SKIP_PACKAGES = {"node_modules", "site-packages"}  # installed code; its folder names mean nothing
 SKIP_IN_CHECKOUT = {".git", ".venv", "venv"}
-REAPPLY_S = 24 * 3600  # also repairs files moved into a locked folder, which keep their old permissions
+REAPPLY_S = 24 * 3600  # every lock is checked on each pass and applied again after a day
+ADMINISTRATORS = "S-1-5-32-544"
 
 
 def _long(path: str) -> str:
-    """Windows refuses paths over 260 characters unless they carry this prefix."""
-    if os.name != "nt" or len(path) < 240 or path.startswith("\\\\"):
+    """With this prefix Windows takes paths over 260 characters, and names that end in a dot or a space, as they are."""
+    if os.name != "nt" or path.startswith("\\\\"):
         return path
     return "\\\\?\\" + path
 
@@ -59,9 +62,10 @@ def find_protected(roots, work_roots=(), drive_roots=()):
     while stack:
         folder, code, named, own = stack.pop()
         norm = protected_names._norm(folder)
-        if norm in seen:
+        exact = os.path.normcase(folder)  # _norm drops a final dot or space, which can tell two folders apart
+        if exact in seen:
             continue
-        seen.add(norm)
+        seen.add(exact)
         try:
             with os.scandir(_long(folder)) as it:
                 entries = list(it)
@@ -95,7 +99,7 @@ def find_protected(roots, work_roots=(), drive_roots=()):
             private = by_name or named or (not is_dir and protected_names.key_file(name))
             rel = os.path.relpath(path, code[0]).replace(os.sep, "/").lower() if private and code else ""
             if rel:
-                private = rel not in code[1]
+                private = rel not in code[1] or not (is_dir or protected_names.project_file(name))
             elif private and is_dir and _new_checkout(path, work_roots):
                 private = not protected_names.tracked_paths(path)
             if private:
@@ -119,8 +123,78 @@ def _icacls(args: list[str]) -> bool:
         return False
 
 
-def deny(path: str, is_dir: bool, sid: str, run=_icacls) -> bool:
-    return run([_long(path), "/deny", f"*{sid}:(OI)(CI)F" if is_dir else f"*{sid}:F"])
+def _security(path: str) -> str:
+    """Owner and permission list of `path` as Windows writes them in text (SDDL)."""
+    advapi, kernel = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    descriptor, text = ctypes.c_void_p(), ctypes.c_wchar_p()
+    wanted = 0x1 | 0x4  # owner and DACL
+    code = advapi.GetNamedSecurityInfoW(ctypes.c_wchar_p(_long(path)), 1, wanted, None, None, None, None, ctypes.byref(descriptor))
+    if code:
+        raise ctypes.WinError(code)
+    try:
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, wanted, ctypes.byref(text), None):
+            raise ctypes.WinError()
+        try:
+            return text.value or ""
+        finally:
+            kernel.LocalFree(text)
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def _owned(sddl: str, sid: str) -> bool:
+    return sddl.startswith(f"O:{sid}D:")
+
+
+def _locked(sddl: str, is_dir: bool, sid: str) -> bool:
+    """True when the Deny is there, ahead of anything that allows access, and dot-agent is not the owner."""
+    if _owned(sddl, sid):
+        return False
+    for ace in re.findall(r"\(([^()]*)\)", sddl):
+        kind, flags, rights, _, _, who = (ace.split(";") + [""] * 6)[:6]
+        if kind != "D":
+            return False
+        if who == sid and rights in ("FA", "0x1f01ff") and flags == ("OICI" if is_dir else ""):
+            return True
+    return False
+
+
+def _owned_inside(folder: str, sid: str, read) -> list[tuple[str, bool]]:
+    """Items under `folder` that dot-agent owns. Raises OSError if any part cannot be read. Links are not followed."""
+    found, stack = [], [folder]
+    while stack:
+        with os.scandir(_long(stack[-1])) as it:
+            here, entries = stack.pop(), list(it)
+        for entry in entries:
+            path = os.path.join(here, entry.name)
+            try:
+                if _is_link(entry):
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                if _owned(read(path), sid):
+                    found.append((path, is_dir))
+            except FileNotFoundError:
+                continue
+            if is_dir:
+                stack.append(path)
+    return found
+
+
+def deny(path: str, is_dir: bool, sid: str, run, read) -> bool:
+    """Lock `path`, and hand over anything in it that dot-agent owns. True only if Windows then shows the lock."""
+    rule = lambda folder: f"*{sid}:(OI)(CI)F" if folder else f"*{sid}:F"
+    try:
+        if _owned(read(path), sid) and not run([_long(path), "/setowner", f"*{ADMINISTRATORS}"]):
+            return False
+        if not run([_long(path), "/deny", rule(is_dir)]):
+            return False
+        for item, folder in _owned_inside(path, sid, read) if is_dir else ():
+            if not (run([_long(item), "/setowner", f"*{ADMINISTRATORS}"]) and run([_long(item), "/deny", rule(folder)])):
+                return False
+        return _locked(read(path), is_dir, sid)
+    except OSError:
+        return False
 
 
 def _load(path: pathlib.Path) -> dict:
@@ -128,7 +202,9 @@ def _load(path: pathlib.Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict) or not all(isinstance(item, dict) for item in data.values()):
+        raise ValueError("not a record")
+    return data
 
 
 def _save(path: pathlib.Path, data) -> None:
@@ -137,15 +213,21 @@ def _save(path: pathlib.Path, data) -> None:
     os.replace(tmp, path)
 
 
-def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, heartbeat: pathlib.Path,
-          run=_icacls, now=time.time) -> dict:
-    """One pass. Returns counts only; the paths stay in state_dir, which Dot cannot read."""
-    record_path = state_dir / "denied.json"
+def _load_or_set_aside(path: pathlib.Path, now=time.time) -> tuple[dict, bool]:
+    """The record, and whether it was damaged. A damaged one is kept under another name."""
     try:
-        record = _load(record_path)
-    except ValueError:  # damaged: keep it for the undo, start again
-        os.replace(record_path, state_dir / f"denied.damaged-{int(now())}.json")
-        record = {}
+        return _load(path), False
+    except ValueError:
+        os.replace(path, path.with_name(f"denied.damaged-{int(now())}.json"))
+        return {}, True
+
+
+def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, heartbeat: pathlib.Path,
+          run=_icacls, now=time.time, read=None) -> dict:
+    """One pass. Returns counts only; the paths stay in state_dir, which Dot cannot read."""
+    read = read or _security
+    record_path = state_dir / "denied.json"
+    record, _ = _load_or_set_aside(record_path, now)
     matches, unreadable = find_protected(roots, work_roots, drive_roots)
     failed, added = [], 0
     for path, is_dir in matches:
@@ -158,11 +240,15 @@ def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, hea
             continue
         known = record.get(path)
         if known and known.get("id") == identity and 0 <= now() - known.get("at", 0) < REAPPLY_S:
-            continue
+            try:
+                if _locked(read(path), is_dir, sid):
+                    continue
+            except OSError:
+                pass  # apply it again; that reports the failure if it is still there
         # Recorded first, so a crash between the two still leaves an undo.
         record[path] = {"id": identity, "dir": is_dir, "at": 0}
         _save(record_path, record)
-        if deny(path, is_dir, sid, run):
+        if deny(path, is_dir, sid, run, read):
             record[path]["at"] = now()
             added += not known
         elif os.path.lexists(_long(path)):
@@ -176,20 +262,28 @@ def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, hea
             "unreadable": len(unreadable), "not_locked": len(failed)}
 
 
-def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls) -> dict:
-    """Take off the Denies this sweep added, except paths the installer also protects."""
-    record = _load(state_dir / "denied.json")
+def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: []) -> dict:
+    """Take off the Denies this sweep added, except paths the installer also protects.
+
+    `find` lists today's private folders. It is used when the record was ever damaged or a recorded path has gone, as a
+    renamed folder keeps its Deny. A path that is not found again is counted and stays in the record; ownership that was
+    handed to Administrators stays there."""
+    record, damaged = _load_or_set_aside(state_dir / "denied.json")
+    gone = {path: item for path, item in record.items() if not os.path.lexists(_long(path))}
+    if gone or damaged or list(state_dir.glob("denied.damaged-*.json")):
+        for path, is_dir in find():
+            record.setdefault(path, {"dir": is_dir})
     kept = {protected_names._norm(path) for path in keep}
     removed, left = 0, {}
     for path, item in record.items():
-        if protected_names._norm(path) in kept or not os.path.lexists(_long(path)):
+        if path in gone or protected_names._norm(path) in kept:
             continue
-        if run([_long(path), "/remove:d", f"*{sid}"]):
+        if run([_long(path), "/remove:d", f"*{sid}", *(["/T", "/L"] if item.get("dir") else [])]):
             removed += 1
         else:
             left[path] = item
-    _save(state_dir / "denied.json", left)
-    return {"removed": removed, "failed": len(left)}
+    _save(state_dir / "denied.json", {**gone, **left})
+    return {"removed": removed, "failed": len(left), "not_found": len(gone)}
 
 
 def main(argv=None) -> int:
@@ -206,12 +300,13 @@ def main(argv=None) -> int:
         print("no valid dot-agent account in the install record", file=sys.stderr)
         return 2
     listed = lambda key: [str(p) for p in (record.get(key) or []) if p]
+    roots = [*listed("profile_folders"), *listed("work_folders")]
     if args.undo:
-        result = undo(sid, args.state_dir, keep=listed("protected_paths"))
+        result = undo(sid, args.state_dir, keep=listed("protected_paths"),
+                      find=lambda: find_protected(roots, listed("work_folders"), args.drive)[0])
         ok = not result["failed"]
     else:
-        result = sweep([*listed("profile_folders"), *listed("work_folders")], listed("work_folders"), args.drive,
-                       sid, args.state_dir, args.heartbeat)
+        result = sweep(roots, listed("work_folders"), args.drive, sid, args.state_dir, args.heartbeat)
         ok = result["complete"]
     print(json.dumps(result))
     return 0 if ok else 1

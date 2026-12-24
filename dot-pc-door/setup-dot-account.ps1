@@ -258,6 +258,10 @@ function Test-DoorDenied([string]$Label, [string]$Path) {
 }
 
 # ---------------------------------------------------------------- Install
+function Get-SweepDrives {
+    Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.FileSystem -in @('NTFS', 'ReFS') } | ForEach-Object { $_.DeviceID }
+}
+
 function Install-Door {
     Assert-Admin
     $python = Resolve-Python
@@ -410,9 +414,8 @@ while ($true) {
         ConvertTo-Json | Set-Content -Path $RecordFile -Encoding UTF8
 
     # 8c. Sweep: every 15 minutes SYSTEM adds the same Deny to private folders that are deeper or newer than the pass above.
-    $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.FileSystem -in @('NTFS', 'ReFS') } | ForEach-Object { $_.DeviceID })
     $sweepArgs = "-I -B `"$App\protected_sweep.py`" --record `"$RecordFile`" --state-dir `"$SweepState`" --heartbeat `"$SweepBeat`""
-    if (-not $NoAutoProtect) { foreach ($d in $drives) { $sweepArgs += " --drive $d\" } }
+    if (-not $NoAutoProtect) { foreach ($d in Get-SweepDrives) { $sweepArgs += " --drive $d\" } }
     $sAction = New-ScheduledTaskAction -Execute $python -Argument $sweepArgs -WorkingDirectory $SweepState
     $sTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)))
     $sSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 8
@@ -509,7 +512,9 @@ function Uninstall-Door {
         foreach ($w in @($record.work_folders)) { if (Test-Path $w) { & icacls.exe $w /remove:g "*$sid" | Out-Null } }
         $swept = Join-Path $SweepState 'denied.json'
         if (Test-Path $swept) {
-            & (Resolve-Python) -I -B "$App\protected_sweep.py" --record $RecordFile --state-dir $SweepState --heartbeat $SweepBeat --undo
+            $undoArgs = @('--record', $RecordFile, '--state-dir', $SweepState, '--heartbeat', $SweepBeat, '--undo')
+            foreach ($d in Get-SweepDrives) { $undoArgs += @('--drive', "$d/") }
+            & (Resolve-Python) -I -B "$App\protected_sweep.py" @undoArgs
             if ($LASTEXITCODE -ne 0) { throw "Some private folders still carry Dot's Deny; nothing else was removed. Run Uninstall again." }
         }
         foreach ($p in @($record.protected_paths)) { if (Test-Path $p) { & icacls.exe $p /remove:d "*$sid" | Out-Null } }

@@ -2,7 +2,8 @@
 
 A name counts at any depth. The one exception is source code: files and folders that Git already tracks, in a checkout
 inside one of Dot's work folders, may be called "password-reset" or ".claude". The file itself has to be tracked, not
-only the folder around it, so a private folder or file dropped into a checkout stays closed.
+only the folder around it, so a private folder or file dropped into a checkout stays closed. Dot can write in those
+checkouts, Git's list included, so being tracked never opens a key file or a document type such as .csv, .pdf or .docx.
 """
 from __future__ import annotations
 
@@ -23,6 +24,9 @@ KEY_FILE_PATTERNS = ("*.pem", "*.key", "*.pfx", "*.p12", "*.kdbx", "*.ppk", "id_
 PUBLIC_CA_RE = re.compile(r"(?i)^(?:cacerts?|ca-bundle|ca-certificates|roots)\.pem$")
 CODE_FILE_RE = re.compile(r"(?i)\.(?:py[cdiow]?|[cm]?[jt]sx?|ps[dm]?1|c|h|cc|cpp|hpp|cs|go|rs|java|dll|exe|so|css|map)$")
 EXAMPLE_FILE_RE = re.compile(r"(?i)\.(?:example|sample|template|dist)$")
+PROJECT_TEXT_RE = re.compile(r"(?i)\.(?:md|mdx|json|ya?ml|toml|sh|sql|html|svg|ql)$")
+PROJECT_FILES = {".npmrc", ".gitignore", ".gitattributes", ".gitkeep", ".gitmodules", ".dockerignore", ".prettierignore",
+                 "license", "makefile", "dockerfile"}
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 MAX_TRACKED_NAME = 4096
@@ -36,6 +40,13 @@ def key_file(name: str) -> bool:
     if low.endswith(".pub") or PUBLIC_CA_RE.search(low) or (low.startswith(".env.") and EXAMPLE_FILE_RE.search(low)):
         return False
     return any(fnmatch.fnmatchcase(low, pattern) for pattern in KEY_FILE_PATTERNS)
+
+
+def project_file(name: str) -> bool:
+    """A file type that source code is made of. Only these can be excused by Git's list."""
+    if name.lower() in PROJECT_FILES:
+        return True
+    return not key_file(name) and bool(CODE_FILE_RE.search(name) or PROJECT_TEXT_RE.search(name))
 
 
 def protected_name(name: str) -> bool:
@@ -149,8 +160,11 @@ def _tracked_by_outer(checkout: str, work_roots) -> bool:
 
 def _tracked_or_new(checkout: str, inside: list[str], tracked) -> bool:
     """True when Git tracks this very item, or when it does not exist yet and would be made in a tracked folder or at the
-    top of the checkout. The caller has checked every private-named folder on the way."""
+    top of the checkout. A file also has to be of a type code is made of. The caller has checked every private-named
+    folder on the way."""
     if any(":" in part for part in inside):  # an alternate data stream is never a tracked name
+        return False
+    if not project_file(inside[-1]) and not os.path.isdir(os.path.join(checkout, *inside)):
         return False
     for end in range(len(inside), 0, -1):
         if "/".join(inside[:end]).lower() in tracked:

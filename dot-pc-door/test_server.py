@@ -279,26 +279,26 @@ class ProtectedNameTests(unittest.TestCase):
     def test_a_private_checkout_inside_another_must_be_tracked_there(self):
         inner = self.repo / "out" / "vault"
         (inner / ".git").mkdir(parents=True)
-        (inner / "a.txt").write_text("made up")
-        self.track("a.txt")
+        (inner / "a.py").write_text("made up")
+        self.track("a.py")
         (inner / ".git" / "index").write_bytes((self.repo / ".git" / "index").read_bytes())
-        self.assertTrue(self.door.secret_path(str(inner / "a.txt")))
+        self.assertTrue(self.door.secret_path(str(inner / "a.py")))
         self.track("out/vault/readme.md")
-        self.assertTrue(self.door.secret_path(str(inner / "a.txt")))
+        self.assertTrue(self.door.secret_path(str(inner / "a.py")))
         self.track("out/vault", mode=0o160000)  # a real submodule
-        self.assertFalse(self.door.secret_path(str(inner / "a.txt")))
+        self.assertFalse(self.door.secret_path(str(inner / "a.py")))
 
     def test_a_private_checkout_opens_only_what_its_own_list_names(self):
         top = self.work / "vault"
         (top / ".git").mkdir(parents=True)
-        self.track("x", "sub/b.py")
+        self.track("x.py", "sub/b.py", "notes.csv")
         (self.repo / ".git" / "index").replace(top / ".git" / "index")
         (top / "sub").mkdir()
-        for name in ("x", "list.csv", "sub/b.py", "sub/c.csv"):
+        for name in ("x.py", "notes.csv", "list.csv", "sub/b.py", "sub/c.csv"):
             (top / name).write_text("made up")
-        for path in (top, top / ".git" / "HEAD", top / "x", top / "new.py", top / "sub" / "b.py", top / "sub" / "new.py"):
+        for path in (top, top / ".git" / "HEAD", top / "x.py", top / "new.py", top / "sub" / "b.py", top / "sub" / "new.py"):
             self.assertFalse(self.door.secret_path(str(path)), path)
-        for path in (top / "list.csv", top / "sub" / "c.csv", top / "vault" / "new.py", top / "new.py:hidden"):
+        for path in (top / "list.csv", top / "notes.csv", top / "new.csv", top / "sub" / "c.csv", top / "vault" / "new.py", top / "new.py:hidden"):
             self.assertTrue(self.door.secret_path(str(path)), path)
 
     def test_network_paths_in_commands_are_refused(self):
