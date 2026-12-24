@@ -4,7 +4,7 @@
 //   node scripts/check-stop-page.mjs    exit 0 go ahead, 10 stopped, 3 can't be read. Anything but 0 means hold the change.
 // It only reads the page: no sign-in, no key, and it can't set or lift a stop.
 import { readFileSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const HOLD = 'Hold this change and carry on with other work. Only Josh lifts a stop.';
 const TIMEOUT_MS = 10_000;
@@ -41,7 +41,7 @@ export async function checkStopPage({ page = stopPage, fetch: get = globalThis.f
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const { state, why } = await checkStopPage();
   console.log(state === 'go' ? `GO: ${why}.` : `HOLD: ${why}. ${HOLD}`);
   process.exitCode = { go: 0, stopped: 10 }[state] ?? 3;

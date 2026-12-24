@@ -19,7 +19,7 @@ One page for Josh and for every agent. Find the job, use the first choice, and f
 | Quick question from the phone | Hermes on Telegram | Claude app | Fastest reply |
 | Email: sort, file, draft | Hermes Mail (on the PC) | Claude, with the mail connector | WA Health mail is draft only for every agent; Josh sends |
 | Clinical question | Any agent with the clinical library, giving the source page | | Open the original document before relying on a dose. Clinical sign-off is Josh's alone |
-| Heavy computing: reading scans, large searches, model runs | Josh's Google Colab, started by any agent | | Free capacity; follow skill `colab-operator` for what may go there |
+| Heavy computing: reading scans, large searches, model runs | Josh's Google Colab, started by any agent | | Free capacity; follow skill `colab-operator` for what may go there. When Josh says "start Cloud GPU", extra jobs go to skill `cloud-gpu` |
 | Second opinion on a plan or a document | Claude Duet | Codex | Separate account; collects its jobs hourly in the daytime, so not for anything urgent |
 | Web research and triage | Claude | Grok, when it has credit | |
 
