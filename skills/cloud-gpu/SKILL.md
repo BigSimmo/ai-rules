@@ -1,15 +1,15 @@
 ---
 name: cloud-gpu
-description: "On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise."
+description: "On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise. Also when Colab has no GPU and Google Cloud credit is confirmed."
 metadata:
   owner: ai-rules
-  version: "1.1.1"
-  last-verified: "2026-12-24 antigravity: added cloud-agent pc bridge invocation note"
+  version: "1.2.0"
+  last-verified: "2026-12-24 claude: credit rule from Josh, 24 Dec 20:26 AWST; pc bridge checked by antigravity"
 ---
 
 # Cloud GPU (Google Cloud Run L4 + Colab Enterprise)
 
-Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ slots are denied or full **without** one of those trigger phrases, flag this lane to Josh in a line instead of starting a paid run.
+Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ has no GPU, or will not give any more, use this lane **without** a trigger phrase only if you have just confirmed that the remaining Google Cloud credit covers the run. No credit left, or you cannot confirm it: bring Josh the price and wait for his yes, trigger phrase or not. Ask first too if a job would use lots and lots (Josh, 24 Dec 2026).
 
 ## Queue Order (Usual Colab Pro+ First, Then Cloud GPU)
 1. **Queue the first GPU job on usual consumer Colab Pro+ first** (`$0` GCP spend): check `colab_status` / `colab usage` (also shown by `cloud-gpu -Mode status`). If no usual Colab Pro+ GPU job is already running or queued, start/queue the **first** job there via `colab-headless` MCP or `colab.cmd` (cascade `L4 -> G4 -> A100 -> H100 -> T4`, see `colab-operator`).
@@ -54,7 +54,7 @@ Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"tu
 # Check status ($0; allow ~2 min for Colab + gcloud checks)
 pc 'cloud-gpu -Mode status'
 
-# Run a PC-local script on Cloud Run L4 (only after Josh's trigger phrase)
+# Run a PC-local script on Cloud Run L4 (credit confirmed first, or Josh's yes to the price)
 pc 'cloud-gpu -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
 ```
 - Verified 24 Dec 2026 from Hermes Cloud (`cloudflare` then `tailscale` route order).
@@ -63,4 +63,4 @@ pc 'cloud-gpu -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
 ## Hard Rules
 - **Never create or start a paid Compute Engine VM.** Use `$0`-idle Cloud Run GPU jobs (or Colab Enterprise templates once quota is approved).
 - **Data boundary:** Public, synthetic, or clean non-patient data only (no raw WA Health patient mail, no UMRN+name, no secrets/keys/tokens).
-- **Cost & lifecycle:** Draws from Josh's US$100/mo GCP credits (~US$0.70–$0.95/hr per active L4, `$0` idle). Josh's trigger phrase is his yes for that task's runs (at most 3 L4 x 30 min, about US$1.50 a run); without it, start no paid GPU run (`status` is `$0`). Report actual use. Never delete Cloud Run jobs or Colab Enterprise templates without Josh's yes.
+- **Cost & lifecycle:** Draws from Josh's US$100/mo GCP credits (~US$0.70–$0.95/hr per active L4, `$0` idle). Confirm the remaining credit covers the run first (at most 3 L4 x 30 min, about US$1.50 a run); none left or not confirmed means the price goes to Josh and nothing starts until his yes (`status` is `$0`). Report actual use. Never delete Cloud Run jobs or Colab Enterprise templates without Josh's yes.
