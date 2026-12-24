@@ -191,7 +191,7 @@ Last checked: 2026-12-24. Full source: the Paperclip project `Decisions`, then d
 - `browser-use-cloud` (shared-core): Run Browser Use Cloud (josh-shared) with 1Password auth and phone-friendly handover across local/cloud agents.
 - `clinical-rag` (shared-core): Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 - `cloud-coder` (shared-core): Run on-demand Google Cloud Run Jobs on 'turn cloud on', 'use cloud', or 'Google Cloud max'.
-- `cloud-gpu` (shared-core): On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise.
+- `cloud-gpu` (shared-core): On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise. Also when Colab has no GPU and Google Cloud credit is confirmed.
 - `cloudflare-publish` (shared-core): Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
 - `colab-offload` (shared-core): Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up.
 - `colab-operator` (shared-core): Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab.
