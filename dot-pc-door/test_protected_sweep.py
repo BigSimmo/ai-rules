@@ -256,7 +256,8 @@ class SweepTests(unittest.TestCase):
         self.calls = []
         self.assertEqual(ps.undo(SID, self.state, keep=[str(self.docs / "Clinic")], run=self.icacls),
                          {"removed": 1, "failed": 0, "not_found": 0})
-        self.assertEqual(self.calls, [[str(self.docs / "Vault"), "/remove:d", f"*{SID}", "/T", "/C", "/L"]])
+        remove = [str(self.docs / "Vault"), "/remove:d", f"*{SID}"]
+        self.assertEqual(self.calls, [[*remove, "/T", "/C", "/L"], [*remove, "/T", "/L"]])
 
     def test_undo_finds_renamed_folders_and_survives_a_damaged_record(self):
         self.make(self.docs, "Vault/", "Clinic/")
