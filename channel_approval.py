@@ -298,7 +298,7 @@ def _part_only(line: str, name: str, target: str, step: str, steps: set[str]) ->
     missed = [w for w in named if not _forms(w) & said]
     if not missed or len(missed) == len(named):
         return False
-    two_steps = "and" in words or bool(re.search(r"[,;&+|/]", step)) or named[0] in ALSO_VERBS or named[0] in missed
+    two_steps = "and" in words or bool(re.search(r"[,;&+|/:>]", step)) or named[0] in ALSO_VERBS or named[0] in missed
     return any(two_steps or w not in PLAIN_THINGS | PR_WORDS for w in missed if w not in name.split() or two_steps)
 
 
@@ -369,8 +369,12 @@ def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names:
     if name and f" {name} " in line:
         line, named = _swap(line, name, "@"), True
         beside = _swap(f" {ar._norm(question)} ", name, "@")
-        for x in (p for t in sorted(PLAIN_THINGS) for p in (f"{t} @", f"@ {t}")):
+        for x in (p for t in sorted(PLAIN_THINGS - steps) for p in (f"{t} @", f"@ {t}")):
             line = _swap(line, x, "@") if f" {x} " in beside else line
+        # "Restore it from prod" is not "restore staging to prod?".
+        his, asks = ({m for m in re.findall(r" (to|from)(?= (?:(?:a|an|the|my|our) )?@ )", x)} for x in (line, beside))
+        if "from" in his and "from" not in asks or "to" in his and asks == {"from"}:
+            return ""
     if step and _part_only(line, name, target, step, steps):
         return ""
     stepped = bool(steps & set(line.split()))
@@ -384,7 +388,7 @@ def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names:
     got = line.split()
     agreed = ";" in got
     first = next((w for w in got if w not in ("please", "just", "now", "then", ",", "@")), "")
-    if not hard and first in steps and not first.endswith("ing") and first not in NO_WORDS:
+    if not hard and first in steps - JOINING_WORDS and not first.endswith("ing") and first not in NO_WORDS:
         agreed = True   # "restart it" in answer to "Restart it?"
     for i, w in enumerate(got):
         after = next((x for x in got[i + 1:] if x not in ARTICLES), "")
@@ -458,7 +462,10 @@ def _names_every_disk(text: str, command: str) -> bool:
     """He names no disk at all, or exactly the ones the command touches, each as the kind of thing it is there. A command whose
     disks can't all be read off it ("-Number 1,2", a variable, a pipe) takes only the wording that names none."""
     his = _disk_ids(text)
-    if any(re.search(rf"\b{x}s?\b", text) and not re.search(x, COMMENT_RE.sub(" ", command), re.I) for x in ("partition", "volume")):
+    acts = COMMENT_RE.sub(" ", command)
+    if any(re.search(rf"\b{x}s?\b", text) and (not re.search(x, acts, re.I) or
+                                                 re.search(r"clear-disk|\bclean\b", acts, re.I) and not re.search(rf"\b{x}\W*\d", text))
+           for x in ("partition", "volume")):
         return False
     if not his and not re.search(r"\d|\b[b-hj-z]\b", text):
         return True
