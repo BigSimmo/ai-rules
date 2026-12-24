@@ -50,6 +50,12 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
 - **Regular sweep.** Every 15 minutes a SYSTEM task adds the same Deny to private-named folders and key files that are
   deeper or newer. If it has not finished for 45 minutes, josh gets one alert and Dot's commands keep running
   (josh, 24 Dec 2026). A file that can never be locked counts as the same fault, so it brings no second alert.
+  Each pass also checks what is inside every locked folder, and locks anything there that Dot could still open.
+  While Git is cloning or checking out, private-named folders and code files in that checkout wait until Git has listed
+  them, for an hour at most. Keys, data files and documents are locked at once. The sweep reports these as `waiting`.
+- **A lock put on by mistake** stays until an administrator takes it off. Rename the item or let Git track it, then run
+  the sweep task's own command with `--release "<path>"` added, from an elevated PowerShell. It refuses anything that
+  still counts as private or that the installer protects, then sweeps again.
 - **Guards Dot cannot edit.** Code lives in `C:\ProgramData\dot-pc-door\app`; only admins can write there.
 - **ESTOP.** `dot-agent` cannot read Josh's ESTOP, so a SYSTEM task copies it into
   `estop-mirror\` every 5 seconds. If that copy is more than 3 minutes old, every tool is refused.

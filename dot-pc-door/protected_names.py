@@ -80,20 +80,48 @@ def submodule(name: str) -> str:
     return name + "\0"  # no real name can hold this
 
 
+def _git_dir(checkout: str) -> str | None:
+    git = os.path.join(checkout, ".git")
+    if not os.path.isfile(git):
+        return git
+    with open(git, "rb") as fh:  # a linked worktree: "gitdir: <path>"
+        text = fh.read(4096).decode("utf-8").strip()
+    target = text.removeprefix("gitdir:").strip()
+    if target == text or target.replace("\\", "/").startswith("//"):  # never send SYSTEM to a network address
+        return None
+    return os.path.join(checkout, target)
+
+
+def index_stamp(checkout: str) -> tuple[int, int] | None:
+    """Changes whenever Git rewrites its list. None when there is no list."""
+    try:
+        git = _git_dir(checkout)
+        st = os.stat(os.path.join(git, "index")) if git else None
+        return (st.st_mtime_ns, st.st_size) if st else None
+    except (OSError, ValueError):
+        return None
+
+
+def git_busy(checkout: str) -> bool:
+    """True while Git is still writing its list: a clone in progress, or any command holding index.lock.
+    An empty `.git` folder is not a checkout, so it is never busy."""
+    try:
+        git = _git_dir(checkout)
+        return bool(git) and os.path.isfile(os.path.join(git, "HEAD")) and (
+            os.path.lexists(os.path.join(git, "index.lock")) or not os.path.exists(os.path.join(git, "index")))
+    except (OSError, ValueError):
+        return False
+
+
 def tracked_paths(checkout: str) -> frozenset[str]:
     """Every file Git tracks in `checkout`, and the folders above them, lower case with "/". Empty when unsure.
     A submodule is listed twice, the second time as submodule(name).
 
     Dot can write these files and SYSTEM reads them, so nothing in them is trusted to be sensible."""
     try:
-        git = os.path.join(checkout, ".git")
-        if os.path.isfile(git):  # a linked worktree: "gitdir: <path>"
-            with open(git, "rb") as fh:
-                text = fh.read(4096).decode("utf-8").strip()
-            target = text.removeprefix("gitdir:").strip()
-            if target == text or target.replace("\\", "/").startswith("//"):  # never send SYSTEM to a network address
-                return frozenset()
-            git = os.path.join(checkout, target)
+        git = _git_dir(checkout)
+        if git is None:
+            return frozenset()
         index = os.path.join(git, "index")
         st = os.stat(index)
         if st.st_size > MAX_INDEX_BYTES:

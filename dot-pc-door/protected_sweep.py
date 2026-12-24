@@ -9,6 +9,9 @@ Code is left alone only when Git already tracks it, in a checkout inside one of 
 dropped into a checkout is not tracked, so it is locked, and an empty `.git` folder earns nothing. In a tracked folder
 with a private name, every untracked item is locked too, and so is any file that is not of a type code is made of.
 
+Git writes files before it lists them. While a clone or checkout is running, private-named folders and code files in it
+wait, for an hour at most; keys, data files and documents in it are still locked at once.
+
 The heartbeat is written only after a complete sweep. If any part could not be read or locked, the heartbeat goes
 stale and sweep_alert.py tells josh; the door keeps running commands.
 """
@@ -33,6 +36,7 @@ SKIP_AT_DRIVE_ROOT = {"windows", "users", "programdata", "program files", "progr
 SKIP_PACKAGES = {"node_modules", "site-packages"}  # installed code; its folder names mean nothing
 SKIP_IN_CHECKOUT = {".git", ".venv", "venv"}
 REAPPLY_S = 24 * 3600  # every lock is checked on each pass and applied again after a day
+GIT_WAIT_S = 3600  # how long one checkout may hold up its own locks while Git is busy
 ADMINISTRATORS = "S-1-5-32-544"
 
 
@@ -52,11 +56,14 @@ def _identity(path: str) -> str:
     return f"{st.st_dev}:{st.st_ino}"
 
 
-def find_protected(roots, work_roots=(), drive_roots=()):
-    """Return (matches, unreadable). matches is [(path, is_dir)]; nothing inside a match is visited."""
+def find_protected(roots, work_roots=(), drive_roots=(), waits=lambda checkout: False, judged=None):
+    """Return (matches, unreadable). matches is [(path, is_dir)]; nothing inside a match is visited.
+
+    `waits(checkout)` says whether Git is still writing that checkout's list. `judged`, if given, is filled with
+    path: (checkout, index stamp) for each match that rests on Git's list."""
     matches, unreadable, seen = [], [], set()
     drives = {protected_names._norm(root) for root in drive_roots}
-    # Each folder carries its checkout as (root, tracked names), or None outside one; whether a folder at or above it has
+    # Each folder carries its checkout as (root, tracked names, waiting, index stamp), or None outside one; whether a folder at or above it has
     # a private name; and whether it is itself a private-named checkout, whose own list then decides what stays open.
     stack = [(os.path.abspath(root), None, False, False) for root in (*drive_roots, *roots)]
     while stack:
@@ -76,7 +83,8 @@ def find_protected(roots, work_roots=(), drive_roots=()):
             continue
         # A `.git` inside a private-named folder earns nothing: only the checkout around it counts there.
         if (own or not named) and _new_checkout(folder, work_roots):
-            code = (folder, protected_names.tracked_paths(folder))
+            stamp = protected_names.index_stamp(folder)  # read first, so a list replaced meanwhile shows as changed
+            code = (folder, protected_names.tracked_paths(folder), waits(folder), stamp)
         for entry in entries:
             name, path = entry.name, os.path.join(folder, entry.name)
             try:
@@ -93,17 +101,19 @@ def find_protected(roots, work_roots=(), drive_roots=()):
             if is_dir and (name.lower() in SKIP_PACKAGES or (code and name.lower() in SKIP_IN_CHECKOUT
                                                              and not (named and not own and name.lower() == ".git"))):
                 continue
-            if own and name.lower() == ".git":
+            if (own or (code and code[2])) and name.lower() == ".git":
                 continue
             by_name = protected_names.protected_name(name)
             private = by_name or named or (not is_dir and protected_names.key_file(name))
             rel = os.path.relpath(path, code[0]).replace(os.sep, "/").lower() if private and code else ""
             if rel:
-                private = rel not in code[1] or not (is_dir or protected_names.project_file(name))
+                private = not (is_dir or protected_names.project_file(name)) or (rel not in code[1] and not code[2])
             elif private and is_dir and _new_checkout(path, work_roots):
-                private = not protected_names.tracked_paths(path)
+                private = not protected_names.tracked_paths(path) and not waits(path)
             if private:
                 matches.append((path, is_dir))
+                if rel and judged is not None and (is_dir or protected_names.project_file(name)):
+                    judged[path] = (code[0], code[3])
             elif is_dir:
                 # A submodule is judged by its own list, once there is one; an empty shell of one is not.
                 module = (rel and protected_names.submodule(rel) in code[1] and _new_checkout(path, work_roots)
@@ -160,40 +170,81 @@ def _locked(sddl: str, is_dir: bool, sid: str) -> bool:
     return False
 
 
-def _owned_inside(folder: str, sid: str, read) -> list[tuple[str, bool]]:
-    """Items under `folder` that dot-agent owns. Raises OSError if any part cannot be read. Links are not followed.
+def _shut(sddl: str, sid: str) -> bool:
+    """True when dot-agent is refused everything here, by its own Deny or an inherited one, and is not the owner."""
+    if _owned(sddl, sid):
+        return False
+    for ace in re.findall(r"\(([^()]*)\)", sddl):
+        kind, flags, rights, _, _, who = (ace.split(";") + [""] * 6)[:6]
+        if "IO" in re.findall("..", flags):  # only for things made inside it, not for the item itself
+            continue
+        if kind != "D":
+            return False
+        if who == sid and rights in ("FA", "0x1f01ff"):
+            return True
+    return False
+
+
+def _open_inside(folder: str, sid: str, read) -> tuple[list[tuple[str, bool]], bool]:
+    """Items under `folder` that dot-agent owns or is not refused, parents first, and whether everything could be read.
+    A file moved in, or one with its own permissions, does not get the folder's Deny. Links are not followed.
     The caller changes each item with /L, so one swapped for a link meanwhile is not followed either."""
-    found, stack = [], [folder]
+    found, stack, whole = [], [folder], True
     while stack:
-        with os.scandir(_long(stack[-1])) as it:
-            here, entries = stack.pop(), list(it)
+        here = stack.pop()
+        try:
+            with os.scandir(_long(here)) as it:
+                entries = list(it)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            whole = False
+            continue
         for entry in entries:
             path = os.path.join(here, entry.name)
             try:
                 if _is_link(entry):
                     continue
                 is_dir = entry.is_dir(follow_symlinks=False)
-                if _owned(read(path), sid):
+                if is_dir:
+                    stack.append(path)
+                if not _shut(read(path), sid):
                     found.append((path, is_dir))
             except FileNotFoundError:
                 continue
-            if is_dir:
-                stack.append(path)
-    return found
+            except OSError:
+                whole = False
+    return found, whole
+
+
+def _apply(path: str, is_dir: bool, sid: str, run, read) -> bool:
+    if _owned(read(path), sid) and not run([_long(path), "/setowner", f"*{ADMINISTRATORS}", "/L"]):
+        return False
+    return run([_long(path), "/deny", f"*{sid}:(OI)(CI)F" if is_dir else f"*{sid}:F", "/L"])
+
+
+def shut_inside(folder: str, sid: str, run, read) -> bool:
+    """Lock whatever in a locked folder is still open to Dot. Goes past an item that fails, but then returns False."""
+    items, ok = _open_inside(folder, sid, read)
+    for path, is_dir in items:
+        try:
+            if _shut(read(path), sid):  # the lock just put on a folder above it was enough
+                continue
+            ok = _apply(path, is_dir, sid, run, read) and _shut(read(path), sid) and ok
+        except FileNotFoundError:
+            continue
+        except OSError:
+            ok = False
+    return ok
 
 
 def deny(path: str, is_dir: bool, sid: str, run, read) -> bool:
-    """Lock `path`, and hand over anything in it that dot-agent owns. True only if Windows then shows the lock."""
-    rule = lambda folder: f"*{sid}:(OI)(CI)F" if folder else f"*{sid}:F"
+    """Lock `path` and everything in it. True only if Windows then shows the locks."""
     try:
-        if _owned(read(path), sid) and not run([_long(path), "/setowner", f"*{ADMINISTRATORS}", "/L"]):
+        if not _apply(path, is_dir, sid, run, read):
             return False
-        if not run([_long(path), "/deny", rule(is_dir), "/L"]):
-            return False
-        for item, folder in _owned_inside(path, sid, read) if is_dir else ():
-            if not (run([_long(item), "/setowner", f"*{ADMINISTRATORS}", "/L"]) and run([_long(item), "/deny", rule(folder), "/L"])):
-                return False
-        return _locked(read(path), is_dir, sid)
+        inside = not is_dir or shut_inside(path, sid, run, read)
+        return inside and _locked(read(path), is_dir, sid)
     except OSError:
         return False
 
@@ -229,9 +280,32 @@ def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, hea
     read = read or _security
     record_path = state_dir / "denied.json"
     record, _ = _load_or_set_aside(record_path, now)
-    matches, unreadable = find_protected(roots, work_roots, drive_roots)
+    waiting_path = state_dir / "waiting.json"
+    try:
+        earlier = _load(waiting_path)
+    except ValueError:
+        earlier = {}
+    busy, held = {}, set()
+
+    def wait(checkout: str, *stamp) -> bool:
+        """Leave this checkout for now? Yes while Git is busy in it, or has rewritten its list since `stamp`."""
+        if not (protected_names.git_busy(checkout) or (stamp and protected_names.index_stamp(checkout) != stamp[0])):
+            return False
+        key = protected_names._norm(checkout)
+        since = earlier.get(key, {}).get("since")
+        busy[key] = {"since": since if isinstance(since, (int, float)) and since <= now() else now()}
+        if now() - busy[key]["since"] >= GIT_WAIT_S:
+            return False
+        held.add(key)
+        return True
+
+    judged = {}
+    matches, unreadable = find_protected(roots, work_roots, drive_roots, wait, judged)
     failed, added = [], 0
     for path, is_dir in matches:
+        if path not in record and (wait(*judged[path]) if path in judged
+                                   else is_dir and _new_checkout(path, work_roots) and wait(path)):
+            continue  # Git started work here after this folder was looked at
         try:
             identity = _identity(path)
         except FileNotFoundError:
@@ -243,6 +317,8 @@ def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, hea
         if known and known.get("id") == identity and 0 <= now() - known.get("at", 0) < REAPPLY_S:
             try:
                 if _locked(read(path), is_dir, sid):
+                    if is_dir and not shut_inside(path, sid, run, read):
+                        failed.append(path)
                     continue
             except OSError:
                 pass  # apply it again; that reports the failure if it is still there
@@ -255,12 +331,50 @@ def sweep(roots, work_roots, drive_roots, sid: str, state_dir: pathlib.Path, hea
         elif os.path.lexists(_long(path)):
             failed.append(path)
     _save(record_path, record)
+    _save(waiting_path, busy)
     _save(state_dir / "last-problems.json", {"unreadable": unreadable, "not_locked": failed})
     complete = not unreadable and not failed
     if complete:
         _save(heartbeat, str(int(now())))
     return {"complete": complete, "protected": len(matches), "new": added,
-            "unreadable": len(unreadable), "not_locked": len(failed)}
+            "unreadable": len(unreadable), "not_locked": len(failed), "waiting": len(held)}
+
+
+def _unlock(path: str, is_dir: bool, sid: str, run) -> bool:
+    remove = [_long(path), "/remove:d", f"*{sid}"]
+    if is_dir:
+        run([*remove, "/T", "/C", "/L"])  # past any item that fails, but with /C icacls can still report success
+        remove += ["/T", "/L"]
+    return run(remove)
+
+
+def release(path: str, sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: ([], [])) -> str:
+    """Take the Deny off one item that was locked by mistake. Returns "" when done, or why not.
+
+    Only an administrator can do this, and never for something that would be locked again: rename it, or let Git track
+    it, first. The caller sweeps afterwards, which locks anything private inside it again."""
+    path = os.path.abspath(path)
+    norm, inside = protected_names._norm(path), protected_names._inside
+    try:
+        if os.path.normcase(os.path.realpath(path)) != norm:
+            return "give its full name; that is a link, a short name, or reached through one"
+        is_dir = os.path.isdir(_long(path))
+        os.lstat(_long(path))
+    except OSError:
+        return "not found"
+    if any(inside(norm, other) or inside(other, norm) for other in map(protected_names._norm, keep)):
+        return "the installer protects it"
+    matches, unreadable = find()
+    if any(inside(norm, protected_names._norm(other)) for other, _ in matches):
+        return "it still counts as private"
+    if any(inside(norm, protected_names._norm(other)) for other in unreadable):
+        return "a folder on the way to it could not be read"
+    record_path = state_dir / "denied.json"
+    record, _ = _load_or_set_aside(record_path)
+    if not _unlock(path, is_dir, sid, run):
+        return "Windows did not remove every lock"
+    _save(record_path, {other: item for other, item in record.items() if not inside(protected_names._norm(other), norm)})
+    return ""
 
 
 def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: []) -> dict:
@@ -279,11 +393,7 @@ def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: [
     for path, item in record.items():
         if path in gone or protected_names._norm(path) in kept:
             continue
-        remove = [_long(path), "/remove:d", f"*{sid}"]
-        if item.get("dir"):
-            run([*remove, "/T", "/C", "/L"])  # past any item that fails, but with /C icacls can still report success
-            remove += ["/T", "/L"]
-        if run(remove):
+        if _unlock(path, bool(item.get("dir")), sid, run):
             removed += 1
         else:
             left[path] = item
@@ -297,7 +407,9 @@ def main(argv=None) -> int:
     ap.add_argument("--state-dir", required=True, type=pathlib.Path)
     ap.add_argument("--heartbeat", required=True, type=pathlib.Path)
     ap.add_argument("--drive", action="append", default=[], help="fixed NTFS or ReFS drive root, for example D:\\.")
-    ap.add_argument("--undo", action="store_true")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--undo", action="store_true")
+    what.add_argument("--release", metavar="PATH", help="unlock one item that was locked by mistake, then sweep")
     args = ap.parse_args(argv)
     record = json.loads(args.record.read_text(encoding="utf-8-sig"))
     sid = str(record.get("account_sid") or "")
@@ -311,6 +423,12 @@ def main(argv=None) -> int:
                       find=lambda: find_protected(roots, listed("work_folders"), args.drive)[0])
         ok = not result["failed"]
     else:
+        if args.release:
+            refused = release(args.release, sid, args.state_dir, keep=listed("protected_paths"),
+                              find=lambda: find_protected(roots, listed("work_folders"), args.drive))
+            if refused:
+                print(f"not released: {refused}", file=sys.stderr)
+                return 1
         result = sweep(roots, listed("work_folders"), args.drive, sid, args.state_dir, args.heartbeat)
         ok = result["complete"]
     print(json.dumps(result))

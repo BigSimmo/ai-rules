@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -308,6 +309,32 @@ class ProtectedNameTests(unittest.TestCase):
             for command in (f'Get-Content "{path}"', f"Get-Content '{path}'", f"type {path}"):
                 self.assertTrue(self.door.secret_command(command), command)
         self.assertFalse(self.door.secret_command(r"Get-Content \\srv\share\Recipes\a.txt"))
+
+    def test_relative_paths_are_read_from_the_working_folder(self):
+        self.track("src/credentials/index.test.ts")
+        run, repo = "npm test -- ./src/credentials/index.test.ts", str(self.repo)
+        self.assertFalse(self.door.secret_command(run, repo))
+        for start in (f"cd '{repo}'", f"Set-Location -Path {repo}", f"cd {self.work}; cd app"):
+            self.assertFalse(self.door.secret_command(f"{start}; {run}"), start)
+        for command in (run, f"cd '{self.docs}'; {run}", f"{run}; cd '{repo}'"):
+            self.assertTrue(self.door.secret_command(command, str(self.docs)), command)
+        for command in ("cat ./vault/x", "cat './vault/x'", "cat ../../vault/x", "cat './my vault/x'", "cat ./src/credentials/new.csv"):
+            self.assertTrue(self.door.secret_command(command, repo), command)
+        self.assertFalse(self.door.secret_command("cat ./src/index.ts ../app/README.md", repo))
+
+    def test_the_working_folder_reaches_the_name_check(self):
+        with mock.patch.object(self.door, "secret_command", return_value=True) as check:
+            self.call("run_command", {"command": "npm test", "cwd": str(self.repo)})
+        check.assert_called_once_with("npm test", str(self.repo))
+
+    def test_a_web_address_is_not_a_private_folder(self):
+        for address in ("https://github.com/made-up/password-manager", "https://github.com/made-up/password-manager.git",
+                        "ssh://git@github.com/made-up/vault", "git@github.com:made-up/vault.git"):
+            for command in (f"git clone {address}", f'git clone "{address}"'):
+                self.assertFalse(self.door.secret_command(command), command)
+        for command in ("curl https://example.com/a -o /x/vault/a", "curl https://example.com/a;cat /x/vault/a", "curl file:///x/vault/a",
+                        "curl 'https://example.com/a' '/x/vault/a'", r"copy https://example.com \\srv\share\Vault\a.txt", r"type C:\vault\a.txt"):
+            self.assertTrue(self.door.secret_command(command), command)
 
     def test_private_names_refused_at_any_depth(self):
         for name in ("Clinic letters", "Patients 2026", "WA_Health", "Health-WA", "Outlook files", "Mail archive", "Old passwords",

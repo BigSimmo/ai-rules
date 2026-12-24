@@ -455,6 +455,11 @@ SECRET_DIR_RE = re.compile(
 # Clinical or WA Health folders the Windows permissions cannot lock (e.g. Google Drive's G:, which
 # shows as FAT32 with no ACLs). Same names setup-dot-account.ps1 auto-protects.
 CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
+# A web address is not a folder on this PC. file: is left out, because that one is.
+WEB_ADDRESS_RE = re.compile(r"(?i)(?<![\w.+-])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
+RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![\w.\\/])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
+CHANGE_FOLDER_RE = re.compile(r"""(?i)(?:^|[;&|({\r\n])\s*(?:cd|chdir|sl|pushd|Set-Location|Push-Location)\s+"""
+                              r"""(?:(?:-Path|-LiteralPath|/d)\s+)?(?:(["'])(.+?)\1|([^\s"'|;&<>()]+))""")
 SECRET_COMMAND_RE = re.compile(
     r"(?i)\bcmdkey\b|\bvaultcmd\b|Get-StoredCredential|CredRead|\bop\s+(?:read|item|signin|inject|run|document)\b"
     r"|ConvertFrom-SecureString|\bgit\s+credential\b|\bmimikatz\b|\bsekurlsa\b|\breg(?:\.exe)?\s+save\b"
@@ -753,7 +758,21 @@ class Door:
                     return True
         return False
 
-    def secret_command(self, command: str) -> bool:
+    @staticmethod
+    def _named_paths(command: str, cwd: str | None) -> list[str]:
+        """Paths written in `command`. One that starts with ./ or ../ is read from the folder the command works in."""
+        text = WEB_ADDRESS_RE.sub(" ", command)
+        named = [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", text)]
+        named += re.findall(r"(?<![\w\"'.])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", text)
+        base, moves = cwd or os.getcwd(), list(CHANGE_FOLDER_RE.finditer(text))
+        for found in RELATIVE_PATH_RE.finditer(text):
+            while moves and moves[0].end() <= found.start():
+                move = moves.pop(0)
+                base = os.path.join(base, move.group(2) or move.group(3))
+            named.append(os.path.join(base, found.group(2) or found.group(3)))
+        return named
+
+    def secret_command(self, command: str, cwd: str | None = None) -> bool:
         if (SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command) or CLINICAL_PATH_RE.search(command)
                 or GUARD_PATH_RE.search(command)):
             return True
@@ -761,9 +780,7 @@ class Door:
             return True
         if self.mode == "dot":
             # Best effort on the text; the Deny that protected_sweep.py keeps on these folders is the real wall.
-            named = [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", command)]
-            named += re.findall(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", command)
-            if any(protected_names.protected_path(path, self.work_roots) for path in named):
+            if any(protected_names.protected_path(path, self.work_roots) for path in self._named_paths(command, cwd)):
                 return True
         if self._clinical_roots:
             for tok in re.findall(r"[A-Za-z]:[\\/][^\s\"'|;&<>]*|(?<![\w.])/[^\s\"'|;&<>]+|(?<![\w])\.{0,2}[\\/][^\s\"'|;&<>]+", command):
@@ -950,10 +967,10 @@ class Door:
         if refusal:
             raise ToolError(refusal)
 
-    def fence(self, tool: str, command: str = "", action: str = "") -> None:
+    def fence(self, tool: str, command: str = "", action: str = "", cwd: str | None = None) -> None:
         if not self.mirror_fresh():
             raise ToolError("The emergency-stop mirror is not running, so the door stays shut until it is. (ESTOP_MIRROR_STALE)")
-        if command and self.secret_command(command):
+        if command and self.secret_command(command, cwd):
             raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
         opts = {"estop_path": self.estop_path} if self.estop_path else {}
         req = {"toolName": f"dot_pc_{tool}", "command": command}
@@ -1050,7 +1067,7 @@ class Door:
             raise ToolError("cwd is not a folder this account can open")
         if cwd is not None and self.secret_path(cwd):
             raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
-        self.fence("run_command", command)
+        self.fence("run_command", command, cwd=cwd)
         if self.mode == "owner" and DESTRUCTIVE_COMMAND_RE.search(command):
             return self._request_approval(command, cwd, timeout)
         return self._run_now(command, cwd, timeout)
@@ -1152,7 +1169,7 @@ class Door:
                     self._drop_approval(rid)
                 raise ToolError("wrong approval code. (APPROVAL_INVALID)")
             self._drop_approval(rid)  # single use
-        self.fence("run_command", rec["command"])
+        self.fence("run_command", rec["command"], cwd=rec["cwd"])
         self.audit("run_command", "approved")
         return self._run_now(rec["command"], rec["cwd"], rec["timeout"])
 

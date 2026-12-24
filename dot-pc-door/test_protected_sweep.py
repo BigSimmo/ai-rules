@@ -24,7 +24,7 @@ class SweepTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = pathlib.Path(tmp.name)
+        self.root = pathlib.Path(tmp.name).resolve()  # Windows may give a short name such as RUNNER~1
         self.docs, self.work, self.drive = (self.root / n for n in ("Documents", "Worktrees", "drive"))
         self.state = self.root / "sweep"
         for folder in (self.docs, self.work, self.drive, self.state):
@@ -32,6 +32,7 @@ class SweepTests(unittest.TestCase):
         self.beat = self.root / "beat"
         self.calls, self.refuse, self.now = [], set(), 1_000_000.0
         self.owner, self.locks = {}, {}  # stand-ins for what Windows holds: path to owner, path to Deny
+        self.apart = set()  # items that do not take on the Deny of the folder they are in
 
     def make(self, base, *paths):
         for rel in paths:
@@ -57,6 +58,9 @@ class SweepTests(unittest.TestCase):
 
     def security(self, path):
         lock = self.locks.get(path)
+        if not lock and path not in self.apart and any(
+                self.locks.get(str(folder)) == "(D;OICI;FA;;;" for folder in pathlib.Path(path).parents):
+            lock = "(D;OICIID;FA;;;" if os.path.isdir(path) else "(D;ID;FA;;;"
         return f"O:{self.owner.get(path, JOSH)}D:AI{lock + SID + ')' if lock else ''}(A;ID;FA;;;SY)"
 
     def sweep(self):
@@ -291,6 +295,118 @@ class SweepTests(unittest.TestCase):
         self.sweep()
         self.assertEqual(self.owner[vault], ps.ADMINISTRATORS)
 
+    def test_an_open_item_in_a_locked_folder_is_locked_on_the_next_pass(self):
+        self.make(self.docs, "Vault/in/a.txt", "Vault/in/b.txt")
+        self.sweep()
+        self.make(self.docs, "Vault/moved/c.txt", "Vault/in/d.txt")
+        moved, single = str(self.docs / "Vault" / "moved"), str(self.docs / "Vault" / "in" / "d.txt")
+        self.apart = {moved, single}
+        self.owner[single] = SID
+        self.assertTrue(self.sweep()["complete"])
+        self.assertEqual(self.denied(), ["Documents/Vault/in/d.txt", "Documents/Vault/moved"])
+        self.assertEqual(self.owner[single], ps.ADMINISTRATORS)
+        self.sweep()
+        self.assertEqual(self.calls, [])
+
+    def test_one_item_that_cannot_be_locked_does_not_stop_the_others(self):
+        self.make(self.docs, "Vault/a.txt", "Vault/b.txt", "Vault/c.txt")
+        paths = [str(self.docs / "Vault" / name) for name in ("a.txt", "b.txt", "c.txt")]
+        for first in (True, False):  # when the folder is first locked, and on a later pass
+            self.apart, self.refuse = set(paths), {paths[1]}
+            self.beat.unlink(missing_ok=True)
+            result = self.sweep()
+            self.assertEqual((result["complete"], result["not_locked"]), (False, 1), first)
+            self.assertFalse(self.beat.exists())
+            self.assertEqual([self.locks.get(path) for path in paths], ["(D;;FA;;;", None, "(D;;FA;;;"], first)
+            self.refuse = set()
+            self.assertTrue(self.sweep()["complete"])
+            for path in paths:
+                self.locks.pop(path)
+
+    def test_what_counts_as_shut(self):
+        for sddl, shut in ((f"(D;ID;FA;;;{SID})(A;ID;FA;;;SY)", True), (f"(D;;FA;;;{SID})", True), (f"(D;OICIIOID;FA;;;{SID})(A;;FA;;;WD)", False),
+                           (f"(A;;FR;;;WD)(D;ID;FA;;;{SID})", False), (f"(D;;FR;;;{SID})(A;;FA;;;WD)", False), ("(A;;FA;;;WD)", False), ("", False)):
+            self.assertEqual(ps._shut(f"O:{JOSH}D:AI{sddl}", SID), shut, sddl)
+        self.assertFalse(ps._shut(f"O:{SID}D:(D;;FA;;;{SID})", SID))
+
+    def cloning(self, checkout):
+        """What a clone looks like before Git has written its list."""
+        self.make(self.work, f"{checkout}/.git/HEAD", f"{checkout}/.git/index.lock")
+
+    def test_a_clone_in_progress_is_not_locked_but_its_private_files_are(self):
+        self.make(self.work, "app/src/credentials/index.ts", "app/src/patients/list.csv", "app/.env", "vault/a.py", "vault/notes.csv")
+        self.cloning("app")
+        self.cloning("vault")
+        locked = ["Worktrees/app/.env", "Worktrees/app/src/patients/list.csv", "Worktrees/vault/notes.csv"]
+        result = self.sweep()
+        self.assertEqual((self.denied(), result["waiting"], result["complete"]), (locked, 2, True))
+        for checkout, names in (("app", ["src/credentials/index.ts"]), ("vault", ["a.py"])):
+            (self.work / checkout / ".git" / "index.lock").unlink()
+            self.track(checkout, *names)
+        self.assertEqual(self.sweep()["waiting"], 0)
+        self.assertEqual(self.denied(), ["Worktrees/app/src/patients"])
+
+    def test_waiting_for_git_ends_after_an_hour(self):
+        self.make(self.work, "app/vault/a.py")
+        self.cloning("app")
+        self.sweep()
+        self.now += ps.GIT_WAIT_S - 1
+        self.assertEqual((self.sweep()["waiting"], self.denied()), (1, []))
+        self.now += 1
+        self.assertEqual((self.sweep()["waiting"], self.denied()), (0, ["Worktrees/app/vault"]))
+        self.sweep()
+        self.make(self.work, "app/secrets/a.py")
+        self.sweep()
+        self.assertEqual(self.denied(), ["Worktrees/app/secrets"])  # still the same wait, so no second hour
+
+    def test_a_folder_git_adds_during_the_look_is_left_for_the_next_pass(self):
+        self.make(self.work, "app/.git/HEAD", "app/vault/a.py", "app/patients/list.csv")
+        self.track("app", "README.md", "patients/a.py")
+        real = ps.find_protected
+
+        def then_git_finishes(*args):
+            found = real(*args)
+            self.track("app", "README.md", "patients/a.py", "vault/a.py")
+            return found
+
+        with mock.patch.object(ps, "find_protected", then_git_finishes):
+            self.assertEqual(self.sweep()["waiting"], 1)
+        self.assertEqual(self.denied(), ["Worktrees/app/patients/list.csv"])
+        self.sweep()
+        self.assertEqual(self.denied(), [])
+
+    def test_a_damaged_wait_record_starts_again(self):
+        self.make(self.work, "app/vault/a.py")
+        self.cloning("app")
+        for damage in ("{broken", "[]", json.dumps({str(self.work / "app"): {"since": "x"}}), json.dumps({str(self.work / "app"): {"since": 9e9}})):
+            (self.state / "waiting.json").write_text(damage)
+            self.assertEqual(self.sweep()["waiting"], 1, damage)
+
+    def release(self, path, keep=()):
+        self.calls = []
+        return ps.release(str(path), SID, self.state, keep=[str(item) for item in keep], run=self.icacls,
+                          find=lambda: ps.find_protected([str(self.docs), str(self.work)], [str(self.work)]))
+
+    def test_release_unlocks_only_what_is_no_longer_private(self):
+        self.make(self.work, "app/.git/", "app/vault/a.py", "app/secrets/b.py")
+        self.sweep()
+        vault = self.work / "app" / "vault"
+        self.assertEqual(self.release(vault), "it still counts as private")
+        self.assertEqual(self.release(vault / "a.py"), "it still counts as private")
+        self.assertEqual(self.calls, [])
+        self.track("app", "vault/a.py")
+        for keep in (vault, vault / "a.py", self.work):
+            self.assertEqual(self.release(vault, [keep]), "the installer protects it")
+        self.refuse = {str(vault)}
+        self.assertEqual(self.release(vault), "Windows did not remove every lock")
+        self.assertIn(str(vault), json.loads((self.state / "denied.json").read_text()))
+        self.refuse = set()
+        self.assertEqual(self.release(vault), "")
+        self.assertEqual(list(json.loads((self.state / "denied.json").read_text())), [str(self.work / "app" / "secrets")])
+        self.assertEqual(self.release(self.work / "gone"), "not found")
+        self.sweep()
+        self.assertEqual(self.denied(), [])
+
     def test_credential_data_files_are_never_project_files(self):
         for name in ("credentials.json", "secrets.yml", "client_secret_1.json", "service-account-dev.json", "token.json", "gcp-credentials.json",
                      "passwords.json", "vault.yml", "private-key.json", "clientsecret.json", "credentials.production.json"):
@@ -404,6 +520,31 @@ class RealWindowsTests(unittest.TestCase):
 
         self.assertEqual(ps.undo(self.sid, self.state)["failed"], 0)
         self.assertFalse([str(path) for path in items if self.closed(path)])
+
+    def test_a_file_moved_into_a_locked_folder_is_locked(self):
+        vault, loose = self.work / "Vault", self.work / "loose.txt"
+        vault.mkdir()
+        self.assertTrue(self.sweep()["complete"])
+        loose.write_text("made up")
+        self.assertTrue(ps._icacls([str(loose), "/inheritance:r", "/grant:r", f"*{self.sid}:F", f"*{ps.ADMINISTRATORS}:F", "*S-1-5-18:F"]))
+        moved = vault / "loose.txt"
+        loose.rename(moved)
+        self.assertFalse(self.closed(moved))  # the folder's own Deny does not reach it
+        self.assertTrue(self.sweep()["complete"], (self.state / "last-problems.json").read_text())
+        self.assertTrue(self.closed(moved))
+
+    def test_release_opens_a_real_folder(self):
+        vault = self.work / "Vault"
+        vault.mkdir()
+        (vault / "a.txt").write_text("made up")
+        self.assertTrue(self.sweep()["complete"])
+        find = lambda: ps.find_protected([str(self.work)])
+        self.assertEqual(ps.release(str(vault), self.sid, self.state, find=find), "it still counts as private")
+        plain = self.work / "plain"
+        vault.rename(plain)
+        self.assertTrue(self.closed(plain))
+        self.assertEqual(ps.release(str(plain), self.sid, self.state, find=find), "")
+        self.assertFalse(self.closed(plain) or self.closed(plain / "a.txt"))
 
     def test_undo_reports_a_file_it_could_not_change(self):
         vault = self.work / "Vault"
