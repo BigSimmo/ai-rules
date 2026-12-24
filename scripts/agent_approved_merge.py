@@ -798,14 +798,15 @@ def approved_for_head(comments: list[dict], head: str, author: str | None,
 def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     runs = [r for r in check_runs if r.get("name") != OWN_CHECK]
     # GitHub cancels a check's older run when a newer one starts, and the old one stays on the commit for good. It is
-    # left out once a newer run of the same check exists; that newer run must still pass. A failed run always counts.
+    # left out once a newer run of the same check has passed. A failed run always counts.
     def key(run):
         return ((run.get("app") or {}).get("id"), run.get("name"))
     newest: dict = {}
     for run in runs:
-        newest[key(run)] = max(newest.get(key(run), 0), run.get("id") or 0)
+        if run.get("status") == "completed" and run.get("conclusion") == "success":
+            newest[key(run)] = max(newest.get(key(run), 0), run.get("id") or 0)
     runs = [r for r in runs if not (r.get("status") == "completed" and r.get("conclusion") in ("cancelled", "stale")
-                                    and (r.get("id") or 0) < newest[key(r)])]
+                                    and (r.get("id") or 0) < newest.get(key(r), 0))]
     if not runs:
         return False, "no check runs on head"
     bad = []
@@ -1153,13 +1154,16 @@ def compare_heads(head: str, base: str, cited: list[str], compare) -> tuple[list
 
 
 def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[str], keep_exact: list[str],
-                      url: str | None = None) -> list[str]:
-    """The earlier heads whose reviewed work is unchanged in `head` apart from a clean update from the base.
+                      url: str | None = None) -> tuple[list[str], list[str]]:
+    """(same, unproven): the earlier heads whose reviewed work is unchanged in `head` apart from clean base updates.
 
     Josh, 21 Dec 2026 21:00 AWST: a merge from the base needs no fresh review. compare_heads can't see one when the base
-    also edited a file of the PR, so Git repeats the merge: an earlier head counts when merging it with the base commit
-    `head` already contains gives exactly the files of `head` (no conflict, no hand edit). Files in keep_exact must also
-    be byte-for-byte the same at both. PR objects are only read, never checked out or run. Raises when Git fails.
+    also edited a file of the PR, so Git repeats the merge. An earlier head counts only when all of this holds:
+    - `head` was built on it, and every commit since is a merge or is already on the base branch;
+    - `head` and the base branch (`base`: its name or a commit) have one common point, so an update can't quietly undo another;
+    - merging it with that common point gives exactly the files of `head`: no conflict, no hand edit;
+    - files in keep_exact are byte-for-byte the same at both (it is `unproven` when only this fails).
+    PR objects are only read, never checked out or run. Raises when Git fails.
     """
     url = url or f"https://github.com/{repo}.git"
     with tempfile.TemporaryDirectory(prefix="agent-approved-merge-") as tmp:
@@ -1173,20 +1177,28 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
             return subprocess.run(["git", *args], cwd=tmp, env=env, check=True, capture_output=True, text=True,
                                   encoding="utf-8", timeout=90).stdout.strip()
 
-        def unchanged(sha: str) -> bool:
+        def clean(sha: str) -> bool:
             try:
-                git("fetch", "-q", "--no-tags", url, sha)
-                if git("merge-tree", "--write-tree", sha, taken) != want:
-                    return False
-                return all(git("ls-tree", sha, "--", f":(literal){p}") == git("ls-tree", head, "--", f":(literal){p}")
-                           for p in keep_exact)
-            except subprocess.SubprocessError:  # a conflict, or a commit that can't be fetched
+                git("merge-base", "--is-ancestor", sha, head)
+                return (git("rev-list", "--no-merges", "--count", head, f"^{sha}", "^refs/heads/base") == "0"
+                        and git("merge-tree", "--write-tree", sha, taken) == want)
+            except subprocess.CalledProcessError:  # not built on it, or the merge has a conflict
                 return False
 
+        def exact(sha: str) -> bool:
+            return all(git("ls-tree", sha, "--", f":(literal){p}") == git("ls-tree", head, "--", f":(literal){p}")
+                       for p in keep_exact)
+
         git("init", "-q", "--bare")
-        git("fetch", "-q", "--no-tags", url, base, head)
-        taken, want = git("merge-base", base, head), git("rev-parse", f"{head}^{{tree}}")
-        return [s for s in shas if unchanged(s)]
+        start = base if re.fullmatch(r"[0-9a-f]{40}", base) else f"refs/heads/{base}"
+        git("fetch", "-q", "--no-tags", url, f"+{start}:refs/heads/base", f"+{head}:refs/heads/pr")
+        taken, want = git("merge-base", "--all", "refs/heads/base", head), git("rev-parse", f"{head}^{{tree}}")
+        if not re.fullmatch(r"[0-9a-f]{40}", taken):
+            return [], []
+        same, unproven = [], []
+        for sha in filter(clean, shas):
+            (same if exact(sha) else unproven).append(sha)
+        return same, unproven
 
 
 def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]:
@@ -1462,10 +1474,10 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     rest = [s for s in cited if s != head.lower() and s not in same][-20:]
     if rest and base:
         try:
-            merged = clean_merge_heads(repo, token, base, head, rest, protected_paths(files))
-        except (OSError, subprocess.SubprocessError):  # not proven: a fresh verdict is needed
-            merged = []
-        same, changed = [*same, *merged], [s for s in changed if s not in merged]
+            merged, doubtful = clean_merge_heads(repo, token, pr["base"].get("ref") or base, head, rest, protected_paths(files))
+        except (OSError, subprocess.SubprocessError):  # nothing is proven: no approval carries over, and every hold still blocks
+            merged, doubtful = [], rest
+        same, changed = [*same, *merged], [s for s in changed if s not in [*merged, *doubtful]]
     unproven = [s for s in cited if s != head.lower() and s not in same and s not in changed]
     if same:
         print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")

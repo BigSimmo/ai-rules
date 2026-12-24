@@ -901,6 +901,7 @@ class TwoRounds(unittest.TestCase):
         self.assertTrue(green(run(2, "success"), run(1, "stale")))
         self.assertFalse(green(run(1, "cancelled"), run(2, None, "in_progress")))
         self.assertFalse(green(run(1, "cancelled"), run(2, "failure")))
+        self.assertFalse(green(run(1, "cancelled"), run(2, "skipped")), "a skipped run proves nothing")
         self.assertFalse(green(run(1, "success"), run(2, "cancelled")))
         self.assertFalse(green(run(1, "failure"), run(2, "success")), "a failure always counts")
         self.assertFalse(green(run(1, "cancelled"), run(2, "success", name="other")))
@@ -964,9 +965,10 @@ class TwoRounds(unittest.TestCase):
         git("checkout", "-q", "pr")
         git("merge", "-q", "--no-edit", "main")
         clean = git("rev-parse", "HEAD")
-        go = lambda head, keep=(): aam.clean_merge_heads("o/r", "", base, head, ["d" * 40, reviewed], list(keep), url=str(root))  # noqa: E731
+        go = lambda head, keep=(): aam.clean_merge_heads("o/r", "", base, head, ["d" * 40, reviewed], list(keep), url=str(root))[0]  # noqa: E731
         self.assertEqual(go(clean), [reviewed])
         self.assertEqual(go(clean, ["a.py"]), [], "a protected file must be byte-for-byte the same")
+        self.assertEqual(aam.clean_merge_heads("o/r", "", "main", clean, [reviewed], ["a.py"], url=str(root)), ([], [reviewed]))
         self.assertEqual(go(save(c={})), [], "a commit after the merge")
         git("reset", "-q", "--hard", clean)
         save(a={1: "new\nlines", 25: "fixed", 29: "slipped in"})
@@ -984,7 +986,48 @@ class TwoRounds(unittest.TestCase):
         base = save(a={5: "theirs"})
         git("checkout", "-q", "pr")
         git("merge", "-q", "--no-edit", "-X", "ours", "main")
-        self.assertEqual(aam.clean_merge_heads("o/r", "", base, git("rev-parse", "HEAD"), [reviewed], [], url=str(root)), [])
+        self.assertEqual(aam.clean_merge_heads("o/r", "", base, git("rev-parse", "HEAD"), [reviewed], [], url=str(root)), ([], []))
+
+    def test_history_that_would_undo_base_work_is_refused(self):
+        root, git, save = self._repo()
+        good = save(a={}, b={}, c={})
+        save(a={1: "weak"})
+        git("checkout", "-qb", "pr")
+        reviewed = save(b={25: "fixed"})
+        files = git("rev-parse", "HEAD^{tree}")
+        git("checkout", "-q", "main")
+        start = save(a={})
+        go = lambda head: aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root))[0]  # noqa: E731
+        self.assertEqual(go(git("commit-tree", files, "-p", good, "-m", "x")), [], "moved to an older start")
+        git("checkout", "-qb", "one", start)
+        one = save(a={9: "one"})
+        git("checkout", "-qb", "two", start)
+        two = save(c={9: "two"})
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "--no-edit", "one")
+        git("merge", "-q", "--no-ff", "--no-edit", "two")
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", one)
+        self.assertEqual(go(git("rev-parse", "HEAD")), [reviewed])
+        git("merge", "-q", "--no-edit", "-s", "ours", two)
+        self.assertEqual(go(git("rev-parse", "HEAD")), [], "two common points, one taken in name only")
+        git("reset", "-q", "--hard", "HEAD^")
+        git("merge", "-q", "--no-edit", "-s", "ours", "main")
+        self.assertEqual(go(git("rev-parse", "HEAD")), [], "the base branch taken in name only")
+
+    def test_a_git_failure_never_drops_a_hold(self):
+        api = pr(base={"repo": REPO, "sha": "c" * 40})
+        def paged(path, token, key=None):
+            return ([self.verdict("CHANGES", self.B)] if path.endswith("/comments") else
+                    [{"sha": self.B}, {"sha": SHA}] if path.endswith("/commits") else
+                    [{"filename": "tools/a.py"}] if path.endswith("/files") else GREEN if key else [])
+        with mock.patch.object(aam, "_call", lambda m, path, *a: {} if path.endswith("/status") else api if "/pulls/" in path else {"files": []}), \
+                mock.patch.object(aam, "_paged", paged), \
+                mock.patch.object(aam, "compare_heads", return_value=([], [self.B])), \
+                mock.patch.object(aam, "clean_merge_heads", side_effect=subprocess.TimeoutExpired("git", 1)), \
+                mock.patch.object(aam, "decide", return_value=("skip", "x")) as decide:
+            aam.process("o/r", 9, "t", True)
+        self.assertEqual(decide.call_args.args[8:10], ([], [self.B]))
 
     def test_process_uses_a_proven_clean_merge_and_holds_on_failure(self):
         api = pr(base={"repo": REPO, "sha": "c" * 40})
@@ -1004,7 +1047,8 @@ class TwoRounds(unittest.TestCase):
             args = decide.call_args.args
             return args[5], args[9]
         for verdict in ("APPROVE", "CHANGES"):
-            self.assertEqual(run(verdict, [[self.B]]), ([self.B], []))
+            self.assertEqual(run(verdict, [([self.B], [])]), ([self.B], []))
+            self.assertEqual(run(verdict, [([], [self.B])]), ([], [self.B]))
             self.assertEqual(run(verdict, OSError("no git")), ([], [self.B]))
 
 
