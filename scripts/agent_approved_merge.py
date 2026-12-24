@@ -1468,7 +1468,71 @@ def _report_held(line: str) -> None:
             fh.write(f"- {line}\n")
 
 
-def process(repo: str, number: int, token: str, dry_run: bool) -> str:
+# A merge GitHub refuses (HTTP 405) can be passing (a conflict) or permanent (merge commits switched off, a ruleset).
+# One comment per PR head records the first refusal (its created_at) and the last loud failure (the alarm line).
+REFUSED_MARKER = "<!-- agent-approved-merge:merge-refused "
+REFUSED_ALARM_RE = re.compile(r"^<!-- agent-approved-merge:merge-refused-alarm (\S+) -->$", re.M)
+REFUSED_GRACE = datetime.timedelta(hours=2)
+REFUSED_ALARM_EVERY = datetime.timedelta(days=1)
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def refusal_message(exc: urllib.error.HTTPError) -> str:
+    """GitHub's own reason as one short plain line: no mentions, markup or line breaks."""
+    try:
+        text = json.loads(exc.read()).get("message")
+    except (AttributeError, KeyError, OSError, ValueError):
+        text = None
+    text = re.sub(r"[^\w .,:;()/'\"-]+", " ", text if isinstance(text, str) else "")
+    return " ".join(text.split())[:200] or "no reason given"
+
+
+def _own_refusal(comment: dict, head: str) -> bool:
+    """Only this workflow's comment (or a trusted one) counts, so nobody else can silence the alarm."""
+    user = comment.get("user") or {}
+    ours = user.get("login") == "github-actions[bot]" and user.get("type") == "Bot"
+    return (ours or trusted_commenter(comment)) and (comment.get("body") or "").startswith(f"{REFUSED_MARKER}{head} -->")
+
+
+def refusal_body(refusal: dict, alarm: datetime.datetime | None = None) -> str:
+    alarm_line = f"<!-- agent-approved-merge:merge-refused-alarm {alarm.isoformat()} -->\n" if alarm else ""
+    return (f"{REFUSED_MARKER}{refusal['head']} -->\n{alarm_line}GitHub refused to merge this PR (HTTP 405). "
+            f"GitHub's message: `{refusal['message']}`. It stays unmerged and is retried on later runs.")
+
+
+def note_refusal(repo: str, number: int, head: str, token: str, comments: list[dict], message: str) -> dict:
+    refusal = {"number": number, "head": head, "message": message, "since": _now(), "alarm": None}
+    mine = next((c for c in comments if _own_refusal(c, head)), None)
+    if mine is None:
+        mine = _call("POST", f"/repos/{repo}/issues/{number}/comments", token, {"body": refusal_body(refusal)})
+    else:
+        # An unreadable time counts as old: a doubtful record must not keep the alarm quiet.
+        refusal["since"] = _comment_time(mine.get("created_at"))
+        found = REFUSED_ALARM_RE.search(mine.get("body") or "")
+        refusal["alarm"] = _comment_time(found[1]) if found else None
+    return {**refusal, "comment": mine["id"]}
+
+
+def raise_refusals(repo: str, token: str, refusals: list[dict], all_refused: bool) -> bool:
+    """True when this run must fail: a refusal has lasted, or nothing could merge. Once a day per PR head."""
+    now, failed = _now(), False
+    for r in refusals:
+        if not all_refused and r["since"] and now - r["since"] < REFUSED_GRACE:
+            continue
+        if r["alarm"] and datetime.timedelta(0) <= now - r["alarm"] < REFUSED_ALARM_EVERY:
+            continue
+        print(f"PR #{r['number']} head {r['head'][:12]}: GitHub still refuses the merge: {r['message']}", file=sys.stderr)
+        failed = True
+        _call("PATCH", f"/repos/{repo}/issues/comments/{r['comment']}", token, {"body": refusal_body(r, now)})
+    if failed and all_refused:
+        print("every eligible PR was refused; check the repository's merge settings and rulesets", file=sys.stderr)
+    return failed
+
+
+def process(repo: str, number: int, token: str, dry_run: bool, refusals: list[dict] | None = None) -> str:
     pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
     head = pr["head"]["sha"]
     files: list[str] = []
@@ -1525,8 +1589,13 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
         except urllib.error.HTTPError as exc:
             if exc.code != 405:
                 raise
-            # 405: GitHub will not merge it yet (conflict, ruleset, not mergeable). It stays unmerged; the next run retries.
-            _report_held(f"PR #{number} head {head[:12]}: held, GitHub refused the merge (HTTP 405)")
+            # 405: GitHub will not merge it (conflict, ruleset, merge settings). It stays unmerged; the next run retries,
+            # and raise_refusals() fails the run when the refusal lasts.
+            message = refusal_message(exc)
+            _report_held(f"PR #{number} head {head[:12]}: held, GitHub refused the merge (HTTP 405): {message}")
+            refusal = note_refusal(repo, number, head, token, comments, message)
+            if refusals is not None:
+                refusals.append(refusal)
             return "held"
         record_pr_decision(repo=repo, number=number, head=head, action="merge",
                            decider=review_decider(comments, heads, author, author_agent, detail))
@@ -1570,8 +1639,11 @@ def main(argv: list[str] | None = None) -> int:
             open_prs = _paged(f"/repos/{repo}/pulls?state=open", token)
             numbers = [p["number"] for p in open_prs if not p.get("draft") and (
                 args.scan or p["head"]["sha"].lower() == args.sha.lower())]
-        for n in numbers:
-            process(repo, n, token, args.dry_run)
+        refusals: list[dict] = []
+        actions = [process(repo, n, token, args.dry_run, refusals) for n in numbers]
+        # Only a scan sees every open PR, so only a scan can tell that nothing at all could merge.
+        if refusals and raise_refusals(repo, token, refusals, all_refused=args.scan and "merge" not in actions):
+            return 1
     except (urllib.error.URLError, KeyError, ValueError, OSError, RuntimeError) as exc:
         print(f"fail closed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

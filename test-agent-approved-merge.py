@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline dry-run tests for scripts/agent_approved_merge.py (sha, path and decision logic)."""
+import datetime
 import importlib.util
+import io
 import json
 import subprocess
 import tempfile
@@ -1075,9 +1077,11 @@ class TwoRounds(unittest.TestCase):
         def run(code, refuse=("PUT",)):
             tried = []
             def call(method, path, token, body=None):
-                if method in refuse:
+                if method in refuse and not (method == "PUT" and "/pulls/2/" in path):
                     tried.append(path)
                     raise urllib.error.HTTPError(path, code, "refused", {}, None)
+                if method == "POST":
+                    return {"id": 9}
                 return {"files": []} if "/compare/" in path else {} if path.endswith("/status") else pr()
             def paged(path, token, key=None):
                 if path.endswith("state=open"):
@@ -1091,12 +1095,74 @@ class TwoRounds(unittest.TestCase):
                     mock.patch.object(aam, "record_pr_decision") as record:
                 status = aam.main(["--scan"])
                 summary = Path(tmp, "s").read_text(encoding="utf-8") if Path(tmp, "s").exists() else ""
-            self.assertFalse(record.called, "a refused merge is never recorded as merged")
+            self.assertEqual([c.kwargs["number"] for c in record.call_args_list], [2] if status == 0 else [],
+                             "a refused merge is never recorded as merged")
             return status, len(tried), summary.count("held")
-        self.assertEqual(run(405), (0, 2, 2))
+        self.assertEqual(run(405), (0, 1, 1))
         self.assertEqual(run(403), (1, 1, 0))
         self.assertEqual(run(409), (1, 1, 0))
         self.assertEqual(run(405, refuse=("GET",)), (1, 1, 0))
+
+    def test_a_lasting_refusal_is_loud_once_a_day_per_head(self):
+        start = datetime.datetime(2026, 12, 24, tzinfo=datetime.timezone.utc)
+        bot = {"login": "github-actions[bot]", "type": "Bot"}
+        comments, writes, clock = {1: [], 2: []}, [], {}
+        raw = "@josh Merge commits\n<b>are</b> `not` allowed. " + "x" * 400
+        def call(method, path, token, body=None):
+            number = int(path.split("/")[5]) if path.split("/")[5].isdigit() else 1
+            if method == "PUT":
+                if number in clock["refused"]:
+                    raise urllib.error.HTTPError(path, 405, "x", {}, io.BytesIO(json.dumps({"message": raw}).encode()))
+                return {}
+            if method == "POST":
+                writes.append(method)
+                comments[number].append({"id": number, "user": bot, "author_association": "NONE", "body": body["body"],
+                                         "created_at": clock["now"].isoformat()})
+                return comments[number][-1]
+            if method == "PATCH":
+                writes.append(method)
+                comments[int(path.rsplit("/", 1)[1])][-1]["body"] = body["body"]
+                return {}
+            if "/compare/" in path:
+                return {"files": []}
+            return {} if path.endswith("/status") else pr(head={**pr()["head"], "sha": clock["head"]})
+        def paged(path, token, key=None):
+            if path.endswith("state=open"):
+                return [{"number": n, "head": {"sha": clock["head"]}} for n in (1, 2)]
+            if path.endswith("/comments"):
+                return list(comments[int(path.split("/")[5])])
+            return [{"filename": "a.py"}] if path.endswith("/files") else []
+        def run(hours, *argv, refused=(1,), head=SHA):
+            clock.update(now=start + datetime.timedelta(hours=hours), refused=refused, head=head)
+            writes.clear()
+            with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_STEP_SUMMARY": ""}), \
+                    mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged), \
+                    mock.patch.object(aam, "_now", lambda: clock["now"]), \
+                    mock.patch.object(aam, "decide", return_value=("merge", "REVIEW: APPROVE")), \
+                    mock.patch.object(aam, "record_pr_decision"):
+                return aam.main(list(argv) or ["--scan"]), list(writes)
+        self.assertEqual(run(0), (0, ["POST"]), "first refusal: one comment, green")
+        body = comments[1][0]["body"]
+        self.assertIn("josh Merge commits b are /b not allowed. xxx", body)
+        self.assertNotIn("@", body)
+        self.assertLess(len(body), 500)
+        self.assertEqual(run(1.9), (0, []))
+        self.assertEqual(run(2), (1, ["PATCH"]), "still refused after two hours: loud")
+        self.assertEqual(run(2.25), (0, []), "not again fifteen minutes later")
+        self.assertEqual(run(3, "--pr", "1"), (0, []), "the limit holds across run types")
+        self.assertEqual(run(25.9), (0, []))
+        self.assertEqual(run(26), (1, ["PATCH"]), "loud again a day later")
+        self.assertEqual(len(comments[1]), 1)
+        self.assertEqual(run(27, head="b" * 40), (0, ["POST"]), "a new head starts again")
+        # A marker from a stranger is not a record: the workflow writes its own.
+        comments[1] = [{**comments[1][0], "user": {"login": "x", "type": "User"}}]
+        self.assertEqual(run(28), (0, ["POST"]))
+        # Everything refused in a scan looks like a settings fault: loud at once, then once a day.
+        comments.update({1: [], 2: []})
+        self.assertEqual(run(0, "--pr", "1", refused=(1, 2)), (0, ["POST"]), "one PR alone proves nothing about the rest")
+        self.assertEqual(run(0.25, refused=(1, 2)), (1, ["POST", "PATCH", "PATCH"]))
+        self.assertEqual(run(0.5, refused=(1, 2)), (0, []))
+        self.assertEqual(run(24.25, refused=(1, 2)), (1, ["PATCH", "PATCH"]))
 
 
 if __name__ == "__main__":
