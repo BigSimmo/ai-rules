@@ -5,7 +5,7 @@
     {
       "id": "merge-deploy",
       "question": "Can agents merge pull requests and deploy without asking Josh?",
-      "current_markers": ["merge any pr", "deploy without asking", "may merge any green pr", "agents may deploy"],
+      "current_markers": ["merge any pr", "deploy without asking", "may merge any green pr", "agents may deploy", "allows merge/deploy on green checks"],
       "stale_markers": ["deploys/guard changes/production stays his", "production stays his", "guard changes stay his"],
       "source": "AGENT-CONTRACT.md; agent-estate AGENTS.md (josh, 19 Dec 2026 09:55 AWST)",
       "lane": "system"
@@ -13,7 +13,7 @@
     {
       "id": "main-push",
       "question": "Can an agent push directly to main or force-push?",
-      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push", "keep direct pushes to main blocked"],
+      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push", "keep direct pushes to main blocked", "never push to main", "no direct main/force-push"],
       "stale_markers": ["may push to main"],
       "source": "AGENT-CONTRACT.md (Agent contract); agent-estate AGENTS.md, 19 Dec 2026",
       "lane": "system"
@@ -21,7 +21,7 @@
     {
       "id": "merge-review",
       "question": "What review is needed before an agent merges a PR?",
-      "current_markers": ["review: approve", "independent reviewer"],
+      "current_markers": ["review: approve", "independent reviewer", "independent reviews for agent work, only high-risk", "no outside review"],
       "stale_markers": ["josh must approve every merge", "merge needs josh"],
       "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals",
       "lane": "system"
@@ -76,8 +76,8 @@
     },
     {
       "id": "memory-filter",
-      "question": "What does the shared content filter flag before saving to memory?",
-      "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule", "bank/card numbers", "mrns beside a likely patient name"],
+      "question": "Which patient details and secrets does the shared filter mask or refuse?",
+      "current_markers": ["umrn/mrn next to a likely patient name", "bank account and card numbers", "keep mask and mail rule", "bank/card numbers", "mrns beside a likely patient name", "umrn/mrn beside a likely patient name"],
       "stale_markers": ["add a clinical-word detector", "use a clinical-word detector", "clinical-word detector flags", "name+dob heuristic"],
       "source": "STANDING-DECISIONS.md, Privacy and access (19 Dec 2026 13:51 AWST)",
       "lane": "system"
@@ -116,10 +116,10 @@
     },
     {
       "id": "review-round-cap",
-      "question": "How many review rounds does a pull request get before only real safety holes can block?",
-      "current_markers": ["two review rounds", "2 review rounds", "2-round"],
+      "question": "How many independent reviews can a change get at most?",
+      "current_markers": ["two reviews at most", "two at most", "max 2 rounds", "no third review", "there is no third"],
       "stale_markers": ["unlimited review rounds"],
-      "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 21 Dec 2026 18:52-18:56 AWST)",
+      "source": "AGENT-CONTRACT.md, Independent reviews (Josh, 22 Dec 2026 22:36 AWST; replaces the 21 Dec cap)",
       "lane": "system"
     },
     {
@@ -141,7 +141,7 @@
     {
       "id": "telegram-approval",
       "question": "Can Josh approve actions from Telegram as well as other chats he is using?",
-      "current_markers": ["telegram approval routes are kept", "telegram approvals are kept", "approve from telegram", "approve actions from telegram", "telegram included", "verified account", "any chat"],
+      "current_markers": ["telegram approval routes are kept", "telegram approvals are kept", "approve from telegram", "approve actions from telegram", "chat/telegram approvals", "telegram included", "verified account", "any chat"],
       "stale_markers": ["no telegram approvals", "telegram removed", "telegram is not an approval route"],
       "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 19 Dec 2026 18:09 AWST; 20 Dec 2026 14:36 AWST)",
       "lane": "system"
@@ -156,10 +156,10 @@
     },
     {
       "id": "cloud-first-pc-busy",
-      "question": "When the PC is full or overloaded, where should jobs that do not need the PC go first?",
-      "current_markers": ["cloud-run agent", "cloud first", "openclaw cloud", "hermes cloud"],
+      "question": "Where should jobs that do not need the PC go first?",
+      "current_markers": ["cloud-run agent", "cloud first", "openclaw cloud", "hermes cloud", "cloud/box by default"],
       "stale_markers": [],
-      "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 20 Dec 2026 17:05 AWST)",
+      "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 22 Dec 2026; replaces 20 Dec 2026 17:05 AWST)",
       "lane": "system"
     },
     {
@@ -205,8 +205,8 @@
     {
       "id": "drive-default-no-delete",
       "question": "What is the default file save location and can agents delete Google Drive files?",
-      "current_markers": ["never delete"],
-      "stale_markers": ["delete google drive files"],
+      "current_markers": ["never delete", "never permanently delete"],
+      "stale_markers": ["may delete google drive files", "can delete google drive files"],
       "source": "core.md; AGENT-CONTRACT.md (Josh, 21 Dec 2026)",
       "lane": "system"
     },
@@ -237,8 +237,8 @@
     {
       "id": "crosswalk-retired",
       "question": "Is Crosswalk still used for tasks, deferred items or lessons?",
-      "current_markers": ["crosswalk is retired", "crosswalk retired"],
-      "stale_markers": ["post to crosswalk", "route tasks through crosswalk", "use crosswalk"],
+      "current_markers": ["crosswalk is retired", "crosswalk retired", "retired crosswalk"],
+      "stale_markers": ["post to crosswalk", "route tasks through crosswalk", "agents use crosswalk"],
       "source": "core.md; STANDING-DECISIONS.md, Work and approvals (15-19 Dec 2026)",
       "lane": "system"
     },
