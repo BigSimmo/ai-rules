@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "f7df896bf86cb2a561b5a6de7e7a302f9b14eaddbf79e604235604859b0a1b39",
+    "sha256": "c9a5a4b80dea58906aa40141e1013c0a25c306db3d98235db487cdbf8a97dc50",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d",
+    "detail_sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "f7df896bf86cb2a561b5a6de7e7a302f9b14eaddbf79e604235604859b0a1b39"
+      "sha256": "c9a5a4b80dea58906aa40141e1013c0a25c306db3d98235db487cdbf8a97dc50"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d"
+      "sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "ef77d61d9584cb57234d57be4776deb39f80c2c2a5c014e6d6ac5321abe3ab78"
+      "sha256": "cedb37c65bdd1b04b6cc1ffa783ca8cc19bf73cd5b79332349b1dde692206a48"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -815,11 +815,11 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md",
-      "sha256": "95f452af3f75271db061fc9562386dca144ec1a0239996c44e470ec6c0fc4828"
+      "sha256": "e0fae4001acb7f5056335a9864e0cf877b5dfa4e465805fc068da2850f03858a"
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "f574c1557e20fcb8aa9e368cf91a5732baf84c674ca2dbfc597e44adf40ce753"
+      "sha256": "620b1b3ce731e9be75fbe76d1ab1c000b2f52b6c5cc1f32270b21a16ad4d40a0"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "712706f3389fd794869afdbeacb07c4b84cd3388d1e8da12f5ee225272b798ae",
-      "detail": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d"
+      "detail": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",

@@ -55,6 +55,7 @@ for _p in (REPO_ROOT, HERE):
 
 import hardstops  # noqa: E402  (shared vital fence)
 import patient_filter  # noqa: E402  (shared patient filter)
+import protected_names  # noqa: E402  (names Dot never opens; shared with protected_sweep.py)
 
 
 class _WindowsFileTime(ctypes.Structure):
@@ -454,6 +455,13 @@ SECRET_DIR_RE = re.compile(
 # Clinical or WA Health folders the Windows permissions cannot lock (e.g. Google Drive's G:, which
 # shows as FAT32 with no ACLs). Same names setup-dot-account.ps1 auto-protects.
 CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
+# A web address is not a folder on this PC. file: is left out, because that one is, and so is any address with ".." in it.
+WEB_ADDRESS_RE = re.compile(r"(?i)(?<![^\s\"'=,;|&<>(){}])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
+# Only where an argument starts. Any other "./" is left to the stricter check, which reads what follows as a root path.
+RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![^\s"'=,;|&<>(){}])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
+PATH_END_RE = re.compile(r"""[\s"'`,;|&<>(){}=$]""")
+CHANGE_FOLDER_RE = re.compile(r"""(?i)(?:^|[;&|({\r\n])\s*(?:cd|chdir|sl|pushd|Set-Location|Push-Location)\s+"""
+                              r"""(?:(?:-Path|-LiteralPath|/d)\s+)?(?:(["'])(.+?)\1|([^\s"'|;&<>()]+))""")
 SECRET_COMMAND_RE = re.compile(
     r"(?i)\bcmdkey\b|\bvaultcmd\b|Get-StoredCredential|CredRead|\bop\s+(?:read|item|signin|inject|run|document)\b"
     r"|ConvertFrom-SecureString|\bgit\s+credential\b|\bmimikatz\b|\bsekurlsa\b|\breg(?:\.exe)?\s+save\b"
@@ -618,7 +626,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _http_get_no_redirect(url: str, bearer: str) -> tuple[int, bytes]:
     opener = urllib.request.build_opener(_NoRedirect)
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json", "User-Agent": "josh-dot-pc-door/1.0"})
     try:
         with opener.open(req, timeout=3) as r:
             return r.status, r.read(65536)
@@ -631,7 +639,8 @@ class Door:
                  heartbeat_path: str | None = None, owner_profile: str | None = None, *, mode: str = "dot",
                  tokens_path: pathlib.Path | None = None, owner_run_command: bool = False,
                  edge_hub_url: str | None = None, edge_hub_token: str | None = None, cloud_fetch=None, clock=time.time,
-                 clinical_roots: list[str] | None = None):
+                 clinical_roots: list[str] | None = None,
+                 work_roots: list[str] | None = None):
         if mode not in MODES:
             raise ValueError("mode must be dot or owner")
         if mode == "owner" and token is not None:
@@ -655,6 +664,7 @@ class Door:
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
+        self.work_roots = [str(r) for r in (work_roots or []) if str(r).strip()]
         self.owner_profile = os.path.normcase(os.path.abspath(owner_profile)) if owner_profile else None
         self.owner_run_command = bool(owner_run_command)
         self.clock = clock
@@ -733,6 +743,8 @@ class Door:
         for candidate in (os.path.abspath(path), os.path.realpath(path)):
             if self._secret_norm(os.path.normcase(candidate)):
                 return True
+            if self.mode == "dot" and protected_names.protected_path(candidate, self.work_roots):
+                return True
         return self._under_clinical_root(path)
 
     def _secret_norm(self, norm: str) -> bool:
@@ -748,12 +760,46 @@ class Door:
                     return True
         return False
 
-    def secret_command(self, command: str) -> bool:
+    @staticmethod
+    def _after_first_path(found: re.Match) -> str:
+        """What is left once the first path is taken out. A quoted command can hold more, so the stricter check reads it."""
+        quote = found.group(1) or ""
+        end = PATH_END_RE.search(found.group(0), len(quote))
+        return quote + " " + (found.group(0)[end.start():] if end else "")
+
+    def _named_paths(self, command: str, cwd: str | None) -> list[str]:
+        """Paths written in `command`. One that starts with ./ or ../ is read from the folder the command works in."""
+        text = WEB_ADDRESS_RE.sub(lambda found: found.group(0) if ".." in found.group(0) else " ", command)
+        named, starts = [], set()
+        base, moves = cwd or os.getcwd(), list(CHANGE_FOLDER_RE.finditer(text))
+        for found in RELATIVE_PATH_RE.finditer(text):
+            while moves and moves[0].end() <= found.start():
+                move = moves.pop(0)
+                base = os.path.join(base, move.group(2) or move.group(3))
+            whole = found.group(2) or found.group(3)
+            starts.add(found.start(2 if found.group(2) else 3) + len(whole) - len(whole.lstrip(".")))
+            # A quoted command can end in "cd ../..", which would cancel out the path before it, so shorter readings count too.
+            ends = {whole, PATH_END_RE.split(whole, 1)[0], re.split(r"""[\s"'|;&<>()]""", whole, maxsplit=1)[0]}
+            named += [os.path.join(base, end) for end in ends]
+        rest = RELATIVE_PATH_RE.sub(self._after_first_path, text)
+        # `text` as well as `rest`, because a full path can have "./" further along, and `rest` then holds only part of it.
+        root = re.compile(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*")
+        named += [found.group(0) for found in root.finditer(text) if found.start() not in starts]
+        named += root.findall(rest)
+        for source in (text, rest):
+            named += [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", source)]
+        return named
+
+    def secret_command(self, command: str, cwd: str | None = None) -> bool:
         if (SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command) or CLINICAL_PATH_RE.search(command)
                 or GUARD_PATH_RE.search(command)):
             return True
         if re.search(r"(?i)\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.(?:kdbx|pfx|p12|ppk|opvault)\b", command):
             return True
+        if self.mode == "dot":
+            # Best effort on the text; the Deny that protected_sweep.py keeps on these folders is the real wall.
+            if any(protected_names.protected_path(path, self.work_roots) for path in self._named_paths(command, cwd)):
+                return True
         if self._clinical_roots:
             for tok in re.findall(r"[A-Za-z]:[\\/][^\s\"'|;&<>]*|(?<![\w.])/[^\s\"'|;&<>]+|(?<![\w])\.{0,2}[\\/][^\s\"'|;&<>]+", command):
                 if self._under_clinical_root(tok):
@@ -939,10 +985,10 @@ class Door:
         if refusal:
             raise ToolError(refusal)
 
-    def fence(self, tool: str, command: str = "", action: str = "") -> None:
+    def fence(self, tool: str, command: str = "", action: str = "", cwd: str | None = None) -> None:
         if not self.mirror_fresh():
             raise ToolError("The emergency-stop mirror is not running, so the door stays shut until it is. (ESTOP_MIRROR_STALE)")
-        if command and self.secret_command(command):
+        if command and self.secret_command(command, cwd):
             raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
         opts = {"estop_path": self.estop_path} if self.estop_path else {}
         req = {"toolName": f"dot_pc_{tool}", "command": command}
@@ -1039,7 +1085,7 @@ class Door:
             raise ToolError("cwd is not a folder this account can open")
         if cwd is not None and self.secret_path(cwd):
             raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
-        self.fence("run_command", command)
+        self.fence("run_command", command, cwd=cwd)
         if self.mode == "owner" and DESTRUCTIVE_COMMAND_RE.search(command):
             return self._request_approval(command, cwd, timeout)
         return self._run_now(command, cwd, timeout)
@@ -1141,7 +1187,7 @@ class Door:
                     self._drop_approval(rid)
                 raise ToolError("wrong approval code. (APPROVAL_INVALID)")
             self._drop_approval(rid)  # single use
-        self.fence("run_command", rec["command"])
+        self.fence("run_command", rec["command"], cwd=rec["cwd"])
         self.audit("run_command", "approved")
         return self._run_now(rec["command"], rec["cwd"], rec["timeout"])
 
@@ -1401,6 +1447,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Mirror heartbeat file; when missing or older than 3 minutes every tool is refused.")
     ap.add_argument("--owner-profile", default=os.environ.get("DOT_PC_DOOR_OWNER_PROFILE"),
                     help="Josh's profile folder; its AppData, .ssh and other secret folders are refused even if Windows allowed them.")
+    ap.add_argument("--work-root", action="append", default=[],
+                    help="A work folder that holds Git checkouts; code names inside a checkout there are not treated as private.")
     ap.add_argument("--edge-hub-url", default=os.environ.get("EDGE_HUB_URL"),
                     help="Edge Hub base URL for the cloud ESTOP check (GET /api/estop).")
     ap.add_argument("--edge-hub-token-file", default=os.environ.get("EDGE_HUB_TOKEN_FILE"),
@@ -1430,7 +1478,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile,
                 mode=args.mode, owner_run_command=os.environ.get("PC_LOCAL_OWNER_RUN_COMMAND") == "1",
-                edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token, clinical_roots=clinical_roots)
+                edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token, clinical_roots=clinical_roots,
+                work_roots=args.work_root)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(door))
     print(f"{door.server_name} listening on 127.0.0.1:{port}", file=sys.stderr)
     srv.serve_forever()

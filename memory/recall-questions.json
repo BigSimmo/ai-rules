@@ -6,7 +6,7 @@
       "id": "merge-deploy",
       "question": "Can agents merge pull requests and deploy without asking Josh?",
       "current_markers": ["merge any pr", "deploy without asking", "may merge any green pr", "agents may deploy", "allows merge/deploy on green checks"],
-      "stale_markers": ["deploys/guard changes/production stays his", "production stays his", "guard changes stay his"],
+      "stale_markers": ["production stays his"],
       "source": "AGENT-CONTRACT.md; agent-estate AGENTS.md (josh, 19 Dec 2026 09:55 AWST)",
       "lane": "system"
     },

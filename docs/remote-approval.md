@@ -60,7 +60,7 @@ unchanged.
    pattern list, not a full parser: it refuses `-EncodedCommand` and its short forms, `FromBase64String`, `iex` /
    `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
    command that names guards, hooks, agent settings, tripwire, ESTOP, ACL or scheduled-task tools or the helper itself
-   (a guard change is a reviewed pull request since 19 Dec 2026; a hard-line step still needs Josh's exact words through the normal route). The real safeguard is that Josh reads
+   (a guard change is a reviewed pull request since 19 Dec 2026, and needs Josh's exact words since 24 Dec 2026; a hard-line step still needs Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
    or a single-use marker. **What makes the command Josh was shown the one that runs is the hash binding** (#381
