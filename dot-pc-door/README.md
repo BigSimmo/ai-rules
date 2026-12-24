@@ -47,6 +47,9 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
   agents, cloud included, on 12 Dec 2026.
 - **Explicit Deny** on `-ProtectedPaths` and on any folder near a drive root whose name looks
   clinical or mail-related (Install lists every one it finds).
+- **Regular sweep.** Every 15 minutes a SYSTEM task adds the same Deny to private-named folders and key files that are
+  deeper or newer. If it has not finished for 45 minutes, josh gets one alert and Dot's commands keep running
+  (josh, 24 Dec 2026).
 - **Guards Dot cannot edit.** Code lives in `C:\ProgramData\dot-pc-door\app`; only admins can write there.
 - **ESTOP.** `dot-agent` cannot read Josh's ESTOP, so a SYSTEM task copies it into
   `estop-mirror\` every 5 seconds. If that copy is more than 3 minutes old, every tool is refused.
