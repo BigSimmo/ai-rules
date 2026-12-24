@@ -43,6 +43,7 @@ class SweepTests(unittest.TestCase):
                 path.write_text("made up")
 
     def icacls(self, args):
+        args = [args[0].removeprefix("\\\\?\\"), *args[1:]]
         self.calls.append(args)
         if args[0] in self.refuse:
             return False
@@ -331,7 +332,7 @@ class RealWindowsTests(unittest.TestCase):
     """The same sweep against real permissions, looked at through a real second account."""
 
     def setUp(self):
-        self.name, password = "dot-sweep-test", secrets.token_urlsafe(12) + "aA1!"
+        self.name, password = "dot-sweep-test", "aA1!" + secrets.token_urlsafe(6)  # net asks a question above 14
         subprocess.run(["net", "user", self.name, password, "/add"], check=True, capture_output=True)
         self.addCleanup(subprocess.run, ["net", "user", self.name, "/delete"], capture_output=True)
         self.sid = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-LocalUser {self.name}).SID.Value"],
