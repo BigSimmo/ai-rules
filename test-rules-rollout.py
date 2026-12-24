@@ -20,11 +20,15 @@ class RolloutTests(TestCase):
         # Some agents load only one of these files, so each must carry the essentials itself.
         for name in ("core.md", "cursor-user-rules.txt", "chat-preferences.md", "hermes-profile.md"):
             text = (root / name).read_text(encoding="utf-8")
-            for phrase in ("five seconds", "headline", "🟢", "🟡", "🔴", "what it means"):
+            for phrase in ("five seconds", "plain summary", "✅ Done", "🔴 Problems", "👉 You need to", "⏳ Still working on"):
                 self.assertIn(phrase, text, f"{name} lost: {phrase}")
+        # A serious risk must reach the first line, not sit below "Done".
+        self.assertIn("summary naming any risk", (root / "core.md").read_text(encoding="utf-8"))
+        for name in ("chat-preferences.md", "hermes-profile.md"):
+            self.assertIn("any urgent, unsafe or unconfirmed item", (root / name).read_text(encoding="utf-8"), name)
         detail = (root / "working-rules.md").read_text(encoding="utf-8")
         for phrase in ("**Replying to Josh", "How you do it is yours to choose", "It covers replies to Josh only",
-                       "Never drop a risk to be brief", "do every part you can first"):
+                       "Never drop a risk to be brief", "Name any safety risk", "🔴 **Problems**", "👉 **You need to**", "⏳ **Still working on**", "do every part you can first"):
             self.assertIn(phrase, detail)
         # The paste-ready box and the core stand alone, so each needs its own fixed-format exception.
         self.assertIn("tool-read text keeps its format", (root / "core.md").read_text(encoding="utf-8"))
