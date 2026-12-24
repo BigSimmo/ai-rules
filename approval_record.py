@@ -81,8 +81,19 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
 
 
-CARD_YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b")
-CARD_NO_RE = re.compile(r"\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b")
+CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do"
+                          r"|please (?:merge|approve|go ahead|proceed))\b")
+CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
+CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
+CARD_COND_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor"
+                          r"|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap)\b")
+
+
+def card_says_yes(option: Any, step: Any = "") -> bool:
+    """A tapped button counts only when its label is itself a plain yes."""
+    label = " ".join(CARD_SAFE_IDIOM_RE.sub(" ", _norm(option)).split())
+    return ("?" not in str(option or "") and bool(CARD_YES_RE.match(label)) and not CARD_NO_RE.search(label)
+            and all(w in _norm(step).split() for w in CARD_COND_RE.findall(label)))
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -198,7 +209,7 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-hard-line-record")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
-    if rec["kind"] == "card" and (not CARD_YES_RE.match(_norm(rec["card"].get("option"))) or CARD_NO_RE.search(_norm(rec["card"].get("option")))):
+    if rec["kind"] == "card" and not card_says_yes(rec["card"].get("option"), request.get("step")):
         raise Refused("card-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")

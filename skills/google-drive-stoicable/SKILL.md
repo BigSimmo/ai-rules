@@ -4,13 +4,15 @@ description: Save and organise Drive files in josh@stoicable.com.
 metadata:
   owner: ai-rules
   agents-extra: "openclaw-cloud"
-  version: "1.0.0"
+  version: "1.1.0"
   last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Google Drive (`josh@stoicable.com`) — Unified Saving & Routing
 
 Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised email attachments (WA Health ones only in their own folder, below), and clean setup backups. Follow the [Agent contract](../../AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
+
+**"Save this":** when Josh says it about a file, page or answer, save it at once to the folder below that fits, check it is there, then tell him the folder and give the link (working rules §7). `AI-Agent-Storage` is shared with his second account: nothing private goes there.
 
 ## 1. Canonical Folder Map (`C:\Users\joshs\Tools\drive-store\folders.json`)
 
