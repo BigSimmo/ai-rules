@@ -572,6 +572,18 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
   assert.equal(checkObjectPatientData({ authorization: 'required' }, { tier: 'paperclip_write' }).blocked, false, 'non-bearer authorization key must pass');
 });
 
+check('a 1 MB text full of labelled numbers does not cost more per line than a short one (24 Dec 2026)', () => {
+  // Looking back through the whole text for every number made this take 16 s; it now takes about 0.7 s.
+  const text = 'Jane Citizen MRN 1234567 | mrn: 7654321 | port 8742\n'.repeat(20_000);
+  let ms = Infinity;
+  for (let i = 0; i < 4 && ms >= 4000; i += 1) {
+    const t0 = performance.now();
+    assert.doesNotMatch(redactPatientData(text).text ?? '', /1234567|7654321/);
+    ms = Math.min(ms, performance.now() - t0);
+  }
+  assert.ok(ms < 4000, `took ${ms.toFixed(0)} ms`);
+});
+
 // B3 (19 Dec 2026): slow-regex (ReDoS) inputs. Each pattern below once took seconds to hours on 100 KB of text, which
 // rolled back the hub. Every call must stay fast. The bound is 200 ms, or 25 times an ordinary 100 KB text on a slow
 // machine, whichever is larger; the old code took 7 s to well over a minute on these inputs, so a regression still fails.

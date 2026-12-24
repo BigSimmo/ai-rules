@@ -3,7 +3,7 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.4"
+  version: "2.0.6"
   last-verified: "2026-12-24 claude: Colab and Cloud GPU credit rule from Josh"
 ---
 
@@ -71,7 +71,7 @@ colab run --gpu L4 script.py arg1 arg2
 Use only when keeping packages/datasets/kernel state warm across steps:
 1. Provision: `colab_session_start(session="job1", gpu="L4")` or `colab new -s job1 --gpu L4`
 2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
-3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms **`Active assignments: 0`** before reporting completion!
+3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms your session is gone and **`Active assignments`** is back to what it was before you started. Leave other agents' sessions running.
 
 ### Never Run Interactively From an Agent
 Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab auth`, or `colab drivemount` from an agent shell — they require a TTY and hang or leak VMs.
@@ -79,10 +79,10 @@ Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab au
 ## Recovery
 ### One expired reservation, no runtime (PC Hermes)
 1. Hold new submissions for the affected workflow and make sure no launch is in flight before preview/apply. The lease lock protects the ledger, not a provider request already sent. Do not use bulk cleanup or runtime stop for this case.
-2. Run `wsl.exe -d Ubuntu --exec python3 -B /mnt/c/Users/joshs/.agents/skills/colab-operator/scripts/lease_cleanup.py <reservation>` via `terminal`. Preview changes nothing. For `eligible`, ask Josh once in the originating chat for approval of the exact reservation and task, unless already expressly approved and still in scope. A fingerprint is not approval. If a PC guard still refuses or times out, report that specific blocker; do not route around it or ask Josh to forward a message.
+2. Run `wsl.exe -d Ubuntu --exec python3 -B /mnt/c/Users/joshs/.agents/skills/colab-operator/scripts/lease_cleanup.py <reservation>` via `terminal`. Preview changes nothing. For `eligible`, ask Josh once in the main chat for approval of the exact reservation and task, unless already expressly approved and still in scope. A fingerprint is not approval. If a PC guard still refuses or times out, report that specific blocker; do not route around it or ask Josh to forward a message.
 3. With approval and the existing guard checks satisfied, run the same command with `--apply <preview fingerprint>`. It rechecks identity, expiry, missing session configs and zero provider assignments/sessions under the existing lock before removing one entry. Require `removed`, then recheck `colab_status`. A changed fingerprint, busy lock or unclear inventory means stop and reconcile, not bulk cleanup. Do not create a real lease to test this; run `scripts/test_lease_cleanup.py` through WSL for fixture verification.
 4. Send one verified receipt to Cloud Hermes through `dispatch-cloud.ps1 -From hermes-local` with a stable idempotency key per cleanup. Include the task, lease, point-in-time inventory and whether launch is authorised separately. Record its run ID, allow a bounded wait for acknowledgement, and don't resend an admitted run. Paperclip writes require valid run context; don't retry a refusal through another identity. Report cleanup, handoff and workload launch as separate outcomes.
 5. If a GPU is rejected for capacity, distinguish that from cleanup failure. Record which jobs were rejected and which ran; do not loop submissions or assume leftover reservations are safe to remove. Use the same exact check and approval path if cleanup is needed.
 - If a VM expires or returns 401/404 mid-session, run `colab_status` (or `/reap` on `:8749`) to prune stale state and recreate cleanly.
 - If a kernel hangs, `colab restart-kernel -s <name>`, or stop and recreate.
-- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop idle sessions (`colab_session_stop(stop_all=true)`).
+- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop your own idle sessions by name (`colab_session_stop(session="<name>")`). Never use `stop_all` or stop a session you did not start: other agents share the account.

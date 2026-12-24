@@ -171,7 +171,8 @@
         "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a",
         "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60",
         "08f34b0dab7a22587aec16c4f8d00cfc4ef375e51ce48e935891faa4f1309203",
-        "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8"
+        "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8",
+        "276e92e1530fc1bec2c74dde009a89e39e74083c89eaf33f8516e352ec6d69b9"
       ],
       "install_if_missing": true
     },
@@ -213,7 +214,9 @@
         ".grok/skills/auto-capabilities/SKILL.md",
         "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "bbcccda7edca141769d079430b7186de397d29da45c745fa9828d347ab752a99"
+      ]
     },
     {
       "name": "self-heal-surgeon",
@@ -288,7 +291,9 @@
         ".grok/skills/expiry-radar/SKILL.md",
         "hermes-cloud-mirror/skills/expiry-radar/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "15437c062ce88f08ddc0325371c7a233706b5a90683799ac4a8c0f3ca7487937"
+      ]
     },
     {
       "name": "josh-decision-brief",
@@ -526,7 +531,10 @@
         "5a96880396835017175c9ecdf635c779a07e5a640586574e0aaf43bb1290d2e4",
         "36e67b99ae2e2ccc3d225899b84f5944eb5533ce1bb03e026602e5b0cb643fc9",
         "49e7819e7f65f0d712c35cff527e152c297a43f84759f22e0d77287df14829f7",
-        "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85"
+        "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85",
+        "7205af75e04243c6924d32578b4433271fc90514177da5d79f5d3d6016db5767",
+        "e2a5a26504ab96a3a7b999dcd0c6020c5b2cd46395567f114cd0d9c5f5bb8b10",
+        "2378f7b78ba04767f54e339ca2e8d70154aad3a7370c82f25f0914eccebd9b51"
       ]
     },
     {

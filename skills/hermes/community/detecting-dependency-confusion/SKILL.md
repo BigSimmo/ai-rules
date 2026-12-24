@@ -1,6 +1,6 @@
 ---
 name: detecting-dependency-confusion
-description: "Detect and prevent npm, PyPI, and Maven dependency confusion via confused/dep-scan and source pinning (.npmrc, pip.conf, pyproject.toml, settings.xml); use for supply-chain or lockfile audits."
+description: "Detect and prevent npm, PyPI, and Maven dependency confusion via confused/dep-scan and source pinning (.npmrc, pip.conf, settings.xml); use for supply-chain or lockfile audits."
 domain: cybersecurity
 subdomain: supply-chain-security
 tags:
@@ -28,7 +28,7 @@ mitre_attack:
 
 Dependency confusion (also called a substitution or namespace-shadowing attack) was popularized by Alex Birsan in 2021 when he forced malicious code into the internal build systems of Apple, Microsoft, PayPal, and dozens of others. The root cause is that many package managers, when configured to resolve from both an internal/private registry and a public one, will prefer whichever copy has the **higher version number** rather than honoring the source. An attacker who learns the name of a private package (`@acme/internal-utils`, `acme-billing-sdk`) can publish a malicious package of the **same name** to the public registry (npmjs.com, PyPI, Maven Central) with a very high version (e.g. `99.0.0`). When the victim's CI/CD runner or a developer machine resolves dependencies, it pulls the attacker's public package, executes its install scripts, and the supply chain is compromised.
 
-This skill covers both halves of the problem: **detection** — enumerating internal package names that are not registered (squatted defensively) on public registries and are therefore claimable, using `confused` and OWASP `dep-scan` — and **prevention** — pinning scopes/namespaces to private registries, registering placeholder packages, and enforcing source restrictions in `.npmrc`, `pip.conf`/`pyproject.toml`, and Maven `settings.xml`. Internal package names leak constantly: in committed lockfiles, sourcemaps, public JS bundles, Docker layers, and error stack traces, so this is treated as an attack-surface management problem, not a one-time check.
+This skill covers both halves of the problem: **detection** — enumerating internal package names that are not registered (squatted defensively) on public registries and are therefore claimable, using `confused` and OWASP `dep-scan` — and **prevention** — pinning scopes/namespaces to private registries, registering placeholder packages, and enforcing source restrictions in `.npmrc`, `pip.conf`, and Maven `settings.xml`. Internal package names leak constantly: in committed lockfiles, sourcemaps, public JS bundles, Docker layers, and error stack traces, so this is treated as an attack-surface management problem, not a one-time check.
 
 ## When to Use
 
@@ -147,11 +147,12 @@ npm install --dry-run   # confirm @acme/* resolves from the private host
 
 ### 7. Remediate PyPI and Maven
 Pin Python index resolution and Maven mirroring so public sources cannot shadow internal artifacts.
-```toml
-# pyproject.toml (PEP 621 / pip >= 23): explicit index pinning
-[tool.pip]
-index-url = "https://artifactory.example.com/api/pypi/pypi-internal/simple/"
+pip does not read its settings from `pyproject.toml`; a `[tool.pip]` table there is ignored. Put the index in `pip.conf` (`pip.ini` on Windows) and confirm with `pip config list`.
+```ini
+# pip.conf, loaded with PIP_CONFIG_FILE=./pip.conf or from the venv root
 # Do NOT use extra-index-url for internal packages — pip merges and picks highest version.
+[global]
+index-url = https://artifactory.example.com/api/pypi/pypi-internal/simple/
 ```
 ```xml
 <!-- ~/.m2/settings.xml: mirror everything through a single virtual repo -->
@@ -165,6 +166,8 @@ index-url = "https://artifactory.example.com/api/pypi/pypi-internal/simple/"
 ```
 
 ### 8. Defensively register placeholder packages
+**Ask Josh before publishing anything** to a public registry.
+
 For names you cannot fully isolate, claim the public name yourself with an empty, non-functional placeholder so an attacker cannot.
 ```bash
 # npm placeholder claim (scoped, public)
@@ -190,14 +193,6 @@ jobs:
       - run: go install github.com/visma-prodsec/confused@latest
       - name: Scan npm manifest
         run: $(go env GOPATH)/bin/confused -l npm -s '@acme/*' package.json
-```
-
-### 10. Run the bundled helper for batch triage
-Use the included `agent.py` to scan a tree and emit a structured report combining `confused` and live registry probes.
-```bash
-python scripts/agent.py --path . --ecosystem npm \
-  --secure-namespaces '@acme/*,@acme-internal/*' \
-  --output report.json
 ```
 
 ## Tools and Resources
