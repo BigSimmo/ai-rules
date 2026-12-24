@@ -4,7 +4,7 @@ A name counts at any depth. The one exception is source code: files and folders 
 inside one of Dot's work folders, may be called "password-reset" or ".claude". The file itself has to be tracked, not
 only the folder around it, so a private folder or file dropped into a checkout stays closed. Dot can write in those
 checkouts, Git's list included, so being tracked never opens a key file (project
-settings in .npmrc aside), a data file named for credentials, or a document type such as .csv, .pdf or .docx.
+settings in .npmrc aside), a data file with one of the usual credential names, or a document type such as .csv, .pdf or .docx.
 """
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ PUBLIC_CA_RE = re.compile(r"(?i)^(?:cacerts?|ca-bundle|ca-certificates|roots)\.p
 CODE_FILE_RE = re.compile(r"(?i)\.(?:py[cdiow]?|[cm]?[jt]sx?|ps[dm]?1|c|h|cc|cpp|hpp|cs|go|rs|java|dll|exe|so|css|map)$")
 EXAMPLE_FILE_RE = re.compile(r"(?i)\.(?:example|sample|template|dist)$")
 PROJECT_TEXT_RE = re.compile(r"(?i)\.(?:md|mdx|json|ya?ml|toml|sh|sql|html|svg|ql)$")
-CREDENTIAL_DATA_RE = re.compile(r"(?i)^(?:.*[-_.])?(?:credentials?|secrets?|tokens?|client[-_]secret.*|service[-_]account.*)\.(?:json|ya?ml|toml)$")
+CREDENTIAL_DATA_RE = re.compile(r"(?i)^(?:.*[-_.])?(?:credentials?|secrets?|passwords?|tokens?|vault|private[-_]?key"
+                                r"|client[-_]?secret.*|service[-_]?account.*)(?:[-_.](?:prod(?:uction)?|dev(?:elopment)?|staging|local))?\.(?:json|ya?ml|toml)$")
 PROJECT_FILES = {".npmrc", ".gitignore", ".gitattributes", ".gitkeep", ".gitmodules", ".dockerignore", ".prettierignore",
                  "license", "makefile", "dockerfile"}
 

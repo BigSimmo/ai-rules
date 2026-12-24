@@ -49,7 +49,7 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
   clinical or mail-related (Install lists every one it finds).
 - **Regular sweep.** Every 15 minutes a SYSTEM task adds the same Deny to private-named folders and key files that are
   deeper or newer. If it has not finished for 45 minutes, josh gets one alert and Dot's commands keep running
-  (josh, 24 Dec 2026).
+  (josh, 24 Dec 2026). A file that can never be locked counts as the same fault, so it brings no second alert.
 - **Guards Dot cannot edit.** Code lives in `C:\ProgramData\dot-pc-door\app`; only admins can write there.
 - **ESTOP.** `dot-agent` cannot read Josh's ESTOP, so a SYSTEM task copies it into
   `estop-mirror\` every 5 seconds. If that copy is more than 3 minutes old, every tool is refused.

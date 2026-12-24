@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import subprocess
@@ -37,6 +38,17 @@ class SweepAlertTests(unittest.TestCase):
         self.assertEqual([self.look(m) for m in (1515, 1560, 1575)], ["ok", "seen", "sent"])
         self.assertEqual(self.sent, 2)
 
+    def test_a_sweep_that_finished_unseen_ends_the_fault(self):
+        self.finish_sweep(0)
+        self.assertEqual([self.look(m) for m in (60, 75)], ["seen", "sent"])
+        self.finish_sweep(500)  # after a restart, then it stopped again before josh signed in
+        self.assertEqual([self.look(m) for m in (560, 575, 590)], ["seen", "sent", "already sent"])
+        self.assertEqual(self.sent, 2)
+
+    def test_one_missed_look_still_alerts(self):
+        self.finish_sweep(0)
+        self.assertEqual([self.look(m) for m in (60, 90, 120)], ["seen", "sent", "already sent"])
+
     def test_a_missing_or_future_heartbeat_counts_as_old(self):
         self.assertEqual([self.look(m) for m in (0, 15)], ["seen", "sent"])
         self.state.unlink()
@@ -61,10 +73,14 @@ class SweepAlertTests(unittest.TestCase):
         script = self.root / "notify-josh.ps1"
         self.assertFalse(sweep_alert.notify(script, run=self.fail))
         script.write_text("")
-        run = mock.Mock(return_value=mock.Mock(returncode=0))
-        self.assertTrue(sweep_alert.notify(script, run=run))
-        self.assertEqual(run.call_args.args[0][-2:], [str(script), sweep_alert.MESSAGE])
-        run.return_value.returncode = 1
+        run = mock.Mock()
+        for code, receipt, went in ((0, {"ok": True, "file": "a.md"}, True), (0, {"ok": True, "queued": True}, True),
+                                    (0, {"ok": True}, False), (0, {"ok": False, "file": "a.md"}, False), (0, [], False),
+                                    (1, {"ok": True, "file": "a.md"}, False)):
+            run.return_value = mock.Mock(returncode=code, stdout=json.dumps(receipt).encode())
+            self.assertEqual(sweep_alert.notify(script, run=run), went, (code, receipt))
+        self.assertEqual(run.call_args.args[0][-3:], [str(script), "-Json", sweep_alert.MESSAGE])
+        run.return_value = mock.Mock(returncode=0, stdout=b"")
         self.assertFalse(sweep_alert.notify(script, run=run))
         self.assertFalse(sweep_alert.notify(script, run=mock.Mock(side_effect=OSError)))
 

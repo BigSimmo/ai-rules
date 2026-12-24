@@ -291,7 +291,8 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(self.owner[vault], ps.ADMINISTRATORS)
 
     def test_credential_data_files_are_never_project_files(self):
-        for name in ("credentials.json", "secrets.yml", "client_secret_1.json", "service-account-dev.json", "token.json", "gcp-credentials.json"):
+        for name in ("credentials.json", "secrets.yml", "client_secret_1.json", "service-account-dev.json", "token.json", "gcp-credentials.json",
+                     "passwords.json", "vault.yml", "private-key.json", "clientsecret.json", "credentials.production.json"):
             self.assertFalse(ps.protected_names.project_file(name), name)
         for name in ("package.json", "design-tokens.json.ts", "tsconfig.json", "secrets.py", "README.md"):
             self.assertTrue(ps.protected_names.project_file(name), name)
@@ -402,6 +403,16 @@ class RealWindowsTests(unittest.TestCase):
 
         self.assertEqual(ps.undo(self.sid, self.state)["failed"], 0)
         self.assertFalse([str(path) for path in items if self.closed(path)])
+
+    def test_undo_reports_a_file_it_could_not_change(self):
+        vault = self.work / "Vault"
+        vault.mkdir()
+        held = vault / "held.txt"
+        held.write_text("made up")
+        self.assertTrue(self.sweep()["complete"])
+        self.assertTrue(ps._icacls([str(held), "/inheritance:r", "/grant:r", "*S-1-5-18:F"]))
+        self.assertTrue(ps._icacls([str(held), "/setowner", "*S-1-5-18"]))  # now only SYSTEM may change it
+        self.assertEqual(ps.undo(self.sid, self.state), {"removed": 0, "failed": 1, "not_found": 0})
 
 
 if __name__ == "__main__":
