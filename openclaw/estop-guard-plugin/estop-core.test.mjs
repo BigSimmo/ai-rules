@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { decide, evaluateFile, parseAwst, createRemoteChecker, MAX_HOLD_MS } from './estop-core.mjs';
+import { decide, evaluateFile, parseAwst, createRemoteChecker } from './estop-core.mjs';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'estop-'));
 const f = (name, body) => { const p = path.join(dir, name); writeFileSync(p, body); return p; };
 const NOW = Date.parse('2026-12-11T08:00:00Z');
+// One answer in the hub's public status shape.
+const hub = (over = {}, at = NOW) => ({ stopped: false, corrupt: false, effective_expiry: null, server_time: new Date(at).toISOString(), ...over });
 
 test('missing files allow everything', async () => {
   assert.equal(await decide({ toolName: 'exec', files: [path.join(dir, 'nope')], now: NOW }), null);
@@ -32,9 +34,11 @@ test('zone-less expiry is AWST', () => {
   assert.equal(parseAwst('2026-12-11T16:00:00'), Date.parse('2026-12-11T08:00:00Z'));
 });
 
-test('7-day ceiling applies without expiry', () => {
+test('a stop without expiry has no automatic end, in v1 or v2 form', () => {
   const p = f('d.json', JSON.stringify({ active: true, created_at: '2026-12-01T00:00:00Z' }));
-  assert.equal(evaluateFile(p, { now: Date.parse('2026-12-01T00:00:00Z') + MAX_HOLD_MS + 1 }).active, false);
+  assert.equal(evaluateFile(p, { now: NOW + 400 * 86400_000 }).active, true);
+  assert.equal(evaluateFile(f('d2.json', JSON.stringify(v2())), { now: NOW + 400 * 86400_000 }).active, true);
+  assert.equal(evaluateFile(f('D_ESTOP', ''), { now: NOW + 400 * 86400_000 }).active, true);
 });
 
 test('corrupt json fails closed', () => {
@@ -42,16 +46,16 @@ test('corrupt json fails closed', () => {
 });
 
 test('remote: active, inactive, and stale fail-closed', async () => {
-  let body = { active: true, reason: 'telegram /stop' };
+  let body = hub({ stopped: true });
   let fail = false;
   const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => body }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW })).block, true);
-  body = { active: false };
-  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 2000 }), null);
+  body = hub({}, NOW + 100_000);
+  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 100_000 }), null);
   fail = true;
-  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 30_000 }), null);
-  assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 120_000 })).block, true);
+  assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 130_000 }), null);
+  assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 220_000 })).block, true);
 });
 
 test('non-ISO expiry is ignored, not misread month-first (fail closed)', () => {
@@ -69,7 +73,7 @@ test('torn JSON in a non-.json marker fails closed; dangling symlink is active',
 });
 
 // --- v2 integrity (digest) ---
-import { computeEstopDigest, integrityProblem, ESTOP_DEFAULT_HOLD_MS } from './estop-core.mjs';
+import { computeEstopDigest, integrityProblem } from './estop-core.mjs';
 const v2 = (over = {}, { sign = true } = {}) => {
   const o = {
     schema_version: 2, active: true, mode: 'until_cleared', stop_id: 'abc', reason: 'test', source: 'telegram',
@@ -90,7 +94,7 @@ test('v2: tampered active:false (digest mismatch) stays ACTIVE', () => {
   const r = evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW });
   assert.equal(r.active, true);
   assert.match(r.reason, /integrity_mismatch/);
-  // Corrupt never lapses, even long after the 7-day ceiling.
+  // Corrupt never lapses, however old it is.
   assert.equal(evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW + 30 * 86400_000 }).active, true);
 });
 
@@ -108,18 +112,13 @@ test('v2: v2 fields without schema_version 2, and malformed digests, stay ACTIVE
   assert.equal(integrityProblem({ active: false }), null); // plain v1 unaffected
 });
 
-test('default hold matches protect-ward-flow ESTOP_DEFAULT_HOLD_MS (7 days)', () => {
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * 24 * 3_600_000);
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, MAX_HOLD_MS);
-});
-
 test('concurrent checks wait for an in-flight remote refresh', async () => {
   let release;
   let calls = 0;
   const fetchImpl = () => {
     calls += 1;
-    if (calls === 1) return Promise.resolve({ ok: true, status: 200, json: async () => ({ active: false }) });
-    return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ active: true, reason: 'remote stop' }) }); });
+    if (calls === 1) return Promise.resolve({ ok: true, status: 200, json: async () => hub({}, 0) });
+    return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => hub({ stopped: true }, 2000) }); });
   };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await check(0)).active, false);
@@ -176,7 +175,7 @@ test('remote: never-verified endpoint blocks immediately', async () => {
 
 test('remote: staleMs is capped at ten minutes', async () => {
   let fail = false;
-  const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => hub() }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 24 * 3600_000, fetchImpl });
   assert.equal((await check(NOW)).active, false);
   fail = true;
@@ -187,7 +186,7 @@ test('remote: staleMs is capped at ten minutes', async () => {
 test('remote: a backwards clock step forces a refresh and blocks when unverified', async () => {
   let fail = false;
   let calls = 0;
-  const fetchImpl = async () => { calls += 1; if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const fetchImpl = async () => { calls += 1; if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => hub() }; };
   const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
   assert.equal((await check(NOW)).active, false);
   fail = true;
@@ -201,4 +200,87 @@ test('startup log never includes the remote URL', () => {
   assert.doesNotMatch(msg, /SECRET|hub\.example/);
   assert.match(msg, /remote: configured/);
   assert.match(startupMessage(['/a'], {}), /remote: none/);
+});
+
+// --- the hub's public status shape ---
+import { MAX_REMOTE_SKEW_MS } from './estop-core.mjs';
+const hubCheck = (state) => createRemoteChecker({
+  url: 'https://x', cacheMs: 1000,
+  fetchImpl: async () => { if (state.fail) throw new Error('down'); return { ok: true, status: 200, json: async () => state.body }; },
+});
+
+test('hub status: stopped blocks writes, allows reads, and only a clear answer releases', async () => {
+  const state = { body: hub({ stopped: true }) };
+  const check = hubCheck(state);
+  const call = (toolName, now) => decide({ toolName, files: [], remoteCheck: check, now });
+  assert.match((await call('exec', NOW)).blockReason, /stopped at the hub/);
+  assert.equal(await call('read', NOW), null);
+  state.body = hub({}, NOW + 90_000);
+  assert.equal(await call('exec', NOW + 90_000), null);
+});
+
+test('hub status: an older or too early clear never replaces a stop', async () => {
+  for (const stop of [hub({ stopped: true }), hub({ corrupt: true }), hub({ stopped: true, server_time: null })]) {
+    const state = { body: stop };
+    const check = hubCheck(state);
+    assert.equal((await check(NOW)).active, true);
+    for (const [i, age] of [-60_000, 0, 1, 89_999].entries()) {
+      state.body = hub({}, NOW + age);
+      assert.equal((await check(NOW + 60_000 + i * 2000)).active, true, String(age));
+    }
+    state.body = { ...stop, server_time: new Date(NOW - 30_000).toISOString() }; // a late stop does not move the time back
+    assert.equal((await check(NOW + 80_000)).active, true);
+    state.body = hub({}, NOW + 89_000);
+    assert.equal((await check(NOW + 89_000)).active, true);
+    state.body = hub({}, NOW + 90_000);
+    assert.equal((await check(NOW + 90_000)).active, false);
+  }
+});
+
+test('hub status: a delayed stop after a clear cannot move the last stop time back', async () => {
+  const state = { body: hub({ stopped: true }, NOW + 60_000) };
+  const check = hubCheck(state);
+  assert.equal((await check(NOW + 60_000)).active, true);
+  state.body = hub({}, NOW + 150_000);
+  assert.equal((await check(NOW + 150_000)).active, false);
+  state.body = hub({ stopped: true }, NOW + 40_000);
+  assert.equal((await check(NOW + 152_000)).active, true);
+  state.body = hub({}, NOW + 149_000);
+  assert.equal((await check(NOW + 154_000)).active, true);
+  state.body = hub({}, NOW + 156_000);
+  assert.equal((await check(NOW + 156_000)).active, false);
+});
+
+test('hub status: corrupt is a stop, and a hub stop is never expired locally', async () => {
+  assert.equal((await hubCheck({ body: hub({ corrupt: true }) })(NOW)).active, true);
+  assert.equal((await hubCheck({ body: hub({ stopped: true, effective_expiry: '2020-01-01T00:00:00Z' }) })(NOW)).active, true);
+});
+
+test('hub status: incomplete, odd or old answers never release a stop', async () => {
+  const later = NOW + 200_000;
+  const bad = [{ stopped: false }, { corrupt: false }, hub({ stopped: 'false' }, later), hub({ corrupt: null }, later), hub({ server_time: null }, later), hub({ server_time: later }, later),
+    hub({ server_time: new Date(later).toISOString().slice(0, 19) }, later), hub({ server_time: new Date(later).toISOString().replace('T', ' ') }, later),
+    ...['+00:00', '+08:00', '+00:60', '+99:99'].map(zone => hub({ server_time: new Date(later).toISOString().replace('Z', zone) }, later)),
+    hub({}, later - MAX_REMOTE_SKEW_MS - 1000), hub({}, later + MAX_REMOTE_SKEW_MS + 1000), { ...hub({}, later), stopped: undefined, active: false }, { active: false },
+    { active: false, server_time: new Date(later).toISOString() }, { active: true, expires_at: '2020-01-01T00:00:00Z' }, [], null];
+  for (const body of bad) {
+    const state = { body: hub({ stopped: true }) };
+    const check = hubCheck(state);
+    assert.equal((await check(NOW)).active, true);
+    state.body = body;
+    assert.equal((await check(later)).active, true, JSON.stringify(body));
+  }
+});
+
+test('remote: the older active:false answer cannot vouch for a clear', async () => {
+  assert.equal((await hubCheck({ body: { active: false } })(NOW)).active, true);
+});
+
+test('hub status: an outage keeps the last answer for ten minutes, then blocks', async () => {
+  const state = { body: hub() };
+  const check = hubCheck(state);
+  assert.equal((await check(NOW)).active, false);
+  state.fail = true;
+  assert.equal((await check(NOW + 60_000)).active, false);
+  assert.equal((await check(NOW + MAX_REMOTE_STALE_MS + 2000)).active, true);
 });

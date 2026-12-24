@@ -4,7 +4,7 @@
 // Semantics mirror protect-ward-flow.mjs where it matters on a Linux gateway:
 // - An ESTOP marker file that exists is active unless it is JSON with
 //   active:false or a past expiry.
-// - Every hold is capped at 7 days from created_at (or file mtime).
+// - A stop with no end of its own holds until Josh lifts it, however old it is. hard_max_at never ends a stop.
 // - A zone-less expiry is read as AWST (+08:00), not as server-local time.
 // - A stop-all-agents.json that cannot be parsed fails closed.
 // - Read-only tools stay allowed during ESTOP, as they do locally.
@@ -12,9 +12,6 @@
 import { readFileSync, lstatSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-export const MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
-// Same value as ESTOP_DEFAULT_HOLD_MS (= ESTOP_MAX_HOLD_MS, 7 days) in protect-ward-flow.mjs.
-export const ESTOP_DEFAULT_HOLD_MS = MAX_HOLD_MS;
 export const DEFAULT_READ_ONLY_TOOLS = Object.freeze([
   'read', 'web_search', 'web_fetch', 'memory_search', 'memory_get',
   'sessions_list', 'sessions_history', 'session_status',
@@ -41,8 +38,8 @@ export function parseAwst(value) {
     return Date.parse(`${withTime}+08:00`);
   }
   // Only ISO-8601 with an explicit zone is trusted. Anything else (e.g. 03/12/2026, which Date.parse
-  // reads month-first and so lands in the past) is NaN, so the expiry is ignored and the 7-day cap
-  // applies. That fails closed instead of releasing a stop early.
+  // reads month-first and so lands in the past) is NaN, so the expiry is ignored and the stop
+  // holds until Josh lifts it. That fails closed instead of releasing a stop early.
   if (hasZone && /^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}/i.test(s)) return Date.parse(s);
   return NaN;
 }
@@ -76,19 +73,13 @@ export function integrityProblem(record) {
 }
 
 // Returns { active: boolean, reason: string } for one parsed hold record.
-export function evaluateHold(record, { now, mtimeMs }) {
+export function evaluateHold(record, { now }) {
   if (record && typeof record === 'object' && record.active === false) {
     return { active: false, reason: 'released (active:false)' };
   }
   const reason = String(record?.reason ?? record?.note ?? 'ESTOP marker present').slice(0, 200);
-  const created = parseAwst(record?.created_at);
-  const start = Number.isFinite(created) ? created : mtimeMs;
-  let end = Number.isFinite(start) ? start + MAX_HOLD_MS : Infinity;
   const expiry = parseAwst(record?.expires_at);
-  if (Number.isFinite(expiry)) end = Math.min(end, expiry);
-  const hardMax = parseAwst(record?.hard_max_at);
-  if (Number.isFinite(hardMax)) end = Math.min(end, hardMax);
-  if (now >= end) return { active: false, reason: 'expired' };
+  if (now >= expiry) return { active: false, reason: 'expired' };
   return { active: true, reason };
 }
 
@@ -110,26 +101,26 @@ export function evaluateFile(file, { now, fs = { readFileSync, statSync: lstatSy
     return { active: true, reason: `cannot read ${file} (fail-closed)` };
   }
   // An empty plain marker (`touch ESTOP`) is an ordinary hold; an empty .json state file is corrupt
-  // (protect-ward-flow treats it the same way) and must not lapse after the 7-day ceiling.
+  // (protect-ward-flow treats it the same way).
   if (!raw) {
     if (/\.json$/i.test(file)) return { active: true, reason: `${file} is empty (corrupt, fail-closed)` };
-    return evaluateHold(null, { now, mtimeMs: st.mtimeMs });
+    return evaluateHold(null, { now });
   }
   let record = null;
   try {
     record = JSON.parse(raw);
   } catch {
     if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed)` };
-    return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
+    return evaluateHold({ reason: raw }, { now });
   }
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
     // Valid JSON that is not an object ([], null, 5, "x"): corrupt for state files, plain text for markers.
     if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed, invalid_schema)` };
-    return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
+    return evaluateHold({ reason: raw }, { now });
   }
   const problem = integrityProblem(record);
   if (problem) return { active: true, reason: `${file} is corrupt or tampered (fail-closed, ${problem})` };
-  return evaluateHold(record, { now, mtimeMs: st.mtimeMs });
+  return evaluateHold(record, { now });
 }
 
 export function isReadOnly(toolName, readOnlyTools = DEFAULT_READ_ONLY_TOOLS) {
@@ -139,6 +130,33 @@ export function isReadOnly(toolName, readOnlyTools = DEFAULT_READ_ONLY_TOOLS) {
 
 // Remote state cache. fetchImpl must resolve to { ok, status, json() }.
 export const MAX_REMOTE_STALE_MS = 600_000;
+export const MAX_REMOTE_SKEW_MS = 120_000; // same window as the server relay
+// The hub's own store can give an old answer for about a minute after a change, so a clear must be this much newer than the last stop.
+export const CLEAR_AFTER_STOP_MS = 90_000;
+
+// The hub writes its time as UTC with a Z. Any other form is not a time.
+function hubTime(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) ? Date.parse(value) : NaN;
+}
+
+// Reads one remote answer. Only the hub's public status is accepted: { stopped, corrupt, effective_expiry, server_time }.
+// Throws when the answer cannot be trusted, which leaves the last
+// known state in place and lets the stale deadline block writes. A hub stop is never expired here: the hub ends its own
+// timed stops, so only a fresh stopped:false with corrupt:false clears one.
+// lastStopAt is the newest hub time at which this process saw a stop. The result carries the next value.
+export function remoteState(body, now, lastStopAt = -Infinity) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid_schema');
+  const serverTime = hubTime(body.server_time);
+  if (body.stopped === true || body.corrupt === true) {
+    const seenAt = Number.isFinite(serverTime) ? Math.min(serverTime, now + MAX_REMOTE_SKEW_MS) : now;
+    return { active: true, reason: 'stopped at the hub; only Josh resumes it', stopAt: Math.max(seenAt, lastStopAt) };
+  }
+  if (body.stopped !== false || body.corrupt !== false) throw new Error('invalid_schema');
+  if (!Number.isFinite(serverTime) || Math.abs(now - serverTime) > MAX_REMOTE_SKEW_MS) throw new Error('server_time_untrusted');
+  if (serverTime < lastStopAt + CLEAR_AFTER_STOP_MS) throw new Error('too_close_to_last_stop');
+  return { active: false, reason: 'remote inactive' };
+}
+
 export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MAX_REMOTE_STALE_MS, fetchImpl = globalThis.fetch, timeoutMs = 4_000 }) {
   // The ten-minute fail-closed deadline is a ceiling: config can shorten it, never lengthen it.
   staleMs = Number.isFinite(staleMs) && staleMs > 0 ? Math.min(staleMs, MAX_REMOTE_STALE_MS) : MAX_REMOTE_STALE_MS;
@@ -146,6 +164,7 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
   let lastOkAt = -Infinity;
   let lastState = { active: false, reason: 'unknown' };
   let lastCheckAt = -Infinity;
+  let lastStopAt = -Infinity;
   let inflight = null;
 
   async function refresh(now) {
@@ -153,14 +172,14 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MA
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       const res = await fetchImpl(url, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
+        headers: { accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        redirect: 'error',
         signal: ctl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json();
-      if (typeof body?.active !== 'boolean') throw new Error('invalid_schema');
-      lastState = evaluateHold(body, { now, mtimeMs: now });
-      if (!body.active) lastState = { active: false, reason: 'remote inactive' };
+      const { stopAt = lastStopAt, ...state } = remoteState(await res.json(), now, lastStopAt);
+      lastStopAt = stopAt;
+      lastState = state;
       lastOkAt = now;
     } finally {
       clearTimeout(timer);

@@ -1031,11 +1031,72 @@ export function computeEstopDigest(obj) {
  * Validates estop.v2 schema & integrity digest before honoring active=false or expiry.
  */
 export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } = {}) {
+  const local = checkEstopFile(estopPath, now);
+  if (local.blocked || !estopPath) return local;
+  const mirrored = checkEstopMirror(path.join(path.dirname(String(estopPath)), 'scripts', 'state', 'estop-edge-cache.json'), now);
+  return mirrored.blocked ? mirrored : local;
+}
+
+/**
+ * The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py and also read by protect-ward-flow.mjs.
+ * Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete copy:
+ * blocked. An active copy never expires here, whatever its times say: only a newer answer from the hub replaces it.
+ */
+function checkEstopMirror(mirrorPath, now) {
+  const corrupt = { blocked: true, reason: 'BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)' };
+  try {
+    const cache = readHubCopy(mirrorPath);
+    if (cache === undefined) return { blocked: false, reason: 'estop_clear' };
+    if (parseEstopTimestampMs(cache.last_success_at) === null) return corrupt;
+    if (cache.estop === null) return { blocked: false, reason: 'estop_clear' };
+    if (typeof cache.estop !== 'object' || cache.estop.schema_version !== 2) return corrupt;
+    return evaluateEstopText(JSON.stringify(cache.estop), now, { expires: false });
+  } catch {
+    return corrupt;
+  }
+}
+
+/**
+ * Reads the PC's copy of the hub stop (estop-edge-cache.json, written by scripts/estop_hub_mirror.py). Returns the parsed copy, or
+ * undefined when there is no file. Throws on anything the writer would not produce, so odd content blocks in every reader.
+ * The same function is in protect-ward-flow.mjs, and hardstops.py has the same rules: change all three together.
+ */
+function readHubCopy(file) {
+  try {
+    lstatSync(file); // a dangling link counts as present, and so as unreadable
+  } catch (err) {
+    if (err?.code === 'ENOENT') return undefined;
+    throw err;
+  }
+  const bytes = readFileSync(file);
+  if (bytes.length > 8192) throw new Error('hub copy too large');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text) || /"\s*:\s*-?\d+[.eE]/.test(text)) throw new Error('hub copy has an unexpected shape');
+  const copy = JSON.parse(text);
+  if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
+  const isTime = value => typeof value === 'string' && /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+  if (!isTime(copy.last_success_at)) throw new Error('hub copy has no valid time');
+  for (const key of ['created_at', 'expires_at', 'hard_max_at']) {
+    const value = copy.estop?.[key];
+    if (value !== null && value !== undefined && !isTime(value)) throw new Error('hub copy has no valid time');
+  }
+  return copy;
+}
+
+function checkEstopFile(estopPath, now) {
   if (!estopPath || !existsSync(estopPath)) {
     return { blocked: false, reason: 'estop_clear' };
   }
   try {
-    const raw = readFileSync(estopPath, 'utf8').replace(/^\uFEFF/, '').trim();
+    return evaluateEstopText(readFileSync(estopPath, 'utf8'), now);
+  } catch {
+    return { blocked: true, reason: 'BLOCKED: ESTOP unreadable (fail-closed)' };
+  }
+}
+
+function evaluateEstopText(text, now, { expires = true } = {}) {
+  try {
+    const raw = text.replace(/^\uFEFF/, '').trim();
     if (!raw) return { blocked: true, reason: 'BLOCKED: ESTOP file present (empty/active)' };
     let data;
     try {
@@ -1071,8 +1132,8 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
       if (data.active === false) {
         return { blocked: false, reason: 'estop_inactive' };
       }
-      const effectiveExp = expiryMs !== null ? Math.min(expiryMs, hardMaxMs) : hardMaxMs;
-      if (effectiveExp <= now) {
+      // No end of its own: holds until Josh lifts it. hard_max_at never ends a stop.
+      if (expires && expiryMs !== null && expiryMs <= now) {
         return { blocked: false, reason: 'estop_expired' };
       }
       return { blocked: true, reason: `BLOCKED: ESTOP active (${data.reason || 'emergency stop'})` };

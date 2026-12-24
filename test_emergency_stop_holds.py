@@ -566,7 +566,7 @@ class EmergencyStopHoldTests(unittest.TestCase):
         self.assertEqual(rel_c["resumed_routines"], ["fx-r"])
         self.assertEqual(registry.get_state("fx-r"), "enabled")
 
-    def test_a1_until_cleared_7d_cap_and_over_7d_rejected(self) -> None:
+    def test_a1_until_cleared_never_expires_and_timed_over_7d_rejected(self) -> None:
         rec = holds_mod.create_hold(
             self.store,
             self.registry,
@@ -579,7 +579,14 @@ class EmergencyStopHoldTests(unittest.TestCase):
         self.assertEqual(rec["schema_version"], 2)
         self.assertEqual(rec["mode"], "until_cleared")
         self.assertEqual(rec["hard_max_at"], "2026-12-15T03:30:00+08:00")
-        self.assertEqual(rec["expires_at"], "2026-12-15T03:30:00+08:00")
+        self.assertIsNone(rec["expires_at"])
+        self.assertEqual(holds_mod.expire_holds(self.store, self.registry, now="2027-12-15T03:30:00+08:00"), [])
+        # A record from before this rule carries a 7-day end; it no longer ends the hold.
+        data = self.store.load()
+        data["holds"][0]["expires_at"] = "2026-12-15T03:30:00+08:00"
+        data["holds"][0]["integrity"]["value"] = holds_mod._compute_hold_digest(data["holds"][0])
+        self.store.save(data)
+        self.assertEqual(holds_mod.expire_holds(self.store, self.registry, now="2027-12-15T03:30:00+08:00"), [])
         self.assertEqual(rec["reminder_interval_hours"], 12)
         self.assertEqual(rec["integrity"]["alg"], "sha256")
         with self.assertRaisesRegex(ValueError, "7-day hard maximum"):
