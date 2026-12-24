@@ -33,6 +33,8 @@ jobs:
         run: node test-second-opinion.mjs
       - name: gh-agent wrapper
         run: node --test scripts/test-gh-agent.mjs
+      - name: Stop page check for cloud agents (made-up answers)
+        run: node --test scripts/check-stop-page.test.mjs
       - name: Repo gate self-approval test (offline)
         run: python -B scripts/repo_gate_test.py --offline
       - name: Repo ruleset apply (mocked gh, dry-run, idempotency, backup and undo)
