@@ -29,7 +29,7 @@ Josh approved one agents' key on 22 Dec 2026 (18:58 AWST).
 5. Check the live result, and undo if it fails.
 
 Without agentvault, use this host's fill-only route to the same item (such as Hermes `agent-vault.ps1 run`).
-If there is none, stop and report. Never use `op read` or `op item get`, and never copy the key into a file,
+If there is none, pass the publish to an agent that has one, or stop and report. Never use `op read` or `op item get`, and never copy the key into a file,
 a chat, a repository, a CI secret or another vault.
 
 ## If it is refused
