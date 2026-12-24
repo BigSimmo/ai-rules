@@ -1460,6 +1460,14 @@ def record_history(repo: str, token: str, since_days: int, decision_log=None) ->
     return 1 if failed else 0
 
 
+def _report_held(line: str) -> None:
+    print(line)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(f"- {line}\n")
+
+
 def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
     head = pr["head"]["sha"]
@@ -1510,9 +1518,16 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
             _call("POST", f"/repos/{repo}/issues/{number}/comments", token,
                   {"body": f"{marker}\nNeeds josh to merge: touches {detail}"})
     elif action == "merge":
-        _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
-              {"merge_method": "merge", "sha": head,
-               "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
+        try:
+            _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
+                  {"merge_method": "merge", "sha": head,
+                   "commit_title": f"Merge pull request #{number} (agent-approved, {detail} {head[:12]})"})
+        except urllib.error.HTTPError as exc:
+            if exc.code != 405:
+                raise
+            # 405: GitHub will not merge it yet (conflict, ruleset, not mergeable). It stays unmerged; the next run retries.
+            _report_held(f"PR #{number} head {head[:12]}: held, GitHub refused the merge (HTTP 405)")
+            return "held"
         record_pr_decision(repo=repo, number=number, head=head, action="merge",
                            decider=review_decider(comments, heads, author, author_agent, detail))
         print(f"merged #{number}")

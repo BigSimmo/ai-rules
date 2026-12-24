@@ -5,6 +5,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 from pathlib import Path
 
@@ -1069,6 +1070,33 @@ class TwoRounds(unittest.TestCase):
             self.assertEqual(run(verdict, [([self.B], [])]), ([self.B], []))
             self.assertEqual(run(verdict, [([], [self.B])]), ([], [self.B]))
             self.assertEqual(run(verdict, OSError("no git")), ([], [self.B]))
+
+    def test_a_refused_merge_is_held_and_the_scan_goes_on(self):
+        def run(code, refuse=("PUT",)):
+            tried = []
+            def call(method, path, token, body=None):
+                if method in refuse:
+                    tried.append(path)
+                    raise urllib.error.HTTPError(path, code, "refused", {}, None)
+                return {"files": []} if "/compare/" in path else {} if path.endswith("/status") else pr()
+            def paged(path, token, key=None):
+                if path.endswith("state=open"):
+                    return [{"number": 1, "head": {"sha": SHA}}, {"number": 2, "head": {"sha": SHA}}]
+                return [{"filename": "a.py"}] if path.endswith("/files") else []
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r",
+                                                   "GITHUB_STEP_SUMMARY": str(Path(tmp) / "s")}), \
+                    mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged), \
+                    mock.patch.object(aam, "decide", return_value=("merge", "REVIEW: APPROVE")), \
+                    mock.patch.object(aam, "record_pr_decision") as record:
+                status = aam.main(["--scan"])
+                summary = Path(tmp, "s").read_text(encoding="utf-8") if Path(tmp, "s").exists() else ""
+            self.assertFalse(record.called, "a refused merge is never recorded as merged")
+            return status, len(tried), summary.count("held")
+        self.assertEqual(run(405), (0, 2, 2))
+        self.assertEqual(run(403), (1, 1, 0))
+        self.assertEqual(run(409), (1, 1, 0))
+        self.assertEqual(run(405, refuse=("GET",)), (1, 1, 0))
 
 
 if __name__ == "__main__":
