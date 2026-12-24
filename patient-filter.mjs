@@ -1098,8 +1098,9 @@ const CELL_DOSE_RE = new RegExp(
   'i',
 );
 function isDoseInNextCell(text, [start, end]) {
-  const edge = text.lastIndexOf('\f', end - 1);
-  return edge >= start && CELL_DOSE_RE.test(text.slice(edge + 1, edge + 80));
+  // Look inside the run only: searching back through a long text for every number made big notes slow.
+  const edge = text.slice(start, end).lastIndexOf('\f');
+  return edge >= 0 && CELL_DOSE_RE.test(text.slice(start + edge + 1, start + edge + 80));
 }
 // Where the number really ends. A dose, a count or a time after it must stay readable, but the number is never cut short:
 // seven digits must be left before anything is trimmed. Six in one unbroken run are also enough when a space and an
