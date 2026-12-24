@@ -1047,6 +1047,105 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 with self.subTest(tier=tier, text=text):
                     self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], want)
 
+    def test_a_dose_in_parts_is_never_cut(self):
+        for text in [
+            "Jane Citizen MRN 1234567 2.5-5 mg nocte",
+            "Jane Citizen MRN 1234567 5-10 mg nocte",
+            "Jane Citizen MRN 1234567 5 to 10 mg nocte",
+            "Jane Citizen MRN 1234567 5 – 10 mg nocte",
+            "Jane Citizen MRN 1234567 5 or 10 mg nocte",
+            "Jane Citizen MRN 1234567 1/2 tab nocte",
+            "Jane Citizen MRN 1234567 1 ½ tabs nocte",
+            "Jane Citizen MRN 1234567 1 1/2 tabs nocte",
+            "Jane Citizen MRN 1234567 2 × 5 mg nocte",
+            "Jane Citizen MRN 1234567 2.5 nocte",
+            "Jane Citizen MRN 1234567 1 500 mg nocte",
+            "Jane Citizen MRN 1234567 2·5 mg nocte",
+            "Jane Citizen MRN 1234567 1⁄2 tab nocte",
+            "Jane Citizen MRN 1234567 1-½ tab nocte",
+            "Jane Citizen MRN 1234567 5--10 mg nocte",
+            "Jane Citizen MRN 1234567 5 mgs-10 mgs nocte",
+            "Jane Citizen MRN 1234567 5 increasing to 10 mg nocte",
+            "Jane Citizen MRN 1234567 5 and then 10 mg nocte",
+            "Jane Citizen MRN 1234567 2 and a half tabs nocte",
+            "Jane Citizen MRN 1234567 5, 10 or 15 mg nocte",
+            "Jane Citizen MRN 1234567 5, 10, or 15 mg nocte",
+            "Jane Citizen MRN 1234567 5 - to - 10 mg nocte",
+            "Jane Citizen MRN 1234567 2 .5 mg nocte",
+            "Jane Citizen MRN 1234567 5 titrated to 10 mg nocte",
+            "Jane Citizen MRN 1234567 1&frac12; tabs nocte",
+            "Jane Citizen MRN 123456 5-10 mg nocte",
+            "Jane Citizen MRN 1234567 5, 10 mg nocte",
+            "Jane Citizen MRN 1234567 5;10 mg nocte",
+            "Jane Citizen MRN 1234567 5 ; 7.5 mg nocte",
+            "Jane Citizen MRN 1234567 5, 10, 15 mg nocte",
+            "Jane Citizen MRN 1234567 5, 10 mg/kg nocte",
+            "Jane Citizen MRN 1234567 2 point 5 mg nocte",
+            "Jane Citizen MRN 1234567 0 decimal 25 mg nocte",
+            "Jane Citizen MRN 1234567 5 or possibly 10 mg nocte",
+            "Jane Citizen MRN 1234567 5 to ten mg nocte",
+            "Jane Citizen MRN 1234567 5(10) mg nocte",
+            "Jane Citizen MRN 1234567 5 (five) mg nocte",
+            "Jane Citizen MRN 1234567 5 (max 10) mg nocte",
+            "Jane Citizen MRN 1234567 1 thousand units nocte",
+            "Jane Citizen MRN 1234567 2 hundred and fifty mg nocte",
+            "Jane Citizen MRN 1234567 0 point two five mg nocte",
+            "Jane Citizen MRN 1234567 5 to twenty five mg nocte",
+            "Jane Citizen MRN 1234567 5 to twenty-five mg nocte",
+            "Jane Citizen MRN 1234567 5 to one hundred twenty mg nocte",
+            "Jane Citizen MRN 1234567 5 to one hundred and twenty mg nocte",
+            "Jane Citizen MRN 1234567 2 hundred fifty mg nocte",
+            "Jane Citizen MRN 1234567 5 to eighteen mg nocte",
+            "Jane Citizen MRN 1234567 5 (5-10) mg nocte",
+            "Jane Citizen MRN 1234567 5 (max. 10) mg nocte",
+            "Jane Citizen MRN 1234567 5 {10} mg nocte",
+            "Jane Citizen MRN 1234567 5 vs 10 mg nocte",
+            "Jane Citizen MRN 1234567 5 maybe 10 mg nocte",
+            "Jane Citizen MRN 1234567 5, about 10 mg nocte",
+            "Jane Citizen MRN 1234567 1'000 mg nocte",
+            "Jane Citizen MRN 1234567 5|0 mg nocte",
+            "Jane Citizen MRN 1234567 1 in 1000 1 mL nocte",
+            "Jane Citizen MRN 1234567 1:1000 0.5 mL nocte",
+            "Jane Citizen MRN 123456 10^6 units nocte",
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], "[PATIENT_REDACTED] [PATIENT_REDACTED] nocte")
+            out = pf.redact_object_patient_data({"name": "Jane Citizen", "note": text[13:]})
+            self.assertEqual(out["value"]["note"], pf.PATIENT_MASK + " nocte", text)
+        for text, kept in [
+            ("Jane Citizen MRN 1234567 2 x 5 mg", " 2 x 5 mg"),
+            ("Jane Citizen MRN 1234567 2.5 mg", " 2.5 mg"),
+            ("Jane Citizen A1234567 5-10 mg", " 5-10 mg"),
+            ("Jane Citizen MRN 123 4567 - 5 mg", " - 5 mg"),
+            ("Jane Citizen MRN 1234567, 5-10 mg", ", 5-10 mg"),
+            ("Jane Citizen MRN 1234567 5mg-10mg", " 5mg-10mg"),
+            ("Jane Citizen MRN 123 456 7, 10 mg", ", 10 mg"),
+            ("Jane Citizen MRN 123 456 7; 10 mg", "; 10 mg"),
+            ("Jane Citizen MRN 1234567 5; 10 days", "; 10 days"),
+            ("Jane Citizen MRN 1234567 5, seen (two) days later", ", seen (two) days later"),
+            ("Jane Citizen MRN 1234567 (10) mg", " (10) mg"),
+        ]:
+            for tier in ("paperclip_write", "store_send", "read"):
+                with self.subTest(tier=tier, text=text):
+                    self.assertEqual(pf.redact_patient_data(text, tier=tier)[0], "[PATIENT_REDACTED] [PATIENT_REDACTED]" + kept)
+
+    def test_a_long_list_of_dose_changes_is_never_cut_inside_a_figure(self):
+        steps = " ".join(f"to {135 + 25 * i} mg" for i in range(30))
+        for k in range(40):
+            text = f"Jane Citizen MRN 1234567 5-10{'0' * k} mg {steps} nocte"
+            self.assertEqual(pf.redact_patient_data(text)[0], "[PATIENT_REDACTED] [PATIENT_REDACTED] nocte")
+
+    def test_a_field_hidden_whole_because_of_a_long_dose_still_is(self):
+        for dose in ("1 000 000 units", "1-10 000 units", "5-10-000 mL"):
+            value = {"umrn": f"Patient Jane Citizen MRN 1234567 {dose}, sister mary ph 0412/345/678", "body": "UMRN 299524", "patient": "Bob Smythe"}
+            self.assertEqual(pf.redact_object_patient_data(value)["value"]["umrn"], pf.PATIENT_MASK, dose)
+            self.assertEqual(pf.redact_object_patient_data({"list": [value]})["value"]["list"][0]["umrn"], pf.PATIENT_MASK, dose)
+
+    def test_masking_the_whole_dose_never_lets_a_refused_call_through(self):
+        value = {"title": "Jane Citizen ID 7654321", "body": "token=MRN 1234567 5-10 mg"}
+        self.assertTrue(pf.redact_object_patient_data(value)["blocked"])
+
     def test_surnames_that_look_like_dose_words_stay_masked(self):
         for text in [
             "Patient: Jane Im, UMRN A1234567",

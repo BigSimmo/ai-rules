@@ -948,3 +948,20 @@ test('--check names a missing, overwritten or unused session check, and --ensure
   assert.equal(checkTarget(plugin.redact, FILTER), 'NO SESSION CHECK FILE');
   assert.equal(remove(plugin.redact), 'removed');
 });
+
+test('a dose cut by the number is masked whole, and a record that was withheld still is', () => {
+  const strict = process.env.HARDSTOPS_STRICT;
+  try {
+    for (const mode of [undefined, '1']) {
+      if (mode) process.env.HARDSTOPS_STRICT = mode;
+      else delete process.env.HARDSTOPS_STRICT;
+      assert.equal(maskCaptureValue({ password: 'URN1234567 5-10 mg', note: 'Jane Citizen ID 7654321' }), null);
+      for (const value of [{ title: 'Jane Citizen', note: 'MRN 1234567 2.5-5 mg nocte' }, { note: 'Jane Citizen MRN 1234567 2.5-5 mg nocte' }]) {
+        assert.doesNotMatch(maskSessionRaw(JSON.stringify(value)), /5/, mode);
+      }
+    }
+  } finally {
+    if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = strict;
+  }
+});
