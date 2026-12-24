@@ -236,7 +236,7 @@ class ProtectedNameTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = pathlib.Path(self.tmp.name)
+        self.root = pathlib.Path(self.tmp.name).resolve()  # Windows may give a short name such as RUNNER~1
         self.docs = self.root / "Users" / "josh" / "Documents"
         self.work = self.root / "Worktrees"
         self.repo = self.work / "app"
