@@ -4,7 +4,7 @@ description: Query Josh's clinical OCR + RAG library (public clinical guidelines
 metadata:
   owner: ai-rules
   version: "2.1.4"
-  last-verified: "2026-12-25 claude: public edge copy removed as a fallback; it returned nothing for two ordinary searches"
+  last-verified: "2026-12-24 claude: public edge copy removed as a fallback; it returned nothing for two ordinary searches"
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)
