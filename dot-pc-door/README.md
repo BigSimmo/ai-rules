@@ -41,6 +41,7 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
   profile's `AppData`, `.ssh` and similar, browser and credential-store paths, key files, and
   commands such as `cmdkey`, `op read`, `Get-StoredCredential` (`SECRET_PATH`). A determined
   PowerShell command could get round a text fence; the Windows permissions are the real wall.
+  Known limit: it reads text and does not run it, so variables, aliases or a `cd` that is only quoted can mislead it.
   GitHub addresses for `gh api` work without the first slash: `gh api repos/<owner>/<repo>/...`.
 - **Mail through the gateway only.** Dot ticks `josh-private` on its gateway connector and gets
   the same `mail_*` tools as other agents: WA Health stays draft-only (no send, reply or forward)

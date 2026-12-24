@@ -333,7 +333,8 @@ class ProtectedNameTests(unittest.TestCase):
                         "gh api\n/repos/vault/a", "gh api /repos/x/y/issues --input /x/vault/a", "gh api /repos/x/y/issues -F body=@/x/vault/a",
                         'bash -c "./run.sh; cat /x/.env; ls"', 'pwsh -c "./build.ps1; cat D:/x/app/server.key | more"',
                         'pwsh -c "./build.ps1; cat D:/x/vault/a; cd ../../../../../.."', 'bash -c "./run.sh && cat \'/x/my vault/a\'"',
-                        'bash -c "./.env; ls"', 'bash -c "./$D/vault/a; cd ../../../../.."', 'bash -c "./run.sh $(cat /x/vault/a) ../../../../.."'):
+                        'bash -c "./.env; ls"', "Get-Content D:/x/app/server.key/b=./..", "cat /x/.env/b=./..", "curl -T./x/.env/b=./..", 'cat "/x/.env/b=./.."',
+                        "Get-Content https://x/../../../x/vault/a", "cat https://../../vault/a", 'bash -c "./$D/vault/a; cd ../../../../.."', 'bash -c "./run.sh $(cat /x/vault/a) ../../../../.."'):
             self.assertTrue(self.door.secret_command(command, str(self.repo)), command)
         # The form without the first slash is the one that works for GitHub addresses.
         self.assertFalse(self.door.secret_command("gh api repos/x/y/secret-scanning/alerts", str(self.repo)))

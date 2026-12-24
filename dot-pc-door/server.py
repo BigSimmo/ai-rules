@@ -455,7 +455,7 @@ SECRET_DIR_RE = re.compile(
 # Clinical or WA Health folders the Windows permissions cannot lock (e.g. Google Drive's G:, which
 # shows as FAT32 with no ACLs). Same names setup-dot-account.ps1 auto-protects.
 CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
-# A web address is not a folder on this PC. file: is left out, because that one is.
+# A web address is not a folder on this PC. file: is left out, because that one is, and so is any address with ".." in it.
 WEB_ADDRESS_RE = re.compile(r"(?i)(?<![^\s\"'=,;|&<>(){}])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
 # Only where an argument starts. Any other "./" is left to the stricter check, which reads what follows as a root path.
 RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![^\s"'=,;|&<>(){}])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
@@ -769,20 +769,25 @@ class Door:
 
     def _named_paths(self, command: str, cwd: str | None) -> list[str]:
         """Paths written in `command`. One that starts with ./ or ../ is read from the folder the command works in."""
-        text = WEB_ADDRESS_RE.sub(" ", command)
-        named = []
+        text = WEB_ADDRESS_RE.sub(lambda found: found.group(0) if ".." in found.group(0) else " ", command)
+        named, starts = [], set()
         base, moves = cwd or os.getcwd(), list(CHANGE_FOLDER_RE.finditer(text))
         for found in RELATIVE_PATH_RE.finditer(text):
             while moves and moves[0].end() <= found.start():
                 move = moves.pop(0)
                 base = os.path.join(base, move.group(2) or move.group(3))
             whole = found.group(2) or found.group(3)
+            starts.add(found.start(2 if found.group(2) else 3) + len(whole) - len(whole.lstrip(".")))
             # A quoted command can end in "cd ../..", which would cancel out the path before it, so shorter readings count too.
             ends = {whole, PATH_END_RE.split(whole, 1)[0], re.split(r"""[\s"'|;&<>()]""", whole, maxsplit=1)[0]}
             named += [os.path.join(base, end) for end in ends]
         rest = RELATIVE_PATH_RE.sub(self._after_first_path, text)
-        named += [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", rest)]
-        named += re.findall(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", rest)
+        # `text` as well as `rest`, because a full path can have "./" further along, and `rest` then holds only part of it.
+        root = re.compile(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*")
+        named += [found.group(0) for found in root.finditer(text) if found.start() not in starts]
+        named += root.findall(rest)
+        for source in (text, rest):
+            named += [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", source)]
         return named
 
     def secret_command(self, command: str, cwd: str | None = None) -> bool:
