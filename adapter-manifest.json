@@ -321,7 +321,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "ffef654ed43ec8eda78efab7dc8f86a254c90f1afc745abed0c658374cb361d2"
+      "sha256": "9ebc4ff10e2cf92032888858d49b49370283ce1d911d83413562525910f23544"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -1507,10 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T13:33:19Z",
-    "reviewed": "24 Dec rules-history from 852, Josh approved 18:43 AWST (Claude); outside review recorded on the PR",
+    "utc": "2026-12-24T13:34:34Z",
+    "reviewed": "README line for the public pull request check (856), josh approved 19:57 and 20:54 AWST 24 Dec (Claude); independent review recorded on the PR",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 78930f291d41 -> 52a76fba9818"
+      "C:\\Users\\joshs\\ai-rules\\README.md: ffef654ed43e -> 9ebc4ff10e2c"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
