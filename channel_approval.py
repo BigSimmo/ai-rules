@@ -371,8 +371,8 @@ def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names:
         beside = _swap(f" {ar._norm(question)} ", name, "@")
         for x in (p for t in sorted(PLAIN_THINGS - steps) for p in (f"{t} @", f"@ {t}")):
             line = _swap(line, x, "@") if f" {x} " in beside else line
-        # Which way round: "to prod" or "from prod" counts only where the ask puts that word right before the name.
-        his, asks = ({m for m in re.findall(r" (to|from)(?= (?:(?:a|an|the|my|our) )?@ )", x)} for x in (line, f"{beside} {ar._norm(step)} @ "))
+        # Which way round: "to prod" or "from prod" counts only where the question puts that word right before the name.
+        his, asks = ({m for m in re.findall(r" (to|from)(?= (?:(?:a|an|the|my|our) )?@ )", x)} for x in (line, beside))
         if his - asks:
             return ""
     if step and _part_only(line, name, target, step, steps):
