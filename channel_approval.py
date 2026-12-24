@@ -9,8 +9,10 @@ Accepted only when ALL hold:
      display name); other channels = the host's own verified-owner flag;
   2. the message is inbound, written by him, not forwarded, not from a bot, in his private chat;
   3. it answers a request the agent asked in that same chat, sent after the request was asked;
-  4. it is an affirmative and not a negation; a hard line needs explicit typed words that name the action
-     (a tap, a bare "yes" or a thumbs-up never counts); a tap counts only if its option is an affirmative;
+  4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
+     it replies to the ask or names it. A hard line needs typed words that name the step and the target, for example
+     "yes, delete backup-bucket" (a disk command: "yes, wipe the disk", or the words that fit it); a tap, a bare "yes" or
+     a thumbs-up never counts there. A tap counts only if its option is an affirmative;
      ESTOP release and resuming a paused agent are never relayable (any field, any wording).
 An agent can never approve its own request: it has no way to supply words, only an inbound `ChannelEvent`.
 """
@@ -22,7 +24,8 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
 
 import approval_record as ar
@@ -32,16 +35,105 @@ LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 
-# Both run on ar._norm() text (NFKC/NFKD, casefolded, punctuation collapsed), so a curly apostrophe (don\u2019t) or
-# other punctuation cannot hide a negation. "n t" catches every contraction: don't, won't, can't, shouldn't...
-YES_RE = re.compile(r"^(yes|yep|yeah|y|ok|okay|approve[ds]?|approved|go ahead|go|do it|proceed|confirmed?|sure|please do)\b")
-NO_RE = re.compile(r"\b(no|nope|nah|not|dont|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later"
-                   r"|maybe|unsure|undo)\b")
-# Words that turn a yes into its opposite ("yes, keep the backup bucket" answering "delete it?"). One counts as plain
-# wording only when the asked target or step itself uses it (step "keep-logs"). The question is not enough: "Delete it or
-# keep it?" names both. A refused answer just means the agent asks again.
-CONTRARY_RE = re.compile(r"\b(abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except"
-                         r"|without|instead)\b")
+# What counts as a yes. An allow-list. First, any negation ("don't", "other than", "only") refuses it. Then the ask's step and
+# target are taken out, never its free text (the agent wrote that), and EVERY word left must be on these lists.
+# Anything else, and any other emoji, is not an approval, so he is asked again. Adding bad words
+# to a block-list never ended ("ok hang on", "yes, delete everything apart from the backup bucket").
+# The same rule and the same lists are in edge-platform src/notaryRules.ts and scripts/admin-broker/admin-core.mjs; the shared
+# table fixtures/approval_wording_cases.json holds the lists and the replies, and each repo's tests compare them.
+# Text is matched after ar._norm(), so "don\u2019t" reads "don t".
+YES_PHRASES = tuple("""yes, yep, yeah, yup, yea, ok, okay, sure, sure thing, of course, absolutely, definitely, certainly,
+by all means, go, go ahead, go for it, go on then, go with that, do it, do that, just do it, please do, make it so, let s
+do it, lets do it, let s go, lets go, proceed, approve, approves, approved, i approve, i approved, i confirm, confirm,
+confirmed, i agree, agreed, sounds good, sounds great, sounds fine, sounds good to me, looks good to me, lgtm, that s
+fine, thats fine, that is fine, fine by me, fine with me, ok with me, ok by me, happy with that, i m happy with that, im
+happy with that, i am happy with that, happy for you to, i m happy for you to, im happy for you to, good to go, yes to
+that, yes to this, yes to it, you can, you may, thumbs up, that s ok, that s okay, that is ok, that is okay""".replace("\n", " ").split(", "))
+FILLER_PHRASES = tuple("""thank you, thank you very much, thanks very much, thanks a lot, thanks so much, no worries, no
+problem, no rush, no need to ask again, no need to ask me again, don t need to ask again, don t need to ask me again, don
+t ask again, don t ask me again, dont ask again, dont ask me again, right now, right away, straight away, nice one, good
+idea, good call, good stuff, that s the one, thats the one, that s right, that s correct, sounds perfect""".replace("\n", " ").split(", "))
+FILLER_WORDS = frozenset("""please thanks ta cheers mate great good perfect excellent awesome brilliant nice cool lovely
+fine now immediately asap then just actually oh ah it this that these those them recommended again""".split())
+JOINING_WORDS = frozenset("""and to for on of in with at from""".split())
+ARTICLES = frozenset("""a an the my our""".split())
+PLAIN_THINGS = frozenset("""service server worker app bot job task container program file files folder bucket database
+project repo command script message email mail reply""".split())
+NO_WORDS = frozenset("""no nope nah not dont wont cant cannot didnt doesnt shouldnt never stop wait hold hang cancel
+decline reject refuse later maybe unsure undo abort nothing none neither nor avoid skip keep leave retain preserve except
+without instead forget ignore disregard scrap disagree disapprove nevermind nvm wrong revoke withdraw isnt arent wasnt werent
+hasnt havent hadnt wouldnt couldnt mustnt neednt aint""".split())
+CONDITION_WORDS = frozenset("""if once when unless assuming provided pending after until before but only first apart
+tomorrow tonight myself other others otherwise else than besides excluding exclude excludes minus barring rather unlike half rest
+part partly some most few""".split())
+# A negation that may itself be the ask's step ("Stop it?"), and the verbs of a shown command that he may repeat.
+OPPOSITE_STEPS = frozenset("""stop cancel undo abort skip reject decline revoke withdraw keep hold leave retain""".split())
+COMMAND_VERBS = frozenset("""restart start stop install uninstall update upgrade enable disable remove add copy move rename push
+pull fetch merge deploy""".split())
+NEGATIONS = NO_WORDS | CONDITION_WORDS
+TYPOS = dict(x.replace("_", " ").split(":") for x in """yse:yes ues:yes yess:yes yees:yes yeh:yeah yeha:yeah yaeh:yeah
+okey:ok oky:ok okya:ok k:ok kk:ok y:yes pls:please plz:please pleas:please plese:please pleae:please thx:thanks
+thnx:thanks tks:thanks thnks:thanks thankyou:thanks aprove:approve approv:approve aprrove:approve aproved:approved
+approvd:approved goahead:go_ahead ahed:ahead aheda:ahead procede:proceed proced:proceed confrim:confirm""".split())
+ALL_PHRASES = sorted(YES_PHRASES + FILLER_PHRASES, key=lambda x: -len(x.split()))
+# "Ok, don't. Ask again": the polite "don't ask again" counts only as written, with nothing between its words.
+POLITE_NO_RE = re.compile(r"\b(?:" + "|".join(x.replace(" t ", "['\u2018\u2019]?t ").replace(" ", r"[^\S\n]+") for x in ALL_PHRASES
+                                           if x.startswith(("no ", "don"))) + r")\b(?!\s+to\b)", re.I)
+# Quoted text and comments in a command are the agent's words, not what it acts on.
+COMMENT_RE = re.compile(r"\x22[^\x22\n]*\x22|\x27[^\x27\n]*\x27|<#.*?#>|#[^\n]*|(?:\brem\s|::)[^\n]*", re.I | re.S)
+JOINED_RE = re.compile(r"\w+(?:[-_/:.#]\w+)+", re.A)
+POLITE = FILLER_WORDS | JOINING_WORDS | {w for x in ALL_PHRASES for w in x.split()}
+STRETCHED = ((re.compile(r"y+e+s+"), "yes"), (re.compile(r"y+e+a+h+"), "yeah"), (re.compile(r"y+e+p+"), "yep"), (re.compile(r"o+k+a*y*"), "ok"))
+# "Turn on" never answers "turn off?". The words that carry the opposite are only joining words elsewhere ("on the server").
+OPPOSITE_WORDS = (("on", "off"), ("in", "out"), ("up", "down"), ("to", "from"))
+# A longer reply is never a plain yes, and reading one in full could hang the reader.
+MAX_REPLY = 400
+UNSURE_RE = re.compile(r"\b(?:not sure|unsure|not certain|maybe|perhaps|no idea|don t know|dont know|don t think|don t understand)\b")
+THUMBS = re.compile("[\U0001F44D\U0001F44C\u2705]")
+FRIENDLY_SIGNS = re.compile("[\U0001F3FB-\U0001F3FF\U0001F64F\U0001F642\U0001F60A\U0001F389\u2018\u2019\u201c\u201d\u2010-\u2015\u2022\u00b7]")
+SAD_RE = re.compile(r"~~|(?<!\w)[:;]'?-?[(\[/|]")
+QUOTE_RE = re.compile(
+    r"^\s*(?:>|\"|\u201c|'|\u2018)"
+    r"|\b(?:josh|he|she|they|owner|agent|user)\s+(?:said|wrote|replied|approved|quoted)\b"
+    r"|\"[^\"]{2,}\"|\u201c[^\u201d]{2,}\u201d",
+    re.I,
+)
+# PR references. The rule for this whole block is fail closed: whatever looks like it points at a PR, a repo or a link
+# is either parsed exactly and compared with pending.target, or makes the reply ambiguous (refused).
+# A link-like run: has a scheme, starts www., or is host.tld/path. Markdown/autolink delimiters end it.
+LINK_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/)[^\s<>()\[\]{}\"'`|,]*", re.I)
+# The only link shape accepted: a github.com PR (or issue number) page.
+PR_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:pull|issues)/(\d+)"
+                       r"(?:[/?#][A-Za-z0-9._/?#=&+-]*)?", re.I)
+REPO_PR_RE = re.compile(r"(?<![A-Za-z0-9._/#-])(?:([A-Za-z0-9._-]+)/)?([A-Za-z0-9._-]+)#(\d+)(?![A-Za-z0-9_])", re.I)
+_PR_WORD = r"(?:prs?|pull[\s-]*requests?|pulls?|issues?)"
+# "PR 12", "PR #12", "pull request number 12", "PRs 12 and 13", "#12".
+KEYWORD_PR_RE = re.compile(rf"(?:\b{_PR_WORD}(?![A-Za-z])[\s#:.-]*(?:(?:number|num|no\.?)[\s#]*)?|#)\d+(?![A-Za-z0-9_])"
+                           r"(?:\s*(?:,|/|&|\+|\band\b|\bor\b)\s*#?\d+(?![A-Za-z0-9_]))*", re.I)
+SLASH_RE = re.compile(r"(?<![A-Za-z0-9._/-])[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+")
+# A hyphenated or underscored name right before a reference reads as a repo name ("other-repo PR 12").
+REPO_NAME_BEFORE_RE = re.compile(rf"(?<![A-Za-z0-9._/-])([A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+)[\s:]+(?=#\d|{_PR_WORD}(?![A-Za-z]))", re.I)
+VAGUE_PR_RE = re.compile(rf"\b(?:other|another|different|next|previous|second)\s+{_PR_WORD}\b|\b{_PR_WORD}\s+(?:number\s+)?"
+                         r"(?:zero|one\b(?!\s+(?:is|now))|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|"
+                         r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", re.I)
+# The admin helper's own requests. Their target is a long hash that nobody types, so for these the words are fixed here,
+# never taken from the agent's text: "yes, wipe the disk", "yes, change boot settings", "yes, run the admin command".
+PR_WORDS = frozenset({"pr", "pull", "request", "number"})
+ADMIN_TARGET_RE = re.compile(r"admin-request:(?:[0-9a-f]{8}:)?[0-9a-f]{64}")
+# A Hermes Cloud command: the step is a hash of the command, so he says "yes, run the command for JOSA-12".
+COMMAND_STEP_RE = re.compile(r"cmd:[0-9a-f]{64}")
+# What a disk-class command does, and the words that name it. Boot, encryption and recovery wording counts only when every part
+# of the command is that one kind of tool; anything mixed, unknown or odd needs the wipe wording.
+DISK_KINDS = (
+    ("boot", re.compile(r"bcdedit|bcdboot|bootsect|bootrec", re.I), "change changing edit editing", "boot"),
+    ("encryption", re.compile(r"manage-bde|(?:enable|disable|suspend|resume|lock|unlock|clear|add|remove|backup)-bitlocker\w*", re.I),
+     "change changing", "encryption bitlocker"),
+    ("recovery", re.compile(r"reagentc|vssadmin|wbadmin|wmic\s+shadowcopy|restore-computer|(?:enable|disable)-computerrestore"
+                            r"|remove-computerrestorepoint", re.I),
+     "change changing", "recovery restore"),
+)
+WIPE_VERBS = "wipe wiping erase erasing format formatting clear clearing"
+WIPE_THINGS = "disk disks drive drives partition partitions volume volumes"
 # Second signal for hard lines, besides the agent's own classifier (either one is enough to demand typed words).
 HARD_HINTS = (
     ("clinical-signoff", re.compile(r"sign.?off|clinical (note|letter|report)", re.I)),
@@ -88,6 +180,8 @@ class Pending:
     question: str
     asked_by: str             # agent that asked; may also be the agent taking the answer
     hard_line: Optional[str] = None
+    expires_at: str = ""
+    action_digest: str = ""
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -111,45 +205,406 @@ def awst(t: dt.datetime) -> str:
 def hard_line_of(pending: Pending) -> Optional[str]:
     if pending.hard_line:
         return pending.hard_line
-    text = f"{pending.target} {pending.step} {pending.question}"
+    # Step before target as well, so "target=backup-bucket step=delete" reads as "delete backup bucket".
+    text = f"{pending.target} {pending.step} {pending.target} {pending.question}"
     for name, rx in HARD_HINTS:
-        if rx.search(text):
+        if rx.search(text) or rx.search(ar._norm(text)):
             return name
     return None
 
 
-def _affirmative(text: str, action: str = "") -> bool:
-    """`action` is the asked target and step; see CONTRARY_RE."""
-    t = (text or "").strip()
-    n = ar._norm(t)
-    asked = set(ar._norm(action).split())
-    return (bool(n) and len(t) <= 400 and bool(YES_RE.match(n)) and not NO_RE.search(n)
-            and all(w in asked for w in CONTRARY_RE.findall(n)))
+def _forms(word: str) -> set[str]:
+    """delete, deleting; send, sending; drop, dropping. Not "deleted": that says it is done."""
+    return {word, word + "ing", re.sub("e$", "", word) + "ing", word + word[-1:] + "ing"}
 
 
-# Prompt filler that never names an action (so "yes please confirm" cannot pass as explicit words).
-FILLER = frozenset("""please confirm confirmed this that these those want wants should would could with from your have
-will okay sure approve approved approval about into them then than there here what which when ahead proceed just also
-make need needs like right today thanks thank yes yeah agree agreed fine good great allow allowed you are
-were been being does done doing able going happy request requested action step""".split())
+def _command_of(question: str) -> str:
+    """The command an admin ask shows: every line but the first, without the line that tells him what to type."""
+    lines = (question or "").split("\n")
+    return "\n".join(x for x in (lines[1:] or lines) if not x.startswith("To approve, reply"))
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in FILLER}
+def disk_words(command: str) -> tuple[str, set[str], set[str]]:
+    """(the words to show him, the verbs that count, the things that count) for a command that touches a disk."""
+    parts = [x.strip() for x in re.split(r"[;&|\n]+", command) if x.strip()]
+    for kind, tool, verbs, things in DISK_KINDS:
+        only = re.compile(rf"(?:cmd(?:\.exe)?\s+/c\s+)?[\"']?(?:{tool.pattern})(?:\.exe)?(?=[\"'\s]|$)", re.I)
+        if parts and not re.search(r"[(`>]", command) and all(only.match(x) for x in parts):
+            v, t = set(verbs.split()), set(things.split())
+            if kind == "recovery" and re.search(r"\bdelete\b|remove-", command, re.I):
+                v |= {"delete", "deleting"}
+                t |= set("shadow copy copies point points backup backups".split())
+            if kind == "encryption" and re.search(r"-off\b|disable-", command, re.I):
+                v |= {"disable", "disabling"}
+            return f"yes, change {kind} settings", v, t | {"settings", "setting"}
+    return "yes, wipe the disk", set(WIPE_VERBS.split()), set(WIPE_THINGS.split())
 
 
-def _names_the_action(text: str, pending: Pending) -> bool:
-    """Typed words must name the action: the whole target or step, or two distinct content words of the question."""
-    said = _words(text)
-    for whole in (pending.target, pending.step):
-        parts = _words(whole)
-        if parts and parts <= said:
+def _drives(text: str) -> str:
+    """ "D:" and "-DriveLetter D" read as "drive d"."""
+    return re.sub(r"\b([a-z]):", r" drive \1 ", re.sub(r"-driveletter[\s:'\"]+([a-z])\b", r" drive \1 ", (text or "").lower()))
+
+
+def _said(text: str) -> str:
+    """His words, tidied: known typos put right, a thumbs-up read as a word. "?" stands for a sign that is not on the list."""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = FRIENDLY_SIGNS.sub(" ", THUMBS.sub(" thumbsup ", t.replace("\u2019", "'").replace("\u2018", "'")))
+    folded = "".join(c for c in unicodedata.normalize("NFKD", t) if unicodedata.category(c) not in ("Cf", "Mn", "Me"))
+    if re.search("[\u0334-\u0338\u20d0-\u20e2\u20e4-\u20f0]", unicodedata.normalize("NFKD", t)) or SAD_RE.search(folded) or any(ord(c) > 126 for c in folded):
+        return "?"
+    out = []
+    for i, w in enumerate(ar._norm(folded).split()):
+        w = next((plain for rx, plain in STRETCHED if rx.fullmatch(w)), w)
+        out.append(TYPOS.get(w, w) if w not in ("y", "k") or i == 0 else w)
+    return " ".join(out)
+
+
+def _part_only(line: str, name: str, target: str, step: str, steps: set[str]) -> bool:
+    """He names a part of the ask, or its opposite: "yes, just restart web" answering "restart web, worker"."""
+    said = set(line.split())
+    named = [w for w in ar._norm(step).split() if w not in JOINING_WORDS]
+    if any(a in ar._norm(step).split() and b in said - steps for x, y in OPPOSITE_WORDS for a, b in ((x, y), (y, x))):
+        return True
+    refs, rest, _ = _pr_refs(target)
+    things = {w for w in ar._norm(rest).split() if w not in JOINING_WORDS and w != "prref"}
+    if refs and things & said - steps:
+        return True   # "deploy web" answering an ask about a PR and web
+    if not refs and things & said - steps and not things <= said:
+        # He used some of its words. Only a plain "the service" still means the whole of test-service-x.
+        several = bool(re.search(r"[,;&+/\s]", target.strip())) or len(things & PLAIN_THINGS) > 1
+        plain = re.findall(rf"(?<= )(?:the|this|that) (?={'|'.join(sorted(PLAIN_THINGS))})(\S+)", line)
+        if several or things & said - steps - PLAIN_THINGS or not things & said - steps <= set(plain):
             return True
-    return len(_words(pending.question) & said) >= 2
+    # "stop it" answering "stop-and-delete": every word of the step, or none of them.
+    missed = [w for w in named if not _forms(w) & said]
+    return len(missed) < len(named) and any(w not in PLAIN_THINGS | PR_WORDS | set(name.split()) for w in missed)
+
+
+def really_says_no(text: str, target: str = "", step: str = "") -> bool:
+    """For the decision log: his no, and not a reply that only says he is unsure or asks something."""
+    text = (text or "")[:MAX_REPLY]
+    said = ar._norm(text)
+    if re.match(r"(?:no|nope|nah|stop|cancel|don t|dont|do not)\b(?! (?:idea|know|think|understand)\b)", said):
+        return True   # "no, maybe later"
+    return says_no(text, target, step) and "?" not in text and not UNSURE_RE.search(said)
+
+
+def says_no(text: str, target: str = "", step: str = "") -> bool:
+    """He says no, wait or the opposite anywhere in it. Such a reply is an answer, so it is never asked again."""
+    n = f" {ar._norm(text)} ".replace(f" {ar._norm(target)} ", " @ ")
+    for x in FILLER_PHRASES:
+        n = n.replace(f" {x} ", " ")
+    return bool(re.search(r"\w+n t\b", n)) or bool(set(n.split()) & (NO_WORDS - set(ar._norm(step).split())))
+
+
+def _swap(line: str, old: str, new: str) -> str:
+    while f" {old} " in line:
+        line = line.replace(f" {old} ", f" {new} ")
+    return line
+
+
+def _steps(step: str) -> set[str]:
+    """The verbs he may repeat. A negation counts only as the step's own first word: "stop", never "do-not-restart"."""
+    parts = ar._norm(step).split()
+    return {f for i, w in enumerate(parts) if w not in NEGATIONS or (i == 0 and w in OPPOSITE_STEPS) for f in _forms(w)}
+
+
+def _whole_name(target: str, text: str, line: str) -> str:
+    """The target's name if he may use it. One holding a negation ("keep-logs") counts only as written, joined up."""
+    name = ar._norm(target)
+    if not set(name.split()) & NEGATIONS and not re.search(r"n t\b", name):
+        return name
+    if not JOINED_RE.fullmatch(target):
+        return ""
+    typed = len(re.findall(rf"(?<![\w/:#.-]){re.escape(target)}(?![\w/:#-])", text, re.I))
+    return name if typed == _swap(line, name, "@").split().count("@") else ""
+
+
+def _denies(text: str, name: str, steps: set[str]) -> bool:
+    """A negation anywhere but in the whole target name, the step, or a fixed politeness such as "no worries"."""
+    line = f" {_said(POLITE_NO_RE.sub(' ', text))} "
+    line = _swap(line, name, "@") if name else line
+    return bool(re.search(r"n t\b", line) or set(line.split()) & NEGATIONS - steps)
+
+
+def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names: tuple[str, ...], target: str = "",
+              named: bool = False, question: str = "", step: str = "") -> str:
+    """"yes" when every word is a yes, a politeness or the ask's step and target; "thumb" when only an emoji says yes; else "".
+    `steps`/`asked`: the ask's verbs and other words. `names`: what a joined-up name must be part of. `target`: its whole name.
+    `question`: the agent wrote it, so it lends only a plain noun beside the target's name ("the bucket keep-logs")."""
+    said = _said(text)
+    if "?" in said:
+        return ""
+    # A joined-up name must be the ask's own: "test-service-x-old" is something else.
+    for x in re.findall(r"[^\W_]+(?:[-_/:.][^\W_]+)+", text):
+        n = ar._norm(x)
+        if not any(f" {n} " in f" {w} " for w in names) and not all(TYPOS.get(w, w) in POLITE for w in n.split()):
+            return ""
+    line = f" {said} "
+    name = _whole_name(target, text, line)
+    if _denies(text, name, steps):
+        return ""
+    if name and f" {name} " in line:
+        line, named = _swap(line, name, "@"), True
+        beside = _swap(f" {ar._norm(question)} ", name, "@")
+        for x in (p for t in sorted(PLAIN_THINGS) for p in (f"{t} @", f"@ {t}")):
+            line = _swap(line, x, "@") if f" {x} " in beside else line
+    if step and _part_only(line, name, target, step, steps):
+        return ""
+    stepped = bool(steps & set(line.split()))
+    if target and not stepped:
+        if named and set(name.split()) & NEGATIONS:
+            return ""   # "yes, keep-logs"
+        asked = asked & PR_WORDS if not named else asked
+    for x in ALL_PHRASES:
+        if x not in steps:
+            line = _swap(line, x, "," if x in FILLER_PHRASES else ";")
+    got = line.split()
+    agreed = ";" in got
+    first = next((w for w in got if w not in ("please", "just", "now", "then", ",", "@")), "")
+    if not hard and first in steps and not first.endswith("ing") and first not in NO_WORDS:
+        agreed = True   # "restart it" in answer to "Restart it?"
+    for i, w in enumerate(got):
+        after = next((x for x in got[i + 1:] if x not in ARTICLES), "")
+        ours = after in ("@", "prref") or after in steps or after in asked
+        if w in steps:
+            # "yes, stop it" answers "Stop it?". A bare "yes, stop" could be either.
+            if w in NO_WORDS | CONDITION_WORDS and not (agreed and (ours or after in ("it", "this", "that", "them"))):
+                return ""
+        elif w == "now" and i and got[i - 1] not in steps | asked | {";", ",", "@", "prref", "thumbsup", "it", "this", "that", "them", "please"}:
+            return ""   # "yes, good now": it needs nothing any more
+        elif w in asked or w in FILLER_WORDS or w in ("@", "prref", "thumbsup", ",", ";"):
+            continue
+        elif not (w in ARTICLES and ours or w in JOINING_WORDS and (ours or (w == "and" and after))):
+            return ""
+    return "yes" if agreed else "thumb" if "thumbsup" in got and not hard else ""
+
+
+def _all_prs(text: str, target: str) -> bool:
+    """He names every PR the ask is about, or none of them and nothing like one."""
+    asked, rest, _ = _pr_refs(target)
+    said, left, _ = _pr_refs(text)
+    mixed = bool(set(ar._norm(rest).split()) - {"prref"} - JOINING_WORDS)
+    if len(asked) == 1 and not mixed:
+        return True   # a different number is refused by _explicit_target_conflict
+    if re.search(r"\d", left) or set(ar._norm(left).split()) & PR_WORDS or (said and mixed):
+        return False
+    return not said or all(any(n == s_n and s_r in (None, repo) and s_o in (None, owner) for s_o, s_r, s_n in said) for owner, repo, n in asked)
+
+
+def _yes(text: str, target: str = "", step: str = "", question: str = "", hard: Optional[str] = None) -> str:
+    """Is this a clear yes to this ask? See _only_yes."""
+    raw = (text or "").strip()
+    if not raw or len(raw) > MAX_REPLY or "?" in raw or QUOTE_RE.search(raw) or SAD_RE.search(raw):
+        return ""
+    if step == "admin-run" and ADMIN_TARGET_RE.fullmatch(target):
+        return _yes_to_command(raw, _command_of(question), hard == "unrecoverable-delete", bool(hard))
+    known, rest, name = {n for _, _, n in _pr_refs(target)[0]}, _pr_refs(raw)[1], ar._norm(target)
+    if known and not _all_prs(raw, target):
+        return ""   # "yes, just PR 13" answering an ask about two
+    if COMMAND_STEP_RE.fullmatch(step):   # the step is a hash, so he says "run the command", or repeats its verb ("push it")
+        verbs, things = _command_words(_command_of(question))
+        return _only_yes(rest, verbs, things, hard=bool(hard), target=target, named=True, names=(name,))
+    words = set(name.split())
+    pr = PR_WORDS if known or words & {"pr", "prs"} else set()
+    return _only_yes(rest, _steps(step), (words - NEGATIONS) | pr, hard=bool(hard), target=target,
+                     named=bool(known) and known <= {n for _, _, n in _pr_refs(raw)[0]}, names=(name, ar._norm(step)), question=question, step=step)
+
+
+def _command_words(command: str) -> tuple[set[str], set[str]]:
+    """(verbs, things) he may use for a shown command: fixed words, and those of them the command starts with (Restart-Service)."""
+    start = set(ar._norm(command).split()[:2])
+    return {"run", "running"} | (start & COMMAND_VERBS), {"command"} | (start & PLAIN_THINGS)
+
+
+_DISK_ID = r"\b(?:(number|disk|drive|partition|volume)\W*(\d+)|(drive) ([a-z]))\b"
+
+
+def _disk_ids(text: str) -> set[tuple[str, str]]:
+    return {(a or c, b or d) for a, b, c, d in re.findall(_DISK_ID, text)}
+
+
+# Lines of a disk script that name no disk of their own.
+_NO_DISK_RE = re.compile(r"clean(?:\s+all)?|diskpart|list\s+\w+|rescan|exit", re.I)
+
+
+def _names_every_disk(text: str, command: str) -> bool:
+    """He names no disk at all, or exactly the ones the command touches, each as the kind of thing it is there. A command whose
+    disks can't all be read off it ("-Number 1,2", a variable, a pipe) takes only the wording that names none."""
+    his = _disk_ids(text)
+    if not his and not re.search(r"\d|\b[b-hj-z]\b", text):
+        return True
+    if re.search(r"\d|\b[b-hj-z]\b", re.sub(_DISK_ID, " ", text)):
+        return False
+    command = re.sub(r"\s#[^\n]*|-confirm:\$(?:false|true)\b", "", command, flags=re.I)   # what is left must be plain, quotes included
+    seen = _drives(command)
+    theirs = _disk_ids(seen)
+    parts = [x.strip() for x in re.split(r"[;&|\n]+", seen) if x.strip()]
+    if not all(_disk_ids(x) or _NO_DISK_RE.fullmatch(x) for x in parts) or re.search(r"[$(`{,<\"'\[]", command):
+        return False
+    if set(re.findall(r"\d+", seen)) != {v for _, v in theirs if v.isdigit()}:
+        return False
+    def fits(a: tuple[str, str], b: tuple[str, str]) -> bool:
+        return a[1] == b[1] and (a[0] == b[0] or b[0] == "number")
+    return all(any(fits(h, t) for t in theirs) for h in his) and all(any(fits(h, t) for h in his) for t in theirs)
+
+
+def _yes_to_command(text: str, command: str, disk: bool, hard: bool) -> str:
+    """A yes to an admin helper command he was shown. For a disk command only the fixed words, and the disk it names, count."""
+    text = unicodedata.normalize("NFKC", text)
+    if not disk:
+        verbs, things = _command_words(command)
+        # "Restart-Service test-service-x" and nothing more: he may name what it acts on.
+        one = re.fullmatch(r"\s*([a-z]+)-[a-z]+\s+(?:-name\s+)?([\w.-]+)\s*", command, re.I | re.A)
+        return _only_yes(text, verbs, things | {"admin"}, hard=hard, names=(ar._norm(command),),
+                         target=one.group(2) if one and one.group(1).lower() in COMMAND_VERBS else "")
+    seen = _drives(COMMENT_RE.sub(" ", command))
+    _, verbs, things = disk_words(command)
+    mine = set(re.findall(r"\b(?:number|disk|drive|partition|volume)\W*(\d+)\b", seen)) | set(re.findall(r"\bdrive ([a-z])\b", seen)) | {"pc"}
+    if not _names_every_disk(re.sub(r"\b([b-hj-z]) drive\b", r"drive \1", _drives(text)), command):
+        return ""
+    return _only_yes(_drives(text), verbs, things | mine, hard=True, names=(ar._norm(seen),))
+
+
+def _clean(text: str) -> str:
+    """Compatibility forms folded; invisible characters and markdown escapes/emphasis removed."""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = "".join(c for c in t if unicodedata.category(c) != "Cf")
+    return re.sub(r"\\(?=[#/_*.-])|\*+|~~|`", "", t)
+
+
+def _pr_refs(text: str) -> tuple[list[tuple[Optional[str], Optional[str], int]], str, bool]:
+    """(references as (owner, repo, number), the text left once they are cut out, ambiguous)."""
+    refs: list[tuple[Optional[str], Optional[str], int]] = []
+    ambiguous = False
+
+    def link(m: re.Match) -> str:
+        nonlocal ambiguous
+        url = PR_URL_RE.fullmatch(m.group(0).rstrip(".;:!?_"))
+        if url:
+            refs.append((url.group(1).lower(), url.group(2).lower(), int(url.group(3))))
+        else:
+            ambiguous = True
+        return " prref "
+
+    def qualified(m: re.Match) -> str:
+        owner, repo = m.group(1), m.group(2).lower()
+        if owner is None and re.fullmatch(_PR_WORD, repo):
+            return m.group(0)   # "PR#12" names no repo
+        refs.append((owner.lower() if owner else None, repo, int(m.group(3))))
+        return " prref "
+
+    def numbered(m: re.Match) -> str:
+        refs.extend((None, None, int(n)) for n in re.findall(r"\d+", m.group(0)))
+        return " prref "
+
+    rest = LINK_RE.sub(link, _clean(text))
+    rest = REPO_PR_RE.sub(qualified, rest)
+    ambiguous = ambiguous or bool(VAGUE_PR_RE.search(rest))
+    rest = KEYWORD_PR_RE.sub(numbered, rest)
+    ambiguous = ambiguous or bool(re.search(rf"(?:\b{_PR_WORD}(?![A-Za-z])[\s#:.-]*|#)\d", rest, re.I))   # "PR 12a"
+    return refs, rest, ambiguous
+
+
+def _explicit_target_conflict(text: str, pending: Pending) -> bool:
+    """True when the message names any PR, repo or link that is not (or cannot be shown to be) pending.target."""
+    said, rest, ambiguous = _pr_refs(text)
+    if ambiguous:
+        return True
+    known = _pr_refs(pending.target)[0]
+    for s_owner, s_repo, s_num in said:
+        if not any(s_num == k_num
+                   and (s_repo is None or s_repo == k_repo)
+                   and (s_owner is None or s_owner == k_owner)
+                   for k_owner, k_repo, k_num in known):
+            return True
+    if not said and not known:
+        return False
+    # Anything repo-shaped or number-shaped that was not parsed above must still agree with the target.
+    repos = {f"{o}/{r}" for o, r, _ in known if o and r}
+    if any(m.group(0).rstrip(".").lower() not in repos for m in SLASH_RE.finditer(rest)):
+        return True
+    names = {r for _, r, _ in known if r}
+    if any(m.group(1).lower() not in names for m in REPO_NAME_BEFORE_RE.finditer(_clean(text))):
+        return True
+    allowed = {k_num for _, _, k_num in known}
+    allowed.update(int(n) for n in re.findall(r"\d+", pending.step))
+    return bool(known) and any(int(n) not in allowed for n in re.findall(r"\d+", rest))
+
+
+def _starts_yes(text: str) -> bool:
+    said = f"{_said(text)} "
+    return any(said.startswith(f"{x} ") for x in YES_PHRASES)
+
+
+def _is_admin_run(pending: Pending) -> bool:
+    return pending.step == "admin-run" and bool(ADMIN_TARGET_RE.fullmatch(pending.target))
+
+
+def _names_fixed_words(text: str, pending: Pending) -> bool:
+    """A hard line whose step or target is a hash: he uses the fixed words instead."""
+    said = set(ar._norm(text).split())
+    if not _is_admin_run(pending):
+        return {"run", "command"} <= said and f" {ar._norm(pending.target)} " in f" {ar._norm(text)} "
+    if pending.hard_line != "unrecoverable-delete":
+        return {"admin", "command"} <= said
+    _, verbs, things = disk_words(_command_of(pending.question))
+    return bool(said & verbs) and bool((said | set(_drives(text).split())) & (things - {"settings", "setting"}))
+
+
+# Placeholders and bare verbs that any request could carry: naming one identifies nothing.
+_GENERIC_NAMES = frozenset({
+    "hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run", "merge", "deploy",
+    "send", "delete", "push", "release", "publish",
+})
+# Step placeholders that name no concrete operation on a hard line (fail closed if used as the sole step).
+_PLACEHOLDER_STEPS = frozenset({"hermes-exec", "exec-approval", "exec", "approval", "action", "step", "run"})
+_PLACEHOLDER_STEP_TOKENS = frozenset({"hermes", "exec", "approval", "action", "step", "run"})
+
+
+def _names_the_operation(text: str, pending: Pending) -> bool:
+    """True only when typed words name the requested step, and not just as part of the target's own name."""
+    parts = ar._norm(pending.step).split()
+    if not parts or "-".join(parts) in _PLACEHOLDER_STEPS or all(p in _PLACEHOLDER_STEP_TOKENS for p in parts):
+        return False
+    rest, name = f" {ar._norm(_pr_refs(text)[1])} ", ar._norm(pending.target)
+    while name and f" {name} " in rest:
+        rest = rest.replace(f" {name} ", " ")
+    return all(_forms(p) & set(rest.split()) for p in parts)
+
+
+def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = True) -> bool:
+    """Typed words identify this ask: its PR number(s), its whole target, or (one ask waiting, not a hard line) its step.
+    A hard line needs the step and the target. Words from the question never identify: the agent wrote them."""
+    if _explicit_target_conflict(text, pending):
+        return False
+    hard = bool(hard_line_of(pending))
+    if hard and not _names_the_operation(text, pending):
+        return False
+    known = {n for _, _, n in _pr_refs(pending.target)[0]}
+    if known and known <= {n for _, _, n in _pr_refs(text)[0]}:
+        return True
+    said = f" {ar._norm(text)} "
+    for whole in (pending.target,) if hard or not allow_step_only else (pending.target, pending.step):
+        name = ar._norm(whole)
+        if name and name.replace(" ", "-") not in _GENERIC_NAMES and f" {name} " in said:
+            return True
+    return False
+
+
+def hard_line_words(pending: Pending) -> str:
+    """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
+    if _is_admin_run(pending):
+        return disk_words(_command_of(pending.question))[0] if pending.hard_line == "unrecoverable-delete" else "yes, run the admin command"
+    if COMMAND_STEP_RE.fullmatch(pending.step):
+        return f"yes, run the command for {pending.target}"
+    said = f"yes, {pending.step} {pending.target}"
+    return said if _yes(said, pending.target, pending.step, pending.question, "x") and _names_the_action(said, pending) else ""
 
 
 def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[str]],
-                bot_ids: frozenset[str] = frozenset(), now: Optional[dt.datetime] = None) -> str:
+                bot_ids: frozenset[str] = frozenset(), now: Optional[dt.datetime] = None,
+                pending_count: int = 1, expected_digest: str = "") -> str:
     """Return the risk class ('low'|'hard_line') or raise Declined. Pure function; no side effects."""
     now = now or dt.datetime.now(dt.timezone.utc)
     if ev.channel not in CHANNELS:
@@ -183,18 +638,45 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("before-request", "message predates the request")
     if sent > now + ar.SKEW:
         raise Declined("bad-time", "sent in the future")
+    if pending.expires_at:
+        try:
+            exp = ar._t(pending.expires_at, "expires_at")
+        except ar.Refused as e:
+            raise Declined(e.code, "time")
+        if now > exp:
+            raise Declined("request-expired", "pending request expired")
+    if (pending.action_digest or expected_digest) and pending.action_digest != expected_digest:
+        raise Declined("request-changed", "action changed since request was asked")
+    if not isinstance(ev.text, str) or len(ev.text) > MAX_REPLY:   # before any reading of the words
+        raise Declined("not-affirmative", "no text, or too long to be a plain yes")
     if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
         raise Declined("estop-josh-only")
     hard = hard_line_of(pending)
     if hard and hard not in ar.HARD_LINES:
         raise Declined("unknown-hard-line", hard)
-    if not _affirmative(ev.text, f"{pending.target} {pending.step}"):   # a tap counts only when its option label is itself a plain yes
-        raise Declined("not-affirmative")
-    if ev.is_tap and hard:
-        raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
-    if hard and not _names_the_action(ev.text, pending):
-        raise Declined("hard-line-needs-explicit-words", "a hard line must name the action")
+    direct = bool(ev.reply_to and ev.reply_to == pending.request_id)
+    no = says_no(ev.text, pending.target, pending.step)
+    if _explicit_target_conflict(ev.text, pending):
+        raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
+    # A tap's label must itself be a plain yes.
+    kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
+    if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
+        if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
+            raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
+        raise Declined("not-affirmative", "every word must be a yes, a politeness or part of the ask")
+    if ev.is_tap:
+        if hard:
+            raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
+        if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
+            raise Declined("not-affirmative", "the button's label must be a plain yes")
+    # Telegram shows what he replied to. The other chats don't, so there the only ask waiting is the one he answers.
+    linked = direct or (ev.channel != "telegram" and pending_count == 1)
+    fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
+    if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
+        raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
+    if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1):
+        raise Declined("not-linked-to-request" if pending_count == 1 else "ambiguous-pending", "reply to the ask, or name it")
     return "hard_line" if hard else "low"
 
 
@@ -212,6 +694,9 @@ class RecordStore:
 
     def find(self, rec_id: str) -> Optional[dict]:
         return next((r for r in self._all() if r["id"] == rec_id), None)
+
+    def has_request(self, request_id: str) -> bool:
+        return bool(request_id) and any(r.get("request_id") == request_id for r in self._all())
 
     def add(self, rec: dict) -> None:
         with open(self.path, "a", encoding="utf-8") as fh:
@@ -292,10 +777,14 @@ def _log_decision(log: Optional[ar.DecisionLog], store: RecordStore, signer, **f
     ar.write_decision_bounded(write)
 
 
+def _record_id(ev: ChannelEvent) -> str:
+    return "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
+
+
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
-                  now: Optional[dt.datetime] = None,
+                  now: Optional[dt.datetime] = None, pending_count: int = 1, expected_digest: str = "",
                   decision_log: Optional[ar.DecisionLog] = None) -> dict[str, Any]:
     """The one call an agent makes when the owner replies. Returns the signed record (new or the existing one).
 
@@ -305,7 +794,16 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         raise Declined("unknown-agent", taken_by)
     now = now or dt.datetime.now(dt.timezone.utc)
     try:
-        risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now)
+        try:
+            risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now,
+                               pending_count=pending_count, expected_digest=expected_digest)
+        except Declined as exc:
+            # A yes already signed is only being delivered again: time passing, or a newer ask, doesn't undo it.
+            signed = store.find(_record_id(ev)) if exc.code in ("request-expired", "ambiguous-pending") else None
+            if not signed or signed.get("request_id") != pending.request_id or not _genuine(signed, signer):
+                raise
+            risk = check_event(ev, replace(pending, expires_at=""), allowlist=allowlist, bot_ids=bot_ids, now=now,
+                               pending_count=1, expected_digest=expected_digest)
     except Declined as exc:
         is_owner = (
             (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
@@ -318,7 +816,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.via_bot
             and not ev.edited
             and exc.code == "not-affirmative"
-            and bool(NO_RE.search(ar._norm(ev.text)))
+            and really_says_no(ev.text, pending.target, pending.step)
         )
         _log_decision(
             decision_log,
@@ -333,7 +831,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             at=now,
         )
         raise
-    rec_id = "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
+    rec_id = _record_id(ev)
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
@@ -354,6 +852,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             else:
                 ar.logger.warning("approval decision log skipped a replay whose signature does not verify")
         return existing
+    if store.has_request(pending.request_id):
+        raise Declined("request-already-used", "one yes per request")
     sent = ar._t(ev.sent_at, "sent_at")
     ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
     kind = "card" if ev.is_tap else "typed"
@@ -425,7 +925,7 @@ def apply_with_undo(apply: Callable[[], None], healthy: Callable[[], bool], undo
 def ask_scope(pending: Pending) -> dict[str, Any]:
     """The line shown to the owner, so the record's scope is exactly what he saw."""
     return {"question": pending.question, "target": pending.target, "step": pending.step,
-            "hard_line": hard_line_of(pending)}
+            "hard_line": hard_line_of(pending), "say": hard_line_words(pending) if hard_line_of(pending) else "yes"}
 
 
 if __name__ == "__main__":

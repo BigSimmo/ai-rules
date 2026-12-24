@@ -53,6 +53,50 @@ class Phase2(unittest.TestCase):
         self.assertEqual(again["id"], rec["id"]); self.assertEqual(len(self.store._all()), 1)
         print("[PROOF] check=1 telegram words -> 1 record (words,time AWST,channel,scope,expiry); openclaw-cloud acted")
 
+    def test_a_tap_never_approves_a_hard_line_and_its_label_must_suit_the_record_reader(self):
+        for hard in sorted(ar.HARD_LINES):
+            p = pend(target="bucket-a", step="delete", question="Delete it?", hard_line=hard)
+            with self.assertRaises(ca.Declined) as cx:
+                self.take(ev(text="Yes, delete bucket-a", reply_to="req1", is_tap=True), p)
+            self.assertEqual(cx.exception.code, "hard-line-needs-typed-words")
+        for label in ("Sounds good", "\U0001F44D", "Restart it"):
+            with self.assertRaises(ca.Declined):
+                self.take(ev(text=label, reply_to="req1", is_tap=True))
+        self.assertEqual(self.store._all(), [])
+        rec = self.take(ev(text="Yes", reply_to="req1", is_tap=True))
+        self.assertEqual(ar.agent_handle("openclaw-cloud", rec, {"target": "test-service-x", "step": "restart", "question": pend().question},
+                                         public_keys=self.pub, ledger=self.led, act=lambda r: None, now=NOW)["ok"], True)
+
+    def test_a_signed_yes_is_still_delivered_after_the_ask_expires_or_another_ask_arrives(self):
+        got = []
+        def down(r):
+            raise OSError("down")
+        def take(sink, now, e=None, **kw):
+            return ca.take_approval(e or ev(), pend(expires_at=(NOW + dt.timedelta(minutes=5)).isoformat()), taken_by="hermes-local",
+                                    allowlist=ALLOW, signer=self.k, store=self.store, sinks={"hub": sink}, now=now, **kw)
+        late = NOW + dt.timedelta(minutes=10)
+        with self.assertRaises(ca.DeliveryFailed) as cx:
+            take(down, NOW)
+        for e, code in ((ev(message_id="new"), "request-expired"), (ev(text="no"), "not-affirmative"), (ev(edited=True), "edited")):
+            with self.assertRaises(ca.Declined) as dx:
+                take(got.append, late, e)
+            self.assertEqual(dx.exception.code, code)
+        real = open(self.store.path, encoding="utf-8").read()
+        with open(self.store.path, "w", encoding="utf-8") as fh:
+            fh.write(real.replace("test-service-x", "test-service-y"))   # edited after signing
+        with self.assertRaises(ca.Declined):
+            take(got.append, late)
+        with open(self.store.path, "w", encoding="utf-8") as fh:
+            fh.write(real)
+        self.assertEqual(take(got.append, late, pending_count=2), cx.exception.record)
+        self.assertEqual(got, [cx.exception.record])
+
+    def test_an_overlong_reply_is_refused_before_it_is_read(self):
+        for text in ("yes #" + "1" * 5000, "yes " + "x" * 200000, None):
+            with self.assertRaises(ca.Declined) as cx:
+                self.take(ev(text=text, reply_to="req1"))
+            self.assertEqual(cx.exception.code, "not-affirmative")
+
     def test_delivery_retry_is_per_sink_and_keeps_same_record(self):
         a, b, calls = [], [], {"b": 0}
         def flaky(r):
@@ -97,14 +141,21 @@ class Phase2(unittest.TestCase):
 
     def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
         p = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
-        for label, e in [("tap", ev(is_tap=True, text="Send")), ("bare-yes", ev(text="yes")), ("thumbs", ev(text="ok"))]:
+        for label, e in [("tap", ev(is_tap=True, text="Send")), ("bare-yes", ev(text="yes")), ("thumbs", ev(text="ok")),
+                         ("target-only", ev(text="yes, wa-mail")), ("wrong-op", ev(text="yes, archive wa-mail"))]:
             with self.assertRaises(ca.Declined, msg=label):
                 self.take(e, p)
+        # Alternate spellings/combos of placeholder steps must never count as a hard-line operation.
+        for bad_step, text in [("hermes exec", "yes, hermes exec prod-db"), ("HERMES_EXEC", "yes, hermes exec prod-db"),
+                               ("EXEC_APPROVAL", "yes, exec approval prod-db"), ("approval step", "yes, approval step prod-db"),
+                               ("run-action", "yes, run action prod-db"), ("exec-run", "yes, exec run prod-db")]:
+            bp = pend(target="prod-db", step=bad_step, question="Delete prod-db?", hard_line="unrecoverable-delete")
+            self.assertEqual(self.code(ev(text=text), bp), "hard-line-needs-explicit-words", bad_step)
         # the sender cannot downgrade: classifier keywords alone also demand typed words
         p2 = pend(target="wa-mail", step="send", question="Send the WA Health reply?")
         with self.assertRaises(ca.Declined):
             self.take(ev(is_tap=True), p2)
-        rec = self.take(ev(text="Yes, send the WA Health reply"), p)
+        rec = self.take(ev(text="Yes, send wa-mail"), p)
         self.assertEqual((rec["risk"], rec["kind"]), ("hard_line", "typed"))
         self.assertTrue(ar.verify(rec, {"target": "wa-mail", "step": "send", "hard_line": "wa-health-send"},
                                   public_keys=self.pub, agent="dot", now=NOW)["ok"])
@@ -244,6 +295,40 @@ class Phase2(unittest.TestCase):
         self.assertEqual(ca.check_event(ev(text="yes, keep them"), keep, allowlist=ALLOW, now=NOW), "low")
         print("[PROOF] check=r7 a yes that names the opposite action is refused")
 
+    def test_i_approve_and_a_direct_thumbs_up_count_for_ordinary_asks(self):
+        for t in ("I approve", "I approve.", "i confirm", "I approve, go ahead"):
+            self.assertEqual(ca.check_event(ev(text=t, reply_to="req1"), pend(), allowlist=ALLOW, now=NOW), "low", t)
+        for t in ("\U0001F44D", "\U0001F44D\U0001F3FD", " \U0001F44D\ufe0f "):
+            self.assertEqual(ca.check_event(ev(text=t, reply_to="req1"), pend(), allowlist=ALLOW, now=NOW), "low", t)
+            self.assertEqual(self.code(ev(text=t), pend()), "not-affirmative", "not a direct reply")
+        for t in ("\U0001F44E", "\U0001F44D\U0001F44E", "\U0001F44D no"):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), pend()), "not-affirmative", t)
+        rec = self.take(ev(text="\U0001F44D", reply_to="req1", message_id="t1"))
+        self.assertEqual((rec["risk"], rec["words"]), ("low", "\U0001F44D"))
+        for t in ("I approve none of these", "I approve nothing", "I approve, but not that one", "I approve?", "yes?"):
+            self.assertEqual(self.code(ev(text=t), pend()), "not-affirmative", t)
+        print("[PROOF] check=r8 I approve and a direct thumbs-up count for an ordinary ask")
+
+    def test_hard_line_still_needs_words_naming_the_action(self):
+        bucket = pend(target="backup-bucket", step="delete", question="Delete the backup bucket?",
+                      hard_line="unrecoverable-delete")
+        for t in ("I approve", "\U0001F44D", "approved"):
+            self.assertIn(self.code(ev(text=t, reply_to="req1"), bucket), ("hard-line-needs-explicit-words", "not-affirmative"), t)
+        for t in ("I approve deleting the backup bucket", "Yes, delete the backup bucket"):
+            self.assertEqual(ca.check_event(ev(text=t), bucket, allowlist=ALLOW, now=NOW), "hard_line", t)
+        for t in ("yes, delete the backup bucket if the copy worked", "yes, delete the backup bucket but check it first",
+                  "yes, forget the backup bucket", "yes, only the old files in the backup bucket",
+                  "yes, delete the backup bucket once I confirm", "yes, delete the backup bucket?"):
+            self.assertEqual(self.code(ev(text=t), bucket), "not-affirmative", t)
+        print("[PROOF] check=r9 hard line: named action only, no conditions")
+
+    def test_a_target_named_keep_does_not_excuse_yes_keep_it(self):
+        logs = pend(target="keep-logs", step="delete", question="Delete the bucket keep-logs?", hard_line="unrecoverable-delete")
+        for t in ("yes, keep the logs", "yes, keep logs", "yes, keep keep-logs", "yes, keep it"):
+            self.assertIn(self.code(ev(text=t), logs), ("not-affirmative", "hard-line-needs-explicit-words"), t)
+        self.assertEqual(ca.check_event(ev(text="yes, delete keep-logs"), logs, allowlist=ALLOW, now=NOW), "hard_line")
+        print("[PROOF] check=r10 a target named keep-... is no excuse for a yes that keeps it")
+
     def test_review6_verify_checks_signed_question(self):
         t = NOW.isoformat()
         rec = ar.issue(self.k, rec_id="q-1", kind="typed", claude_msg_id="", said_at=SENT, issued_at=t,
@@ -259,7 +344,7 @@ class Phase2(unittest.TestCase):
                  question="Please confirm you want to send this WA Health reply?")
         for t in ("yes please confirm", "yes, confirm this please", "yes I want that", "yes go ahead"):
             self.assertIn(self.code(ev(text=t), p), ("hard-line-needs-explicit-words", "not-affirmative"), t)
-        rec = self.take(ev(text="yes, send the WA Health reply", message_id="h1"), p)
+        rec = self.take(ev(text="yes, send wa-health-send", message_id="h1"), p)
         self.assertEqual(rec["risk"], "hard_line")
         print("[PROOF] check=r4 filler words never satisfy a hard line; naming the action does")
 
@@ -273,6 +358,230 @@ class Phase2(unittest.TestCase):
         r = ca.apply_with_undo(apply, lambda: False, lambda: calls.__setitem__("undo", calls["undo"] + 1))
         self.assertEqual((r["ok"], r["undone"]), (False, True))
         print("[PROOF] check=x2 forced failure auto-undone, retried once automatically, final failure left undone")
+
+    def test_shared_phrase_matrix(self):
+        fixture_path = os.path.join(os.path.dirname(__file__), "fixtures", "approval_phrase_matrix.json")
+        with open(fixture_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        owner = data["synthetic_owner_id"]
+        allow = {"telegram": {owner}}
+        bot_ids = frozenset({data["synthetic_bot_id"]})
+        base = data["base_request"]
+        for i, case in enumerate(data["cases"]):
+            asked_at = (NOW - dt.timedelta(hours=2) if case.get("expired") else NOW - dt.timedelta(minutes=2)).isoformat()
+            sent_offset = case.get("sent_offset_s", -60)
+            sent_at = (NOW + dt.timedelta(seconds=sent_offset)).isoformat()
+            p_kwargs = dict(
+                request_id=base["request_id"],
+                channel="telegram",
+                chat_id=owner,
+                asked_at=asked_at,
+                target=case.get("target", base["target"]),
+                step=case.get("step", base["step"]),
+                question=case.get("question", base["question"]),
+                asked_by="hermes-local",
+                hard_line=case.get("hard_line", base["hard_line"]),
+            )
+            if "expires_at" in case or case.get("expired"):
+                p_kwargs["expires_at"] = (NOW - dt.timedelta(minutes=5)).isoformat()
+            if "action_digest" in case:
+                p_kwargs["action_digest"] = case["action_digest"]
+            e = ca.ChannelEvent(
+                channel="telegram",
+                chat_id=case.get("chat_id", owner),
+                chat_type="private",
+                sender_id=case.get("sender_id", owner),
+                message_id=f"m-{i}",
+                text=case["text"],
+                sent_at=sent_at,
+                inbound=case.get("inbound", True),
+                forwarded=case.get("forwarded", False),
+                via_bot=case.get("via_bot", False),
+                edited=case.get("edited", False),
+                reply_to=case.get("reply_to", ""),
+            )
+            p = ca.Pending(**p_kwargs)
+            kwargs = dict(allowlist=allow, bot_ids=bot_ids, now=NOW)
+            if case.get("pending_count", 1) != 1:
+                kwargs["pending_count"] = case["pending_count"]
+            if "expected_digest" in case:
+                kwargs["expected_digest"] = case["expected_digest"]
+            if case["expect"] == "accept":
+                risk = ca.check_event(e, p, **kwargs)
+                self.assertEqual(risk, case["risk"], case["id"])
+            else:
+                with self.assertRaises(ca.Declined, msg=case["id"]):
+                    ca.check_event(e, p, **kwargs)
+
+    def test_one_yes_one_request_no_replay_with_new_message(self):
+        p = pend(request_id="req-once", target="pr-12", step="merge", question="Merge PR 12?")
+        first = ev(message_id="m1", text="I approve", reply_to="req-once")
+        rec = self.take(first, p)
+        self.assertEqual(rec["request_id"], "req-once")
+        second = ev(message_id="m2", text="I approve", reply_to="req-once")
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(second, p)
+        self.assertEqual(cx.exception.code, "request-already-used")
+
+    def test_card_tap_phrases_pass_approval_record_verify(self):
+        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it"), start=1):
+            p = pend(request_id=f"req-card-{idx}", target="pr-12", step="merge", question="Merge PR 12?")
+            e = ev(message_id=f"cm-{idx}", is_tap=True, text=opt, reply_to=p.request_id)
+            rec = self.take(e, p)
+            res = ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
+                            public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+            self.assertTrue(res["ok"], opt)
+        # Conditional or negated card options must still fail verify().
+        for bad in ("approve if tests pass", "Yes, keep it", "yes, no need to ask again, don't merge", "do you want me to merge?"):
+            t = NOW.isoformat()
+            rec = ar.issue(self.k, rec_id="cb-1", kind="card", claude_msg_id="m-1", said_at=SENT, issued_at=t,
+                           expires_at=(NOW + dt.timedelta(minutes=30)).isoformat(), targets=["pr-12"], steps=["merge"],
+                           risk="low", key_id="k1", card={"id": "tap-1", "question": "Merge PR 12?", "option": bad})
+            with self.assertRaises(ar.Refused, msg=bad) as cx:
+                ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
+                          public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+            self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
+
+    def test_question_pr_mention_never_overrides_authoritative_target(self):
+        p = pend(
+            request_id="req-auth-target",
+            target="BigSimmo/ai-rules#12",
+            step="merge",
+            question="Merge BigSimmo/ai-rules#12 (not BigSimmo/other#99)?",
+        )
+        wrong = ev(message_id="qt-1", text="yes, merge BigSimmo/other#99", reply_to=p.request_id)
+        self.assertEqual(self.code(wrong, p), "target-mismatch")
+        right = ev(message_id="qt-2", text="yes, merge BigSimmo/ai-rules#12", reply_to=p.request_id)
+        rec = self.take(right, p)
+        self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#12"])
+
+    def test_pr_reference_table(self):
+        """Every way of pointing at a PR is matched to the authoritative target, or refused."""
+        p = pend(request_id="req-refs", target="BigSimmo/ai-rules#12", step="merge", question="Merge PR 12?")
+        url = "https://github.com/BigSimmo/ai-rules/pull/"
+        same = ("PR 12", "PR #12", "pr-12", "#12", "12", "ai-rules#12", "BigSimmo/ai-rules#12", "BigSimmo/ai-rules PR 12",
+                "pull request 12", url + "12", "<" + url + "12>", "[PR 12](" + url + "12)", url + "12/files#diff-1",
+                "github.com/BigSimmo/ai-rules/pull/12.", "**" + url + "12**", "in BigSimmo/ai-rules")
+        other = ("PR 99", "PR#99", "#99", "99", "**PR** 99", "PR\u200b99", "PR \uff19\uff19", "PR \\#99",
+                 "pull request number 99", "pull/99", "PRs 12 and 99", "#12, #99", "PR 12 and 99", "PR 12-99", "PR 12a",
+                 "PR twelve", "the other PR", "other#12", "Someone/ai-rules#12", "BigSimmo/other PR 12",
+                 "hermes-agent PR 12", "BigSimmo/other", "BigSimmo/other/pull/12",
+                 "<" + url + "99>", "<" + url.replace("ai-rules", "other") + "12>", "[PR 12](" + url + "99)",
+                 "[" + url + "12](" + url + "99)", "(" + url + "99)", "`" + url + "99`", url + "99|PR 12",
+                 "HTTPS://GitHub.com/BigSimmo/ai-rules/pull/99", "github.com/BigSimmo/ai-rules/pull/99",
+                 "https://api.github.com/repos/BigSimmo/ai-rules/pulls/12", url.replace("/pull/", "/pull%2F") + "12",
+                 "https://github.com@evil.example/BigSimmo/ai-rules/pull/12", "https://github.com/BigSimmo/ai-rules",
+                 "https://bit.ly/abc", "bit.ly/abc", url + "12..99", url + "12abc")
+        for text in same:
+            self.assertFalse(ca._explicit_target_conflict(f"yes, merge {text}", p), text)
+        for text in other:
+            self.assertTrue(ca._explicit_target_conflict(f"yes, merge {text}", p), text)
+            e = ev(text=f"yes, merge {text}", reply_to=p.request_id)
+            self.assertIn(self.code(e, p), ("target-mismatch", "not-affirmative"), text)
+
+    def test_shared_table_of_replies(self):
+        with open(os.path.join(os.path.dirname(__file__), "fixtures", "approval_wording_cases.json"), encoding="utf-8") as fh:
+            table = json.load(fh)
+        lists = {k: getattr(ca, k.upper()) for k in table["words"]}
+        for k, v in table["words"].items():
+            self.assertEqual(lists[k] if isinstance(v, dict) else sorted(lists[k]), v if isinstance(v, dict) else sorted(v), k)
+        for c in table["cases"]:
+            p = pend(**table["asks"][c["ask"]])
+            try:
+                got = {"low": "yes", "hard_line": "hard-line"}[ca.check_event(ev(text=c["reply"], reply_to="req1"), p, allowlist=ALLOW, now=NOW)]
+            except ca.Declined:
+                got = "no"
+            self.assertEqual(got, "no" if "ai-rules" in c.get("stricter", ()) else c["expect"], c)
+
+    def wording(self):
+        with open(os.path.join(os.path.dirname(__file__), "fixtures", "approval_wording_cases.json"), encoding="utf-8") as fh:
+            table = json.load(fh)
+        def accepts(reply, ask):
+            try:
+                return bool(ca.check_event(ev(text=reply, reply_to="req1"), pend(**ask), allowlist=ALLOW, now=NOW))
+            except ca.Declined:
+                return False
+        return table, accepts
+
+    def test_the_asks_own_text_never_turns_a_no_into_a_yes(self):
+        # Every refused reply again, with every word of every reply written into the ask by its agent.
+        table, accepts = self.wording()
+        words = " ".join(sorted({w for c in table["cases"] for w in ar._norm(c["reply"]).split()}))
+        for c in table["cases"]:
+            ask = dict(table["asks"][c["ask"]])
+            if c["expect"] == "no":
+                for extra in (f" # {words} don't", f" '{words} don't'") + (() if ask["step"] == "admin-run" else (f" {words}. don't worry",)):
+                    self.assertFalse(accepts(c["reply"], {**ask, "question": ask["question"] + extra}), c)
+
+    def test_a_negation_put_anywhere_in_a_yes_refuses_it(self):
+        table, accepts = self.wording()
+        for c in table["cases"]:
+            if c["expect"] == "no":
+                continue
+            ask = dict(table["asks"][c["ask"]])
+            ask["question"] += " # don't worry, not other than, except, never, keep, only, nothing"
+            said = c["reply"].split()
+            for no in ("don't", "dont", "don\u2019t", "isn't", "not", "never", "nothing", "without", "except", "other than", "apart from", "only", "keep"):
+                for i in range(len(said) + 1):
+                    text = " ".join(said[:i] + [no] + said[i:])
+                    if "ask again" not in text or no not in ("don't", "dont", "don\u2019t"):
+                        self.assertFalse(accepts(text, ask), text)
+
+    def test_admin_request_needs_fixed_words_in_a_direct_reply(self):
+        disk = dict(target="admin-request:0a1b2c3d:" + "0123456789abcdef" * 4, step="admin-run", hard_line="unrecoverable-delete",
+                    question="Clean up the old temp files?\nClear-Disk -Number 1")
+        words = "yes, wipe the disk"
+        self.assertEqual(ca.check_event(ev(text=words, reply_to="req1"), pend(**disk), allowlist=ALLOW, now=NOW), "hard_line")
+        self.assertEqual(self.code(ev(text=words), pend(**disk)), "hard-line-needs-explicit-words")
+        self.assertEqual(self.code(ev(text=words, reply_to="req2"), pend(**disk)), "reply-to-mismatch")
+        self.assertEqual(self.code(ev(text="yes, clean up the old temp files", reply_to="req1"), pend(**disk)), "hard-line-needs-explicit-words")
+        for other in (dict(target="admin-request:1234"), dict(step="wipe-all"), dict(target="x" + disk["target"])):
+            self.assertEqual(self.code(ev(text=words, reply_to="req1"), pend(**{**disk, **other})), "hard-line-needs-explicit-words")
+
+    def test_every_word_must_be_a_yes_or_part_of_the_ask(self):
+        for t in ("yes, send it", "ok hang on", "ok nvm", "yes \U0001F44E", "yes, restart docling", "yes ~~yes~~", "yes, restart it tonight", "sure :("):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), pend()), "not-affirmative", t)
+        bucket = pend(target="backup-bucket", step="delete", hard_line="unrecoverable-delete", question="Delete the backup bucket?")
+        self.assertIn(self.code(ev(text="delete everything apart from the backup bucket", reply_to="req1"), bucket), ("not-affirmative", "hard-line-needs-explicit-words"))
+        self.assertEqual(ca.check_event(ev(text="yes, stop it", reply_to="req1"), pend(step="stop", question="Stop it?"), allowlist=ALLOW, now=NOW), "low")
+
+    def test_a_thumbs_up_needs_a_direct_reply_to_an_ordinary_ask(self):
+        self.assertEqual(self.code(ev(text="\U0001F44D", chat_id="c1", channel="codex", sender_id="x", host_verified_owner=True), pend(channel="codex", chat_id="c1")), "not-affirmative")
+
+    def test_disk_words_name_the_kind_of_command(self):
+        kinds = {"Clear-Disk -Number 1": "yes, wipe the disk", "bcdedit /set testsigning on": "yes, change boot settings",
+                 "manage-bde -off C:": "yes, change encryption settings", "reagentc /disable": "yes, change recovery settings"}
+        for command, right in kinds.items():
+            p = pend(target="admin-request:0a1b2c3d:" + "0123456789abcdef" * 4, step="admin-run", hard_line="unrecoverable-delete",
+                     question=f"Wipe or change a disk?\n{command}\nTo approve, reply: {right}")
+            self.assertEqual(ca.ask_scope(p)["say"], right)
+            for said in list(kinds.values()) + ["yes, back up the disk drive"]:
+                e = ev(text=said, reply_to="req1")
+                if said == right:
+                    self.assertEqual(ca.check_event(e, p, allowlist=ALLOW, now=NOW), "hard_line")
+                else:
+                    self.assertEqual(self.code(e, p), "hard-line-needs-explicit-words", f"{command}: {said}")
+
+    def test_other_chats_have_no_reply_link(self):
+        """Claude, Codex and the rest don't say which message he answered. With one ask waiting a plain yes still counts."""
+        e, p = ev(channel="codex", chat_id="c1", sender_id="x", host_verified_owner=True, text="yes please"), pend(channel="codex", chat_id="c1")
+        self.assertEqual(ca.check_event(e, p, allowlist=ALLOW, now=NOW), "low")
+        with self.assertRaises(ca.Declined) as cx:
+            ca.check_event(e, p, allowlist=ALLOW, now=NOW, pending_count=2)
+        self.assertEqual(cx.exception.code, "ambiguous-pending")
+        self.assertEqual(self.code(ev(text="yes please"), pend()), "not-linked-to-request")
+
+    def test_the_ask_shows_the_words_that_work(self):
+        for p in (pend(target="backup-bucket", step="delete", question="Tidy up?"), pend(target="wa-mail", step="send", hard_line="wa-health-send")):
+            say = ca.ask_scope(p)["say"]
+            self.assertEqual(ca.check_event(ev(text=say, reply_to="req1"), p, allowlist=ALLOW, now=NOW), "hard_line", say)
+        self.assertEqual(ca.ask_scope(pend(target="prod-db", step="exec", hard_line="secrets"))["say"], "")
+
+    def test_ordinary_chatty_yeses_still_count(self):
+        for t in ("yes mate, go for it", "ok thanks", "yes please restart it now", "yes, restart the service",
+                  "sure, restart it now", "yes, that's fine", "go ahead and restart", "yeah go-ahead", "Yes, do it. Thanks!",
+                  "yse", "ok pls do", "restart it", "\U0001F44D"):
+            self.assertEqual(ca.check_event(ev(text=t, reply_to="req1"), pend(), allowlist=ALLOW, now=NOW), "low", t)
 
 
 if __name__ == "__main__":

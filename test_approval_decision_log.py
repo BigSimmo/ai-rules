@@ -158,7 +158,7 @@ class DecisionLogTests(unittest.TestCase):
             chat_type="private",
             sender_id=OWNER,
             message_id="42",
-            text="yes, restart it",
+            text="yes, restart test-service-x",
             sent_at=SENT,
         )
         ca.take_approval(
@@ -209,7 +209,7 @@ class DecisionLogTests(unittest.TestCase):
             at=NOW,
         )
         raw = self.log_path.read_text(encoding="utf-8")
-        self.assertNotIn("yes, restart it", raw)
+        self.assertNotIn("yes, restart", raw)
         self.assertNotIn("no, cancel secret text", raw)
         self.assertNotIn("Restart secret synthetic", raw)
         self.assertNotIn(OWNER, raw)
@@ -421,16 +421,17 @@ class DecisionLogTests(unittest.TestCase):
 
     def test_replay_under_another_pending_logs_the_stored_action_only(self):
         # One "yes" approved svc:restart. Replaying that message with a different pending must not log a yes
-        # for the other action: the row comes from the signed record's own scope.
+        # for the other action: the row comes from the signed record's own scope. A Claude chat carries no
+        # "replied to" link, so there one message can meet two asks; Telegram refuses it earlier.
         key = Ed25519PrivateKey.generate()
         store = ca.RecordStore(str(self.tmp / "records-cross.jsonl"))
         dl = ar.DecisionLog(self.tmp / "cross.jsonl")
-        first = ca.Pending(request_id="req-a", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+        first = ca.Pending(request_id="req-a", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
-        other = ca.Pending(request_id="req-b", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+        other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="web", step="reload", question="Reload web?", asked_by="hermes-local")
-        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
-                             message_id="93", text="yes", sent_at=SENT)
+        ev = ca.ChannelEvent(channel="claude-chat", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="93", text="yes", sent_at=SENT, host_verified_owner=True)
         rec = ca.take_approval(ev, first, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
                                signer=key, store=store, sinks=[], now=NOW, decision_log=dl)
         again = ca.take_approval(ev, other, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
@@ -443,14 +444,14 @@ class DecisionLogTests(unittest.TestCase):
     def test_replay_never_borrows_the_current_request_id_or_logs_an_unsigned_scope(self):
         key = Ed25519PrivateKey.generate()
         owner = {"telegram": {OWNER}}
-        other = ca.Pending(request_id="req-b", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+        other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="web", step="reload", question="Reload web?", asked_by="hermes-local")
         # 1. A stored record with no request id: the replay logs nothing rather than pair it with req-b.
         store = ca.RecordStore(str(self.tmp / "records-noid.jsonl"))
-        noid = ca.Pending(request_id="", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+        noid = ca.Pending(request_id="", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                           target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
-        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
-                             message_id="94", text="yes", sent_at=SENT)
+        ev = ca.ChannelEvent(channel="claude-chat", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="94", text="yes", sent_at=SENT, host_verified_owner=True)
         ca.take_approval(ev, noid, taken_by="hermes-local", allowlist=owner, signer=key, store=store, sinks=[],
                          now=NOW, decision_log=ar.DecisionLog(self.tmp / "noid-first.jsonl"))
         noid_log = self.tmp / "noid.jsonl"
@@ -461,10 +462,10 @@ class DecisionLogTests(unittest.TestCase):
         # 2. A stored record whose scope was edited after signing: the replay logs nothing for it.
         path = self.tmp / "records-forged.jsonl"
         store = ca.RecordStore(str(path))
-        first = ca.Pending(request_id="req-a", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+        first = ca.Pending(request_id="req-a", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
-        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
-                             message_id="95", text="yes", sent_at=SENT)
+        ev = ca.ChannelEvent(channel="claude-chat", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="95", text="yes", sent_at=SENT, host_verified_owner=True)
         ca.take_approval(ev, first, taken_by="hermes-local", allowlist=owner, signer=key, store=store, sinks=[],
                          now=NOW, decision_log=ar.DecisionLog(self.tmp / "forged-first.jsonl"))
         path.write_text(path.read_text(encoding="utf-8").replace('"svc"', '"db"').replace('"restart"', '"drop"'),
@@ -966,6 +967,23 @@ class DeliverFirstTests(unittest.TestCase):
                          [("req-1", "yes", "codex", NOW.astimezone(ar.AWST).isoformat(timespec="seconds")),
                           ("req-2", "no", "hermes-local", NOW.astimezone(ar.AWST).isoformat(timespec="seconds"))])
         self.assertEqual(Path(self.store.path).read_bytes(), before)
+
+    def test_a_second_yes_to_a_used_ask_is_refused_and_leaves_its_one_row(self):
+        log = ar.DecisionLog(self.log_path)
+        self.go(log, [], mid="1", request_id="req-1")
+        with self.assertRaises(ca.Declined) as cx:
+            self.go(log, [], mid="2", request_id="req-1")
+        self.assertEqual(cx.exception.code, "request-already-used")
+        self.assertEqual([(r["request_id"], r["decision"]) for r in self.rows()], [("req-1", "yes")])
+
+    def test_a_no_is_josh_saying_no_and_an_unclear_reply_is_not(self):
+        log = ar.DecisionLog(self.log_path)
+        for i, text in enumerate(("no", "leave it", "restart what", "not sure", "don't know", "maybe", "no, maybe later"), 1):
+            with self.assertRaises(ca.Declined) as cx:
+                self.go(log, [], text=text, mid=str(i), request_id=f"req-{i}")
+            self.assertEqual(cx.exception.code, "not-affirmative")
+        self.assertEqual([(r["decision"], r["decider"]) for r in self.rows()],
+                         [("no", "josh")] * 2 + [("no", "system")] * 4 + [("no", "josh")])
 
     def test_rebuild_never_invents_or_duplicates_a_row(self):
         self.go(ar.DecisionLog(self.tmp / "first.jsonl"), [], mid="1", request_id="req-1")
