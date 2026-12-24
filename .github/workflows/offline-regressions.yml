@@ -73,4 +73,4 @@ jobs:
           python-version: "3.12"
       - name: Door status and access tests
         working-directory: dot-pc-door
-        run: python -B -m unittest -q test_server test_windows_status
+        run: python -B -m unittest -q test_server test_windows_status test_protected_sweep

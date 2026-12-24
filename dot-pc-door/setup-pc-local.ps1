@@ -281,6 +281,7 @@ function Copy-AppFiles {
     $src = Join-Path $PSScriptRoot 'server.py'
     if (-not (Test-Path -LiteralPath $src)) { throw "server.py not found next to this script ($src)" }
     Copy-Item -Force $src $App
+    Copy-Item -Force (Join-Path $PSScriptRoot 'protected_names.py') $App
     foreach ($f in $RequiredGuards) {
         $p = Join-Path $RepoRoot $f
         if (-not (Test-Path -LiteralPath $p)) { throw "Shared guard missing: $p. The door must not start without the shared fence." }

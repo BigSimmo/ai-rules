@@ -67,6 +67,9 @@ $RecordFile  = Join-Path $Root 'install-record.json'
 $MirrorPs1   = Join-Path $Root 'estop-mirror.ps1'
 $DoorTask    = 'Dot PC Door'
 $MirrorTask  = 'Dot PC Door ESTOP Mirror'
+$SweepTask   = 'Dot PC Door Protected Sweep'
+$SweepState  = Join-Path $Root 'sweep'
+$SweepBeat   = Join-Path $Mirror 'sweep-heartbeat'
 $RepoRoot    = Split-Path -Parent $PSScriptRoot
 $JoshProfile = $env:USERPROFILE
 if ($env:HERMES_ESTOP_PATH) { $JoshEstop = $env:HERMES_ESTOP_PATH } else { $JoshEstop = Join-Path $env:LOCALAPPDATA 'hermes\ESTOP' }
@@ -259,8 +262,14 @@ function Install-Door {
     Assert-Admin
     $python = Resolve-Python
     Say "Python for dot-agent: $python"
+    # SYSTEM runs the folder sweep with this Python, so it must be one that ordinary accounts cannot change.
+    if (-not $python.StartsWith("$env:ProgramFiles\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Python must be installed under $env:ProgramFiles. Found $python. Install it for all users, or name it with -PythonExe."
+    }
+    & $python -I -c 'import sys; raise SystemExit(sys.version_info < (3, 12))'
+    if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or later is needed. Found $python. Name a newer one with -PythonExe." }
 
-    foreach ($t in @($DoorTask, $MirrorTask)) { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } }
+    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask)) { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } }
 
     # 1. Account (password is random, never shown, used once below)
     $plain = New-RandomSecret 32
@@ -295,14 +304,17 @@ function Install-Door {
     Set-UserRight 'SeDenyNetworkLogonRight' $sid
 
     # 3. Folders and permissions
-    foreach ($d in @($Root, $App, $State, $Mirror)) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null } }
+    foreach ($d in @($Root, $App, $State, $Mirror, $SweepState)) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null } }
     Invoke-Icacls @($Root, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(RX)")
     Invoke-Icacls @($App, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(OI)(CI)RX")
     Invoke-Icacls @($State, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(OI)(CI)M")
     Invoke-Icacls @($Mirror, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(OI)(CI)R")
 
+    # The sweep's own list names private folders, so dot-agent gets no access to it at all.
+    Invoke-Icacls @($SweepState, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F")
+
     # 4. Code: the door plus the shared guards it imports
-    Copy-Item -Force (Join-Path $PSScriptRoot 'server.py') $App
+    foreach ($f in @('server.py', 'protected_names.py', 'protected_sweep.py')) { Copy-Item -Force (Join-Path $PSScriptRoot $f) $App }
     foreach ($f in @('hardstops.py', 'patient_filter.py', 'sensitive-patterns.json')) { Copy-Item -Force (Join-Path $RepoRoot $f) $App }
 
     # 5. Door token (never printed)
@@ -332,7 +344,10 @@ while ($true) {
     Register-ScheduledTask -TaskName $MirrorTask -Action $mAction -Trigger $mTriggers -Settings $mSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 
     # 7. Door task as dot-agent
-    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`" --owner-profile `"$JoshProfile`""
+    $codeRoots = @(@((Read-Record).work_folders) + @($WorkFolders) | Where-Object { $_ } |
+        ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') } | Select-Object -Unique)
+    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`" --owner-profile `"$JoshProfile`" --sweep-heartbeat-path `"$SweepBeat`""
+    foreach ($w in $codeRoots) { $doorArgs += " --work-root `"$w`"" }
     $dAction = New-ScheduledTaskAction -Execute $python -Argument $doorArgs -WorkingDirectory $State
     $dSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $DoorTask -Action $dAction -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $dSettings `
@@ -394,6 +409,23 @@ while ($true) {
         profile_folders = $profileGrants; profile_root_granted = $profileRootGranted; port = $Port } |
         ConvertTo-Json | Set-Content -Path $RecordFile -Encoding UTF8
 
+    # 8c. Sweep: every 15 minutes SYSTEM adds the same Deny to private folders that are deeper or newer than the pass above.
+    $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.FileSystem -in @('NTFS', 'ReFS') } | ForEach-Object { $_.DeviceID })
+    $sweepArgs = "-I -B `"$App\protected_sweep.py`" --record `"$RecordFile`" --state-dir `"$SweepState`" --heartbeat `"$SweepBeat`""
+    if (-not $NoAutoProtect) { foreach ($d in $drives) { $sweepArgs += " --drive $d\" } }
+    $sAction = New-ScheduledTaskAction -Execute $python -Argument $sweepArgs -WorkingDirectory $SweepState
+    $sTriggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)))
+    $sSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 8
+    Register-ScheduledTask -TaskName $SweepTask -Action $sAction -Trigger $sTriggers -Settings $sSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+    if (Test-Path $SweepBeat) { Remove-Item -LiteralPath $SweepBeat -Force }  # wait for a new pass, not an earlier one
+    Start-ScheduledTask -TaskName $SweepTask
+    Say 'Locking private folders at every depth. The first pass can take several minutes.'
+    $deadline = (Get-Date).AddMinutes(40)
+    while (-not (Test-Path $SweepBeat) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 10
+        if ((Get-ScheduledTask -TaskName $SweepTask).State -ne 'Running' -and -not (Test-Path $SweepBeat)) { break }
+    }
+
     # 9. Start
     Start-ScheduledTask -TaskName $MirrorTask
     Start-Sleep -Seconds 8
@@ -416,6 +448,8 @@ function Test-Door {
     }
     $hb = Join-Path $Mirror 'heartbeat'
     if ((Test-Path $hb) -and (((Get-Date) - (Get-Item $hb).LastWriteTime).TotalSeconds -lt 60)) { Pass 'ESTOP mirror heartbeat is fresh' } else { Fail 'ESTOP mirror heartbeat is missing or old' }
+    if ((Test-Path $SweepBeat) -and (((Get-Date) - (Get-Item $SweepBeat).LastWriteTime).TotalMinutes -lt 45)) { Pass 'private folders were locked at every depth in the last 45 minutes' }
+    else { Fail "the private-folder sweep has not finished, so Dot cannot run commands; see last-problems.json in $SweepState" }
     if (Test-Path $JoshEstop) {
         $a = Get-FileHash -LiteralPath $JoshEstop; $b = Get-FileHash -LiteralPath (Join-Path $Mirror 'ESTOP') -ErrorAction SilentlyContinue
         if ($b -and $a.Hash -eq $b.Hash) { Pass 'ESTOP copy matches your ESTOP file' } else { Fail 'ESTOP copy does not match your ESTOP file' }
@@ -425,6 +459,7 @@ function Test-Door {
         $who = Invoke-Door 'run_command' @{ command = 'whoami; whoami /groups | Select-String -SimpleMatch "S-1-5-32-544"' ; timeout_seconds = 60 }
     } catch { Fail "the door is not answering on 127.0.0.1:$Port"; return }
     $whoText = [string]$who.content[0].text
+    if ($who.isError) { Fail "the door refused a harmless test command: $whoText"; return }
     if ($whoText -match '(?i)\\dot-agent') { Pass 'door commands run as dot-agent' } else { Fail 'door commands are not running as dot-agent' }
     if ($whoText -match 'S-1-5-32-544') { Fail 'door process holds the Administrators group' } else { Pass 'door process has no Administrators group' }
 
@@ -462,7 +497,7 @@ function Test-Door {
 # ---------------------------------------------------------------- Uninstall
 function Uninstall-Door {
     Assert-Admin
-    foreach ($t in @($DoorTask, $MirrorTask)) {
+    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask)) {
         if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
             Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $t -Confirm:$false
@@ -472,6 +507,11 @@ function Uninstall-Door {
     $record = Read-Record
     if ($sid) {
         foreach ($w in @($record.work_folders)) { if (Test-Path $w) { & icacls.exe $w /remove:g "*$sid" | Out-Null } }
+        $swept = Join-Path $SweepState 'denied.json'
+        if (Test-Path $swept) {
+            & (Resolve-Python) -I -B "$App\protected_sweep.py" --record $RecordFile --state-dir $SweepState --heartbeat $SweepBeat --undo
+            if ($LASTEXITCODE -ne 0) { throw "Some private folders still carry Dot's Deny; nothing else was removed. Run Uninstall again." }
+        }
         foreach ($p in @($record.protected_paths)) { if (Test-Path $p) { & icacls.exe $p /remove:d "*$sid" | Out-Null } }
         foreach ($e in @($record.profile_folders | Where-Object { $_ })) { if (Test-Path $e) { & icacls.exe $e /remove:g "*$sid" | Out-Null } }
         if ($record.PSObject.Properties['profile_root_granted'] -and $record.profile_root_granted) { & icacls.exe $JoshProfile /remove:g "*$sid" | Out-Null }

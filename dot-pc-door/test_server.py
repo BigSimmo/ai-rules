@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import platform
+import struct
 import sys
 import tempfile
 import threading
@@ -229,6 +230,120 @@ class SecretFenceTests(unittest.TestCase):
         res = self.call("run_command", {"command": f"ls '{self.profile / 'Documents'}'"})
         self.assertFalse(res["isError"], res)
         self.assertIn("notes.txt", res["content"][0]["text"])
+
+
+class ProtectedNameTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.docs = self.root / "Users" / "josh" / "Documents"
+        self.work = self.root / "Worktrees"
+        self.repo = self.work / "app"
+        for folder in (self.docs, self.repo / ".git", self.repo / "src" / "password-reset", self.repo / ".claude"):
+            folder.mkdir(parents=True)
+        self.track("src/password-reset/index.ts", ".claude/settings.json")
+        self.beat = self.root / "sweep-heartbeat"
+        self.door = server.Door(TOKEN, self.root / "state", estop_path=str(self.root / "none.json"),
+                                owner_profile=str(self.docs.parent), work_roots=[str(self.work)], sweep_heartbeat_path=str(self.beat))
+
+    def call(self, name, args):
+        return self.door.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
+
+    def track(self, *names, mode=0o100644):
+        body = struct.pack(">4sLL", b"DIRC", 2, len(names))
+        for name in names:
+            raw = b"\0" * 24 + struct.pack(">L", mode) + b"\0" * 32 + struct.pack(">H", len(name)) + name.encode()
+            body += raw + b"\0" * (8 - len(raw) % 8)
+        (self.repo / ".git" / "index").write_bytes(body)
+
+    def test_untracked_private_folder_in_a_checkout_is_refused_without_waiting_for_the_sweep(self):
+        planted = self.work / "planted"
+        (planted / ".git").mkdir(parents=True)
+        for path in (planted / "vault" / "a.txt", planted / "WA_Health" / "a.txt", planted / "passwords.txt",
+                     self.repo / "Outlook export" / "a.txt", self.repo / "src" / "vault" / "a.txt"):
+            self.assertTrue(self.door.secret_path(str(path)), path)
+
+    def test_an_untracked_file_beside_a_tracked_one_is_refused(self):
+        folder = self.repo / "src" / "password-reset"
+        for name in ("index.ts", "list.csv"):
+            (folder / name).write_text("made up")
+        (folder / "drafts").mkdir()
+        self.assertFalse(self.door.secret_path(str(folder / "index.ts")))
+        self.assertFalse(self.door.secret_path(str(folder)))
+        self.assertFalse(self.door.secret_path(str(folder / "new.ts")))  # not made yet, in a tracked folder
+        for path in (folder / "list.csv", folder / "drafts", folder / "drafts" / "new.ts", folder / "vault" / "new.ts",
+                     folder / "list.csv:hidden", folder / "index.ts:hidden"):
+            self.assertTrue(self.door.secret_path(str(path)), path)
+
+    def test_a_private_checkout_inside_another_must_be_tracked_there(self):
+        inner = self.repo / "out" / "vault"
+        (inner / ".git").mkdir(parents=True)
+        (inner / "a.txt").write_text("made up")
+        self.track("a.txt")
+        (inner / ".git" / "index").write_bytes((self.repo / ".git" / "index").read_bytes())
+        self.assertTrue(self.door.secret_path(str(inner / "a.txt")))
+        self.track("out/vault/readme.md")
+        self.assertTrue(self.door.secret_path(str(inner / "a.txt")))
+        self.track("out/vault", mode=0o160000)  # a real submodule
+        self.assertFalse(self.door.secret_path(str(inner / "a.txt")))
+
+    def test_a_private_checkout_opens_only_what_its_own_list_names(self):
+        top = self.work / "vault"
+        (top / ".git").mkdir(parents=True)
+        self.track("x", "sub/b.py")
+        (self.repo / ".git" / "index").replace(top / ".git" / "index")
+        (top / "sub").mkdir()
+        for name in ("x", "list.csv", "sub/b.py", "sub/c.csv"):
+            (top / name).write_text("made up")
+        for path in (top, top / ".git" / "HEAD", top / "x", top / "new.py", top / "sub" / "b.py", top / "sub" / "new.py"):
+            self.assertFalse(self.door.secret_path(str(path)), path)
+        for path in (top / "list.csv", top / "sub" / "c.csv", top / "vault" / "new.py", top / "new.py:hidden"):
+            self.assertTrue(self.door.secret_path(str(path)), path)
+
+    def test_network_paths_in_commands_are_refused(self):
+        for path in (r"\\srv/share\Vault\a.txt", r"\\srv\share\Vault\a.txt", r"\/srv/share/Vault/a.txt", r"\\?\D:\x\Vault\a.txt"):
+            for command in (f'Get-Content "{path}"', f"Get-Content '{path}'", f"type {path}"):
+                self.assertTrue(self.door.secret_command(command), command)
+        self.assertFalse(self.door.secret_command(r"Get-Content \\srv\share\Recipes\a.txt"))
+
+    def test_private_names_refused_at_any_depth(self):
+        for name in ("Clinic letters", "Patients 2026", "WA_Health", "Health-WA", "Outlook files", "Mail archive", "Old passwords",
+                     "Secrets", "My credentials", "private-keys", "Vault", ".aws", ".claude-old", "Passwords.xlsx"):
+            deep = self.docs / "a" / "b" / "c" / "d" / name / "e" / "file.txt"
+            self.assertTrue(self.door.secret_path(str(deep)), name)
+            self.assertTrue(self.door.secret_path(str(deep.parent.parent)), name)
+            self.assertTrue(self.door.secret_command(f"Get-Content '{deep}'"), name)
+            res = self.call("read_file", {"path": str(deep)})
+            self.assertIn("SECRET_PATH", res["content"][0]["text"], name)
+        for name in ("Recipes", "Work", "healthy.txt", "keyboard notes", "Holiday"):
+            self.assertFalse(self.door.secret_path(str(self.docs / "a" / name)), name)
+
+    def test_code_names_allowed_only_inside_a_work_checkout(self):
+        self.assertFalse(self.door.secret_path(str(self.repo / "src" / "password-reset" / "index.ts")))
+        self.assertFalse(self.door.secret_command(f"cat {self.repo}/src/password-reset/index.ts"))
+        self.assertTrue(self.door.secret_path(str(self.repo / "deploy.pem")))
+        self.assertTrue(self.door.secret_path(str(self.repo / "src" / "patient-letters" / "a.txt")))  # unchanged rule
+        self.assertTrue(self.door.secret_path(str(self.work / "passwords" / "a.txt")))
+        (self.docs / ".git").mkdir()  # a folder Dot could make itself earns nothing
+        self.assertTrue(self.door.secret_path(str(self.docs / "Vault" / "a.txt")))
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_commands_stop_when_the_sweep_is_missing_or_old(self):
+        for age in (None, 46 * 60):
+            if age:
+                self.beat.write_text("1")
+                os.utime(self.beat, (time.time() - age,) * 2)
+            res = self.call("run_command", {"command": "echo hi"})
+            self.assertTrue(res["isError"])
+            self.assertIn("SWEEP_STALE", res["content"][0]["text"])
+        os.utime(self.beat)
+        self.assertFalse(self.call("run_command", {"command": "echo hi"})["isError"])
+        self.assertFalse(self.call("list_dir", {"path": str(self.docs)})["isError"])
+
+    def test_owner_door_names_unchanged(self):
+        owner = server.Door(None, self.root / "owner", mode="owner", owner_profile=str(self.docs.parent))
+        self.assertFalse(owner.secret_path(str(self.docs / "Vault" / "a.txt")))
 
 
 # ---------------------------------------------------------------- pc-local (build step 1)
