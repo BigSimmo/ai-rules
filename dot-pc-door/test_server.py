@@ -254,7 +254,10 @@ class ProtectedNameTests(unittest.TestCase):
         for name in names:
             raw = b"\0" * 24 + struct.pack(">L", mode) + b"\0" * 32 + struct.pack(">H", len(name)) + name.encode()
             body += raw + b"\0" * (8 - len(raw) % 8)
-        (self.repo / ".git" / "index").write_bytes(body)
+        index = self.repo / ".git" / "index"
+        index.write_bytes(body)
+        self.writes = getattr(self, "writes", 0) + 1  # Windows can give two quick writes the same time, and the list is cached by time
+        os.utime(index, (1_800_000_000 + self.writes,) * 2)
 
     def test_untracked_private_folder_in_a_checkout_is_refused_without_waiting_for_the_sweep(self):
         planted = self.work / "planted"

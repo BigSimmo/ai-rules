@@ -279,7 +279,11 @@ def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: [
     for path, item in record.items():
         if path in gone or protected_names._norm(path) in kept:
             continue
-        if run([_long(path), "/remove:d", f"*{sid}", *(["/T", "/C", "/L"] if item.get("dir") else [])]):
+        remove = [_long(path), "/remove:d", f"*{sid}"]
+        if item.get("dir"):
+            run([*remove, "/T", "/C", "/L"])  # past any item that fails, but with /C icacls can still report success
+            remove += ["/T", "/L"]
+        if run(remove):
             removed += 1
         else:
             left[path] = item
