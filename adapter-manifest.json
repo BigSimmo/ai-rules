@@ -592,7 +592,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "78930f291d4137f04b1fc62147041e3831fff1b81ae68cfe703c21878b27919e"
+      "sha256": "52a76fba98182a41f63887733a82973ef051952a09f3727968128e1642d96f7e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1507,18 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T13:19:18Z",
-    "reviewed": "24 Dec next rules delivery Josh approved 18:50 and 18:52 AWST (Claude); outside review recorded on the PR",
+    "utc": "2026-12-24T13:33:19Z",
+    "reviewed": "24 Dec rules-history from 852, Josh approved 18:43 AWST (Claude); outside review recorded on the PR",
     "recorded_changes": [
-      "source_master.sha256: d90ca76adfaf -> 88dd9cea2fff",
-      "source_master.core_sha256: e028535d631d -> 2b4bed60cabd",
-      "source_master.detail_sha256: 3368d8ed9728 -> 5bf9963d05ed",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: d90ca76adfaf -> 88dd9cea2fff",
-      "C:\\Users\\joshs\\ai-rules\\core.md: e028535d631d -> 2b4bed60cabd",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 3368d8ed9728 -> 5bf9963d05ed",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 3ccae7c74039 -> 118ca11c63fc",
-      "C:/Users/joshs/ai-rules/hermes-profile.md: b3e194d31745 -> 1d03c869f67d",
-      "public_projection.reviewed_private_sections: {'core': 'b7 -> {'core': '71"
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 78930f291d41 -> 52a76fba9818"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
