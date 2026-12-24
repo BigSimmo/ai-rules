@@ -410,8 +410,8 @@ class RealWindowsTests(unittest.TestCase):
         held = vault / "held.txt"
         held.write_text("made up")
         self.assertTrue(self.sweep()["complete"])
-        self.assertTrue(ps._icacls([str(held), "/inheritance:r", "/grant:r", "*S-1-5-18:F"]))
-        self.assertTrue(ps._icacls([str(held), "/setowner", "*S-1-5-18"]))  # now only SYSTEM may change it
+        self.assertTrue(ps._icacls([str(held), "/setowner", "*S-1-5-18"]))
+        self.assertTrue(ps._icacls([str(held), "/inheritance:r", "/grant:r", "*S-1-5-18:F"]))  # now only SYSTEM may change it
         self.assertEqual(ps.undo(self.sid, self.state), {"removed": 0, "failed": 1, "not_found": 0})
 
 
