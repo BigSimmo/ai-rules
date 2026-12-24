@@ -260,7 +260,8 @@
         "88ad85dc67597e2440c9d79cc4d0aef40e7e3befbd04cc801e73891b11100905",
         "f6c21aca7a02f6a22e8e416c81781ffb935b7032409dcd1041605bf9d28ac788",
         "86fea37b0f8356cd989d358715e9f80058a6a605e2a6d38477d164f8dc973c17",
-        "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8"
+        "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8",
+        "1a3a0c9a4d172876344a1064dba176a528c2ad3b95e74969c6d86800ce3fce59"
       ]
     },
     {
@@ -301,7 +302,8 @@
         "hermes-cloud-mirror/skills/josh-decision-brief/SKILL.md"
       ],
       "known_previous_sha256": [
-        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9"
+        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9",
+        "69e6698fd7562a74da2bb6b05b46c6a4530c89dc164513d765fbfbee416d3b6c"
       ]
     },
     {
@@ -377,7 +379,8 @@
         "hermes-cloud-mirror/skills/josh-ops/route-a-task/SKILL.md"
       ],
       "known_previous_sha256": [
-        "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee"
+        "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee",
+        "6713e994070a3564477d410cf96815c495a5801c27934e647e7b2a88d9827245"
       ]
     },
     {
