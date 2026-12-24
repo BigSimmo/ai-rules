@@ -3,7 +3,7 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.4"
+  version: "2.0.5"
   last-verified: "2026-12-24 claude: Colab and Cloud GPU credit rule from Josh"
 ---
 
@@ -79,7 +79,7 @@ Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab au
 ## Recovery
 ### One expired reservation, no runtime (PC Hermes)
 1. Hold new submissions for the affected workflow and make sure no launch is in flight before preview/apply. The lease lock protects the ledger, not a provider request already sent. Do not use bulk cleanup or runtime stop for this case.
-2. Run `wsl.exe -d Ubuntu --exec python3 -B /mnt/c/Users/joshs/.agents/skills/colab-operator/scripts/lease_cleanup.py <reservation>` via `terminal`. Preview changes nothing. For `eligible`, ask Josh once in the originating chat for approval of the exact reservation and task, unless already expressly approved and still in scope. A fingerprint is not approval. If a PC guard still refuses or times out, report that specific blocker; do not route around it or ask Josh to forward a message.
+2. Run `wsl.exe -d Ubuntu --exec python3 -B /mnt/c/Users/joshs/.agents/skills/colab-operator/scripts/lease_cleanup.py <reservation>` via `terminal`. Preview changes nothing. For `eligible`, ask Josh once in the main chat for approval of the exact reservation and task, unless already expressly approved and still in scope. A fingerprint is not approval. If a PC guard still refuses or times out, report that specific blocker; do not route around it or ask Josh to forward a message.
 3. With approval and the existing guard checks satisfied, run the same command with `--apply <preview fingerprint>`. It rechecks identity, expiry, missing session configs and zero provider assignments/sessions under the existing lock before removing one entry. Require `removed`, then recheck `colab_status`. A changed fingerprint, busy lock or unclear inventory means stop and reconcile, not bulk cleanup. Do not create a real lease to test this; run `scripts/test_lease_cleanup.py` through WSL for fixture verification.
 4. Send one verified receipt to Cloud Hermes through `dispatch-cloud.ps1 -From hermes-local` with a stable idempotency key per cleanup. Include the task, lease, point-in-time inventory and whether launch is authorised separately. Record its run ID, allow a bounded wait for acknowledgement, and don't resend an admitted run. Paperclip writes require valid run context; don't retry a refusal through another identity. Report cleanup, handoff and workload launch as separate outcomes.
 5. If a GPU is rejected for capacity, distinguish that from cleanup failure. Record which jobs were rejected and which ran; do not loop submissions or assume leftover reservations are safe to remove. Use the same exact check and approval path if cleanup is needed.

@@ -14,8 +14,9 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for review and authority. This
 
 Cloud remains a separate rollout step. From a clean checkout of the exact merged
 revision, run `post-merge-cloud-sync.ps1` for a no-write preview or add `-Check`
-for read-only verification. A merge does not itself authorise live delivery.
-Only when separately authorised for that revision and target, the operator can
+for read-only verification. Delivering a reviewed, merged revision needs no separate yes from Josh
+(22 Dec 2026 18:47 AWST), except a guard change or anything held for a trial:
+take a backup, note the undo and check it after. The operator can
 run the wrapper with `-Apply`; `-UseInbox` selects its existing inbox delivery
 route. `release-rules.ps1 -Apply -IncludeCloud` refuses unless Josh himself also passes `-OwnerApprovedCloud`. This wrapper does not run `refresh-manifest.py` or change acceptance
 requirements. Wrapper exit 5 means the post-delivery snapshot is pending, not that

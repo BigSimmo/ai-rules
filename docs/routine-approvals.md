@@ -8,14 +8,14 @@ Any agent may do these without asking. Each is reversible and outside the hard l
 
 | Action | Limit | Undo |
 | --- | --- | --- |
-| Re-run a failed CI job | Once per failure; a second failure is a real problem | Cancel the run |
-| Restart a stuck non-production worker | After a backup; never production; once per incident | Restore the backup and restart again |
+| Re-run a failed CI job | If it fails again the same way, find the cause before another run | Cancel the run |
+| Restart a stuck non-production worker | After a backup; if it sticks again, find the cause first | Restore the backup and restart again |
 | Open or close your own draft PR | Your own PRs only; never merge or close another agent's | Reopen or re-close |
 | Rotate logs | Keep the newest copy; no deleting anything unrecoverable | Restore the rotated file |
 | Retry a failed delivery | Once; never mail to a work health service (draft only) | Recall or delete the retry where the route allows |
 | Refresh a stale cache | Caches only, never records or databases | Rebuild from source |
 
-Live changes still need a backup, a one-step undo and a check that it works afterwards. A routine action that touches a hard line, or fails twice, is no longer routine: use the ladder below.
+Live changes still need a backup, a one-step undo and a check that it works afterwards. A routine action that touches a hard line is no longer routine. One that fails twice for the same reason needs its cause found: use the ladder below.
 
 ## Escalation ladder when blocked
 
