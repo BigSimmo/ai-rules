@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -811,7 +812,7 @@ class AdversarialInputTimingTests(unittest.TestCase):
                              [(h.start(), h.end(), h.group(1)) for h in pf._url_password_matches(text)], text)
             self.assertEqual([(m.start(), m.end(), m.group(1), m.group(2)) for m in old_assign.finditer(text)],
                              [(h.start(), h.end(), h.group(1), h.group(2)) for h in pf._assign_matches(text)], text)
-            self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text), text)
+            self.assertEqual([(m.start(), m.end()) for m in old_pem.finditer(text)], pf._pem_spans(text, *pf._CORE_KEY_BLOCKS[0]), text)
             self.assertEqual([(m.start(), m.end()) for m in old_dob.finditer(text)], pf._cap_word_before_dob_spans(text), text)
 
     def test_umrn_typed_with_a_space_or_hyphen_beside_a_name(self):
@@ -1167,6 +1168,134 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 with self.subTest(tier=tier, text=text):
                     out = pf.redact_patient_data(text, tier=tier)[0]
                     self.assertNotRegex(out.lower(), r"\b(?:jane|may|west|im|po|consta|depot|pr|mccillin|1234567)\b")
+
+    def test_accented_letters_do_not_hide_a_name_or_number(self):
+        for text in ('Jane Citizen G1234567\u00e9', 'Name: Jane Garc\u00eda G1234567', 'Jane Garc\u00eda, UMRN 1234567'):
+            for tier in ('paperclip_write', 'store_send', 'read'):
+                with self.subTest(tier=tier, text=text):
+                    self.assertNotIn('1234567', pf.redact_patient_data(text, tier=tier)[0])
+        out = pf.redact_object_patient_data({'title': 'URN#(c694 2241)', 'body': 'Name: Jane Garc\u00eda'})
+        self.assertNotIn('2241', json.dumps(out['value']))
+
+    def test_other_scripts_digits_and_letters_stay_hidden(self):
+        # Hidden before accented letters were read the JavaScript way, so still hidden.
+        for text, number in (
+            ('Jane Citizen UMRN \uff11\uff12\uff13\uff14\uff15\uff16\uff17 seen', '\uff13\uff14\uff15'),
+            ('Jane Citizen MRN \u0661\u0662\u0663\u0664\u0665\u0666\u0667', '\u0663\u0664\u0665'),
+            ('Jane Citizen URN 9615 46 10\u00b5g', '9615'),
+            ('Jane Citizen URN 2015 46 10\u00b5g', '2015'),
+        ):
+            for tier in ('paperclip_write', 'store_send', 'read'):
+                with self.subTest(tier=tier, text=text):
+                    self.assertNotIn(number, pf.redact_patient_data(text, tier=tier)[0])
+        out = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': '\uff11\uff12\uff13\uff14\uff15\uff16\uff17'})
+        self.assertNotIn('\uff13\uff14\uff15', json.dumps(out['value'], ensure_ascii=False))
+
+    def test_seeing_more_names_never_masks_or_refuses_less(self):
+        # Refused before the accented name was seen, so still refused.
+        self.assertTrue(pf.redact_object_patient_data(
+            {'name': 'Mr John Example', 'mrn': 'b7068\u200b350', 'note': 'Name: Jane Garc\u00eda\n"mrn":"[b9099767]"'})['blocked'])
+        out = pf.redact_object_patient_data({'patient': 'c1128874) 1 - Name: Jane Garc\u00eda', 'umrn': 'A0158861\n8-20ml'})
+        self.assertNotIn('0158861', json.dumps(out['value']))
+
+    def test_number_formats_shared_with_the_js_filter(self):
+        path = pathlib.Path(__file__).resolve().parent / 'fixtures' / 'patient-filter-number-formats.json'
+        for case in json.loads(path.read_text(encoding='utf-8'))['cases']:
+            for tier in case.get('tiers', ('paperclip_write', 'store_send', 'read')):
+                with self.subTest(case=case['id'], tier=tier):
+                    text = pf.redact_patient_data(case['text'], tier=tier)[0]
+                    blocked = pf.check_patient_data(case['text'], tier=tier)['blocked']
+                    if case['want'] == 'pass':
+                        self.assertFalse(blocked)
+                    elif case['want'] == 'hide':
+                        self.assertTrue(blocked)
+                        left = ''.join(ch for ch in text if ch.isdigit())
+                        # Every digit left must be one the case expects to see ("left": the dose or date after the number).
+                        self.assertEqual(left, case.get('left', ''))
+                    else:
+                        self.assertIn(case['keep'], text)
+
+    def test_reading_more_spellings_never_shows_or_allows_more(self):
+        path = pathlib.Path(__file__).resolve().parent / 'fixtures' / 'patient-filter-number-formats.json'
+        for record in json.loads(path.read_text(encoding='utf-8'))['records']:
+            with self.subTest(record=record['id']):
+                env = {'HARDSTOPS_STRICT': '1'} if record.get('strict') else {}
+                with unittest.mock.patch.dict(os.environ, env):
+                    out = pf.redact_object_patient_data(record['value'], **({'tier': record['tier']} if 'tier' in record else {}))
+                self.assertEqual(out['blocked'], record.get('refused', False))
+                for part in record.get('gone', ()):
+                    self.assertNotIn(part, json.dumps(out['value']))
+
+    def test_key_formats_shared_with_the_js_filter(self):
+        path = pathlib.Path(__file__).resolve().parent / 'fixtures' / 'patient-filter-key-formats.json'
+        sets = {
+            'a': 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789', 'U': 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
+            'h': '0123456789abcdef', 'd': '123456789', 'B': 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+            'b': 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',
+        }
+
+        def make(kind, n):
+            return ''.join(sets[kind][(i * 7 + 3) % len(sets[kind])] for i in range(n))
+
+        def fill(template):
+            template = template.replace('{uuid}', '-'.join(make('h', n) for n in (8, 4, 4, 4, 12)))
+            return re.sub(r'\{([aUhdbB])(\d+)\}', lambda m: make(m.group(1), int(m.group(2))), template)
+
+        for case in json.loads(path.read_text(encoding='utf-8'))['cases']:
+            text = fill(''.join(case['template']))
+            with self.subTest(case=case['id']):
+                self.assertEqual(pf.check_patient_data(text, tier='store_send')['blocked'], case['want'] == 'hide')
+                if 'gone' in case:
+                    at = text.index(fill(case['gone']))
+                    end = at + len(fill(case['gone']))
+                    spans = [span for found in pf.find_core_spans(text).values() for span in found]
+                    self.assertTrue(any(s <= at and e >= end for s, e in spans), 'the mask must cover all of it')
+
+    def test_private_key_is_masked_to_its_own_last_line(self):
+        first, last = (f'-----{word} RSA PRIVATE ' + 'KEY-----' for word in ('BEGIN', 'END'))
+        for inside in ('Private-' + 'MAC: 0a1b', last.replace('KEY', 'KEY BLOCK')):
+            with self.subTest(inside=inside):
+                text = pf.redact_patient_data(f'{first}\nabc\n{inside}\nmadeUpBody\n{last} after', tier='store_send')[0]
+                self.assertNotIn('madeUpBody', text)
+                self.assertTrue(text.endswith(' after'))
+
+    def test_a_dose_in_web_text_is_whole_or_hidden(self):
+        for text, want in (
+            ("MRN 1234567&nbsp;1&nbsp;000 units", "# #&nbsp;1&nbsp;000 units"),
+            ("MRN 1234567&nbsp;5<b>-10</b> mg", "# #"),
+            ("MRN 1234567</td><td>5 mg", "# #</td><td>5 mg"),
+            ("MRN 1234567</td><td>2</td><td>5 mg", "# #</td><td>2</td><td>5 mg"),
+            ("MRN 123&nbsp;4567&nbsp;2.5&nbsp;mg", "# #&nbsp;2.5&nbsp;mg"),
+            ("MRN \uff11\uff12\uff13\uff14\uff15\uff16\uff17 5-10 mg", "# #"),
+            ("MRN</td><td>1234567</td><td>2.5 mg", "# #</td><td>2.5 mg"),
+            ("</td><td>Hosp No</td><td>1234567</td><td>5 mg", "#</td><td>5 mg"),
+            ("</td><td>MRN =</td><td>1234567", "# </td><td>#"),
+            ("</td><td>MRN</td><td>123/4567", "# </td><td>#"),
+            ("</td><td>Hosp No</td><td>200-200-400 mg", "Jane Citizen </td><td>Hosp No</td><td>200-200-400 mg"),
+            ("</td><td>Hosp No</td><td>200/200/400mg", "Jane Citizen </td><td>Hosp No</td><td>200/200/400mg"),
+            ("</td><td>Hosp No</td><td>1000/125/5 mg", "Jane Citizen </td><td>Hosp No</td><td>1000/125/5 mg"),
+            ("</td><td>Hosp No</td><td>1000-1500 mg", "Jane Citizen </td><td>Hosp No</td><td>1000-1500 mg"),
+            ("</td><td>Hosp No</td><td>200000 units", "Jane Citizen </td><td>Hosp No</td><td>200000 units"),
+            ("</td><td>Hosp No</td><td>200 000 units", "Jane Citizen </td><td>Hosp No</td><td>200 000 units"),
+            ("</td><td>Hosp No</td><td>2500/125 mg", "Jane Citizen </td><td>Hosp No</td><td>2500/125 mg"),
+            ("</td><td>Hosp No</td><td>200000 to 300000 units", "Jane Citizen </td><td>Hosp No</td><td>200000 to 300000 units"),
+            ("</td><td>Hosp No</td><td>100-200-62.5 mg", "Jane Citizen </td><td>Hosp No</td><td>100-200-62.5 mg"),
+            ("</td><td>MRN</td><td>1000000 units", "Jane Citizen </td><td>MRN</td><td>1000000 units"),
+            ("</td><td>Hosp No</td><td>1234-567-5 mg", "#-5 mg"),
+            ("</td><td>MRN</td><td>123-4567 Day 3", "# </td><td># Day 3"),
+            ("</td><td>MRN</td><td>123-4567<br>Day 3", "# </td><td>#<br>Day 3"),
+            ("</td><td>MRN</td><td>1234-567 L ward", "# </td><td># L ward"),
+            ("</td><td>MRN</td><td>803-435<br>mL", "# </td><td>#<br>mL"),
+            ("</td><td>MRN</td><td>1234/567 NG feeds", "# </td><td># NG feeds"),
+            ("</td><td>MRN</td><td>123-4567 NG tube", "# </td><td># NG tube"),
+            ("</td><td>MRN</td><td>803-435 unit record", "# </td><td># unit record"),
+            ("</td><td>MRN</td><td>123/4567 daily obs", "# </td><td># daily obs"),
+            ("</td><td>MRN</td><td>4000/500 mg", "Jane Citizen </td><td>MRN</td><td>4000/500 mg"),
+            ("</td><td>MRN</td><td>1000-1500 units", "Jane Citizen </td><td>MRN</td><td>1000-1500 units"),
+        ):
+            for tier in ('store_send', 'paperclip_write'):
+                with self.subTest(text=text, tier=tier):
+                    self.assertEqual(pf.redact_patient_data(f'Jane Citizen {text}', tier=tier, replacement='#')[0], want)
 
 
 if __name__ == '__main__':

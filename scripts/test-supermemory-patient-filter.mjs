@@ -584,36 +584,51 @@ test('ordinary numbers away from identifier labels are kept', () => {
   assert.equal(maskCaptureText('name,mrn,port\nJane,1234567,8742'), 'name,mrn,port\nJane,[patient details removed],8742');
 });
 
+// Under a second, with up to three more goes for a busy machine.
+function inTime(name, fn) {
+  let ms = Infinity;
+  let out;
+  for (let i = 0; i < 4 && ms >= 1000; i += 1) {
+    const t = performance.now();
+    out = fn();
+    ms = Math.min(ms, performance.now() - t);
+  }
+  assert.ok(ms < 1000, `${name} took ${ms} ms`);
+  return out;
+}
+
 test('a ~1 MB capture is masked in well under a second', () => {
   const line = 'Fixed the deploy script on port 8742 for PR 326 (commit 50f8cf4); MRN 1234567 | mrn: ["7654321"] dob\n';
   const big = line.repeat(Math.ceil(1e6 / line.length));
-  let t = performance.now();
-  const out = maskCaptureText(big);
-  assert.ok(performance.now() - t < 1000, `took ${performance.now() - t} ms`);
+  const out = inTime('capture', () => maskCaptureText(big));
   assertNoKeyedIds(out);
   const raw = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ n: i, message: { content: [{ type: 'text', text: line.repeat(4) }] } })).join('\n');
-  t = performance.now();
-  assertNoKeyedIds(maskSessionRaw(raw));
-  assert.ok(performance.now() - t < 1000, `session took ${performance.now() - t} ms`);
+  assertNoKeyedIds(inTime('session', () => maskSessionRaw(raw)));
   // A ~1 MB psql table with an identifier column.
   const psql = ['   name    |   mrn   | port', '-----------+---------+------',
     ...Array.from({ length: 30000 }, (_, i) => ` Person ${String(i % 100).padStart(2, '0')} | ${3000000 + i} | ${8000 + (i % 100)}`)].join('\n');
-  t = performance.now();
-  const psqlOut = maskCaptureText(psql);
-  assert.ok(performance.now() - t < 1000, `psql took ${performance.now() - t} ms`);
+  const psqlOut = inTime('psql', () => maskCaptureText(psql));
   assert.ok(!/\d{7}/.test(psqlOut), 'psql rows masked');
   // A ~1 MB groupby output: the identifier is only the index-name line, so the whole block is masked.
   const groupby = ['         visits  last_port', 'mrn                       ',
     ...Array.from({ length: 40000 }, (_, i) => `${3000000 + i}       ${1 + (i % 3)}       ${8000 + (i % 100)}`)].join('\n');
-  t = performance.now();
-  const groupbyOut = maskCaptureText(groupby);
-  assert.ok(performance.now() - t < 1000, `groupby took ${performance.now() - t} ms`);
+  const groupbyOut = inTime('groupby', () => maskCaptureText(groupby));
   assert.ok(!/\d{7}/.test(groupbyOut), 'groupby rows masked');
   // Many labels and open brackets with nothing to mask stay linear.
   const noisy = 'mrn mrn: [ { mrn => '.repeat(50000);
-  t = performance.now();
-  maskCaptureText(noisy);
-  assert.ok(performance.now() - t < 1000, `noisy took ${performance.now() - t} ms`);
+  inTime('noisy', () => maskCaptureText(noisy));
+});
+
+// This file runs in strict mode, the only mode that looks doses up in the original text.
+test('a long note full of doses is masked in well under a second', () => {
+  for (const row of [
+    () => 'Jane Citizen MRN 1234567 5-10 mg nocte then lorazepam 1-2 mg',
+    (i) => `Jane Citizen MRN 1234567 5-${10 + i} mg nocte`,
+    (i) => `Jane Citizen MRN 1234567, ${10 + i} mg nocte`,
+  ]) {
+    const note = Array.from({ length: 8000 }, (_, i) => row(i)).join('\n');
+    assert.doesNotMatch(inTime('doses', () => maskCaptureText(note)), /1234567|-\d+ mg nocte/);
+  }
 });
 
 test('--check reports an api.js that no longer exports the known writes', (t) => {
@@ -949,6 +964,39 @@ test('--check names a missing, overwritten or unused session check, and --ensure
   assert.equal(remove(plugin.redact), 'removed');
 });
 
+test('a number typed a new way beside the name does not let the number in the next field through', () => {
+  const strict = process.env.HARDSTOPS_STRICT;
+  try {
+    for (const mode of [undefined, '1']) {
+      if (mode) process.env.HARDSTOPS_STRICT = mode;
+      else delete process.env.HARDSTOPS_STRICT;
+      for (const title of ['Jane Citizen, UMRN=1234567', 'Jane Citizen UMRN (1234567)']) {
+        const value = { title, umrn: 'G7654321' };
+        for (const saved of [JSON.stringify(maskCaptureValue(value)), maskSessionRaw(JSON.stringify(value))]) {
+          assert.doesNotMatch(saved, /7654321|1234567/, `${mode}: ${title}`);
+        }
+      }
+    }
+  } finally {
+    if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = strict;
+  }
+});
+
+test('strict: a number typed a new way does not take its label from the next field, or save a record that was withheld', () => {
+  const strict = process.env.HARDSTOPS_STRICT;
+  process.env.HARDSTOPS_STRICT = '1';
+  try {
+    for (const old of ['MRN 12&nbsp;34567', 'MRN 123 \u2014 4567']) {
+      assert.doesNotMatch(maskCaptureText(JSON.stringify({ old, new: '7654321' })), /7654321/, old);
+    }
+    assert.equal(maskCaptureValue({ password: 'G12 34567', note: 'Seen today' }), null);
+  } finally {
+    if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = strict;
+  }
+});
+
 test('a dose cut by the number is masked whole, and a record that was withheld still is', () => {
   const strict = process.env.HARDSTOPS_STRICT;
   try {
@@ -960,6 +1008,36 @@ test('a dose cut by the number is masked whole, and a record that was withheld s
         assert.doesNotMatch(maskSessionRaw(JSON.stringify(value)), /5/, mode);
       }
     }
+  } finally {
+    if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = strict;
+  }
+});
+
+test('strict mode hides the rest of a dose whose first figure went with the number', () => {
+  const MASK = '[patient details removed]';
+  const strict = process.env.HARDSTOPS_STRICT;
+  process.env.HARDSTOPS_STRICT = '1';
+  try {
+    for (const dose of ['2.5 mg', '5-10 mg', '5 to 10 mg', '5, 10 mg', '2 point 5 mg', '1,000 mg', '5 (10) mg', '500 mg', '1\u00bd tabs', '5mg-10mg', '25000 units then 5000 units', '5000-10000 units then 1000 units', '4 g/24h', '5e3 units', '5 -&gt; 10 mg']) {
+      for (const id of ['MRN 1234567', 'UMRN A1234567', 'MRN 123 4567']) {
+        const text = `Jane Citizen ${id} ${dose} nocte`;
+        const clean = (out) => out.replaceAll(MASK, '').replace(/^Jane Citizen U?MRN A?/, '');
+        assert.equal(clean(maskCaptureText(text)), ' nocte', text);
+        assert.equal(clean(maskCaptureValue({ list: [{ note: text }] }).list[0].note), ' nocte', text);
+        assert.equal(clean(JSON.parse(maskSessionRaw(JSON.stringify({ note: text }))).note), ' nocte', text);
+      }
+    }
+    assert.doesNotMatch(maskCaptureText('MRN 1234567 1:1000 0.5 mL nocte'), /\d|mL/);
+    assert.equal(maskCaptureText('URN: 12345678 5 mg, 30 mg nocte'), `URN: ${MASK} nocte`);
+    assert.equal(maskCaptureText('MRN 1234567 heparin 5000-10000 units then 1000 units'), `MRN ${MASK} heparin ${MASK}`);
+    // Long lists of dose changes are hidden to their end, and a whole dose that only follows the number stays.
+    const steps = Array.from({ length: 30 }, (_, i) => `to ${135 + 25 * i} mg`).join(' ');
+    assert.equal(maskCaptureText(`MRN 1234567 5-10 mg ${steps} nocte`), `MRN ${MASK} nocte`);
+    for (const kept of [', 10 mg', ' - 10 mg', '; 5-10 mg', '. 10 mg', ',10 mg', ' and 3 units of blood', ' Dose reduced', '\nolanzapine 5-10 mg']) {
+      assert.equal(maskCaptureText(`MRN 1234567${kept}`), `MRN ${MASK}${kept}`);
+    }
+    for (const kept of [' - 900 mg lithium', ' Dose reduced']) assert.equal(maskCaptureText(`MRN 1234 567${kept}`), `MRN ${MASK}${kept}`);
   } finally {
     if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
     else process.env.HARDSTOPS_STRICT = strict;
