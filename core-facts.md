@@ -21,4 +21,4 @@ Last checked: 2026-12-24. Full source: the Paperclip project `Decisions`, then d
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
 - Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts (ESTOP and safety alerts always get through); replies to Josh are fine.
-- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
+- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec). On "start Cloud GPU" / "use cloud GPU", queue the first GPU job on usual Colab Pro+ first, then route any more or overflow jobs to Cloud GPU (`cloud-gpu`: 3 guaranteed L4 slots ready now, Colab Enterprise once quota approved; $0 idle; Josh, 24 Dec).
