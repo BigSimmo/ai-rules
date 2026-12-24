@@ -886,7 +886,7 @@ def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[st
 
 
 def section_order(parent_id: Any) -> str:
-    return re.sub(r"(?<=__parent_)\d+$", lambda m: m[0].zfill(9), str(parent_id or ""))
+    return re.sub(r"(__parent_|__table_(?:table_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
@@ -1027,7 +1027,8 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         ok_ids = {did for did in sorted(meta) if allowed_doc(did)}
         # Stream one document at a time (the catalogue holds ~250M characters).
         # Prose sections are named with three digits, so as plain text "parent_1000" sorts between "parent_100" and
-        # "parent_101". A wider number keeps a book of 1,000 or more sections in its own order and leaves every smaller document exactly as it was.
+        # "parent_101", and "table_100" between "table_10" and "table_11". A wider number keeps a book of 1,000 or more
+        # sections, or 100 or more tables, in its own order and leaves every smaller document exactly as it was.
         con.create_function("section_order", 1, section_order, deterministic=True)
         by = f"section_order({p_order})" if p_order == "parent_id" else p_order or "rowid"
         order = f"{p_doc}, {by}"

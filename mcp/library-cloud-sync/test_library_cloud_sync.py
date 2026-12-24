@@ -1123,6 +1123,14 @@ class SyncTests(unittest.TestCase):
         self.run_sync(state=state, apply=True, client=client)
         self.assertEqual(len(client.uploads), 1)
 
+    def test_a_book_of_over_a_hundred_tables_keeps_its_table_order(self):
+        """table_100 sorts as text between table_10 and table_11. Fewer than 100 tables sort as before."""
+        ids = [f"book__parent_{i:03d}" for i in range(17)] + [f"book__table_table_{i:02d}" for i in range(1, 385)]
+        self.assertNotEqual(sorted(ids), ids)
+        self.assertEqual(sorted(ids, key=lcs.section_order), ids)
+        short = [f"short__table_table_{i:02d}" for i in range(1, 100)] + [f"short__fig_fig_{i:02d}" for i in range(1, 9)]
+        self.assertEqual(sorted(short, key=lcs.section_order), sorted(short))
+
     def test_rag_store_labels_from_chunks_and_router(self):
         try:
             import pyarrow  # noqa: F401
