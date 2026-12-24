@@ -56,8 +56,9 @@ Run it only using a trusted scanner and policy. Exit `0` means no finding,
 `1` means a category was found, and `2` means incomplete.
 
 The workflow is a warning only and must not be made a required check. It always finishes green and adds a
-warning to the run when the checker finds something or cannot finish. Host names found on their own raise no
-warning, because `public-content.yml` already covers them. It uses `pull_request`, because GitHub blocks
+warning to the run when the checker finds something or cannot finish. A finding of only
+private host names or private IPs raises no warning, because ordinary documents trip that rule too often.
+`public-content.yml` checks only the `joshsimpson.me` names, so other private hosts and IPs are not reported. It uses `pull_request`, because GitHub blocks
 `pull_request_target` on public repositories by default. A pull request can therefore change this workflow file for
 its own run, but the scanner and policy still come from the base commit and there are no secrets to reach.
 

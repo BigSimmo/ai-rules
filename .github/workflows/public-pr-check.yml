@@ -32,7 +32,8 @@ jobs:
           result=0
           message="$(python3 -IB scripts/public_pr_check.py "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER")" || result=$?
           echo "$message"
-          # Private host names alone already have their own check (public-content.yml), so they raise no warning here.
+          # Private host names or private IPs alone raise no warning: ordinary docs trip that rule too often.
+          # public-content.yml checks only the joshsimpson.me names.
           if [ "$result" -ne 0 ] && [ "$message" != "Public PR check blocked: non-public-host." ]; then
             echo "::warning title=Look before merging a public change::${message/blocked/found}"
           fi
