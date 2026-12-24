@@ -69,7 +69,7 @@ colab run --gpu L4 script.py arg1 arg2
 Use only when keeping packages/datasets/kernel state warm across steps:
 1. Provision: `colab_session_start(session="job1", gpu="L4")` or `colab new -s job1 --gpu L4`
 2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
-3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms **`Active assignments: 0`** before reporting completion!
+3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms your session is gone and **`Active assignments`** is back to what it was before you started. Leave other agents' sessions running.
 
 ### Never Run Interactively From an Agent
 Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab auth`, or `colab drivemount` from an agent shell — they require a TTY and hang or leak VMs.
@@ -83,4 +83,4 @@ Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab au
 5. If a GPU is rejected for capacity, distinguish that from cleanup failure. Record which jobs were rejected and which ran; do not loop submissions or assume leftover reservations are safe to remove. Use the same exact check and approval path if cleanup is needed.
 - If a VM expires or returns 401/404 mid-session, run `colab_status` (or `/reap` on `:8749`) to prune stale state and recreate cleanly.
 - If a kernel hangs, `colab restart-kernel -s <name>`, or stop and recreate.
-- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop idle sessions (`colab_session_stop(stop_all=true)`).
+- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop your own idle sessions by name (`colab_session_stop(session="<name>")`). Never use `stop_all` or stop a session you did not start: other agents share the account.

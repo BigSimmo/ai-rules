@@ -1,24 +1,16 @@
 # API Reference — MCP Server Auditing
 
-## mcp-scan CLI (Invariant Labs)
+## snyk-agent-scan CLI (formerly mcp-scan)
 
-Run via uvx (no global install): `uvx mcp-scan@latest`
+Only the pinned local command is allowed. Never run `scan` (the default; it sends tool descriptions to an outside company) or `proxy`.
 
 | Command | Description |
 |---------|-------------|
-| `mcp-scan` / `mcp-scan scan [config]` | Statically scan MCP configs for poisoning, shadowing, rug pulls, toxic flows |
-| `mcp-scan inspect [config]` | Print tool/prompt/resource descriptions without verification |
-| `mcp-scan proxy` | Runtime proxy: monitor and guardrail MCP traffic (requires `[proxy]` extra) |
-| `--json` | Emit machine-readable JSON report |
+| `inspect [config]` | Print tool/prompt/resource descriptions locally, without analysis. It still starts the servers, so use a config copy with no real keys |
 
-Examples:
 ```bash
-uvx mcp-scan@latest ~/.vscode/mcp.json
-uvx mcp-scan@latest inspect ~/.cursor/mcp.json
-uvx --with "mcp-scan[proxy]" mcp-scan@latest proxy
+uvx snyk-agent-scan@0.7.5 inspect ./mcp-copy.json
 ```
-
-mcp-scan features: tool pinning (hash-based rug-pull detection), cross-origin escalation checks, toxic-flow analysis.
 
 ## MCP Python SDK
 
@@ -54,6 +46,6 @@ Install: `pip install mcp`
 
 ## External References
 
-- mcp-scan README: https://github.com/invariantlabs-ai/mcp-scan/blob/main/README.md
+- snyk-agent-scan CLI reference: https://github.com/snyk/agent-scan/blob/main/docs/cli-reference.md
 - MCP spec: https://modelcontextprotocol.io/specification
 - MCP Python SDK: https://github.com/modelcontextprotocol/python-sdk
