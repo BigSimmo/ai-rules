@@ -399,6 +399,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.assert_one_worktree()
 
     def test_sync_without_github_warns_and_uses_the_newest_rules_it_has(self):
+        self.assertEqual(self.full_sync().returncode, 0)
         for edit in (None, b'My unsaved edit.\n'):
             with self.subTest(edit=edit):
                 self.git('remote', 'set-url', 'origin', str(self.tmp / 'missing.git'))
@@ -492,6 +493,46 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.assertIn('not linked to BigSimmo/ai-rules', result.stdout)
         self.assertEqual(self.client.read_bytes(), before)
 
+    def test_rules_fetched_from_elsewhere_are_not_delivered_offline(self):
+        self.assertEqual(self.full_sync().returncode, 0)
+        self.commit_source('Wording fetched from another place.')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('remote', 'set-url', 'origin', str(self.tmp / 'missing.git'))
+        before = self.client.read_bytes()
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('could not be confirmed', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+
+    def test_a_hold_file_freezes_the_folder_and_every_agent(self):
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        stale = self.git('rev-parse', 'HEAD')
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        hold = self.repo / 'RULES-HOLD.txt'
+        for text, shown in (('Trial until Sunday\nmore\n', 'on hold (Trial until Sunday)'), ('', 'on hold (no reason given)')):
+            with self.subTest(text=text):
+                hold.write_text(text, encoding='utf-8')
+                result = self.full_sync()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(shown, result.stdout)
+                self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
+                self.assertEqual(self.client.read_bytes(), before)
+        _, areas = self.alignment_fix()
+        self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
+        self.assertIn('on hold', areas['rules_sync']['line'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
+        hold.unlink()
+        self.assertEqual(self.full_sync().returncode, 0)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_a_folder_that_did_update_is_not_called_left_behind(self):
+        (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('is up to date but has unsaved edits', result.stdout)
+        self.assertNotIn('could not be brought up to date', result.stdout)
+
     def test_only_the_real_github_address_is_accepted(self):
         import re
         from sync_source import ORIGIN
@@ -501,7 +542,8 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
             self.assertTrue(re.fullmatch(ORIGIN, good, re.IGNORECASE), good)
         for bad in ('', 'https://github.com/other/ai-rules', 'https://github.com/BigSimmo/ai-rules-copy',
                     'https://github.com.example.invalid/BigSimmo/ai-rules', 'C:/copies/BigSimmo/ai-rules',
-                    'https://example.invalid/@github.com/BigSimmo/ai-rules', 'http://github.com/BigSimmo/ai-rules'):
+                    'https://example.invalid/@github.com/BigSimmo/ai-rules', 'http://github.com/BigSimmo/ai-rules',
+                    *(f'https://a{mark}b@github.com/BigSimmo/ai-rules' for mark in '?#\\ /')):
             self.assertFalse(re.fullmatch(ORIGIN, bad, re.IGNORECASE), bad)
 
     def test_edits_hidden_from_git_never_reach_an_agent(self):

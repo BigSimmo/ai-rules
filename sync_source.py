@@ -8,9 +8,11 @@ and carries on.
    the way it stops, and the edit stays.
 2. If the folder still isn't exactly origin/main (another branch, extra commits, unsaved edits), warn, leave it alone and
    sync from a temporary clean copy of origin/main instead.
-3. If GitHub can't be reached, warn and use the newest origin/main this folder already has.
-4. If even a clean copy can't be made (a full disk, say), or `origin` isn't BigSimmo/ai-rules, warn and leave every agent
-   on the rules it already has.
+3. If GitHub can't be reached, warn and use the origin/main this script last fetched itself.
+4. If even a clean copy can't be made (a full disk, say), `origin` isn't BigSimmo/ai-rules, or GitHub can't be reached and
+   origin/main didn't come from this script, warn and leave every agent on the rules it already has.
+5. To freeze everything (during a trial, say), put a file called RULES-HOLD.txt in this folder with the reason on its first
+   line. The sync then says so and changes nothing. Delete the file to carry on.
 """
 import os
 from pathlib import Path
@@ -22,15 +24,23 @@ import tempfile
 import time
 
 REF = 'refs/remotes/origin/main'
+CHECKED = 'refs/rules-sync/main'  # the origin/main this script last fetched, after checking the address
+HOLD = 'RULES-HOLD.txt'
 # The one place shared rules may come from. Tests replace this line in their own copy; there is no setting to change it.
-ORIGIN = r'(https://([^/@]+@)?|ssh://git@|git@)github\.com[:/]BigSimmo/ai-rules(\.git)?/?'
+ORIGIN = r'(https://([^/@?#\\\s]+@)?|ssh://git@|git@)github\.com[:/]BigSimmo/ai-rules(\.git)?/?'
 
 
 def git(root, *args):
     command = ['git', '-C', str(root), *args]
     try:
-        return subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180,
-                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'})
+        # Files, not pipes: on Windows a program Git started can keep a pipe open, and the time limit would then never end.
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=180,
+                                  env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}).returncode
+            stdout.seek(0)
+            stderr.seek(0)
+            return subprocess.CompletedProcess(command, code, *(
+                stream.read().decode('utf-8', 'replace').replace('\r\n', '\n') for stream in (stdout, stderr)))
     except (OSError, subprocess.SubprocessError) as error:
         return subprocess.CompletedProcess(command, 1, '', str(error))
 
@@ -45,14 +55,16 @@ def warn(text):
 
 
 def fetch(root):
+    """Fetch origin/main. False when what this folder has isn't known to come from BigSimmo/ai-rules."""
     for attempt in range(4):
         done = git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/main:{REF}')
         if done.returncode == 0:
-            return
+            return git(root, 'update-ref', CHECKED, REF).returncode == 0
         if 'lock' not in done.stderr:
             break
         time.sleep(1 + attempt)  # another sync is updating the same record
     warn('could not fetch from GitHub, so these may not be the newest rules')
+    return bool(out(root, 'rev-parse', '--verify', REF)) and out(root, 'rev-parse', REF) == out(root, 'rev-parse', CHECKED)
 
 
 def unsaved(root):
@@ -68,7 +80,8 @@ def unsaved(root):
 
 def update(root):
     """Return (tip, current): the newest origin/main known, and whether the folder is exactly that with no edits."""
-    fetch(root)
+    if not fetch(root):
+        return '', False
     tip = out(root, 'rev-parse', '--verify', REF)
     if tip and out(root, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main' and out(root, 'rev-parse', 'HEAD') != tip:
         before = out(root, 'rev-parse', '--short', 'HEAD')
@@ -98,12 +111,24 @@ def nothing_delivered(why='could not make a clean copy of origin/main either'):
 
 
 def main(root, scope):
+    hold = root / HOLD
+    if hold.exists():
+        try:
+            reason = hold.read_text(encoding='utf-8-sig', errors='replace').strip().splitlines()[:1]
+        except OSError:
+            reason = []
+        return nothing_delivered(f'rules updates are on hold ({(reason or ["no reason given"])[0][:200]}); delete {HOLD} to carry on')
     if not re.fullmatch(ORIGIN, out(root, 'remote', 'get-url', 'origin'), re.IGNORECASE):
         return nothing_delivered('this folder is not linked to BigSimmo/ai-rules on GitHub')
     tip, current = update(root)
     if current:
         return deliver(root, scope, tip, root)
-    warn(f'{root} could not be brought up to date (another branch, extra commits or unsaved edits). It was left alone.')
+    if not tip:
+        return nothing_delivered('the rules this folder holds could not be confirmed as BigSimmo/ai-rules')
+    if out(root, 'rev-parse', 'HEAD') == tip:
+        warn(f'{root} is up to date but has unsaved edits, which were left alone.')
+    else:
+        warn(f'{root} could not be brought up to date (another branch, extra commits or unsaved edits). It was left alone.')
     for line in (unsaved(root) or [])[:20]:
         warn(f'  unsaved edit: {line}')
     try:
@@ -112,7 +137,7 @@ def main(root, scope):
         return nothing_delivered()
     copy = holder / 'ai-rules'
     try:
-        if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), tip or REF).returncode:
+        if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), tip).returncode:
             return nothing_delivered()
         warn('syncing from a clean temporary copy of origin/main instead')
         os.environ.setdefault('RULES_WATCH_PROPOSALS', str(root / 'proposals'))
