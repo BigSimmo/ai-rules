@@ -2,6 +2,8 @@
 """Offline dry-run tests for scripts/agent_approved_merge.py (sha, path and decision logic)."""
 import importlib.util
 import json
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -890,6 +892,183 @@ class TwoRounds(unittest.TestCase):
         self.assertNotEqual(sig([code]), sig([code, dict(doc, filename="core.md")]))
         self.assertNotEqual(sig([code]), sig([dict(code, patch="@@ -1,2 +1,2 @@ f\n-x\n+y\n q")]))
         self.assertIsNone(sig([{"filename": "a.py", "status": "renamed", "previous_filename": "b.py", "changes": 3}]))
+
+    def test_a_replaced_cancelled_check_does_not_block(self):
+        run = lambda i, conclusion, status="completed", name="test", app=1: {  # noqa: E731
+            "id": i, "name": name, "status": status, "conclusion": conclusion, "app": {"id": app}}
+        green = lambda *runs: aam.checks_green(list(runs), {})[0]  # noqa: E731
+        self.assertTrue(green(run(1, "cancelled"), run(2, "success")))
+        self.assertTrue(green(run(2, "success"), run(1, "stale")))
+        self.assertFalse(green(run(1, "cancelled"), run(2, None, "in_progress")))
+        self.assertFalse(green(run(1, "cancelled"), run(2, "failure")))
+        self.assertFalse(green(run(1, "cancelled"), run(2, "skipped")), "a skipped run proves nothing")
+        self.assertFalse(green(run(1, "success"), run(2, "cancelled")))
+        self.assertFalse(green(run(1, "failure"), run(2, "success")), "a failure always counts")
+        self.assertFalse(green(run(1, "cancelled"), run(2, "success", name="other")))
+        self.assertFalse(green(run(1, "cancelled"), run(2, "success", app=2)))
+        self.assertFalse(green(run(1, "cancelled"), run(1, "cancelled")))
+
+    def test_formal_reviews_count_like_comments(self):
+        def formal(state, body="", at="2026-12-24T02:00:00Z", assoc="COLLABORATOR", login="reviewer-bot", sha=SHA):
+            return {"state": state, "body": body, "submitted_at": at, "commit_id": sha, "author_association": assoc,
+                    "user": {"login": login, "type": "User"}}
+        early = dict(OKC[0], created_at="2026-12-24T01:00:00Z")
+        late = dict(OKC[0], created_at="2026-12-24T03:00:00Z")
+        state = lambda comments, *reviews: aam.review_state(aam.with_formal_reviews(comments, reviews), SHA, "BigSimmo")  # noqa: E731
+        self.assertEqual(state([], formal("COMMENTED", f"REVIEW: APPROVE {SHA}")), "approved")
+        self.assertEqual(state([], formal("APPROVED")), "none", "no verdict line")
+        self.assertEqual(state([early], formal("CHANGES_REQUESTED")), "changes")
+        self.assertEqual(state([late], formal("CHANGES_REQUESTED")), "approved", "the same reviewer cleared it later")
+        self.assertEqual(state([early], formal("DISMISSED", f"REVIEW: CHANGES {SHA}")), "approved")
+        self.assertEqual(state([early], formal("CHANGES_REQUESTED", assoc="NONE", login="stranger")), "approved")
+        self.assertEqual(state([], formal("COMMENTED", f"REVIEW: APPROVE {SHA}", login="BigSimmo")), "none", "own approval")
+
+    def test_the_reviews_only_app_is_trusted_by_account_number(self):
+        def by(**user):
+            return {"body": f"REVIEW: APPROVE {SHA}\nREVIEWER: agent-two", "author_association": "NONE",
+                    "user": {"login": "bigsimmo-reviewer[bot]", "type": "Bot", "id": 4242, **user}}
+        self.assertFalse(aam.trusted_commenter(by()), "the right name with another number")
+        self.assertTrue(aam.trusted_commenter(by(id=371360510)))
+        self.assertFalse(aam.trusted_commenter(by(id=None)))
+        with mock.patch.dict(aam.REVIEW_APP, {"id": 4242}):
+            self.assertEqual(aam.review_state([by()], SHA, "BigSimmo", "agent-one"), "approved")
+            self.assertEqual(aam.review_state([by()], SHA, "BigSimmo", "agent-two"), "none", "the author's own agent")
+            self.assertEqual(aam.review_state([by()], SHA, "BigSimmo", None), "none", "no author declared")
+            for bad in (by(id=4243), by(type="User"), dict(by(id=7), author_association="CONTRIBUTOR")):
+                self.assertFalse(aam.trusted_commenter(bad))
+
+    def _repo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                                   "commit.gpgsign=false", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+        def save(**files):
+            for name, changes in files.items():
+                (root / f"{name}.py").write_text("".join(f"{changes.get(i, f'line {i}')}\n" for i in range(30)), encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "x")
+            return git("rev-parse", "HEAD")
+        git("init", "-q", "-b", "main")
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+        return root, git, save
+
+    def test_a_clean_base_update_keeps_the_approval_and_a_hand_edit_does_not(self):
+        root, git, save = self._repo()
+        save(a={}, b={})
+        git("checkout", "-qb", "pr")
+        reviewed = save(a={25: "fixed"})
+        git("checkout", "-q", "main")
+        base = save(a={1: "new\nlines"}, b={3: "base"})
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", "main")
+        clean = git("rev-parse", "HEAD")
+        go = lambda head, keep=(): aam.clean_merge_heads("o/r", "", base, head, ["d" * 40, reviewed], list(keep), url=str(root))[0]  # noqa: E731
+        self.assertEqual(go(clean), [reviewed])
+        self.assertEqual(go(clean, ["a.py"]), [], "a protected file must be byte-for-byte the same")
+        self.assertEqual(aam.clean_merge_heads("o/r", "", "main", clean, [reviewed], ["a.py"], url=str(root)), ([], [reviewed]))
+        self.assertEqual(go(save(c={})), [], "a commit after the merge")
+        git("reset", "-q", "--hard", clean)
+        save(a={1: "new\nlines", 25: "fixed", 29: "slipped in"})
+        git("commit", "-q", "--amend", "--no-edit")
+        self.assertEqual(go(git("rev-parse", "HEAD")), [], "an edit hidden in the merge")
+        with self.assertRaises(subprocess.SubprocessError):
+            aam.clean_merge_heads("o/r", "", "e" * 40, clean, [reviewed], [], url=str(root))
+
+    def test_a_merge_with_a_conflict_needs_a_fresh_verdict(self):
+        root, git, save = self._repo()
+        save(a={})
+        git("checkout", "-qb", "pr")
+        reviewed = save(a={5: "mine"})
+        git("checkout", "-q", "main")
+        base = save(a={5: "theirs"})
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", "-X", "ours", "main")
+        self.assertEqual(aam.clean_merge_heads("o/r", "", base, git("rev-parse", "HEAD"), [reviewed], [], url=str(root)), ([], []))
+
+    def test_history_that_would_undo_base_work_is_refused(self):
+        root, git, save = self._repo()
+        good = save(a={}, b={}, c={})
+        save(a={1: "weak"})
+        git("checkout", "-qb", "pr")
+        reviewed = save(b={25: "fixed"})
+        files = git("rev-parse", "HEAD^{tree}")
+        git("checkout", "-q", "main")
+        start = save(a={})
+        go = lambda head: aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root))[0]  # noqa: E731
+        self.assertEqual(go(git("commit-tree", files, "-p", good, "-m", "x")), [], "moved to an older start")
+        git("checkout", "-qb", "one", start)
+        one = save(a={9: "one"})
+        git("checkout", "-qb", "two", start)
+        two = save(c={9: "two"})
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "--no-edit", "one")
+        git("merge", "-q", "--no-ff", "--no-edit", "two")
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", one)
+        self.assertEqual(go(git("rev-parse", "HEAD")), [reviewed])
+        git("merge", "-q", "--no-edit", "-s", "ours", two)
+        head = git("rev-parse", "HEAD")
+        self.assertEqual(aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root)), ([], [reviewed]),
+                         "two common points: no approval carries over, and a hold still blocks")
+        git("reset", "-q", "--hard", "HEAD^")
+        git("merge", "-q", "--no-edit", "-s", "ours", "main")
+        self.assertEqual(go(git("rev-parse", "HEAD")), [], "the base branch taken in name only")
+
+    def test_a_base_that_later_drops_the_same_edit_needs_a_fresh_verdict(self):
+        root, git, save = self._repo()
+        save(a={}, b={})
+        git("checkout", "-qb", "pr")
+        reviewed = save(a={5: "check"}, b={5: "feature"})
+        git("checkout", "-q", "main")
+        save(a={5: "check"})
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", "main")
+        head = git("rev-parse", "HEAD")
+        go = lambda: aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root))  # noqa: E731
+        self.assertEqual(go(), ([reviewed], []))
+        git("checkout", "-q", "main")
+        save(a={})
+        self.assertEqual(go(), ([], [reviewed]))
+
+    def test_a_git_failure_never_drops_a_hold(self):
+        api = pr(base={"repo": REPO, "sha": "c" * 40})
+        def paged(path, token, key=None):
+            return ([self.verdict("CHANGES", self.B)] if path.endswith("/comments") else
+                    [{"sha": self.B}, {"sha": SHA}] if path.endswith("/commits") else
+                    [{"filename": "tools/a.py"}] if path.endswith("/files") else GREEN if key else [])
+        with mock.patch.object(aam, "_call", lambda m, path, *a: {} if path.endswith("/status") else api if "/pulls/" in path else {"files": []}), \
+                mock.patch.object(aam, "_paged", paged), \
+                mock.patch.object(aam, "compare_heads", return_value=([], [self.B])), \
+                mock.patch.object(aam, "clean_merge_heads", side_effect=subprocess.TimeoutExpired("git", 1)), \
+                mock.patch.object(aam, "decide", return_value=("skip", "x")) as decide:
+            aam.process("o/r", 9, "t", True)
+        self.assertEqual(decide.call_args.args[8:10], ([], [self.B]))
+
+    def test_process_uses_a_proven_clean_merge_and_holds_on_failure(self):
+        api = pr(base={"repo": REPO, "sha": "c" * 40})
+        def run(verdict, merged):
+            def paged(path, token, key=None):
+                return ([self.verdict(verdict, self.B)] if path.endswith("/comments") else
+                        [{"sha": self.B}, {"sha": SHA}] if path.endswith("/commits") else
+                        [{"filename": "tools/a.py"}] if path.endswith("/files") else GREEN if key else [])
+            def call(method, path, token, body=None):
+                if "/compare/" in path:
+                    raise ValueError("boom")
+                return {} if path.endswith("/status") else api
+            with mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged), \
+                    mock.patch.object(aam, "clean_merge_heads", side_effect=merged), \
+                    mock.patch.object(aam, "decide", return_value=("skip", "x")) as decide:
+                aam.process("o/r", 9, "t", True)
+            args = decide.call_args.args
+            return args[5], args[9]
+        for verdict in ("APPROVE", "CHANGES"):
+            self.assertEqual(run(verdict, [([self.B], [])]), ([self.B], []))
+            self.assertEqual(run(verdict, [([], [self.B])]), ([], [self.B]))
+            self.assertEqual(run(verdict, OSError("no git")), ([], [self.B]))
 
 
 if __name__ == "__main__":
