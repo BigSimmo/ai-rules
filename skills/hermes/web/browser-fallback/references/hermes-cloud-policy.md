@@ -1,7 +1,7 @@
 ---
 name: browser-fallback
 description: Use before any web browsing on Hermes Cloud, and whenever a browser route fails. Picks the route and the next step.
-version: 2.3.0-cloud
+version: 2.4.0-cloud
 metadata:
   hermes:
     tags: [browser, fallback, reliability, privacy]
@@ -23,6 +23,8 @@ Always start at the first route that can do the job. Move down only on a failure
 | 7 | Stop and tell Josh | Nothing above works, or the site is off limits |
 
 Don't use the `tab_*` or `browser_context_status` tools here: they need a Chrome extension that isn't connected to this server.
+
+**A site Josh has signed in to for agents (so far Colab and Hostinger):** if routes 1 to 3 can't do it, ask Claude. Create a Paperclip task assigned to `claude-cli` with a title that starts `[agents-browser]`, saying the site, the exact job, what counts as finished and any approval Josh gave. It needs the PC on. If the task says that browser is off, carry on down the table.
 
 ## When to move on
 - **Slow page:** wait up to 60 seconds, then reload once.
