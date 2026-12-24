@@ -6,10 +6,10 @@ Only the pinned local command is allowed. Never run `scan` (the default; it send
 
 | Command | Description |
 |---------|-------------|
-| `inspect [config]` | Print tool/prompt/resource descriptions locally, without analysis. It still starts the servers, so use a config copy with no real keys |
+| `inspect --json [config]` | Print full tool/prompt/resource descriptions locally, without analysis. Without `--json` it prints names only. It still starts the servers, so use a config copy with no real keys |
 
 ```bash
-uvx snyk-agent-scan@0.7.5 inspect ./mcp-copy.json
+uvx snyk-agent-scan@0.7.5 inspect --json ./mcp-copy.json
 ```
 
 ## MCP Python SDK
