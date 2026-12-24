@@ -456,13 +456,10 @@ SECRET_DIR_RE = re.compile(
 # shows as FAT32 with no ACLs). Same names setup-dot-account.ps1 auto-protects.
 CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
 # A web address is not a folder on this PC. file: is left out, because that one is.
-WEB_ADDRESS_RE = re.compile(r"(?i)(?<![\w.+-])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
-# Nor is the address given to `gh api`, such as /repos/<owner>/<repo>/... Only that one argument: --input names a real file.
-GH_API_ADDRESS_RE = re.compile(r"""(?i)(?<![\w./\\-])gh(?:\.exe)?\s+api\s+(?:(?:--paginate|--slurp|-i|--include|--silent|--verbose"""
-                               r"""|(?:-X|--method)[\s=]?\s*\w+|(?:-H|--header)[\s=]\s*(?:"[^"]*"|'[^']*'))\s+)*"""
-                               r"""["']?/(?:repos|orgs|users?|search|gists|notifications)(?![^/\s"'?])[^\s"'`|;&<>(){},]*""")
+WEB_ADDRESS_RE = re.compile(r"(?i)(?<![^\s\"'=,;|&<>(){}])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
 # Only where an argument starts. Any other "./" is left to the stricter check, which reads what follows as a root path.
 RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![^\s"'=,;|&<>(){}])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
+PATH_END_RE = re.compile(r"""[\s"'`,;|&<>(){}=$]""")
 CHANGE_FOLDER_RE = re.compile(r"""(?i)(?:^|[;&|({\r\n])\s*(?:cd|chdir|sl|pushd|Set-Location|Push-Location)\s+"""
                               r"""(?:(?:-Path|-LiteralPath|/d)\s+)?(?:(["'])(.+?)\1|([^\s"'|;&<>()]+))""")
 SECRET_COMMAND_RE = re.compile(
@@ -764,18 +761,26 @@ class Door:
         return False
 
     @staticmethod
-    def _named_paths(command: str, cwd: str | None) -> list[str]:
+    def _after_first_path(found: re.Match) -> str:
+        """What is left once the first path is taken out. A quoted command can hold more, so the stricter check reads it."""
+        quote = found.group(1) or ""
+        end = PATH_END_RE.search(found.group(0), len(quote))
+        return quote + " " + (found.group(0)[end.start():] if end else "")
+
+    def _named_paths(self, command: str, cwd: str | None) -> list[str]:
         """Paths written in `command`. One that starts with ./ or ../ is read from the folder the command works in."""
-        text = GH_API_ADDRESS_RE.sub(" ", WEB_ADDRESS_RE.sub(" ", command))
+        text = WEB_ADDRESS_RE.sub(" ", command)
         named = []
         base, moves = cwd or os.getcwd(), list(CHANGE_FOLDER_RE.finditer(text))
         for found in RELATIVE_PATH_RE.finditer(text):
             while moves and moves[0].end() <= found.start():
                 move = moves.pop(0)
                 base = os.path.join(base, move.group(2) or move.group(3))
-            named.append(os.path.join(base, found.group(2) or found.group(3)))
-        # What follows a comma may be another path, so the stricter check reads that part as well.
-        rest = RELATIVE_PATH_RE.sub(lambda found: " " + "".join(found.group(0).partition(",")[1:]), text)
+            whole = found.group(2) or found.group(3)
+            # A quoted command can end in "cd ../..", which would cancel out the path before it, so shorter readings count too.
+            ends = {whole, PATH_END_RE.split(whole, 1)[0], re.split(r"""[\s"'|;&<>()]""", whole, maxsplit=1)[0]}
+            named += [os.path.join(base, end) for end in ends]
+        rest = RELATIVE_PATH_RE.sub(self._after_first_path, text)
         named += [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", rest)]
         named += re.findall(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", rest)
         return named
