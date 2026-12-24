@@ -90,11 +90,11 @@ def rules_sync(runner, fix, now):
             if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT '))
         ]
         # sync_source.py warns when the folder could not update itself or GitHub was unreachable. That alone is
-        # something to tidy (amber), never a failed sync (red); the warnings say whether rules were delivered.
+        # something to tidy (amber), never a failed sync (red); the last warning says what was delivered.
         warnings = [line.removeprefix('WARNING').strip() for line in repair_findings if line.startswith('WARNING ')]
         repair_findings = [line for line in repair_findings if not line.startswith('WARNING ')]
         if warnings and repair_code in (0, 1) and not repair_findings:
-            return area('rules_sync', 'amber', 'the sync finished with a warning: ' + ' '.join(warnings), 'sync.sh', now)
+            return area('rules_sync', 'amber', f'the sync finished with a warning: {warnings[-1]}', 'sync.sh', now)
         repair_skill_only = repair_code == 1 and bool(repair_findings) and all(
             line.startswith('SKILL CONFLICT ') for line in repair_findings
         )

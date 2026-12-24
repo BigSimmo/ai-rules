@@ -420,7 +420,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')
         _, areas = self.alignment_fix()
         self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
-        self.assertIn('left alone', areas['rules_sync']['line'])
+        self.assertIn('clean temporary copy', areas['rules_sync']['line'])
 
     def test_alignment_fix_current_source_refreshes_and_saves_only_the_edit(self):
         draft = 'Unpublished local draft on the current checkout.'
