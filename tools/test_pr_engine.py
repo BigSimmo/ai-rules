@@ -706,6 +706,22 @@ class RerunDependabotLandCloudTests(unittest.TestCase):
         self.assertFalse(res["timed_out"])
         self.assertEqual(res["final_runs"][0]["conclusion"], "success")
 
+    def test_rerun_flakes_leaves_replaced_runs_alone(self):
+        client = FakeGitHubClient()
+        runs = [
+            {"id": 11, "workflow_id": 1, "event": "pull_request", "conclusion": "cancelled"},
+            {"id": 12, "workflow_id": 1, "event": "pull_request", "conclusion": "success"},
+            {"id": 21, "workflow_id": 2, "event": "pull_request", "conclusion": "failure"},
+            {"id": 22, "workflow_id": 2, "event": "pull_request", "conclusion": None, "status": "in_progress"},
+            {"id": 32, "workflow_id": 3, "event": "pull_request", "conclusion": "failure"},
+            {"id": 31, "workflow_id": 3, "event": "pull_request", "conclusion": "failure"},
+            {"id": 41, "workflow_id": 1, "event": "push", "conclusion": "failure"},
+        ]
+        client.rest_handler = lambda method, path, payload, raw_text: {"workflow_runs": runs}
+        with mock.patch.object(pr_engine, "fetch_pr_xray", return_value={"pr_node": {"headRefOid": "abc"}}):
+            pr_engine.cmd_rerun_flakes(client, "BigSimmo/ai-rules", 12)
+        self.assertEqual([c[2] for c in client.rerun_calls], [32, 41])
+
     def test_dependabot_batch_groups_by_shared_error_signature(self):
         client = FakeGitHubClient()
 
