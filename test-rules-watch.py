@@ -28,7 +28,7 @@ class RulesWatch(unittest.TestCase):
         self.home = self.tmp / 'home'
         self.repo = self.tmp / 'repo'
         self.repo.mkdir()
-        scripts = ('rules-watch.py', 'sync_delivery.py', 'alignment-check.py', 'sync.sh',
+        scripts = ('rules-watch.py', 'sync_delivery.py', 'sync_source.py', 'alignment-check.py', 'sync.sh',
                    'tools/instruction-review/managed_sections.py')
         for script in scripts:
             destination = self.repo / script
@@ -324,25 +324,88 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.assertIn('owner review required', areas['rules_sync']['line'])
         self.assertFalse(grok.exists())
 
-    def test_alignment_fix_stale_source_blocks_delivery_and_proposals(self):
+    def test_alignment_fix_stale_folder_still_delivers_and_saves_the_edit(self):
         self.git('switch', '-q', '--detach', 'HEAD~1')
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-        cached = self.git('rev-parse', 'HEAD')
-        self.replace_block(ALLOCATION, 'Unpublished local draft on a stale checkout.')
-        before = {p: p.read_bytes() for p in self.home.rglob('*.md')}
+        stale = self.git('rev-parse', 'HEAD')
+        draft = 'Unpublished local draft on a stale checkout.'
+        self.replace_block(ALLOCATION, draft)
 
         result, areas = self.alignment_fix()
 
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertEqual(areas['rules_sync']['state'], 'red')
-        self.assertIn('does not match current origin/main', areas['rules_sync']['line'])
-        self.assertEqual(areas['rules_watch']['state'], 'red')
-        self.assertEqual({p: p.read_bytes() for p in self.home.rglob('*.md')}, before)
-        self.assertFalse(self.proposals.exists())
-        self.assertFalse(self.delivered.exists())
-        self.assertEqual(self.git('rev-parse', 'refs/remotes/origin/main'), cached)
-        self.assertIn('does not match current origin/main', areas['rules_watch']['line'])
-        self.assertEqual(json.loads(self.state.read_text(encoding='utf-8'))['result'], 'red')
+        self.assert_proposed(draft)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
+        self.assertNotEqual(self.git('rev-parse', 'refs/remotes/origin/main'), stale)
+
+    # sync.sh updates the rules folder itself and never refuses to run (Josh, 24 Dec 2026, audit item 27).
+    def full_sync(self):
+        return subprocess.run(['bash', str(self.repo / 'sync.sh')], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True)
+
+    def assert_one_worktree(self):
+        self.assertEqual(self.git('worktree', 'list', '--porcelain').count('worktree '), 1)
+
+    def test_sync_fast_forwards_a_clean_stale_folder(self):
+        tip = self.git('rev-parse', 'HEAD')
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.replace_block(CORE, OLDER)
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('WARNING', result.stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), tip)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_sync_with_an_unsaved_edit_warns_keeps_it_and_delivers_published_rules(self):
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        stale = self.git('rev-parse', 'HEAD')
+        (self.repo / 'core.md').write_bytes(b'My unsaved edit.\n')
+        (self.repo / 'skills-delivery-state.json').write_text('{"kept|x": "1"}\n', encoding='utf-8')
+        self.replace_block(CORE, OLDER)
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WARNING', result.stdout)
+        self.assertIn('core.md', result.stdout)
+        self.assertEqual((self.repo / 'core.md').read_bytes(), b'My unsaved edit.\n')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertNotIn('My unsaved edit', self.client.read_text(encoding='utf-8'))
+        self.assertIn('kept|x', (self.repo / 'skills-delivery-state.json').read_text(encoding='utf-8'))
+        self.assert_one_worktree()
+
+    def test_sync_on_another_branch_with_commits_leaves_them_alone(self):
+        self.git('switch', '-qc', 'work', 'HEAD~1')
+        self.commit_source('Unpublished branch wording.')
+        mine = self.git('rev-parse', 'HEAD')
+        self.replace_block(CORE, OLDER)
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('WARNING', result.stdout)
+        self.assertEqual(self.git('rev-parse', 'work'), mine)
+        self.assertEqual(self.git('branch', '--show-current'), 'work')
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assert_one_worktree()
+
+    def test_sync_without_github_warns_and_uses_the_newest_rules_it_has(self):
+        for edit in (None, b'My unsaved edit.\n'):
+            with self.subTest(edit=edit):
+                self.git('remote', 'set-url', 'origin', str(self.tmp / 'missing.git'))
+                if edit:
+                    (self.repo / 'core.md').write_bytes(edit)
+                self.replace_block(CORE, OLDER)
+                result = self.full_sync()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('could not reach GitHub', result.stdout)
+                self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertEqual((self.repo / 'core.md').read_bytes(), b'My unsaved edit.\n')
+
+    def test_alignment_reports_a_warned_sync_as_amber(self):
+        (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')
+        _, areas = self.alignment_fix()
+        self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
+        self.assertIn('left alone', areas['rules_sync']['line'])
 
     def test_alignment_fix_current_source_refreshes_and_saves_only_the_edit(self):
         draft = 'Unpublished local draft on the current checkout.'

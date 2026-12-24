@@ -89,6 +89,12 @@ def rules_sync(runner, fix, now):
             line for line in repair_out.splitlines()
             if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT '))
         ]
+        # sync_source.py warns when the folder could not update itself or GitHub was unreachable. Rules were still
+        # delivered, so that alone is something to tidy (amber), never a failed sync (red).
+        warnings = [line.removeprefix('WARNING').strip() for line in repair_findings if line.startswith('WARNING ')]
+        repair_findings = [line for line in repair_findings if not line.startswith('WARNING ')]
+        if warnings and repair_code == 0 and not repair_findings:
+            return area('rules_sync', 'amber', f'rules delivered with a warning: {warnings[0]}', 'sync.sh', now)
         repair_skill_only = repair_code == 1 and bool(repair_findings) and all(
             line.startswith('SKILL CONFLICT ') for line in repair_findings
         )

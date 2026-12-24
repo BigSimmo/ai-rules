@@ -20,7 +20,7 @@ fixture = Path(temporary.name)
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
+for name in ('sync.sh', 'sync_source.py', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
              'tools/instruction-review/managed_sections.py'):
     (source / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / name, source / name)

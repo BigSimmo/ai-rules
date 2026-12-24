@@ -68,10 +68,12 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. U
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
    `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any
    that differ, or that you will edit outside their managed blocks, before changing them.
-   Installed delivery through `sync_delivery.py` (including `sync.sh`) requires a tracked-clean
-   checkout at the current `origin/main` tip. Apply checks the remote without updating local refs;
-   if it cannot verify the tip, it stops before delivery. `--check`, `--local` and marked sandboxes
-   still work offline. Use the checked release for a clean detached checkout if your main is dirty.
+   `sync.sh` updates this folder first (`sync_source.py`: fetch, then fast-forward only) and never refuses
+   to run because of the folder's state. If the folder has unsaved edits, extra commits or another
+   branch, it warns, leaves all of that alone and syncs from a temporary clean copy of `origin/main`.
+   If GitHub can't be reached, it warns and uses the newest `origin/main` it already has.
+   `sync_delivery.py` run directly is still strict: a tracked-clean checkout at the current
+   `origin/main` tip, or it stops. `--check`, `--local` and marked sandboxes work offline.
    `alignment-check.py --fix` uses the same delivery path; its watcher also verifies the source
    before saving any proposals. Write paths classify drafts against that verified commit's
    history, not the potentially stale local tracking ref used for offline inspection.

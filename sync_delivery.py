@@ -379,7 +379,11 @@ def require_current_source(root):
         ).stdout.strip()
 
     try:
-        remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()
+        # sync_source.py sets this after GitHub could not be reached and it has already warned: the newest main fetched
+        # earlier stands in for the live one. Every other check below still applies.
+        remote=([git('rev-parse','--verify','refs/remotes/origin/main'),b'refs/heads/main']
+                if os.environ.get('RULES_SYNC_OFFLINE')=='1'
+                else git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split())
         head=git('rev-parse','--verify','HEAD')
         dirty=git('status','--porcelain','--untracked-files=no')
     except (OSError,subprocess.SubprocessError) as error:
