@@ -324,7 +324,7 @@ class HardstopsTests(unittest.TestCase):
             before_hardmax = hardstops._parse_estop_timestamp_ms("2026-12-08T04:00:00+08:00")
             after_hardmax = hardstops._parse_estop_timestamp_ms("2026-12-15T03:31:00+08:00")
             self.assertTrue(hardstops.check_estop(estop_path, now_ms=before_hardmax)["blocked"])
-            self.assertFalse(hardstops.check_estop(estop_path, now_ms=after_hardmax)["blocked"])
+            self.assertTrue(hardstops.check_estop(estop_path, now_ms=after_hardmax)["blocked"])
 
     def test_signed_payload_matches_node_implementation(self):
         import json

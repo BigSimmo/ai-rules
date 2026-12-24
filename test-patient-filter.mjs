@@ -980,6 +980,100 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
   ]) {
     for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(redactPatientData(text, { tier }).text, want);
   }
+  // A dose in parts straight after the number is masked whole or kept whole, never cut to a part that reads as another dose.
+  for (const text of [
+    "Jane Citizen MRN 1234567 2.5-5 mg nocte",
+    "Jane Citizen MRN 1234567 5-10 mg nocte",
+    "Jane Citizen MRN 1234567 5 to 10 mg nocte",
+    "Jane Citizen MRN 1234567 5 – 10 mg nocte",
+    "Jane Citizen MRN 1234567 5 or 10 mg nocte",
+    "Jane Citizen MRN 1234567 1/2 tab nocte",
+    "Jane Citizen MRN 1234567 1 ½ tabs nocte",
+    "Jane Citizen MRN 1234567 1 1/2 tabs nocte",
+    "Jane Citizen MRN 1234567 2 × 5 mg nocte",
+    "Jane Citizen MRN 1234567 2.5 nocte",
+    "Jane Citizen MRN 1234567 1 500 mg nocte",
+    "Jane Citizen MRN 1234567 2·5 mg nocte",
+    "Jane Citizen MRN 1234567 1⁄2 tab nocte",
+    "Jane Citizen MRN 1234567 1-½ tab nocte",
+    "Jane Citizen MRN 1234567 5--10 mg nocte",
+    "Jane Citizen MRN 1234567 5 mgs-10 mgs nocte",
+    "Jane Citizen MRN 1234567 5 increasing to 10 mg nocte",
+    "Jane Citizen MRN 1234567 5 and then 10 mg nocte",
+    "Jane Citizen MRN 1234567 2 and a half tabs nocte",
+    "Jane Citizen MRN 1234567 5, 10 or 15 mg nocte",
+    "Jane Citizen MRN 1234567 5, 10, or 15 mg nocte",
+    "Jane Citizen MRN 1234567 5 - to - 10 mg nocte",
+    "Jane Citizen MRN 1234567 2 .5 mg nocte",
+    "Jane Citizen MRN 1234567 5 titrated to 10 mg nocte",
+    "Jane Citizen MRN 1234567 1&frac12; tabs nocte",
+    "Jane Citizen MRN 123456 5-10 mg nocte",
+    "Jane Citizen MRN 1234567 5, 10 mg nocte",
+    "Jane Citizen MRN 1234567 5;10 mg nocte",
+    "Jane Citizen MRN 1234567 5 ; 7.5 mg nocte",
+    "Jane Citizen MRN 1234567 5, 10, 15 mg nocte",
+    "Jane Citizen MRN 1234567 5, 10 mg/kg nocte",
+    "Jane Citizen MRN 1234567 2 point 5 mg nocte",
+    "Jane Citizen MRN 1234567 0 decimal 25 mg nocte",
+    "Jane Citizen MRN 1234567 5 or possibly 10 mg nocte",
+    "Jane Citizen MRN 1234567 5 to ten mg nocte",
+    "Jane Citizen MRN 1234567 5(10) mg nocte",
+    "Jane Citizen MRN 1234567 5 (five) mg nocte",
+    "Jane Citizen MRN 1234567 5 (max 10) mg nocte",
+    "Jane Citizen MRN 1234567 1 thousand units nocte",
+    "Jane Citizen MRN 1234567 2 hundred and fifty mg nocte",
+    "Jane Citizen MRN 1234567 0 point two five mg nocte",
+    "Jane Citizen MRN 1234567 5 to twenty five mg nocte",
+    "Jane Citizen MRN 1234567 5 to twenty-five mg nocte",
+    "Jane Citizen MRN 1234567 5 to one hundred twenty mg nocte",
+    "Jane Citizen MRN 1234567 5 to one hundred and twenty mg nocte",
+    "Jane Citizen MRN 1234567 2 hundred fifty mg nocte",
+    "Jane Citizen MRN 1234567 5 to eighteen mg nocte",
+    "Jane Citizen MRN 1234567 5 (5-10) mg nocte",
+    "Jane Citizen MRN 1234567 5 (max. 10) mg nocte",
+    "Jane Citizen MRN 1234567 5 {10} mg nocte",
+    "Jane Citizen MRN 1234567 5 vs 10 mg nocte",
+    "Jane Citizen MRN 1234567 5 maybe 10 mg nocte",
+    "Jane Citizen MRN 1234567 5, about 10 mg nocte",
+    "Jane Citizen MRN 1234567 1'000 mg nocte",
+    "Jane Citizen MRN 1234567 5|0 mg nocte",
+    "Jane Citizen MRN 1234567 1 in 1000 1 mL nocte",
+    "Jane Citizen MRN 1234567 1:1000 0.5 mL nocte",
+    "Jane Citizen MRN 123456 10^6 units nocte",
+    "Jane Citizen MRN 123456 10⁶ units nocte",
+  ]) {
+    for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(redactPatientData(text, { tier }).text, '[PATIENT_REDACTED] [PATIENT_REDACTED] nocte', text);
+    assert.equal(redactObjectPatientData({ name: 'Jane Citizen', note: text.slice(13) }).value.note, `${PATIENT_MASK} nocte`, text);
+  }
+  for (const [text, kept] of [
+    ["Jane Citizen MRN 1234567 2 x 5 mg", " 2 x 5 mg"],
+    ["Jane Citizen MRN 1234567 2.5 mg", " 2.5 mg"],
+    ["Jane Citizen A1234567 5-10 mg", " 5-10 mg"],
+    ["Jane Citizen MRN 123 4567 - 5 mg", " - 5 mg"],
+    ["Jane Citizen MRN 1234567, 5-10 mg", ", 5-10 mg"],
+    ["Jane Citizen MRN 1234567 5mg-10mg", " 5mg-10mg"],
+    ["Jane Citizen MRN 123 456 7, 10 mg", ", 10 mg"],
+    ["Jane Citizen MRN 123 456 7; 10 mg", "; 10 mg"],
+    ["Jane Citizen MRN 1234567 5; 10 days", "; 10 days"],
+    ["Jane Citizen MRN 1234567 5, seen (two) days later", ", seen (two) days later"],
+    ["Jane Citizen MRN 1234567 (10) mg", " (10) mg"],
+  ]) {
+    for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(redactPatientData(text, { tier }).text, `[PATIENT_REDACTED] [PATIENT_REDACTED]${kept}`);
+  }
+  // A long list of dose changes is never cut inside a figure.
+  for (let k = 0; k < 40; k += 1) {
+    const steps = Array.from({ length: 30 }, (_, i) => `to ${135 + 25 * i} mg`).join(' ');
+    assert.equal(redactPatientData(`Jane Citizen MRN 1234567 5-10${'0'.repeat(k)} mg ${steps} nocte`).text, '[PATIENT_REDACTED] [PATIENT_REDACTED] nocte');
+  }
+  // A field that was hidden whole because of a long dose still is.
+  for (const dose of ['1 000 000 units', '1-10 000 units', '5-10-000 mL']) {
+    const value = { umrn: `Patient Jane Citizen MRN 1234567 ${dose}, sister mary ph 0412/345/678`, body: 'UMRN 299524', patient: 'Bob Smythe' };
+    assert.equal(redactObjectPatientData(value).value.umrn, PATIENT_MASK, dose);
+    assert.equal(redactObjectPatientData({ list: [value] }).value.list[0].umrn, PATIENT_MASK, dose);
+  }
+  // Masking the whole dose never lets a call through, or leaves a name, that was refused or masked with part of it left.
+  assert.equal(redactObjectPatientData({ title: 'Jane Citizen ID 7654321', body: 'token=MRN 1234567 5-10 mg' }).blocked, true);
+  assert.equal(redactObjectPatientData({ name: 'Jane Citizen ID 7654321', note: 'TFN 123 456 782 A1234567' }, { maskCore: true }).value.name, PATIENT_MASK);
   // Surnames that look like a dose word stay masked.
   for (const text of [
     "Patient: Jane Im, UMRN A1234567",

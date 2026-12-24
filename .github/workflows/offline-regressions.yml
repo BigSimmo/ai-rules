@@ -33,10 +33,14 @@ jobs:
         run: node test-second-opinion.mjs
       - name: gh-agent wrapper
         run: node --test scripts/test-gh-agent.mjs
+      - name: Stop page check for cloud agents (made-up answers)
+        run: node --test scripts/check-stop-page.test.mjs
       - name: Repo gate self-approval test (offline)
         run: python -B scripts/repo_gate_test.py --offline
       - name: Repo ruleset apply (mocked gh, dry-run, idempotency, backup and undo)
         run: python -B scripts/test_repo_ruleset_apply.py
+      - name: ESTOP hub copy (made-up answers, temporary folders)
+        run: python -B scripts/test_estop_hub_mirror.py
       - name: SQLite concurrency with synthetic records
         run: python -I -B tests/regression/run_suite3_sqlite.py
       - name: Offline tooling and metadata fixtures

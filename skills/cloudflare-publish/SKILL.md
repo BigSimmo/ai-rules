@@ -3,8 +3,8 @@ name: cloudflare-publish
 description: Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-22 claude-code: key read, publish and delete proven on a throwaway Worker through the API; cf accepted the key for whoami only; no real cf deploy yet"
+  version: "1.1.0"
+  last-verified: "2026-12-24 claude-code: a real wrangler deploy and delete of a throwaway Worker with this key, through agentvault on the PC; cf deploy itself still untested"
 ---
 
 # Cloudflare publish
@@ -35,5 +35,5 @@ a chat, a repository, a CI secret or another vault.
 ## If it is refused
 - Report the exact error and permission. Do not fall back to Josh's login, another agent's key or a new key.
 - Access changes use the separate key `Cloudflare token - Access edit (agents)`, within its own rules.
-- A wider permission, a new key or a replacement needs Josh's yes.
+- A wider permission or a new key needs Josh's yes. Replacing this key with one of the same access follows the shared rule (`working-rules.md` §5).
 - Website pages: the browser pass covers Paperclip only. Josh's hub page stays his own sign-in.

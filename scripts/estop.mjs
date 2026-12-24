@@ -7,7 +7,7 @@
 //   node scripts/estop.mjs check [--json]   exit 0 clear, 10 stopped, 3 corrupt (for Paperclip, OpenClaw and other non-hook callers)
 //
 // protect-ward-flow.mjs reads the ESTOP file this writes and refuses every agent tool call until it is
-// released or expires. A stop always carries an expiry (default 2 h, longest 7 days). Agents cannot run
+// released or expires. Without --for or --until it holds until Josh releases it; a timed stop lasts at most 7 days. Agents cannot run
 // `release`; the guard denies it, as it does stop-all-agents.ps1 -Release. Path: HERMES_ESTOP_PATH, else
 // %LOCALAPPDATA%\hermes\ESTOP; override per call with --path.
 import { randomBytes } from 'node:crypto';
@@ -15,7 +15,7 @@ import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync }
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  ESTOP_MAX_HOLD_MS, computeEstopDigest, estopStateCandidates, estopStatus, fmtAwstIso, parseEstopContent, parseEstopTime,
+  ESTOP_MAX_TIMED_MS, computeEstopDigest, estopStateCandidates, estopStatus, fmtAwstIso, parseEstopContent, parseEstopTime,
 } from '../protect-ward-flow.mjs';
 import { checkAgentPause, defaultAgentPauseDir } from '../hardstops.mjs';
 
@@ -62,13 +62,13 @@ function parseArgs(argv) {
 
 export function setStop({ estopPath, forMs, untilMs, reason, source = 'cli', setBy = 'josh:cli', now = Date.now() }) {
   if (forMs != null && untilMs != null) throw new Error('use either --for or --until, not both');
-  const hardMaxMs = now + ESTOP_MAX_HOLD_MS;
+  const hardMaxMs = now + ESTOP_MAX_TIMED_MS; // required by the record format; no reader ends a stop by it
   let mode = 'until_cleared';
   let expiresAt = null;
   if (forMs != null || untilMs != null) {
     const expiresMs = untilMs ?? now + forMs;
     if (!(expiresMs > now)) throw new Error('the expiry must be in the future');
-    if (expiresMs - now > ESTOP_MAX_HOLD_MS) throw new Error('a stop can last at most 7 days; use a shorter --for or --until');
+    if (expiresMs - now > ESTOP_MAX_TIMED_MS) throw new Error('a timed stop can last at most 7 days; leave out --for and --until to hold until released');
     mode = 'timed';
     expiresAt = fmtAwstIso(expiresMs);
   }
@@ -137,8 +137,8 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       try {
         const body = setStop({ estopPath, forMs, untilMs, reason: args.flags.reason, now });
         const expDesc = body.mode === 'until_cleared'
-          ? `until cleared (hard max ${body.hard_max_at})`
-          : `expires ${body.expires_at} (hard max ${body.hard_max_at})`;
+          ? 'until released'
+          : `expires ${body.expires_at}`;
         log(`ESTOP set at ${estopPath}: ${expDesc}. Release: node scripts/estop.mjs release`);
         return 0;
       } catch (e) { err(e.message); return 2; }

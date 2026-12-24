@@ -1,4 +1,4 @@
-// Red-team M1: the emergency stop must always have an end. Run: node --test test-estop-expiry.mjs
+// A stop ends only at its own expiry or when Josh lifts it. Run: node --test test-estop-expiry.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync, existsSync, readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   estopDecision, parseEstopTime, normalizeActive, computeEstopDigest,
-  ESTOP_DEFAULT_HOLD_MS, ESTOP_MAX_HOLD_MS, ESTOP_REMINDER_MS, ESTOP_OFFLINE_PAUSE_MS,
+  ESTOP_MAX_TIMED_MS, ESTOP_REMINDER_MS, ESTOP_OFFLINE_PAUSE_MS,
 } from './protect-ward-flow.mjs';
 import { main as estopMain, parseDuration, setStop } from './scripts/estop.mjs';
 
@@ -38,17 +38,16 @@ function fixture(t) {
   return { dir, estopPath, statePath, write, decide, warnings };
 }
 
-test('A1: empty ESTOP holds until cleared (7 d hard max), does NOT lapse at 12 h', t => {
+test('A1: empty ESTOP holds until cleared, however old it is', t => {
   const f = fixture(t);
   f.write(f.estopPath, '', 0);
   assert.match(f.decide(), /BLOCKED: Global emergency stop/);
   f.write(f.estopPath, '', 13 * H);
   assert.ok(f.decide(), 'still blocking at 13 h (no 12 h auto-lapse)');
-  f.write(f.estopPath, '', 6 * D + 23 * H);
-  assert.ok(f.decide(), 'still blocking at 6 d 23 h');
   f.write(f.estopPath, '', 7 * D + H);
-  assert.equal(f.decide(), null, 'lapses only after the 7 d hard max');
-  assert.ok(f.warnings.some(w => /7d hard maximum/.test(w)), 'hard max lapse is warned');
+  assert.ok(f.decide(), 'still blocking after 7 days');
+  f.write(f.estopPath, '', 400 * D);
+  assert.ok(f.decide(), 'still blocking after a year');
 });
 
 test('M1: ESTOP {"active":false} (and "false") is released', t => {
@@ -61,14 +60,14 @@ test('M1: ESTOP {"active":false} (and "false") is released', t => {
   assert.equal(f.decide(), null);
 });
 
-test('A1: unparseable expiry holds until 7 d hard max from file mtime', t => {
+test('A1: unparseable expiry holds until cleared', t => {
   const f = fixture(t);
   f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 13 * H);
   assert.ok(f.decide(), 'blocks past 12 h');
-  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 7 * D + 1000);
-  assert.equal(f.decide(), null);
+  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 8 * D);
+  assert.ok(f.decide(), 'blocks past 7 days');
   f.write(f.estopPath, 'stop everything (expires someday)', 7 * D + H);
-  assert.equal(f.decide(), null, 'plain text without a date also respects 7 d hard max');
+  assert.ok(f.decide(), 'so does plain text without a date');
 });
 
 test('M1: AWST and common date formats are accepted as the expiry', t => {
@@ -88,25 +87,25 @@ test('M1: AWST and common date formats are accepted as the expiry', t => {
   for (const bad of ['', 'garbage', '2026-02-31 10:00', '2026-13-01', '2026-12-03 25:00', null, undefined, {}]) assert.equal(parseEstopTime(bad), null, String(bad));
 });
 
-test('M1: an expired state file written long before ESTOP no longer locks up an empty ESTOP', t => {
+test('M1: an expired state file written long before ESTOP does not end an empty ESTOP', t => {
   const f = fixture(t);
+  f.write(f.estopPath, '', 0);
   f.write(f.statePath, { expires_at: new Date(Date.now() - 1000).toISOString() }, 2 * 60_000);
-  f.write(f.estopPath, '', 7 * D + H);
-  assert.equal(f.decide(), null);
+  assert.ok(f.decide());
 });
 
-test('M1: a lapsed empty ESTOP does not hide a fresh active state file (Codex P1)', t => {
+test('M1: an ended ESTOP does not hide an active state file (Codex P1)', t => {
   const f = fixture(t);
-  f.write(f.estopPath, '', 7 * D + H);
+  f.write(f.estopPath, { expires_at: new Date(Date.now() - H).toISOString() }, 0);
   f.write(f.statePath, { active: true }, 0);
-  assert.match(f.decide(), /stop-all-agents/, 'fresh {"active":true} state still blocks after ESTOP reaches 7 d hard max');
-  f.write(f.statePath, { active: true }, 7 * D + H);
-  assert.equal(f.decide(), null, 'and that state file itself respects 7 d hard max');
+  assert.match(f.decide(), /stop-all-agents/);
+  f.write(f.statePath, { active: true }, 8 * D);
+  assert.match(f.decide(), /stop-all-agents/, 'and that state file has no automatic end either');
 });
 
 test('M1: a live ESTOP still blocks when the state file has already lapsed', t => {
   const f = fixture(t);
-  f.write(f.statePath, { active: true }, 7 * D + H);
+  f.write(f.statePath, { active: true, expires_at: new Date(Date.now() - H).toISOString() }, 0);
   f.write(f.estopPath, { reason: 'live hold', expires_at: new Date(Date.now() + H).toISOString() }, 0);
   assert.match(f.decide(), /live hold/);
   assert.equal(f.decide(Date.now() + 2 * H), null, 'once ESTOP also expires, both have lapsed');
@@ -137,14 +136,14 @@ test('A1: tampered-checksum.json fails closed with integrity_mismatch', t => {
   assert.match(f.decide(), /integrity_mismatch/i, 'tampered ESTOP never lapses');
 });
 
-test('A1: state active:"true" (string) counts as true; garbage expiry respects 7 d hard max', t => {
+test('A1: state active:"true" (string) counts as true; garbage expiry holds until cleared', t => {
   const f = fixture(t);
   f.write(f.statePath, { active: 'true' }, 0);
   assert.match(f.decide(), /stop-all-agents/);
   f.write(f.statePath, { active: true, expires_at: 'garbage' }, 13 * H);
   assert.ok(f.decide(), 'blocks past 12 h');
-  f.write(f.statePath, { active: true, expires_at: 'garbage' }, 7 * D + H);
-  assert.equal(f.decide(), null);
+  f.write(f.statePath, { active: true, expires_at: 'garbage' }, 8 * D);
+  assert.ok(f.decide(), 'and past 7 days');
   f.write(f.statePath, { active: 'false' }, 0);
   assert.equal(f.decide(), null);
   f.write(f.statePath, { reason: 'no active key', expires_at: new Date(Date.now() + H).toISOString() }, 0);
@@ -166,13 +165,13 @@ test('M1: fail safe - a valid, unexpired stop still blocks (ESTOP and state file
   assert.equal(f.decide(Date.now() + 2 * H), null, 'and lapses once expired');
 });
 
-test('M1: no stop outlives 7 days, even with a far-future expiry', t => {
+test('M1: a timed stop lasts until its own end, however far off', t => {
   const f = fixture(t);
   f.write(f.estopPath, { expires_at: '2999-01-01T00:00:00Z' }, 0);
   assert.ok(f.decide());
-  f.write(f.estopPath, { expires_at: '2999-01-01T00:00:00Z' }, ESTOP_MAX_HOLD_MS + H);
-  assert.equal(f.decide(), null);
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * D);
+  f.write(f.estopPath, { expires_at: '2999-01-01T00:00:00Z' }, ESTOP_MAX_TIMED_MS + H);
+  assert.ok(f.decide());
+  assert.equal(ESTOP_MAX_TIMED_MS, 7 * D);
   assert.equal(ESTOP_REMINDER_MS, 12 * H);
   assert.equal(ESTOP_OFFLINE_PAUSE_MS, 5 * 60_000);
 });
@@ -283,14 +282,15 @@ test('M1: the CLI runs end to end as a child process', t => {
   assert.match(cli(['status']).stdout, /No active emergency stop/);
 });
 
-test('A1 fixtures: expired-7d-hardmax.json blocks at 12h and 6d23h, allows at 7d+1m', t => {
+test('A1 fixtures: expired-7d-hardmax.json has no end of its own, so it blocks past hard_max_at', t => {
   const f = fixture(t);
   const raw = readFileSync(path.join(fixtureDir, 'expired-7d-hardmax.json'), 'utf8');
   f.write(f.estopPath, raw, 0);
   const t0 = parseEstopTime('2026-12-08T03:30:00+08:00');
   assert.ok(f.decide(t0 + 12 * H), 'must NOT lapse at 12h');
   assert.ok(f.decide(t0 + 6 * D + 23 * H), 'still blocked at 6d23h');
-  assert.equal(f.decide(t0 + 7 * D + 60_000), null, 'allows after 7d hard max');
+  assert.ok(f.decide(t0 + 7 * D + 60_000), 'still blocked after hard_max_at');
+  assert.ok(f.decide(t0 + 400 * D), 'and a year later');
 });
 
 test('A1 fixtures: offline-under-5m.json allows ordinary and send; offline-over-5m.json only warns (19 Dec 2026 guard strip: alert, never block)', t => {

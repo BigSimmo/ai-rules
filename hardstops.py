@@ -1217,10 +1217,85 @@ def compute_estop_digest(obj: dict) -> str:
 def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None) -> dict:
     now = _now_ms() if now_ms is None else now_ms
     p = pathlib.Path(estop_path) if estop_path is not None else default_estop_path()
+    local = _check_estop_file(p, now)
+    if local["blocked"]:
+        return local
+    mirrored = _check_estop_mirror(p.parent / "scripts" / "state" / "estop-edge-cache.json", now)
+    return mirrored if mirrored["blocked"] else local
+
+
+def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
+    """The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py. Mirror of checkEstopMirror in hardstops.mjs.
+
+    Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete
+    copy: blocked. An active copy never expires here, whatever its times say: only a newer answer from the hub replaces it.
+    """
+    corrupt = {"blocked": True, "reason": "BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)"}
+    try:
+        cache = _read_hub_copy(mirror)
+        if cache is None:
+            return {"blocked": False, "reason": "estop_clear"}
+        if _parse_estop_timestamp_ms(cache["last_success_at"]) is None:
+            return corrupt
+        record = cache["estop"]
+        if record is None:
+            return {"blocked": False, "reason": "estop_clear"}
+        version = record.get("schema_version") if isinstance(record, dict) else None
+        if isinstance(version, bool) or version != 2:
+            return corrupt
+        return _evaluate_estop_text(json.dumps(record), now, expires=False)
+    except Exception:
+        return corrupt
+
+
+_HUB_COPY_TIME_RE = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _read_hub_copy(file: pathlib.Path) -> dict | None:
+    """Same rules as readHubCopy in hardstops.mjs and protect-ward-flow.mjs: change all three together.
+
+    Returns the parsed copy, or None when there is no file. Raises on anything the writer would not produce.
+    """
+    try:
+        os.lstat(file)  # a dangling link counts as present, and so as unreadable
+    except FileNotFoundError:
+        return None
+    data = file.read_bytes()
+    if len(data) > 8192:
+        raise ValueError("hub copy too large")
+    text = data.decode("utf-8-sig")
+    if "[" in text or text.count("{") > 3 or re.search(r'[0-9]{20}|"\s*:\s*-?[0-9]+[.eE]', text):
+        raise ValueError("hub copy has an unexpected shape")
+    copy = json.loads(text, parse_constant=_reject_constant)
+    if not isinstance(copy, dict) or "estop" not in copy:
+        raise ValueError("hub copy is incomplete")
+    if not isinstance(copy.get("last_success_at"), str) or not _HUB_COPY_TIME_RE.fullmatch(copy["last_success_at"]):
+        raise ValueError("hub copy has no valid time")
+    record = copy["estop"] if isinstance(copy["estop"], dict) else {}
+    for key in ("created_at", "expires_at", "hard_max_at"):
+        value = record.get(key)
+        if value is not None and not (isinstance(value, str) and _HUB_COPY_TIME_RE.fullmatch(value)):
+            raise ValueError("hub copy has no valid time")
+    return copy
+
+
+def _check_estop_file(p: pathlib.Path, now: int) -> dict:
     if not p.exists():
         return {"blocked": False, "reason": "estop_clear"}
     try:
-        raw = p.read_text(encoding="utf-8-sig").strip()
+        text = p.read_text(encoding="utf-8-sig")
+    except Exception:
+        return {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
+    return _evaluate_estop_text(text, now)
+
+
+def _evaluate_estop_text(text: str, now: int, expires: bool = True) -> dict:
+    try:
+        raw = text.strip()
         if not raw:
             return {"blocked": True, "reason": "BLOCKED: ESTOP file present (empty/active)"}
         data = json.loads(raw)
@@ -1258,8 +1333,8 @@ def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None
                 return {"blocked": True, "reason": "BLOCKED: ESTOP v2 integrity_mismatch (corrupt or tampered, fail-closed)"}
             if data.get("active") is False:
                 return {"blocked": False, "reason": "estop_inactive"}
-            effective_exp = min(expiry_ms, hard_max_ms) if expiry_ms is not None else hard_max_ms
-            if effective_exp <= now:
+            # No end of its own: holds until Josh lifts it. hard_max_at never ends a stop.
+            if expires and expiry_ms is not None and expiry_ms <= now:
                 return {"blocked": False, "reason": "estop_expired"}
             return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
         if data.get("active") is False:

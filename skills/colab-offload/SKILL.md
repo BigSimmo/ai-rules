@@ -3,8 +3,8 @@ name: colab-offload
 description: "Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up."
 metadata:
   owner: ai-rules
-  version: "1.0.1"
-  last-verified: "2026-12-21 grok-bot: ran colab.cmd run --gpu T4 on Josh's PC (Tesla T4, torch cuda True), session stopped, usage back to 0 active assignments; cascade stepping seen on a refused L4 run"
+  version: "1.0.2"
+  last-verified: "2026-12-24 antigravity: cross-referenced 'start Cloud GPU' usual-Colab-first overflow to cloud-gpu"
 ---
 
 # Skill: Colab offload quick start
@@ -62,6 +62,7 @@ Run it on the PC (machine-targeted shell for cloud agents).
   (the endpoint is the `gpu-...` id shown by `colab.cmd sessions`).
 - While another agent's GPU batch is live, a second run can be refused on every tier ("Allocation refused" then 503s). That is
   capacity, not a bug: wait for the other job to finish, then retry. Check `colab.cmd usage` first.
+- When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu` skill). Without his trigger phrase, flag `cloud-gpu` in a line instead of starting a paid Cloud GPU run.
 - Colab can take up to about a minute to show a stopped session as released. If `sessions` still lists
   one right after `Session terminated.`, wait 60 s and recheck before calling it a leak. A new run in that
   window may be refused ("Allocation refused (precondition failed)"); wait and retry.
