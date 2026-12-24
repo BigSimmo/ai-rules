@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,43 @@ def _check_patient_filter_canary(ai_rules_dir: Path) -> tuple[bool, list[str], i
     return len(failures) == 0, failures, passed, total, s1a_calibrated
 
 
+_OUTLOOK_MCP_PROBE = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+mark = sys.argv.pop(1)
+try:
+    import outlook_mcp as m
+    ok = (m.SEND_AFTER_DRAFT_ONLY is True and m.WA_HEALTH_SEND_ENABLED is False
+          and m._wa_health_s3_signed_opt_in() is False)
+    result = "ok" if ok else "outlook_mcp_r52_constants"
+except BaseException as exc:
+    name = getattr(exc, "name", None) if isinstance(exc, ImportError) else None
+    result = "outlook_mcp_import:" + type(exc).__name__ + (":" + name if name else "")
+print()
+print(mark + result, flush=True)
+"""
+
+
+def _probe_outlook_mcp(hermes_bin: Path) -> str:
+    """"ok", or what failed. Loads the mail helper with the Python it really runs on: this script's own Python need not
+    have the helper's packages. Only the error's type and a missing module's name are reported, never its message.
+    The answer counts only behind a mark made for this run and with a clean exit, so nothing the helper prints can pass."""
+    mark = f"CANARY-{secrets.token_hex(8)}="
+    venv_python = hermes_bin.parent / "hermes-agent" / "venv" / "Scripts" / "python.exe"
+    python = str(venv_python) if venv_python.is_file() else sys.executable
+    try:
+        proc = subprocess.run([python, "-B", "-c", _OUTLOOK_MCP_PROBE, str(hermes_bin), mark], cwd=str(hermes_bin),
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"outlook_mcp_import:{type(exc).__name__}"
+    if proc.returncode != 0:
+        return f"outlook_mcp_import:exit_{proc.returncode}"
+    results = [line[len(mark):] for line in proc.stdout.splitlines() if line.startswith(mark)]
+    if len(results) == 1 and re.fullmatch(r"ok|outlook_mcp_r52_constants|outlook_mcp_import:\w+(?::[\w.]+)?", results[0]):
+        return results[0]
+    return "outlook_mcp_import:no_answer"
+
+
 def _check_mail_send_guard_canary(ai_rules_dir: Path) -> tuple[bool, list[str], int, int]:
     failures: list[str] = []
     passed = 0
@@ -208,25 +246,15 @@ def _check_mail_send_guard_canary(ai_rules_dir: Path) -> tuple[bool, list[str], 
         else:
             failures.append("mail_send_guard:mail-guard-r52-probe")
 
-    # Verify host outlook_mcp.py R52 & WA Health default-deny constants (static/no-COM)
+    # Verify host outlook_mcp.py R52 & WA Health default-deny constants (no Outlook call, nothing sent)
     hermes_bin = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "hermes" / "bin"
     if (hermes_bin / "outlook_mcp.py").is_file():
         total += 1
-        try:
-            if str(hermes_bin) not in sys.path:
-                sys.path.insert(0, str(hermes_bin))
-            import outlook_mcp as _om
-            ok = (
-                getattr(_om, "SEND_AFTER_DRAFT_ONLY", False) is True
-                and getattr(_om, "WA_HEALTH_SEND_ENABLED", True) is False
-                and _om._wa_health_s3_signed_opt_in() is False
-            )
-            if ok:
-                passed += 1
-            else:
-                failures.append("mail_send_guard:outlook_mcp_r52_constants")
-        except Exception:
-            failures.append("mail_send_guard:outlook_mcp_import")
+        result = _probe_outlook_mcp(hermes_bin)
+        if result == "ok":
+            passed += 1
+        else:
+            failures.append(f"mail_send_guard:{result}")
 
     return len(failures) == 0, failures, passed, total
 

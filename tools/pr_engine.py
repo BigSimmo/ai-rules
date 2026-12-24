@@ -2110,8 +2110,15 @@ def cmd_rerun_flakes(
     runs_resp = client.rest("GET", f"/repos/{owner}/{repo}/actions/runs?head_sha={head_oid}&per_page=100")
     runs = list(runs_resp.get("workflow_runs") or [])
 
+    # Only the newest run of each workflow. Re-running one that a newer run replaced makes the two cancel each other and
+    # leaves a red check on a commit that had passed.
+    newest: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in runs:
+        key = (str(r.get("workflow_id") or r.get("name") or r.get("id")), str(r.get("event") or ""))
+        if key not in newest or int(r.get("id") or 0) > int(newest[key].get("id") or 0):
+            newest[key] = r
     target_runs = [
-        r for r in runs if str(r.get("conclusion") or "").upper() in FAILING_CONCLUSIONS and r.get("id")
+        r for r in newest.values() if str(r.get("conclusion") or "").upper() in FAILING_CONCLUSIONS and r.get("id")
     ]
     rerun_results: list[dict[str, Any]] = []
     for r in target_runs:
