@@ -1,0 +1,1059 @@
+{
+ "_comment": "Made-up keys, built when the test runs so that no key-shaped text is stored. {aN}=N letters and digits, {UN}=capitals and digits, {hN}=hex, {dN}=digits, {bN}=base64 characters, {B32}=base32. gone: none of this may survive masking.",
+ "cases": [
+  {
+   "id": "azure-storage-connstr",
+   "want": "hide",
+   "template": [
+    "DefaultEndpointsProtocol=https;AccountName=demo;Account",
+    "Key=",
+    "{a80}",
+    "==;EndpointSuffix=core.windows.net"
+   ]
+  },
+  {
+   "id": "google-oauth-client-secret",
+   "want": "hide",
+   "template": [
+    "client secret GOC",
+    "SPX-",
+    "{a28}"
+   ]
+  },
+  {
+   "id": "google-access-token",
+   "want": "hide",
+   "template": [
+    "ya",
+    "29.a0",
+    "{a100}"
+   ]
+  },
+  {
+   "id": "google-refresh-token",
+   "want": "hide",
+   "template": [
+    "1/",
+    "/0",
+    "{a80}"
+   ]
+  },
+  {
+   "id": "slack-webhook-url",
+   "want": "hide",
+   "template": [
+    "https://hooks.slack.com/serv",
+    "ices/T",
+    "{U8}",
+    "/B",
+    "{U8}",
+    "/",
+    "{a24}"
+   ]
+  },
+  {
+   "id": "slack-refresh",
+   "want": "hide",
+   "template": [
+    "xo",
+    "xe-1-",
+    "{a60}"
+   ]
+  },
+  {
+   "id": "stripe-webhook-secret",
+   "want": "hide",
+   "template": [
+    "endpoint signing wh",
+    "sec_",
+    "{a32}"
+   ]
+  },
+  {
+   "id": "telegram-bot-token",
+   "want": "hide",
+   "template": [
+    "bot token ",
+    "{d9}",
+    ":AA",
+    "{a33}"
+   ]
+  },
+  {
+   "id": "telegram-api-url",
+   "want": "hide",
+   "template": [
+    "https://api.telegram.org/bot",
+    "{d10}",
+    ":AA",
+    "{a33}",
+    "/getMe"
+   ]
+  },
+  {
+   "id": "cloudflare-x-auth-key",
+   "want": "hide",
+   "template": [
+    "X-Auth-",
+    "Key: ",
+    "{h37}"
+   ]
+  },
+  {
+   "id": "cloudflare-tunnel-token",
+   "want": "hide",
+   "template": [
+    "cloudflared service install eyJ",
+    "hIjoi",
+    "{a120}"
+   ]
+  },
+  {
+   "id": "onepassword-secret-key",
+   "want": "hide",
+   "template": [
+    "Secret Key: A",
+    "3-",
+    "{U6}",
+    "-",
+    "{U6}",
+    "-",
+    "{U5}",
+    "-",
+    "{U5}",
+    "-",
+    "{U5}",
+    "-",
+    "{U5}"
+   ]
+  },
+  {
+   "id": "notion-secret-old",
+   "want": "hide",
+   "template": [
+    "secr",
+    "et_",
+    "{a43}"
+   ]
+  },
+  {
+   "id": "supabase-pat",
+   "want": "hide",
+   "template": [
+    "sb",
+    "p_",
+    "{h40}"
+   ]
+  },
+  {
+   "id": "groq",
+   "want": "hide",
+   "template": [
+    "gs",
+    "k_",
+    "{a52}"
+   ]
+  },
+  {
+   "id": "xai",
+   "want": "hide",
+   "template": [
+    "xa",
+    "i-",
+    "{a80}"
+   ]
+  },
+  {
+   "id": "perplexity",
+   "want": "hide",
+   "template": [
+    "pp",
+    "lx-",
+    "{h48}"
+   ]
+  },
+  {
+   "id": "replicate",
+   "want": "hide",
+   "template": [
+    "r",
+    "8_",
+    "{a37}"
+   ]
+  },
+  {
+   "id": "resend",
+   "want": "hide",
+   "template": [
+    "r",
+    "e_",
+    "{a8}",
+    "_",
+    "{a24}"
+   ]
+  },
+  {
+   "id": "sendgrid",
+   "want": "hide",
+   "template": [
+    "S",
+    "G.",
+    "{a22}",
+    ".",
+    "{a43}"
+   ]
+  },
+  {
+   "id": "discord-bot",
+   "want": "hide",
+   "template": [
+    "M",
+    "T",
+    "{a22}",
+    ".",
+    "{a6}",
+    ".",
+    "{a38}"
+   ]
+  },
+  {
+   "id": "discord-webhook",
+   "want": "hide",
+   "template": [
+    "https://discord.com/api/web",
+    "hooks/",
+    "{d19}",
+    "/",
+    "{a68}"
+   ]
+  },
+  {
+   "id": "digitalocean",
+   "want": "hide",
+   "template": [
+    "dop_",
+    "v1_",
+    "{h64}"
+   ]
+  },
+  {
+   "id": "fly-token",
+   "want": "hide",
+   "template": [
+    "Fly",
+    "V1 fm2_",
+    "{a100}"
+   ]
+  },
+  {
+   "id": "sentry-org",
+   "want": "hide",
+   "template": [
+    "sntr",
+    "ys_",
+    "{a80}"
+   ]
+  },
+  {
+   "id": "tailscale",
+   "want": "hide",
+   "template": [
+    "tsk",
+    "ey-auth-",
+    "{a12}",
+    "-",
+    "{a32}"
+   ]
+  },
+  {
+   "id": "linear",
+   "want": "hide",
+   "template": [
+    "lin_",
+    "api_",
+    "{a40}"
+   ]
+  },
+  {
+   "id": "doppler",
+   "want": "hide",
+   "template": [
+    "dp.",
+    "st.prd.",
+    "{a40}"
+   ]
+  },
+  {
+   "id": "age-secret-key",
+   "want": "hide",
+   "template": [
+    "AGE-SECRET-",
+    "KEY-1",
+    "{U58}"
+   ]
+  },
+  {
+   "id": "firecrawl",
+   "want": "hide",
+   "template": [
+    "f",
+    "c-",
+    "{h32}"
+   ]
+  },
+  {
+   "id": "context7",
+   "want": "hide",
+   "template": [
+    "ctx7",
+    "sk-",
+    "{uuid}"
+   ]
+  },
+  {
+   "id": "pgp-private-block",
+   "want": "hide",
+   "template": [
+    "-----BEGIN PGP PRIVATE ",
+    "KEY BLOCK-----\n\n",
+    "{b64}",
+    "\n-----END PGP PRIVATE KEY BLOCK-----"
+   ]
+  },
+  {
+   "id": "putty-ppk",
+   "want": "hide",
+   "template": [
+    "PuTTY-User-Key-File-3: ssh-ed25519\nPrivate-",
+    "Lines: 1\n",
+    "{b64}"
+   ]
+  },
+  {
+   "id": "basic-auth-header",
+   "want": "hide",
+   "template": [
+    "Authorization: Bas",
+    "ic ",
+    "{a32}",
+    "="
+   ]
+  },
+  {
+   "id": "basic-auth-json",
+   "want": "hide",
+   "template": [
+    "{\"headers\":{\"Authorization\":\"Bas",
+    "ic ",
+    "{a32}",
+    "=\"}}"
+   ]
+  },
+  {
+   "id": "token-scheme-header",
+   "want": "hide",
+   "template": [
+    "Authorization: tok",
+    "en ",
+    "{h40}"
+   ]
+  },
+  {
+   "id": "clinical-0",
+   "want": "pass",
+   "template": [
+    "Jane Citizen was reviewed today and her mood is improving."
+   ]
+  },
+  {
+   "id": "clinical-1",
+   "want": "pass",
+   "template": [
+    "Lithium 0.8 mmol/L at 12 hours; repeat in 7 days."
+   ]
+  },
+  {
+   "id": "clinical-2",
+   "want": "pass",
+   "template": [
+    "UMRN G1234567 is awaiting a bed."
+   ]
+  },
+  {
+   "id": "clinical-3",
+   "want": "pass",
+   "template": [
+    "The key issue is sleep. Secret drinking was denied."
+   ]
+  },
+  {
+   "id": "clinical-4",
+   "want": "pass",
+   "template": [
+    "Token economy: five tokens earn leave."
+   ]
+  },
+  {
+   "id": "clinical-5",
+   "want": "pass",
+   "template": [
+    "She said the password is something she forgets often."
+   ]
+  },
+  {
+   "id": "clinical-6",
+   "want": "pass",
+   "template": [
+    "Plan: clozapine 25 mg nocte, ANC 3.2, WCC 6.8."
+   ]
+  },
+  {
+   "id": "clinical-7",
+   "want": "pass",
+   "template": [
+    "Patient has a PIN in the left femur from 2019."
+   ]
+  },
+  {
+   "id": "clinical-8",
+   "want": "pass",
+   "template": [
+    "Pin: 3 mm, pupils equal and reactive."
+   ]
+  },
+  {
+   "id": "clinical-9",
+   "want": "pass",
+   "template": [
+    "ECG QTc 452 ms, HR 88, BP 128/76."
+   ]
+  },
+  {
+   "id": "clinical-10",
+   "want": "pass",
+   "template": [
+    "Key worker: community nurse. Keyword: relapse signature."
+   ]
+  },
+  {
+   "id": "clinical-11",
+   "want": "pass",
+   "template": [
+    "Cookie swallowed; no airway compromise."
+   ]
+  },
+  {
+   "id": "clinical-12",
+   "want": "pass",
+   "template": [
+    "Basic metabolic panel and basic observations normal."
+   ]
+  },
+  {
+   "id": "clinical-13",
+   "want": "pass",
+   "template": [
+    "Bearer of bad news: the family were told."
+   ]
+  },
+  {
+   "id": "clinical-14",
+   "want": "pass",
+   "template": [
+    "ICD-10 F20.0, DSM-5-TR 295.90."
+   ]
+  },
+  {
+   "id": "clinical-15",
+   "want": "pass",
+   "template": [
+    "Mental Health Act 2014 (WA) Form 6A expires 29/12/2026 at 14:00."
+   ]
+  },
+  {
+   "id": "commit-sha",
+   "want": "pass",
+   "template": [
+    "Fixed in commit ",
+    "{h40}"
+   ]
+  },
+  {
+   "id": "commit-short",
+   "want": "pass",
+   "template": [
+    "Merged abc1234d into main."
+   ]
+  },
+  {
+   "id": "sha256-digest",
+   "want": "pass",
+   "template": [
+    "sha256:",
+    "{h64}"
+   ]
+  },
+  {
+   "id": "sha256-manifest",
+   "want": "pass",
+   "template": [
+    "\"sha256\": \"",
+    "{h64}",
+    "\""
+   ]
+  },
+  {
+   "id": "uuid",
+   "want": "pass",
+   "template": [
+    "Session ",
+    "{uuid}",
+    " closed."
+   ]
+  },
+  {
+   "id": "uuid-project-id",
+   "want": "pass",
+   "template": [
+    "{\"projectId\":\"",
+    "{uuid}",
+    "\"}"
+   ]
+  },
+  {
+   "id": "notion-page-url",
+   "want": "pass",
+   "template": [
+    "https://app.notion.com/p/",
+    "{h32}"
+   ]
+  },
+  {
+   "id": "drive-url",
+   "want": "pass",
+   "template": [
+    "https://drive.google.com/file/d/1Made9UpExample_iD4xTeSt7Only_qZw/view"
+   ]
+  },
+  {
+   "id": "drive-folder-id",
+   "want": "pass",
+   "template": [
+    "folder id 1Fake3FolderExample8iD5NotReal2Kx"
+   ]
+  },
+  {
+   "id": "github-pr-url",
+   "want": "pass",
+   "template": [
+    "https://github.com/example/example/pull/123"
+   ]
+  },
+  {
+   "id": "url-utm",
+   "want": "pass",
+   "template": [
+    "https://example.com/a?utm_source=x&ref=abc123&page=2"
+   ]
+  },
+  {
+   "id": "url-page-token",
+   "want": "pass",
+   "template": [
+    "https://api.example.com/list?page_token=",
+    "{a40}"
+   ]
+  },
+  {
+   "id": "url-port-at",
+   "want": "pass",
+   "template": [
+    "https://example.com:8443/users/@sam/profile"
+   ]
+  },
+  {
+   "id": "url-signed-no-secret",
+   "want": "pass",
+   "template": [
+    "ssh git@github.com:o/r.git"
+   ]
+  },
+  {
+   "id": "npm-integrity",
+   "want": "pass",
+   "template": [
+    "\"integrity\": \"sha512-",
+    "{b64}",
+    "==\""
+   ]
+  },
+  {
+   "id": "lockfile-resolved",
+   "want": "pass",
+   "template": [
+    "resolved https://registry.npmjs.org/a/-/a-1.2.3.tgz#",
+    "{h40}"
+   ]
+  },
+  {
+   "id": "image-digest",
+   "want": "pass",
+   "template": [
+    "node@sha256:",
+    "{h64}"
+   ]
+  },
+  {
+   "id": "ssh-public-key",
+   "want": "pass",
+   "template": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
+    "{a43}",
+    " sam@pc"
+   ]
+  },
+  {
+   "id": "public-pem",
+   "want": "pass",
+   "template": [
+    "-----BEGIN PUBLIC KEY-----\n",
+    "{b64}",
+    "\n-----END PUBLIC KEY-----"
+   ]
+  },
+  {
+   "id": "certificate",
+   "want": "pass",
+   "template": [
+    "-----BEGIN CERTIFICATE-----\n",
+    "{b64}",
+    "\n-----END CERTIFICATE-----"
+   ]
+  },
+  {
+   "id": "base64-image",
+   "want": "pass",
+   "template": [
+    "data:image/png;base64,iVBORw0KGgo",
+    "{a80}"
+   ]
+  },
+  {
+   "id": "version-0",
+   "want": "pass",
+   "template": [
+    "Version 24.3.1 of Node and pnpm 11.1.1."
+   ]
+  },
+  {
+   "id": "version-1",
+   "want": "pass",
+   "template": [
+    "gpt-6.1-terra and claude-sonnet-5-6 are model names."
+   ]
+  },
+  {
+   "id": "version-2",
+   "want": "pass",
+   "template": [
+    "Release v2.0.0-rc.1 built 2026-12-23T02:11:23+08:00."
+   ]
+  },
+  {
+   "id": "version-3",
+   "want": "pass",
+   "template": [
+    "Hub a1b2c3d4 since 1:51 am; gateway e5f6a7b8."
+   ]
+  },
+  {
+   "id": "version-4",
+   "want": "pass",
+   "template": [
+    "IP 192.0.2.7 port 8081 is loopback only."
+   ]
+  },
+  {
+   "id": "code-0",
+   "want": "pass",
+   "template": [
+    "const apiKey = process.env.OPENAI_API_KEY;"
+   ]
+  },
+  {
+   "id": "code-1",
+   "want": "pass",
+   "template": [
+    "password = os.environ['DB_PASSWORD']"
+   ]
+  },
+  {
+   "id": "code-2",
+   "want": "pass",
+   "template": [
+    "token: ${{ secrets.GITHUB_TOKEN }}"
+   ]
+  },
+  {
+   "id": "code-3",
+   "want": "pass",
+   "template": [
+    "client_secret = getSecret('edge')"
+   ]
+  },
+  {
+   "id": "code-4",
+   "want": "pass",
+   "template": [
+    "DB_PASSWORD=${DB_PASSWORD}"
+   ]
+  },
+  {
+   "id": "code-5",
+   "want": "pass",
+   "template": [
+    "API_KEY=<your-api-key>"
+   ]
+  },
+  {
+   "id": "code-6",
+   "want": "pass",
+   "template": [
+    "Store it as op://Vault/Item/password and never paste it."
+   ]
+  },
+  {
+   "id": "code-7",
+   "want": "pass",
+   "template": [
+    "max_tokens: 4096"
+   ]
+  },
+  {
+   "id": "code-8",
+   "want": "pass",
+   "template": [
+    "max_tokens=200000 and token count 15321"
+   ]
+  },
+  {
+   "id": "code-9",
+   "want": "pass",
+   "template": [
+    "primary key: id"
+   ]
+  },
+  {
+   "id": "code-10",
+   "want": "pass",
+   "template": [
+    "cache_key = build_cache_key(user_id)"
+   ]
+  },
+  {
+   "id": "code-11",
+   "want": "pass",
+   "template": [
+    "const sortKey = 'createdAt';"
+   ]
+  },
+  {
+   "id": "code-12",
+   "want": "pass",
+   "template": [
+    "idempotency_key: order-2026-000123"
+   ]
+  },
+  {
+   "id": "code-13",
+   "want": "pass",
+   "template": [
+    "object key: reports/2026/summary.pdf"
+   ]
+  },
+  {
+   "id": "code-14",
+   "want": "pass",
+   "template": [
+    "secret: false"
+   ]
+  },
+  {
+   "id": "code-15",
+   "want": "pass",
+   "template": [
+    "secretName: edge-hub-tls"
+   ]
+  },
+  {
+   "id": "code-16",
+   "want": "pass",
+   "template": [
+    "SECRET_KEY_BASE is required at boot."
+   ]
+  },
+  {
+   "id": "code-17",
+   "want": "pass",
+   "template": [
+    "The password was reset yesterday."
+   ]
+  },
+  {
+   "id": "code-19",
+   "want": "pass",
+   "template": [
+    "Use a bearer token in the Authorization header."
+   ]
+  },
+  {
+   "id": "code-20",
+   "want": "pass",
+   "template": [
+    "Authorization: Bearer <token>"
+   ]
+  },
+  {
+   "id": "code-21",
+   "want": "pass",
+   "template": [
+    "curl -u \"$USER:$PASS\" https://example.com"
+   ]
+  },
+  {
+   "id": "code-22",
+   "want": "pass",
+   "template": [
+    "curl -u sam https://example.com"
+   ]
+  },
+  {
+   "id": "code-23",
+   "want": "pass",
+   "template": [
+    "mkdir -p /opt/data/backups"
+   ]
+  },
+  {
+   "id": "code-24",
+   "want": "pass",
+   "template": [
+    "docker run -p 8080:80 nginx"
+   ]
+  },
+  {
+   "id": "code-25",
+   "want": "pass",
+   "template": [
+    "grep -rn 'password' src/"
+   ]
+  },
+  {
+   "id": "code-26",
+   "want": "pass",
+   "template": [
+    "if (!sessionId) return 401;"
+   ]
+  },
+  {
+   "id": "code-27",
+   "want": "pass",
+   "template": [
+    "Cookie: consent=yes; theme=dark"
+   ]
+  },
+  {
+   "id": "code-28",
+   "want": "pass",
+   "template": [
+    "sessionid=abc"
+   ]
+  },
+  {
+   "id": "code-29",
+   "want": "pass",
+   "template": [
+    "Run `npm run check:env` before pushing."
+   ]
+  },
+  {
+   "id": "code-30",
+   "want": "pass",
+   "template": [
+    "Set the CLOUDFLARE_API_TOKEN secret in the dashboard."
+   ]
+  },
+  {
+   "id": "code-31",
+   "want": "pass",
+   "template": [
+    "monkey: banana123456"
+   ]
+  },
+  {
+   "id": "code-32",
+   "want": "pass",
+   "template": [
+    "keyboard shortcuts: Ctrl+Shift+P"
+   ]
+  },
+  {
+   "id": "code-33",
+   "want": "pass",
+   "template": [
+    "partition_key=patient_region"
+   ]
+  },
+  {
+   "id": "code-34",
+   "want": "pass",
+   "template": [
+    "the passcode is kept in 1Password"
+   ]
+  },
+  {
+   "id": "code-35",
+   "want": "pass",
+   "template": [
+    "sig=none"
+   ]
+  },
+  {
+   "id": "code-36",
+   "want": "pass",
+   "template": [
+    "key=value pairs are split on '='"
+   ]
+  },
+  {
+   "id": "code-37",
+   "want": "pass",
+   "template": [
+    "?key=enter closes the dialog"
+   ]
+  },
+  {
+   "id": "code-38",
+   "want": "pass",
+   "template": [
+    "The API key rotates every 90 days."
+   ]
+  },
+  {
+   "id": "code-39",
+   "want": "pass",
+   "template": [
+    "git -c user.name=sam commit -p"
+   ]
+  },
+  {
+   "id": "pgp-private-block",
+   "want": "hide",
+   "template": [
+    "-----BEGIN PGP PRIV",
+    "ATE KEY BLOCK-----\n\n",
+    "{b64}",
+    "\n",
+    "{b64}",
+    "\n-----END PGP PRIV",
+    "ATE KEY BLOCK-----"
+   ],
+   "gone": "{b64}"
+  },
+  {
+   "id": "putty-key",
+   "want": "hide",
+   "template": [
+    "PuTTY-User-Key-",
+    "File-3: ssh-ed25519\nPrivate-Lines: 1\n",
+    "{b64}",
+    "\nPrivate-MAC: ",
+    "{h64}"
+   ],
+   "gone": "{b64}"
+  },
+  {
+   "id": "stripe-webhook-secret-slash",
+   "want": "hide",
+   "template": [
+    "wh",
+    "sec_",
+    "{a8}",
+    "/",
+    "{a24}"
+   ],
+   "gone": "{a24}"
+  },
+  {
+   "id": "perplexity-mixed-case",
+   "want": "hide",
+   "template": [
+    "pp",
+    "lx-",
+    "{a48}"
+   ]
+  },
+  {
+   "id": "discord-token-17-digit-id",
+   "want": "hide",
+   "template": [
+    "bot token: O",
+    "{a22}",
+    ".",
+    "{a6}",
+    ".",
+    "{a38}"
+   ]
+  },
+  {
+   "id": "discord-webhook-versioned",
+   "want": "hide",
+   "template": [
+    "https://discord.com/api/v10/web",
+    "hooks/",
+    "{d17}",
+    "/",
+    "{a68}"
+   ]
+  },
+  {
+   "id": "auth-header-basic-mixed",
+   "want": "hide",
+   "template": [
+    "Authorization: Ba",
+    "sic ",
+    "{a24}",
+    "=="
+   ],
+   "gone": "{a24}"
+  },
+  {
+   "id": "code-40",
+   "want": "pass",
+   "template": [
+    "Authorization: basic responsibilities are listed below"
+   ]
+  },
+  {
+   "id": "code-41",
+   "want": "pass",
+   "template": [
+    "Authorization: token process.env.GITHUB_TOKEN"
+   ]
+  },
+  {
+   "id": "code-42",
+   "want": "pass",
+   "template": [
+    "X-Auth-Key: YOUR_CLOUDFLARE_GLOBAL_API_KEY_GOES_HERE"
+   ]
+  },
+  {
+   "id": "code-43",
+   "want": "pass",
+   "template": [
+    "NotificationServiceClient.create.mockResolvedValueOnceWithDefaults"
+   ]
+  }
+ ]
+}

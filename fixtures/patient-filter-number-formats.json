@@ -1,0 +1,1069 @@
+{
+ "_comment": "Made-up people and numbers only. Both languages must agree. hide: flagged, and the only digits left after masking are those in \"left\" (a dose, date or count after the number). keep: flagged, and this text survives. pass: not flagged. tiers: checked on these only (default: all three). The _as_before cases and doses typed after a plain number were hidden before these spellings were added, and stay hidden. records: whole tool inputs; gone = text that must not survive, refused = the call is refused. strict: run with HARDSTOPS_STRICT=1.",
+ "cases": [
+  {
+   "id": "plain",
+   "want": "hide",
+   "text": "Jane Citizen G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "space_3_4",
+   "want": "hide",
+   "text": "Jane Citizen G123 4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "hyphen_3_4",
+   "want": "hide",
+   "text": "Jane Citizen G123-4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "space_after_letter",
+   "want": "hide",
+   "text": "Jane Citizen G 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "hyphen_after_letter",
+   "want": "hide",
+   "text": "Jane Citizen G-1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "split_4_3",
+   "want": "hide",
+   "text": "Jane Citizen G1234 567",
+   "digits": "1234567"
+  },
+  {
+   "id": "split_2_5",
+   "want": "hide",
+   "text": "Jane Citizen G12 34567",
+   "digits": "1234567"
+  },
+  {
+   "id": "split_1_3_3",
+   "want": "hide",
+   "text": "Jane Citizen G1 234 567",
+   "digits": "1234567"
+  },
+  {
+   "id": "split_2_2_3",
+   "want": "hide",
+   "text": "Jane Citizen G12-34-567",
+   "digits": "1234567"
+  },
+  {
+   "id": "letter_space_3_4",
+   "want": "hide",
+   "text": "Jane Citizen G 123 4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "dot_split",
+   "want": "hide",
+   "text": "Jane Citizen G123.4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "slash_split",
+   "want": "hide",
+   "text": "Jane Citizen G123/4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "double_space",
+   "want": "hide",
+   "text": "Jane Citizen G123  4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "newline_split",
+   "want": "hide",
+   "text": "Jane Citizen G123\n4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "all_spaced",
+   "want": "hide",
+   "text": "Jane Citizen G 1 2 3 4 5 6 7",
+   "digits": "1234567"
+  },
+  {
+   "id": "en_dash",
+   "want": "hide",
+   "text": "Jane Citizen G123–4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "em_dash",
+   "want": "hide",
+   "text": "Jane Citizen G123—4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "minus_sign",
+   "want": "hide",
+   "text": "Jane Citizen G123−4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "zero_width",
+   "want": "hide",
+   "text": "Jane Citizen G123​4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "fullwidth_digits",
+   "want": "hide",
+   "text": "Jane Citizen G１２３４５６７",
+   "digits": "1234567"
+  },
+  {
+   "id": "lowercase_split",
+   "want": "hide",
+   "text": "Jane Citizen g123 4567",
+   "digits": "1234567",
+   "tiers": [
+    "paperclip_write",
+    "store_send"
+   ]
+  },
+  {
+   "id": "label_is",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN is 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "label_was",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN was G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "label_number_is",
+   "want": "hide",
+   "text": "Jane Citizen, MRN number is 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "label_is_split",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN is 123 4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "label_equals",
+   "want": "hide",
+   "text": "Jane Citizen UMRN=1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "hospital_number",
+   "want": "hide",
+   "text": "Jane Citizen, hospital number 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "hospital_no",
+   "want": "hide",
+   "text": "Jane Citizen, hosp no: 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_nbsp",
+   "want": "hide",
+   "text": "Jane&nbsp;Citizen UMRN&nbsp;G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_nbsp_in_number",
+   "want": "hide",
+   "text": "Jane Citizen G123&nbsp;4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_numeric_name",
+   "want": "hide",
+   "text": "&#74;ane &#67;itizen G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_numeric_digits",
+   "want": "hide",
+   "text": "Jane Citizen G&#49;&#50;&#51;4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_hex_letter",
+   "want": "hide",
+   "text": "Jane Citizen &#x47;1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_tags",
+   "want": "hide",
+   "text": "<b>Jane</b> <b>Citizen</b> G<i>1234567</i>",
+   "digits": "1234567"
+  },
+  {
+   "id": "html_cells",
+   "want": "hide",
+   "text": "<td>Jane</td><td>Citizen</td><td>G1234567</td>",
+   "digits": "1234567"
+  },
+  {
+   "id": "url_encoded",
+   "want": "hide",
+   "text": "name=Jane%20Citizen&umrn=G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "dose_after_7",
+   "want": "hide",
+   "text": "Jane Citizen MRN 1234567 5 mg nocte",
+   "digits": "1234567",
+   "left": "5"
+  },
+  {
+   "id": "dose_after_6",
+   "want": "hide",
+   "text": "Jane Citizen UMRN 123456 25 mg",
+   "digits": "123456",
+   "left": "25"
+  },
+  {
+   "id": "dose_after_letter",
+   "want": "keep",
+   "text": "Jane Citizen G1234567 50 mg daily",
+   "digits": "1234567",
+   "keep": "50 mg"
+  },
+  {
+   "id": "dose_after_split",
+   "want": "keep",
+   "text": "Jane Citizen G123 4567 10 mg",
+   "digits": "1234567",
+   "keep": "10 mg"
+  },
+  {
+   "id": "dose_comma",
+   "want": "keep",
+   "text": "Jane Citizen MRN 1234567, 5 mg",
+   "digits": "1234567",
+   "keep": "5 mg"
+  },
+  {
+   "id": "dose_decimal",
+   "want": "keep",
+   "text": "Jane Citizen MRN 1234567 12.5 mg",
+   "digits": "1234567",
+   "keep": "12.5 mg"
+  },
+  {
+   "id": "dose_newline",
+   "want": "keep",
+   "text": "Jane Citizen MRN 1234567\n5 mg",
+   "digits": "1234567",
+   "keep": "5 mg"
+  },
+  {
+   "id": "days_after",
+   "want": "hide",
+   "text": "Jane Citizen MRN 1234567 3 days",
+   "digits": "1234567"
+  },
+  {
+   "id": "dose_before",
+   "want": "keep",
+   "text": "clozapine 25 mg Jane Citizen MRN 1234567",
+   "digits": "1234567",
+   "keep": "25 mg"
+  },
+  {
+   "id": "dose_range_after",
+   "want": "hide",
+   "text": "Jane Citizen MRN 123456 5-10 mg",
+   "digits": "123456"
+  },
+  {
+   "id": "dose_hyphen",
+   "want": "hide",
+   "text": "Jane Citizen MRN 1234567 - 5 mg",
+   "digits": "1234567",
+   "left": "5"
+  },
+  {
+   "id": "ok_bare",
+   "want": "pass",
+   "text": "UMRN G1234567"
+  },
+  {
+   "id": "ok_task",
+   "want": "pass",
+   "text": "JOSA-1234 merged by Claude Code at commit 4d5e6f70"
+  },
+  {
+   "id": "ok_phone",
+   "want": "pass",
+   "text": "Example Hospital switchboard 9000 2222"
+  },
+  {
+   "id": "ok_labs",
+   "want": "pass",
+   "text": "FBC and LFT due, ANC 1.5, CRP 12, lithium 900 mg"
+  },
+  {
+   "id": "ok_uuid",
+   "want": "pass",
+   "text": "Claude Code run a1234567-89ab-4cde-8f01-23456789abcd"
+  },
+  {
+   "id": "ok_pr_list",
+   "want": "pass",
+   "text": "PR 796 and PR 800 by Claude Code, 3 of 1240 tests"
+  },
+  {
+   "id": "ok_initials_no_number",
+   "want": "pass",
+   "text": "JC to call back tomorrow"
+  },
+  {
+   "id": "dose_after_range_like",
+   "want": "hide",
+   "text": "Mrs Citizen MRN: G4261 2591-7 days",
+   "digits": "42612591",
+   "left": "7"
+  },
+  {
+   "id": "dose_after_dash",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN is 23-86-239 - 5 mg",
+   "digits": "2386239",
+   "left": "5"
+  },
+  {
+   "id": "dose_upper_unit",
+   "want": "keep",
+   "text": "Jane Citizen G123 4567 100 MG",
+   "keep": "100 MG"
+  },
+  {
+   "id": "dose_range_kept",
+   "want": "hide",
+   "text": "Jane Citizen MRN: H474-7695 5-10 mg",
+   "digits": "4747695"
+  },
+  {
+   "id": "labelled_4_2_1",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN G6585-85-1 today",
+   "digits": "6585851"
+  },
+  {
+   "id": "entity_number",
+   "want": "hide",
+   "text": "Jane&nbsp;Citizen (MRN: A9&ndash;483757)",
+   "digits": "483757"
+  },
+  {
+   "id": "date_labelled",
+   "want": "pass",
+   "text": "Jane Citizen: MRN 2026-12-23 was checked"
+  },
+  {
+   "id": "whole_number_kept_1",
+   "want": "hide",
+   "text": "Jane Citizen, G123 4567 Day 3 of admission",
+   "digits": "1234567",
+   "left": "3"
+  },
+  {
+   "id": "whole_number_kept_2",
+   "want": "hide",
+   "text": "Jane Citizen, G123 4567 Dose reduced",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_3",
+   "want": "hide",
+   "text": "Jane Citizen, G123-4567 Tablets given",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_4",
+   "want": "hide",
+   "text": "Jane Citizen, G123 4567\nUnits of blood",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_5",
+   "want": "hide",
+   "text": "Jane Citizen, G 123 4567 Day 3",
+   "digits": "1234567",
+   "left": "3"
+  },
+  {
+   "id": "whole_number_kept_6",
+   "want": "hide",
+   "text": "Jane Citizen, G 1234 567 units",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_7",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234 567 Day 3",
+   "digits": "1234567",
+   "left": "3"
+  },
+  {
+   "id": "whole_number_kept_8",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN G123 456 7 Day 3",
+   "digits": "1234567",
+   "left": "3"
+  },
+  {
+   "id": "whole_number_kept_9",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234 567 Hours: 9-5",
+   "digits": "1234567",
+   "left": "95"
+  },
+  {
+   "id": "whole_number_kept_10",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234 567 - 900 mg lithium",
+   "digits": "1234567",
+   "left": "900"
+  },
+  {
+   "id": "whole_number_kept_11",
+   "want": "hide",
+   "text": "Jane Citizen, G123 456 7",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_12",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN 1234 567 8",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_13",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123456 78",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_14",
+   "want": "hide",
+   "text": "Jane Citizen, umrn: 123456-7",
+   "digits": "1234567"
+  },
+  {
+   "id": "whole_number_kept_15",
+   "want": "hide",
+   "text": "Jane Citizen, G123 4567 100Μg",
+   "digits": "1234567",
+   "left": "100"
+  },
+  {
+   "id": "code_surname",
+   "want": "hide",
+   "text": "Surname: Code, UMRN G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "dose_after_label_1",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234567 5 nocte",
+   "digits": "1234567"
+  },
+  {
+   "id": "dose_after_label_2",
+   "want": "keep",
+   "text": "Jane Citizen, MRN 123 4567 10 mg mane",
+   "keep": "10 mg mane"
+  },
+  {
+   "id": "dose_after_label_3",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN G123 4567 2 tabs bd",
+   "digits": "1234567"
+  },
+  {
+   "id": "dose_after_label_4",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234567 5-10 mg",
+   "digits": "1234567"
+  },
+  {
+   "id": "not_a_number_1",
+   "want": "pass",
+   "text": "Jane Citizen: Na 140 K 4 135 101 today"
+  },
+  {
+   "id": "not_a_number_2",
+   "want": "pass",
+   "text": "Jane Citizen <td>K</td><td>4</td><td>140</td><td>101</td>"
+  },
+  {
+   "id": "not_a_number_3",
+   "want": "pass",
+   "text": "Jane Citizen dx F200\n2019 first admission"
+  },
+  {
+   "id": "not_a_number_4",
+   "want": "pass",
+   "text": "Jane Citizen\nRoom B101\n2026 admission notes"
+  },
+  {
+   "id": "not_a_number_5",
+   "want": "pass",
+   "text": "Jane Citizen Room B101<br>2026 admission"
+  },
+  {
+   "id": "not_a_number_6",
+   "want": "pass",
+   "text": "Jane Citizen owes B1 200 000"
+  },
+  {
+   "id": "vitamin_dose_hidden_as_before",
+   "want": "hide",
+   "text": "Jane Citizen vitamin D 1000 500 mg daily",
+   "digits": "100050"
+  },
+  {
+   "id": "tool_name_hidden_as_before",
+   "want": "hide",
+   "text": "Claude Code wrote UMRN G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "gap_after_letter_then_dash_dose",
+   "want": "hide",
+   "text": "Jane Citizen, G 386-3632 - 5 mg",
+   "digits": "3863632",
+   "left": "5"
+  },
+  {
+   "id": "gap_after_letter_then_dash_dose_2",
+   "want": "hide",
+   "text": "Jane Citizen, G 1234 567 - 900 mg lithium",
+   "digits": "1234567",
+   "left": "900"
+  },
+  {
+   "id": "six_digits_then_amount",
+   "want": "hide",
+   "text": "Jane Citizen, MRN c576914 5 mg",
+   "digits": "576914",
+   "left": "5"
+  },
+  {
+   "id": "last_group_kept_1",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123 456 7 Day 3",
+   "digits": "1234567",
+   "left": "3"
+  },
+  {
+   "id": "last_group_kept_2",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123456 78 Day 3",
+   "digits": "12345678",
+   "left": "3"
+  },
+  {
+   "id": "last_group_kept_3",
+   "want": "hide",
+   "text": "Jane Citizen, umrn: 123456-7 weekly review",
+   "digits": "1234567"
+  },
+  {
+   "id": "last_group_kept_4",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123 456 7 - 900 mg lithium",
+   "digits": "1234567"
+  },
+  {
+   "id": "last_group_kept_5",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 12-34-56-78 units",
+   "digits": "12345678"
+  },
+  {
+   "id": "last_group_kept_6",
+   "want": "hide",
+   "text": "Jane Citizen, G-1234-567-ml",
+   "digits": "1234567"
+  },
+  {
+   "id": "last_group_kept_7",
+   "want": "hide",
+   "text": "Jane Citizen, K-1234 56 7-mcg",
+   "digits": "1234567"
+  },
+  {
+   "id": "last_group_kept_8",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123 456 78 mg",
+   "digits": "12345678",
+   "left": "78"
+  },
+  {
+   "id": "last_group_kept_9",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 1234567 8 Day 3",
+   "digits": "12345678",
+   "left": "3"
+  },
+  {
+   "id": "six_digits_then_dose_range",
+   "want": "hide",
+   "text": "Jane Citizen, MRN 123456 5-10 mg",
+   "digits": "123456"
+  },
+  {
+   "id": "reference_code_1",
+   "want": "pass",
+   "text": "Detecting Dependency Confusion T1195.001"
+  },
+  {
+   "id": "reference_code_2",
+   "want": "pass",
+   "text": "Securing Hosted Workflows T1059/004"
+  },
+  {
+   "id": "reference_code_3",
+   "want": "pass",
+   "text": "Jane Citizen, file M123/2026"
+  },
+  {
+   "id": "hidden_as_before_1",
+   "want": "hide",
+   "text": "Jane Citizen MRN 1234-567-8 L",
+   "digits": "12345678"
+  },
+  {
+   "id": "hidden_as_before_2",
+   "want": "hide",
+   "text": "Jane Citizen, UMRN (G1234567) mg",
+   "digits": "1234567"
+  },
+  {
+   "id": "hidden_as_before_3",
+   "want": "hide",
+   "text": "Jane Citizen [G1234567] ml",
+   "digits": "1234567"
+  },
+  {
+   "id": "bracket_1",
+   "want": "hide",
+   "text": "Jane Citizen UMRN (1234567)",
+   "digits": "1234567"
+  },
+  {
+   "id": "bracket_2",
+   "want": "hide",
+   "text": "Jane Citizen, MRN [1234567] mg po",
+   "digits": "1234567"
+  },
+  {
+   "id": "bracket_3",
+   "want": "hide",
+   "text": "Jane Citizen UMRN: (123 4567) ml",
+   "digits": "1234567"
+  },
+  {
+   "id": "bracket_4",
+   "want": "pass",
+   "text": "UMRN (1234567) seen"
+  },
+  {
+   "id": "bracket_5",
+   "want": "pass",
+   "text": "Jane Citizen, MRN (2026 review)"
+  },
+  {
+   "id": "trim_1",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234 567 8 seen",
+   "digits": "12345678"
+  },
+  {
+   "id": "trim_2",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234567 8 Day 3",
+   "digits": "12345678",
+   "left": "3"
+  },
+  {
+   "id": "trim_3",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234567 8 hrs",
+   "digits": "1234567",
+   "left": "8"
+  },
+  {
+   "id": "trim_4",
+   "want": "hide",
+   "text": "Jane Citizen MRN=123 456 5 hrs",
+   "digits": "123456"
+  },
+  {
+   "id": "trim_5",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234 567 10-5 hrs",
+   "digits": "1234567",
+   "left": "105"
+  },
+  {
+   "id": "trim_6",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234567 5-10 hrs",
+   "digits": "1234567",
+   "left": "510"
+  },
+  {
+   "id": "trim_7",
+   "want": "hide",
+   "text": "Jane Citizen, G123 4567 8 hourly",
+   "digits": "1234567",
+   "left": "8"
+  },
+  {
+   "id": "trim_8",
+   "want": "hide",
+   "text": "Jane Citizen MRN=123456 5 hrs",
+   "digits": "1234565"
+  },
+  {
+   "id": "cells_1",
+   "want": "hide",
+   "text": "<td>Jane</td><td>Citizen</td><td>MRN</td><td>1234567</td>",
+   "digits": "1234567"
+  },
+  {
+   "id": "table_row",
+   "want": "pass",
+   "text": "Jane Citizen <td>M</td><td>1980</td><td>120</td>"
+  },
+  {
+   "id": "freecall_number",
+   "want": "pass",
+   "text": "Jane Citizen hosp. no. 1800 555 123"
+  },
+  {
+   "id": "date_after_label",
+   "want": "pass",
+   "text": "Jane Citizen MRN was 23 12 2026"
+  },
+  {
+   "id": "trim_9",
+   "want": "hide",
+   "text": "Jane Citizen MRN=1234 567 8 - 5 hrs",
+   "digits": "12345678"
+  },
+  {
+   "id": "trim_10",
+   "want": "hide",
+   "text": "Jane Citizen hosp no: 12345 67 hrs",
+   "digits": "1234567"
+  },
+  {
+   "id": "soft_hyphen_in_number",
+   "want": "hide",
+   "text": "Jane Citizen G12­34567",
+   "digits": "1234567"
+  },
+  {
+   "id": "soft_hyphen_in_name",
+   "want": "hide",
+   "text": "Ja­ne Citizen G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "empty_byte_in_number",
+   "want": "hide",
+   "text": "Jane Citizen G12\u000034567",
+   "digits": "1234567"
+  },
+  {
+   "id": "utf16_little_end",
+   "want": "hide",
+   "text": "P\u0000a\u0000t\u0000i\u0000e\u0000n\u0000t\u0000 \u0000J\u0000a\u0000n\u0000e\u0000 \u0000C\u0000i\u0000t\u0000i\u0000z\u0000e\u0000n\u0000 \u0000U\u0000M\u0000R\u0000N\u0000 \u0000G\u00001\u00002\u00003\u00004\u00005\u00006\u00007\u0000 \u0000s\u0000e\u0000e\u0000n\u0000",
+   "digits": "1234567"
+  },
+  {
+   "id": "utf16_big_end",
+   "want": "hide",
+   "text": "\u0000P\u0000a\u0000t\u0000i\u0000e\u0000n\u0000t\u0000 \u0000J\u0000a\u0000n\u0000e\u0000 \u0000C\u0000i\u0000t\u0000i\u0000z\u0000e\u0000n\u0000 \u0000U\u0000M\u0000R\u0000N\u0000 \u0000G\u00001\u00002\u00003\u00004\u00005\u00006\u00007\u0000 \u0000s\u0000e\u0000e\u0000n",
+   "digits": "1234567"
+  },
+  {
+   "id": "utf32_text",
+   "want": "hide",
+   "text": "P\u0000\u0000\u0000a\u0000\u0000\u0000t\u0000\u0000\u0000i\u0000\u0000\u0000e\u0000\u0000\u0000n\u0000\u0000\u0000t\u0000\u0000\u0000 \u0000\u0000\u0000J\u0000\u0000\u0000a\u0000\u0000\u0000n\u0000\u0000\u0000e\u0000\u0000\u0000 \u0000\u0000\u0000C\u0000\u0000\u0000i\u0000\u0000\u0000t\u0000\u0000\u0000i\u0000\u0000\u0000z\u0000\u0000\u0000e\u0000\u0000\u0000n\u0000\u0000\u0000 \u0000\u0000\u0000U\u0000\u0000\u0000M\u0000\u0000\u0000R\u0000\u0000\u0000N\u0000\u0000\u0000 \u0000\u0000\u0000G\u0000\u0000\u00001\u0000\u0000\u00002\u0000\u0000\u00003\u0000\u0000\u00004\u0000\u0000\u00005\u0000\u0000\u00006\u0000\u0000\u00007\u0000\u0000\u0000 \u0000\u0000\u0000s\u0000\u0000\u0000e\u0000\u0000\u0000e\u0000\u0000\u0000n",
+   "digits": "1234567"
+  },
+  {
+   "id": "full_width_number",
+   "want": "hide",
+   "text": "Jane Citizen Ｇ１２３４５６７",
+   "digits": "1234567"
+  },
+  {
+   "id": "utf16_number_alone",
+   "want": "pass",
+   "text": "U\u0000M\u0000R\u0000N\u0000 \u0000G\u00001\u00002\u00003\u00004\u00005\u00006\u00007\u0000 \u0000s\u0000e\u0000e\u0000n\u0000"
+  },
+  {
+   "id": "utf16_name_alone",
+   "want": "pass",
+   "text": "P\u0000a\u0000t\u0000i\u0000e\u0000n\u0000t\u0000 \u0000J\u0000a\u0000n\u0000e\u0000 \u0000C\u0000i\u0000t\u0000i\u0000z\u0000e\u0000n\u0000 \u0000s\u0000e\u0000e\u0000n\u0000"
+  },
+  {
+   "id": "soft_hyphen_words",
+   "want": "pass",
+   "text": "The inter­national re­view is on 23 December 2026"
+  },
+  {
+   "id": "empty_byte_joins_name_and_number",
+   "want": "hide",
+   "text": "Jane&nbsp;Citizen\u0000G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "empty_byte_after_number",
+   "want": "hide",
+   "text": "Jane&nbsp;Citizen G1234567\u0000abc",
+   "digits": "1234567"
+  },
+  {
+   "id": "soft_hyphen_after_number",
+   "want": "hide",
+   "text": "Jane&nbsp;Citizen G1234567­abc",
+   "digits": "1234567"
+  },
+  {
+   "id": "mark_between_label_and_number",
+   "want": "hide",
+   "text": "UMRN﻿1234567 Ja­ne Citizen",
+   "digits": "1234567"
+  },
+  {
+   "id": "two_kinds_of_hidden_character",
+   "want": "hide",
+   "text": "Jane Citizen G12​3­4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "utf16_web_text",
+   "want": "hide",
+   "text": "J\u0000a\u0000n\u0000e\u0000&\u0000n\u0000b\u0000s\u0000p\u0000;\u0000C\u0000i\u0000t\u0000i\u0000z\u0000e\u0000n\u0000 \u0000<\u0000b\u0000>\u0000G\u00001\u00002\u00003\u0000<\u0000/\u0000b\u0000>\u00004\u00005\u00006\u00007",
+   "digits": "1234567"
+  },
+  {
+   "id": "labelled_two_kinds",
+   "want": "hide",
+   "text": "Jane Citizen UMRN 12345﻿6­7",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_1",
+   "want": "hide",
+   "text": "Élodie Müller G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_2",
+   "want": "hide",
+   "text": "Øyvind Åberg G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_3",
+   "want": "hide",
+   "text": "Łukasz Świętek G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_4",
+   "want": "hide",
+   "text": "Jane Özil G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_5",
+   "want": "hide",
+   "text": "Élodie Müller G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_6",
+   "want": "hide",
+   "text": "Élodie Müller G1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_7",
+   "want": "hide",
+   "text": "UMRN 1234567, Élodie Müller",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_8",
+   "want": "hide",
+   "text": "Name: Élodie UMRN 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_web",
+   "want": "hide",
+   "text": "<b>Élodie</b> Müller UMRN 123 4567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_name_alone",
+   "want": "pass",
+   "text": "Élodie Müller seen today"
+  },
+  {
+   "id": "accent_words_no_name",
+   "want": "pass",
+   "text": "noté UMRN 1234567"
+  },
+  {
+   "id": "accent_first_code_1",
+   "want": "hide",
+   "text": "&Eacute;lodie M&uuml;ller UMRN 1234567",
+   "digits": "1234567"
+  },
+  {
+   "id": "accent_first_code_2",
+   "want": "hide",
+   "text": "&#201;lodie M&#252;ller UMRN 1234567",
+   "digits": "1234567"
+  }
+ ],
+ "records": [
+  {
+   "id": "other_field_still_masked",
+   "value": {
+    "patient": "Jane&nbsp;Citizen, UMRN G1234567 seen",
+    "umrn": "8117087"
+   },
+   "gone": [
+    "8117087",
+    "1234567",
+    "Citizen"
+   ]
+  },
+  {
+   "id": "last_digit_group_still_masked",
+   "value": {
+    "title": "Jane&nbsp;Citizen | UMRN is a5-835-176-8 - 10units.",
+    "body": "Jane Citizen Example 4141"
+   },
+   "gone": [
+    "176",
+    "-8"
+   ]
+  },
+  {
+   "id": "split_number_in_its_own_field",
+   "value": {
+    "name": "John Example",
+    "mrn": "748  361  31",
+    "note": "seen"
+   },
+   "gone": [
+    "748",
+    "361",
+    "Example"
+   ]
+  },
+  {
+   "id": "still_refused",
+   "value": {
+    "name": "John Example",
+    "mrn": "748  361  31",
+    "note": "Name: Jane Citizen"
+   },
+   "refused": true
+  },
+  {
+   "id": "number_in_another_field",
+   "value": {
+    "title": "Jane Citizen, UMRN=1234567",
+    "umrn": "G7654321"
+   },
+   "gone": [
+    "1234567",
+    "7654321",
+    "Citizen"
+   ]
+  },
+  {
+   "id": "whole_field_judged_on_original",
+   "value": {
+    "mrn": "Jane Citizen UMRN=1234567 / 9911",
+    "title": "Mary Example",
+    "umrn": "H7654321"
+   },
+   "gone": [
+    "9911",
+    "7654321"
+   ]
+  },
+  {
+   "id": "still_refused_strict",
+   "strict": true,
+   "tier": "store_send",
+   "value": {
+    "urn": "Depot>MRN70056",
+    "text": "EN,Je"
+   },
+   "refused": true
+  },
+  {
+   "id": "name_glued_to_number",
+   "value": {
+    "note": "Ann Lee&shy;b7654321 UMRN 1234567",
+    "patient": "Ann Lee"
+   },
+   "gone": [
+    "7654321",
+    "1234567"
+   ]
+  },
+  {
+   "id": "name_glued_to_number_by_a_tag",
+   "tier": "read",
+   "value": {
+    "note": "Jane Citizen<b>h7654321</b>, MRN 1234567",
+    "name": "Jane Citizen",
+    "umrn": "H7654321"
+   },
+   "gone": [
+    "7654321",
+    "1234567"
+   ]
+  },
+  {
+   "id": "accent_first_in_another_field",
+   "value": {
+    "title": "Élodie Müller",
+    "umrn": "G1234567"
+   },
+   "gone": [
+    "1234567"
+   ]
+  }
+ ]
+}
