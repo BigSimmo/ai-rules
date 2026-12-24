@@ -9,16 +9,21 @@ and carries on.
 2. If the folder still isn't exactly origin/main (another branch, extra commits, unsaved edits), warn, leave it alone and
    sync from a temporary clean copy of origin/main instead.
 3. If GitHub can't be reached, warn and use the newest origin/main this folder already has.
-4. If even a clean copy can't be made (a full disk, say), warn and leave every agent on the rules it already has.
+4. If even a clean copy can't be made (a full disk, say), or `origin` isn't BigSimmo/ai-rules, warn and leave every agent
+   on the rules it already has.
 """
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 REF = 'refs/remotes/origin/main'
+# The one place shared rules may come from. Tests replace this line in their own copy; there is no setting to change it.
+ORIGIN = r'(https://([^/@]+@)?|ssh://git@|git@)github\.com[:/]BigSimmo/ai-rules(\.git)?/?'
 
 
 def git(root, *args):
@@ -39,10 +44,31 @@ def warn(text):
     print(f'WARNING          {text}', flush=True)
 
 
+def fetch(root):
+    for attempt in range(4):
+        done = git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/main:{REF}')
+        if done.returncode == 0:
+            return
+        if 'lock' not in done.stderr:
+            break
+        time.sleep(1 + attempt)  # another sync is updating the same record
+    warn('could not fetch from GitHub, so these may not be the newest rules')
+
+
+def unsaved(root):
+    """Unsaved edits, including files Git was told to stop checking. None when Git can't say."""
+    status = git(root, 'status', '--porcelain', '--untracked-files=no')  # the same test sync_delivery.py applies
+    flags = git(root, 'ls-files', '-v')
+    if status.returncode or flags.returncode:
+        return None
+    hidden = [f'?? {line[2:]} (hidden from Git)' for line in flags.stdout.splitlines()
+              if line[:1] == 'S' or line[:1].islower()]
+    return status.stdout.splitlines() + hidden
+
+
 def update(root):
     """Return (tip, current): the newest origin/main known, and whether the folder is exactly that with no edits."""
-    if git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/main:{REF}').returncode:
-        warn('could not fetch from GitHub, so these may not be the newest rules')
+    fetch(root)
     tip = out(root, 'rev-parse', '--verify', REF)
     if tip and out(root, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main' and out(root, 'rev-parse', 'HEAD') != tip:
         before = out(root, 'rev-parse', '--short', 'HEAD')
@@ -50,9 +76,7 @@ def update(root):
         git(root, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--quiet', tip)
         if out(root, 'rev-parse', 'HEAD') == tip:
             print(f'updated          rules folder {before} -> {tip[:8]}', flush=True)
-    status = git(root, 'status', '--porcelain', '--untracked-files=no')  # the same test sync_delivery.py applies
-    clean = status.returncode == 0 and not status.stdout.strip()
-    return tip, bool(tip) and clean and out(root, 'rev-parse', 'HEAD') == tip
+    return tip, bool(tip) and unsaved(root) == [] and out(root, 'rev-parse', 'HEAD') == tip
 
 
 def deliver(source, scope, tip, root):
@@ -68,18 +92,19 @@ def deliver(source, scope, tip, root):
     return code
 
 
-def nothing_delivered():
-    warn('could not make a clean copy of origin/main either, so nothing was delivered. '
-         'Every agent keeps the rules it already has.')
+def nothing_delivered(why='could not make a clean copy of origin/main either'):
+    warn(f'{why}, so nothing was delivered. Every agent keeps the rules it already has.')
     return 1  # sync.sh's code for "copies may differ": finished, but never reported as a delivery
 
 
 def main(root, scope):
+    if not re.fullmatch(ORIGIN, out(root, 'remote', 'get-url', 'origin'), re.IGNORECASE):
+        return nothing_delivered('this folder is not linked to BigSimmo/ai-rules on GitHub')
     tip, current = update(root)
     if current:
         return deliver(root, scope, tip, root)
     warn(f'{root} could not be brought up to date (another branch, extra commits or unsaved edits). It was left alone.')
-    for line in out(root, 'status', '--short', '--untracked-files=no').splitlines()[:20]:
+    for line in (unsaved(root) or [])[:20]:
         warn(f'  unsaved edit: {line}')
     try:
         holder = Path(tempfile.mkdtemp(prefix='rules-sync-'))

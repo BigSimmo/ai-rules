@@ -321,7 +321,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "76d3d669eea829e1ad8759011b2f65e9dad1a48966cc77e8aa48c8ba36139a20"
+      "sha256": "a9cef958da256171ef8e12a9da906dc08070df97703c1346d53342f8b0d8e4aa"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -576,7 +576,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "b33868e9ce93a049b71ad21c188b3b50a4146671df6986a0743c07ff01a4d821"
+      "sha256": "79f8335b4bdd9d9c8f3e02c49920bb2146f4325d1e30425b07f695f30750ace5"
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
@@ -653,7 +653,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/sync_source.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "ab8592dd799a6c3348ad665ceb17b0b956b8d95f9f3faf0a7b4d474f8a840d93"
+      "sha256": "661f17fb236142d82d1dfcbda41326a0a91ba703f88490657f57e9410540d031"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-sync-delivery.py",
@@ -1512,12 +1512,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T13:12:24Z",
+    "utc": "2026-12-24T13:18:03Z",
     "reviewed": "24 Dec audit item 27, Josh approved 20:57 AWST (Claude); outside review recorded on the PR",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/sync_delivery.py: 7d9f4d829783 -> f49a66bf8e23",
-      "C:/Users/joshs/ai-rules/sync_source.py: ed55e7488da3 -> ab8592dd799a",
-      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: 6d432b09ea63 -> c9bbfde4ee43"
+      "C:\\Users\\joshs\\ai-rules\\README.md: 76d3d669eea8 -> a9cef958da25",
+      "C:/Users/joshs/ai-rules/test-subagent-sync.py: b33868e9ce93 -> 79f8335b4bdd",
+      "C:/Users/joshs/ai-rules/sync_source.py: ab8592dd799a -> 661f17fb2361"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

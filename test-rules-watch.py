@@ -36,6 +36,11 @@ class RulesWatch(unittest.TestCase):
             destination = self.repo / script
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / script, destination)
+        # The published source here is a local folder, so this copy of the script expects that instead of GitHub.
+        script = (self.repo / 'sync_source.py').read_text(encoding='utf-8')
+        self.assertEqual(script.count("\nORIGIN = r'"), 1)
+        (self.repo / 'sync_source.py').write_text(
+            script.replace("\nORIGIN = r'", "\nORIGIN = r'.*(upstream|missing)\\.git|"), encoding='utf-8')
         (self.repo / 'shared-feature-deploy.py').write_text("print('Applied supermemory-hook: 0 file(s) written.')\n", encoding='utf-8')
 
         target = '.codex/AGENTS.md'
@@ -49,6 +54,9 @@ class RulesWatch(unittest.TestCase):
         )
         (self.repo / 'allocation.md').write_bytes(b'Existing allocation.\n')
         self.git('init', '-q', '-b', 'main')
+        # The real repository's .gitattributes says '* -text'; without it, Windows Git changes line endings here.
+        (self.repo / '.git/info').mkdir(exist_ok=True)
+        (self.repo / '.git/info/attributes').write_text('* -text\n', encoding='utf-8')
         self.git('add', 'allocation.md', 'sync-contract.json', 'shared-feature-deploy.py', *scripts)
         self.commit_source('Initial fixture rules.')
         self.merge_source('published-first', OLDER)
@@ -472,6 +480,56 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('nothing was delivered', result.stdout)
         self.assertNotIn('Traceback', result.stderr)
+
+    def test_sync_from_another_repository_warns_and_delivers_nothing(self):
+        other = self.tmp / 'other.git'
+        self.git('clone', '-q', '--bare', str(self.repo), str(other))
+        self.git('remote', 'set-url', 'origin', str(other))
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('not linked to BigSimmo/ai-rules', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+
+    def test_only_the_real_github_address_is_accepted(self):
+        import re
+        from sync_source import ORIGIN
+        for good in ('https://github.com/BigSimmo/ai-rules', 'https://github.com/bigsimmo/ai-rules.git',
+                     'https://someone@github.com/BigSimmo/ai-rules.git', 'git@github.com:BigSimmo/ai-rules.git',
+                     'ssh://git@github.com/BigSimmo/ai-rules.git'):
+            self.assertTrue(re.fullmatch(ORIGIN, good, re.IGNORECASE), good)
+        for bad in ('', 'https://github.com/other/ai-rules', 'https://github.com/BigSimmo/ai-rules-copy',
+                    'https://github.com.example.invalid/BigSimmo/ai-rules', 'C:/copies/BigSimmo/ai-rules',
+                    'https://example.invalid/@github.com/BigSimmo/ai-rules', 'http://github.com/BigSimmo/ai-rules'):
+            self.assertFalse(re.fullmatch(ORIGIN, bad, re.IGNORECASE), bad)
+
+    def test_edits_hidden_from_git_never_reach_an_agent(self):
+        for flag in ('--skip-worktree', '--assume-unchanged'):
+            with self.subTest(flag=flag):
+                self.git('update-index', flag, 'core.md')
+                (self.repo / 'core.md').write_bytes(b'Hidden draft.\n')
+                self.replace_block(CORE, OLDER)
+                result = self.full_sync()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('hidden from Git', result.stdout)
+                self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+                self.assertEqual((self.repo / 'core.md').read_bytes(), b'Hidden draft.\n')
+                self.git('update-index', flag.replace('--', '--no-', 1), 'core.md')
+
+    def test_a_busy_fetch_is_retried(self):
+        busy = self.repo / '.git/refs/remotes/origin/main.lock'
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        busy.parent.mkdir(parents=True, exist_ok=True)
+        busy.write_text('', encoding='utf-8')
+        import threading
+        timer = threading.Timer(1.5, busy.unlink)
+        timer.start()
+        self.addCleanup(timer.join)
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('could not fetch', result.stdout)
 
     def test_alignment_reports_a_warned_sync_as_amber(self):
         (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')
