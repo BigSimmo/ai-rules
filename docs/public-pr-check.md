@@ -1,12 +1,12 @@
 # Public PR content check
 
 `Public PR check` is a standalone GitHub Actions workflow for pull requests to
-`main`. Its job/check name is `public-pr-content`. It runs on open, reopen,
+`main`. It only warns: it never blocks a pull request. Its job/check name is `public-pr-content`. It runs on open, reopen,
 update and edit without path filters. It uses read-only repository access and
 no repository secrets, caches, artifacts, or PR comments. The pinned checkout
 materializes only the base SHA. The checker anonymously fetches the numbered PR
-head from the base repository, verifies the event head SHA (a moved ref blocks
-that run), and reads Git objects without checking out or running contributor
+head from the base repository, verifies the event head SHA (a moved ref ends
+that run with a warning), and reads Git objects without checking out or running contributor
 code. Both the scanner and patient policy come from the trusted base.
 
 ## Scope and limits
@@ -14,7 +14,7 @@ code. Both the scanner and patient policy come from the trusted base.
 - Scans the net changes from the Git merge base to the PR head: proposed paths,
   all content of new files, and only the ADDED lines of edited files, so
   pre-existing content (for example loopback IPs or private host names already
-  on `main`) cannot block a PR. A rename scans its destination as a new file.
+  on `main`) cannot cause a warning. A rename scans its destination as a new file.
   Pure deletions and unchanged files are not scanned.
 - Synthetic test fixtures are exempt from content checks: files under
   `fixtures/`, `tests/`, `test/` or `__tests__/` directories, and files whose
@@ -25,10 +25,10 @@ code. Both the scanner and patient policy come from the trusted base.
   and URL user information; non-global IP literals and common internal host
   conventions; and findings from the existing patient store/send filter. It
   does not query providers or DNS, and only the fixture paths above are exempt from content checks.
-- Blocks changed symlinks, submodules, common opaque file types, LFS pointers,
+- Reports changed symlinks, submodules, common opaque file types, LFS pointers,
   embedded base64 data URLs, undecodable or binary-looking content, and size
   limits (1 MiB per file, 16 MiB in aggregate, 1,000 changed entries). Failed
-  Git operations or an unavailable patient policy also block. Submit genuinely
+  Git operations or an unavailable patient policy are reported as incomplete. Submit genuinely
   public, reviewable text instead of moving an opaque payload to another suffix.
 - Prints only a result and fixed categories, never matched values, paths, line
   text, or Git errors from the scan. Diagnose in an authorized local checkout
@@ -53,24 +53,12 @@ python -IB scripts/public_pr_check.py "$(git rev-parse origin/main)" "$(git rev-
 
 The second command reads committed Git objects, not staged or unstaged files.
 Run it only using a trusted scanner and policy. Exit `0` means no finding,
-`1` means blocked by a category, and `2` means incomplete (also blocking).
+`1` means a category was found, and `2` means incomplete.
 
-Josh alone authorizes rollout and ruleset edits. Once the reviewed workflow is
-on `main`, verify on synthetic same-repository and fork PRs that the exact
-`public-pr-content` job passes clean input, blocks a synthetic test case, and
-updates on a new head. Confirm GitHub evaluates the result on the PR revision
-used for required checks. The introducing PR is not evidence of hosted
-execution of the new workflow. In **Settings → Rules → Rulesets**, edit the
-ruleset targeting `main`, enable **Require status checks to pass**, and add the
-observed `public-pr-content` check with **GitHub Actions** as its source. Verify
-that the failed (or absent) result blocks merge. Protect edits to the workflow,
-checker and patient policy through trusted review and do not reuse its job name
-in another workflow: a name and app alone do not bind a particular workflow.
-If available and needed for that stronger guarantee, require the trusted
-workflow by identity in an organization ruleset. This version is PR-only;
-do not enable it for a merge queue without corresponding `merge_group` support.
+The workflow is a warning only and must not be made a required check. It always finishes green and adds a
+warning to the run when the checker finds something or cannot finish. Host names found on their own raise no
+warning, because `public-content.yml` already covers them. It uses `pull_request`, because GitHub blocks
+`pull_request_target` on public repositories by default. A pull request can therefore change this workflow file for
+its own run, but the scanner and policy still come from the base commit and there are no secrets to reach.
 
-Undo: Josh removes only `public-pr-content` from required checks first (leave
-other requirements intact), verifies PRs are no longer waiting for it, then
-reverts the introducing commit through normal review if the workflow should
-stop running. Before rollout, simply revert the local commit if not wanted.
+Undo: revert the commit that introduced the behaviour through normal review.
