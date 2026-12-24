@@ -11,38 +11,63 @@ and carries on.
 3. If GitHub can't be reached, warn and use the origin/main this script last fetched itself.
 4. If even a clean copy can't be made (a full disk, say), `origin` isn't BigSimmo/ai-rules, or GitHub can't be reached and
    origin/main didn't come from this script, warn and leave every agent on the rules it already has.
-5. To freeze everything (during a trial, say), put a file called RULES-HOLD.txt in this folder with the reason on its first
-   line. The sync then says so and changes nothing. Delete the file to carry on.
+5. To freeze everything (during a trial, say), put a file called RULES-HOLD.txt in the main rules folder with the reason on
+   its first line. Every sync, from any worktree, then says so and changes nothing. Delete the file to carry on.
+   sync_delivery.py looks for it too (on_hold), so running that directly is no way past it.
 """
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
+from sync_delivery import on_hold
+
 REF = 'refs/remotes/origin/main'
 CHECKED = 'refs/rules-sync/main'  # the origin/main this script last fetched, after checking the address
-HOLD = 'RULES-HOLD.txt'
+LIMIT = 180  # seconds for one Git command
 # The one place shared rules may come from. Tests replace this line in their own copy; there is no setting to change it.
 ORIGIN = r'(https://([^/@?#\\\s]+@)?|ssh://git@|git@)github\.com[:/]BigSimmo/ai-rules(\.git)?/?'
+
+
+def limited(command, env=None, limit=None):
+    """Run a command within a time limit, ending everything it started when the limit is reached."""
+    windows = os.name == 'nt'
+    # Files, not pipes: on Windows a program Git started can keep a pipe open, and the time limit would then never end.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env,
+                                 start_new_session=not windows)
+        try:
+            code = child.wait(limit or LIMIT)
+        except BaseException:
+            if windows:
+                subprocess.run(['taskkill', '/T', '/F', '/PID', str(child.pid)], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            else:
+                os.killpg(child.pid, signal.SIGKILL)
+            child.kill()
+            child.wait(30)
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(command, code, *(
+            stream.read().decode('utf-8', 'replace').replace('\r\n', '\n') for stream in (stdout, stderr)))
 
 
 def git(root, *args):
     command = ['git', '-C', str(root), *args]
     try:
-        # Files, not pipes: on Windows a program Git started can keep a pipe open, and the time limit would then never end.
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=180,
-                                  env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}).returncode
-            stdout.seek(0)
-            stderr.seek(0)
-            return subprocess.CompletedProcess(command, code, *(
-                stream.read().decode('utf-8', 'replace').replace('\r\n', '\n') for stream in (stdout, stderr)))
+        return limited(command, {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'})
     except (OSError, subprocess.SubprocessError) as error:
         return subprocess.CompletedProcess(command, 1, '', str(error))
+
+
+def held(root):
+    return on_hold(root, Path(os.environ.get('HOME', Path.home())))
 
 
 def out(root, *args):
@@ -83,7 +108,7 @@ def update(root):
     if not fetch(root):
         return '', False
     tip = out(root, 'rev-parse', '--verify', REF)
-    if tip and out(root, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main' and out(root, 'rev-parse', 'HEAD') != tip:
+    if tip and out(root, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main' and out(root, 'rev-parse', 'HEAD') != tip and not held(root):
         before = out(root, 'rev-parse', '--short', 'HEAD')
         # Both options override Git settings that could otherwise replace an ignored file or rewrite an unsaved edit.
         git(root, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--quiet', tip)
@@ -100,6 +125,10 @@ def deliver(source, scope, tip, root):
     # The Antigravity/Gemini CLI and Grok CLI hook copies, only after the main sync succeeded, so a failed sync never
     # leaves a half-applied install.
     if scope == 'all' and code == 0:
+        reason = held(root)
+        if reason:
+            warn(f'rules updates are {reason}. The rules were delivered before the hold; the hook copies were not.')
+            return 1
         code = subprocess.run([sys.executable, str(source / 'shared-feature-deploy.py'), '--repo-root', str(source),
                                '--feature', 'supermemory-hook', '--apply'], env=env).returncode
     return code
@@ -111,16 +140,15 @@ def nothing_delivered(why='could not make a clean copy of origin/main either'):
 
 
 def main(root, scope):
-    hold = root / HOLD
-    if hold.exists():
-        try:
-            reason = hold.read_text(encoding='utf-8-sig', errors='replace').strip().splitlines()[:1]
-        except OSError:
-            reason = []
-        return nothing_delivered(f'rules updates are on hold ({(reason or ["no reason given"])[0][:200]}); delete {HOLD} to carry on')
+    reason = held(root)
+    if reason:
+        return nothing_delivered(f'rules updates are {reason}')
     if not re.fullmatch(ORIGIN, out(root, 'remote', 'get-url', 'origin'), re.IGNORECASE):
         return nothing_delivered('this folder is not linked to BigSimmo/ai-rules on GitHub')
     tip, current = update(root)
+    reason = held(root)  # again: the fetch can take minutes
+    if reason:
+        return nothing_delivered(f'rules updates are {reason}')
     if current:
         return deliver(root, scope, tip, root)
     if not tip:

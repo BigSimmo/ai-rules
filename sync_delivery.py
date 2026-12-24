@@ -406,8 +406,40 @@ def require_current_source(root):
     return head.decode('ascii')
 
 
+def on_hold(root,home):
+    """Why rules updates are frozen, or '' when they are not. Every live delivery asks this, whichever script started it.
+
+    A hold is any entry whose name starts with RULES-HOLD (so RULES-HOLD.txt.txt and broken links count) in this folder,
+    in the main folder this one is a worktree of, in the folder a sync was started from, or in ~/ai-rules.
+    """
+    folders=[root,home/'ai-rules']
+    if os.environ.get('RULES_DELIVERY_STATE'): folders.append(Path(os.environ['RULES_DELIVERY_STATE']).parent)
+    try:
+        listed=subprocess.run(['git','-C',str(root),'worktree','list','--porcelain'],stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30).stdout.decode('utf-8','replace')
+        if listed.startswith('worktree '): folders.append(Path(listed.splitlines()[0].removeprefix('worktree ')))
+    except (OSError,subprocess.SubprocessError): pass  # not a Git folder, or Git is unavailable
+    for folder in folders:
+        try: names=[name for name in os.listdir(folder) if name.lower().startswith('rules-hold')]
+        except (FileNotFoundError,NotADirectoryError): continue
+        except OSError: return f'on hold: {folder} could not be checked for a hold file'
+        for name in sorted(names):
+            try: reason=(folder/name).read_text(encoding='utf-8-sig',errors='replace').strip().splitlines()[:1]
+            except OSError: reason=[]
+            return f'on hold ({(reason or ["no reason given"])[0][:200]}); delete {folder/name} to carry on'
+    return ''
+
+
+def refuse_hold(root,home):
+    reason=on_hold(root,home)
+    if reason: print(f'WARNING          rules updates are {reason}. Nothing was delivered.',flush=True)
+    return bool(reason)
+
+
 def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
+    live=not (check or sandbox or scope=='local')
+    if live and refuse_hold(root,home): return 1
     def execute(revision=None):
         watcher=None
         managed=None
@@ -431,6 +463,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
         if check: return int(bool(any(old!=data for _,old,data in items) or conflicts))
         if watcher is not None and rule_conflicts:
             capture_agent_edits(watcher,root,home,sources,rule_conflicts)
+        if live and refuse_hold(root,home): return 1  # added while this was being planned
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:

@@ -147,7 +147,10 @@ def skills(runner, fix, now):
     if code == 0:
         return area('skills', 'green', 'every installed skill copy equals the repository (absent copies skipped)', 'sync_delivery.py --scope skills', now)
     if fix:
-        runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills'])
+        _, repair = runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills'])
+        held = next((l for l in repair.splitlines() if l.startswith('WARNING ') and 'on hold' in l), '')
+        if held:
+            return area('skills', 'amber', held.removeprefix('WARNING').strip(), 'sync_delivery.py --scope skills', now)
         code2, out2 = runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills', '--check'])
         if code2 == 0:
             return area('skills', 'green', 'skill drift regenerated from the repository', 'sync_delivery.py --scope skills', now)

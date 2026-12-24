@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sync_delivery import lock, marker, span
+from sync_delivery import lock, marker, sha, span
 
 
 ROOT = Path(__file__).resolve().parent
@@ -525,6 +525,116 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         hold.unlink()
         self.assertEqual(self.full_sync().returncode, 0)
         self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_a_hold_stops_every_route_that_delivers(self):
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        (self.repo / 'RULES-HOLD.txt').write_text('Trial\n', encoding='utf-8')
+        for script, args in (('sync_delivery.py', ('--scope', 'all')), ('sync_delivery.py', ('--scope', 'skills')),
+                             ('sync_delivery.py', ('--scope', 'codex-subagents')), ('rules-watch.py', ())):
+            with self.subTest(script=script, args=args):
+                result = self.run_cli(script, *args)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.client.read_bytes(), before)
+                if script == 'sync_delivery.py':
+                    self.assertIn('on hold (Trial)', result.stdout)
+        self.assertNotIn('on hold', self.run_cli('sync_delivery.py', '--scope', 'all', '--check').stdout)
+
+    def test_alignment_fix_leaves_skills_alone_during_a_hold(self):
+        skill = self.repo / 'skills/fixture/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        installed = self.home / '.claude/skills/fixture/SKILL.md'
+        installed.parent.mkdir(parents=True)
+        skill.write_bytes(b'new\n')
+        installed.write_bytes(b'old\n')
+        (self.repo / 'skills-contract.json').write_text(json.dumps({'version': 1, 'skills': [{
+            'name': 'fixture', 'source': 'skills/fixture/SKILL.md', 'targets': ['.claude/skills/fixture/SKILL.md'],
+            'known_previous_sha256': [sha(b'old\n')]}]}), encoding='utf-8')
+        self.git('add', 'skills', 'skills-contract.json')
+        self.git('commit', '-qm', 'Add a fixture skill')
+        self.publish_fixture_tip()
+        hold = self.repo / 'RULES-HOLD.txt'
+        hold.write_text('Trial\n', encoding='utf-8')
+        _, areas = self.alignment_fix()
+        self.assertEqual(installed.read_bytes(), b'old\n')
+        self.assertEqual(areas['skills']['state'], 'amber', areas['skills'])
+        self.assertIn('on hold', areas['skills']['line'])
+        hold.unlink()
+        self.alignment_fix()
+        self.assertEqual(installed.read_bytes(), b'new\n')
+
+    def test_a_hold_in_the_main_or_home_folder_stops_every_worktree(self):
+        other = self.tmp / 'other-worktree'
+        self.git('worktree', 'add', '-q', '--detach', str(other), 'HEAD')
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        home_copy = self.home / 'ai-rules'
+        home_copy.mkdir()
+        for hold in (self.repo / 'RULES-HOLD.txt', self.repo / 'rules-hold.txt.txt', home_copy / 'RULES-HOLD.txt'):
+            with self.subTest(hold=hold.name, folder=hold.parent.name):
+                hold.write_text('Trial\n', encoding='utf-8')
+                for command in ([BASH, str(other / 'sync.sh')],
+                                [sys.executable, '-B', str(other / 'sync_delivery.py'), '--scope', 'all']):
+                    result = subprocess.run(command, cwd=other, env=self.env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn('on hold (Trial)', result.stdout)
+                    self.assertEqual(self.client.read_bytes(), before)
+                hold.unlink()
+
+    @unittest.skipIf(os.name == 'nt', 'making links needs extra rights on Windows')
+    def test_a_broken_link_still_counts_as_a_hold(self):
+        (self.repo / 'RULES-HOLD.txt').symlink_to(self.tmp / 'gone')
+        self.assertIn('on hold (no reason given)', self.sync().stdout)
+
+    def test_a_hold_added_while_a_sync_runs_is_obeyed(self):
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        stale = self.git('rev-parse', 'HEAD')
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        hold = self.repo / 'RULES-HOLD.txt'
+        during_fetch = ("import sync_source as s; from pathlib import Path\nreal = s.fetch\n"
+                        "def fetch(root):\n    done = real(root)\n    (root / 'RULES-HOLD.txt').write_text('Late')\n    return done\n"
+                        "s.fetch = fetch\nraise SystemExit(s.main(Path.cwd(), 'all'))")
+        during_plan = ("import sync_delivery as d, os; from pathlib import Path\nreal = d.plan\n"
+                       "def plan(root, *a, **k):\n    done = real(root, *a, **k)\n    (root / 'RULES-HOLD.txt').write_text('Late')\n    return done\n"
+                       "d.plan = plan\nraise SystemExit(d.run(Path.cwd(), Path(os.environ['HOME']), 'all'))")
+        for code in (during_fetch, during_plan):
+            with self.subTest(code=code[:30]):
+                result = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.repo, env=self.env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('on hold (Late)', result.stdout)
+                self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
+                self.assertEqual(self.client.read_bytes(), before)
+                hold.unlink()
+
+    def test_a_hold_added_after_delivery_stops_the_hook_copies(self):
+        (self.repo / 'shared-feature-deploy.py').write_text("print('HOOKS WRITTEN')\n", encoding='utf-8')
+        code = ("import subprocess, sync_source as s; from pathlib import Path\nreal = subprocess.run\n"
+                "def run(cmd, *a, **k):\n    done = real(cmd, *a, **k)\n"
+                "    if 'sync_delivery.py' in str(cmd): Path('RULES-HOLD.txt').write_text('Late')\n    return done\n"
+                "subprocess.run = run\nroot = Path.cwd()\n"
+                "raise SystemExit(s.deliver(root, 'all', s.out(root, 'rev-parse', 'HEAD'), root))")
+        self.git('add', 'shared-feature-deploy.py')
+        self.git('commit', '-qm', 'Fixture hook step')
+        self.publish_fixture_tip()
+        result = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('the hook copies were not', result.stdout)
+        self.assertNotIn('HOOKS WRITTEN', result.stdout)
+
+    def test_a_command_over_its_time_limit_leaves_nothing_running(self):
+        import time
+        from sync_source import limited
+        late = self.tmp / 'late.txt'
+        child = f"import time; time.sleep(4); open({str(late)!r}, 'w').close()"
+        parent = f'import subprocess, sys; subprocess.run([sys.executable, "-c", {child!r}])'
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            limited([sys.executable, '-c', parent], limit=2)
+        self.assertLess(time.monotonic() - start, 4)
+        time.sleep(4)
+        self.assertFalse(late.exists(), 'the program it started was still running')
 
     def test_a_folder_that_did_update_is_not_called_left_behind(self):
         (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')

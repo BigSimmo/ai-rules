@@ -11,7 +11,7 @@ run-turbo-boost-hidden.vbs
 implementation/sync-fixtures/
 skills-delivery-state.json
 # Present only while rules updates are frozen (sync_source.py)
-/RULES-HOLD.txt
+/RULES-HOLD*
 
 # Local skill harvest staging
 /skills/_candidates/
