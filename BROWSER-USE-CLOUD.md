@@ -39,7 +39,7 @@ The legacy Browser Use window launcher is retired. It omitted the required netwo
 
 ## Safe start settings (every start)
 
-Browser Use's own defaults do not match these rules, so every start sets the fields below explicitly:
+Browser Use's own defaults do not match these rules, so runners set the fields below where they support them (a field not sent takes the service default):
 `bu-session start`, `start_remote_daemon(...)`, `POST /api/v4/browsers`, a V4 run's `browserSettings`, or
 a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 
@@ -50,7 +50,7 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | `timeout` | 60 minutes (up to 240), charged when the browser starts and refunded only for time left when it is stopped | the shortest that fits the job: 15 minutes unless the task needs longer, and above 60 only with the reason in the report | A browser an agent forgets keeps running, and billing, until its timer ends. |
 | `metadata` | none | `{"agent": "<agent name>", "task": "<a few plain words>"}` | Josh sees in the dashboard which agent started each browser and why, so he can stop the right one. The task words never carry a name, patient or clinical detail, or WA Health material. |
 | `enableRecording` | `false` | leave `false` | A recording of a signed-in page is a copy of what was on screen. |
-| `allowResizing` | `false` | `true` only when Josh wants the phone view | Resizing makes the browser easier for sites to spot as automated. |
+| `allowResizing` | `false` | `bu-session start` sends `true` for the phone view; otherwise leave it | Resizing makes the browser easier for sites to spot as automated. |
 | `networkPolicyId` | none | `sensitive-site-block` (live, enforced by default in `bu_session.py` and `bu_mcp_wrapper.py`; `--no-network-policy` refused) | Verified 23 Dec 2026 via read-only Browser Use API: `sensitive-site-block` (version 2, `defaultAction: allow`, 40 blocked domains, 0 allow exceptions) contains all 27 `JOSA-438` approved domains including `icloud.com` (public health info sites such as TGA/PBS/Healthdirect are not blocked). A separate unused `josh-hard-lines-blocklist` policy (24 domains) exists from `bu_v4_extras.py` and is missing 8 of the 27 approved domains; tracked separately in `agent-estate`. |
 
 If a client cannot set a required field, report what is missing. Do not start a browser without the approved profile, network policy and proxy.

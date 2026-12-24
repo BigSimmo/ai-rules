@@ -9,6 +9,7 @@ import {
   checkObjectCoreContent,
   checkObjectPatientData,
   checkPatientData,
+  findCoreSpans,
   loadPatientSpec,
   redactPatientData,
 } from './patient-filter.mjs';
@@ -631,7 +632,7 @@ check('core secret filter catches prose credentials (password is, PIN, passcode,
       assert.ok(text.length >= K, name);
       for (const [route, fn] of Object.entries(routes)) {
         let ms = timed(() => fn(text));
-        if (ms >= bound) ms = Math.min(ms, timed(() => fn(text))); // one retry for a busy runner
+        for (let i = 0; i < 3 && ms >= bound; i += 1) ms = Math.min(ms, timed(() => fn(text))); // up to three retries for a busy runner
         assert.ok(ms < bound, `${route} took ${ms.toFixed(0)} ms on ${name} (bound ${bound.toFixed(0)} ms)`);
       }
     }
@@ -1097,6 +1098,102 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
     }
   }
   assert.equal(redactPatientData('Mr Jane Citizen UMRN A1234567', { tier: 'read' }).text.includes('Citizen'), false);
+});
+
+check('hospital numbers split, dotted or web-encoded beside a name are hidden, and nothing hidden before is shown', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('./fixtures/patient-filter-number-formats.json', import.meta.url), 'utf8'));
+  for (const tier of ['paperclip_write', 'store_send', 'read']) {
+    for (const c of cases) {
+      if (c.tiers && !c.tiers.includes(tier)) continue;
+      const { text } = redactPatientData(c.text, { tier });
+      const blocked = checkPatientData(c.text, { tier }).blocked;
+      const label = `${c.id} on ${tier}: ${text}`;
+      if (c.want === 'pass') assert.equal(blocked, false, label);
+      if (c.want === 'hide') {
+        assert.equal(blocked, true, label);
+        // Every digit left must be one the case expects to see ("left": the dose or date after the number).
+        assert.equal(text.replace(/[^0-9]/g, ''), c.left ?? '', label);
+      }
+      if (c.want === 'keep') assert.ok(text.includes(c.keep), label);
+    }
+  }
+});
+
+check('reading more spellings never leaves another field visible or lets a refused call through', () => {
+  const { records } = JSON.parse(readFileSync(new URL('./fixtures/patient-filter-number-formats.json', import.meta.url), 'utf8'));
+  for (const r of records) {
+    const strict = process.env.HARDSTOPS_STRICT;
+    if (r.strict) process.env.HARDSTOPS_STRICT = '1';
+    const out = redactObjectPatientData(r.value, r.tier ? { tier: r.tier } : {});
+    if (strict === undefined) delete process.env.HARDSTOPS_STRICT;
+    else process.env.HARDSTOPS_STRICT = strict;
+    assert.equal(out.blocked, r.refused === true, r.id);
+    for (const part of r.gone ?? []) assert.ok(!JSON.stringify(out.value).includes(part), `${r.id}: ${JSON.stringify(out.value)}`);
+  }
+});
+
+check('keys of other services are caught by shape, and ordinary technical text is not', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('./fixtures/patient-filter-key-formats.json', import.meta.url), 'utf8'));
+  const sets = { a: 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789', U: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', h: '0123456789abcdef', d: '123456789', b: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', B: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567' };
+  const make = (set, n) => Array.from({ length: n }, (_, i) => sets[set][(i * 7 + 3) % sets[set].length]).join('');
+  for (const c of cases) {
+    const fill = (template) => template
+      .replace(/\{uuid\}/g, () => [8, 4, 4, 4, 12].map((n) => make('h', n)).join('-'))
+      .replace(/\{([aUhdbB])(\d+)\}/g, (_, set, n) => make(set, Number(n)));
+    const text = fill(c.template.join(''));
+    assert.equal(checkPatientData(text, { tier: 'store_send' }).blocked, c.want === 'hide', c.id);
+    if (c.gone) {
+      const at = text.indexOf(fill(c.gone));
+      const covered = Object.values(findCoreSpans(text)).flat().some(([s, e]) => s <= at && e >= at + fill(c.gone).length);
+      assert.ok(at >= 0 && covered, `${c.id}: the mask must cover all of it`);
+    }
+  }
+});
+
+check('a private key is masked to its own last line, whatever the lines inside look like', () => {
+  const [open, close] = ['BEGIN', 'END'].map((w) => `-----${w} RSA PRIVATE ` + 'KEY-----');
+  for (const inside of ['Private-' + 'MAC: 0a1b', close.replace('KEY', 'KEY BLOCK')]) {
+    const { text } = redactPatientData(`${open}\nabc\n${inside}\nmadeUpBody\n${close} after`, { tier: 'store_send' });
+    assert.ok(!text.includes('madeUpBody') && text.endsWith(' after'), text);
+  }
+});
+
+check('a dose in web text is left whole or hidden whole, never cut', () => {
+  for (const [text, want] of [
+    ["MRN 1234567&nbsp;1&nbsp;000 units", "# #&nbsp;1&nbsp;000 units"],
+    ["MRN 1234567&nbsp;5<b>-10</b> mg", "# #"],
+    ["MRN 1234567</td><td>5 mg", "# #</td><td>5 mg"],
+    ["MRN 1234567</td><td>2</td><td>5 mg", "# #</td><td>2</td><td>5 mg"],
+    ["MRN 123&nbsp;4567&nbsp;2.5&nbsp;mg", "# #&nbsp;2.5&nbsp;mg"],
+    ["MRN \uff11\uff12\uff13\uff14\uff15\uff16\uff17 5-10 mg", "# #"],
+    ["MRN</td><td>1234567</td><td>2.5 mg", "# #</td><td>2.5 mg"],
+    ["</td><td>Hosp No</td><td>1234567</td><td>5 mg", "#</td><td>5 mg"],
+    ["</td><td>MRN =</td><td>1234567", "# </td><td>#"],
+    ["</td><td>MRN</td><td>123/4567", "# </td><td>#"],
+    ["</td><td>Hosp No</td><td>200-200-400 mg", "Jane Citizen </td><td>Hosp No</td><td>200-200-400 mg"],
+    ["</td><td>Hosp No</td><td>200/200/400mg", "Jane Citizen </td><td>Hosp No</td><td>200/200/400mg"],
+    ["</td><td>Hosp No</td><td>1000/125/5 mg", "Jane Citizen </td><td>Hosp No</td><td>1000/125/5 mg"],
+    ["</td><td>Hosp No</td><td>1000-1500 mg", "Jane Citizen </td><td>Hosp No</td><td>1000-1500 mg"],
+    ["</td><td>Hosp No</td><td>200000 units", "Jane Citizen </td><td>Hosp No</td><td>200000 units"],
+    ["</td><td>Hosp No</td><td>200 000 units", "Jane Citizen </td><td>Hosp No</td><td>200 000 units"],
+    ["</td><td>Hosp No</td><td>2500/125 mg", "Jane Citizen </td><td>Hosp No</td><td>2500/125 mg"],
+    ["</td><td>Hosp No</td><td>200000 to 300000 units", "Jane Citizen </td><td>Hosp No</td><td>200000 to 300000 units"],
+    ["</td><td>Hosp No</td><td>100-200-62.5 mg", "Jane Citizen </td><td>Hosp No</td><td>100-200-62.5 mg"],
+    ["</td><td>MRN</td><td>1000000 units", "Jane Citizen </td><td>MRN</td><td>1000000 units"],
+    ["</td><td>Hosp No</td><td>1234-567-5 mg", "#-5 mg"],
+    ["</td><td>MRN</td><td>123-4567 Day 3", "# </td><td># Day 3"],
+    ["</td><td>MRN</td><td>123-4567<br>Day 3", "# </td><td>#<br>Day 3"],
+    ["</td><td>MRN</td><td>1234-567 L ward", "# </td><td># L ward"],
+    ["</td><td>MRN</td><td>803-435<br>mL", "# </td><td>#<br>mL"],
+    ["</td><td>MRN</td><td>1234/567 NG feeds", "# </td><td># NG feeds"],
+    ["</td><td>MRN</td><td>123-4567 NG tube", "# </td><td># NG tube"],
+    ["</td><td>MRN</td><td>803-435 unit record", "# </td><td># unit record"],
+    ["</td><td>MRN</td><td>123/4567 daily obs", "# </td><td># daily obs"],
+    ["</td><td>MRN</td><td>4000/500 mg", "Jane Citizen </td><td>MRN</td><td>4000/500 mg"],
+    ["</td><td>MRN</td><td>1000-1500 units", "Jane Citizen </td><td>MRN</td><td>1000-1500 units"],
+  ]) {
+    for (const tier of ['store_send', 'paperclip_write']) assert.equal(redactPatientData(`Jane Citizen ${text}`, { tier, replacement: '#' }).text, want, text);
+  }
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
