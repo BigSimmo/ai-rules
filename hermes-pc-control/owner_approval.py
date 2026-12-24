@@ -153,8 +153,7 @@ def fetch_comment(policy: dict[str, Any], issue_id: str, comment_id: str, token:
         base += "/api"
     quote = urllib.parse.quote
     req = urllib.request.Request(f"{base}/issues/{quote(issue_id, safe='')}/comments/{quote(comment_id, safe='')}",
-                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
-                                          "User-Agent": "josh-owner-approval/1.0"})
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
     with opener(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     c = data.get("comment", data) if isinstance(data, dict) else None
