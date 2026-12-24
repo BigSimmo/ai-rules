@@ -618,7 +618,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _http_get_no_redirect(url: str, bearer: str) -> tuple[int, bytes]:
     opener = urllib.request.build_opener(_NoRedirect)
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json", "User-Agent": "josh-dot-pc-door/1.0"})
     try:
         with opener.open(req, timeout=3) as r:
             return r.status, r.read(65536)
