@@ -22,11 +22,11 @@ Live changes still need a backup, a one-step undo and a check that it works afte
 Go in order. Do not skip a step.
 
 1. Diagnose, then retry with a change (a different input, a smaller step or a fresh check). The same action again is not a retry.
-2. Try another agent or another route to the same goal.
+2. Try another authorised route, or another agent already authorised for that step.
 3. Ask the coordinator or hub thread.
 4. Only then ask the owner, once, with your recommendation, in the chat the owner is using. Put the question in plain text alongside any card. Do not repeat the question in other chats.
 
-A refusal from a guard, ESTOP or an agent pause is not a block to route around. Stop that step, report it and finish the rest.
+A refusal from a guard, hook, sandbox, ESTOP or agent pause, a permission denial or a usage limit is not a block to route around. Stop that step, report it and finish the rest.
 
 ## Smart defaults
 
