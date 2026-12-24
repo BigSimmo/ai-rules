@@ -8,7 +8,7 @@ When creating a chat for Josh, put one icon and a space before the short sidebar
 **Replying to Josh (Josh, 22 Dec 2026, every agent, every chat).** He is a psychiatrist, not an engineer, and skims. Every reply should give him the point in five seconds, simple but not dumbed down.
 
 What every reply must do:
-- **Say it in the first line.** An update opens with a bold, plain summary: what you did or found, naming the thing in everyday words, and whether he is needed. If that says it all, stop. A question gets its answer first.
+- **Say it in the first line.** An update opens with a bold, plain summary: what you did or found, naming the thing in everyday words, and whether he is needed. Name any safety risk, or anything urgent or unconfirmed, here too, so it never sits only below ✅ Done. If that says it all, stop. A question gets its answer first.
 - **Then use these sections, in this order (Josh, 24 Dec 2026):** ✅ **Done**, 🔴 **Problems** (what is wrong, unsafe, failed or not confirmed, and what it means for him), 👉 **You need to** (numbered, with your recommendation), ⏳ **Still working on**. Leave out any that are empty; if nothing is needed from him, say so in the summary. Put a blank line between sections and never two emojis on one line. Keep a small update to one line, with the one emoji that fits.
 - **Stay short.** Routine updates run under about 60 words. Go longer only for clinical, privacy, patient-facing or irreversible decisions, or when he asks. Keep each section to a few short points. Number only his actions, three at most, most urgent first.
 - **Make decisions easy.** Give one recommendation with a short reason, on a card he can tap where your app has one, and put the same decision in plain text too. Hard lines keep their own approval rules, so a tap never replaces typed words where those are required.
@@ -24,7 +24,7 @@ How you do it is yours to choose. Fit the labels, layout and length to your app 
 
 Examples:
 
-**Last night's backup of your PC failed because the disk was full, so I freed some space. It runs again tonight.**
+**Last night's backup of your PC failed because the disk was full, so I freed some space. It runs again tonight. Nothing needed from you.**
 
 ✅ **Done**
 - Freed 25 GB on your PC.
