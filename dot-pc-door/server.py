@@ -457,7 +457,12 @@ SECRET_DIR_RE = re.compile(
 CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
 # A web address is not a folder on this PC. file: is left out, because that one is.
 WEB_ADDRESS_RE = re.compile(r"(?i)(?<![\w.+-])(?:https?|ssh|git|ftps?|wss?)://[^\s\"'`|;&<>(){}\[\],]*")
-RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![\w.\\/])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
+# Nor is the address given to `gh api`, such as /repos/<owner>/<repo>/... Only that one argument: --input names a real file.
+GH_API_ADDRESS_RE = re.compile(r"""(?i)(?<![\w./\\-])gh(?:\.exe)?\s+api\s+(?:(?:--paginate|--slurp|-i|--include|--silent|--verbose"""
+                               r"""|(?:-X|--method)[\s=]?\s*\w+|(?:-H|--header)[\s=]\s*(?:"[^"]*"|'[^']*'))\s+)*"""
+                               r"""["']?/(?:repos|orgs|users?|search|gists|notifications)(?![^/\s"'?])[^\s"'`|;&<>(){},]*""")
+# Only where an argument starts. Any other "./" is left to the stricter check, which reads what follows as a root path.
+RELATIVE_PATH_RE = re.compile(r"""(?:(["'])(\.{1,2}[\\/].*?)\1|(?<![^\s"'=,;|&<>(){}])(\.{1,2}[\\/][^\s"'|;&<>()]*))""")
 CHANGE_FOLDER_RE = re.compile(r"""(?i)(?:^|[;&|({\r\n])\s*(?:cd|chdir|sl|pushd|Set-Location|Push-Location)\s+"""
                               r"""(?:(?:-Path|-LiteralPath|/d)\s+)?(?:(["'])(.+?)\1|([^\s"'|;&<>()]+))""")
 SECRET_COMMAND_RE = re.compile(
@@ -761,15 +766,18 @@ class Door:
     @staticmethod
     def _named_paths(command: str, cwd: str | None) -> list[str]:
         """Paths written in `command`. One that starts with ./ or ../ is read from the folder the command works in."""
-        text = WEB_ADDRESS_RE.sub(" ", command)
-        named = [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", text)]
-        named += re.findall(r"(?<![\w\"'.])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", text)
+        text = GH_API_ADDRESS_RE.sub(" ", WEB_ADDRESS_RE.sub(" ", command))
+        named = []
         base, moves = cwd or os.getcwd(), list(CHANGE_FOLDER_RE.finditer(text))
         for found in RELATIVE_PATH_RE.finditer(text):
             while moves and moves[0].end() <= found.start():
                 move = moves.pop(0)
                 base = os.path.join(base, move.group(2) or move.group(3))
             named.append(os.path.join(base, found.group(2) or found.group(3)))
+        # What follows a comma may be another path, so the stricter check reads that part as well.
+        rest = RELATIVE_PATH_RE.sub(lambda found: " " + "".join(found.group(0).partition(",")[1:]), text)
+        named += [quoted for _, quoted in re.findall(r"""(["'])([A-Za-z]:[\\/].*?|\\\\.*?|\\/.*?|/.*?)\1""", rest)]
+        named += re.findall(r"(?<![\w\"'])(?:[A-Za-z]:[\\/]|\\[\\/]|/)[^\s\"'|;&<>()]*", rest)
         return named
 
     def secret_command(self, command: str, cwd: str | None = None) -> bool:

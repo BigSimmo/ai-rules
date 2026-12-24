@@ -52,7 +52,7 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
   (josh, 24 Dec 2026). A file that can never be locked counts as the same fault, so it brings no second alert.
   Each pass also checks what is inside every locked folder, and locks anything there that Dot could still open.
   While Git is cloning or checking out, private-named folders and code files in that checkout wait until Git has listed
-  them, for an hour at most. Keys, data files and documents are locked at once. The sweep reports these as `waiting`.
+  them, for up to an hour; renaming the checkout starts that hour again. Keys, data files and documents never wait. The sweep reports these as `waiting`.
 - **A lock put on by mistake** stays until an administrator takes it off. Rename the item or let Git track it, then run
   the sweep task's own command with `--release "<path>"` added, from an elevated PowerShell. It refuses anything that
   still counts as private or that the installer protects, then sweeps again.

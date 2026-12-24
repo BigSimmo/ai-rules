@@ -10,7 +10,7 @@ dropped into a checkout is not tracked, so it is locked, and an empty `.git` fol
 with a private name, every untracked item is locked too, and so is any file that is not of a type code is made of.
 
 Git writes files before it lists them. While a clone or checkout is running, private-named folders and code files in it
-wait, for an hour at most; keys, data files and documents in it are still locked at once.
+wait, for up to an hour under the checkout's present name; keys, data files and documents in it never wait.
 
 The heartbeat is written only after a complete sweep. If any part could not be read or locked, the heartbeat goes
 stale and sweep_alert.py tells josh; the door keeps running commands.

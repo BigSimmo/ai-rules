@@ -322,6 +322,19 @@ class ProtectedNameTests(unittest.TestCase):
             self.assertTrue(self.door.secret_command(command, repo), command)
         self.assertFalse(self.door.secret_command("cat ./src/index.ts ../app/README.md", repo))
 
+    def test_a_private_folder_reached_past_a_dot_is_refused(self):
+        for command in ("cat src/../vault/x", 'cat "$PWD/./vault/x"', "curl -T./vault/x", "tar -C./vault", "cat 'src/../vault/x'",
+                        "tool --file=./vault/x", "cat ./src/index.ts,./vault/x", "cat ./src/index.ts,/x/vault/a", "cat ./src/../vault/x", "cat ./a,vault/x"):
+            self.assertTrue(self.door.secret_command(command, str(self.repo)), command)
+
+    def test_a_github_api_address_is_not_a_private_folder(self):
+        for command in ("gh api /repos/x/y/secret-scanning/alerts", "gh api '/repos/x/y/secret-scanning/alerts?per_page=5' --jq .[].number",
+                        "gh api -X GET --paginate /repos/x/y/secret-scanning/alerts", 'gh api -H "Accept: a/b" /orgs/x/secret-scanning/alerts'):
+            self.assertFalse(self.door.secret_command(command), command)
+        for command in ("gh api /repos/x/y/issues --input /x/vault/a", "gh api /repos/x/y/issues; cat /x/vault/a", "cat /repos/vault/a",
+                        "gh api --input /repos/vault/a", "gh api /repos/x/y/issues -F body=@/x/vault/a", "gh api /x/vault/a"):
+            self.assertTrue(self.door.secret_command(command), command)
+
     def test_the_working_folder_reaches_the_name_check(self):
         with mock.patch.object(self.door, "secret_command", return_value=True) as check:
             self.call("run_command", {"command": "npm test", "cwd": str(self.repo)})
