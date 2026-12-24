@@ -27,7 +27,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - **The same tool error twice:** the tool is broken. Step down and report the fault; don't keep retrying.
 - **Blocked by a rule or approval check:** that is a decision, not a fault. Don't go round it by another route. Report it.
 - **Site down or address not found on two routes:** say so. Never guess what the page says.
-- **Stop after two more routes** and report what failed.
+- **Stop after two more routes**: stop the browser step, report it and finish the rest.
 - **Never do an action twice.** If a send, submit, purchase, delete or save may have gone through, read the page back before trying again. If that can't settle it, stop and tell Josh.
 - **Prove it worked:** check the final page address and one piece of text on it. A tool reporting success is not proof.
 
