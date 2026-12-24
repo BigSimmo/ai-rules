@@ -1,16 +1,16 @@
 ---
 name: ci-diagnose
-description: Use when a GitHub pull request has failing checks. Diagnose with the gh tool, read-only until Josh approves a fix.
-version: 1.1.0
+description: Use when a GitHub pull request has failing checks. Diagnose with the gh tool, read-only when only asked why; fixes on a feature branch when asked to fix.
+version: 1.2.0
 metadata:
   hermes:
     tags: [github, ci, checks, diagnosis, gh]
-    related_skills: [josh-github-pr-workflow, github-pr-workflow, unblock-pull-request, systematic-debugging]
+    related_skills: [josh-github-pr-workflow, github-pr-workflow, pr, systematic-debugging]
 ---
 
 # CI diagnose
 
-Find out why a check is failing and say so in plain English. This skill only reads; fixing waits for Josh.
+Find out why a check is failing and say so in plain English. The diagnosis only reads. If you were asked only why, report and stop.
 
 ## When to use
 A PR shows red checks, an alert reports a failed run, or Josh asks "why is CI failing?".
@@ -29,10 +29,11 @@ A PR shows red checks, an alert reports a failed run, or Josh asks "why is CI fa
 - Which check failed, in one sentence.
 - Evidence: one or two log lines (no secrets).
 - Likely cause and confidence.
-- The proposed fix, as a plan. Do not apply it.
+- The proposed fix, as a plan. Apply it only as below.
 
-## Stop here until Josh approves
-- No edits, pushes, merges, re-runs, cancels, branch-protection or label changes before his yes. A request to diagnose never counts as a request to re-run. After he approves, the fix goes on a feature branch through `josh-github-pr-workflow`; never push to `main`, never merge with checks failing.
+## Asked only why: stop here
+- No edits, pushes, merges, re-runs, cancels, branch-protection or label changes. A request to diagnose never counts as a request to re-run.
+- Josh asked for the fix, or the PR belongs to your own task: fix on a feature branch through `josh-github-pr-workflow` without waiting for Josh's yes. Never push to `main`, never merge with checks failing, never change labels or branch protection, never bypass a `hold` or another agent's `working:` label. Merging and review follow the [Agent contract](../../../../AGENT-CONTRACT.md#rules).
 - External CI providers (not GitHub Actions) are out of scope: report only the details link.
 - Secrets: never copy log lines that contain them.
 

@@ -213,7 +213,9 @@
         ".grok/skills/auto-capabilities/SKILL.md",
         "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "bbcccda7edca141769d079430b7186de397d29da45c745fa9828d347ab752a99"
+      ]
     },
     {
       "name": "self-heal-surgeon",
@@ -288,7 +290,9 @@
         ".grok/skills/expiry-radar/SKILL.md",
         "hermes-cloud-mirror/skills/expiry-radar/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "15437c062ce88f08ddc0325371c7a233706b5a90683799ac4a8c0f3ca7487937"
+      ]
     },
     {
       "name": "josh-decision-brief",
@@ -526,7 +530,8 @@
         "5a96880396835017175c9ecdf635c779a07e5a640586574e0aaf43bb1290d2e4",
         "36e67b99ae2e2ccc3d225899b84f5944eb5533ce1bb03e026602e5b0cb643fc9",
         "49e7819e7f65f0d712c35cff527e152c297a43f84759f22e0d77287df14829f7",
-        "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85"
+        "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85",
+        "7205af75e04243c6924d32578b4433271fc90514177da5d79f5d3d6016db5767"
       ]
     },
     {
