@@ -56,8 +56,15 @@ export const DEFAULT_STATE = path.join(LOCAL, 'search-everywhere', 'saved-alerts
 
 // Mail and calendar results carry no link, path or id, so their date tells repeat messages and occurrences with the
 // same subject apart (Codex review, ai-rules 400).
-export const resultKey = (search, r) =>
-  createHash('sha256').update([search, r.source, r.title || '', r.link || r.path || r.id || r.date || ''].join('\u0000')).digest('hex').slice(0, 32);
+// GitHub code links carry the commit id, so every commit looked like a new hit. A code hit with a content hash is keyed
+// on repo and path (the link less its commit), the matched term and that hash: any edit to the file reports it again.
+// Without a hash the link is kept, so a changed file is never hidden.
+export const resultKey = (search, r, query = '') => {
+  const where = r.blobSha
+    ? [String(r.link || '').replace(/\/blob\/[0-9a-f]{40}\//, '/blob/'), query, r.blobSha]
+    : [r.link || r.path || r.id || r.date || ''];
+  return createHash('sha256').update([search, r.source, r.title || '', ...where].join('\u0000')).digest('hex').slice(0, 32);
+};
 
 export function recordAlertReceipt(state, created) {
   const key = paperclipIssueKey(created?.id);
@@ -147,7 +154,7 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
       }
       for (const r of out.results || []) {
         if (r.source === 'paperclip' && ownAlertKeys.has(r.paperclipIssueKey)) continue;
-        const k = resultKey(s.key, r);
+        const k = resultKey(s.key, r, query);
         if (seen.has(k)) continue;
         seen.add(k);
         newKeys.push(k);

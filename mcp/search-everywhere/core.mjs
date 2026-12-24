@@ -311,6 +311,8 @@ export async function runSearch(rawArgs, {
       }
       // The selected adapter establishes provenance. Retrieved text and metadata cannot remove this label.
       const item = { source: r.name, ...(r.name === 'github' && { contentTrust: 'untrusted' }), title, snippet, date, link };
+      // The file's content hash (not the commit): lets a caller tell a changed file from a moved branch.
+      if (r.name === 'github' && /^[0-9a-f]{40}$/.test(raw.blobSha)) item.blobSha = raw.blobSha;
       if (r.name === 'paperclip') {
         const issueKey = paperclipIssueKey(raw.paperclipIssueId);
         if (issueKey) item.paperclipIssueKey = issueKey;

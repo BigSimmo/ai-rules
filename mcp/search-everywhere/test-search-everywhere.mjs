@@ -366,7 +366,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
   const runFile = async (exe, args) => {
     calls.push(args);
     if (args[1] === 'issues') return JSON.stringify([{ title: 'Made-up issue', url: 'https://github.com/BigSimmo/demo/issues/1', updatedAt: '2026-12-13T00:00:00Z', repository: { nameWithOwner: 'BigSimmo/demo' }, isPullRequest: true, number: 1, body: 'zzq body' }]);
-    return JSON.stringify([{ path: 'src/a.ts', url: 'https://github.com/BigSimmo/demo/blob/x/src/a.ts', repository: { nameWithOwner: 'BigSimmo/demo' }, textMatches: [{ fragment: 'zzq code' }] }]);
+    return JSON.stringify([{ path: 'src/a.ts', sha: 'c'.repeat(40), url: 'https://github.com/BigSimmo/demo/blob/x/src/a.ts', repository: { nameWithOwner: 'BigSimmo/demo' }, textMatches: [{ fragment: 'zzq code' }] }]);
   };
   const paths = { ...DEFAULT_PATHS, gh: process.execPath };
   const { adapters } = makeLocalAdapters({ runFile, paths, nameIndex: noIndex });
@@ -375,6 +375,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
   assert.equal(out.sources.github.count, 2);
   assert.ok(out.results.some(r => r.title === 'BigSimmo/demo#1 [PR] Made-up issue'));
   assert.ok(out.results.every(r => r.contentTrust === 'untrusted'));
+  assert.equal(out.results.find(r => r.title === 'BigSimmo/demo: src/a.ts').blobSha, 'c'.repeat(40));
   for (const a of calls) {
     assert.equal(a[0], 'search');
     assert.equal(a[a.length - 2], '--');

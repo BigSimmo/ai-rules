@@ -390,7 +390,7 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     const updated = from && to ? `${from}..${to}` : from ? `>=${from}` : to ? `<=${to}` : '';
     const [issues, code] = await Promise.allSettled([
       runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', ghQuery], { timeoutMs: 11_000, signal }),
-      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', ghQuery], { timeoutMs: 11_000, signal }),
+      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,sha,url,textMatches', '--', ghQuery], { timeoutMs: 11_000, signal }),
     ]);
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
     const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };
@@ -409,6 +409,7 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
         title: `${repoName(c)}: ${c.path || ''}`,
         snippet: (c.textMatches || []).map(m => m.fragment || '').join(' … ').replace(/\s+/g, ' '),
         link: c.url,
+        blobSha: c.sha,
       })),
     ];
   };
