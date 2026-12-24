@@ -4,6 +4,8 @@ Use the [Agent contract](../AGENT-CONTRACT.md) for current authority and shared 
 
 ## Work and approvals
 
+- 24 Dec 2026 18:50 AWST, Josh ("Go ahead and build and test and implement and make live the following features", naming items 1, 20, 23, 49 and 58 among them): every question put to him carries one permanent number, its Paperclip task number; his decisions are kept in the Paperclip project `Decisions` and searched before asking; `docs/WHICH-AGENT.md` says which agent suits which job; "save this" works with every agent. New entries go in the `Decisions` project; this page stays for older ones and for what the merge gates read. No hard line changes, and a number with "yes" never stands in for words he must type.
+- 24 Dec 2026 18:52 AWST, Josh ("Cloud agents must check the emergency stop page before a live change, and hold that change if it says stopped or can't be read."): see working rules §5a.
 - Paperclip holds agent assignments, handoffs, follow-ups, proof, deferred work, ideas and lessons. The owner’s own to-dos stay in Todoist. Notion holds documentation. The previous task routes are retired.
 - 19 Dec 2026 11:27–11:28 AWST (JOSA-869): Josh reaffirmed Paperclip as the only task ledger and asked for all agents to be told. Record tasks, asks of Josh, agent requests, status, handoffs and task discussion on the relevant Paperclip issue. Use the `Deferred` project for deferred work. Crosswalk remains retired.
 - Use the Agent contract for owner approvals. A changed target or revision needs a matching decision.
