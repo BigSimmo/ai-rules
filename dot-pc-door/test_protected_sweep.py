@@ -75,7 +75,7 @@ class SweepTests(unittest.TestCase):
             "Documents/a/b/c/d/e/Clinic letters", "Documents/a/b/c/d/Vault", "Documents/a/b/c/d/e/key.pem",
             "Documents/a/Passwords.xlsx", "drive/one/two/three/Patients", "drive/one/Windows/secret"]))
         rights = {os.path.basename(args[0]): args[1:] for args in self.calls}
-        self.assertEqual(rights["Vault"], ["/deny", f"*{SID}:(OI)(CI)F"])
+        self.assertEqual(rights["Vault"], ["/deny", f"*{SID}:(OI)(CI)F", "/L"])
         self.assertEqual(rights["key.pem"], ["/deny", f"*{SID}:F"])
         self.assertTrue(result["complete"])
         self.assertTrue(self.beat.exists())

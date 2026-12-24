@@ -1,5 +1,6 @@
 import os
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -66,6 +67,15 @@ class SweepAlertTests(unittest.TestCase):
         run.return_value.returncode = 1
         self.assertFalse(sweep_alert.notify(script, run=run))
         self.assertFalse(sweep_alert.notify(script, run=mock.Mock(side_effect=OSError)))
+
+    @unittest.skipUnless(os.name == "nt", "needs Windows PowerShell")
+    def test_setup_script_has_no_syntax_errors(self):
+        script = pathlib.Path(__file__).with_name("setup-dot-account.ps1")
+        parse = ("$e = $null; [void][Management.Automation.Language.Parser]::ParseFile($env:SETUP_SCRIPT, [ref]$null, [ref]$e); "
+                 "$e | ForEach-Object { $_.ToString() }; exit $e.Count")
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", parse], capture_output=True, text=True,
+                              env={**os.environ, "SETUP_SCRIPT": str(script)})
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
 
 
 if __name__ == "__main__":
