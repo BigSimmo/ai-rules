@@ -217,3 +217,16 @@ test('two sends with the same checkpoint cannot both dispatch', async t => {
     assert.equal(existsSync(file + '.pending'), false);
   }
 });
+
+test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
+  const hit = (commit, blob, q = 'ghp_') => ({ q, source: 'github', title: 'BigSimmo/demo: src/a.py', link: `https://github.com/BigSimmo/demo/blob/${commit.repeat(40)}/src/a.py`, ...(blob && { blobSha: blob.repeat(40) }) });
+  const run = (rows, state) => runAlerts({ client: fakeClient(rows), state, now: new Date('2026-12-14T23:30:00Z') });
+  const a = await run([hit('1', 'a')], { lastRun: '2026-12-13T23:30:00Z', seen: [] });
+  assert.equal(a.total, 1);
+  assert.equal((await run([hit('2', 'a')], a.nextState)).total, 0);
+  assert.equal((await run([hit('2', 'b')], a.nextState)).total, 1);
+  assert.equal((await run([hit('2', 'a', 'sk-ant-')], a.nextState)).total, 1);
+  // No content hash (an older hub): a new link is still reported.
+  const old = await run([hit('1')], { lastRun: '2026-12-13T23:30:00Z', seen: [] });
+  assert.equal((await run([hit('2')], old.nextState)).total, 1);
+});
