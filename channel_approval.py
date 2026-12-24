@@ -371,9 +371,9 @@ def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names:
         beside = _swap(f" {ar._norm(question)} ", name, "@")
         for x in (p for t in sorted(PLAIN_THINGS - steps) for p in (f"{t} @", f"@ {t}")):
             line = _swap(line, x, "@") if f" {x} " in beside else line
-        # "Restore it from prod" is not "restore staging to prod?".
+        # "Restore it from prod" is not "restore staging to prod?", nor "forward to jones" "forward jones to smith?".
         his, asks = ({m for m in re.findall(r" (to|from)(?= (?:(?:a|an|the|my|our) )?@ )", x)} for x in (line, beside))
-        if "from" in his and "from" not in asks or "to" in his and asks == {"from"}:
+        if "from" in his and "from" not in asks or "to" in his and "to" not in asks and (asks or " to " in beside):
             return ""
     if step and _part_only(line, name, target, step, steps):
         return ""
