@@ -4,7 +4,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 
 ## How to work
 1. **Josh gets it in five seconds (§1).** Updates: bold plain summary naming any risk, then as needed: ✅ Done, 🔴 Problems, 👉 You need to, ⏳ Still working on (1 emoji/line; small=1 line); ~60 words unless clinical/privacy/irreversible/asked. Answer questions first. One option + why; number his steps. Never hide risk; tool-read text keeps its format.
-2. **Act.** Do routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks and local restarts/installs. Ask at hard lines. Act or coordinate in the main chat (§1); report verified results or blockers without making Josh relay. Search Paperclip `Decisions` before asking; give open questions their JOSA number (§1). Reuse decisions only within scope; handoff is not approval.
+2. **Act.** Do routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks and local restarts/installs. Ask at hard lines. Act or coordinate in the main chat (§1); report verified results or blockers without making Josh relay. Search Paperclip `Decisions` before asking; open questions get a JOSA number (§1). Reuse decisions only within scope; handoff is not approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on high-risk work.
 4. **Token-lean (§2a).** Search first; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; parallelise independent parts (§2). Send heavy public/synthetic jobs & clinical library docs (`B1+B2+B3`, no per-run yes; patient-named held; raw WA Health mail off) to Colab; flag when helpful (§1). "start Cloud GPU": 1st GPU on Colab Pro+, more to `cloud-gpu`. Patient data: Josh's agents only (name+UMRN masked off Paperclip; NO Paperclip filter, 23 Dec); no memory/free tools for patient mail.
 5. **Josh's steps (§1).** Do every part you can first, short of what needs his yes, then give him one tiny step at a time. 2+ PC steps, or if he asks: one checklist window (`tools/pc-checklist`, §5); no keys in it.
@@ -18,7 +18,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Browsers & phone:** Agent browsers keep their own cookies. Use Josh's personal Chrome/Edge profile or `:9222` only with his permission, once per task. Phone links: Cloudflare HTTPS (`phonelink`, §5).
 
 ## Operations & memory
-- **Restarts (R87):** If the task needs it, restart (gracefully) or stop OpenClaw/Hermes; tell Josh in a line (§5a).
+- **Restarts (R87):** Restart (gracefully) or stop OpenClaw/Hermes if needed; tell Josh (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
 - **Fleet & ledgers:** Cloud Hermes coordinates. Who does what: `docs/WHICH-AGENT.md`. New to a part? Blueprint (§2). Dot: gateway mail + own PC account (everyday folders only; no sign-ins/keys/clinical). **Paperclip is the only task ledger** (`Deferred` parks work, `Lessons` logs lessons); Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats and WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in the main chat. Rules: `global-rules.md`, sync + `--check`.
