@@ -3,7 +3,7 @@ name: auto-capabilities
 description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
 metadata:
   owner: ai-rules
-  version: "1.2.0"
+  version: "1.3.0"
   last-verified: "2026-12-14 claude-code: merged Hermes Cloud review feedback (pause list from working-rules; stalled-plan section from live Cloud copy), static check"
 ---
 
@@ -52,6 +52,6 @@ Auto-applying capabilities operates **strictly within existing permissions and h
 - Never change permissions, credentials, account settings, or billing.
 - Never spend beyond standing allowances or invoke unapproved paid fallbacks.
 - Never send private, clinical, or patient-identifiable data to prohibited destinations.
-- Never trigger hard-line actions (sending email, pushing to `main`, deleting protected work, merging deploys, or live production/DB changes) without Josh's explicit confirmation.
+- Follow `hard-lines.md` for actions that need Josh, and each project's own rules. Confirm before sending email/invites, except replies/invites naming only known contacts (WA Health mail is Draft-Only). Never push `main` directly. Deleting protected work needs his yes. Reversible merges, deploys and live changes need a backup, a one-step undo and a check after, not his yes, unless `hard-lines.md`, the Agent contract or the project's own rules reserve that step (PsychSift has no standing auto-merge, and its database changes need his yes); high-risk ones are independently reviewed first.
 
 If a helpful capability exists but lacks access, auth, or approval, switch to an approved fallback route (and report the switch) or state the exact gap once without blocking independent work.

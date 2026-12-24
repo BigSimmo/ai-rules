@@ -1,7 +1,7 @@
 ---
 name: openclaw-control
 description: "Use to delegate tasks to OpenClaw (PC, phone, Telegram, long jobs within block-list) or check OpenClaw health."
-version: 1.0.3
+version: 1.1.0
 metadata:
   hermes:
     tags: [openclaw, delegation, fallback, block-list]
@@ -34,8 +34,7 @@ OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and 
 ## What it may do
 - It may run tasks unasked (for example from its own Telegram or schedule).
 - It has a **block-list**. It must not do these without Josh:
-  - merges
-  - deploys
+  - merges or deploys that `core.md`, the Agent contract or the project's own rules keep for Josh (PsychSift has no standing auto-merge, and its database changes need his yes). Other reversible ones may go ahead with a backup, a one-step undo, a check after and any needed review
   - live databases
   - deletions of protected or unrecoverable work (its own temporary files are fine)
   - spending

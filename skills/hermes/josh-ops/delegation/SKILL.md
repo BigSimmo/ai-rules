@@ -1,7 +1,7 @@
 ---
 name: delegation
 description: Use when delegating work. Routing table and handoff rules.
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [delegation, routing, roles, handoff, review]
@@ -57,8 +57,8 @@ Include as many of these six items as are relevant. Never refuse to start a task
 - **Local PC Hermes can plan and run local tasks directly when Josh asks it.** Workers never re-delegate (`max_spawn_depth: 1`).
 - **No bounce-back.** A task that came from the cloud never goes back to the cloud as a new task; return a result or a failure instead.
 - **Deadline passed with no answer is a failure.** Report it; do not wait quietly.
-- **High-risk changes:** optionally pass the result through the read-only Reviewer (different model) as a second opinion, without blocking Josh unnecessarily.
-- Hard lines (protected deletes, spending, pushes to main, deploys, live databases) stay Josh's call whatever the role.
+- **High-risk changes** (as the [Agent contract](../../../../AGENT-CONTRACT.md#rules) defines them) need an independent `REVIEW: APPROVE <full head sha>`, from an agent that did not write them, before merge or going live; two reviews at most.
+- Hard lines follow `core.md` whatever the role: never push `main` directly; spending beyond standing allowances, irreversible deletes, clinical and mail lines, ESTOP and PsychSift's live database stay Josh's call. Reversible merges, deploys and live changes need a backup, a one-step undo and a check after, not his yes, unless `hard-lines.md`, the Agent contract or the project's own rules reserve that step (PsychSift has no standing auto-merge, and its database changes need his yes).
 
 ## 5. Limits
 Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each.

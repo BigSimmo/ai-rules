@@ -3,8 +3,8 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.2"
-  last-verified: "2026-12-24 antigravity: cross-referenced 'start Cloud GPU' usual-Colab-first overflow to cloud-gpu"
+  version: "2.0.5"
+  last-verified: "2026-12-24 claude: Colab and Cloud GPU credit rule from Josh"
 ---
 
 # Skill: Autonomous Colab Session Operator
@@ -25,7 +25,7 @@ Tell Josh in a line or two when Colab could help a task, with any catch such as 
    - Tools: `colab_status` (balance/sessions, zero cost), `colab_run_script` (**default — ephemeral VM with automatic teardown**), `colab_session_start`, `colab_session_exec`, `colab_session_install`, `colab_session_upload`, `colab_session_download`, `colab_session_ls`, `colab_session_stop`.
    - Zero browser popups, zero human clicks, automatic Windows-to-WSL path translation, SQLite WAL atomic lease caps (`leases.db`), isolated per-session `--config` files, and unified `colab_privacy_guard.py` (`store_send` tier).
 2. **Async Cloud Route (Cloudflare Access `/colab/mcp` -> `http://127.0.0.1:8749`):**
-   - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI bearer token.
+   - Cloud callers use `colab_job_submit`, `colab_job_status`, `colab_job_cancel` (plus `colab_status`) with their cloud-scoped DPAPI auth token.
    - Cloud callers are strictly restricted to inline code, bounded base64 payloads, and allowlisted `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` (`phi_flags == 0`) refs — local PC paths, `drive.mount()`, and personal Drive paths are hard-refused.
 3. **Fallback & SSH Route (`colab` CLI -> WSL2):**
    - Windows CLI: `colab` (`C:\Users\joshs\AppData\Local\hermes\bin\colab.cmd` -> `colab-win.py`), pre-authenticated to `examinedlearning@gmail.com`.
@@ -40,7 +40,7 @@ Tell Josh in a line or two when Colab could help a task, with any catch such as 
      - `Agent-Artifacts`: `18W7Y9Yic7ABL1eLZHYr11LuU1GG0Bxu1`
    - Bulky datasets / GGUF models / native `drive.mount()`: use `examinedlearning@gmail.com` (`1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`) with `AGY_ACCOUNT=examinedlearning@gmail.com`.
 6. **Overflow on `"start Cloud GPU"` (see `cloud-gpu` skill):**
-   - When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu`). Without his trigger phrase, flag `cloud-gpu` in a line instead of starting a paid Cloud GPU run.
+   - When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu`). When Colab has no GPU, or will not give any more, use that lane without a trigger phrase once you have confirmed that Google Cloud credit covers the run. No credit left or none confirmed, or a job that would use lots and lots: bring Josh the price and wait for his yes, trigger phrase or not (Josh, 24 Dec 2026).
 
 ## Hardware Tier Selection & Quotas (Stronger-First Cascade)
 - **GPU cascade order (MANDATORY):** Always try stronger GPU tiers first:
@@ -71,7 +71,7 @@ colab run --gpu L4 script.py arg1 arg2
 Use only when keeping packages/datasets/kernel state warm across steps:
 1. Provision: `colab_session_start(session="job1", gpu="L4")` or `colab new -s job1 --gpu L4`
 2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
-3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms **`Active assignments: 0`** before reporting completion!
+3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms your session is gone and **`Active assignments`** is back to what it was before you started. Leave other agents' sessions running.
 
 ### Never Run Interactively From an Agent
 Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab auth`, or `colab drivemount` from an agent shell — they require a TTY and hang or leak VMs.
@@ -85,4 +85,4 @@ Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab au
 5. If a GPU is rejected for capacity, distinguish that from cleanup failure. Record which jobs were rejected and which ran; do not loop submissions or assume leftover reservations are safe to remove. Use the same exact check and approval path if cleanup is needed.
 - If a VM expires or returns 401/404 mid-session, run `colab_status` (or `/reap` on `:8749`) to prune stale state and recreate cleanly.
 - If a kernel hangs, `colab restart-kernel -s <name>`, or stop and recreate.
-- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop idle sessions (`colab_session_stop(stop_all=true)`).
+- If `wsl.exe` hits transient resource pressure locally, retry once cleanly or stop your own idle sessions by name (`colab_session_stop(session="<name>")`). Never use `stop_all` or stop a session you did not start: other agents share the account.

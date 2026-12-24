@@ -279,9 +279,17 @@ def _has(text: str, markers) -> bool:
 
 
 def evaluate(hits: list[str], current_markers, stale_markers) -> tuple[str, str]:
-    """PASS when a current hit ranks above every stale hit; else FAIL with a reason."""
-    cur_idx = next((i for i, h in enumerate(hits) if _has(h, current_markers)), None)
+    """PASS when a current hit ranks above every stale hit; else FAIL with a reason.
+
+    A hit holding both current and stale wording proves nothing by itself, so it never counts as current.
+    """
+    cur_idx = next((i for i, h in enumerate(hits)
+                    if _has(h, current_markers) and not _has(h, stale_markers)), None)
+    mixed_idx = next((i for i, h in enumerate(hits)
+                      if _has(h, current_markers) and _has(h, stale_markers)), None)
     stale_idx = next((i for i, h in enumerate(hits) if not _has(h, current_markers) and _has(h, stale_markers)), None)
+    if cur_idx is None and mixed_idx is not None and (stale_idx is None or mixed_idx < stale_idx):
+        return 'FAIL', f'hit {mixed_idx + 1} holds both current and stale wording; read it to decide'
     if cur_idx is None:
         return 'FAIL', 'stale hit first, no current hit in top-k' if stale_idx is not None else 'no current hit in top-k'
     if stale_idx is not None and stale_idx < cur_idx:
