@@ -1,7 +1,8 @@
 # Core facts (read first; newer than any memory search hit)
 
-Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry wins.
+Last checked: 2026-12-24. Full source: the Paperclip project `Decisions`, then docs/STANDING-DECISIONS.md for older ones. Newest entry wins.
 
+- 24 Dec: search `Decisions` before asking Josh; an open question carries its Paperclip number; cloud agents check the emergency stop page before each live change and hold it if stopped or unreadable; "save this" means Google Drive, with the link.
 - Git: merge green PRs once threads are resolved; outside review only for serious-harm risks, two at most (Agent contract, 22 Dec). Deploy and change live production within scope with a backup, undo and check after (19 Dec).
 - Never push `main` directly (PRs only). Never force-push shared branches. PsychSift has no standing auto-merge.
 - Josh keeps billing, new spend and sending mail. Clinical sign-off is his: record one only on his exact typed statement for that item.
@@ -20,4 +21,4 @@ Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
 - Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts (ESTOP and safety alerts always get through); replies to Josh are fine.
-- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
+- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec). On "start Cloud GPU" / "use cloud GPU", queue the first GPU job on usual Colab Pro+ first, then route any more or overflow jobs to Cloud GPU (`cloud-gpu`: 3 guaranteed L4 slots ready now, Colab Enterprise once quota approved; $0 idle; Josh, 24 Dec).

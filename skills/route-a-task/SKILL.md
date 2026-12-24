@@ -3,7 +3,7 @@ name: route-a-task
 description: Route a task to the right agent, repo, worktree, and Paperclip issue with one owner.
 metadata:
   owner: ai-rules
-  version: "1.1.0"
+  version: "1.2.0"
   last-verified: "2026-12-20 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
@@ -12,6 +12,7 @@ metadata:
 Assign each task to a single owner and the right surface without duplicating work.
 
 ## Routing rules
+0. **Who:** choose the agent from [Which agent suits which job](../../docs/WHICH-AGENT.md), then check it is not paused in Paperclip.
 1. **Task board:** Paperclip holds every task, every request to an agent and its discussion (one canonical issue per task, one exclusive owner; Paperclip wakes the owner). Keep handoffs on the owning Paperclip issue. Notion is Docs-only (SOPs, Prompt Vault, Rules mirror).
 2. **Coding & projects:** Paperclip / isolated git worktree under `D:\Worktrees\<lane>-<slug>`; never edit dirty primary checkouts or `C:\Users\joshs\ai-rules` directly.
 3. **Cloud vs PC:** Cloud Hermes coordinates cloud/off-PC ops (`dispatch-cloud.ps1 -From <agent>`); PC Hermes / local coding CLIs run PC-bound tasks; OpenClaw and Codex execute assigned slices. Deferred (parked) work stays in the Paperclip `Deferred` project (Backlog, unassigned); to pick it up, move it to To do and assign an agent.
