@@ -401,6 +401,21 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
                 self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
         self.assertEqual((self.repo / 'core.md').read_bytes(), b'My unsaved edit.\n')
 
+    def test_sync_that_cannot_make_a_clean_copy_warns_and_keeps_installed_rules(self):
+        (self.repo / 'core.md').write_bytes(b'My unsaved edit.\n')
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        blocker = self.repo / '.git' / 'worktrees'
+        blocker.write_text('not a folder\n', encoding='utf-8')
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('nothing was delivered', result.stdout)
+        self.assertNotIn('UPDATE FAILED', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+        _, areas = self.alignment_fix()
+        self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
+        self.assertIn('nothing was delivered', areas['rules_sync']['line'])
+
     def test_alignment_reports_a_warned_sync_as_amber(self):
         (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')
         _, areas = self.alignment_fix()

@@ -9,6 +9,7 @@ and carries on.
 2. If the folder still isn't exactly origin/main (another branch, extra commits, unsaved edits), warn, leave it alone and
    sync from a temporary clean copy of origin/main instead.
 3. If GitHub can't be reached, warn and use the newest origin/main this folder already has.
+4. If even a clean copy can't be made (a full disk, say), warn and leave every agent on the rules it already has.
 """
 import os
 from pathlib import Path
@@ -78,8 +79,9 @@ def main(root, scope):
     copy = holder / 'ai-rules'
     try:
         if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), REF).returncode:
-            warn('could not make a clean copy of origin/main; trying the folder as it is')
-            return deliver(root, scope, online)
+            warn('could not make a clean copy of origin/main either, so nothing was delivered. '
+                 'Every agent keeps the rules it already has.')
+            return 1  # sync.sh's code for "copies may differ": finished, but never reported as a delivery
         warn('syncing from a clean temporary copy of origin/main instead')
         if (root / STATE).exists():
             shutil.copy2(root / STATE, copy / STATE)

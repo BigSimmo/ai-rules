@@ -72,6 +72,7 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. U
    to run because of the folder's state. If the folder has unsaved edits, extra commits or another
    branch, it warns, leaves all of that alone and syncs from a temporary clean copy of `origin/main`.
    If GitHub can't be reached, it warns and uses the newest `origin/main` it already has.
+   If no clean copy can be made either, it warns, exits 1 and leaves the installed rules as they are.
    `sync_delivery.py` run directly is still strict: a tracked-clean checkout at the current
    `origin/main` tip, or it stops. `--check`, `--local` and marked sandboxes work offline.
    `alignment-check.py --fix` uses the same delivery path; its watcher also verifies the source
