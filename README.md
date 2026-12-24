@@ -182,7 +182,7 @@ Wrapper exit codes: `-Apply` exits 5 when delivery was accepted but the post-del
   `archive/backup-*/`) stay on disk but are not versioned. The private Library mirror was retired on
   4 October 2026 and is never contacted.
 
-Origin: `https://github.com/BigSimmo/ai-rules` (private). Never push to `main`; changes go through a
+Origin: `https://github.com/BigSimmo/ai-rules` (public). Never push to `main`; changes go through a
 branch and pull request.
 
 The managed budget excludes unrelated native notes and project instructions. Total effective context and native loading require separate evidence. Offline is the setup test default; lifecycle replay requires `--replay-local-lifecycle` and applicable authority.

@@ -1,6 +1,8 @@
 name: Public PR check
+# Warning only: this never fails a pull request. It uses pull_request because GitHub blocks pull_request_target on
+# public repositories by default, so the older version of this check never ran.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited]
 
@@ -26,4 +28,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.number }}
-        run: python3 -IB scripts/public_pr_check.py "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
+        run: |
+          result=0
+          message="$(python3 -IB scripts/public_pr_check.py "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER")" || result=$?
+          echo "$message"
+          # Private host names alone already have their own check (public-content.yml), so they raise no warning here.
+          if [ "$result" -ne 0 ] && [ "$message" != "Public PR check blocked: non-public-host." ]; then
+            echo "::warning title=Look before merging a public change::${message/blocked/found}"
+          fi
