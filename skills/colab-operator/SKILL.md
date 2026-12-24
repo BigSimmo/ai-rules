@@ -3,7 +3,7 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.2"
+  version: "2.0.3"
   last-verified: "2026-12-24 antigravity: cross-referenced 'start Cloud GPU' usual-Colab-first overflow to cloud-gpu"
 ---
 
