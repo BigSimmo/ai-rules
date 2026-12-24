@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "88dd9cea2fff6c25423e9a0831c6c7e93f46dd2b68de29c7d1195e69101d56bb",
-    "core_sha256": "2b4bed60cabda152fc03406617b118140be21aa8055620e832ea134d4a2fdadf",
+    "sha256": "5c0c61d33bc40d2e65ab4e6270816e10be55ef5e2c8cecbd1a4e31a904b8c086",
+    "core_sha256": "ffc3e991c2c511fe34c669f3dbee27edd42b1d3c02222b8cc3f4ed7d1c88f025",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "5bf9963d05ed5751edcec223f8f13308218cc7e562f21e42a32223be1c090328",
+    "detail_sha256": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,19 +305,19 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "88dd9cea2fff6c25423e9a0831c6c7e93f46dd2b68de29c7d1195e69101d56bb"
+      "sha256": "5c0c61d33bc40d2e65ab4e6270816e10be55ef5e2c8cecbd1a4e31a904b8c086"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
-      "sha256": "7bf0e83f55a1e78af45057a8b10d35cb6958274e8c02d2ae3372da87d9377de0"
+      "sha256": "a1703f12903f765891fc6a7dfeef33498d7b19c49d01d8798b8003f98d400dcc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "2b4bed60cabda152fc03406617b118140be21aa8055620e832ea134d4a2fdadf"
+      "sha256": "ffc3e991c2c511fe34c669f3dbee27edd42b1d3c02222b8cc3f4ed7d1c88f025"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "5bf9963d05ed5751edcec223f8f13308218cc7e562f21e42a32223be1c090328"
+      "sha256": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "118ca11c63fce48ece1c696bd2377ba46b73ed330eca915b4e43c101bbaea145"
+      "sha256": "06ac3d56850c085eab3bce8bcef434a918f57644718aa42ad5b472c8d46e1035"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -807,7 +807,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/core-facts.md",
-      "sha256": "118b44789d2da43a52d476e7de11851f3add47ffbd287a9a84f0ccce7eaea77e"
+      "sha256": "42c932d9ef94fb95c508f8c1e1ad799c975c7a0a125785495c4bbbc023f83e4c"
     },
     {
       "path": "C:/Users/joshs/ai-rules/codex-subagent-rule.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "eb0ca3481596314b4b9619547b6e215f7fd909848dd3b1e8db06dfc1f28841db"
+      "sha256": "3616a8fd09348db9afb4699389e9b69d6ed974bef5a5bf928634f1a234f796e8"
     }
   ],
   "loading_gaps": [
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "712706f3389fd794869afdbeacb07c4b84cd3388d1e8da12f5ee225272b798ae",
-      "detail": "5bf9963d05ed5751edcec223f8f13308218cc7e562f21e42a32223be1c090328"
+      "detail": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,10 +1507,20 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T13:33:19Z",
-    "reviewed": "24 Dec rules-history from 852, Josh approved 18:43 AWST (Claude); outside review recorded on the PR",
+    "utc": "2026-12-24T13:35:18Z",
+    "reviewed": "24 Dec 21:25 rules, Josh typed (Claude); outside review recorded on the PR",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 78930f291d41 -> 52a76fba9818"
+      "source_master.sha256: 88dd9cea2fff -> 5c0c61d33bc4",
+      "source_master.core_sha256: 2b4bed60cabd -> ffc3e991c2c5",
+      "source_master.detail_sha256: 5bf9963d05ed -> 4c867e96a004",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 88dd9cea2fff -> 5c0c61d33bc4",
+      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 7bf0e83f55a1 -> a1703f12903f",
+      "C:\\Users\\joshs\\ai-rules\\core.md: 2b4bed60cabd -> ffc3e991c2c5",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 5bf9963d05ed -> 4c867e96a004",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 118ca11c63fc -> 06ac3d56850c",
+      "C:/Users/joshs/ai-rules/core-facts.md: 118b44789d2d -> 42c932d9ef94",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: eb0ca3481596 -> 3616a8fd0934",
+      "public_projection.reviewed_private_sections: {'core': '71 -> {'core': '71"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
