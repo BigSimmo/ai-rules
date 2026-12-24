@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "f7df896bf86cb2a561b5a6de7e7a302f9b14eaddbf79e604235604859b0a1b39",
+    "sha256": "3b1b76bab72362a05af8433444750f4a26413700cddd0936b2ffa6cc7658563f",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "4c867e96a004d73d2d3500a137e29e9eab2d0cae1977bc023e4e32da6c8fe01d",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "f7df896bf86cb2a561b5a6de7e7a302f9b14eaddbf79e604235604859b0a1b39"
+      "sha256": "3b1b76bab72362a05af8433444750f4a26413700cddd0936b2ffa6cc7658563f"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -819,7 +819,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "f574c1557e20fcb8aa9e368cf91a5732baf84c674ca2dbfc597e44adf40ce753"
+      "sha256": "620b1b3ce731e9be75fbe76d1ab1c000b2f52b6c5cc1f32270b21a16ad4d40a0"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1507,15 +1507,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T14:44:17Z",
+    "utc": "2026-12-24T14:46:25Z",
     "reviewed": "24 Dec 21:25 rules, Josh typed, joined with the 856 README line (Claude); outside review recorded on the PR",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs: e0dcf624d05a -> 71bd8380e1e1",
-      "C:\\Users\\joshs\\ai-rules\\run-ward-shell-hook.mjs: a2143474c480 -> 6c64a7ae07d6",
-      "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs: 195d4a042bcb -> 5d09064e9df8",
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: ef77d61d9584 -> cedb37c65bdd",
-      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: 758e794f113f -> 6d432b09ea63",
-      "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\guard.py: 4b409cac2f84 -> ac06e54dcd96"
+      "source_master.sha256: f7df896bf86c -> 3b1b76bab723",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: f7df896bf86c -> 3b1b76bab723",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: f574c1557e20 -> 620b1b3ce731"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
