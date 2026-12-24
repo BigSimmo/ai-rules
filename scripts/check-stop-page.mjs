@@ -3,6 +3,7 @@
 // live change, and hold that change if it says stopped or can't be read."
 //   node scripts/check-stop-page.mjs    exit 0 go ahead, 10 stopped, 3 can't be read. Anything but 0 means hold the change.
 // It only reads the page: no sign-in, no key, and it can't set or lift a stop.
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const STOP_PAGE = 'https://edge.joshsimpson.me/api/estop/state';
@@ -35,7 +36,7 @@ export async function checkStopPage({ fetch: get = globalThis.fetch, now = Date.
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { state, why } = await checkStopPage();
   console.log(state === 'go' ? `GO: ${why}.` : `HOLD: ${why}. ${HOLD}`);
   process.exitCode = { go: 0, stopped: 10 }[state] ?? 3;

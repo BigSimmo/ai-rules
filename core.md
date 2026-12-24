@@ -20,9 +20,9 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 ## Operations & memory
 - **Restarts (R87):** If the task needs it, restart (gracefully) or stop OpenClaw/Hermes; tell Josh in a line (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
-- **Fleet & ledgers:** Cloud Hermes coordinates. Who does what: `docs/WHICH-AGENT.md`. New to a part? Blueprint first (§2). Dot: gateway mail + own PC account (everyday folders only; no sign-ins/keys/clinical). **Paperclip is the only task ledger** (`Deferred` parks work, `Lessons` logs lessons); Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
+- **Fleet & ledgers:** Cloud Hermes coordinates. Who does what: `docs/WHICH-AGENT.md`. New to a part? Blueprint (§2). Dot: gateway mail + own PC account (everyday folders only; no sign-ins/keys/clinical). **Paperclip is the only task ledger** (`Deferred` parks work, `Lessons` logs lessons); Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats and WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in the main chat. Rules: `global-rules.md`, sync + `--check`.
-- Vault saves and updates: as `vault-rule` allows (§5). Relay only non-secret metadata.
-- **Drive & saving:** “Save this” = put it in the right Drive folder and give Josh the link (§7, Agent contract).
-- **Estate ledger:** Log live PC/VM/cloud edits that no PR records via `ai-rules/ledger/estate_ledger.py`.
+- Vault saves/updates: `vault-rule` (§5). Relay only non-secret metadata.
+- **Drive & saving:** “Save this” = right Drive folder, then send the link; nothing private or WA Health mail in `AI-Agent-Storage` (§7, Agent contract).
+- **Estate ledger:** Log live edits no PR records: `ai-rules/ledger/estate_ledger.py`.
 <!-- CANARY:core-end-32k-intact -->

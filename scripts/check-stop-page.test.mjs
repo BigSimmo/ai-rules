@@ -1,5 +1,10 @@
 // Made-up answers only: this never touches the real page and never sets or lifts a stop.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { STOP_PAGE, checkStopPage, readAnswer } from './check-stop-page.mjs';
 
@@ -31,4 +36,19 @@ test('a page that is down, slow, moved or too long holds the change', async () =
   const keepRunning = setTimeout(() => {}, 5_000);
   assert.equal(await check((_url, { signal }) => new Promise((_, no) => { signal.addEventListener('abort', () => no(signal.reason)); }), 20), 'unreadable');
   clearTimeout(keepRunning);
+});
+
+test('run through a linked folder it still checks, and never exits 0 without saying GO', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stop-page-'));
+  try {
+    const link = join(dir, 'linked');
+    symlinkSync(fileURLToPath(new URL('.', import.meta.url)), link, 'junction');
+    // This preload replaces fetch with a refusal, so the real page is not asked.
+    const refuse = 'data:text/javascript,globalThis.fetch=async()=>{throw new TypeError("refused")}';
+    const run = spawnSync(process.execPath, ['--import', refuse, join(link, 'check-stop-page.mjs')], { encoding: 'utf8' });
+    assert.match(run.stdout, /^HOLD: /);
+    assert.equal(run.status, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -9,7 +9,7 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Kind of thing | One home | Never put it in |
 | --- | --- | --- |
 | Agent tasks, requests to agents, hand-offs, proof | Paperclip issue, one owner (company Josh Agents, `JOSA-n`) | Crosswalk, Notion, chat-only promises |
-| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Ask Josh once in the originating chat. Record the answer there and update the issue without creating a second approval step. | Crosswalk owner tasks, Telegram, separate pop-ups |
+| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Its number is the question's number (working rules §1). Ask Josh once in the originating chat. Record the answer there and update the issue without creating a second approval step. | Crosswalk owner tasks, Telegram, separate pop-ups |
 | Deferred and someday agent/system work | Paperclip `Deferred` project, one issue per item with a revisit date | Crosswalk, Notion, memory |
 | Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
 | Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
@@ -151,11 +151,11 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 #### Operations & memory
 - **Restarts (R87):** If the task needs it, restart (gracefully) or stop OpenClaw/Hermes; tell Josh in a line (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
-- **Fleet & ledgers:** Cloud Hermes coordinates. Who does what: `docs/WHICH-AGENT.md`. New to a part? Blueprint first (§2). Dot: gateway mail + own PC account (everyday folders only; no sign-ins/keys/clinical). **Paperclip is the only task ledger** (`Deferred` parks work, `Lessons` logs lessons); Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
+- **Fleet & ledgers:** Cloud Hermes coordinates. Who does what: `docs/WHICH-AGENT.md`. New to a part? Blueprint (§2). Dot: gateway mail + own PC account (everyday folders only; no sign-ins/keys/clinical). **Paperclip is the only task ledger** (`Deferred` parks work, `Lessons` logs lessons); Crosswalk retired. Notes: Supermemory; secrets: 1Password; files: Drive; Notion docs only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats and WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in the main chat. Rules: `global-rules.md`, sync + `--check`.
-- Vault saves and updates: as `vault-rule` allows (§5). Relay only non-secret metadata.
-- **Drive & saving:** “Save this” = put it in the right Drive folder and give Josh the link (§7, Agent contract).
-- **Estate ledger:** Log live PC/VM/cloud edits that no PR records via `ai-rules/ledger/estate_ledger.py`.
+- Vault saves/updates: `vault-rule` (§5). Relay only non-secret metadata.
+- **Drive & saving:** “Save this” = right Drive folder, then send the link; nothing private or WA Health mail in `AI-Agent-Storage` (§7, Agent contract).
+- **Estate ledger:** Log live edits no PR records: `ai-rules/ledger/estate_ledger.py`.
 
 ### Core facts (from `core-facts.md`)
 
