@@ -111,8 +111,8 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # association test alone ignores it. This one exact login counts as a trusted reviewer (every other untrusted
 # association or login stays ignored). It is a reviewer only: it is never the PR author's own agent.
 # The reviews-only App (Josh, 24 Dec 2026 19:45 AWST: "yes, add the reviewer") has never committed, so GitHub gives it no
-# association; its fixed account number proves who it is. Until that number is filled in here it is not trusted.
-REVIEW_APP = {"login": "bigsimmo-reviewers[bot]", "id": None}
+# association; its fixed account number proves who it is.
+REVIEW_APP = {"login": "bigsimmo-reviewer[bot]", "id": 371360510}
 TRUSTED_REVIEWER_BOTS = frozenset({"bigsimmo-agents[bot]", REVIEW_APP["login"]})
 
 
@@ -1162,7 +1162,9 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
     - `head` was built on it, and every commit since is a merge or is already on the base branch;
     - `head` and the base branch (`base`: its name or a commit) have one common point, so an update can't quietly undo another;
     - merging it with that common point gives exactly the files of `head`: no conflict, no hand edit;
-    - files in keep_exact are byte-for-byte the same at both (it is `unproven` when only this fails).
+    - merging it or `head` into the base branch as it is now gives the same files;
+    - files in keep_exact are byte-for-byte the same at both.
+    `unproven` heads differ only in the last two, or can't be judged: a hold on one still blocks.
     PR objects are only read, never checked out or run. Raises when Git fails.
     """
     url = url or f"https://github.com/{repo}.git"
@@ -1185,6 +1187,13 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
             except subprocess.CalledProcessError:  # not built on it, or the merge has a conflict
                 return False
 
+        def lands_the_same(sha: str) -> bool:
+            try:
+                return (git("merge-tree", "--write-tree", "refs/heads/base", sha)
+                        == git("merge-tree", "--write-tree", "refs/heads/base", head))
+            except subprocess.CalledProcessError:  # one of them conflicts with the base branch as it is now
+                return False
+
         def exact(sha: str) -> bool:
             return all(git("ls-tree", sha, "--", f":(literal){p}") == git("ls-tree", head, "--", f":(literal){p}")
                        for p in keep_exact)
@@ -1194,10 +1203,10 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
         git("fetch", "-q", "--no-tags", url, f"+{start}:refs/heads/base", f"+{head}:refs/heads/pr")
         taken, want = git("merge-base", "--all", "refs/heads/base", head), git("rev-parse", f"{head}^{{tree}}")
         if not re.fullmatch(r"[0-9a-f]{40}", taken):
-            return [], []
+            return [], list(shas)
         same, unproven = [], []
         for sha in filter(clean, shas):
-            (same if exact(sha) else unproven).append(sha)
+            (same if exact(sha) and lands_the_same(sha) else unproven).append(sha)
         return same, unproven
 
 

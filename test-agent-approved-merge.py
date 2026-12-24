@@ -926,8 +926,9 @@ class TwoRounds(unittest.TestCase):
     def test_the_reviews_only_app_is_trusted_by_account_number(self):
         def by(**user):
             return {"body": f"REVIEW: APPROVE {SHA}\nREVIEWER: agent-two", "author_association": "NONE",
-                    "user": {"login": "bigsimmo-reviewers[bot]", "type": "Bot", "id": 4242, **user}}
-        self.assertFalse(aam.trusted_commenter(by()), "its number is not known yet")
+                    "user": {"login": "bigsimmo-reviewer[bot]", "type": "Bot", "id": 4242, **user}}
+        self.assertFalse(aam.trusted_commenter(by()), "the right name with another number")
+        self.assertTrue(aam.trusted_commenter(by(id=371360510)))
         self.assertFalse(aam.trusted_commenter(by(id=None)))
         with mock.patch.dict(aam.REVIEW_APP, {"id": 4242}):
             self.assertEqual(aam.review_state([by()], SHA, "BigSimmo", "agent-one"), "approved")
@@ -1010,10 +1011,28 @@ class TwoRounds(unittest.TestCase):
         git("merge", "-q", "--no-edit", one)
         self.assertEqual(go(git("rev-parse", "HEAD")), [reviewed])
         git("merge", "-q", "--no-edit", "-s", "ours", two)
-        self.assertEqual(go(git("rev-parse", "HEAD")), [], "two common points, one taken in name only")
+        head = git("rev-parse", "HEAD")
+        self.assertEqual(aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root)), ([], [reviewed]),
+                         "two common points: no approval carries over, and a hold still blocks")
         git("reset", "-q", "--hard", "HEAD^")
         git("merge", "-q", "--no-edit", "-s", "ours", "main")
         self.assertEqual(go(git("rev-parse", "HEAD")), [], "the base branch taken in name only")
+
+    def test_a_base_that_later_drops_the_same_edit_needs_a_fresh_verdict(self):
+        root, git, save = self._repo()
+        save(a={}, b={})
+        git("checkout", "-qb", "pr")
+        reviewed = save(a={5: "check"}, b={5: "feature"})
+        git("checkout", "-q", "main")
+        save(a={5: "check"})
+        git("checkout", "-q", "pr")
+        git("merge", "-q", "--no-edit", "main")
+        head = git("rev-parse", "HEAD")
+        go = lambda: aam.clean_merge_heads("o/r", "", "main", head, [reviewed], [], url=str(root))  # noqa: E731
+        self.assertEqual(go(), ([reviewed], []))
+        git("checkout", "-q", "main")
+        save(a={})
+        self.assertEqual(go(), ([], [reviewed]))
 
     def test_a_git_failure_never_drops_a_hold(self):
         api = pr(base={"repo": REPO, "sha": "c" * 40})
