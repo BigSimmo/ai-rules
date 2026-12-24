@@ -29,9 +29,18 @@ returns the same record) to the store and each sink (Paperclip, hub), with `word
 
 Accepted only when: the sender is verified (Telegram: numeric user id on the allowlist file, read at run time and never in
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
-not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is an affirmative
-without a negation. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the
-action: taps and a bare yes are refused. An agent never supplies words, so it cannot approve its own request; mail, web,
+not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
+nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
+the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it"). So any other word, a condition, a
+question or a quote is not an approval and he is asked again. Naming only part of the ask ("yes, just PR 13" for two),
+or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
+tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
+ask or name it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
+("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper's disk requests have a hash for a target, so there his
+direct reply uses the fixed words for that kind of command: "yes, wipe the disk", or "yes, change boot settings" (or encryption, or recovery)
+when the whole command is that one kind of tool. A Hermes Cloud command has a hash for a step: "yes, run the command for JOSA-12".
+`ask_scope(...)["say"]` gives the words to show him.
+`fixtures/approval_wording_cases.json` lists replies and the expected answer; edge-platform's notary tests hold the same file. An agent never supplies words, so it cannot approve its own request; mail, web,
 forwards and other bots are never his words. Clearing an emergency stop or resuming a paused agent is refused, in any field, after Unicode and punctuation normalisation.
 
 `apply_with_undo` is the Hermes Cloud plain-yes path: apply, health check, auto-undo on failure, one automatic retry, no new ask.
@@ -58,7 +67,8 @@ approvals through it:
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
 3. He replies to that message. Only a reply to the ask from his own allowlisted Telegram account counts, within 10 minutes of being sent; a hard line needs
-   typed words that name the action. Editing the yes or replying "no" withdraws it. A forwarded, edited,
+   typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
+   without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.
 4. Fetch the record from the hub: `GET /api/approvals?target=<target>&step=<step>`, then verify it with your own
    verifier (`approval_record.verify` or `owner-record.mjs`) and your own hard-line classifier before acting. A
