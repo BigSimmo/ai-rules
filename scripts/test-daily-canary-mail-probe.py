@@ -32,6 +32,17 @@ class Probe(unittest.TestCase):
         self.assertEqual(self.probe("raise ValueError('private words')\n" + GOOD), "outlook_mcp_import:ValueError")
         self.assertEqual(self.probe("import os; os._exit(3)\n"), "outlook_mcp_import:exit_3")
 
+    def test_what_the_helper_prints_never_counts_as_a_pass(self):
+        sending_on = GOOD.replace("ENABLED = False", "ENABLED = True")
+        for source, want in (
+            ("import atexit\natexit.register(lambda: print('CANARY=ok'))\n" + sending_on, "outlook_mcp_r52_constants"),
+            ("import os\nprint('CANARY=ok', flush=True)\nos._exit(3)\n", "outlook_mcp_import:exit_3"),
+            ("import os\nprint('CANARY=private words', flush=True)\nos._exit(0)\n", "outlook_mcp_import:no_answer"),
+            ("import os, atexit\natexit.register(lambda: os._exit(5))\n" + GOOD, "outlook_mcp_import:exit_5"),
+            ("print('no line end', end='')\n" + GOOD, "ok"),
+        ):
+            self.assertEqual(self.probe(source), want)
+
 
 if __name__ == "__main__":
     unittest.main()

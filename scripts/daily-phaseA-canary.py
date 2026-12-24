@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -183,29 +184,38 @@ def _check_patient_filter_canary(ai_rules_dir: Path) -> tuple[bool, list[str], i
 _OUTLOOK_MCP_PROBE = """
 import sys
 sys.path.insert(0, sys.argv.pop(1))
+mark = sys.argv.pop(1)
 try:
     import outlook_mcp as m
     ok = (m.SEND_AFTER_DRAFT_ONLY is True and m.WA_HEALTH_SEND_ENABLED is False
           and m._wa_health_s3_signed_opt_in() is False)
-    print("CANARY=" + ("ok" if ok else "outlook_mcp_r52_constants"))
+    result = "ok" if ok else "outlook_mcp_r52_constants"
 except BaseException as exc:
     name = getattr(exc, "name", None) if isinstance(exc, ImportError) else None
-    print("CANARY=outlook_mcp_import:" + type(exc).__name__ + (":" + name if name else ""))
+    result = "outlook_mcp_import:" + type(exc).__name__ + (":" + name if name else "")
+print()
+print(mark + result, flush=True)
 """
 
 
 def _probe_outlook_mcp(hermes_bin: Path) -> str:
     """"ok", or what failed. Loads the mail helper with the Python it really runs on: this script's own Python need not
-    have the helper's packages. Only the error's type and a missing module's name are reported, never its message."""
+    have the helper's packages. Only the error's type and a missing module's name are reported, never its message.
+    The answer counts only behind a mark made for this run and with a clean exit, so nothing the helper prints can pass."""
+    mark = f"CANARY-{secrets.token_hex(8)}="
     venv_python = hermes_bin.parent / "hermes-agent" / "venv" / "Scripts" / "python.exe"
     python = str(venv_python) if venv_python.is_file() else sys.executable
     try:
-        proc = subprocess.run([python, "-B", "-c", _OUTLOOK_MCP_PROBE, str(hermes_bin)], cwd=str(hermes_bin),
+        proc = subprocess.run([python, "-B", "-c", _OUTLOOK_MCP_PROBE, str(hermes_bin), mark], cwd=str(hermes_bin),
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"outlook_mcp_import:{type(exc).__name__}"
-    lines = [line for line in proc.stdout.splitlines() if line.startswith("CANARY=")]
-    return lines[-1][len("CANARY="):] if lines else f"outlook_mcp_import:exit_{proc.returncode}"
+    if proc.returncode != 0:
+        return f"outlook_mcp_import:exit_{proc.returncode}"
+    results = [line[len(mark):] for line in proc.stdout.splitlines() if line.startswith(mark)]
+    if len(results) == 1 and re.fullmatch(r"ok|outlook_mcp_r52_constants|outlook_mcp_import:\w+(?::[\w.]+)?", results[0]):
+        return results[0]
+    return "outlook_mcp_import:no_answer"
 
 
 def _check_mail_send_guard_canary(ai_rules_dir: Path) -> tuple[bool, list[str], int, int]:
