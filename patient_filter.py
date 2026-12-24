@@ -320,6 +320,9 @@ def _compile_regex(pattern: str, flags_str: str = '') -> re.Pattern[str]:
     return re.compile(pattern, flags)
 
 
+_CUT_DOSES = '_cut_doses'
+
+
 def _compile_spec(spec: dict[str, Any]) -> dict[str, Any]:
     key = id(spec)
     cached = _compiled_cache.get(key)
@@ -329,6 +332,7 @@ def _compile_spec(spec: dict[str, Any]) -> dict[str, Any]:
     store = spec.get('store_send_tier') or _EMBEDDED_FALLBACK_SPEC['store_send_tier']
     prox = slot.get('proximity_chars', 240)
     compiled = {
+        'cut_doses': spec.get(_CUT_DOSES) is True,  # see redact_object_patient_data
         's1a_calibrated': bool(slot.get('s1a_calibrated')),
         'proximity_chars': int(prox) if isinstance(prox, (int, float)) else 240,
         'require_both_in_read_tier': slot.get('require_both_in_read_tier', True) is not False,
@@ -1272,17 +1276,70 @@ _UNCLEAR_TAIL_RE = re.compile(r'(?:^|[^0-9])[0-9]{1,3}[ \t\u00a0]+(?!000)[0-9]{3
 _SHORT_FIGURE_END_RE = re.compile(r'(?:^|[^0-9])[0-9]{1,3}\Z')
 
 
-def _without_doses(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+# What the filter could still leave was part of a dose: "MRN 1234567 5-10 mg" lost only the "5", and "-10 mg" stood as if it
+# were the dose. The last figure of a masked part may belong to a dose once five digits stand before it. If the text then
+# carries that figure on (2.5, 1/2, 5-10 mg, 5 to 10 mg), nobody can say where the number ends, so the whole dose is masked.
+_CUT_WS = r'(?:[ \t\r\n\u00a0\u2000-\u200d\u202f\u2060\u3000\ufeff]|&nbsp;){0,4}'
+_CUT_UNIT = r'(?:(?:m?c?gs?|kgs?|[\u00b5\u03bc\u039c]gs?|ug|ng|(?:micro|milli|nano)?grams?|m?ls?|m?mol|mega ?units?|million|units?|iu|tab(?:let)?s?|cap(?:sule)?s?|puffs?|drops?|sprays?|patch(?:es)?|amp(?:oule)?s?|vials?|sachets?|doses?)(?![A-Za-z])|%)'
+_CUT_ONE_WORD = r'(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|quarter)(?![A-Za-z])'
+# A figure in words is taken to its end: "twenty five", "one hundred and twenty".
+_CUT_MORE_WORDS = r'(?:(?:[ \t\u00a0-]{1,3}(?:and[ \t\u00a0]{1,3})?)' + _CUT_ONE_WORD + r')*'
+_CUT_WORD = r'(?:' + _CUT_ONE_WORD + _CUT_MORE_WORDS + r')'
+_CUT_BRACKET = r'[(\[{]' + _CUT_WS + r'(?:(?:max(?:imum)?\.?|up|to|or)(?![A-Za-z])' + _CUT_WS + r'){0,2}(?:[0-9]+(?:[.,/][0-9]+)?|' + _CUT_WORD + r')(?:' + _CUT_WS + r'(?:[-\u2013]|to)' + _CUT_WS + r'[0-9]+(?:[.,/][0-9]+)?)?(?:' + _CUT_WS + _CUT_UNIT + r')?' + _CUT_WS + r'[)\]}]'
+_CUT_RATIO = r'(?:' + _CUT_WS + r'(?::|in)' + _CUT_WS + r'[0-9]{1,3}[ ,]?000(?![0-9])(?:' + _CUT_WS + r'[0-9]+(?:[.,][0-9]+)?(?=' + _CUT_WS + r'(?:[-\u2013]|to|or|' + _CUT_UNIT + r')))?)'
+_CUT_REST = r'(?:' + _CUT_RATIO + r'|[ ,\'\u2019\u00a0][0-9]{3}(?![0-9])|[|^][0-9]+|[\u00b2\u00b3\u00b9\u2070-\u2079]+|' + _CUT_WS + r'(?:hundred|thousand|million)(?![A-Za-z])' + _CUT_MORE_WORDS + r'|' + _CUT_WS + _CUT_BRACKET + r'|[ \u00a0]?[.,/:\u00b7\u2044][0-9]+|' + _CUT_WS + r'(?:[\u00bc-\u00be\u2150-\u215e]|[0-9]+[/\u2044][0-9]+|&frac(?:12|14|34);))*'
+_CUT_FIGURE = r'(?:[0-9]+|[.,\u00b7][0-9]+|[\u00bc-\u00be\u2150-\u215e]|' + _CUT_WORD + r')'
+_CUT_JOIN = r'(?:(?:[-/+&~>x*._\u00b1\u00d7\u2010-\u2015\u2026\u2192\u2212\u2044]{1,3}|&(?:[nm]dash|rarr|amp|#821[12]|#x201[34]);|(?:,' + _CUT_WS + r')?(?:(?:to|or|and|vs|versus|then|up|down|by|of|plus|until|till|through|going|point|dot|decimal|possibly|maybe|perhaps|even|about|around|approx(?:imately)?|a(?=' + _CUT_WS + r'(?:max|half|quarter))|max(?:imum)?|increas(?:e|ed|ing)|reduc(?:e|ed|ing)|decreas(?:e|ed|ing)|titrat(?:e|ed|ing))(?![A-Za-z])' + _CUT_WS + r'){1,5}|[,;](?=' + _CUT_WS + _CUT_FIGURE + _CUT_REST + _CUT_WS + r'(?:[-,;/x+\u00d7\u2013]|to|or|and|then|' + _CUT_UNIT + r')))' + _CUT_WS + r'){1,3}'
+_CUT_DOSE_RE = re.compile(
+    r'[0-9]*' + _CUT_REST + r'(?:(?:' + _CUT_WS + _CUT_UNIT + r')?' + _CUT_WS + _CUT_JOIN + _CUT_FIGURE + _CUT_REST + r')*',
+    re.I | re.A,
+)
+_CUT_GROUP_RE = re.compile(r'[ ,\u00a0](?!000)[0-9]{3}(?![0-9])')
+_CUT_UNIT_RE = re.compile(_CUT_WS + _CUT_UNIT + r'(?: ?/ ?(?:[0-9]{1,3} ?)?(?:kgs?|m2|m\u00b2|ml|l|h|hr|hour|day|d|min|dose|tab)(?![A-Za-z0-9])){0,2}', re.I | re.A)
+# "MRN 123 456 7, 10 mg" and "| 123 456 7|10 mg": here the last figure is the end of the number, and the dose stands apart.
+_APART_RE = re.compile(
+    r'(?:' + _CUT_WS + r';|\||' + _CUT_WS + r',(?=[ \t\r\n\u00a0])' + _CUT_WS + r'[0-9]+(?:[.,][0-9]+)?' + _CUT_WS + _CUT_UNIT + r')',
+    re.I | re.A,
+)
+_LAST_FIGURE_RE = re.compile(r'(?:^|[^0-9])([0-9]+)\Z')
+
+
+def _past_cut_dose(text: str, start: int, end: int, taken: int = 0, size: int = 120) -> int:
+    begin = end + taken  # taken: a part of the dose that is masked already
+    value, after = text[start:end], text[begin:begin + size]
+    last = _LAST_FIGURE_RE.search(value)
+    if not last:
+        return end
+    before = sum(ch in '0123456789' for ch in value[:last.start(1)])
+    whole = before < 5
+    # "123456 78 500 mg": more likely two groups of the number and then the dose.
+    if not taken and _CUT_GROUP_RE.match(after) and len(last[1]) > 1 and (before < 7 or len(last[1]) > 3):
+        return end
+    if before < 7 and _APART_RE.match(after) and not re.search(r'[0-9]{5}[^0-9]*\Z', value[:last.start(1)]):
+        return begin
+    # The figure is needed for the number itself, so it is no dose. Only "1234567.5 mg" is still unclear.
+    found = re.match(r'[.\u00b7][0-9]+', after) if whole else _CUT_DOSE_RE.match(after)
+    if not found or not found[0]:
+        return begin
+    unit = _CUT_UNIT_RE.match(after[found.end():])
+    # Near the end of the part looked at, read on: a figure must not be cut in half there.
+    if found.end() + (unit.end() if unit else 0) > size - 60 and begin + size < len(text):
+        return _past_cut_dose(text, start, end, taken, size * 4)
+    return begin if whole and not unit else begin + found.end() + (unit.end() if unit else 0)
+
+
+def _without_doses(text: str, spans: list[tuple[int, int]], cut_doses: bool = False) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for start, end in spans:
         value, after = text[start:end], text[end:end + 40]
         tail = _DOSE_TAIL_RE.search(value) if _DOSE_AFTER_RE.match(after) and not _UNCLEAR_TAIL_RE.search(value) else None
         if tail and sum(ch in '0123456789' for ch in value[:tail.start()]) >= 5:
             end = start + tail.start()
-        elif _SHORT_FIGURE_END_RE.search(value):
-            rest = _UNITS_REST_RE.match(after)
-            end += len(rest.group(0)) if rest else 0
-        out.append((start, end))
+            taken = 0
+        else:
+            rest = _UNITS_REST_RE.match(after) if _SHORT_FIGURE_END_RE.search(value) else None
+            taken = len(rest.group(0)) if rest else 0
+        out.append((start, end + taken if cut_doses else _past_cut_dose(text, start, end, taken)))
     return out
 
 
@@ -1446,7 +1503,7 @@ def _evaluate_text(
         'blocked': bool(unique_reasons),
         'tier': normalized_tier,
         'reasons': unique_reasons,
-        'spans': _without_doses(text, spans) if need_spans else spans,
+        'spans': _without_doses(text, spans, c['cut_doses']) if need_spans else spans,
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
@@ -1688,12 +1745,29 @@ def _mask_identifiers(text: str, c: dict[str, Any], replacement: str) -> str:
         return text
     parts: list[str] = []
     cursor = 0
-    for start, end in _merge_spans(_without_doses(text, spans)):
+    for start, end in _merge_spans(_without_doses(text, spans, c['cut_doses'])):
         parts.append(text[cursor:start])
         parts.append(replacement)
         cursor = end
     parts.append(text[cursor:])
     return ''.join(parts)
+
+
+def _keep_hidden(now: Any, earlier: Any, replacement: str, depth: int = 0) -> Any:
+    """A field that would show anything the earlier result hid is masked whole. Example: a umrn field hidden whole because
+    of a long dose, which no longer looks like a number once that dose is masked."""
+    if depth > 64:
+        return now
+    if isinstance(earlier, str):
+        if not isinstance(now, str):
+            return earlier
+        left = iter(earlier.replace(replacement, ''))
+        return now if all(char in left for char in now.replace(replacement, '')) else replacement
+    if isinstance(now, dict):
+        return {k: _keep_hidden(v, earlier[k], replacement, depth + 1) for k, v in now.items()}
+    if isinstance(now, (list, tuple)):
+        return type(now)(_keep_hidden(v, earlier[i], replacement, depth + 1) for i, v in enumerate(now))
+    return now
 
 
 def redact_object_patient_data(
@@ -1714,15 +1788,28 @@ def redact_object_patient_data(
     if has_core_non_patient_reason(first['reasons']):
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
-    c = _compile_spec(resolved_spec)
-    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement, switch_state=state)[0])
-    res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
-    if res['blocked']:
+    # First as before 23 Dec 2026, with the leftover of a cut dose still there: what was refused then is still refused, and
+    # fields that were masked together then still are.
+    earlier, blocked, across = _mask_object_fields(value, tier, {**resolved_spec, _CUT_DOSES: True}, replacement, state)
+    if not blocked:
+        out, blocked, _across = _mask_object_fields(value, tier, resolved_spec, replacement, state, across)
+        out = _keep_hidden(out, earlier, replacement)
+    return {'value': value if blocked else out, 'changed': not blocked, 'blocked': blocked, 'reasons': first['reasons']}
+
+
+def _mask_object_fields(
+    value: Any, tier: str, spec: dict[str, Any], replacement: str, state: tuple[bool, bool], across_fields: bool = False
+) -> tuple[Any, bool, bool]:
+    c = _compile_spec(spec)
+    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=spec, replacement=replacement, switch_state=state)[0])
+    blocked = check_object_patient_data(out, tier=tier, spec=spec, switch_state=state)['blocked']
+    across = blocked or across_fields
+    if across:
         out = _map_strings(
             out,
             lambda s, k: replacement
             if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
             else _mask_identifiers(s, c, replacement),
         )
-        res = check_object_patient_data(out, tier=tier, spec=resolved_spec, switch_state=state)
-    return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}
+        blocked = check_object_patient_data(out, tier=tier, spec=spec, switch_state=state)['blocked']
+    return out, blocked, across

@@ -216,11 +216,20 @@ function toGlobalRegex(pattern, flags = '') {
   return new RegExp(pattern, cleanFlags);
 }
 
+const CUT_DOSES = Symbol('cutDoses');
+const cutSpecs = new WeakMap();
+// The same settings, leaving part of a dose as before 23 Dec 2026. redactObjectPatientData and the memory saver
+// judge with it, so that what was refused or withheld because of that leftover still is.
+export function cutDosesSpec(spec = loadPatientSpec()) {
+  if (!cutSpecs.has(spec)) cutSpecs.set(spec, { ...spec, [CUT_DOSES]: true });
+  return cutSpecs.get(spec);
+}
 function compileSpec(spec) {
   if (compiledCache.has(spec)) return compiledCache.get(spec);
   const slot = spec.s1a_umrn_slot || EMBEDDED_FALLBACK_SPEC.s1a_umrn_slot;
   const store = spec.store_send_tier || EMBEDDED_FALLBACK_SPEC.store_send_tier;
   const compiled = {
+    cutDoses: spec[CUT_DOSES] === true,
     s1aCalibrated: Boolean(slot.s1a_calibrated),
     proximityChars: Number.isFinite(slot.proximity_chars) ? slot.proximity_chars : 240,
     requireBothInReadTier: slot.require_both_in_read_tier !== false,
@@ -950,14 +959,57 @@ const DOSE_TAIL_RE = /[ \t\u00a0]+(?:[-\u2013][ \t\u00a0]+)?\d{1,4}(?:[ ,]000)?$
 // part of a figure never stands as if it were the dose.
 const UNITS_REST_RE = /^[ ,\u00a0]\d{3}[ \t\u00a0]*(?:units?|iu)(?![A-Za-z])/i;
 const UNCLEAR_TAIL_RE = /(?:^|\D)\d{1,3}[ \t\u00a0]+(?!000)\d{3}$/;
-function withoutDoses(text, spans) {
+// What the filter could still leave was part of a dose: "MRN 1234567 5-10 mg" lost only the "5", and "-10 mg" stood as if it
+// were the dose. The last figure of a masked part may belong to a dose once five digits stand before it. If the text then
+// carries that figure on (2.5, 1/2, 5-10 mg, 5 to 10 mg), nobody can say where the number ends, so the whole dose is masked.
+const CUT_WS = '(?:[ \\t\\r\\n\\u00a0\\u2000-\\u200d\\u202f\\u2060\\u3000\\ufeff]|&nbsp;){0,4}';
+const CUT_UNIT = '(?:(?:m?c?gs?|kgs?|[\\u00b5\\u03bc\\u039c]gs?|ug|ng|(?:micro|milli|nano)?grams?|m?ls?|m?mol|mega ?units?|million|units?|iu|tab(?:let)?s?|cap(?:sule)?s?|puffs?|drops?|sprays?|patch(?:es)?|amp(?:oule)?s?|vials?|sachets?|doses?)(?![A-Za-z])|%)';
+const CUT_ONE_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|half|quarter)(?![A-Za-z])';
+// A figure in words is taken to its end: "twenty five", "one hundred and twenty".
+const CUT_MORE_WORDS = `(?:(?:[ \\t\\u00a0-]{1,3}(?:and[ \\t\\u00a0]{1,3})?)${CUT_ONE_WORD})*`;
+const CUT_WORD = `(?:${CUT_ONE_WORD}${CUT_MORE_WORDS})`;
+const CUT_BRACKET = `[([{]${CUT_WS}(?:(?:max(?:imum)?\\.?|up|to|or)(?![A-Za-z])${CUT_WS}){0,2}(?:\\d+(?:[.,/]\\d+)?|${CUT_WORD})(?:${CUT_WS}(?:[-\\u2013]|to)${CUT_WS}\\d+(?:[.,/]\\d+)?)?(?:${CUT_WS}${CUT_UNIT})?${CUT_WS}[)\\]}]`;
+const CUT_RATIO = `(?:${CUT_WS}(?::|in)${CUT_WS}\\d{1,3}[ ,]?000(?!\\d)(?:${CUT_WS}\\d+(?:[.,]\\d+)?(?=${CUT_WS}(?:[-\\u2013]|to|or|${CUT_UNIT})))?)`;
+const CUT_REST = `(?:${CUT_RATIO}|[ ,'\\u2019\\u00a0]\\d{3}(?!\\d)|[|^]\\d+|[\\u00b2\\u00b3\\u00b9\\u2070-\\u2079]+|${CUT_WS}(?:hundred|thousand|million)(?![A-Za-z])${CUT_MORE_WORDS}|${CUT_WS}${CUT_BRACKET}|[ \\u00a0]?[.,/:\\u00b7\\u2044]\\d+|${CUT_WS}(?:[\\u00bc-\\u00be\\u2150-\\u215e]|\\d+[/\\u2044]\\d+|&frac(?:12|14|34);))*`;
+const CUT_FIGURE = '(?:\\d+|[.,\\u00b7]\\d+|[\\u00bc-\\u00be\\u2150-\\u215e]|' + CUT_WORD + ')';
+const CUT_JOIN = `(?:(?:[-/+&~>x*._\\u00b1\\u00d7\\u2010-\\u2015\\u2026\\u2192\\u2212\\u2044]{1,3}|&(?:[nm]dash|rarr|amp|#821[12]|#x201[34]);|(?:,${CUT_WS})?(?:(?:to|or|and|vs|versus|then|up|down|by|of|plus|until|till|through|going|point|dot|decimal|possibly|maybe|perhaps|even|about|around|approx(?:imately)?|a(?=${CUT_WS}(?:max|half|quarter))|max(?:imum)?|increas(?:e|ed|ing)|reduc(?:e|ed|ing)|decreas(?:e|ed|ing)|titrat(?:e|ed|ing))(?![A-Za-z])${CUT_WS}){1,5}|[,;](?=${CUT_WS}${CUT_FIGURE}${CUT_REST}${CUT_WS}(?:[-,;/x+\\u00d7\\u2013]|to|or|and|then|${CUT_UNIT})))${CUT_WS}){1,3}`;
+const CUT_DOSE_RE = new RegExp(`^\\d*${CUT_REST}(?:(?:${CUT_WS}${CUT_UNIT})?${CUT_WS}${CUT_JOIN}${CUT_FIGURE}${CUT_REST})*`, 'i');
+const CUT_GROUP_RE = /^[ ,\u00a0](?!000)\d{3}(?!\d)/;
+const CUT_UNIT_RE = new RegExp(`^${CUT_WS}${CUT_UNIT}(?: ?/ ?(?:\\d{1,3} ?)?(?:kgs?|m2|m\\u00b2|ml|l|h|hr|hour|day|d|min|dose|tab)(?![A-Za-z0-9])){0,2}`, 'i');
+// "MRN 123 456 7, 10 mg" and "| 123 456 7|10 mg": here the last figure is the end of the number, and the dose stands apart.
+const APART_RE = new RegExp(`^(?:${CUT_WS};|\\||${CUT_WS},(?=[ \\t\\r\\n\\u00a0])${CUT_WS}\\d+(?:[.,]\\d+)?${CUT_WS}${CUT_UNIT})`, 'i');
+const LAST_FIGURE_RE = /(?:^|\D)(\d+)$/;
+export let cutDosesMasked = 0; // how many cut doses were masked whole so far; the memory saver watches it
+function pastCutDose(text, start, end, taken = 0, size = 120) {
+  const value = text.slice(start, end);
+  const last = LAST_FIGURE_RE.exec(value);
+  if (!last) return end;
+  const from = end + taken; // taken: a part of the dose that is masked already
+  const after = text.slice(from, from + size);
+  const before = value.slice(0, value.length - last[1].length).replace(/\D/g, '').length;
+  const whole = before < 5;
+  // "123456 78 500 mg": more likely two groups of the number and then the dose.
+  if (!taken && CUT_GROUP_RE.test(after) && last[1].length > 1 && (before < 7 || last[1].length > 3)) return end;
+  if (before < 7 && APART_RE.test(after) && !/\d{5}\D*$/.test(value.slice(0, value.length - last[1].length))) return from;
+  // The figure is needed for the number itself, so it is no dose. Only "1234567.5 mg" is still unclear.
+  const cut = whole ? (/^[.\u00b7]\d+/.exec(after)?.[0] ?? '') : CUT_DOSE_RE.exec(after)[0];
+  if (!cut) return from;
+  const unit = CUT_UNIT_RE.exec(after.slice(cut.length));
+  // Near the end of the part looked at, read on: a figure must not be cut in half there.
+  if (cut.length + (unit?.[0].length ?? 0) > size - 60 && from + size < text.length) return pastCutDose(text, start, end, taken, size * 4);
+  if (whole && !unit) return from;
+  cutDosesMasked += 1;
+  return from + cut.length + (unit ? unit[0].length : 0);
+}
+function withoutDoses(text, spans, cutDoses = false) {
+  const pastDose = cutDoses ? (_text, _start, end, taken = 0) => end + taken : pastCutDose;
   return spans.map(([start, end]) => {
     const after = text.slice(end, end + 40);
     const value = text.slice(start, end);
     const tail = DOSE_AFTER_RE.test(after) && !UNCLEAR_TAIL_RE.test(value) ? DOSE_TAIL_RE.exec(value) : null;
-    if (tail && value.slice(0, tail.index).replace(/\D/g, '').length >= 5) return [start, start + tail.index];
+    if (tail && value.slice(0, tail.index).replace(/\D/g, '').length >= 5) return [start, pastDose(text, start, start + tail.index)];
     const rest = /(?:^|\D)\d{1,3}$/.test(value) ? UNITS_REST_RE.exec(after) : null;
-    return [start, rest ? end + rest[0].length : end];
+    return [start, pastDose(text, start, end, rest ? rest[0].length : 0)];
   });
 }
 
@@ -1150,7 +1202,7 @@ function evaluateText(text, tier, spec) {
     blocked: uniqueReasons.length > 0,
     tier: normalizedTier,
     reasons: uniqueReasons,
-    spans: withoutDoses(text, spans),
+    spans: withoutDoses(text, spans, c.cutDoses),
     s1aCalibrated: c.s1aCalibrated,
     degraded: Boolean(resolvedSpec.degraded),
   };
@@ -1359,7 +1411,7 @@ function maskIdentifiers(text, c, replacement) {
   if (!spans.length) return text;
   let out = '';
   let cursor = 0;
-  for (const [start, end] of mergeSpans(withoutDoses(text, spans))) {
+  for (const [start, end] of mergeSpans(withoutDoses(text, spans, c.cutDoses))) {
     out += text.slice(cursor, start) + replacement;
     cursor = end;
   }
@@ -1379,20 +1431,50 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
   // maskCore (internal routes, Josh 19 Dec 2026 20:10 AWST: mask and pass) masks those too; the default still refuses.
   if (!maskCore && hasCoreNonPatientReason(first.reasons)) return { value, changed: false, blocked: true, reasons: first.reasons };
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
-  const c = compileSpec(resolvedSpec);
+  // First as before 23 Dec 2026, with the leftover of a cut dose still there: what was refused then is still refused, and
+  // fields that were masked together then still are.
+  const before = maskObjectFields(value, tier, cutDosesSpec(resolvedSpec), replacement);
+  if (before.blocked) return { value, changed: false, blocked: true, reasons: first.reasons };
+  const { out, blocked } = maskObjectFields(value, tier, resolvedSpec, replacement, before.acrossFields);
+  return { value: blocked ? value : keepHidden(out, before.out, replacement), changed: !blocked, blocked, reasons: first.reasons };
+}
+
+// A field that would show anything the earlier result hid is masked whole. Example: a umrn field hidden whole because of a
+// long dose, which no longer looks like a number once that dose is masked.
+function keepHidden(now, earlier, replacement, depth = 0) {
+  if (depth > 64 || now === earlier) return now;
+  if (typeof earlier === 'string') {
+    if (typeof now !== 'string') return earlier;
+    const left = earlier.split(replacement).join('');
+    let at = 0;
+    for (const char of now.split(replacement).join('')) {
+      at = left.indexOf(char, at) + char.length;
+      if (at < char.length) return replacement;
+    }
+    return now;
+  }
+  if (Array.isArray(now)) return now.map((item, i) => keepHidden(item, earlier[i], replacement, depth + 1));
+  if (now && typeof now === 'object') {
+    return Object.fromEntries(Object.entries(now).map(([k, v]) => [k, keepHidden(v, earlier[k], replacement, depth + 1)]));
+  }
+  return now;
+}
+function maskObjectFields(value, tier, spec, replacement, acrossFields = false) {
+  const c = compileSpec(spec);
   // Pass 1: mask the matched name and number inside each text field.
-  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement }).text);
-  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
-  if (res.blocked) {
+  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec, replacement }).text);
+  let { blocked } = checkObjectPatientData(out, { tier, spec });
+  const across = blocked || acrossFields;
+  if (across) {
     // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the
     // numbers, and any field that holds the name outright. A name left in free text with no number beside it is
     // allowed by the shared rule (a name alone passes).
     out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]?\d){4,}/.test(s)) || (NAME_KEY_RE.test(key) && s.trim())
       ? replacement
       : maskIdentifiers(s, c, replacement));
-    res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+    ({ blocked } = checkObjectPatientData(out, { tier, spec }));
   }
-  return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };
+  return { out, blocked, acrossFields: across };
 }
 
 // --- Colab tier (Josh, 23 Dec 2026, "Hold patient-named docs") ------------------------------------------------
