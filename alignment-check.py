@@ -87,7 +87,7 @@ def rules_sync(runner, fix, now):
         code2, out2 = runner([BASH, str(ROOT / 'sync.sh'), '--check'])
         repair_findings = [
             line for line in repair_out.splitlines()
-            if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT '))
+            if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT ', 'Applied ', 'Backups saved in:'))
         ]
         # sync_source.py warns when the folder could not update itself or GitHub was unreachable. That alone is
         # something to tidy (amber), never a failed sync (red); the last warning says what was delivered.

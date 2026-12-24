@@ -17,6 +17,8 @@ CORE = 'josh-rules-core'
 ALLOCATION = 'codex-subagent-allocation'
 OLDER = 'Previously published rules.'
 CURRENT = 'Currently published rules.'
+WINDOWS_BASH = Path('C:/Program Files/Git/bin/bash.exe')
+BASH = str(WINDOWS_BASH) if WINDOWS_BASH.is_file() else 'bash'
 LOCAL = 'An independently written client-local note.'
 
 
@@ -34,7 +36,7 @@ class RulesWatch(unittest.TestCase):
             destination = self.repo / script
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / script, destination)
-        (self.repo / 'shared-feature-deploy.py').write_text('# unrelated feature fixture\n', encoding='utf-8')
+        (self.repo / 'shared-feature-deploy.py').write_text("print('Applied supermemory-hook: 0 file(s) written.')\n", encoding='utf-8')
 
         target = '.codex/AGENTS.md'
         rows = [
@@ -310,7 +312,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
 
         for flags in (('--check',), ()):
             with self.subTest(flags=flags):
-                result = subprocess.run(['bash', str(self.repo / 'sync.sh'), *flags], cwd=self.repo,
+                result = subprocess.run([BASH, str(self.repo / 'sync.sh'), *flags], cwd=self.repo,
                                         env=self.env, capture_output=True, text=True)
                 self.assertEqual(gemini.read_bytes(), unknown, result.stdout + result.stderr)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -341,7 +343,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
 
     # sync.sh updates the rules folder itself and never refuses to run (Josh, 24 Dec 2026, audit item 27).
     def full_sync(self):
-        return subprocess.run(['bash', str(self.repo / 'sync.sh')], cwd=self.repo, env=self.env,
+        return subprocess.run([BASH, str(self.repo / 'sync.sh')], cwd=self.repo, env=self.env,
                               capture_output=True, text=True)
 
     def assert_one_worktree(self):
@@ -397,7 +399,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
                 self.replace_block(CORE, OLDER)
                 result = self.full_sync()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('could not reach GitHub', result.stdout)
+                self.assertIn('could not fetch from GitHub', result.stdout)
                 self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
         self.assertEqual((self.repo / 'core.md').read_bytes(), b'My unsaved edit.\n')
 
@@ -415,6 +417,61 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         _, areas = self.alignment_fix()
         self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
         self.assertIn('nothing was delivered', areas['rules_sync']['line'])
+
+    def test_sync_update_never_touches_ignored_files_or_rewrites_edits(self):
+        self.git('config', 'merge.autostash', 'true')
+        (self.repo / 'local.txt').write_text('published\n', encoding='utf-8')
+        self.git('add', 'local.txt')
+        self.git('commit', '-qm', 'Track a path this folder ignores')
+        self.publish_fixture_tip()
+        self.git('reset', '-q', '--hard', 'HEAD~1')
+        (self.repo / '.git/info/exclude').write_text('local.txt\n', encoding='utf-8')
+        (self.repo / 'local.txt').write_text('mine\n', encoding='utf-8')
+        self.replace_block(CORE, OLDER)
+        for edit in (None, b'My unsaved edit.\n'):
+            with self.subTest(edit=edit):
+                if edit:
+                    (self.repo / 'core.md').write_bytes(edit)
+                result = self.full_sync()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((self.repo / 'local.txt').read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual((self.repo / 'core.md').read_bytes(), b'My unsaved edit.\n')
+        self.assertEqual(self.git('stash', 'list'), '')
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_sync_with_only_a_staged_edit_still_delivers(self):
+        path = self.repo / 'allocation.md'
+        saved = path.read_bytes()
+        path.write_bytes(b'Staged draft.\n')
+        self.git('add', 'allocation.md')
+        path.write_bytes(saved)
+        self.replace_block(CORE, OLDER)
+        result = self.full_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), 'allocation.md')
+
+    def test_direct_delivery_rejects_an_unpublished_commit_as_the_tip(self):
+        self.commit_source('Unpublished wording.')
+        self.env['RULES_SYNC_TIP'] = self.git('rev-parse', 'HEAD')
+        before = self.client.read_bytes()
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.client.read_bytes(), before)
+
+    def test_sync_with_an_unreadable_skill_record_or_no_temp_space_ends_without_a_crash(self):
+        (self.repo / 'skills-delivery-state.json').write_text('{broken', encoding='utf-8')
+        (self.repo / 'core.md').write_bytes(b'My unsaved edit.\n')
+        self.assertNotIn('Traceback', self.full_sync().stderr)
+        code = ("import sys, tempfile, sync_source as s; from pathlib import Path\n"
+                "def full(*a, **k): raise OSError('disk full')\n"
+                "tempfile.mkdtemp = full\n"
+                "raise SystemExit(s.main(Path.cwd(), 'all'))")
+        result = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.repo, env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('nothing was delivered', result.stdout)
+        self.assertNotIn('Traceback', result.stderr)
 
     def test_alignment_reports_a_warned_sync_as_amber(self):
         (self.repo / 'allocation.md').write_bytes(b'My unsaved edit.\n')

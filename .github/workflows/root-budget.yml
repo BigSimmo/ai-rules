@@ -91,6 +91,8 @@ jobs:
       - name: Private delivery conflict and rollback fixtures
         run: python -B test-sync-delivery.py
       - run: python -B test-subagent-sync.py
+      - name: Rules folder updates itself before a sync
+        run: python -B test-rules-watch.py
       - name: Remember skills stay identical across hosts
         run: python -B test-remember-consistency.py
       - name: Shared core budget and rollout receipt fixtures
@@ -168,6 +170,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows delivery locks
         run: python -B test-sync-delivery.py
+      - name: Rules folder updates itself before a sync (Windows)
+        run: python -B test-rules-watch.py
       - name: Post-merge sync fixtures
         run: pwsh -NoProfile -File ./test-post-merge-cloud-sync.ps1
       - name: Daily check fixtures

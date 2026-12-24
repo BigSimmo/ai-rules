@@ -18,14 +18,16 @@ import subprocess
 import sys
 import tempfile
 
-STATE = 'skills-delivery-state.json'  # untracked record of delivered skills; lives in the real folder
 REF = 'refs/remotes/origin/main'
 
 
 def git(root, *args):
-    return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                          errors='replace', timeout=180,
-                          env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'})
+    command = ['git', '-C', str(root), *args]
+    try:
+        return subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180,
+                              env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'})
+    except (OSError, subprocess.SubprocessError) as error:
+        return subprocess.CompletedProcess(command, 1, '', str(error))
 
 
 def out(root, *args):
@@ -38,27 +40,25 @@ def warn(text):
 
 
 def update(root):
-    """Return (online, current): origin/main was fetched, and the folder is exactly origin/main with no edits."""
-    try:
-        online = git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/main:{REF}').returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        online = False
-    if not online:
-        warn('could not reach GitHub, so these may not be the newest rules')
+    """Return (tip, current): the newest origin/main known, and whether the folder is exactly that with no edits."""
+    if git(root, 'fetch', '--quiet', 'origin', f'+refs/heads/main:{REF}').returncode:
+        warn('could not fetch from GitHub, so these may not be the newest rules')
     tip = out(root, 'rev-parse', '--verify', REF)
     if tip and out(root, 'rev-parse', '--abbrev-ref', 'HEAD') == 'main' and out(root, 'rev-parse', 'HEAD') != tip:
         before = out(root, 'rev-parse', '--short', 'HEAD')
-        if git(root, 'merge', '--ff-only', '--quiet', tip).returncode == 0 and out(root, 'rev-parse', 'HEAD') == tip:
+        # Both options override Git settings that could otherwise replace an ignored file or rewrite an unsaved edit.
+        git(root, 'merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--quiet', tip)
+        if out(root, 'rev-parse', 'HEAD') == tip:
             print(f'updated          rules folder {before} -> {tip[:8]}', flush=True)
-    current = bool(tip) and out(root, 'rev-parse', 'HEAD') == tip \
-        and git(root, 'diff', '--quiet', 'HEAD', '--').returncode == 0
-    return online, current
+    status = git(root, 'status', '--porcelain', '--untracked-files=no')  # the same test sync_delivery.py applies
+    clean = status.returncode == 0 and not status.stdout.strip()
+    return tip, bool(tip) and clean and out(root, 'rev-parse', 'HEAD') == tip
 
 
-def deliver(source, scope, online):
-    env = dict(os.environ)
-    if not online:
-        env['RULES_SYNC_OFFLINE'] = '1'
+def deliver(source, scope, tip, root):
+    # The exact commit checked above, so main moving or the network dropping meanwhile can't stop the delivery. The
+    # record of delivered skills stays in the real folder, where sync_delivery.py updates it under its own lock.
+    env = {**os.environ, 'RULES_SYNC_TIP': tip, 'RULES_DELIVERY_STATE': str(root / 'skills-delivery-state.json')}
     code = subprocess.run([sys.executable, str(source / 'sync_delivery.py'), '--scope', scope], env=env).returncode
     # The Antigravity/Gemini CLI and Grok CLI hook copies, only after the main sync succeeded, so a failed sync never
     # leaves a half-applied install.
@@ -68,30 +68,30 @@ def deliver(source, scope, online):
     return code
 
 
+def nothing_delivered():
+    warn('could not make a clean copy of origin/main either, so nothing was delivered. '
+         'Every agent keeps the rules it already has.')
+    return 1  # sync.sh's code for "copies may differ": finished, but never reported as a delivery
+
+
 def main(root, scope):
-    online, current = update(root)
+    tip, current = update(root)
     if current:
-        return deliver(root, scope, online)
+        return deliver(root, scope, tip, root)
     warn(f'{root} could not be brought up to date (another branch, extra commits or unsaved edits). It was left alone.')
     for line in out(root, 'status', '--short', '--untracked-files=no').splitlines()[:20]:
         warn(f'  unsaved edit: {line}')
-    holder = Path(tempfile.mkdtemp(prefix='rules-sync-'))
+    try:
+        holder = Path(tempfile.mkdtemp(prefix='rules-sync-'))
+    except OSError:
+        return nothing_delivered()
     copy = holder / 'ai-rules'
     try:
-        if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), REF).returncode:
-            warn('could not make a clean copy of origin/main either, so nothing was delivered. '
-                 'Every agent keeps the rules it already has.')
-            return 1  # sync.sh's code for "copies may differ": finished, but never reported as a delivery
+        if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), tip or REF).returncode:
+            return nothing_delivered()
         warn('syncing from a clean temporary copy of origin/main instead')
-        if (root / STATE).exists():
-            shutil.copy2(root / STATE, copy / STATE)
         os.environ.setdefault('RULES_WATCH_PROPOSALS', str(root / 'proposals'))
-        code = deliver(copy, scope, online)
-        if (copy / STATE).exists():
-            pending = root / (STATE + '.tmp')
-            shutil.copy2(copy / STATE, pending)
-            os.replace(pending, root / STATE)
-        return code
+        return deliver(copy, scope, tip, root)
     finally:
         git(root, 'worktree', 'remove', '--force', str(copy))
         shutil.rmtree(holder, ignore_errors=True)
