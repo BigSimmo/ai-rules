@@ -256,7 +256,7 @@ class SweepTests(unittest.TestCase):
         self.calls = []
         self.assertEqual(ps.undo(SID, self.state, keep=[str(self.docs / "Clinic")], run=self.icacls),
                          {"removed": 1, "failed": 0, "not_found": 0})
-        self.assertEqual(self.calls, [[str(self.docs / "Vault"), "/remove:d", f"*{SID}", "/T", "/L"]])
+        self.assertEqual(self.calls, [[str(self.docs / "Vault"), "/remove:d", f"*{SID}", "/T", "/C", "/L"]])
 
     def test_undo_finds_renamed_folders_and_survives_a_damaged_record(self):
         self.make(self.docs, "Vault/", "Clinic/")
@@ -289,6 +289,12 @@ class SweepTests(unittest.TestCase):
         self.owner[vault] = SID
         self.sweep()
         self.assertEqual(self.owner[vault], ps.ADMINISTRATORS)
+
+    def test_credential_data_files_are_never_project_files(self):
+        for name in ("credentials.json", "secrets.yml", "client_secret_1.json", "service-account-dev.json", "token.json", "gcp-credentials.json"):
+            self.assertFalse(ps.protected_names.project_file(name), name)
+        for name in ("package.json", "design-tokens.json.ts", "tsconfig.json", "secrets.py", "README.md"):
+            self.assertTrue(ps.protected_names.project_file(name), name)
 
     def test_a_lock_windows_does_not_show_leaves_no_heartbeat(self):
         self.make(self.docs, "Vault/")

@@ -243,9 +243,8 @@ class ProtectedNameTests(unittest.TestCase):
         for folder in (self.docs, self.repo / ".git", self.repo / "src" / "password-reset", self.repo / ".claude"):
             folder.mkdir(parents=True)
         self.track("src/password-reset/index.ts", ".claude/settings.json")
-        self.beat = self.root / "sweep-heartbeat"
         self.door = server.Door(TOKEN, self.root / "state", estop_path=str(self.root / "none.json"),
-                                owner_profile=str(self.docs.parent), work_roots=[str(self.work)], sweep_heartbeat_path=str(self.beat))
+                                owner_profile=str(self.docs.parent), work_roots=[str(self.work)])
 
     def call(self, name, args):
         return self.door.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
@@ -327,19 +326,6 @@ class ProtectedNameTests(unittest.TestCase):
         self.assertTrue(self.door.secret_path(str(self.work / "passwords" / "a.txt")))
         (self.docs / ".git").mkdir()  # a folder Dot could make itself earns nothing
         self.assertTrue(self.door.secret_path(str(self.docs / "Vault" / "a.txt")))
-
-    @unittest.skipUnless(POSIX, "uses /bin/sh")
-    def test_commands_stop_when_the_sweep_is_missing_or_old(self):
-        for age in (None, 46 * 60):
-            if age:
-                self.beat.write_text("1")
-                os.utime(self.beat, (time.time() - age,) * 2)
-            res = self.call("run_command", {"command": "echo hi"})
-            self.assertTrue(res["isError"])
-            self.assertIn("SWEEP_STALE", res["content"][0]["text"])
-        os.utime(self.beat)
-        self.assertFalse(self.call("run_command", {"command": "echo hi"})["isError"])
-        self.assertFalse(self.call("list_dir", {"path": str(self.docs)})["isError"])
 
     def test_owner_door_names_unchanged(self):
         owner = server.Door(None, self.root / "owner", mode="owner", owner_profile=str(self.docs.parent))

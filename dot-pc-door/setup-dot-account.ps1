@@ -70,6 +70,9 @@ $MirrorTask  = 'Dot PC Door ESTOP Mirror'
 $SweepTask   = 'Dot PC Door Protected Sweep'
 $SweepState  = Join-Path $Root 'sweep'
 $SweepBeat   = Join-Path $Mirror 'sweep-heartbeat'
+$AlertTask   = 'Dot PC Door Sweep Alert'
+$AlertState  = Join-Path $env:LOCALAPPDATA 'dot-pc-door\sweep-alert-state'
+$NotifyJosh  = Join-Path $env:LOCALAPPDATA 'hermes\pc-control\notify-josh.ps1'
 $RepoRoot    = Split-Path -Parent $PSScriptRoot
 $JoshProfile = $env:USERPROFILE
 if ($env:HERMES_ESTOP_PATH) { $JoshEstop = $env:HERMES_ESTOP_PATH } else { $JoshEstop = Join-Path $env:LOCALAPPDATA 'hermes\ESTOP' }
@@ -273,7 +276,7 @@ function Install-Door {
     & $python -I -c 'import sys; raise SystemExit(sys.version_info < (3, 12))'
     if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or later is needed. Found $python. Name a newer one with -PythonExe." }
 
-    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask)) { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } }
+    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask, $AlertTask)) { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue } }
 
     # 1. Account (password is random, never shown, used once below)
     $plain = New-RandomSecret 32
@@ -314,11 +317,17 @@ function Install-Door {
     Invoke-Icacls @($State, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(OI)(CI)M")
     Invoke-Icacls @($Mirror, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F", "*${sid}:(OI)(CI)R")
 
+    # The sweep alert runs in Josh's own account without admin rights: it may read the code and the heartbeat, nothing else.
+    $joshSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Invoke-Icacls @($Root, '/grant', "*${joshSid}:(RX)")
+    Invoke-Icacls @($App, '/grant', "*${joshSid}:(OI)(CI)RX")
+    Invoke-Icacls @($Mirror, '/grant', "*${joshSid}:(OI)(CI)R")
+
     # The sweep's own list names private folders, so dot-agent gets no access to it at all.
     Invoke-Icacls @($SweepState, '/inheritance:r', '/grant:r', "*${SidSystem}:(OI)(CI)F", "*${SidAdmins}:(OI)(CI)F")
 
     # 4. Code: the door plus the shared guards it imports
-    foreach ($f in @('server.py', 'protected_names.py', 'protected_sweep.py')) { Copy-Item -Force (Join-Path $PSScriptRoot $f) $App }
+    foreach ($f in @('server.py', 'protected_names.py', 'protected_sweep.py', 'sweep_alert.py')) { Copy-Item -Force (Join-Path $PSScriptRoot $f) $App }
     foreach ($f in @('hardstops.py', 'patient_filter.py', 'sensitive-patterns.json')) { Copy-Item -Force (Join-Path $RepoRoot $f) $App }
 
     # 5. Door token (never printed)
@@ -350,7 +359,7 @@ while ($true) {
     # 7. Door task as dot-agent
     $codeRoots = @(@((Read-Record).work_folders) + @($WorkFolders) | Where-Object { $_ } |
         ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') } | Select-Object -Unique)
-    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`" --owner-profile `"$JoshProfile`" --sweep-heartbeat-path `"$SweepBeat`""
+    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`" --owner-profile `"$JoshProfile`""
     foreach ($w in $codeRoots) { $doorArgs += " --work-root `"$w`"" }
     $dAction = New-ScheduledTaskAction -Execute $python -Argument $doorArgs -WorkingDirectory $State
     $dSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -429,6 +438,16 @@ while ($true) {
         if ((Get-ScheduledTask -TaskName $SweepTask).State -ne 'Running' -and -not (Test-Path $SweepBeat)) { break }
     }
 
+    # 8d. If the sweep stops finishing, Josh gets one alert and Dot's commands keep running (Josh, 24 Dec 2026).
+    $pythonw = Join-Path (Split-Path -Parent $python) 'pythonw.exe'  # no window
+    if (-not (Test-Path $pythonw)) { $pythonw = $python }
+    $aAction = New-ScheduledTaskAction -Execute $pythonw -Argument "-I -B `"$App\sweep_alert.py`" --heartbeat `"$SweepBeat`" --state `"$AlertState`" --notify `"$NotifyJosh`""
+    $aTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 15)
+    $aSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $aPrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $AlertTask -Action $aAction -Trigger $aTrigger -Settings $aSettings -Principal $aPrincipal -Force | Out-Null
+    if (-not (Test-Path $NotifyJosh)) { Say "WARNING: $NotifyJosh is missing, so no alert can be sent if the sweep stops." }
+
     # 9. Start
     Start-ScheduledTask -TaskName $MirrorTask
     Start-Sleep -Seconds 8
@@ -452,7 +471,9 @@ function Test-Door {
     $hb = Join-Path $Mirror 'heartbeat'
     if ((Test-Path $hb) -and (((Get-Date) - (Get-Item $hb).LastWriteTime).TotalSeconds -lt 60)) { Pass 'ESTOP mirror heartbeat is fresh' } else { Fail 'ESTOP mirror heartbeat is missing or old' }
     if ((Test-Path $SweepBeat) -and (((Get-Date) - (Get-Item $SweepBeat).LastWriteTime).TotalMinutes -lt 45)) { Pass 'private folders were locked at every depth in the last 45 minutes' }
-    else { Fail "the private-folder sweep has not finished, so Dot cannot run commands; see last-problems.json in $SweepState" }
+    else { Fail "the private-folder sweep has not finished; Dot can still run commands. See last-problems.json in $SweepState" }
+    $alert = Get-ScheduledTask -TaskName $AlertTask -ErrorAction SilentlyContinue
+    if ($alert -and $alert.State -ne 'Disabled' -and (Test-Path $NotifyJosh)) { Pass 'you get an alert if the private-folder sweep stops' } else { Fail 'nothing would tell you if the private-folder sweep stopped' }
     if (Test-Path $JoshEstop) {
         $a = Get-FileHash -LiteralPath $JoshEstop; $b = Get-FileHash -LiteralPath (Join-Path $Mirror 'ESTOP') -ErrorAction SilentlyContinue
         if ($b -and $a.Hash -eq $b.Hash) { Pass 'ESTOP copy matches your ESTOP file' } else { Fail 'ESTOP copy does not match your ESTOP file' }
@@ -500,7 +521,7 @@ function Test-Door {
 # ---------------------------------------------------------------- Uninstall
 function Uninstall-Door {
     Assert-Admin
-    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask)) {
+    foreach ($t in @($DoorTask, $MirrorTask, $SweepTask, $AlertTask)) {
         if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
             Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $t -Confirm:$false
@@ -525,6 +546,7 @@ function Uninstall-Door {
     }
     Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList' -Name $Account -ErrorAction SilentlyContinue
     if (Test-Path $Root) { Remove-Item -Recurse -Force $Root }
+    if (Test-Path $AlertState) { Remove-Item -Force $AlertState }
     $prof = Join-Path (Join-Path $env:SystemDrive 'Users') $Account
     if (Test-Path $prof) { Say "dot-agent's own profile folder is left at $prof; delete it in Settings > Accounts if you want it gone." }
     Say 'Dot PC door removed. Remember to take the pc-door hostname out of the tunnel and the gateway.'

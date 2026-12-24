@@ -1,0 +1,72 @@
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+import sweep_alert
+
+T0 = 1_800_000_000.0
+
+
+class SweepAlertTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        self.beat, self.state = self.root / "beat", self.root / "made" / "state"
+        self.sent, self.route_works = 0, True
+
+    def send(self):
+        self.sent += self.route_works
+        return self.route_works
+
+    def look(self, minutes):
+        return sweep_alert.check(self.beat, self.state, self.send, now=lambda: T0 + minutes * 60)
+
+    def finish_sweep(self, minutes):
+        self.beat.write_text("1")
+        os.utime(self.beat, (T0 + minutes * 60,) * 2)
+
+    def test_one_alert_per_fault(self):
+        self.finish_sweep(0)
+        self.assertEqual([self.look(m) for m in (15, 45, 60, 75, 90, 1500)],
+                         ["ok", "ok", "seen", "sent", "already sent", "already sent"])
+        self.finish_sweep(1510)
+        self.assertEqual([self.look(m) for m in (1515, 1560, 1575)], ["ok", "seen", "sent"])
+        self.assertEqual(self.sent, 2)
+
+    def test_a_missing_or_future_heartbeat_counts_as_old(self):
+        self.assertEqual([self.look(m) for m in (0, 15)], ["seen", "sent"])
+        self.state.unlink()
+        self.finish_sweep(300)
+        self.assertEqual([self.look(m) for m in (30, 45)], ["seen", "sent"])
+
+    def test_waking_from_sleep_is_not_a_fault(self):
+        self.finish_sweep(0)
+        self.assertEqual([self.look(m) for m in (60, 600, 1200)], ["seen", "seen", "seen"])
+        self.finish_sweep(1205)
+        self.assertEqual(self.look(1215), "ok")
+        self.assertEqual(self.sent, 0)
+
+    def test_an_alert_that_did_not_go_out_is_tried_again(self):
+        self.route_works = False
+        self.assertEqual([self.look(m) for m in (0, 15, 30)], ["seen", "seen", "seen"])
+        self.route_works = True
+        self.assertEqual([self.look(m) for m in (45, 60)], ["sent", "already sent"])
+        self.assertEqual(self.sent, 1)
+
+    def test_notify_uses_the_route_and_reports_failure(self):
+        script = self.root / "notify-josh.ps1"
+        self.assertFalse(sweep_alert.notify(script, run=self.fail))
+        script.write_text("")
+        run = mock.Mock(return_value=mock.Mock(returncode=0))
+        self.assertTrue(sweep_alert.notify(script, run=run))
+        self.assertEqual(run.call_args.args[0][-2:], [str(script), sweep_alert.MESSAGE])
+        run.return_value.returncode = 1
+        self.assertFalse(sweep_alert.notify(script, run=run))
+        self.assertFalse(sweep_alert.notify(script, run=mock.Mock(side_effect=OSError)))
+
+
+if __name__ == "__main__":
+    unittest.main()

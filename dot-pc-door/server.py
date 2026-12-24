@@ -434,7 +434,6 @@ DESTRUCTIVE_COMMAND_RE = re.compile(
 MAX_OUTPUT_CHARS = 100_000
 MAX_FILE_BYTES = 5 * 1024 * 1024
 HEARTBEAT_MAX_AGE_S = 180  # the SYSTEM mirror task refreshes it every minute
-SWEEP_MAX_AGE_S = 45 * 60  # protected_sweep.py runs every 15 minutes; two missed runs are tolerated
 MAX_TIMEOUT_S = 600
 
 # Second wall behind Windows permissions (Josh 12 Dec 2026: everyday profile folders yes,
@@ -633,7 +632,7 @@ class Door:
                  heartbeat_path: str | None = None, owner_profile: str | None = None, *, mode: str = "dot",
                  tokens_path: pathlib.Path | None = None, owner_run_command: bool = False,
                  edge_hub_url: str | None = None, edge_hub_token: str | None = None, cloud_fetch=None, clock=time.time,
-                 clinical_roots: list[str] | None = None, sweep_heartbeat_path: str | None = None,
+                 clinical_roots: list[str] | None = None,
                  work_roots: list[str] | None = None):
         if mode not in MODES:
             raise ValueError("mode must be dot or owner")
@@ -658,7 +657,6 @@ class Door:
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
-        self.sweep_heartbeat_path = sweep_heartbeat_path
         self.work_roots = [str(r) for r in (work_roots or []) if str(r).strip()]
         self.owner_profile = os.path.normcase(os.path.abspath(owner_profile)) if owner_profile else None
         self.owner_run_command = bool(owner_run_command)
@@ -897,16 +895,6 @@ class Door:
             return False
         return -60 <= age <= HEARTBEAT_MAX_AGE_S
 
-    def sweep_fresh(self) -> bool:
-        """Commands can read whole folder trees, so they run only while the SYSTEM sweep keeps private folders locked."""
-        if not self.sweep_heartbeat_path:
-            return True
-        try:
-            age = time.time() - os.stat(self.sweep_heartbeat_path).st_mtime
-        except OSError:
-            return False
-        return -60 <= age <= SWEEP_MAX_AGE_S
-
     def cloud_estop_refusal(self) -> str | None:
         """None when the cloud ESTOP is configured and clear (or not configured); else why every tool is refused."""
         if not self.edge_hub_url:
@@ -1051,9 +1039,6 @@ class Door:
     def _t_run_command(self, args: dict) -> str:
         if not self.run_command_enabled():
             raise ToolError("run_command is switched off on the owner instance. (RUN_COMMAND_OFF)")
-        if not self.sweep_fresh():
-            raise ToolError("commands are paused: the check that keeps private folders locked has not finished in the last "
-                            "45 minutes. Its scheduled task is 'Dot PC Door Protected Sweep'. (SWEEP_STALE)")
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ToolError("command is required")
@@ -1427,8 +1412,6 @@ def main(argv: list[str] | None = None) -> int:
                     help="Mirror heartbeat file; when missing or older than 3 minutes every tool is refused.")
     ap.add_argument("--owner-profile", default=os.environ.get("DOT_PC_DOOR_OWNER_PROFILE"),
                     help="Josh's profile folder; its AppData, .ssh and other secret folders are refused even if Windows allowed them.")
-    ap.add_argument("--sweep-heartbeat-path", default=os.environ.get("DOT_PC_DOOR_SWEEP_HEARTBEAT"),
-                    help="Heartbeat of protected_sweep.py; when missing or older than 45 minutes run_command is refused.")
     ap.add_argument("--work-root", action="append", default=[],
                     help="A work folder that holds Git checkouts; code names inside a checkout there are not treated as private.")
     ap.add_argument("--edge-hub-url", default=os.environ.get("EDGE_HUB_URL"),
@@ -1461,7 +1444,7 @@ def main(argv: list[str] | None = None) -> int:
     door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile,
                 mode=args.mode, owner_run_command=os.environ.get("PC_LOCAL_OWNER_RUN_COMMAND") == "1",
                 edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token, clinical_roots=clinical_roots,
-                sweep_heartbeat_path=args.sweep_heartbeat_path, work_roots=args.work_root)
+                work_roots=args.work_root)
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(door))
     print(f"{door.server_name} listening on 127.0.0.1:{port}", file=sys.stderr)
     srv.serve_forever()

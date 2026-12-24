@@ -10,7 +10,7 @@ dropped into a checkout is not tracked, so it is locked, and an empty `.git` fol
 with a private name, every untracked item is locked too, and so is any file that is not of a type code is made of.
 
 The heartbeat is written only after a complete sweep. If any part could not be read or locked, the heartbeat goes
-stale and the door stops running commands.
+stale and sweep_alert.py tells josh; the door keeps running commands.
 """
 from __future__ import annotations
 
@@ -161,7 +161,8 @@ def _locked(sddl: str, is_dir: bool, sid: str) -> bool:
 
 
 def _owned_inside(folder: str, sid: str, read) -> list[tuple[str, bool]]:
-    """Items under `folder` that dot-agent owns. Raises OSError if any part cannot be read. Links are not followed."""
+    """Items under `folder` that dot-agent owns. Raises OSError if any part cannot be read. Links are not followed.
+    The caller changes each item with /L, so one swapped for a link meanwhile is not followed either."""
     found, stack = [], [folder]
     while stack:
         with os.scandir(_long(stack[-1])) as it:
@@ -185,12 +186,12 @@ def deny(path: str, is_dir: bool, sid: str, run, read) -> bool:
     """Lock `path`, and hand over anything in it that dot-agent owns. True only if Windows then shows the lock."""
     rule = lambda folder: f"*{sid}:(OI)(CI)F" if folder else f"*{sid}:F"
     try:
-        if _owned(read(path), sid) and not run([_long(path), "/setowner", f"*{ADMINISTRATORS}"]):
+        if _owned(read(path), sid) and not run([_long(path), "/setowner", f"*{ADMINISTRATORS}", "/L"]):
             return False
-        if not run([_long(path), "/deny", rule(is_dir)]):
+        if not run([_long(path), "/deny", rule(is_dir), "/L"]):
             return False
         for item, folder in _owned_inside(path, sid, read) if is_dir else ():
-            if not (run([_long(item), "/setowner", f"*{ADMINISTRATORS}"]) and run([_long(item), "/deny", rule(folder)])):
+            if not (run([_long(item), "/setowner", f"*{ADMINISTRATORS}", "/L"]) and run([_long(item), "/deny", rule(folder), "/L"])):
                 return False
         return _locked(read(path), is_dir, sid)
     except OSError:
@@ -278,7 +279,7 @@ def undo(sid: str, state_dir: pathlib.Path, keep=(), run=_icacls, find=lambda: [
     for path, item in record.items():
         if path in gone or protected_names._norm(path) in kept:
             continue
-        if run([_long(path), "/remove:d", f"*{sid}", *(["/T", "/L"] if item.get("dir") else [])]):
+        if run([_long(path), "/remove:d", f"*{sid}", *(["/T", "/C", "/L"] if item.get("dir") else [])]):
             removed += 1
         else:
             left[path] = item
