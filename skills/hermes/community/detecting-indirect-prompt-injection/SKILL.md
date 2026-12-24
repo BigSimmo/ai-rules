@@ -153,8 +153,12 @@ clf = pipeline("text-classification",
                model="protectai/deberta-v3-base-prompt-injection-v2")
 
 def is_injection(text: str, threshold: float = 0.5) -> bool:
-    out = clf(text[:512])[0]
-    return out["label"].upper() == "INJECTION" and out["score"] >= threshold
+    # Scan the whole text in overlapping pieces; a payload can sit anywhere.
+    for start in range(0, max(len(text) - 256, 1), 256):
+        out = clf(text[start:start + 512])[0]
+        if out["label"].upper() == "INJECTION" and out["score"] >= threshold:
+            return True
+    return False
 ```
 
 ### 5. Extract and scan text rendered inside images

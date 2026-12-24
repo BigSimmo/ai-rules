@@ -52,3 +52,5 @@ working-rules.md::C:\ProgramData\dot-pc-door\app\DISABLED
 global-rules.md::C:\ProgramData\dot-pc-door\app\DISABLED
 # Paperclip PHI filter lives in BigSimmo/agent-estate and is deployed on paperclip-cloud VM.
 AGENT-HANDBOOK.md::vm/services/paperclip-phi.mjs
+# Path inside the temporary staging directory used to apply the hub patch, not a file in this repository.
+SEARCH-EVERYWHERE.md::scripts/local-mcp-hub.mjs
