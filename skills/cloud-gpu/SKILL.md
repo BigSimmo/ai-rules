@@ -9,7 +9,7 @@ metadata:
 
 # Cloud GPU (Google Cloud Run L4 + Colab Enterprise)
 
-Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ has no GPU, use this lane **without** a trigger phrase only if you have just confirmed that the remaining Google Cloud credit covers the run. No credit left, or you cannot confirm it: bring Josh the price and wait for his yes, trigger phrase or not. Ask first too if a job would use lots and lots (Josh, 24 Dec 2026).
+Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, or `"cloud GPU"`. When consumer Colab Pro+ has no GPU, or will not give any more, use this lane **without** a trigger phrase only if you have just confirmed that the remaining Google Cloud credit covers the run. No credit left, or you cannot confirm it: bring Josh the price and wait for his yes, trigger phrase or not. Ask first too if a job would use lots and lots (Josh, 24 Dec 2026).
 
 ## Queue Order (Usual Colab Pro+ First, Then Cloud GPU)
 1. **Queue the first GPU job on usual consumer Colab Pro+ first** (`$0` GCP spend): check `colab_status` / `colab usage` (also shown by `cloud-gpu -Mode status`). If no usual Colab Pro+ GPU job is already running or queued, start/queue the **first** job there via `colab-headless` MCP or `colab.cmd` (cascade `L4 -> G4 -> A100 -> H100 -> T4`, see `colab-operator`).
