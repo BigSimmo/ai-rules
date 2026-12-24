@@ -3,7 +3,7 @@ name: paperclip-handoff
 description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 metadata:
   owner: ai-rules
-  version: "1.1.0"
+  version: "1.1.1"
   last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment"
 ---
 
@@ -55,7 +55,7 @@ Use one task record and one execution route. Bind each request to its origin, ta
 
 1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
-   - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the originating chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
+   - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the main chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
 5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
@@ -91,7 +91,7 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 ## 3. Peer notifications
 
 - Use the assignee field to identify the next worker. A mention provides context only. Use an authorised assignment or review request when a response is required. Check for an existing request first.
-- **Blockers & hard lines:** Ask Josh once in the originating chat for decisions reserved to him. Do not require a message to Cloud Hermes, Telegram or another agent first. Request coordination on the source issue only when another worker is actually needed. Coordination cannot grant approval.
+- **Blockers & hard lines:** Ask Josh once in the main chat for decisions reserved to him. Do not require a message to Cloud Hermes, Telegram or another agent first. Request coordination on the source issue only when another worker is actually needed. Coordination cannot grant approval.
 
 ### Broadcast an approved rules release (Windows)
 
