@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { STOP_PAGE, checkStopPage, readAnswer } from './check-stop-page.mjs';
+import { checkStopPage, readAnswer, stopPage } from './check-stop-page.mjs';
 
 const NOW = Date.parse('2026-12-24T11:00:00Z');
 const ok = { stopped: false, corrupt: false, effective_expiry: null, server_time: '2026-12-24T10:59:59.500Z' };
@@ -23,11 +23,20 @@ test('only a fresh, complete "not stopped" is a go', () => {
   for (const text of ['', 'null', '[]', '"go"', '<html>', '{"stopped":false']) assert.equal(readAnswer(text, NOW).state, 'unreadable', text);
 });
 
+test('the address comes from the one record of it, and no address holds the change', async () => {
+  const url = new URL(stopPage());
+  assert.equal(url.protocol, 'https:');
+  assert.match(url.hostname, /^edge\./);
+  assert.equal(url.pathname, '/api/estop/state');
+  const never = () => { throw new Error('asked a page with no address'); };
+  assert.equal((await checkStopPage({ page: () => stopPage(new URL('file:///no-such-manifest.json')), fetch: never })).state, 'unreadable');
+});
+
 test('a page that is down, slow, moved or too long holds the change', async () => {
   const check = (fetch, timeoutMs) => checkStopPage({ fetch, now: () => NOW, timeoutMs }).then((r) => r.state);
   const asked = [];
   assert.equal(await check(async (url, init) => { asked.push([url, init.redirect]); return Response.json(ok); }), 'go');
-  assert.deepEqual(asked, [[STOP_PAGE, 'error']]);
+  assert.deepEqual(asked, [[stopPage(), 'error']]);
   assert.equal(await check(async () => Response.json({ ...ok, stopped: true })), 'stopped');
   for (const status of [403, 404, 500, 503]) assert.equal(await check(async () => Response.json(ok, { status })), 'unreadable', String(status));
   assert.equal(await check(async () => { throw new TypeError('fetch failed'); }), 'unreadable');
