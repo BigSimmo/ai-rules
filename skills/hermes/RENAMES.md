@@ -11,7 +11,7 @@ The old file had no self-references. The new copy only changes the name, title a
 ## Delete at delivery (do NOT do it now)
 After `josh-github-pr-workflow` is installed in live Hermes, delete the old `skills\josh-ops\github-pr-workflow` folder (copy it to `C:\Users\joshs\Backups\claude-work\<task>` first). Until then both exist and the clash remains.
 
-Callers to update when the old copy goes: `josh-ops/ward-flow-dev-loop/SKILL.md` (its `related_skills` and the "see `github-pr-workflow`" line) should point to `josh-github-pr-workflow`. The upstream `github/*` skills and `unblock-pull-request` keep pointing at the upstream `github-pr-workflow`; that is correct.
+Callers to update when the old copy goes: `josh-ops/ward-flow-dev-loop/SKILL.md` (its `related_skills` and the "see `github-pr-workflow`" line) should point to `josh-github-pr-workflow`. `unblock-pull-request` is now only a redirect to `pr`; use `pr` in new references. The upstream `github/*` skills keep pointing at the upstream `github-pr-workflow`; that is correct.
 
 ## Dead link
 `skills\research` is a symlink to `/c/Users/joshs/.agents/skills/research`, which does not exist. Not touched. At delivery, remove the link or restore its target (lead decides).
