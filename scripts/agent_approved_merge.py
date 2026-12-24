@@ -36,6 +36,7 @@ Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import datetime
 import json
@@ -44,6 +45,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.error
 import urllib.request
@@ -108,14 +110,19 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # The BigSimmo agents GitHub App posts the codex agent's reviews; GitHub reports it as CONTRIBUTOR, so the
 # association test alone ignores it. This one exact login counts as a trusted reviewer (every other untrusted
 # association or login stays ignored). It is a reviewer only: it is never the PR author's own agent.
-TRUSTED_REVIEWER_BOTS = frozenset({"bigsimmo-agents[bot]"})
+# The reviews-only App (Josh, 24 Dec 2026 19:45 AWST: "yes, add the reviewer") has never committed, so GitHub gives it no
+# association; its fixed account number proves who it is. Until that number is filled in here it is not trusted.
+REVIEW_APP = {"login": "bigsimmo-reviewers[bot]", "id": None}
+TRUSTED_REVIEWER_BOTS = frozenset({"bigsimmo-agents[bot]", REVIEW_APP["login"]})
 
 
 def trusted_commenter(c: dict) -> bool:
-    """A comment from a trusted association, or from the one trusted agents App (exact login, type Bot)."""
+    """A comment from a trusted association, or from one of the two trusted Apps (exact login, type Bot)."""
+    user = c.get("user") or {}
+    if (user.get("login") or "").lower() == REVIEW_APP["login"]:
+        return user.get("type") == "Bot" and type(REVIEW_APP["id"]) is int and user.get("id") == REVIEW_APP["id"]
     if c.get("author_association") in TRUSTED_ASSOCIATIONS:
         return True
-    user = c.get("user") or {}
     return (user.get("type") == "Bot" and (user.get("login") or "").lower() in TRUSTED_REVIEWER_BOTS
             and c.get("author_association") == "CONTRIBUTOR")
 HOLD_LABEL = "josh-merge"
@@ -790,6 +797,15 @@ def approved_for_head(comments: list[dict], head: str, author: str | None,
 
 def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
     runs = [r for r in check_runs if r.get("name") != OWN_CHECK]
+    # GitHub cancels a check's older run when a newer one starts, and the old one stays on the commit for good. It is
+    # left out once a newer run of the same check exists; that newer run must still pass. A failed run always counts.
+    def key(run):
+        return ((run.get("app") or {}).get("id"), run.get("name"))
+    newest: dict = {}
+    for run in runs:
+        newest[key(run)] = max(newest.get(key(run), 0), run.get("id") or 0)
+    runs = [r for r in runs if not (r.get("status") == "completed" and r.get("conclusion") in ("cancelled", "stale")
+                                    and (r.get("id") or 0) < newest[key(r)])]
     if not runs:
         return False, "no check runs on head"
     bad = []
@@ -1136,6 +1152,61 @@ def compare_heads(head: str, base: str, cited: list[str], compare) -> tuple[list
     return same, changed
 
 
+def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[str], keep_exact: list[str],
+                      url: str | None = None) -> list[str]:
+    """The earlier heads whose reviewed work is unchanged in `head` apart from a clean update from the base.
+
+    Josh, 21 Dec 2026 21:00 AWST: a merge from the base needs no fresh review. compare_heads can't see one when the base
+    also edited a file of the PR, so Git repeats the merge: an earlier head counts when merging it with the base commit
+    `head` already contains gives exactly the files of `head` (no conflict, no hand edit). Files in keep_exact must also
+    be byte-for-byte the same at both. PR objects are only read, never checked out or run. Raises when Git fails.
+    """
+    url = url or f"https://github.com/{repo}.git"
+    with tempfile.TemporaryDirectory(prefix="agent-approved-merge-") as tmp:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+        if token and token != GH_CLI_TOKEN:
+            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+            env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                    "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=tmp, env=env, check=True, capture_output=True, text=True,
+                                  encoding="utf-8", timeout=90).stdout.strip()
+
+        def unchanged(sha: str) -> bool:
+            try:
+                git("fetch", "-q", "--no-tags", url, sha)
+                if git("merge-tree", "--write-tree", sha, taken) != want:
+                    return False
+                return all(git("ls-tree", sha, "--", f":(literal){p}") == git("ls-tree", head, "--", f":(literal){p}")
+                           for p in keep_exact)
+            except subprocess.SubprocessError:  # a conflict, or a commit that can't be fetched
+                return False
+
+        git("init", "-q", "--bare")
+        git("fetch", "-q", "--no-tags", url, base, head)
+        taken, want = git("merge-base", base, head), git("rev-parse", f"{head}^{{tree}}")
+        return [s for s in shas if unchanged(s)]
+
+
+def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]:
+    """Comments plus trusted formal GitHub reviews, oldest first, so a verdict counts wherever it was posted.
+
+    A formal "Request changes" holds its commit even with no verdict line. A formal "Approve" with no verdict line adds
+    nothing. A dismissed or unsent review is left out.
+    """
+    extra = []
+    for r in reviews or []:
+        if r.get("state") not in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED") or not trusted_commenter(r):
+            continue
+        body = r.get("body") or ""
+        if r["state"] == "CHANGES_REQUESTED":
+            body = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n{body}"
+        if body:
+            extra.append({**r, "body": body, "created_at": r.get("submitted_at")})
+    return sorted([*comments, *extra], key=lambda c: c.get("created_at") or "") if extra else comments
+
+
 def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:
     return compare_heads(head, base, cited, compare)[0]
 
@@ -1380,6 +1451,7 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
     runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
     statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
     reviews = _paged(f"/repos/{repo}/pulls/{number}/reviews", token)
+    comments = with_formal_reviews(comments, reviews)
     base = (pr.get("base") or {}).get("sha", "")
     commits = [c.get("sha") or "" for c in _paged(f"/repos/{repo}/pulls/{number}/commits", token)]
     cited = cited_shas(comments, reviews, commits)
@@ -1387,6 +1459,13 @@ def process(repo: str, number: int, token: str, dry_run: bool) -> str:
                                   lambda sha: with_modes(
                                       _call("GET", f"/repos/{repo}/compare/{base}...{sha}", token)["files"],
                                       _call("GET", f"/repos/{repo}/git/trees/{sha}?recursive=1", token)))
+    rest = [s for s in cited if s != head.lower() and s not in same][-20:]
+    if rest and base:
+        try:
+            merged = clean_merge_heads(repo, token, base, head, rest, protected_paths(files))
+        except (OSError, subprocess.SubprocessError):  # not proven: a fresh verdict is needed
+            merged = []
+        same, changed = [*same, *merged], [s for s in changed if s not in merged]
     unproven = [s for s in cited if s != head.lower() and s not in same and s not in changed]
     if same:
         print(f"PR #{number}: verdicts carry over from same-diff heads {', '.join(s[:12] for s in same)}")
