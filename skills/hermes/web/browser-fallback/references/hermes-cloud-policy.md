@@ -33,7 +33,7 @@ Don't use the `tab_*` or `browser_context_status` tools here: they need a Chrome
 - **`BLOCKED` by an approval check:** this is a rule, not a fault. Don't go round it with another route. Report it.
 - **Site down or address not found (checked on two routes):** say so. Never guess the contents.
 - **CAPTCHA or bot check:** don't try to beat it. Go to route 6, or stop.
-- Two routes at most after the first failure, then stop and report.
+- Two routes at most after the first failure, then stop the browser step, report it and finish the rest.
 
 ## Never do an action twice
 If a send, submit, buy, delete or save may have gone through before the failure, don't repeat it on another route. Read the page back first. If that can't settle it, stop and tell Josh.

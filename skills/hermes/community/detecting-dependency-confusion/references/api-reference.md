@@ -40,6 +40,6 @@ Install: `pip install owasp-depscan`
 | Ecosystem | File | Key |
 |-----------|------|-----|
 | npm | `.npmrc` | `@scope:registry=<private-url>`, top-level `registry=` |
-| pip | `pyproject.toml` / `pip.conf` | `index-url` (avoid `extra-index-url` for internal pkgs) |
+| pip | `pip.conf` (not `pyproject.toml`) | `index-url` (avoid `extra-index-url` for internal pkgs) |
 | Maven | `~/.m2/settings.xml` | `<mirror><mirrorOf>*</mirrorOf>` |
 | Composer | `composer.json` | `repositories` + `"packagist.org": false` |

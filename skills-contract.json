@@ -171,7 +171,8 @@
         "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a",
         "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60",
         "08f34b0dab7a22587aec16c4f8d00cfc4ef375e51ce48e935891faa4f1309203",
-        "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8"
+        "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8",
+        "276e92e1530fc1bec2c74dde009a89e39e74083c89eaf33f8516e352ec6d69b9"
       ],
       "install_if_missing": true
     },
@@ -213,7 +214,9 @@
         ".grok/skills/auto-capabilities/SKILL.md",
         "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "bbcccda7edca141769d079430b7186de397d29da45c745fa9828d347ab752a99"
+      ]
     },
     {
       "name": "self-heal-surgeon",
@@ -260,7 +263,8 @@
         "88ad85dc67597e2440c9d79cc4d0aef40e7e3befbd04cc801e73891b11100905",
         "f6c21aca7a02f6a22e8e416c81781ffb935b7032409dcd1041605bf9d28ac788",
         "86fea37b0f8356cd989d358715e9f80058a6a605e2a6d38477d164f8dc973c17",
-        "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8"
+        "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8",
+        "1a3a0c9a4d172876344a1064dba176a528c2ad3b95e74969c6d86800ce3fce59"
       ]
     },
     {
@@ -287,7 +291,9 @@
         ".grok/skills/expiry-radar/SKILL.md",
         "hermes-cloud-mirror/skills/expiry-radar/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "15437c062ce88f08ddc0325371c7a233706b5a90683799ac4a8c0f3ca7487937"
+      ]
     },
     {
       "name": "josh-decision-brief",
@@ -301,7 +307,8 @@
         "hermes-cloud-mirror/skills/josh-decision-brief/SKILL.md"
       ],
       "known_previous_sha256": [
-        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9"
+        "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9",
+        "69e6698fd7562a74da2bb6b05b46c6a4530c89dc164513d765fbfbee416d3b6c"
       ]
     },
     {
@@ -377,7 +384,8 @@
         "hermes-cloud-mirror/skills/josh-ops/route-a-task/SKILL.md"
       ],
       "known_previous_sha256": [
-        "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee"
+        "84268a1290c0587ad192d91e384ac519f154203a3c199c130fddac16e74d43ee",
+        "6713e994070a3564477d410cf96815c495a5801c27934e647e7b2a88d9827245"
       ]
     },
     {
@@ -392,7 +400,10 @@
         ".grok/skills/cloudflare-publish/SKILL.md",
         "hermes-cloud-mirror/skills/cloudflare-publish/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "877a12ce9c68da9bb177641eb8fe7328e49e0ffee1485fa86e14a0d15a4bfb22",
+        "e9f3ac5406059e0325cf600711ec87d09690c9c4049e9d643ef346b2e7013cd5"
+      ]
     },
     {
       "name": "snapshot-then-act",
@@ -514,7 +525,16 @@
         "edcea2dedfbb46769f57195830c50da944e4fb19c1ddeb9258e0cf26a6610202",
         "38ecccf2bdb1982f0f80fa7c6925c5653acfc8d67b7786d0a313ac5b7e2b006d",
         "d9a69daf504a02abdedd2ffd1910735720e37a508ca73ab2fac151a10c2d6efd",
-        "c68c51108768cff62e070d761ba4fc06e051fc1b3f334edb1df7baea071080a2"
+        "c68c51108768cff62e070d761ba4fc06e051fc1b3f334edb1df7baea071080a2",
+        "3b7822e7bba6a3df4dbb72638fe13444dad27e27d8732a105824af2f8bcaf27e",
+        "d838cecf8fc64fc97800435896a1a2a6bbdc91360693250865ff276e9fa2ae73",
+        "5a96880396835017175c9ecdf635c779a07e5a640586574e0aaf43bb1290d2e4",
+        "36e67b99ae2e2ccc3d225899b84f5944eb5533ce1bb03e026602e5b0cb643fc9",
+        "49e7819e7f65f0d712c35cff527e152c297a43f84759f22e0d77287df14829f7",
+        "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85",
+        "7205af75e04243c6924d32578b4433271fc90514177da5d79f5d3d6016db5767",
+        "e2a5a26504ab96a3a7b999dcd0c6020c5b2cd46395567f114cd0d9c5f5bb8b10",
+        "2378f7b78ba04767f54e339ca2e8d70154aad3a7370c82f25f0914eccebd9b51"
       ]
     },
     {
@@ -533,7 +553,11 @@
       "known_previous_sha256": [
         "fbb5555ca95e0dd8e32f8ac1952800a7902df0f95047f1a662e499bb92baf91a",
         "3ab588b9ea992e7cbdc19ee17f0c0ab4f3623182f0ab974381ef951c8509142d",
-        "3ddf602989a3420bb964af6ff0bcbc0aad89cca2fe3a345f0291bdcde5fd5281"
+        "3ddf602989a3420bb964af6ff0bcbc0aad89cca2fe3a345f0291bdcde5fd5281",
+        "e936a5bf157848da917d7f157bcc66a02f33b370310e982023d7a04c791278d1",
+        "7acd6217e534e7b26dcba0889d27e5c0205e02d44e811466ef70812ad9192ffd",
+        "4d1e2cacd95b55d890a127403dadc9cd1d56c401613683142409e2addf18894e",
+        "29cc0fe3e7773dca9756c94ab497cadbb1a33bd7cfc0b3bf150c1a1baa2f2d27"
       ]
     },
     {
@@ -550,7 +574,11 @@
         "hermes-cloud-mirror/skills/cloud-gpu/SKILL.md"
       ],
       "known_previous_sha256": [
-        "c5747f4625f5d3b67596d85c3b1a81e401c70a79bd4c0c1995b06597206dff3f"
+        "c5747f4625f5d3b67596d85c3b1a81e401c70a79bd4c0c1995b06597206dff3f",
+        "ca382e57b74f479a9dfe41b8a56b19429f4768ceb69b594898dc198be6682745",
+        "87de76cee0e717046b94471ef2a33f6bfff9b896fb2a148f49337779cf0b7020",
+        "9832556e130eff95cc068d0ff0df6732f7fbe76850b4330d75eff57da58b14b3",
+        "f78b96a6d1ef994c27f7ec53445e0fd7e4e5a9c6082a58353f2271ead57e81fb"
       ]
     }
   ]

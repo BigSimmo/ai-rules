@@ -21,7 +21,7 @@ marker = re.compile(r"\b(TODO|pending|unverified|not yet verified)\b", re.I)
 findings = []
 for root_dir in a.folders:
     for root, dirs, files in os.walk(root_dir):
-        dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "archive", "third-party", "fixtures"}]
+        dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "archive", "third-party", "fixtures", ".worktrees", ".claude"}]
         for fn in files:
             if not fn.endswith(".md"): continue
             path = os.path.join(root, fn)

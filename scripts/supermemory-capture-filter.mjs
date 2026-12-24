@@ -35,65 +35,62 @@ import {
   checkObjectPatientData,
   CORE_FILTER_TIER,
   PATIENT_MASK,
-  cutDosesSpec,
-  cutDosesMasked,
+  knownSpellingsSpec,
+  restOfDose,
 } from '../patient-filter.mjs';
 
 // --- Default (core filter) path -----------------------------------------------------------------------------------
-// A cut dose is masked whole ("MRN 1234567 5-10 mg"). A capture is first judged with the leftover ("-10 mg") still there, as
-// before 23 Dec 2026, so that nothing withheld then is saved now.
-let asBefore = false;
-let judged = false; // a text or field inside one that is being judged
-const nameSpec = () => (asBefore ? cutDosesSpec() : undefined);
-function neverShowsMore(mask, value) {
-  if (judged) return mask(value);
-  judged = true;
-  try {
-    const count = cutDosesMasked;
-    const out = mask(value);
-    if (cutDosesMasked === count) return out; // no cut dose
-    asBefore = true;
-    const before = mask(value);
-    return before !== null && showsNoMore(out, before) ? out : before;
-  } finally {
-    asBefore = false;
-    judged = false;
-  }
-}
-function showsNoMore(now, before) {
-  const [a, b] = [now, before].map((v) => (typeof v === 'string' ? v : (JSON.stringify(v) ?? '')).replaceAll(PATIENT_MASK, ''));
-  let i = 0;
-  for (let j = 0; j < b.length && i < a.length; j += 1) if (a[i] === b[j]) i += 1;
-  return i === a.length;
-}
 function resolveMemorySwitchState() {
   // Only the patient check has a switch. Secrets, card, bank and ID numbers are always masked (hard line).
   return { patient: isFilterEnabled('memory_patient_filter'), secret: true };
 }
-function coreMaskText(text, switchState = resolveMemorySwitchState()) {
+function coreMaskText(text, spec, switchState = resolveMemorySwitchState()) {
   if (typeof text !== 'string' || !text) return text;
-  const out = redactPatientData(text, { spec: nameSpec(), tier: CORE_FILTER_TIER, replacement: PATIENT_MASK, switchState }).text;
-  return checkPatientData(out, { spec: nameSpec(), tier: CORE_FILTER_TIER, switchState }).blocked ? WITHHELD : out;
+  const mask = (spec) => {
+    const out = redactPatientData(text, { tier: CORE_FILTER_TIER, replacement: PATIENT_MASK, spec, switchState }).text;
+    return checkPatientData(out, { tier: CORE_FILTER_TIER, spec, switchState }).blocked ? WITHHELD : out;
+  };
+  const out = mask(spec);
+  // Text that was withheld before more spellings of a number were read still is.
+  return out === text || spec ? out : mask(knownSpellingsSpec()) === WITHHELD ? WITHHELD : out;
 }
-function coreMaskValue(value, depth = 0, switchState = resolveMemorySwitchState()) {
+function coreMaskValue(value, depth = 0, spec = undefined, switchState = resolveMemorySwitchState()) {
   if (depth > 64) return WITHHELD;
-  if (typeof value === 'string') return coreMaskText(value, switchState);
-  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1, switchState));
+  if (typeof value === 'string') return coreMaskText(value, spec, switchState);
+  if (Array.isArray(value)) return value.map((v) => coreMaskValue(v, depth + 1, spec, switchState));
   if (value && typeof value === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1, switchState);
+    for (const [k, v] of Object.entries(value)) out[k] = coreMaskValue(v, depth + 1, spec, switchState);
     return out;
   }
   return value;
 }
+// `whole` is the same capture with any cut dose masked whole. It is used only if everything it shows, `older` shows too.
+function showsNoMore(whole, older) {
+  const [a, b] = [whole, older].map((v) => (typeof v === 'string' ? v : (JSON.stringify(v) ?? '')).replaceAll(PATIENT_MASK, ''));
+  let i = 0;
+  for (let j = 0; j < b.length && i < a.length; j += 1) if (a[i] === b[j]) i += 1;
+  return i === a.length;
+}
 function coreCaptureValue(value, switchState = resolveMemorySwitchState()) {
-  let out = coreMaskValue(value, 0, switchState);
-  if (!checkObjectPatientData(out, { spec: nameSpec(), tier: CORE_FILTER_TIER, switchState }).blocked) return out;
+  // Masking a newly read number can take the name with it, and then the number in the next field has no name beside it.
+  // So whatever the older spellings alone would have masked across fields, or withheld, is dealt with first.
+  const spec = knownSpellingsSpec();
+  const known = coreMaskValue(value, 0, spec, switchState);
+  if (checkObjectPatientData(known, { tier: CORE_FILTER_TIER, spec, switchState }).blocked) {
+    const first = redactObjectPatientData(known, { switchState });
+    if (first.blocked || checkObjectPatientData(first.value, { tier: CORE_FILTER_TIER, spec, switchState }).blocked) return null;
+    // Judged on the older masking; written with any cut dose masked whole.
+    const whole = redactObjectPatientData(coreMaskValue(value, 0, knownSpellingsSpec(undefined, { wholeDoses: true }), switchState), { switchState });
+    value = !whole.blocked && showsNoMore(whole.value, first.value) ? whole.value : first.value;
+  }
+  let out = coreMaskValue(value, 0, undefined, switchState);
+  if (!checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked) return out;
   // A name and a number in different fields: the shared masking step clears them, or the capture is withheld.
-  const masked = redactObjectPatientData(out, { spec: nameSpec(), switchState });
+  const masked = redactObjectPatientData(out, { switchState });
   if (masked.blocked) return null;
   out = masked.value;
-  return checkObjectPatientData(out, { spec: nameSpec(), tier: CORE_FILTER_TIER, switchState }).blocked ? null : out;
+  return checkObjectPatientData(out, { tier: CORE_FILTER_TIER, switchState }).blocked ? null : out;
 }
 
 export const MASK = PATIENT_MASK;
@@ -122,7 +119,28 @@ function identifierSpec() {
   };
 }
 const SPEC = identifierSpec();
-const idSpec = () => (asBefore ? cutDosesSpec(SPEC) : SPEC);
+// Strict mode reads with the older spellings of a number alone, and if all of them find more, reads what that left again.
+// A newly read number can take a label or a name with it, and the next field was hidden only because of that label.
+const OLDER_SPELLINGS = { names: knownSpellingsSpec(), ids: knownSpellingsSpec(SPEC) };
+const OLDER_WHOLE_DOSES = { names: knownSpellingsSpec(undefined, { wholeDoses: true }), ids: knownSpellingsSpec(SPEC, { wholeDoses: true }) };
+const ALL_SPELLINGS = { names: undefined, ids: SPEC };
+let reading = null;
+let foundMore = false; // the first reading met text that all the spellings together would mask differently
+function readTwice(mask, value) {
+  if (reading) return mask(value); // a text or field inside one that is being read
+  try {
+    reading = OLDER_SPELLINGS;
+    foundMore = false;
+    const older = mask(value);
+    if (!foundMore || older === null || older === WITHHELD) return older;
+    reading = OLDER_WHOLE_DOSES;
+    const whole = mask(value);
+    reading = ALL_SPELLINGS;
+    return mask(showsNoMore(whole, older) ? whole : older);
+  } finally {
+    reading = null;
+  }
+}
 const ZERO_WIDTH = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
 const GAP = ZERO_WIDTH.source + '*';
 // Require an internal split. Invisible separators elsewhere must not turn a UUID into an ID.
@@ -521,13 +539,105 @@ function maskJsonText(text, depth, switchState) {
 
 /** Mask one piece of capture text. Never returns text that still holds a known identifier. */
 export function maskCaptureText(text, depth = 0) {
-  return neverShowsMore((t) => maskWholeText(t, depth), text);
-}
-function maskWholeText(text, depth) {
   if (typeof text !== 'string' || !text) return text;
   const switchState = resolveMemorySwitchState();
-  if (!switchState.patient) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
-  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text, switchState);
+  if (!switchState.patient) return depth > 64 ? WITHHELD : coreMaskText(text, undefined, switchState);
+  if (!coreFilterStrict()) return depth > 64 ? WITHHELD : coreMaskText(text, undefined, switchState);
+  return hideDoseRests(readTwice((t) => strictText(t, depth, switchState), text), text);
+}
+
+// The digit masks above can take the first figure of a dose with the number ("MRN 1234567 5-10 mg" kept "-10 mg", which
+// reads as another dose). The rest of such a dose is hidden too. This runs on the finished result and only takes text
+// away, so nothing that was masked or withheld can come back.
+const DOSE_START_RE = /(?:(?<!\d|\d[.,/])\d+(?:[.,]\d+)?[ \t\u00a0]?[-:/x\u00d7\u2013]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+point)[ \t\u00a0]?$/i;
+function hideDoseRests(masked, original) {
+  if (typeof masked === 'string') {
+    if (masked === original || masked === WITHHELD) return masked;
+    const parts = masked.split(MASK);
+    const known = new Map(); // each different piece is looked up in the original once
+    const followsFigure = typeof original === 'string' ? doseLookup(original) : () => true;
+    const out = [parts[0]];
+    for (let i = 1; i < parts.length; i += 1) {
+      const lead = /^(?:[)\]}]| ?-?&gt;|e(?=\d))/.exec(parts[i])?.[0] ?? '';
+      const after = parts[i].slice(lead.length);
+      let rest = lead.endsWith('&gt;') ? restOfDose(`>${after}`) - 1 : restOfDose(after);
+      if (rest > 0) {
+        rest += lead.length;
+        const piece = parts[i].slice(0, rest);
+        // "MRN 1234567, 10 mg" and "MRN 1234567 Dose reduced": no figure went with the number, so the words stay.
+        if (!known.has(piece)) known.set(piece, followsFigure(piece));
+        if (!known.get(piece)) rest = 0;
+      } else rest = 0;
+      if (rest) {
+        // Only the end of the piece before the mask is looked at, so that long notes stay fast.
+        const last = out[i - 1];
+        const from = Math.max(0, last.length - 40);
+        out[i - 1] = last.slice(0, from) + last.slice(from).replace(DOSE_START_RE, '');
+      }
+      out.push(parts[i].slice(rest));
+    }
+    return out.join(MASK);
+  }
+  if (Array.isArray(masked)) return masked.map((v, i) => hideDoseRests(v, Array.isArray(original) ? original[i] : undefined));
+  if (masked && typeof masked === 'object') {
+    return Object.fromEntries(Object.entries(masked).map(([k, v]) => [k, hideDoseRests(v, original?.[k])]));
+  }
+  return masked;
+}
+// Whether `piece` somewhere stands straight after a figure that is not needed for the number: five digits or more come
+// before that figure ("1234567 5", "123 4567 25000", but not "123 4567").
+const FIGURES_BEFORE_RE = /(?:\d+[^\dA-Za-z]{1,4})*\d+(?=[^\dA-Za-z]{0,3}$)/;
+// "URN: 12345678 5 mg, 30 mg": the value was masked up to its comma, and the first dose with it.
+const UNIT_WORDS = '(?:m?c?g|\\u00b5g|\\u03bcg|units?|iu|ml|tab(?:let)?s?|cap(?:sule)?s?|puffs?|drops?|%)';
+const DOSE_BEFORE_RE = new RegExp(`\\d[ \\t\\u00a0]?${UNIT_WORDS}$`, 'i');
+// "heparin 5000-10000 units then 1000 units": the first figures were masked, and a second dose follows their unit.
+const SECOND_DOSE_RE = new RegExp(`^[ \\t\\u00a0]?${UNIT_WORDS}(?![A-Za-z])[^\\d]*\\d`, 'i');
+function followsDoseAt(original, at) {
+  const before = original.slice(Math.max(0, at - 40), at);
+  if (DOSE_BEFORE_RE.test(before)) return true;
+  const figures = FIGURES_BEFORE_RE.exec(before)?.[0].match(/\d+/g);
+  // A figure of up to four digits that stands alone is no number either ("5 to 10 mg", with the "10" masked).
+  return Boolean(figures && (figures.slice(0, -1).join('').length >= 5 || (figures.length === 1 && figures[0].length <= 4)));
+}
+// Says whether a piece follows such a figure anywhere in the original, or isn't in the original at all. The places are
+// listed once for each first character, so that a long note doesn't take the square of its length.
+const LOOKUP_LENGTH = 40; // longer pieces are compared by their start
+const LOOKUP_BUDGET = 50_000_000; // characters searched before an unplaced piece is simply hidden
+function doseLookup(original) {
+  const places = new Map();
+  const starts = new Map();
+  let from = 0;
+  let budget = LOOKUP_BUDGET;
+  const startsAfterFigure = (piece) => {
+    const first = piece[0];
+    if (!places.has(first)) {
+      const found = [];
+      for (let at = original.indexOf(first); at >= 0; at = original.indexOf(first, at + 1)) {
+        if (/[\dA-Za-z%]/.test(original.slice(Math.max(0, at - 4), at)) && followsDoseAt(original, at)) found.push(at);
+      }
+      places.set(first, found);
+    }
+    const start = piece.slice(0, LOOKUP_LENGTH);
+    const key = first + start.length;
+    if (!starts.has(key)) starts.set(key, new Set(places.get(first).map((at) => original.slice(at, at + start.length))));
+    return starts.get(key).has(start);
+  };
+  return (piece) => {
+    if (SECOND_DOSE_RE.test(piece) || startsAfterFigure(piece)) return true;
+    // The pieces come in order, so the search goes on from the last one before it starts again at the top.
+    let at = original.indexOf(piece, from);
+    budget -= (at < 0 ? original.length : at) - from;
+    if (at < 0 && budget > 0) {
+      at = original.indexOf(piece);
+      budget -= at < 0 ? original.length : at;
+    }
+    if (at < 0) return true;
+    from = at;
+    return budget <= 0;
+  };
+}
+
+function strictText(text, depth, switchState) {
   if (depth > 64) return WITHHELD;
   const masked = maskText(text, depth, switchState);
   // Finish the original name and identifier scan before suppressing a record.
@@ -557,10 +667,16 @@ function maskWholeText(text, depth) {
 
 function maskText(text, depth, switchState = resolveMemorySwitchState()) {
   text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth, switchState)))))));
-  const named = redactObjectPatientData(text, { spec: nameSpec(), switchState });
+  const out = maskIdentifiersOrWithhold(text, reading, switchState);
+  if (reading === OLDER_SPELLINGS && !foundMore) foundMore = maskIdentifiersOrWithhold(text, ALL_SPELLINGS, switchState) !== out;
+  return out;
+}
+
+function maskIdentifiersOrWithhold(text, { names, ids }, switchState) {
+  const named = redactObjectPatientData(text, { spec: names, switchState });
   let out = named.blocked ? MASK : named.changed ? named.value : text;
-  out = redactPatientData(out, { tier: 'store_send', spec: idSpec(), replacement: MASK, switchState }).text;
-  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: idSpec(), switchState }).blocked;
+  out = redactPatientData(out, { tier: 'store_send', spec: ids, replacement: MASK, switchState }).text;
+  const blocked = value => checkObjectPatientData(value, { tier: 'store_send', spec: ids, switchState }).blocked;
   if (blocked(out)) return WITHHELD;
   // Check joined and separated zero-width characters without rewriting safe text.
   const spaced = out.replace(/_/g, ' ');
@@ -683,14 +799,15 @@ function screenRecords(rows, out) {
 
 /** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
 export function maskCaptureValue(value) {
-  return neverShowsMore(maskWholeValue, value);
-}
-function maskWholeValue(value) {
   const switchState = resolveMemorySwitchState();
   if (!switchState.patient) return coreCaptureValue(value, switchState);
   if (!coreFilterStrict()) return coreCaptureValue(value, switchState);
+  return hideDoseRests(readTwice((v) => strictValue(v, switchState), value), value);
+}
+
+function strictValue(value, switchState) {
   const out = maskValue(value, '', 0, switchState);
-  if (checkObjectPatientData(out, { tier: 'store_send', spec: idSpec(), switchState }).blocked) return null;
+  if (checkObjectPatientData(out, { tier: 'store_send', spec: reading.ids, switchState }).blocked) return null;
   if (alignedRecords(value, out)) return screenRecords(value, out);
   return hasIdentifierKey(value) ? null : out;
 }

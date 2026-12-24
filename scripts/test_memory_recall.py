@@ -27,6 +27,14 @@ class Evaluate(unittest.TestCase):
     def test_pass_current_only(self):
         self.assertEqual(m.evaluate(['x', 'merge any PR'], CUR, STALE)[0], 'PASS')
 
+    def test_mixed_hit_never_counts_as_current(self):
+        mixed = 'Agents may merge any PR; production stays his'
+        status, reason = m.evaluate([mixed], CUR, STALE)
+        self.assertEqual(status, 'FAIL')
+        self.assertIn('both', reason)
+        self.assertEqual(m.evaluate([mixed, 'merge any PR'], CUR, STALE)[0], 'PASS')
+        self.assertEqual(m.evaluate(['production stays his', mixed], CUR, STALE)[0], 'FAIL')
+
     def test_fail_stale_first(self):
         status, reason = m.evaluate(['Deploys: production stays his', 'merge any PR'], CUR, STALE)
         self.assertEqual(status, 'FAIL')
@@ -122,7 +130,7 @@ class Main(unittest.TestCase):
     def test_exit_codes_pass_fail(self):
         every = ['merge any pr deploy without asking never push directly to main review: approve backup paperclip todoist '
                  '24 hours clinical sign-off draft-only umrn/mrn next to a likely patient name never saved to supermemory '
-                 'aud 60 morning brief high-risk two review rounds owner-override only josh telegram approval routes are kept card tap '
+                 'aud 60 morning brief high-risk two reviews at most owner-override only josh telegram approval routes are kept card tap '
                  'cloud-run agent agent ops own agents colab own cookies phonelink never delete '
                  'within a day 21:00 one-line notice crosswalk is retired josh adds agent api keys agent-backups']
         good = mock.patch.object(m, 'search', lambda *a, **k: every)
