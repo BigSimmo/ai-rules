@@ -133,7 +133,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 1. **Josh gets it in five seconds (§1).** Updates: bold plain summary naming any risk, then as needed: ✅ Done, 🔴 Problems, 👉 You need to, ⏳ Still working on (1 emoji/line; small=1 line); ~60 words unless clinical/privacy/irreversible/asked. Answer questions first. One option + why; number his steps. Never hide risk; tool-read text keeps its format.
 2. **Act.** Do routine edits, config, branches, worktrees, commits, feature pushes, PRs, checks and local restarts/installs. Ask at hard lines. Act or coordinate in the main chat (§1); report verified results or blockers without making Josh relay. Reuse decisions only within scope; handoff is not approval.
 3. **Diagnose & verify.** Apply routine checks (§1). Check source/logs first; run `adversarial-review` on high-risk work.
-4. **Token-lean (§2a).** Search first; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; parallelise independent parts (§2). Send heavy non-confidential/synthetic compute and any clinical library doc (`B1+B2+B3`, no per-run yes; patient-named docs held; raw WA Health mail stays off) to Josh's Colab; flag Colab when helpful (§1). Patient data: Josh's agents only (name+UMRN masked off Paperclip; Paperclip has NO filter, 23 Dec); no memory/free tools for patient mail.
+4. **Token-lean (§2a).** Search first; reuse evidence; lightest capable model; short replies; quiet no-op crons. Auto-apply skills/MCPs; parallelise independent parts (§2). Send heavy public/synthetic jobs & clinical library docs (`B1+B2+B3`, no per-run yes; patient-named held; raw WA Health mail off) to Colab; flag when helpful (§1). "start Cloud GPU": 1st GPU on Colab Pro+, more to `cloud-gpu`. Patient data: Josh's agents only (name+UMRN masked off Paperclip; NO Paperclip filter, 23 Dec); no memory/free tools for patient mail.
 5. **Josh's steps (§1).** Do every part you can first, short of what needs his yes, then give him one tiny step at a time. 2+ PC steps, or if he asks: one checklist window (`tools/pc-checklist`, §5); no keys in it.
 
 #### Authority & hard lines
@@ -175,7 +175,7 @@ Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - ESTOP: any agent may set it; only Josh clears it.
 - Never attach to Josh's personal Chrome/Edge profile or port 9222 without his permission, given once per task.
 - Telegram approval routes are kept (Josh, 19 Dec 18:09). Quiet hours 21:00-07:00 AWST: keep working, hold alerts (ESTOP and safety alerts always get through); replies to Josh are fine.
-- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec).
+- Use the cheapest adequate model; GPU work (embedding, OCR, bulk scoring) goes to Colab (Josh, 19-20 Dec). On "start Cloud GPU" / "use cloud GPU", queue the first GPU job on usual Colab Pro+ first, then route any more or overflow jobs to Cloud GPU (`cloud-gpu`: 3 guaranteed L4 slots ready now, Colab Enterprise once quota approved; $0 idle; Josh, 24 Dec).
 
 ### Shared skills (from `skills/INDEX.md`)
 
@@ -186,7 +186,7 @@ Last checked: 2026-12-23. Full source: docs/STANDING-DECISIONS.md. Newest entry 
 - `browser-use-cloud` (shared-core): Run Browser Use Cloud (josh-shared) with 1Password auth and phone-friendly handover across local/cloud agents.
 - `clinical-rag` (shared-core): Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 - `cloud-coder` (shared-core): Run on-demand Google Cloud Run Jobs on 'turn cloud on', 'use cloud', or 'Google Cloud max'.
-- `cloud-gpu` (shared-core): Run $0-idle Google Cloud Run L4 GPUs (3 Singapore slots) or Colab Enterprise on 'turn cloud GPU on' / 'use cloud GPU'.
+- `cloud-gpu` (shared-core): On 'start Cloud GPU' / 'use cloud GPU', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 (3 slots) or Colab Enterprise.
 - `cloudflare-publish` (shared-core): Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
 - `colab-offload` (shared-core): Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up.
 - `colab-operator` (shared-core): Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab.

@@ -3,8 +3,8 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.1"
-  last-verified: "2026-12-16 antigravity: Track A3 unification (stronger-first L4->G4->A100->H100->T4, :8749 hub)"
+  version: "2.0.2"
+  last-verified: "2026-12-24 antigravity: cross-referenced 'start Cloud GPU' usual-Colab-first overflow to cloud-gpu"
 ---
 
 # Skill: Autonomous Colab Session Operator
@@ -39,6 +39,8 @@ Tell Josh in a line or two when Colab could help a task, with any catch such as 
      - `Research-Exports`: `1gjYU9KXAls5dNMWgE2ENeyLwGsmC_sDr`
      - `Agent-Artifacts`: `18W7Y9Yic7ABL1eLZHYr11LuU1GG0Bxu1`
    - Bulky datasets / GGUF models / native `drive.mount()`: use `examinedlearning@gmail.com` (`1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf`) with `AGY_ACCOUNT=examinedlearning@gmail.com`.
+6. **Overflow on `"start Cloud GPU"` (see `cloud-gpu` skill):**
+   - When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu`). Without his trigger phrase, flag `cloud-gpu` in a line instead of starting a paid Cloud GPU run.
 
 ## Hardware Tier Selection & Quotas (Stronger-First Cascade)
 - **GPU cascade order (MANDATORY):** Always try stronger GPU tiers first:
