@@ -20,10 +20,14 @@ fixture = Path(temporary.name)
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
+for name in ('sync.sh', 'sync_source.py', 'sync_delivery.py', 'sync-contract.json', 'rules-watch.py',
              'tools/instruction-review/managed_sections.py'):
     (source / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / name, source / name)
+# The fixture's remote is a local folder, so its copy of the script expects that instead of GitHub.
+script = (source / 'sync_source.py').read_text(encoding='utf-8')
+assert script.count("\nORIGIN = r'") == 1
+(source / 'sync_source.py').write_text(script.replace("\nORIGIN = r'", "\nORIGIN = r'.+|"), encoding='utf-8')
 (source / 'codex-subagent-rule.md').write_text('OLD POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')

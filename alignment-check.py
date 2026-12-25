@@ -87,8 +87,14 @@ def rules_sync(runner, fix, now):
         code2, out2 = runner([BASH, str(ROOT / 'sync.sh'), '--check'])
         repair_findings = [
             line for line in repair_out.splitlines()
-            if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT '))
+            if line.strip() and not line.startswith(('captured ', 'planned ', 'updated ', 'same ', 'SKILL ABSENT ', 'Applied ', 'Backups saved in:'))
         ]
+        # sync_source.py warns when the folder could not update itself or GitHub was unreachable. That alone is
+        # something to tidy (amber), never a failed sync (red); the last warning says what was delivered.
+        warnings = [line.removeprefix('WARNING').strip() for line in repair_findings if line.startswith('WARNING ')]
+        repair_findings = [line for line in repair_findings if not line.startswith('WARNING ')]
+        if warnings and repair_code in (0, 1) and not repair_findings:
+            return area('rules_sync', 'amber', f'the sync finished with a warning: {warnings[-1]}', 'sync.sh', now)
         repair_skill_only = repair_code == 1 and bool(repair_findings) and all(
             line.startswith('SKILL CONFLICT ') for line in repair_findings
         )
@@ -141,7 +147,10 @@ def skills(runner, fix, now):
     if code == 0:
         return area('skills', 'green', 'every installed skill copy equals the repository (absent copies skipped)', 'sync_delivery.py --scope skills', now)
     if fix:
-        runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills'])
+        _, repair = runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills'])
+        held = next((l for l in repair.splitlines() if l.startswith('WARNING ') and 'on hold' in l), '')
+        if held:
+            return area('skills', 'amber', held.removeprefix('WARNING').strip(), 'sync_delivery.py --scope skills', now)
         code2, out2 = runner([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'skills', '--check'])
         if code2 == 0:
             return area('skills', 'green', 'skill drift regenerated from the repository', 'sync_delivery.py --scope skills', now)

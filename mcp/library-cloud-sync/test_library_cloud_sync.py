@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import os
+import re
 import tempfile
 import threading
 import time
@@ -754,7 +755,8 @@ class SyncTests(unittest.TestCase):
     def test_token_caps_env_default_and_hard_ceiling(self):
         import os
         from unittest import mock
-        self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_UNSET"), 5_000_000)
+        # Josh, 25 Dec 2026: paid usage is allowed by default, up to the owner ceiling.
+        self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_UNSET"), lcs.HARD_OWNER_TOKEN_CEILING)
         with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "25_000_000"}):
             self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_CAP"), 25_000_000)
         with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "abc"}):
@@ -1082,6 +1084,53 @@ class SyncTests(unittest.TestCase):
             (root / "guidelines_router.json").write_text(json.dumps({"documents": router}), encoding="utf-8")
         self.config = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
                                     "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+
+    def test_a_book_of_over_a_thousand_sections_is_joined_in_its_own_order(self):
+        """parent_1000 sorts as text between parent_100 and parent_101."""
+        import sqlite3
+        root = self.base / "clin"
+        root.mkdir()
+        con = sqlite3.connect(root / "guidelines_catalog.sqlite")
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, section_path TEXT, parent_section_text TEXT)")
+        for did, n in (("book", 1200), ("short", 12)):
+            con.execute("INSERT INTO documents VALUES (?,?)", (did, did))
+            con.executemany("INSERT INTO parent_sections VALUES (?,?,?,?)",
+                            [(f"{did}__parent_{i:03d}", did, "s", f"Section {i}. {CLEAN}") for i in range(n)])
+        for page in (10, 9):  # AI-read pages keep the order they had, so no smaller document is sent again
+            con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"short__rescue_{page}", "short", "s", f"Rescue {page}. {CLEAN}"))
+        con.commit(); con.close()
+        b1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        router = [{"doc_id": d, "privacy_bucket": b1, "phi_flags": 0} for d in ("book", "short")]
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": router}), encoding="utf-8")
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "allowed_buckets": [b1]}
+        self.config = {"sources": [src]}
+
+        def read():
+            return {did: text for did, _, text in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)}
+
+        def numbers(text):
+            return [int(n) for n in re.findall(r"^Section (\d+)\.", text, re.M)]
+
+        new = read()
+        self.assertEqual(numbers(new["book"]), list(range(1200)))
+        with mock.patch.object(lcs, "section_order", str):  # the old order
+            old = read()
+            state, _ = self.run_sync(apply=True)
+        self.assertNotEqual(numbers(old["book"]), list(range(1200)))
+        self.assertEqual(old["short"], new["short"])
+        # The new order alone counts as a change, and only for the long book.
+        client = FakeClient()
+        self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(len(client.uploads), 1)
+
+    def test_a_book_of_over_a_hundred_tables_keeps_its_table_order(self):
+        """table_100 sorts as text between table_10 and table_11. Fewer than 100 tables sort as before."""
+        ids = [f"book__parent_{i:03d}" for i in range(17)] + [f"book__table_table_{i:02d}" for i in range(1, 385)]
+        self.assertNotEqual(sorted(ids), ids)
+        self.assertEqual(sorted(ids, key=lcs.section_order), ids)
+        short = [f"short__table_table_{i:02d}" for i in range(1, 100)] + [f"short__fig_fig_{i:02d}" for i in range(1, 9)]
+        self.assertEqual(sorted(short, key=lcs.section_order), sorted(short))
 
     def test_rag_store_labels_from_chunks_and_router(self):
         try:
