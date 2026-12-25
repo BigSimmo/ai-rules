@@ -230,6 +230,17 @@ class Capture(unittest.TestCase):
         self.model('The documents_search index was stale.')
         self.stop()
         self.api.assert_called_once()
+        with self.tp.open('a', encoding='utf-8') as f:
+            f.write('{"type": "PLANNER_RESPONSE", "content": "The documents_search ind')
+        self.stop()
+        self.assertFalse(self.state().get('workMailAutoSkip'))
+
+    def test_a_damaged_line_naming_the_calendar_tool_holds_the_chat(self):
+        self.clean_turn()
+        with self.tp.open('a', encoding='utf-8') as f:
+            f.write('{"type": "PLANNER_RESPONSE", "toolCall": {"name": "outlook_calendar", "ar')
+        self.stop()
+        self.api.assert_not_called()
 
     CHILD = '11111111-2222-4333-8444-555555555555'
 

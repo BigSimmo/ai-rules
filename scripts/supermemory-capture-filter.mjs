@@ -897,6 +897,11 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
         return names.some(isMailTool);
       }
     }
+    // Cut short: what it held can't be told, so the check fails, unless it already names a mail tool.
+    if (line.trim() && !line.trimEnd().endsWith('}')) {
+      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
+      throw new Error('a line is cut short');
+    }
     if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
     let entry;
     // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails (Josh, 26 Dec 2026).

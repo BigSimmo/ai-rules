@@ -207,6 +207,31 @@ test('talking about a mail tool is not using it', () => {
   assert.equal(guardJsonBody(body), body);
 });
 
+test('code that only mentions the calendar, the letters search or helpers is not using them', async (t) => {
+  const patch = (input) => line({ type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input });
+  const mentions = [patch('+def documents_search(query):'), patch('+  "mail_calendar",'), patch('+  {"name": "mail_calendar"}'), patch('+Use tools.spawn_agent for helpers'),
+    line({ type: 'function_call', name: 'exec_command', call_id: 'e1', arguments: '{"cmd":"grep -rn mail_calendar src"}' }),
+    line({ type: 'custom_tool_call', name: 'exec', call_id: 'e2', input: 'await tools.exec_command({cmd: "rg spawn_agent docs; rg outlook_calendar"})' })];
+  for (const mention of mentions) {
+    const body = session(mention, said(CLEAN));
+    assert.equal(guardJsonBody(body), body, mention);
+    assert.equal(await sends(rollout(folder(t), IDS[0], 1, {}, [mention, said(CLEAN)])), true, mention);
+  }
+  for (const input of ['await tools.outlook_calendar({})', 'await tools["documents_search"]({})', 'await tools.mcp__x__mail_calendar({})']) {
+    assert.throws(() => guardJsonBody(session(line({ type: 'custom_tool_call', name: 'exec', input }), said(CLEAN))), /not sent/, input);
+  }
+  assert.throws(() => guardJsonBody(session(line({ type: 'function_call', name: 'call_tool', arguments: '{"server":"x","name":"documents_search"}' }))), /not sent/);
+  const cut = rollout(folder(t), IDS[0], 1, {}, [said(CLEAN), '{"type":"function_call","name":"outlook_calendar","argum']);
+  assert.equal(await sends(cut), false);
+  // A helper named by its id rather than by a name.
+  const root = folder(t);
+  const byId = rollout(root, IDS[0], 1, {}, [line({ type: 'function_call', name: 'spawn_agent', call_id: 'c1', arguments: '{}' }),
+    line({ type: 'function_call_output', call_id: 'c1', output: JSON.stringify({ agent_id: IDS[1] }) })]);
+  assert.equal(await sends(byId), false);
+  rollout(root, IDS[1], 2, { session_id: IDS[0], parent_thread_id: IDS[0] }, [said(CLEAN)]);
+  assert.equal(await sends(byId), true);
+});
+
 test('a password is masked and the rest is kept', () => {
   const out = guardJsonBody(session(said(CLEAN), said(`password: ${SECRET}`)));
   assert.ok(!out.includes(SECRET));

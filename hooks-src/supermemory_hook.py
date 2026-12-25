@@ -2429,6 +2429,9 @@ _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
 # not saved automatically either. This is for the automatic save alone; memories saved on purpose are not affected.
 _CALENDAR_OR_LETTERS_TOOL_RE = re.compile(
     r'(?:outlook_(?:calendar|event)|(?:^|[^a-z])mail_calendar|documents_search)', re.IGNORECASE)
+# In a damaged line the tool must be named as a tool: such a line may also just talk about one.
+_CALENDAR_OR_LETTERS_NAMED_RE = re.compile(
+    r'"(?:name|tool|tool_?name|tool_slug)\\*"\s*:\s*\\*"[\w-]*(?:outlook_(?:calendar|event)|mail_calendar|documents_search)', re.IGNORECASE)
 _NO_TOOL_RE = re.compile(r'(?!)')
 _SEARCH_EVERYWHERE_TOOL_RE = re.compile(r'search[ _-]?everywhere', re.IGNORECASE)
 _WA_MAIL_SEARCH_SOURCE_RE = re.compile(r'(?:mail_wa_health|mail_archive|calendar_wa_health|wa[_-]?health.*mail|outlook)', re.IGNORECASE)
@@ -2723,7 +2726,7 @@ def _chat_rows_checked(path: pathlib.Path) -> tuple[list[dict], bool]:
                 row = None
             if isinstance(row, dict):
                 rows.append(row)
-            elif _ANTIGRAVITY_PATIENT_TOOL_RE.search(line) or _CALENDAR_OR_LETTERS_TOOL_RE.search(line):
+            elif _ANTIGRAVITY_PATIENT_TOOL_RE.search(line) or _CALENDAR_OR_LETTERS_NAMED_RE.search(line):
                 damaged_mail = True
     return rows, damaged_mail
 
