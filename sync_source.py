@@ -11,9 +11,11 @@ and carries on.
 3. If GitHub can't be reached, warn and use the origin/main this script last fetched itself.
 4. If even a clean copy can't be made (a full disk, say), `origin` isn't BigSimmo/ai-rules, or GitHub can't be reached and
    origin/main didn't come from this script, warn and leave every agent on the rules it already has.
-5. To freeze everything (during a trial, say), put a file called RULES-HOLD.txt in the main rules folder with the reason on
-   its first line. Every sync, from any worktree, then says so and changes nothing. Delete the file to carry on.
-   sync_delivery.py looks for it too (on_hold), so running that directly is no way past it.
+5. To freeze rules delivery (during a trial, say), put a file called RULES-HOLD.txt in the main rules folder with the reason
+   on its first line. Every sync, from any worktree, then says so and changes nothing. Delete the file to carry on.
+   sync_delivery.py looks for it too (on_hold), so running that directly, the alignment check or release-rules.ps1 is no
+   way past it. It does not cover `sync.sh --repos` (the pointer block in each repository) or the Cloud routes
+   (post-merge-cloud-sync.ps1, sync-cloud-rules.ps1): those have no hold check.
 """
 import os
 from pathlib import Path
@@ -34,6 +36,21 @@ LIMIT = 180  # seconds for one Git command
 ORIGIN = r'(https://([^/@?#\\\s]+@)?|ssh://git@|git@)github\.com[:/]BigSimmo/ai-rules(\.git)?/?'
 
 
+GRACE = 5  # seconds a timed-out command gets to clean up before it is forced
+
+
+def stop(child, windows, force):
+    """End a command and everything it started. Never raises: the caller is already handling a failure."""
+    try:
+        if windows:
+            subprocess.run(['taskkill', '/T', *(['/F'] if force else []), '/PID', str(child.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        else:
+            os.killpg(child.pid, signal.SIGKILL if force else signal.SIGTERM)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def limited(command, env=None, limit=None):
     """Run a command within a time limit, ending everything it started when the limit is reached."""
     windows = os.name == 'nt'
@@ -44,11 +61,13 @@ def limited(command, env=None, limit=None):
         try:
             code = child.wait(limit or LIMIT)
         except BaseException:
-            if windows:
-                subprocess.run(['taskkill', '/T', '/F', '/PID', str(child.pid)], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-            else:
-                os.killpg(child.pid, signal.SIGKILL)
+            # Ask first, so Git can remove its lock files, then force whatever is still running.
+            stop(child, windows, force=False)
+            try:
+                child.wait(GRACE)
+            except subprocess.TimeoutExpired:
+                pass
+            stop(child, windows, force=True)
             child.kill()
             child.wait(30)
             raise
@@ -134,6 +153,31 @@ def deliver(source, scope, tip, root):
     return code
 
 
+LEFTOVER_AGE = 3600  # seconds; a temporary copy this old belongs to a run that was killed, not one still going
+
+
+def clear_leftovers(root):
+    """Remove temporary copies left behind by a run that was killed. Never touches anything else."""
+    git(root, 'worktree', 'prune')
+    temp = Path(tempfile.gettempdir()).resolve()
+    listed = out(root, 'worktree', 'list', '--porcelain')
+    for line in listed.splitlines():
+        if not line.startswith('worktree '):
+            continue
+        copy = Path(line[len('worktree '):]).resolve()
+        holder = copy.parent
+        if copy.name != 'ai-rules' or holder.parent != temp or not holder.name.startswith('rules-sync-'):
+            continue
+        try:
+            if time.time() - holder.stat().st_mtime < LEFTOVER_AGE:
+                continue
+        except OSError:
+            continue
+        git(root, 'worktree', 'remove', '--force', str(copy))
+        shutil.rmtree(holder, ignore_errors=True)
+    git(root, 'worktree', 'prune')
+
+
 def nothing_delivered(why='could not make a clean copy of origin/main either'):
     warn(f'{why}, so nothing was delivered. Every agent keeps the rules it already has.')
     return 1  # sync.sh's code for "copies may differ": finished, but never reported as a delivery
@@ -164,6 +208,7 @@ def main(root, scope):
     except OSError:
         return nothing_delivered()
     copy = holder / 'ai-rules'
+    clear_leftovers(root)
     try:
         if git(root, 'worktree', 'add', '--detach', '--quiet', str(copy), tip).returncode:
             return nothing_delivered()

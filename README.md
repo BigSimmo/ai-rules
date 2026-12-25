@@ -73,10 +73,13 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for PR review and authority. U
    branch, it warns, leaves all of that alone and syncs from a temporary clean copy of `origin/main`.
    If GitHub can't be reached, it warns and uses the `origin/main` it last fetched itself.
    To freeze updates (during a trial, say), put `RULES-HOLD.txt` in the main rules folder with the reason on its first line; delete it to carry on.
-   Every delivery script and worktree obeys it, `sync_delivery.py` run directly and `release-rules.ps1` included.
+   Rules delivery from any worktree obeys it, `sync_delivery.py` run directly, the alignment check and `release-rules.ps1` included.
+   It does not cover `sync.sh --repos` (each repository's pointer block) or the Cloud routes
+   (`post-merge-cloud-sync.ps1`, `sync-cloud-rules.ps1`).
    If no clean copy can be made either, or `origin` isn't `BigSimmo/ai-rules`, it warns, exits 1 and leaves the installed rules as they are.
    `sync_delivery.py` run directly is still strict: a tracked-clean checkout at the current
-   `origin/main` tip, or it stops. `--check`, `--local` and marked sandboxes work offline.
+   `origin/main` tip, or it stops. A commit handed over by `sync_source.py` counts only if it is part of
+   the `origin/main` that script fetched after checking the address (`refs/rules-sync/main`). `--check`, `--local` and marked sandboxes work offline.
    `alignment-check.py --fix` uses the same delivery path; its watcher also verifies the source
    before saving any proposals. Write paths classify drafts against that verified commit's
    history, not the potentially stale local tracking ref used for offline inspection.

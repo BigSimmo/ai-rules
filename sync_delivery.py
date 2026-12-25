@@ -386,10 +386,11 @@ def require_current_source(root):
 
     try:
         # sync_source.py has just fetched main (or warned that it couldn't) and passes the exact commit it settled on.
-        # It counts only if it is published: part of the origin/main this repository has fetched.
+        # It counts only if it is published: part of the origin/main that sync_source.py fetched after checking the
+        # address (a plain fetch from another origin can move refs/remotes/origin/main, but not this record).
         tip=os.environ.get('RULES_SYNC_TIP')
         if tip:
-            git('merge-base','--is-ancestor',tip,'refs/remotes/origin/main')
+            git('merge-base','--is-ancestor',tip,'refs/rules-sync/main')
             remote=[git('rev-parse','--verify',tip+'^{commit}'),b'refs/heads/main']
         else:
             remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()

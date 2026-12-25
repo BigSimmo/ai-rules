@@ -460,6 +460,46 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
         self.assertEqual(self.git('diff', '--cached', '--name-only'), 'allocation.md')
 
+    def test_a_killed_runs_temporary_copy_is_cleared_but_a_fresh_one_is_kept(self):
+        import os, tempfile, time
+        import sync_source
+        tip = self.git('rev-parse', 'HEAD')
+        made = []
+        for age in (2 * sync_source.LEFTOVER_AGE, 0):
+            holder = Path(tempfile.mkdtemp(prefix='rules-sync-'))
+            self.git('worktree', 'add', '--detach', '--quiet', str(holder / 'ai-rules'), tip)
+            if age:
+                os.utime(holder, (time.time() - age, time.time() - age))
+            made.append(holder)
+        other = Path(tempfile.mkdtemp(prefix='not-rules-'))
+        self.git('worktree', 'add', '--detach', '--quiet', str(other / 'ai-rules'), tip)
+        os.utime(other, (time.time() - 3 * sync_source.LEFTOVER_AGE,) * 2)
+        try:
+            sync_source.clear_leftovers(self.repo)
+            listed = self.git('worktree', 'list', '--porcelain')
+            self.assertFalse(made[0].exists())
+            self.assertNotIn(str((made[0] / 'ai-rules').resolve()), listed)
+            self.assertTrue((made[1] / 'ai-rules').exists())
+            self.assertTrue((other / 'ai-rules').exists())
+        finally:
+            for path in (made[1], other):
+                self.git('worktree', 'remove', '--force', str(path / 'ai-rules'))
+                shutil.rmtree(path, ignore_errors=True)
+
+    def test_a_handed_over_tip_counts_only_from_the_checked_fetch(self):
+        # A plain fetch (from any origin) moves refs/remotes/origin/main; only sync_source.py records refs/rules-sync/main.
+        self.commit_source('Fetched without the address check.')
+        self.publish_fixture_tip()
+        self.env['RULES_SYNC_TIP'] = self.git('rev-parse', 'HEAD')
+        before = self.client.read_bytes()
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('cannot verify current origin/main', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+        self.git('update-ref', 'refs/rules-sync/main', 'refs/remotes/origin/main')
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_direct_delivery_rejects_an_unpublished_commit_as_the_tip(self):
         self.commit_source('Unpublished wording.')
         self.env['RULES_SYNC_TIP'] = self.git('rev-parse', 'HEAD')
@@ -618,6 +658,7 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
         self.git('add', 'shared-feature-deploy.py')
         self.git('commit', '-qm', 'Fixture hook step')
         self.publish_fixture_tip()
+        self.git('update-ref', 'refs/rules-sync/main', 'refs/remotes/origin/main')  # as sync_source.fetch records it
         result = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('the hook copies were not', result.stdout)
