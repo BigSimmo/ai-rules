@@ -154,9 +154,10 @@ jobs:
       - name: Cloud library copy sync (patient filter, no-delete rails)
         run: python -B mcp/library-cloud-sync/test_library_cloud_sync.py
 
+  # The Windows checks run as three jobs side by side (26 Dec 2026): one long job took over 7 minutes. Every step is kept.
   windows-guard-regressions:
     runs-on: windows-latest
-    timeout-minutes: 13  # about 9 min with the rules-folder tests (24 Dec 2026); the rest is headroom for runner variance
+    timeout-minutes: 13  # about 3 min; the rest is headroom for runner variance
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
@@ -168,20 +169,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B check-guard-dependencies.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Exercise Windows delivery locks
-        run: python -B test-sync-delivery.py
-      - name: Rules folder updates itself before a sync (Windows)
-        run: python -B test-rules-watch.py
-      - name: Post-merge sync fixtures
-        run: pwsh -NoProfile -File ./test-post-merge-cloud-sync.ps1
       - name: Daily check fixtures
         run: powershell -NoProfile -File ./test-daily-rules-check.ps1
       - name: Narrow hard-line guard fixtures
         run: node --test test-hook-narrowing.mjs
       - name: Guard command replay fixtures
         run: node test-overhaul-guards.mjs
-      - name: Shared guard adapter fixtures
-        run: node --test test-shared-guard-adapter.mjs
       - name: Supermemory plugin patient filter tests
         run: node --test scripts/test-supermemory-patient-filter.mjs
       - name: Codex Supermemory guard tests
@@ -240,3 +233,41 @@ jobs:
           else
             echo "Skipping host-local C:/Users/joshs e2e check on GitHub-hosted runner"
           fi
+
+  windows-delivery-regressions:
+    runs-on: windows-latest
+    timeout-minutes: 13  # about 3 min
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned guard dependencies for the Hermes approvals.mode reader
+        run: |
+          python -m pip install -r requirements-guards.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B check-guard-dependencies.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise Windows delivery locks
+        run: python -B test-sync-delivery.py
+      - name: Rules folder updates itself before a sync (Windows)
+        run: python -B test-rules-watch.py
+      - name: Post-merge sync fixtures
+        run: pwsh -NoProfile -File ./test-post-merge-cloud-sync.ps1
+
+  windows-shared-guard-regressions:
+    runs-on: windows-latest
+    timeout-minutes: 13  # about 3 min
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned guard dependencies for the Hermes approvals.mode reader
+        run: |
+          python -m pip install -r requirements-guards.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B check-guard-dependencies.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Shared guard adapter fixtures
+        run: node --test test-shared-guard-adapter.mjs
