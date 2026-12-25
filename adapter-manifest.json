@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "c9a5a4b80dea58906aa40141e1013c0a25c306db3d98235db487cdbf8a97dc50",
+    "sha256": "c6bc4045a9f31c78e85a8b2ce02ba21e74a33982a131450a456ee84c2d119ca6",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c",
+    "detail_sha256": "5b25abd64c8150bb541c712202f8e9bec8f4aef1f89db04b9510e31a7fc26d58",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "c9a5a4b80dea58906aa40141e1013c0a25c306db3d98235db487cdbf8a97dc50"
+      "sha256": "c6bc4045a9f31c78e85a8b2ce02ba21e74a33982a131450a456ee84c2d119ca6"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
+      "sha256": "5b25abd64c8150bb541c712202f8e9bec8f4aef1f89db04b9510e31a7fc26d58"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -592,7 +592,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "7d23400e1a7cedb157e4b2bcb47cc4d55ec0d258ac2a3b4f65abc6128bc04295"
+      "sha256": "16978219790a6e3f714ed3c8e4cff9840adb79a4d9dd91081ca76cf7f768bf59"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -819,7 +819,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "620b1b3ce731e9be75fbe76d1ab1c000b2f52b6c5cc1f32270b21a16ad4d40a0"
+      "sha256": "788417cde5fea87cd2fc0234ac2ef9ce1cdd4ff1bd6a3122d2479a0128c74282"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "712706f3389fd794869afdbeacb07c4b84cd3388d1e8da12f5ee225272b798ae",
-      "detail": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
+      "detail": "5b25abd64c8150bb541c712202f8e9bec8f4aef1f89db04b9510e31a7fc26d58"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1495,7 +1495,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-12-24",
+  "last_updated": "2026-12-25",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1507,13 +1507,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T16:49:35Z",
-    "reviewed": "Public library copy no longer named as a backup; two leftovers fixed after review",
+    "utc": "2026-12-25T15:47:57Z",
+    "reviewed": "Independent review APPROVE 6604468f (25 Dec 2026): shared Agents browser rule; public projection has no browser ladder, so no public change",
     "recorded_changes": [
-      "source_master.sha256: 21fdd4b6435c -> c9a5a4b80dea",
-      "source_master.detail_sha256: e6f6854a41f5 -> b0644da082d8",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 21fdd4b6435c -> c9a5a4b80dea",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: e6f6854a41f5 -> b0644da082d8",
+      "source_master.sha256: c9a5a4b80dea -> c6bc4045a9f3",
+      "source_master.detail_sha256: b0644da082d8 -> 5b25abd64c81",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c9a5a4b80dea -> c6bc4045a9f3",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: b0644da082d8 -> 5b25abd64c81",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 7d23400e1a7c -> 16978219790a",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: 620b1b3ce731 -> 788417cde5fe",
       "public_projection.reviewed_private_sections: {'core': '71 -> {'core': '71"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
