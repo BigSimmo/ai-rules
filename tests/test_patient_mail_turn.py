@@ -179,13 +179,11 @@ class Capture(unittest.TestCase):
         for number, call in enumerate((
             {'name': 'outlook_stores'},
             {'name': 'outlook_folders'},
-            {'name': 'outlook_calendar'},
             {'name': 'outlook_shifts'},
             {'name': 'outlook_tasks'},
             {'name': 'mail_notifications'},
             {'name': 'mail_rule_list'},
-            {'name': 'documents_search'},
-            {'name': 'call_mcp_tool', 'args': {'ServerName': 'outlook-local', 'ToolName': 'outlook_calendar'}},
+            {'name': 'call_mcp_tool', 'args': {'ServerName': 'outlook-local', 'ToolName': 'outlook_tasks'}},
         )):
             with self.subTest(call=call):
                 self.api.reset_mock()
@@ -195,6 +193,54 @@ class Capture(unittest.TestCase):
                 self.model('WORKING', toolCall=call)
                 hook.handle_stop(dict(conversationId=f'meta-{number}', transcriptPath=str(self.tp)), 'gemini')
                 self.api.assert_called_once()
+
+    def test_work_calendar_and_letters_tools_skip_auto_capture_only(self):
+        # Josh, 26 Dec 2026: "Yes, close the gaps, keep the rest".
+        for number, call in enumerate((
+            {'name': 'outlook_calendar'},
+            {'name': 'outlook_event'},
+            {'name': 'mail_calendar'},
+            {'name': 'mcp__outlook-local__documents_search'},
+            {'name': 'call_mcp_tool', 'args': {'ServerName': 'outlook-local', 'ToolName': 'outlook_calendar'}},
+            {'name': 'call_mcp_tool', 'args': {'ServerName': 'outlook-local', 'ToolName': 'documents_search'}},
+            {'name': 'run_batch', 'args': {'tools': [{'tool_slug': 'documents_search'}]}},
+            {'name': 'search_everywhere', 'args': {'query': 'x', 'sources': ['calendar_wa_health']}},
+        )):
+            with self.subTest(call=call):
+                self.api.reset_mock()
+                self.tp = self.tmp / f'calendar-{number}.jsonl'
+                self.next_step = 0
+                cid = f'calendar-{number}'
+                self.clean_turn()
+                self.model('WORKING', toolCall=call)
+                self.clean_turn()
+                hook.handle_stop(dict(conversationId=cid, transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_not_called()
+                st = hook.load_state(cid, self.state_dir)
+                self.assertTrue(st.get('workMailAutoSkip'))
+                self.assertFalse(st.get('privacyBlocked'))
+                self.assertEqual(hook.handle_pre_tool({
+                    'conversationId': cid,
+                    'tool_name': 'call_mcp_tool',
+                    'tool_input': {'ServerName': 'supermemory', 'ToolName': 'add_memory', 'Arguments': {'content': 'Clean architecture note.'}},
+                }).get('decision'), 'allow')
+
+    def test_talking_about_the_calendar_is_not_using_it(self):
+        self.row('USER_INPUT', 'Why is outlook_calendar slow, and documents_search?')
+        self.model('The documents_search index was stale.')
+        self.stop()
+        self.api.assert_called_once()
+        with self.tp.open('a', encoding='utf-8') as f:
+            f.write('{"type": "PLANNER_RESPONSE", "content": "The documents_search ind')
+        self.stop()
+        self.assertFalse(self.state().get('workMailAutoSkip'))
+
+    def test_a_damaged_line_naming_the_calendar_tool_holds_the_chat(self):
+        self.clean_turn()
+        with self.tp.open('a', encoding='utf-8') as f:
+            f.write('{"type": "PLANNER_RESPONSE", "toolCall": {"name": "outlook_calendar", "ar')
+        self.stop()
+        self.api.assert_not_called()
 
     CHILD = '11111111-2222-4333-8444-555555555555'
 
@@ -224,14 +270,29 @@ class Capture(unittest.TestCase):
         self.api.assert_called_once()
         self.assertIn('CLEAN-PRISM fixture result', self.api.call_args.args[2]['content'])
 
-    def test_helper_without_a_record_allows_ordinary_capture(self):
+    def test_helper_without_a_record_holds_the_chat_until_it_is_found(self):
         self.clean_turn()
         self.model('', tool_calls=[{'name': 'invoke_subagent'}])
         self.row('GENERIC', f'Created helper {self.CHILD}')
         self.stop()
+        self.api.assert_not_called()
+        self.assertFalse(self.state().get('workMailAutoSkip'))
+
+    def test_a_late_helper_record_lets_the_chat_be_saved(self):
+        self.chat_folder('parent')
+        self.clean_turn()
+        self.model('', tool_calls=[{'name': 'invoke_subagent'}])
+        self.row('GENERIC', f'Created helper {self.CHILD}')
+        self.stop()
+        self.api.assert_not_called()
+        parent = self.tp
+        self.chat_folder(self.CHILD)
+        self.clean_turn()
+        self.tp = parent
+        self.stop()
         self.assert_only_clean_turn()
 
-    def test_one_call_that_starts_two_helpers_checks_readable_records(self):
+    def test_one_call_that_starts_two_helpers_needs_both_records(self):
         self.chat_folder(self.CHILD)
         self.clean_turn()
         self.clean_turn()
@@ -240,7 +301,7 @@ class Capture(unittest.TestCase):
         self.model('', tool_calls=[{'name': 'invoke_subagent', 'args': {'Subagents': [{'Role': 'a'}, {'Role': 'b'}]}}])
         self.row('GENERIC', f'Created helper {self.CHILD}')
         self.stop()
-        self.assert_only_clean_turn()
+        self.api.assert_not_called()
 
     def test_helper_named_only_in_the_full_record_is_checked(self):
         self.chat_folder(self.CHILD)
@@ -255,7 +316,7 @@ class Capture(unittest.TestCase):
         self.stop()
         self.assert_never_saved()
 
-    def test_damaged_helper_with_mail_tool_holds_but_empty_or_nonmail_allows(self):
+    def test_damaged_or_empty_helper_record_holds_the_parent(self):
         child = self.CHILD[:-1] + '0'
         self.chat_folder(child)
         self.tp.write_text('{"step_index": 9, "tool_calls": [{"name": "mail_read', encoding='utf-8')
@@ -272,12 +333,12 @@ class Capture(unittest.TestCase):
                 child = self.CHILD[:-1] + str(number + 1)
                 self.chat_folder(child)
                 self.tp.write_text(damage, encoding='utf-8')
-                self.chat_folder(f'parent-ok-{number}')
+                self.chat_folder(f'parent-{number}')
                 self.clean_turn()
                 self.model('', tool_calls=[{'name': 'invoke_subagent'}])
                 self.row('GENERIC', f'Created helper {child}')
-                hook.handle_stop(dict(conversationId=f'parent-ok-{number}', transcriptPath=str(self.tp)), 'gemini')
-                self.api.assert_called_once()
+                hook.handle_stop(dict(conversationId=f'parent-{number}', transcriptPath=str(self.tp)), 'gemini')
+                self.api.assert_not_called()
 
     def test_cut_short_nonmail_tool_arguments_allow_capture(self):
         for field in ('args', 'arguments', 'tool_input', 'toolInput', 'metadata'):

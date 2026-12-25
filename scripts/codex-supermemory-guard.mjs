@@ -68,15 +68,22 @@ const DEFAULT_ROOT = path.join(homedir(), '.codex', 'supermemory');
 
 // --- Runtime: loaded by the block inside the plugin's files ---------------------------------------------------------
 const MASKABLE = new Set([CORE_REASONS.secret, CORE_REASONS.card, CORE_REASONS.bank]);
-// Real WA Health mail content and patient-lookup tools (metadata tools such as calendar/shifts/tasks/folders/stores
-// and non-mail search_everywhere calls are allowed).
-const PATIENT_TOOL_RE = /(?:outlook_(?:read|list|search|smart_search|thread|inbox_all|needs_me|brief|deep_retrieve|draft|draft_update|drafts_list|attachment_text|archive_search|archive_scan|save|save_attachments(?:_to_library)?)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)|patient(?:[-_]?(?:look[-_]?up|search|records?|details|find|mail)|Lookup)|outlook[-_]local|josh[-_ ]?mail|health[-_]?wa|wa[-_]?health)/i;
-const OUTLOOK_METADATA_TOOL_RE = /^(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?(?:outlook_(?:stores|archive_stats|folders|calendar|shifts|tasks|task|task_done|event|categorise|flag|mark|move|create_folder|undo_last|archive_organise|archive_sync)|mail_(?:notifications|status|rule_(?:list|toggle|test|create|update|delete|run)|setting_quick_change|action|control)|documents_search)$/i;
+// Real WA Health mail content and patient-lookup tools, the work calendar and the letters search (Josh, 26 Dec 2026).
+// Metadata tools such as shifts/tasks/folders/stores and non-mail search_everywhere calls are allowed.
+const PATIENT_TOOL_RE = /(?:documents_search|outlook_(?:calendar|event|read|list|search|smart_search|thread|inbox_all|needs_me|brief|deep_retrieve|draft|draft_update|drafts_list|attachment_text|archive_search|archive_scan|save|save_attachments(?:_to_library)?)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|calendar|triage|inbox_sweep|outlook_[a-z0-9_]+)|patient(?:[-_]?(?:look[-_]?up|search|records?|details|find|mail)|Lookup)|outlook[-_]local|josh[-_ ]?mail|health[-_]?wa|wa[-_]?health)/i;
+const OUTLOOK_METADATA_TOOL_RE = /^(?:(?:mcp_+)?(?:outlook[_-]local|josh[_-]mail)[_-]+)?(?:mail_)?(?:outlook_(?:stores|archive_stats|folders|shifts|tasks|task|task_done|categorise|flag|mark|move|create_folder|undo_last|archive_organise|archive_sync)|mail_(?:notifications|status|rule_(?:list|toggle|test|create|update|delete|run)|setting_quick_change|action|control))$/i;
 // The same tools reached from inside another call, such as a code cell that calls tools.mcp__outlook_local__search.
 const PATIENT_TOOL_INSIDE_RE = /mcp__[\w-]*(?:outlook|patient|health[_-]?wa|josh[_-]?mail)|(?:^|[^a-z])mail_(?:search|read|thread|attachments|brief|triage|inbox_sweep|outlook_[a-z0-9_]+)|outlook[_-]local|patients?[_-]?(?:look[_-]?up|search|records?|details|find)/i;
+// The calendar and letters tools count inside another call only when they are called (tools.name, tools["name"]) or named as
+// the tool to run ("name": "..."). Code or a patch that only mentions them does not.
+const CALENDAR_OR_LETTERS = '[\\w-]*(?:documents_search|mail_calendar|outlook_(?:calendar|event))';
+const CALENDAR_OR_LETTERS_INSIDE_RE = new RegExp(`\\btools\\s*(?:\\??\\.\\s*|(?:\\?\\.)?\\[\\s*\\\\*["'\`])${CALENDAR_OR_LETTERS}|\\\\*"(?:name|tool|tool_?name|tool_slug)\\\\*"\\s*:\\s*\\\\*"${CALENDAR_OR_LETTERS}`, 'i');
+// A helper started from inside a code cell.
+const SPAWN_INSIDE_RE = /\btools\s*(?:\??\.\s*|(?:\?\.)?\[\s*["'`])\w*spawn_?agent/i;
+const PATCH_TOOL_RE = /(?:^|_)apply_patch$/i;
 const SEARCH_EVERYWHERE_RE = /search[ _-]?everywhere/i;
-const SEARCH_MAIL_SOURCE_RE = /(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)/i;
-const SEARCH_MAIL_RESULT_RE = /\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)\\*"/i;
+const SEARCH_MAIL_SOURCE_RE = /(?:mail_wa_health|mail_archive|calendar_wa_health|wa[_-]?health.*mail|outlook)/i;
+const SEARCH_MAIL_RESULT_RE = /\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|calendar_wa_health|outlook[^"\\]*)\\*"/i;
 const TOOL_CALL_RE = /(?:^|_)(?:call|use)(?:_|$)|tool/i;
 const OAUTH_FIELDS = new Set(['grant_type', 'client_id', 'client_secret', 'resource', 'refresh_token', 'code', 'code_verifier', 'redirect_uri', 'device_code', 'scope']);
 // Codex stops the save hook after 30 seconds. A bigger first save would only be cut off, on every turn.
@@ -217,6 +224,7 @@ function usesPatientTool(value, depth = 0, ctx = null) {
             if (!raw) continue;
             const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
             if (PATIENT_TOOL_INSIDE_RE.test(text)) return true;
+            if (!primaryNames.some((n) => PATCH_TOOL_RE.test(n)) && CALENDAR_OR_LETTERS_INSIDE_RE.test(text)) return true;
             if (SEARCH_EVERYWHERE_RE.test(text)) {
               const se = searchEverywhereState(raw);
               if (se === 'wa_mail' || SEARCH_MAIL_SOURCE_RE.test(text)) return true;
@@ -381,18 +389,19 @@ function headOf(file) {
   } finally { fs.closeSync(fd); }
 }
 
-/** Call id -> the name Codex gave the helper it started. null stands for one that cannot be matched to a chat. */
+/** Call id -> the name or id Codex gave the helper it started. null stands for one that cannot be matched to a chat. */
 function helpersStarted(records) {
   const calls = new Map();
   for (const { payload } of records) {
     if (!payload || typeof payload.type !== 'string') continue;
     if (payload.type.endsWith('_call')) {
       // A code cell can start helpers too, but its output does not name them.
-      const cell = payload.type === 'custom_tool_call' && /spawn_agent/i.test(String(payload.input));
+      const cell = payload.type === 'custom_tool_call' && !PATCH_TOOL_RE.test(String(payload.name)) && SPAWN_INSIDE_RE.test(String(payload.input));
       if (cell || /spawn_?agent/i.test(String(payload.name))) calls.set(payload.call_id, null);
     } else if (payload.type.endsWith('_output') && calls.has(payload.call_id)) {
       try {
-        const name = JSON.parse(payload.output).task_name;
+        const answer = JSON.parse(payload.output);
+        const name = answer.task_name ?? answer.agent_id;
         if (typeof name === 'string' && name) calls.set(payload.call_id, name);
       } catch { /* it stays unmatched */ }
     }
@@ -422,18 +431,22 @@ const ROLLOUT_RE = /^rollout-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-.*\.jsonl(?:
 const startOf = (file) => { const [, day, h, m, s] = ROLLOUT_RE.exec(path.basename(file)); return Date.parse(`${day}T${h}:${m}:${s}Z`); };
 const CLOCK_MARGIN = 2 * 24 * 60 * 60 * 1000;
 
-/** The text of this transcript and every readable chat that fed it (main chat, helpers, fork source).
- *  Missing or unreadable sibling rollouts are skipped so ordinary chats are not locked out. */
+/** The text of this transcript and every chat that fed it (main chat, helpers, fork source). Throws when one of those is
+ *  missing or unreadable (Josh, 26 Dec 2026). An unreadable rollout of some other chat is skipped. */
 export function transcriptFamily(file, read = readFileSync) {
   const own = rolloutText(file, read);
   const records = rolloutRecords(own);
   const head = records[0]?.type === 'session_meta' ? records[0].payload : null;
-  if (!head?.id) return [own];
+  if (!head?.id) {
+    if (helpersStarted(records).size) throw new Error('helpers without a session');
+    return [own];
+  }
+  if (head.parent_thread_id && !head.session_id) throw new Error('no main chat named');
   if (!helpersStarted(records).size && !head.forked_from_id && (head.session_id ?? head.id) === head.id) return [own];
 
   const parts = path.resolve(file).split(path.sep);
   const at = parts.findLastIndex((part) => part === 'sessions' || part === 'archived_sessions');
-  if (at < 1) return [own];
+  if (at < 1) throw new Error('no sessions folder');
   const all = ['sessions', 'archived_sessions'].flatMap((name) => {
     const dir = path.join(parts.slice(0, at).join(path.sep), name);
     try {
@@ -448,7 +461,7 @@ export function transcriptFamily(file, read = readFileSync) {
     return heads.get(f);
   };
 
-  const chats = [own];
+  const chats = [{ head, text: own }];
   const seen = new Set();
   const seenFiles = new Set([path.resolve(file)]);
   const queue = [head.session_id ?? head.id, ...(head.forked_from_id ? [head.forked_from_id] : [])];
@@ -457,7 +470,7 @@ export function transcriptFamily(file, read = readFileSync) {
     if (seen.has(main)) continue;
     seen.add(main);
     const mainFile = all.find((f) => path.basename(f).includes(main));
-    if (!mainFile) continue;
+    if (!mainFile || !headed(mainFile)) throw new Error('a chat behind this one is missing');
     for (const f of all) {
       if (startOf(f) < startOf(mainFile) - CLOCK_MARGIN) continue;
       const each = headed(f);
@@ -466,12 +479,26 @@ export function transcriptFamily(file, read = readFileSync) {
       const abs = path.resolve(f);
       if (each.id !== head.id && !seenFiles.has(abs)) {
         seenFiles.add(abs);
-        try { chats.push(rolloutText(f)); } catch { continue; }
+        chats.push({ head: each, text: rolloutText(f) });
       }
       queue.push(...[each.session_id, each.forked_from_id].filter(Boolean));
     }
   }
-  return chats;
+  // A helper has to be found in the same session as the chat that started it. A fork also carries copies of older starts:
+  // those are the ones another session holds under the same call id, and they are checked there.
+  const session = (h) => h.session_id ?? h.id;
+  const paths = new Set(chats.map(({ head: h }) => `${session(h)} ${h.agent_path}`));
+  const ids = new Set(chats.map(({ head: h }) => h.id));
+  const started = chats.map(({ head: h, text }) => ({ h, calls: helpersStarted(rolloutRecords(text)) }));
+  for (const { h, calls } of started) {
+    for (const [id, name] of calls) {
+      if (ids.has(name)) continue;
+      if (name && paths.has(`${session(h)} ${name.startsWith('/') ? name : `${h.agent_path ?? '/root'}/${name}`}`)) continue;
+      const copied = h.forked_from_id && started.some((other) => session(other.h) !== session(h) && !other.h.forked_from_id && other.calls.has(id));
+      if (!copied) throw new Error('a helper chat is missing');
+    }
+  }
+  return chats.map(({ text }) => text);
 }
 
 // The hook's input names the transcript. It is noted as the plugin reads it from stdin.
