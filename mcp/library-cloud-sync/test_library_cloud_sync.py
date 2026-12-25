@@ -755,7 +755,8 @@ class SyncTests(unittest.TestCase):
     def test_token_caps_env_default_and_hard_ceiling(self):
         import os
         from unittest import mock
-        self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_UNSET"), 5_000_000)
+        # Josh, 25 Dec 2026: paid usage is allowed by default, up to the owner ceiling.
+        self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_UNSET"), lcs.HARD_OWNER_TOKEN_CEILING)
         with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "25_000_000"}):
             self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_CAP"), 25_000_000)
         with mock.patch.dict(os.environ, {"LIBRARY_SYNC_TEST_CAP": "abc"}):
