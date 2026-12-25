@@ -160,8 +160,8 @@ LEFTOVER_AGE = 3600  # seconds; a temporary copy this old belongs to a run that 
 
 
 def clear_leftovers(root):
-    """Remove temporary copies left behind by a run that was killed. Never touches anything else."""
-    git(root, 'worktree', 'prune')
+    """Remove temporary copies left behind by a run that was killed. Never touches anything else.
+    Not `git worktree prune`: that also forgets any worktree on a drive that isn't attached at the moment."""
     temp = Path(tempfile.gettempdir()).resolve()
     listed = out(root, 'worktree', 'list', '--porcelain')
     for line in listed.splitlines():
@@ -174,11 +174,12 @@ def clear_leftovers(root):
         try:
             if time.time() - holder.stat().st_mtime < LEFTOVER_AGE:
                 continue
+        except FileNotFoundError:
+            pass  # the folder is gone and only Git's record is left, which the removal below clears
         except OSError:
             continue
         git(root, 'worktree', 'remove', '--force', str(copy))
         shutil.rmtree(holder, ignore_errors=True)
-    git(root, 'worktree', 'prune')
 
 
 def nothing_delivered(why='could not make a clean copy of origin/main either'):

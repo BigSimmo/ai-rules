@@ -486,6 +486,27 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
                 self.git('worktree', 'remove', '--force', str(path / 'ai-rules'))
                 shutil.rmtree(path, ignore_errors=True)
 
+    def test_clearing_leftovers_keeps_a_worktree_whose_drive_is_away(self):
+        import tempfile
+        import sync_source
+        tip = self.git('rev-parse', 'HEAD')
+        drive, away = self.tmp / 'drive', self.tmp / 'drive-away'
+        self.git('worktree', 'add', '--detach', '--quiet', str(drive / 'feature'), tip)
+        holder = Path(tempfile.mkdtemp(prefix='rules-sync-'))
+        self.git('worktree', 'add', '--detach', '--quiet', str(holder / 'ai-rules'), tip)
+        gone = str((holder / 'ai-rules').resolve())
+        listed = lambda: [Path(line[9:]) for line in self.git('worktree', 'list', '--porcelain').splitlines()
+                          if line.startswith('worktree ')]
+        self.assertIn(Path(gone), listed())
+        shutil.rmtree(holder)
+        drive.rename(away)
+        sync_source.clear_leftovers(self.repo)
+        self.assertNotIn(Path(gone), listed())
+        away.rename(drive)
+        self.assertIn((drive / 'feature').resolve(), [path.resolve() for path in listed()])
+        result = subprocess.run(['git', '-C', str(drive / 'feature'), 'rev-parse', 'HEAD'], capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), tip, result.stderr)
+
     def test_a_handed_over_tip_counts_only_from_the_checked_fetch(self):
         # A plain fetch (from any origin) moves refs/remotes/origin/main; only sync_source.py records refs/rules-sync/main.
         self.commit_source('Fetched without the address check.')
