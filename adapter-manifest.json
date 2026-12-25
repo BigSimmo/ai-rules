@@ -321,7 +321,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "f026e3c93e062728987dff8d0e59f27664c8ffbc2bbd521a64391b5fbc4bf645"
+      "sha256": "76cf581b957861f9f7ff11b7ee63217cf8876bac79f882a32819788df6cf4f68"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -648,7 +648,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/sync_delivery.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "c6b6e27660cba05a4dc2f626c0b85087a30746401a75881a7cf3f78748089924"
+      "sha256": "c384f2b77b7ad28987878bce630acd362efa7725c695a6bcef4888a95ae18568"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-sync-delivery.py",
@@ -1495,7 +1495,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-12-24",
+  "last_updated": "2026-12-25",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1507,15 +1507,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-24T15:23:57Z",
-    "reviewed": "24 Dec rules folder updates itself, audit item 27, Josh approved 20:57 AWST (Claude); outside review recorded on the PR",
+    "utc": "2026-12-25T15:47:31Z",
+    "reviewed": "Independent review APPROVE 13231e79 (25 Dec 2026): hold wording, leftover copies, checked tip ref, graceful stop",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\README.md: 9ebc4ff10e2c -> f026e3c93e06",
-      "C:\\Users\\joshs\\ai-rules\\sync.sh: 7377682d460b -> 2b9c8760a9e5",
-      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: ef04576fc3b1 -> 430e798e6ede",
-      "C:/Users/joshs/ai-rules/test-subagent-sync.py: 449ce2f99cc4 -> 79f8335b4bdd",
-      "C:/Users/joshs/ai-rules/sync_delivery.py: aafeea583313 -> c6b6e27660cb",
-      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: 758e794f113f -> aedcec99759f"
+      "C:\\Users\\joshs\\ai-rules\\README.md: f026e3c93e06 -> 76cf581b9578",
+      "C:/Users/joshs/ai-rules/sync_delivery.py: c6b6e27660cb -> c384f2b77b7a"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
