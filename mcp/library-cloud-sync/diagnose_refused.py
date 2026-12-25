@@ -62,7 +62,9 @@ def main() -> int:
     id_only_reasons = collections.Counter()
     want = set(matched)
     grouped: dict[str, list[str]] = collections.defaultdict(list)
-    for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, parent_id"):
+    # The same order the sync sends, so a long book's joined text here is the text that would go up.
+    con.create_function("section_order", 1, lcs.section_order, deterministic=True)
+    for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, section_order(parent_id)"):
         if str(did) in want:
             grouped[str(did)].append(text or "")
     for did in matched:
