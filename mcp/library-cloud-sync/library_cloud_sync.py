@@ -1901,9 +1901,9 @@ def _read_token_months(path: Path) -> dict[str, int] | None:
     can't be read just now (locked, say), so it must not be overwritten."""
     try:
         text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
+    except (FileNotFoundError, UnicodeDecodeError):
+        return {}  # none, or not UTF-8 (a hand edit saved as UTF-16, say): nothing to keep, so it gets rewritten
+    except OSError:
         return None
     try:
         return _valid_months(json.loads(text))
@@ -1920,7 +1920,7 @@ def _merge_months(into: dict[str, Any], other: dict[str, int]) -> None:
 
 
 def load_state(path: Path) -> dict[str, Any]:
-    state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"items": {}}
+    state = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {"items": {}}
     saved = _read_token_months(token_months_path(path)) or {}
     if saved:
         _merge_months(state.setdefault("tokens_by_month", {}), saved)

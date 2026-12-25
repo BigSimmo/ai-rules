@@ -1532,6 +1532,15 @@ class MonthCountSurvivesTests(unittest.TestCase):
             lcs.token_months_path(p).write_text("\ufeff" + json.dumps({month: 11}), encoding="utf-8")
             self.assertEqual(lcs.month_tokens_used(lcs.load_state(p)), 11)
 
+    def test_a_spare_saved_as_utf16_is_rewritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            side = lcs.token_months_path(p)
+            side.write_bytes(json.dumps({month: 5}).encode("utf-16"))
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 30}})
+            self.assertEqual(json.loads(side.read_text(encoding="utf-8")), {month: 30})
+
     def test_no_spare_copy_without_a_count(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state-x.json"
