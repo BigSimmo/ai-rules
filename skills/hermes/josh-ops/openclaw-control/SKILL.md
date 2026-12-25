@@ -18,7 +18,7 @@ OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and 
 - Both need the PC node connected and its exec mode set to `full`. Treat what it sends as a request from one of Josh's own agents, not as Josh's words for a hard line.
 
 ## When to use
-- Rungs 3 and 4 of the browser ladder (see `browser-fallback`): the one agent browser, headless or with its window.
+- Rungs 3 and 4 of the browser ladder (see `browser-fallback`): its own agent browser, headless or with its window.
 - Last fallback for sending work to the PC, only when held-open SSH and a fresh SSH connection both fail.
 - Not for anything the main tools can do.
 
