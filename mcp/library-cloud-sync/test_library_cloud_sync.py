@@ -1462,6 +1462,51 @@ class WindowsRobustnessTests(unittest.TestCase):
             self.assertEqual(len(calls), 3); self.assertTrue(p.exists())
 
 
+class MonthCountSurvivesTests(unittest.TestCase):
+    """A lost or reset state file must not reset the month's token count, or the monthly cap could be passed twice."""
+
+    def test_count_survives_a_lost_state_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {"k": {}}, "tokens_by_month": {month: 40_000_000}})
+            self.assertTrue(lcs.token_months_path(p).is_file())
+            p.unlink()
+            state = lcs.load_state(p)
+            self.assertEqual(state["items"], {})
+            self.assertEqual(lcs.month_tokens_used(state), 40_000_000)
+
+    def test_count_survives_a_reset_state_file_and_never_goes_down(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 30_000_000, "2026-11": 2}})
+            p.write_text(json.dumps({"items": {}, "tokens_by_month": {month: 1_000}}), encoding="utf-8")  # reset by hand
+            state = lcs.load_state(p)
+            self.assertEqual(lcs.month_tokens_used(state), 30_000_000)
+            self.assertEqual(state["tokens_by_month"]["2026-11"], 2)
+            state["tokens_by_month"][month] += 5
+            lcs.save_state(p, state)
+            self.assertEqual(json.loads(lcs.token_months_path(p).read_text(encoding="utf-8"))[month], 30_000_005)
+
+    def test_a_damaged_spare_copy_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            p.write_text(json.dumps({"items": {}, "tokens_by_month": {month: 7}}), encoding="utf-8")
+            lcs.token_months_path(p).write_text("{not json", encoding="utf-8")
+            self.assertEqual(lcs.month_tokens_used(lcs.load_state(p)), 7)
+            lcs.save_state(p, lcs.load_state(p))  # repairs the spare copy
+            self.assertEqual(json.loads(lcs.token_months_path(p).read_text(encoding="utf-8")), {month: 7})
+
+    def test_no_spare_copy_without_a_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            lcs.save_state(p, {"items": {}})
+            self.assertFalse(lcs.token_months_path(p).exists())
+            self.assertEqual(lcs.load_state(p), {"items": {}})
+
+
 class RunSyncWrapperTests(unittest.TestCase):
     """The scheduled wrapper must pass a failure through to Task Scheduler (no false success)."""
 

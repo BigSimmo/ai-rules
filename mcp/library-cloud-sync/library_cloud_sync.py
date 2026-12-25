@@ -1884,16 +1884,42 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
 
 # --------------------------------------------------------------------------------------------- state + main
 
+def token_months_path(path: Path) -> Path:
+    """A second record of tokens uploaded per month, kept beside the state file. If the state file is lost or reset, the
+    month's count survives here, so the monthly cap still counts what was already sent."""
+    return path.with_name(path.stem + "-tokens-by-month.json")
+
+
+def _valid_months(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(m): v for m, v in value.items() if isinstance(v, int) and not isinstance(v, bool) and v > 0}
+
+
+def _read_token_months(path: Path) -> dict[str, int]:
+    try:
+        return _valid_months(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}  # missing or damaged: the state file's own count still applies
+
+
+def _merge_months(into: dict[str, Any], other: dict[str, int]) -> None:
+    """Keep the larger count for each month: counts only ever grow, so the larger one is the true lower bound."""
+    for month, v in other.items():
+        cur = into.get(month, 0)
+        if not (isinstance(cur, int) and not isinstance(cur, bool)) or v > cur:
+            into[month] = v
+
+
 def load_state(path: Path) -> dict[str, Any]:
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {"items": {}}
+    state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"items": {}}
+    saved = _read_token_months(token_months_path(path))
+    if saved:
+        _merge_months(state.setdefault("tokens_by_month", {}), saved)
+    return state
 
 
-def save_state(path: Path, state: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+def _replace(tmp: Path, path: Path) -> None:
     for attempt in range(10):  # Windows: a reader or antivirus holding the file makes os.replace fail briefly
         try:
             os.replace(tmp, path)
@@ -1902,6 +1928,25 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
             if attempt == 9:
                 raise
             time.sleep(0.5 * (attempt + 1))
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+    _replace(tmp, path)
+    months = _valid_months(state.get("tokens_by_month"))
+    if not months:
+        return
+    side = token_months_path(path)
+    try:
+        merged: dict[str, Any] = _read_token_months(side)
+        _merge_months(merged, months)
+        side_tmp = side.with_suffix(".tmp")
+        side_tmp.write_text(json.dumps(merged, indent=1, sort_keys=True), encoding="utf-8")
+        _replace(side_tmp, side)
+    except OSError:
+        pass  # the state file above already holds the count; this copy is a spare
 
 
 def write_local_report(state_dir: Path, report: Report) -> Path:
