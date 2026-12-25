@@ -87,7 +87,9 @@
         "1907f101a5be1066bb958c9425f7e70fe5be4561c87bdfc51247bec7a36e332d",
         "11e92116e3c309d53355fd8bad195f5003300082b042ccaa6ef8c4a597d348e6",
         "f82ae91312179f9f25bccb00f1b71fbd1dc9ef8886c62efed387a558760e7758",
-        "ac98c447be516b680607a6257449f30fee32e549b840fa5a08766979b6c1f889"
+        "ac98c447be516b680607a6257449f30fee32e549b840fa5a08766979b6c1f889",
+        "94c0f978d8b3b540502c4b84a7c8f8264c4bea4a2f62f1a2b9c19e19c7fe5135",
+        "1ff1c552fcccad1bd6486459e7ac0a3ecf85e2a972e7110214084d2afe20fa5e"
       ]
     },
     {
@@ -118,7 +120,9 @@
         "2ec76a9b5d891f3d844da6d06cf86f8be38d5aa2b311401966ce55eb9a72dddb",
         "12235cf4c860dc293b33eb59d724b9cd2b8064b458ae8c2a6792be3a8520452b",
         "843a881b2e930a80ce412d4588bfd59fb6df71add8af8a2eaa94105e688cbde0",
-        "d2dcb0ac32f12ee7283aa15cd083b2a9f7f1eaec010f6d8b443a41fd93409576"
+        "d2dcb0ac32f12ee7283aa15cd083b2a9f7f1eaec010f6d8b443a41fd93409576",
+        "d7e769d125170f1e8b45f6178a45aeb577f22a2de81222ccbcfbf0abfcff03c3",
+        "ded670a3b1f9a7bccd968314c776ac504c2b15fd3a4f94924dc306d23b46014b"
       ],
       "install_if_missing": true
     },
@@ -172,7 +176,9 @@
         "4168daf65f92c34d381a74d9c9e40a73fbbccab54f29fd5e4f76624ed462bb60",
         "08f34b0dab7a22587aec16c4f8d00cfc4ef375e51ce48e935891faa4f1309203",
         "9b24fb4ae53ff9e6917989623ad65158d1d995332308afa4b5b5c4ee2aadd9a8",
-        "276e92e1530fc1bec2c74dde009a89e39e74083c89eaf33f8516e352ec6d69b9"
+        "276e92e1530fc1bec2c74dde009a89e39e74083c89eaf33f8516e352ec6d69b9",
+        "696e1d9be6e3a745e2a809589a9af90e6f87c0fffa7e7704b6eea1ba46656a32",
+        "022b60f563bc4ca0b727ce52fb6ecf01dae91db9cf209790067752ff3f80dc3b"
       ],
       "install_if_missing": true
     },
@@ -187,7 +193,8 @@
       ],
       "known_previous_sha256": [
         "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e",
-        "aff09cd1913228db8c600180fdc0221472fb873a6ee7f91757129e3089979463"
+        "aff09cd1913228db8c600180fdc0221472fb873a6ee7f91757129e3089979463",
+        "85d4f7474c10ccd9ad82d6a76942604eaf258fb4a0d5cb184f2fcf99c582fa50"
       ]
     },
     {
@@ -215,7 +222,8 @@
         "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
       ],
       "known_previous_sha256": [
-        "bbcccda7edca141769d079430b7186de397d29da45c745fa9828d347ab752a99"
+        "bbcccda7edca141769d079430b7186de397d29da45c745fa9828d347ab752a99",
+        "f80192b77648e55db9d9b57e5fc19a08ad0d4a91f51c184459ff50cdf61176d9"
       ]
     },
     {
@@ -266,7 +274,8 @@
         "5a288af9d82b8422956266c9e6efd4895f2da1695f37ef7fe2b81009aedc00b8",
         "1a3a0c9a4d172876344a1064dba176a528c2ad3b95e74969c6d86800ce3fce59",
         "04d51723fb7144fd28647aa80a9c57f6ac99162a7201f266af812a26d2af95c6",
-        "1e33d344a40a10cf65d5371ac1ade95a924763eb188656c820c9b78c5974ee1f"
+        "1e33d344a40a10cf65d5371ac1ade95a924763eb188656c820c9b78c5974ee1f",
+        "d58ef77d793dba7e397ec0c800f13645b3078e419cdfd380e505d1534aff4f47"
       ]
     },
     {
@@ -310,7 +319,8 @@
       ],
       "known_previous_sha256": [
         "073b9e2bfabc382a5f1dbe2e4ba7c6295bedf2580bbe757fa955e6050f1b91d9",
-        "69e6698fd7562a74da2bb6b05b46c6a4530c89dc164513d765fbfbee416d3b6c"
+        "69e6698fd7562a74da2bb6b05b46c6a4530c89dc164513d765fbfbee416d3b6c",
+        "f5a390e9b169722eb497f4913fb599a9f9e7a12ae78f5bdf1c331fa2253782f4"
       ]
     },
     {
@@ -324,7 +334,10 @@
         ".grok/skills/plain-warm-writing/SKILL.md",
         "hermes-cloud-mirror/skills/plain-warm-writing/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "ea38f1f4dcf5713f31f70daad9d0d3cc3763df074f76a042fb4aaf12c72dd8ba",
+        "ae6b3e032a4387d305901c456a799d3c8286173ef7655b9fa40755c160562928"
+      ]
     },
     {
       "name": "memory-staleness-guard",
@@ -351,7 +364,8 @@
         "hermes-cloud-mirror/skills/untrusted-content-quarantine/SKILL.md"
       ],
       "known_previous_sha256": [
-        "019668544d87bbac66dea0d2a576d1a3d8c1561b4d9b1529c567ebdfc7ce8abb"
+        "019668544d87bbac66dea0d2a576d1a3d8c1561b4d9b1529c567ebdfc7ce8abb",
+        "c3208651c69236fabf86b5c1f06e114dfaa94231d9905f9f03e3efec71dc09dd"
       ]
     },
     {
@@ -363,7 +377,9 @@
         ".grok/skills/confirm-with-josh-on-phone/SKILL.md",
         "hermes-cloud-mirror/skills/josh-ops/confirm-with-josh-on-phone/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "34aafa36647290084fe67fad9169fb731eff666cb00c4a7941794770f02b0e56"
+      ]
     },
     {
       "name": "mcp-oauth-repair",
@@ -391,7 +407,11 @@
         "b187772195b64d9bee73b3b05c75ee94af009198cea386f84043ecbe7ae333a9",
         "e94e4ce6c5d6d53b4f8e3e2d3bc3619d316e7fab1a315882d679812444391a41",
         "53313a2036a126235376484ab28ae5bb32520db8f48644e7329636c480713cac",
-        "e153525f417d84a98b31f6c3036e1fb8642f3153796abaaeef78212f10e9ddf6"
+        "e153525f417d84a98b31f6c3036e1fb8642f3153796abaaeef78212f10e9ddf6",
+        "f9f782df92c4064c349f8a656c125c630d353a08b6685bfa58a75c35ca04f764",
+        "571ef2588e5da08e4eb3479be54882d85ed4262ae551528a7415c1ac8d15816a",
+        "903a771356bde146efe1e457ab8ca43bd0f9eeb247252649240b0bddc920d212",
+        "87cfaec3c08daf66196934d5115780eef5b4c8de18eb0146f256d5c7b0bc98f4"
       ]
     },
     {
@@ -455,7 +475,9 @@
       ],
       "known_previous_sha256": [
         "40d205daaac1e7f8ae8ff5c26f59154462d5b12338c4526f0b97f80eaac1e765",
-        "e8d3565f2646324f7d2d8b72a66ce791fa7fbf7c31980892abfcf1a3ceb9442c"
+        "e8d3565f2646324f7d2d8b72a66ce791fa7fbf7c31980892abfcf1a3ceb9442c",
+        "b24947476d281e00a2e4f7d838c83cf73dee18a4260695ee3a34ab8e76a0bcdb",
+        "860d15b0d1c5547d1d985f3b7e4a6215487272d985e16248b507b4d7b0ac87da"
       ]
     },
     {
@@ -501,7 +523,16 @@
         "f0f75b9c66e668e3f6e055aef866c8468897b585226cdb0de6f57afd5bf4fa36",
         "b44037107a3de695b15be0fcea13298db45d18708f7b8df3cb940ea8616be018",
         "cf0c9bedd426501c28d2445acae49d61daf78088b24415b7eeb8ec8b980331e8",
-        "cba9146c321584490e9d7c33ac765af80d2fdb637089fa8aaf3687cf507d740b"
+        "cba9146c321584490e9d7c33ac765af80d2fdb637089fa8aaf3687cf507d740b",
+        "d2bd90a512e8608a812da6b9fcbeb9b060e429c95d2aa282dba91d1f9e96b3df",
+        "81fb60567a4490f5fd1af00277628dc81af2bdd372bd5b83d1cd6c6762f3bad1",
+        "946ea5d039f380ed73621d8f41bc3bbcf6cbe38a27df2cf5c3dd2f67025ec14c",
+        "e3f50c7f8ac22839bf3fccd9136f40b3db0b8b91c64c28f6cbe91dc704557f7e",
+        "1ca7a2f8366df4fc183429a131447a5ed90b1de320eccab78fd5dbdf5b318e3e",
+        "f4964634f452ac1cc229b67ef6c59c028002f6d3557e6e85c7c0e0940fc308d5",
+        "87dd5073c9f55591c5558544978704399bb5df7f8d40bf7966f56c1e20be60e2",
+        "733c2121f721d2290facda08b4c98a4ee2c164a791c3c1d8b01d0f7d2a7f628b",
+        "395f1066e77278a4cf2cffb2843cf00942af760dae835425d2d71e4e4a6e738b"
       ]
     },
     {
@@ -548,7 +579,11 @@
         "d454c15daff5c49be31ba48991973480f0f1d8b14751d9c3886363dd84b92b85",
         "7205af75e04243c6924d32578b4433271fc90514177da5d79f5d3d6016db5767",
         "e2a5a26504ab96a3a7b999dcd0c6020c5b2cd46395567f114cd0d9c5f5bb8b10",
-        "2378f7b78ba04767f54e339ca2e8d70154aad3a7370c82f25f0914eccebd9b51"
+        "2378f7b78ba04767f54e339ca2e8d70154aad3a7370c82f25f0914eccebd9b51",
+        "a363301e806580d421297caea2b6a5538821d7561e2149731c13320cf15288d7",
+        "639b4954bb23630dba5cca9ca11d4e259bc174488780c57f3d6d2b5be9b53c07",
+        "43246afd296dcb0d216df2bda7512238e3f8f95662faf3ab93f1f562eb018497",
+        "84d8a5011643e6f8fe43f460f889f584e03fef09ce085dc1776108a424bc717f"
       ]
     },
     {
@@ -571,7 +606,10 @@
         "e936a5bf157848da917d7f157bcc66a02f33b370310e982023d7a04c791278d1",
         "7acd6217e534e7b26dcba0889d27e5c0205e02d44e811466ef70812ad9192ffd",
         "4d1e2cacd95b55d890a127403dadc9cd1d56c401613683142409e2addf18894e",
-        "29cc0fe3e7773dca9756c94ab497cadbb1a33bd7cfc0b3bf150c1a1baa2f2d27"
+        "29cc0fe3e7773dca9756c94ab497cadbb1a33bd7cfc0b3bf150c1a1baa2f2d27",
+        "193f543c5369ef1a0058c3ec304cf75c4f66dd8ff51ceb6753b78ea895d89ef6",
+        "e981b780bce710980b673c6afa2a034e1eb972c6a9be41183d6deaa763586743",
+        "beaa4616985486fd2f2817effd3355a9d58be6063329144700a9a4c1b50d79af"
       ]
     },
     {
