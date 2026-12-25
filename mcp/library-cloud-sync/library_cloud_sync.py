@@ -662,7 +662,8 @@ def latest_generation(root: Path, src: dict[str, Any]) -> Path | None:
 
 
 FREE_MONTHLY_TOKENS = 5_000_000
-# Absolute ceiling for any cap set by flag or env: the owner's one-off spend limit (A$55, about US$36) at roughly US$0.75 per
+# Absolute ceiling for any cap set by flag or env, and since 25 Dec 2026 the default for both caps (so up to this much a
+# month): the owner's spend limit (A$55, about US$36) at roughly US$0.75 per
 # million tokens beyond the free 5M allows about 48M billable tokens, i.e. about 53M in total. 52M (about US$35.25,
 # about A$53.6) keeps a margin. The full repaired-library upload measured 48.0M tokens (dry run, 20 Dec 2026).
 # A cap above this is refused, never silently clamped.
@@ -1904,8 +1905,11 @@ def write_local_report(state_dir: Path, report: Report) -> Path:
     return p
 
 
-def summary(report: Report, applied: bool) -> dict[str, Any]:
-    billable = max(0, report.tokens_to_upload - FREE_TOKENS_PER_MONTH)
+def summary(report: Report, applied: bool, month_before: int = 0) -> dict[str, Any]:
+    # Only the part of this run that goes past the month's free allowance is paid, counting what earlier runs this
+    # Perth month already used.
+    before = max(0, month_before)
+    billable = max(0, before + report.tokens_to_upload - FREE_TOKENS_PER_MONTH) - max(0, before - FREE_TOKENS_PER_MONTH)
     return {
         "mode": "apply" if applied else "dry-run",
         "files_seen": report.seen,
@@ -1938,6 +1942,7 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "errors": report.upload_errors,
         "estimated_tokens_to_upload": report.tokens_to_upload,
         "estimated_cost_usd_if_free_allowance_unused": round(billable / 1e6 * USD_PER_MILLION_TOKENS, 2),
+        "tokens_used_this_month_before_run": before,
     }
 
 
@@ -1996,6 +2001,7 @@ def main(argv: list[str] | None = None) -> int:
         keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit, route=route,
                                  refresh_metadata=args.refresh_metadata)
         uploads, deletes = plan(keep, readable, state, report, args.max_tokens)
+        month_before = month_tokens_used(state)
         if args.source or args.limit:
             deletes = []  # partial runs never delete
             report.to_delete = 0
@@ -2004,7 +2010,7 @@ def main(argv: list[str] | None = None) -> int:
                   route=route, grant=current_grant(config, route),
                   allow_label_deletes=args.allow_label_deletes, monthly_cap=args.monthly_token_cap)
         local = write_local_report(args.state_dir, report)
-        out = summary(report, args.apply)
+        out = summary(report, args.apply, month_before)
         out["ok"] = report.upload_errors == 0
         out["pc_only_skip_report"] = str(local)
         print(json.dumps(out, indent=2))

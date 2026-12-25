@@ -615,6 +615,17 @@ class MaxTokensDefaultTests(unittest.TestCase):
             self.assertEqual(lcs.env_token_cap("LIBRARY_SYNC_TEST_FREE"), lcs.FREE_MONTHLY_TOKENS)
 
 
+class MonthAwareCostTests(unittest.TestCase):
+    def test_cost_counts_what_the_month_already_used(self):
+        r = lcs.Report()
+        r.tokens_to_upload = 4_000_000
+        self.assertEqual(lcs.summary(r, True, 0)["estimated_cost_usd_if_free_allowance_unused"], 0)
+        self.assertEqual(lcs.summary(r, True, 5_000_000)["estimated_cost_usd_if_free_allowance_unused"], 3.0)
+        self.assertEqual(lcs.summary(r, True, 3_000_000)["estimated_cost_usd_if_free_allowance_unused"], 1.5)
+        self.assertEqual(lcs.summary(r, True, 9_000_000)["estimated_cost_usd_if_free_allowance_unused"], 3.0)
+        self.assertEqual(lcs.summary(r, True, 9_000_000)["tokens_used_this_month_before_run"], 9_000_000)
+
+
 class RouteConfigTests(unittest.TestCase):
     def test_explicit_route_key_decides(self):
         self.assertEqual(lcs.resolve_route({"route": "private"}, "josh-private-library")[0], "private")
