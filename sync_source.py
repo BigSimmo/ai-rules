@@ -40,10 +40,11 @@ GRACE = 5  # seconds a timed-out command gets to clean up before it is forced
 
 
 def stop(child, windows, force):
-    """End a command and everything it started. Never raises: the caller is already handling a failure."""
+    """End a command and everything it started. Never raises: the caller is already handling a failure.
+    Windows has no gentle way for a command without a window, so there it is always forced."""
     try:
         if windows:
-            subprocess.run(['taskkill', '/T', *(['/F'] if force else []), '/PID', str(child.pid)], stdin=subprocess.DEVNULL,
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(child.pid)], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         else:
             os.killpg(child.pid, signal.SIGKILL if force else signal.SIGTERM)
@@ -62,11 +63,13 @@ def limited(command, env=None, limit=None):
             code = child.wait(limit or LIMIT)
         except BaseException:
             # Ask first, so Git can remove its lock files, then force whatever is still running.
-            stop(child, windows, force=False)
-            try:
-                child.wait(GRACE)
-            except subprocess.TimeoutExpired:
-                pass
+            # Not on Windows: a command without a window ignores the request and would carry on for the whole wait.
+            if not windows:
+                stop(child, windows, force=False)
+                try:
+                    child.wait(GRACE)
+                except subprocess.TimeoutExpired:
+                    pass
             stop(child, windows, force=True)
             child.kill()
             child.wait(30)
