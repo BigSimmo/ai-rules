@@ -519,7 +519,7 @@ try {
             if (Test-Path -LiteralPath $tempWorktree) {
                 Remove-Item -LiteralPath $tempWorktree -Recurse -Force -ErrorAction SilentlyContinue
             }
-            & git -C $RepoRoot worktree prune 2>&1 | Out-Null
+            # No `git worktree prune` here: it also forgets any worktree on a drive that isn't attached right now.
         } finally {
             $ErrorActionPreference = $prevErr
         }

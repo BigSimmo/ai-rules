@@ -200,14 +200,21 @@ def record_delivered_hashes(root,scope):
     except (OSError,ValueError,KeyError,json.JSONDecodeError):
         return
 
+def delivery_state(root):
+    """Record of delivered skills. A temporary copy made by sync_source.py uses the real folder's record."""
+    path=Path(os.environ.get('RULES_DELIVERY_STATE') or root/'skills-delivery-state.json')
+    try: return path,json.loads(path.read_bytes()) if path.exists() else {}
+    except (OSError,ValueError):
+        print(f'WARNING          {path} could not be read; skills that differ are kept and reported')
+        return path,{}
+
 def skills_plan(root,home,read,target,outputs,old=None,install_missing=False):
     """Skills step. Update existing targets; install missing only when install_missing or install_if_missing is set."""
     cpath=root/'skills-contract.json'
     if not cpath.exists(): return []
     spec=json.loads(read(cpath))
     if spec.get('version')!=1: raise ValueError('invalid skills contract version')
-    spath=root/'skills-delivery-state.json'
-    state=json.loads(spath.read_bytes()) if spath.exists() else {}
+    _,state=delivery_state(root)
     notes=[]
     for sk in spec['skills']:
         src,name=sk['source'],sk['name']
@@ -242,8 +249,7 @@ def skills_plan(root,home,read,target,outputs,old=None,install_missing=False):
 
 def record_skills(root,notes):
     """After a successful apply: remember what was delivered or found current."""
-    spath=root/'skills-delivery-state.json'
-    state=json.loads(spath.read_bytes()) if spath.exists() else {}
+    spath,state=delivery_state(root)
     for n in notes:
         if n[0] in ('current','deliver','install'): state[n[3]]=n[4]
     tmp=temporary(spath,json.dumps(state,indent=2,sort_keys=True).encode()+NL)
@@ -379,7 +385,15 @@ def require_current_source(root):
         ).stdout.strip()
 
     try:
-        remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()
+        # sync_source.py has just fetched main (or warned that it couldn't) and passes the exact commit it settled on.
+        # It counts only if it is published: part of the origin/main that sync_source.py fetched after checking the
+        # address (a plain fetch from another origin can move refs/remotes/origin/main, but not this record).
+        tip=os.environ.get('RULES_SYNC_TIP')
+        if tip:
+            git('merge-base','--is-ancestor',tip,'refs/rules-sync/main')
+            remote=[git('rev-parse','--verify',tip+'^{commit}'),b'refs/heads/main']
+        else:
+            remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()
         head=git('rev-parse','--verify','HEAD')
         dirty=git('status','--porcelain','--untracked-files=no')
     except (OSError,subprocess.SubprocessError) as error:
@@ -393,8 +407,40 @@ def require_current_source(root):
     return head.decode('ascii')
 
 
+def on_hold(root,home):
+    """Why rules updates are frozen, or '' when they are not. Every live delivery asks this, whichever script started it.
+
+    A hold is any entry whose name starts with RULES-HOLD (so RULES-HOLD.txt.txt and broken links count) in this folder,
+    in the main folder this one is a worktree of, in the folder a sync was started from, or in ~/ai-rules.
+    """
+    folders=[root,home/'ai-rules']
+    if os.environ.get('RULES_DELIVERY_STATE'): folders.append(Path(os.environ['RULES_DELIVERY_STATE']).parent)
+    try:
+        listed=subprocess.run(['git','-C',str(root),'worktree','list','--porcelain'],stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30).stdout.decode('utf-8','replace')
+        if listed.startswith('worktree '): folders.append(Path(listed.splitlines()[0].removeprefix('worktree ')))
+    except (OSError,subprocess.SubprocessError): pass  # not a Git folder, or Git is unavailable
+    for folder in folders:
+        try: names=[name for name in os.listdir(folder) if name.lower().startswith('rules-hold')]
+        except (FileNotFoundError,NotADirectoryError): continue
+        except OSError: return f'on hold: {folder} could not be checked for a hold file'
+        for name in sorted(names):
+            try: reason=(folder/name).read_text(encoding='utf-8-sig',errors='replace').strip().splitlines()[:1]
+            except OSError: reason=[]
+            return f'on hold ({(reason or ["no reason given"])[0][:200]}); delete {folder/name} to carry on'
+    return ''
+
+
+def refuse_hold(root,home):
+    reason=on_hold(root,home)
+    if reason: print(f'WARNING          rules updates are {reason}. Nothing was delivered.',flush=True)
+    return bool(reason)
+
+
 def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
+    live=not (check or sandbox or scope=='local')
+    if live and refuse_hold(root,home): return 1
     def execute(revision=None):
         watcher=None
         managed=None
@@ -418,6 +464,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
         if check: return int(bool(any(old!=data for _,old,data in items) or conflicts))
         if watcher is not None and rule_conflicts:
             capture_agent_edits(watcher,root,home,sources,rule_conflicts)
+        if live and refuse_hold(root,home): return 1  # added while this was being planned
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
