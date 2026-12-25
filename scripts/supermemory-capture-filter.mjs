@@ -852,8 +852,6 @@ const AGENT_TOOL_RE = /^mcp__[\w-]*(?:composio|hermes|openclaw)/i;
 // Hermes and OpenClaw read Josh's mail, so a mention of email in their request or answer still counts. Composio is a
 // general tool router: only a mail or patient-lookup tool in its request counts, never words in its answer.
 const AGENT_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|e-?mail|mailbox|inbox|patient|u?mrn/i;
-// A compaction summary that mentions any of these holds the chat (the turns it stands for can't be read).
-const SUMMARY_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|e-?mails?\b|mailbox|inbox|patient[-_ ]?lookup|mail_(?:read|search|triage)|u?mrn\b/i;
 const COMPOSIO_TOOL_RE = /^mcp__[\w-]*composio/i;
 const COMPOSIO_MAIL_RE = /wa[-_ ]?health|health[-_. ]wa|outlook|gmail|mailbox|inbox|patient[-_ ]?lookup|graph\.microsoft|\/me\/messages/i;
 // A Composio answer that carries mail fields (Microsoft Graph, Gmail) holds the chat; plain mentions of email do not.
@@ -892,10 +890,7 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
   return (line) => {
     // Claude Code's own list of the tools a chat and its subagents used. A copied chat carries it.
     if (line.includes('"tools-used"')) {
-      let entry = null;
-      try { entry = JSON.parse(line); } catch { // a damaged list counts only when it names a mail tool (Josh, 24 Dec 2026)
-        return (line.match(/"[^"]*"/g) || []).some((q) => isMailTool(q.slice(1, -1)));
-      }
+      const entry = JSON.parse(line); // a damaged list can't be judged, so the check fails and nothing is saved
       if (entry?.type === 'tools-used' && Array.isArray(entry.tools)) {
         const names = entry.tools.filter((name) => typeof name === 'string');
         names.filter(dependsOnUse).forEach((name) => seen.listed.add(name));
@@ -904,10 +899,10 @@ export function mailToolWatcher(seen = { listed: new Set(), called: new Set() })
     }
     if (!line.includes('"tool_use"') && !(pending.size && line.includes('"tool_result"'))) return false;
     let entry;
-    // A damaged line: a mail tool's name still counts. Without one it is skipped (Josh, 24 Dec 2026).
-    try { entry = JSON.parse(line); } catch {
-      // A damaged tool call whose name can't be read, or that names a mail tool, still holds the chat.
-      return /"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line) || (line.includes('"tool_use"') && !/"name"\s*:\s*"[^"]+"/.test(line));
+    // A damaged line: a mail tool's name still counts. Without one it can't be judged, so the check fails (Josh, 26 Dec 2026).
+    try { entry = JSON.parse(line); } catch (err) {
+      if (/"name"\s*:\s*"[^"]*(?:mail|outlook|patient)/i.test(line)) return true;
+      throw err;
     }
     const content = entry?.message?.content;
     if (!Array.isArray(content)) return false;
@@ -946,15 +941,12 @@ function jsonlUnder(dir, depth = 0) {
 // Watches a chat's own transcript for what it leaves out. A copied (forked) chat can start at a compaction, without the
 // turns the summary came from, and its subagents' transcripts stay under the chat it was copied from.
 function gapWatcher() {
-  const found = { cut: false, agents: new Set(), summary: '' };
+  const found = { cut: false, agents: new Set() };
   let started = false;
   const onLine = (line) => {
     if (!line.trim() || (started && !line.includes('"agentId"'))) return false;
-    let entry;
-    try { entry = JSON.parse(line); } catch { return false; } // a damaged line is skipped (Josh, 24 Dec 2026)
-    if (!started && entry?.subtype === 'compact_boundary') { found.cut = true; return false; }
-    // The summary that stands in for the turns before a compaction is the first message after it.
-    if (!started && found.cut && entry?.type === 'user') found.summary = textOf(entry.message);
+    const entry = JSON.parse(line);
+    if (!started && entry?.subtype === 'compact_boundary') return (found.cut = true);
     started ||= entry?.type === 'user' || entry?.type === 'assistant';
     if (typeof entry?.toolUseResult?.agentId === 'string') found.agents.add(entry.toolUseResult.agentId);
     return false;
@@ -988,9 +980,8 @@ export function sessionUsedMail(transcriptPath) {
   if (usedMail(transcriptPath) || subagents.some(usedMail)) return true;
   const { found, onLine } = gapWatcher();
   readLines(transcriptPath, onLine);
-  // Josh, 24 Dec 2026 ("significantly less sensitive"): a chat that starts from a summary is no longer held for that
-  // alone. The summary is read instead, and wording that points at work mail or a patient lookup still holds it.
-  if (found.cut && SUMMARY_MAIL_RE.test(found.summary)) return true;
+  // Josh, 26 Dec 2026: the summary need not mention the mail the missing turns read, so its wording can't clear the chat.
+  if (found.cut) throw new Error('the turns before the summary are missing');
   const names = new Set(subagents.map((file) => path.basename(file)));
   const missing = [...found.agents].filter((id) => !names.has(`agent-${id}.jsonl`));
   if (missing.length && borrowedTranscripts(path.dirname(transcriptPath), missing).some(usedMail)) return true;

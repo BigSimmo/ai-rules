@@ -168,7 +168,7 @@ test('search_everywhere and Outlook metadata tools are source- and result-aware'
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se1p', arguments: '{}' }),
       line({ type: 'function_call_output', call_id: 'se1p', output: `Duration: 2s\n${JSON.stringify({ results: [{ source: 'notion' }], sources: { mail_wa_health: { status: 'ok', count: 0 } } })}` })),
     session(line({ type: 'custom_tool_call', name: 'exec', call_id: 'se2', input: 'await tools.mcp__search_everywhere__search_everywhere({})' })),
-    ...['outlook_stores', 'outlook_folders', 'outlook_calendar', 'outlook_shifts', 'outlook_tasks', 'mail_notifications', 'mail_rule_list', 'documents_search'].map(
+    ...['outlook_stores', 'outlook_folders', 'outlook_shifts', 'outlook_tasks', 'mail_notifications', 'mail_rule_list'].map(
       (name) => session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN)),
     ),
   ];
@@ -183,6 +183,14 @@ test('search_everywhere and Outlook metadata tools are source- and result-aware'
       line({ type: 'function_call_output', call_id: 'se4', output: `Created At: 2026-12-24\nDuration: 14s\n${JSON.stringify({ results: [{ source: 'mail_wa_health', title: 'inbox' }] })}` })),
     session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se5', arguments: '{}' }),
       line({ type: 'function_call_output', call_id: 'se5', output: 'Duration: 14s {"source":"mail_wa_health","title":"inbox"}' })),
+    // Josh, 26 Dec 2026: the work calendar and the letters search count as well.
+    ...['outlook_calendar', 'outlook_event', 'mail_calendar', 'documents_search', 'mcp__outlook_local__documents_search'].map(
+      (name) => session(line({ type: 'function_call', name, arguments: '{}' }), said(CLEAN)),
+    ),
+    session(line({ type: 'custom_tool_call', name: 'exec', input: 'await tools.mcp__outlook_local__documents_search({})' }), said(CLEAN)),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', arguments: JSON.stringify({ query: 'x', sources: ['calendar_wa_health'] }) }), said(CLEAN)),
+    session(line({ type: 'function_call', name: 'mcp__search-everywhere__search_everywhere', call_id: 'se6', arguments: '{}' }),
+      line({ type: 'function_call_output', call_id: 'se6', output: JSON.stringify({ results: [{ source: 'calendar_wa_health', title: 'ward round' }] }) })),
   ];
   for (const body of refused) assert.throws(() => guardJsonBody(body), /not sent/);
 });
@@ -194,7 +202,8 @@ test('ordinary technical text passes unchanged', () => {
 });
 
 test('talking about a mail tool is not using it', () => {
-  const body = session(said('Please fix the outlook-local connector tests.'));
+  const body = session(said('Please fix the outlook-local connector tests, documents_search and the calendar.'),
+    line({ type: 'function_call', name: 'exec_command', arguments: '{"cmd":"grep -rn documents_search src"}' }));
   assert.equal(guardJsonBody(body), body);
 });
 
@@ -459,7 +468,7 @@ test('a chat is not saved when any of its helpers read mail, and the helper is n
   assert.equal(await sends(file), true);
   assert.equal(await sends(first), true);
   rollout(root, two, 3, helper(main, 'two'), starts('deep', 'c1', '/root/two'));
-  assert.equal(await sends(file), true); // missing helper rollout no longer locks out the chat
+  assert.equal(await sends(file), false); // the helper's own helper is missing
   rollout(root, deep, 5, helper(main, 'two/deep', two), [said(CLEAN)], { dir: 'archived_sessions' });
   assert.equal(await sends(file), true);
   rollout(root, deep, 5, helper(main, 'two/deep', two), [MAIL_CALL], { dir: 'archived_sessions' });
@@ -469,41 +478,46 @@ test('a chat is not saved when any of its helpers read mail, and the helper is n
   for (const each of [file, first, second]) assert.equal(await sends(each), false);
 });
 
-test('missing or non-mail damaged helpers are skipped while readable helpers are still checked', async (t) => {
+test('a chat is not saved when a helper or its main chat is missing, damaged or cannot be matched', async (t) => {
   const [main, one, two] = IDS;
   const root = folder(t);
   const file = rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
-  assert.equal(await sends(file), true);
+  assert.equal(await sends(file), false);
   const child = rollout(root, one, 2, helper(main, 'someone_else'), [said(CLEAN)]);
-  assert.equal(await sends(file), true);
+  assert.equal(await sends(file), false);
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
   assert.equal(await sends(file), true);
   rmSync(file);
-  assert.equal(await sends(child), true);
+  assert.equal(await sends(child), false);
   rollout(root, main, 1, {}, [...starts('one'), said(CLEAN)]);
+  // An unreadable file of some other chat does not lock this one out; the helper's own file does.
   writeFileSync(path.join(path.dirname(file), `rollout-2026-12-22T11-03-00-${two}.jsonl`), 'damaged\n');
   assert.equal(await sends(file), true);
+  writeFileSync(path.join(path.dirname(file), `rollout-2026-12-22T11-02-00-${one}.jsonl`), 'damaged\n');
+  assert.equal(await sends(file), false);
+  // Started from inside a code cell, or in a transcript that names no session.
   const inside = line({ type: 'custom_tool_call', name: 'exec', call_id: 'c1', input: 'await tools.spawn_agent({})' });
-  assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), true);
-  assert.equal(await sends(transcript(folder(t), ...starts('one'))), true);
+  assert.equal(await sends(rollout(folder(t), main, 1, {}, [inside])), false);
+  assert.equal(await sends(transcript(folder(t), ...starts('one'))), false);
 });
 
 test('weak spots an independent check found', async (t) => {
   const [main, one, two, three, fork] = IDS;
+  // Two helpers from code cells, or with an answer that names none: one lost file is not noticed by counting.
   const cell = (id) => line({ type: 'custom_tool_call', name: 'exec', call_id: id, input: 'await tools.spawn_agent({})' });
   let root = folder(t);
   let file = rollout(root, main, 1, {}, [cell('c1'), cell('c2')]);
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
-  assert.equal(await sends(file), true);
+  assert.equal(await sends(file), false);
   // The same last name under two parents.
   root = folder(t);
   file = rollout(root, main, 1, {}, [...starts('check'), ...starts('b', 'c2')]);
   rollout(root, one, 2, helper(main, 'check'), [said(CLEAN)]);
   rollout(root, two, 3, helper(main, 'b'), starts('check', 'c1', '/root/b'));
-  assert.equal(await sends(file), true);
+  assert.equal(await sends(file), false);
   rollout(root, three, 4, helper(main, 'b/check', two), [said(CLEAN)]);
   assert.equal(await sends(file), true);
-  // A damaged line naming a mail tool; and a helper stamped before its main chat.
+  // A damaged line; and a helper stamped before its main chat.
   rollout(root, three, 4, helper(main, 'b/check', two), [`\0\0${MAIL_CALL}`]);
   assert.equal(await sends(file), false);
   rmSync(path.join(path.dirname(file), `rollout-2026-12-22T11-04-00-${three}.jsonl`));
@@ -516,12 +530,12 @@ test('weak spots an independent check found', async (t) => {
   rollout(root, main, 1, {}, starts('one'));
   rollout(root, one, 2, helper(main, 'one'), [said(CLEAN)]);
   assert.equal(await sends(rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), said(CLEAN)])), true);
-  // The fork starts its own helper under a name the first chat also used: missing helper allows, mail line refuses.
+  // The fork starts its own helper under a name the first chat also used: it needs its own file.
   file = rollout(root, fork, 9, { forked_from_id: main }, [...starts('one'), ...starts('one', 'c9')]);
-  assert.equal(await sends(file), true);
+  assert.equal(await sends(file), false);
   rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
   assert.equal(await sends(file), true);
-  // A last line that was cut short still catches a mail tool name.
+  // A last line that was cut short.
   const child = rollout(root, two, 10, helper(fork, 'one'), [said(CLEAN)]);
   writeFileSync(child, readFileSync(child, 'utf8') + MAIL_CALL.slice(0, -4));
   assert.equal(await sends(file), false);
@@ -538,8 +552,7 @@ test('compressed helper chats and the chat a fork came from are read too', async
   rollout(root, one, 2, helper(main, 'one'), [MAIL_CALL], { zst: true });
   assert.equal(await sends(file), false);
   assert.equal(await sends(forked), false);
-  // Missing fork source no longer blocks saving.
-  assert.equal(await sends(rollout(folder(t), fork, 9, { forked_from_id: main }, [said(CLEAN)])), true);
+  assert.equal(await sends(rollout(folder(t), fork, 9, { forked_from_id: main }, [said(CLEAN)])), false);
 });
 
 // --- The published files -----------------------------------------------------------------------------------------------

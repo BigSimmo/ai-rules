@@ -856,12 +856,9 @@ test('a chat copied from another is judged on the turns and subagents it left be
   assert.equal(hold(plugin, copy, { subagents: source('Read') }), 'null');
   assert.equal(hold(plugin, copy, { subagents: { '../agent-a1.jsonl': [use('mail_read')] } }), 'work-mail');
   assert.equal(hold(plugin, copy), 'work-mail-check-failed');
-  // Josh, 24 Dec 2026 ("significantly less sensitive"): a chat that starts from a summary is judged on the summary.
+  // Josh, 26 Dec 2026: the summary's wording can't clear the turns that are missing before it.
   const boundary = { type: 'system', subtype: 'compact_boundary', logicalParentUuid: 'gone' };
-  assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks('Summary: fixed the drawer scroll bug'), says(STORY)]), 'null');
-  for (const summary of ['Summary: read three Outlook messages', 'Summary: ran a patient lookup', 'Summary: triaged the WA Health inbox']) {
-    assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks(summary), says('Done')]), 'work-mail', summary);
-  }
+  assert.equal(hold(plugin, [{ type: 'mode' }, boundary, asks('Summary: fixed the drawer scroll bug'), says(STORY)]), 'work-mail-check-failed');
   assert.equal(hold(plugin, [asks('Hi'), says('Hello'), boundary, asks('Summary'), says('Fixed it')]), 'null');
 });
 
@@ -915,14 +912,13 @@ test('a chat that cannot be checked is skipped, but the first prompt of a new on
   assert.equal(hold(plugin, null), 'work-mail-check-failed');
   assert.equal(hold(plugin, null, { event: 'UserPromptSubmit' }), 'null');
   assert.equal(hold(plugin, ['{"type":"tool_use" "tool_use" "name":"mcp__outlook-local__outlook_read"']), 'work-mail');
-  // Josh, 24 Dec 2026: a damaged line holds the chat only when it names a mail tool; otherwise it is skipped.
-  assert.equal(hold(plugin, [asks('Hi'), says('Hello'), '{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"']), 'work-mail');
-  assert.equal(hold(plugin, [asks('Hi'), says('Hello'), '{"type":"assistant","message":{"content":[{"type":"tool_use","na']), 'work-mail');
-  for (const damaged of ['{"type":"tools-used","tools":["Bash"', '{"type":"user","toolUseResult":{"agentId":"a1"']) {
-    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'null', damaged);
+  // Josh, 26 Dec 2026: a damaged line that could hide a tool can't be judged, so nothing is saved.
+  for (const damaged of ['{"type":"tools-used","tools":["mcp__Josh_Mail_MCP__mail_read"', '{"type":"tools-used","tools":["Bash"',
+    '{"type":"assistant","message":{"content":[{"type":"tool_use","na', '{"type":"user","toolUseResult":{"agentId":"a1"']) {
+    assert.equal(hold(plugin, [asks('Hi'), says('Hello'), damaged]), 'work-mail-check-failed', damaged);
   }
   const cutAnswer = '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"One em';
-  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'null');
+  assert.equal(hold(plugin, [asks('Hi'), use('mcp__hermes__ask', { text: 'Anything new?' }), cutAnswer]), 'work-mail-check-failed');
   assert.equal(hold(plugin, [asks('Hi'), '', says('Hello'), '']), 'null');
   assert.equal(mailHoldReason({ hook_event_name: 'Stop' }), 'no-transcript');
   assert.equal(mailHoldReason({ hook_event_name: 'SessionStart' }), null);
