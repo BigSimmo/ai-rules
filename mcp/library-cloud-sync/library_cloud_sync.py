@@ -667,10 +667,14 @@ FREE_MONTHLY_TOKENS = 5_000_000
 # about A$53.6) keeps a margin. The full repaired-library upload measured 48.0M tokens (dry run, 20 Dec 2026).
 # A cap above this is refused, never silently clamped.
 HARD_OWNER_TOKEN_CEILING = 52_000_000
+# Josh, 25 Dec 2026: "I want to use credits or payment as well in Cloudflare if needed". So by default a run carries on
+# into paid usage, up to the owner ceiling above, instead of stopping at the free 5M. Set the env vars below (or the
+# flags) to a lower number to cap it again; the free allowance is FREE_MONTHLY_TOKENS.
+DEFAULT_TOKEN_CAP = HARD_OWNER_TOKEN_CEILING
 
 
-def env_token_cap(var: str, default: int = FREE_MONTHLY_TOKENS) -> int:
-    """Default for --max-tokens / --monthly-token-cap: the environment variable `var` if set, else `default` (5M)."""
+def env_token_cap(var: str, default: int = DEFAULT_TOKEN_CAP) -> int:
+    """Default for --max-tokens / --monthly-token-cap: the environment variable `var` if set, else `default` (the owner ceiling)."""
     raw = os.environ.get(var, "").strip().replace("_", "").replace(",", "")
     if not raw:
         return default
@@ -1945,9 +1949,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
-    ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default 5M = the free monthly allowance, or env LIBRARY_SYNC_MAX_TOKENS; raise it only with josh's spend approval; never above the owner ceiling)")
+    ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
-                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default 5M = the free allowance, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above the owner ceiling)")
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
