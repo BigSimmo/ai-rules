@@ -24,7 +24,7 @@ Always start at the first route that can do the job. Move down only on a failure
 
 Don't use the `tab_*` or `browser_context_status` tools here: they need a Chrome extension that isn't connected to this server.
 
-**A site Josh has signed in to for agents (starting with Colab and Hostinger):** if routes 1 to 3 can't do it, ask Claude. Create a Paperclip task in the job's project (Agent Ops if none fits), assigned to `claude-cli`, with a title that starts `[agents-browser]`, saying the site, the exact job, what counts as finished and any approval Josh gave, with his words and the time. If the task says that browser is off, go to route 6. If the PC is off, or nobody has picked the task up within 30 minutes, cancel the task so it can't run later, then go to route 6.
+**A site Josh has signed in to for agents (starting with Colab and Hostinger):** if routes 1 to 3 can't do it, ask Claude. Create a Paperclip task in the job's project (Agent Ops if none fits), assigned to `claude-cli`, with a title that starts `[agents-browser]`, saying the site, the exact job, what counts as finished and any approval Josh gave, with his words and the time. If the task says that browser is off, cancel the task, then go to route 6. If the PC is off, or nobody has picked the task up within 30 minutes, cancel the task so it can't run later, then go to route 6.
 
 ## When to move on
 - **Slow page:** wait up to 60 seconds, then reload once.
