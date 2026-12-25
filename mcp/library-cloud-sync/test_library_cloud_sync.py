@@ -1499,6 +1499,39 @@ class MonthCountSurvivesTests(unittest.TestCase):
             lcs.save_state(p, lcs.load_state(p))  # repairs the spare copy
             self.assertEqual(json.loads(lcs.token_months_path(p).read_text(encoding="utf-8")), {month: 7})
 
+    def test_a_locked_spare_never_holds_up_a_save_or_loses_its_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 9}})
+            side = lcs.token_months_path(p)
+            real_read = Path.read_text
+            def locked(self, *a, **k):
+                if self == side:
+                    raise PermissionError("locked")
+                return real_read(self, *a, **k)
+            with mock.patch.object(Path, "read_text", locked), mock.patch.object(lcs.time, "sleep") as slept:
+                lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 3}})
+            slept.assert_not_called()
+            self.assertEqual(json.loads(side.read_text(encoding="utf-8")), {month: 9})
+            real_replace = os.replace
+            def stuck(a, b):
+                if Path(b) == side:
+                    raise PermissionError("locked")
+                real_replace(a, b)
+            with mock.patch.object(lcs.os, "replace", stuck), mock.patch.object(lcs.time, "sleep") as slept:
+                lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 12}})
+            slept.assert_not_called()
+            self.assertTrue(p.is_file())
+            self.assertFalse(side.with_suffix(".tmp").exists())
+
+    def test_a_spare_with_a_byte_order_mark_still_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.token_months_path(p).write_text("\ufeff" + json.dumps({month: 11}), encoding="utf-8")
+            self.assertEqual(lcs.month_tokens_used(lcs.load_state(p)), 11)
+
     def test_no_spare_copy_without_a_count(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state-x.json"
