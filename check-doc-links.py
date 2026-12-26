@@ -43,7 +43,16 @@ READ_ONLY_ONEDRIVE = re.compile(r'\b(?:read[- ]?only|read from|reading from|read
 WRITE_VERB = re.compile(r'\b(save|saves|write|writes|store|stores|put|output|outputs|place|drop)\b', re.I)
 
 STATUS_CLAIM = re.compile(r'\b(currently|as at|is running|is live|is enabled|is down|now (?:runs|uses))\b', re.I)
+CONDITIONAL_IS_DOWN = re.compile(r'(?:^|[\s,.;:!?(\["\'])(?:if|when|whenever|unless)\s+[^.,;:!?()\[\]]{1,60}$', re.I)
 LIVE_POINTER = re.compile(r'status\.ps1|--status|status command|live status', re.I)
+
+
+def has_status_claim(line):
+    for m in STATUS_CLAIM.finditer(line):
+        if m.group(1).lower() == 'is down' and CONDITIONAL_IS_DOWN.search(line[:m.start()]):
+            continue
+        return True
+    return False
 
 TRAIL = '.,;:!?)]}\'"`'
 
@@ -199,7 +208,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
         for phrase, why in stale:
             if phrase in low and not HISTORY.search(line):
                 findings.append((n, 'warn-stale-wording', phrase, why))
-        if status and not has_pointer and STATUS_CLAIM.search(line):
+        if status and not has_pointer and has_status_claim(line):
             findings.append((n, 'warn-status-claim', '', line.strip()[:140]))
     return findings
 
