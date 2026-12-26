@@ -899,7 +899,19 @@ def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[st
 
 
 def section_order(parent_id: Any) -> str:
-    return re.sub(r"(__parent_|__table_(?:table_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
+    return re.sub(r"(__parent_|__table_(?:table_)?|__rescue_|__fig_(?:fig_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
+
+
+def in_page_order(sections: list[tuple], opens: dict[str, int]) -> list[tuple]:
+    """One document's sections, each (parent id, ...), as a reader meets them. The library stores tables, figures and AI page
+    readings after all the prose, so each goes back to its page, after the prose that starts there. `opens` is the first page
+    of each. Prose with no known page stays after the section before it; anything else with none goes last."""
+    placed, page = [], 0
+    for n, s in enumerate(sorted(sections, key=lambda s: section_order(s[0]))):
+        prose = "__parent_" in str(s[0])
+        page = opens.get(s[0], page if prose else 10**9)
+        placed.append((page, not prose, n, s))
+    return [s for *_, s in sorted(placed, key=lambda x: x[:3])]
 
 
 # A list under one of these reads as its opposite when the heading is lost.
@@ -1105,34 +1117,44 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         # Decide every document first, so a refused one is recorded even if it has no sections left.
         ok_ids = {did for did in sorted(meta) if allowed_doc(did)}
         # Stream one document at a time (the catalogue holds ~250M characters).
-        # Prose sections are named with three digits, so as plain text "parent_1000" sorts between "parent_100" and
-        # "parent_101", and "table_100" between "table_10" and "table_11". A wider number keeps a book of 1,000 or more
-        # sections, or 100 or more tables, in its own order and leaves every smaller document exactly as it was.
+        # Prose sections are named with three digits and tables with two, so as plain text "parent_1000" sorts between
+        # "parent_100" and "parent_101", "table_100" between "table_10" and "table_11", and an AI-read page 10 before page 2.
+        # A wider number keeps them all in the document's own order. With headings on, each also goes to its own page.
         con.create_function("section_order", 1, section_order, deterministic=True)
         by = f"section_order({p_order})" if p_order == "parent_id" else p_order or "rowid"
-        order = f"{p_doc}, {by}"
-        cur_id: str | None = None
-        parts: list[str] = []
-        after_reading = False
+        ccols = cols("chunks_meta") if p_path and "parent_id" in pcols else []
+        paged = {"doc_id", "parent_id", "page_numbers"} <= set(ccols)
+        if paged:  # one small table instead of a scan for every document
+            con.execute("CREATE TEMP TABLE section_pages (doc_id TEXT, parent_id TEXT, pages TEXT)")
+            con.execute("INSERT INTO section_pages SELECT DISTINCT doc_id, parent_id, page_numbers FROM chunks_meta")
+            con.execute("CREATE INDEX temp.section_pages_doc ON section_pages (doc_id)")
         done: set[str] = set()
-        rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'} FROM parent_sections ORDER BY {order}")
-        for did, text, path in itertools.chain(rows, [(None, None, None)]):
-            did = None if did is None else str(did)
-            if did != cur_id:
-                if cur_id is not None and cur_id in meta:
-                    done.add(cur_id)
-                    if cur_id in ok_ids:
-                        yield cur_id, meta[cur_id], "\n\n".join(parts)
-                cur_id, parts, after_reading = did, [], False
-            if did is not None:
+        rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'}, {'parent_id' if paged else 'NULL'} FROM parent_sections ORDER BY {p_doc}, {by}")
+        for did, group in itertools.groupby(rows, key=lambda r: str(r[0])):
+            if did not in meta:
+                continue
+            done.add(did)
+            if did not in ok_ids:
+                continue
+            sections = [(pid, text, path) for _, text, path, pid in group]
+            if paged:
+                opens: dict[str, int] = {}
+                for pid, pages in con.execute("SELECT parent_id, pages FROM section_pages WHERE doc_id = ?", (did,)):
+                    if nums := [int(n) for n in re.findall(r"\d+", str(pages or ""))]:
+                        opens[pid] = min(opens.get(pid, nums[0]), *nums)
+                sections = in_page_order(sections, opens)
+            parts: list[str] = []
+            after_reading = False
+            for pid, text, path in sections:
                 body = str(text or "")
                 if p_path:
-                    title = meta.get(did, "")
-                    part = with_heading(path, body, title, after_reading)
+                    part = with_heading(path, body, meta[did], after_reading)
                     if body.strip():
-                        after_reading = bool(PAGE_READING.search(str(path or "")))
+                        # A table or figure can now sit between two sections. What follows it says whose it is.
+                        after_reading = bool(PAGE_READING.search(str(path or ""))) or paged and "__parent_" not in str(pid)
                     body = part
                 parts.append(body)
+            yield did, meta[did], "\n\n".join(parts)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
@@ -1831,6 +1853,30 @@ def only_listed(keep: list[Candidate], path: Path) -> list[Candidate]:
     return listed
 
 
+def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None) -> None:
+    """Josh, 26 Dec 2026: "never upload until everything is perfected". A clinical document goes up only with the proof written
+    by the whole-library check (finish_check.py, in clinical-rag-mcp), and only word for word as that check read it. Any
+    difference, in one document or in this program, stops the whole run."""
+    ours = [c for c in uploads if c.source == "clinical_library"]
+    if not ours:
+        return
+    if path is None:
+        raise FailClosed("--proven is missing: clinical documents go up only after the whole-library check has passed; nothing sent")
+    try:
+        proof = json.loads(path.read_text(encoding="utf-8-sig"))
+        ready, bodies, made_by = proof["ready"], proof["bodies"], proof["program_sha256"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise FailClosed(f"--proven can't be read: {type(exc).__name__}; nothing sent") from exc
+    if ready is not True or not isinstance(bodies, dict):
+        raise FailClosed("--proven doesn't say the library passed; nothing sent")
+    # The checker hashes this file and a closing zero byte.
+    if made_by != hashlib.sha256((program or Path(__file__)).read_bytes() + b"\0").hexdigest():
+        raise FailClosed("--proven was made with another version of this program; run the check again. Nothing sent")
+    changed = sum(1 for c in ours if not c.content_sha or bodies.get(c.origin) != c.content_sha)
+    if changed:
+        raise FailClosed(f"--proven: {changed} of {len(ours)} documents differ from what was checked; run the check again. Nothing sent")
+
+
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1,
           route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
@@ -2125,6 +2171,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
     ap.add_argument("--only-doc-ids", type=Path, metavar="FILE",
                     help="send only the catalogue documents listed in this file, one id a line, and delete nothing; the run stops if an id isn't ready to send")
+    ap.add_argument("--proven", type=Path, metavar="FILE",
+                    help="proven.json from the whole-library check; needed to send any clinical document, and each must match it exactly")
     ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
                     help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it, except a one-off month in ONE_OFF_MONTHLY_CEILINGS)")
@@ -2183,6 +2231,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.source or args.limit or args.only_doc_ids:
             deletes = []  # partial runs never delete
             report.to_delete = 0
+        if args.apply or args.proven:  # with a dry run, this says beforehand whether the real run would be allowed
+            check_proven(uploads, args.proven)
         if args.apply:
             apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
                   route=route, grant=current_grant(config, route),
