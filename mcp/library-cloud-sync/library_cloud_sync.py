@@ -894,18 +894,41 @@ def section_order(parent_id: Any) -> str:
     return re.sub(r"(__parent_|__table_(?:table_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
 
 
-def section_heading(path: Any, text: str, title: str) -> str:
-    """The section's own heading as a Markdown line, or "" when there is none, it only names a table, or the text already
-    opens with it. The catalogue keeps headings apart from the text, so without this a "Do not use" list goes up bare."""
-    heading = re.sub(r"\s+", " ", str(path or "").rsplit(" > ", 1)[-1]).strip()
+# A list under one of these reads as its opposite when the heading is lost.
+WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bnever\b|\bavoid|\bmust not\b|\bshould not\b|\bnot (?:be|to|for|recommended|suitable)\b|"
+                             r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
+REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each passage of a long "Do not use" list says so
+
+
+def with_heading(path: Any, text: str, title: str) -> str:
+    """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
+    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section.
+    No heading is added when it is the title or a table's file name, or when the text already opens with it."""
+    if not text.strip():
+        return text
 
     def plain(value: str) -> str:
         return re.sub(r"[\W_]+", "", value).casefold()
 
-    key = plain(heading)
-    if len(key) < 2 or key == plain(title) or re.match(r"Table: \w+$", heading) or plain(text[:len(heading) * 3 + 40]).startswith(key):
-        return ""
-    return f"## {heading}"
+    parts = [re.sub(r"\s+", " ", p).strip() for p in str(path or "").split(" > ")]
+    parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
+    if not parts:
+        return text
+    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p)] + parts[-1:]
+    heading = " > ".join(dict.fromkeys(shown))
+    warns = bool(WARNING_HEADING.search(heading))
+    opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
+    if warns and len(text) > REPEAT_HEADING_EVERY:
+        out, since = [], 0
+        for block in text.split("\n\n"):
+            # Never between the rows of a table: only before a block of its own.
+            if since > REPEAT_HEADING_EVERY and not block.lstrip().startswith("|"):
+                out.append(f"## {heading} (continued)")
+                since = 0
+            out.append(block)
+            since += len(block) + 2
+        text = "\n\n".join(out)
+    return text if opens else f"## {heading}\n\n{text}"
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
@@ -1069,8 +1092,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 cur_id, parts = did, []
             if did is not None:
                 body = str(text or "")
-                heading = section_heading(path, body, meta.get(did, "")) if p_path and body.strip() else ""
-                parts.append(f"{heading}\n\n{body}" if heading else body)
+                parts.append(with_heading(path, body, meta.get(did, "")) if p_path else body)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:

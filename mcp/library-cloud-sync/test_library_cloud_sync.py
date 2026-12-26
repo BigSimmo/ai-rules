@@ -1167,6 +1167,16 @@ class SyncTests(unittest.TestCase):
         plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
         self.assertEqual(plain, text.replace("## DO NOT use the following for the treatment of X:\n\n", ""))
 
+    def test_a_warning_heading_reaches_every_part_of_its_list(self):
+        drugs = "\n\n".join(f"made-up drug {i}" for i in range(400))
+        out = lcs.with_heading("Guide > DO NOT use:", drugs, "Guide")
+        for start in range(0, len(out) - 1600, 200):  # any search passage of ordinary size
+            self.assertIn("## DO NOT use:", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## DO NOT use:(?: \(continued\))?\n\n", "", out), drugs)
+        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## Contraindications > Absolute\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## First line\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## Options\n\n{drugs}")
+
     def test_headings_wanted_but_not_stored_fails_closed(self):
         root, src = self.heading_store([("guide", "", "Words.")], path_column=False)
         with self.assertRaises(lcs.FailClosed):
