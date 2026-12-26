@@ -765,6 +765,49 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             lcs.main(["--state-dir", str(self.base / "st"), "--max-tokens", str(lcs.HARD_OWNER_TOKEN_CEILING + 1)])
 
+    def test_one_off_december_ceiling_needs_asking_for_and_ends_with_the_month(self):
+        import contextlib
+        import datetime as dt
+        import io
+        from unittest import mock
+        utc = dt.timezone.utc
+        self.assertEqual(lcs.monthly_ceiling(dt.datetime(2026, 12, 31, 15, 59, tzinfo=utc)), 90_000_000)
+        for other in (dt.datetime(2026, 12, 31, 16, 0, tzinfo=utc), dt.datetime(2026, 11, 30, 15, 59, tzinfo=utc),
+                      dt.datetime(2027, 12, 26, tzinfo=utc)):
+            self.assertEqual(lcs.monthly_ceiling(other), 52_000_000)
+        self.assertEqual(lcs.DEFAULT_TOKEN_CAP, 52_000_000)
+        base = ["--state-dir", str(self.base / "st3"), "--config", str(self.base / "missing.json")]
+
+        def code(month, *flags):
+            with mock.patch.object(lcs, "perth_month", lambda now=None: month), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    return lcs.main(base + list(flags))
+                except SystemExit as e:
+                    return e.code
+                except FileNotFoundError:
+                    return "accepted"  # past the limits; stops on the missing settings file
+        self.assertEqual(code("2026-12", "--monthly-token-cap", "90000000"), "accepted")
+        self.assertEqual(code("2026-12", "--monthly-token-cap", "90000001"), 2)
+        self.assertEqual(code("2027-01", "--monthly-token-cap", "90000000"), 2)
+        self.assertEqual(code("2026-12", "--max-tokens", "52000001"), 2)
+
+    def test_one_off_ceiling_is_checked_again_when_the_upload_starts(self):
+        import datetime as dt
+        from unittest import mock
+
+        def go(when, month):
+            report = lcs.Report()
+            report.tokens_to_upload = 1000
+            client = type("C", (), {"public_endpoint_off": lambda self: True})()
+            state = {"items": {}, "tokens_by_month": {month: 60_000_000}}
+            with mock.patch.object(lcs, "may_publish", return_value=(True, "")):
+                lcs.apply([mock.MagicMock()], [], state, report, client, 52_000_000, False,
+                          self.base / "s.json", 1, monthly_cap=90_000_000, now=when)
+        utc = dt.timezone.utc
+        with self.assertRaisesRegex(lcs.FailClosed, "52,000,000"):
+            go(dt.datetime(2027, 1, 2, tzinfo=utc), "2027-01")
+
     def test_rag_store_generation_dir_missing_fails_closed_unless_opted_in(self):
         self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
         self.config["sources"][0]["latest_generation_dir"] = "generations"

@@ -672,6 +672,14 @@ HARD_OWNER_TOKEN_CEILING = 52_000_000
 # into paid usage, up to the owner ceiling above, instead of stopping at the free 5M. Set the env vars below (or the
 # flags) to a lower number to cap it again; the free allowance is FREE_MONTHLY_TOKENS.
 DEFAULT_TOKEN_CAP = HARD_OWNER_TOKEN_CEILING
+# One-off higher monthly ceilings Josh has approved, by Perth month. The default stays the ordinary ceiling: a run must
+# ask for more with --monthly-token-cap, and in any other month the ordinary ceiling applies. --max-tokens is unchanged.
+# 2026-12: re-sending the library with its section headings. 90M in all is about US$63.75 for the month.
+ONE_OFF_MONTHLY_CEILINGS = {"2026-12": 90_000_000}
+
+
+def monthly_ceiling(now: dt.datetime | None = None) -> int:
+    return ONE_OFF_MONTHLY_CEILINGS.get(perth_month(now), HARD_OWNER_TOKEN_CEILING)
 
 
 def env_token_cap(var: str, default: int = DEFAULT_TOKEN_CAP) -> int:
@@ -1880,6 +1888,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
     month_used = month_tokens_used(state, now)
+    monthly_cap = min(monthly_cap, monthly_ceiling(now))  # a run that crosses into a new month loses a one-off ceiling
     if uploads and month_used + report.tokens_to_upload > monthly_cap:
         raise FailClosed(f"Upload (about {report.tokens_to_upload:,} tokens) plus {month_used:,} already used this month (Perth) is over "
                          f"--monthly-token-cap {monthly_cap:,}; nothing sent")
@@ -2096,7 +2105,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="send only the catalogue documents listed in this file, one id a line, and delete nothing; the run stops if an id isn't ready to send")
     ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
-                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it)")
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it, except a one-off month in ONE_OFF_MONTHLY_CEILINGS)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
@@ -2114,9 +2123,10 @@ def main(argv: list[str] | None = None) -> int:
     except FailClosed as e:
         print(json.dumps({"ok": False, "fail_closed": str(e)}))
         return 3
-    for flag, val in (("--max-tokens", args.max_tokens), ("--monthly-token-cap", args.monthly_token_cap)):
-        if not 1 <= val <= HARD_OWNER_TOKEN_CEILING:
-            ap.error(f"{flag} must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
+    for flag, val, top in (("--max-tokens", args.max_tokens, HARD_OWNER_TOKEN_CEILING),
+                           ("--monthly-token-cap", args.monthly_token_cap, monthly_ceiling())):
+        if not 1 <= val <= top:
+            ap.error(f"{flag} must be 1 to {top:,} (the owner's hard spend ceiling)")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
