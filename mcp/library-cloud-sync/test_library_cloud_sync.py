@@ -1240,7 +1240,7 @@ class SyncTests(unittest.TestCase):
 
     def test_a_limit_in_a_heading_keeps_what_it_limits(self):
         for path, shown in (("Guide > Age > 2 months : dose", "Age > 2 months : dose"), ("Guide > 2. Urine pH > 7.5 with Alkalinization.", "2. Urine pH > 7.5 with Alkalinization."),
-                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers"), ("Guide > Women Aged > 40 Years", "Women Aged > 40 Years"), ("Guide > Downtime expected to be > 2 Hours", "Downtime expected to be > 2 Hours"), ("Guide > Visits > 36 Weeks GPO or Midwife", "36 Weeks GPO or Midwife"), ("1a2b3c4d Guide > 6300 kJ/day plans", "6300 kJ/day plans")):
+                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers"), ("Guide > Women Aged > 40 Years", "Women Aged > 40 Years"), ("Guide > Age > 65 Years of age", "Age > 65 Years of age"), ("Guide > QTc > 500 MS", "QTc > 500 MS"), ("Guide > INR > 5 With bleeding", "INR > 5 With bleeding"), ("Guide > Management > 1. aspirin", "1. aspirin"), ("Guide > Downtime expected to be > 2 Hours", "Downtime expected to be > 2 Hours"), ("Guide > Visits > 36 Weeks GPO or Midwife", "36 Weeks GPO or Midwife"), ("1a2b3c4d Guide > 6300 kJ/day plans", "6300 kJ/day plans")):
             self.assertEqual(lcs.with_heading(path, "text", "Guide"), f"## [Section: {shown}]\n\ntext")
         root, src = self.heading_store([
             ("guide", "Made Up Guide > Visual OCR Rescue p.5", "read by AI"),
@@ -1249,6 +1249,16 @@ class SyncTests(unittest.TestCase):
         ])
         text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
         self.assertEqual(text, "## [Section: Visual OCR Rescue p.5]\n\nread by AI\n\n## [Section: Made Up Guide]\n\nThe page's own words.\n\n| a | b |")
+
+    def test_a_long_list_after_an_ai_page_reading_starts_with_its_own_heading(self):
+        listed = "Contraindications\n\n" + "\n".join(f"- made-up reason number {i} not to give it" for i in range(60))
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide > Visual OCR Rescue p.8", "- aa"),
+            ("guide", "Made Up Guide > Contraindications", listed),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertTrue(text.startswith("## [Section: Visual OCR Rescue p.8]\n\n- aa\n\n## [Section: Contraindications]\n\nContraindications\n\n- made-up reason number 0"))
+        self.assertTrue(lcs.with_heading("Guide > Visual OCR Rescue p.8", "Visual OCR Rescue p.8\n\n- aa", "Guide").startswith("## [Section: Visual OCR Rescue p.8]"))
 
     def test_headings_wanted_but_not_stored_fails_closed(self):
         root, src = self.heading_store([("guide", "", "Words.")], path_column=False)

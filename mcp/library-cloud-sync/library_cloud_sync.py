@@ -907,14 +907,19 @@ WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bne
                              r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
 # An AI reading of a whole page. The library hides the wrong ones by page, so every passage of one must say its page.
 PAGE_READING = re.compile(r"\bVisual OCR Rescue p\.\s?\d+|\bPage \d+ Visual OCR Rescue\b", re.I)
+# In a heading: a number that starts one of its own ("10.2 Cessation", "3. aspirin", "1st line"), and one that is a limit whatever follows it.
+OWN_NUMBER = re.compile(r"\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+[.):]\s|\d+(?:st|nd|rd|th)\b")
+LIMIT = re.compile(r"\d+(?:\.\d+)?\s*(?:(?:hours?|hrs?|days?|weeks?|months?|years?|yrs?|min(?:ute)?s?|ms(?:ec)?|sec|m?kg|mg|mcg|ml|mm|cm|mmhg|m?mol/l|units?)"
+                   r"\W*(?:of age\W*|gestation\b.*)?$|with\b)", re.I)
 REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each passage of a long "Do not use" list says so
 
 
-def with_heading(path: Any, text: str, title: str) -> str:
+def with_heading(path: Any, text: str, title: str, after_reading: bool = False) -> str:
     """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
     use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section. So is
     one that says the section is an AI reading of a page.
-    No heading is added when it is the title or a table's file name, or when the text already opens with it."""
+    No heading is added when it is the title or a table's file name, or when the text already opens with it. After an AI
+    reading of a page the text always gets one, or it would seem to belong to that reading and be hidden with it."""
     if not text.strip():
         return text
 
@@ -925,17 +930,19 @@ def with_heading(path: Any, text: str, title: str) -> str:
     # The path is joined with " > ", so "Age > 2 months" comes back in two. Rejoin it, or the limit loses what it limits.
     # A numbered or ordinal heading ("10.2 Cessation", "1st line") is a heading of its own.
     for i in range(len(parts) - 1, 0, -1):
-        if re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and not re.match(r"(?!\d+\s*(?:Hours?|Days?|Weeks?|Months?|Years?)\W*(?:Gestation\b.*)?$)\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+(?:st|nd|rd|th)\b", parts[i]) and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1])):
+        if (re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and (LIMIT.match(parts[i]) or not OWN_NUMBER.match(parts[i]))
+                and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1]))):
             parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
     parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
     if not parts:
-        return text
+        name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
+        return f"## [Section: {name}]\n\n{text}" if after_reading else text
     shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
     # Marked as ours, so the library's own hides and cautions can read the stored text without it.
     mark = heading.replace("[", "(").replace("]", ")")
     warns = bool(WARNING_HEADING.search(heading) or PAGE_READING.search(heading))
-    opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
+    opens = not after_reading and not PAGE_READING.search(heading) and plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
         out, since = [], 0
         for n, block in enumerate(text.split("\n\n")):
@@ -1121,10 +1128,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 body = str(text or "")
                 if p_path:
                     title = meta.get(did, "")
-                    part = with_heading(path, body, title)
-                    if part == body and body.strip() and after_reading:  # it would seem to belong to the reading above it
-                        name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
-                        part = f"## [Section: {name}]\n\n{body}"
+                    part = with_heading(path, body, title, after_reading)
                     if body.strip():
                         after_reading = bool(PAGE_READING.search(str(path or "")))
                     body = part
@@ -2133,6 +2137,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         ap.error(f"--workers must be 1 to {MAX_WORKERS}")
+    from_setting = args.monthly_token_cap is None
     try:
         if args.max_tokens is None:
             args.max_tokens = env_token_cap("LIBRARY_SYNC_MAX_TOKENS")
@@ -2141,6 +2146,9 @@ def main(argv: list[str] | None = None) -> int:
     except FailClosed as e:
         print(json.dumps({"ok": False, "fail_closed": str(e)}))
         return 3
+    # The one-off month's higher ceiling has to be asked for on the command line, not left behind in a setting.
+    if from_setting and args.monthly_token_cap > HARD_OWNER_TOKEN_CEILING:
+        ap.error(f"LIBRARY_SYNC_MONTHLY_TOKEN_CAP must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
     for flag, val, top in (("--max-tokens", args.max_tokens, HARD_OWNER_TOKEN_CEILING),
                            ("--monthly-token-cap", args.monthly_token_cap, monthly_ceiling())):
         if not 1 <= val <= top:
