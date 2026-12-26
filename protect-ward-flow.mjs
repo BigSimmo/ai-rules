@@ -23,6 +23,8 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { findPermanentWipe, mayNeedContext } from './command-context.mjs';
+import { deleteAliasHelper, diskWipeReason, onlyNamesAWipe, PERMANENT_STEM, permanentDeleteCommandReason, permanentDeleteToolReason, splitHeredocs, unscannedDeleteReason } from './permanent-delete-guard.mjs';
 import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeRemovalSaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
@@ -1140,8 +1142,38 @@ export function estopCorruptAlert(reason, alertPath) {
   return true;
 }
 
+/** The text the permanent-delete class reads when a command holds here-documents that are only text; null when it holds none. */
+function withoutHeredocText(command, shell) {
+  if (shell === 'powershell' || !command.includes('<<')) return null;
+  const split = splitHeredocs(command, { segments, substitutions });
+  if (split.text === command) return null;
+  let text = split.expansions ? `${split.text}\n${split.expansions}` : split.text;
+  const extra = [deobfuscateShell(text, shell), ...decodeEncodedCommands(text, shell).decoded];
+  text = [text, ...extra.filter(t => t !== text)].join('\n');
+  text = [text, ...extractIexBodies(text, shell)].join('\n');
+  text = [text, ...extractInlineCodeBodies(text, shell)].join('\n');
+  const prepared = prepareCommandForInspection(text, false, shell);
+  return `${stripProse(perLine(prepared.stripped, line => line.replace(/^\s*#.*$/, '')), shell)}\n${prepared.executable}`;
+}
+
+/** The permanent-delete rule for one step found by command-context.mjs. Two script habits are not a permanent delete: an
+ *  age-limited backup clean-up, and a test that drops the scratch database it named itself. */
+function contextRule(text, shell) {
+  if (/^rclone delete\b.*\s--min-age[\s=]/.test(text) || /\bdrop\s+database\s+(?:if\s+exists\s+)?["`]?\$/i.test(text)) return null;
+  return permanentDeleteCommandReason(text, shell, { segments, substitutions });
+}
+
 /** Returns the denial reason (or { decision, reason } when an override assertion is present and overrideMode !== 'allow'), or null to allow. `raw` is the hook's stdin text. */
-export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
+export function protectDecision(raw, options = {}) {
+  const verdict = decideAsWritten(raw, options);
+  if (verdict || typeof raw !== 'string' || !LONG_PATH.test(raw)) return verdict;
+  // Windows also accepts a path as \\?\D:\folder. Checked again as D:\folder, so the long form is held to the same rules.
+  const short = value => (typeof value === 'string' ? value.replace(LONG_PATH_START, '') : Array.isArray(value) ? value.map(short) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v)])) : value);
+  try { return decideAsWritten(JSON.stringify(short(JSON.parse(raw))), options); } catch { return verdict; }
+}
+const LONG_PATH = /[\\/]\?[\\/]+[A-Za-z]:/, LONG_PATH_START = /(?<![\w\\/])[\\/]{2,4}\?[\\/]{1,2}(?=[A-Za-z]:[\\/])/g;
+
+function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
   if (typeof raw !== 'string' || !raw) return null;
   let payload = null;
   try { payload = JSON.parse(raw); } catch {
@@ -1149,7 +1181,17 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
+  // Permanent-delete class, MCP tools: they carry no command line, so no prefix can approve them. A host that can ask
+  // asks Josh; any other refuses. A fault here never blocks: the checks below still run.
+  const mcpName = String(payload?.tool_name ?? payload?.toolName ?? '');
+  if (mcpName.startsWith('mcp__')) {
+    let permanent = null;
+    try { permanent = permanentDeleteToolReason(mcpName, payload.tool_input ?? payload.toolInput); } catch {}
+    if (permanent) return overrideMode === 'ask' ? { decision: 'ask', reason: permanent } : `BLOCKED: ${permanent}`;
+  }
+  // A script or a relative delete can hide the word this filter looks for, so those only skip the older checks below.
+  const noDestructiveWord = !raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw) && !PERMANENT_STEM.test(raw.replace(/\\[nrtbf]/g, ' '));
+  const quick = noDestructiveWord && !mayNeedContext(raw);
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -1186,11 +1228,26 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   if (hasOverride && overrideMode === 'allow') return null;
 
   const computeReason = () => {
+    if (quick && structured) return null;
     let executable = '';
     let shell = 'bash';
+    const original = commandText;
     if (!structured) {
       shell = inspectionShellKind(toolName, input);
       const encoded = decodeEncodedCommands(commandText, shell);
+      // The shared disk rules read the command exactly as it was sent, and any encoded command inside it.
+      if (toolName !== 'apply_patch') {
+        let wipe = null;
+        const texts = onlyNamesAWipe(original, { bash: toolName === 'Bash' }) ? [] : [original];
+        try { for (const text of [...texts, ...encoded.decoded]) wipe ??= diskWipeReason(text); }
+        catch { wipe = 'PERMANENT DELETE CHECK: this command is too long to check for a disk wipe. Split it into shorter commands.'; }
+        if (wipe) return `BLOCKED: ${wipe}${OVERRIDE_NOTE}`;
+        if (texts.length && (shell === 'powershell' || /\b(?:powershell|pwsh)\b/i.test(original))) {
+          const helper = deleteAliasHelper(original, shell) ?? encoded.decoded.map(t => deleteAliasHelper(t)).find(Boolean);
+          if (helper) return `BLOCKED: ${helper}.${OVERRIDE_NOTE}`;
+        }
+      }
+      if (quick) return null;
       if (encoded.undecodable) return ENCODED_CMD_REASON;
       const deobf = deobfuscateShell(commandText, shell);
       if (deobf !== commandText) commandText = `${commandText}\n${deobf}`;
@@ -1217,6 +1274,28 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       scan = perLine(scan, line => line.replace(/^\s*#.*$/, ''));
       scan = stripProse(scan, shell);
     }
+    // Permanent-delete class, command lines (drives, disks, online resources, Drive and the bin). Same approval path as
+    // the protected roots. A fault here never blocks an ordinary command: the older checks below still apply.
+    if (!structured) {
+      let permanent = null;
+      let text = `${scan}\n${executable}`;
+      // Here-document bodies that nothing runs (a commit message, a pull request body, a file) are text, so this class
+      // reads the command without them. If they cannot be told apart the full text above is read.
+      try { text = withoutHeredocText(original, shell) ?? text; } catch {}
+      try { permanent = permanentDeleteCommandReason(text, shell, { segments, substitutions }); } catch {}
+      if (permanent) return `BLOCKED: ${permanent}${OVERRIDE_NOTE}`;
+      // The same rule, for what the text alone does not show: a relative delete in a known folder, and local scripts.
+      if (toolName !== 'apply_patch' && parsed && mayNeedContext(original)) {
+        let found = null;
+        try {
+          found = findPermanentWipe(original, { shell, cwd: toolCwd.split('\n')[0] || sessionCwd,
+            isPermanentWipe: contextRule, unscannedWipe: unscannedDeleteReason, 
+            isScriptWipe: (text, language) => diskWipeReason(text) ?? (language === 'powershell' ? deleteAliasHelper(text) : null) });
+        } catch {}
+        if (found?.reason) return `BLOCKED: ${found.reason}${found.script ? ` It is inside the script ${found.script}.` : ''}${found.folder ? ` The working folder at that step is ${found.folder}.` : ''}${OVERRIDE_NOTE}`;
+      }
+    }
+    if (noDestructiveWord) return null;
     // These are executable source fragments, so do not pass them through prose stripping.
     scan += '\n' + executable;
     // The structural checks need git's own -C folder, so they read the text before option normalising.
@@ -1655,7 +1734,7 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
   `${home}/.claude/hooks`, `${home}/.codex/hooks`, `${home}/Backups/claude-work/agent-estate/tripwire`]);
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
-  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs', 'ai-rules/safety-limits.mjs', 'ai-rules/safety-limits.json',
+  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/permanent-delete-guard.mjs', 'ai-rules/command-context.mjs', 'ai-rules/save-before-delete.mjs', 'ai-rules/shared-guard-adapter.mjs', 'ai-rules/safety-limits.mjs', 'ai-rules/safety-limits.json',
   'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
@@ -1667,7 +1746,7 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|permanent-delete-guard\.mjs|command-context\.mjs|save-before-delete\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;

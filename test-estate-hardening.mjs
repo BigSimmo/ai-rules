@@ -702,9 +702,14 @@ test('batch A: Cloudflare non-production resources, Supabase branch ops and Rail
   const dec = (payload, canAsk = true) => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk })?.decision;
   // Cloudflare: a clearly non-production name allows (also headless); production, unnamed, opaque and secret calls keep the ask.
   for (const [tool, args] of [['kv_namespace_create', { title: 'app-staging-cache' }], ['d1_database_create', { name: 'orders-test' }], ['r2_bucket_create', { name: 'scratch-uploads' }],
-    ['kv_namespace_delete', { title: 'tmp-ns' }], ['r2_bucket_delete', { name: 'preview-assets' }], ['d1_database_delete', { database_name: 'dev_db' }], ['kv_namespace_update', { title: 'myAppDev' }]]) {
+    ['kv_namespace_update', { title: 'myAppDev' }]]) {
     assert.equal(dec(mcp('cloudflare_developer_platform', tool, args)), 'allow', `${tool} ${JSON.stringify(args)}`);
     assert.equal(dec(mcp('cloudflare_developer_platform', tool, args), false), 'allow', `${tool} headless`);
+  }
+  // Deleting cloud storage for good asks first even for a throwaway name (permanent-delete-guard.mjs).
+  for (const [tool, args] of [['kv_namespace_delete', { title: 'tmp-ns' }], ['r2_bucket_delete', { name: 'preview-assets' }], ['d1_database_delete', { database_name: 'dev_db' }]]) {
+    assert.equal(dec(mcp('cloudflare_developer_platform', tool, args)), 'ask', `${tool} ${JSON.stringify(args)}`);
+    assert.notEqual(dec(mcp('cloudflare_developer_platform', tool, args), false), 'allow', `${tool} headless`);
   }
   for (const [tool, args] of [['kv_namespace_create', { title: 'k' }], ['kv_namespace_create', {}], ['d1_database_create', { name: 'orders' }], ['d1_database_create', { name: 'orders-prod' }], ['r2_bucket_create', { name: 'test-production-live' }],
     ['r2_bucket_delete', { name: 'main-dev' }], ['d1_database_delete', { database_id: 'abc-123' }], ['d1_database_query', { database_id: 'dev', sql: 'delete from t' }]]) {
