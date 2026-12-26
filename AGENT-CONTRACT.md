@@ -39,7 +39,7 @@ How to use it, adding nothing to what he said:
 - **Same file only.** It must match the approved version byte for byte (the same sha256), in a place that already uses that guard. Any new version, however small, needs his own line, and so does any other guard that would have to change to fit it.
 - **Each place** gets its own tests, backup and one-step undo, then a check that it works. Undo it if it doesn't.
 - **Never the emergency stop or the patient filter,** or a file that contains either. Those still need his exact words, as before.
-- A merge gate that asks for his line still gets it.
+- Merge gates that require his line are unchanged.
 
 **Merge gates.** `scripts/agent_approved_merge.py` (ai-rules) and each repository's `guard-review` check still go by file path and exact version. Where a gate asks for a line this rule does not, give it what it asks for, or use Josh's override; never bypass it, and never write an approval no reviewer gave. If an approval still counts under this rule but the gate wants the new version named, ask the same reviewer to restate it; that is not another review. The lines, each at the start of a line: `REVIEW: APPROVE <full head sha>` with `REVIEWER: <agent>` from an agent other than the author; `REVIEW: CHANGES` for a "must fix" only; `RISK: high` or `RISK: top` when the work is high-risk but the path does not show it; and `SELF-REVIEW: PASS <full head sha>` with a `REVIEWER: <author agent>` line matching the PR body's `AUTHOR-AGENT:`. A clean automatic Codex review of the exact head plus the self-review also passes the gate for a PR below its top level; do not ask for one on top of an agent's review. An answered bot comment does not block.
 
