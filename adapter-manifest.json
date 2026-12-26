@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "060a7d0cc4253ce3787f083f2ede41ab9e8367f5e0330ac690c99675879c10d2",
+    "sha256": "51bb5f93c7664b6cb0615fb37069a93a5cf7c0dbac43f065a14763430915efe9",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c",
+    "detail_sha256": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "060a7d0cc4253ce3787f083f2ede41ab9e8367f5e0330ac690c99675879c10d2"
+      "sha256": "51bb5f93c7664b6cb0615fb37069a93a5cf7c0dbac43f065a14763430915efe9"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
+      "sha256": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -819,7 +819,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "af4923c4e25e4b279fdd62862e6d21a69d7a8943a74d98122b7aa849d9c7f7fa"
+      "sha256": "9c4b711539137c6d5219c569e1bd6cfc3841a642efc503e801b20a6725101506"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "712706f3389fd794869afdbeacb07c4b84cd3388d1e8da12f5ee225272b798ae",
-      "detail": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c"
+      "detail": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,12 +1507,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-26T12:00:31Z",
-    "reviewed": "Josh, 26 Dec 2026 19:57 AWST: one approval covers that exact guard file everywhere it is used, never the emergency stop or patient filter; and the merge list names the ready-to-merge label as the label rule already allows",
+    "utc": "2026-12-26T12:42:44Z",
+    "reviewed": "Claude, 26 Dec 2026: Hermes Cloud guard files need Josh's exact words, matching the Agent contract",
     "recorded_changes": [
-      "source_master.sha256: 6a73bcfa2a05 -> 060a7d0cc425",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6a73bcfa2a05 -> 060a7d0cc425",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: f58d0f92d310 -> 6edf777eefed"
+      "source_master.sha256: 060a7d0cc425 -> 51bb5f93c766",
+      "source_master.detail_sha256: b0644da082d8 -> 8edfa6abaad1",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 060a7d0cc425 -> 51bb5f93c766",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: b0644da082d8 -> 8edfa6abaad1",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: af4923c4e25e -> 9c4b71153913",
+      "public_projection.reviewed_private_sections: {'core': '71 -> {'core': '71"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
