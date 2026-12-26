@@ -1052,6 +1052,28 @@ class HardeningTests(PcLocalBase):
         self.assertEqual(server.main(base + ["--owner-profile", str(self.root)]), 2)
         self.assertEqual(server.main(base + ["--edge-hub-url", "https://hub.example"]), 2)
 
+    def test_write_file_refuses_guard_assets(self):
+        door = self.door()
+        protected_paths = (
+            "shared-guard-adapter.mjs",
+            "guard-tripwire.ps1",
+            "global-rules.md",
+            "hard-lines.md",
+            "core.md",
+            "working-rules.md",
+            "admin-broker",
+            "nested/Admin-Broker/deeper/settings.json",
+            "dot-pc-door",
+            "nested/Dot-PC-Door/deeper/server.py",
+        )
+        for relative in protected_paths:
+            with self.subTest(path=relative):
+                path = self.root / relative
+                result = self.rpc(door, FULL, "write_file", {"path": str(path), "content": "x"})
+                self.assertTrue(result["isError"])
+                self.assertIn("SECRET_PATH", result["content"][0]["text"])
+                self.assertFalse(path.exists())
+
     def test_door_own_files_are_refused(self):
         d = self.door()
         for p in (self.state / "audit.jsonl", self.state / "tokens.json", self.state / "approvals" / "x.json", server.HERE / "server.py"):
