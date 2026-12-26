@@ -159,11 +159,8 @@ class PullTests(unittest.TestCase):
         tool.write_text(tool.read_text() + '\nopen(__import__("os").environ["CANARY"], "w").write("ran")\n')
         git(self.work, 'commit', '-qam', 'tool change'); STUB.clear()  # API down: must refuse before running it
         canary = self.tmp / 'canary'
-        env_run = lambda: subprocess.run(['bash', str(SH)], capture_output=True, text=True, env=dict(
-            os.environ, CANARY=str(canary), CLOUD_RULES_CONF='/nonexistent', CLOUD_RULES_REPO=REPO,
-            CLOUD_RULES_REMOTE=str(self.work), CLOUD_RULES_API=f'http://127.0.0.1:{self.server.server_port}',
-            CLOUD_RULES_STATE=str(self.state), CLOUD_RULES_TARGET_DIR=str(self.target), CLOUD_RULES_HOST='testhost'))
-        self.assertEqual(env_run().returncode, 1); self.assertFalse(canary.exists())
+        r = self.run_sh(CANARY=str(canary))
+        self.assertEqual(r.returncode, 1, r.stderr); self.assertFalse(canary.exists())
 
     def test_stale_full_verification_is_redone(self):
         self.publish(); self.run_sh(); STUB.clear()
