@@ -44,6 +44,15 @@ EXCEPTIONS: dict[str, dict[str, str]] = {
     "ai-rules": {
         "private": "public until the final lock-down phase (owner decision, 20 Dec 2026, I16)",
     },
+    # Owner decision, josh 22 Dec 2026 19:15 AWST (card "Delay it"): stays public for now. Remove this entry when
+    # the repo is made private.
+    "agent-estate": {
+        "private": "public for now, going private delayed (owner decision, 22 Dec 2026)",
+    },
+    # Owner decision, josh 26 Dec 2026 (card): stays public.
+    "edge-platform": {
+        "private": "stays public (owner decision, 26 Dec 2026)",
+    },
     "hermes-agent": {
         "private": "public until the final lock-down phase (owner decision, 20 Dec 2026, I17)",
         "ruleset: scanner not required": (
