@@ -54,3 +54,5 @@ global-rules.md::C:\ProgramData\dot-pc-door\app\DISABLED
 AGENT-HANDBOOK.md::vm/services/paperclip-phi.mjs
 # Path inside the temporary staging directory used to apply the hub patch, not a file in this repository.
 SEARCH-EVERYWHERE.md::scripts/local-mcp-hub.mjs
+# Valid estate ledger script cited with the ai-rules/ repo prefix across core.md, global-rules.md and synced rules.
+ai-rules/ledger/estate_ledger.py
