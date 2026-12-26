@@ -1,6 +1,7 @@
 """Tests for library_cloud_sync.py. Made-up data only. Run: python -I mcp/library-cloud-sync/test_library_cloud_sync.py"""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import os
@@ -1140,7 +1141,7 @@ class SyncTests(unittest.TestCase):
             con.execute("INSERT INTO documents VALUES (?,?)", (did, did))
             con.executemany("INSERT INTO parent_sections VALUES (?,?,?,?)",
                             [(f"{did}__parent_{i:03d}", did, "s", f"Section {i}. {CLEAN}") for i in range(n)])
-        for page in (10, 9):  # AI-read pages keep the order they had, so no smaller document is sent again
+        for page in (10, 9):  # as text, page 10 sorts before page 9
             con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"short__rescue_{page}", "short", "s", f"Rescue {page}. {CLEAN}"))
         con.commit(); con.close()
         b1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
@@ -1161,11 +1162,44 @@ class SyncTests(unittest.TestCase):
             old = read()
             state, _ = self.run_sync(apply=True)
         self.assertNotEqual(numbers(old["book"]), list(range(1200)))
-        self.assertEqual(old["short"], new["short"])
-        # The new order alone counts as a change, and only for the long book.
+        self.assertLess(new["short"].index("Rescue 9."), new["short"].index("Rescue 10."))
+        self.assertGreater(old["short"].index("Rescue 9."), old["short"].index("Rescue 10."))
+        # The new order alone counts as a change.
         client = FakeClient()
         self.run_sync(state=state, apply=True, client=client)
-        self.assertEqual(len(client.uploads), 1)
+        self.assertEqual(len(client.uploads), 2)
+
+    def test_tables_and_readings_go_to_their_own_page(self):
+        opens = {"d__parent_001": 1, "d__parent_002": 3, "d__parent_003": 2, "d__table_table_01": 1, "d__table_table_02": 3, "d__fig_fig_01": 2, "d__rescue_2": 2}
+        got = [s[0][3:] for s in lcs.in_page_order([(k,) for k in (*opens, "d__parent_004", "d__table_table_03")], opens)]
+        # Section 3 (a heading alone, numbered last) goes to page 2; section 4 has no page and stays after it.
+        self.assertEqual(got, ["parent_001", "table_table_01", "parent_003", "parent_004", "fig_fig_01", "rescue_2",
+                               "parent_002", "table_table_02", "table_table_03"])
+        # A figure with no page doesn't drag the prose after it to the end.
+        opens = {"d__parent_001": 1, "d__parent_003": 2}
+        got = [s[0] for s in lcs.in_page_order([("d__fig_fig_01",), ("d__parent_001",), ("d__parent_002",), ("d__parent_003",)], opens)]
+        self.assertEqual(got, ["d__parent_001", "d__parent_002", "d__parent_003", "d__fig_fig_01"])
+
+    def test_a_table_with_no_name_gets_its_own_heading(self):
+        for path, page, want in (("G > Table: table_01", 5, "G > Table on page 5"), ("G > Do not use > Table: 3", None, "G > Do not use > Table"),
+                                 ("G > Table: Warfarin", 5, "G > Table on page 5: Warfarin"), ("G > Table: Warfarin doses", 5, "G > Table: Warfarin doses")):
+            self.assertEqual(lcs.table_name(path, page), want)
+
+    def test_page_order_in_the_file_that_goes_up(self):
+        import sqlite3
+        self.heading_store([("one", "G > Doses", "First page. " + CLEAN), ("one", "G > Avoid", "Third page. " + CLEAN), ("one", "G > Table: table_01", "Table row 5 mg")])
+        db = Path(self.config["sources"][0]["root"]) / "guidelines_catalog.sqlite"
+        con = sqlite3.connect(db)
+        ids = [r[0] for r in con.execute("SELECT parent_id FROM parent_sections ORDER BY rowid")]
+        con.execute("UPDATE parent_sections SET parent_id = 'one__table_table_01' WHERE parent_id = ?", (ids[2],))
+        con.execute("CREATE TABLE chunks_meta (chunk_id TEXT, doc_id TEXT, parent_id TEXT, page_numbers TEXT)")
+        con.executemany("INSERT INTO chunks_meta VALUES ('c', 'one', ?, ?)", [(ids[0], "[1]"), (ids[1], "[3, 4]"), ("one__table_table_01", "[2]")])
+        con.commit(); con.close()
+        src = self.config["sources"][0]
+        (_, _, text), = lcs.rag_store_documents(Path(src["root"]), src, lcs.Report(), "private", True)
+        self.assertTrue(text.index("First page") < text.index("Table row") < text.index("Third page"), text)
+        self.assertRegex(text, r"\[Section: [^\]]*Avoid\]\s+Third page")
+        self.assertIn("## [Section: Table on page 2]\n\nTable row 5 mg", text)
 
     def test_a_book_of_over_a_hundred_tables_keeps_its_table_order(self):
         """table_100 sorts as text between table_10 and table_11. Fewer than 100 tables sort as before."""
@@ -1269,10 +1303,13 @@ class SyncTests(unittest.TestCase):
         cfg = json.loads((Path(lcs.__file__).parent / "sources.json").read_text(encoding="utf-8"))
         self.assertTrue(all(s.get("section_headings") is True for s in cfg["sources"] if s["kind"] == "rag_store"))
 
-    def test_only_listed_documents_go_up_and_nothing_is_deleted(self):
+    def test_only_listed_documents_go_up_and_only_what_they_replace_is_deleted(self):
         self.heading_store([("one", "G > Avoid", CLEAN), ("two", "G > Avoid", CLEAN + " two")], headings=False)
         state, _ = self.run_sync(apply=True)
-        state["items"]["gone"] = {**next(iter(state["items"].values())), "origin": "gone", "item_id": "old"}
+        entry = next(v for v in state["items"].values() if v["origin"] == "one")
+        state["items"]["gone"] = {**entry, "origin": "gone", "item_id": "old"}
+        state["items"]["old-title"] = {**entry, "item_id": "old-title-id"}
+        state["items"]["old-part"] = {**entry, "origin": "one#p2", "item_id": "old-part-id"}
         lcs.save_state(self.base / "state-josh-private-library.json", state)
         self.config["sources"][0]["section_headings"] = True
         cfg, listed = self.base / "cfg.json", self.base / "ids.txt"
@@ -1280,16 +1317,53 @@ class SyncTests(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
 
-        def run(ids):
-            client = FakeClient()
+        def run(ids, **more):
+            client = FakeClient(**more)
             listed.write_text(ids, encoding="utf-8")
             with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
-                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply"])
+                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", *proof])
             return code, client, lcs.load_state(self.base / "state-josh-private-library.json")
 
+        proven = self.base / "proven.json"
+        keep, _ = lcs.collect({**self.config, "route": "private", "cloud_grants": GRANT}, {"items": {}}, lcs.Report(), "-", route="private")
+        whole = {"ready": True, "bodies": {c.origin: c.content_sha for c in keep}, "keys": {c.origin: c.key for c in keep}, "left_online": ["gone"],
+                 "program_sha256": hashlib.sha256(Path(lcs.__file__).read_bytes() + b"\0").hexdigest()}
+        # Nothing goes up without the whole-library check's proof, or if anything differs from it.
+        proof = []
+        self.assertEqual(run("one\n")[:1] + (len(run("one\n")[1].uploads),), (3, 0))
+        proof = ["--proven", str(proven)]
+        for bad in ({"ready": False}, {"bodies": {"one": "other"}}, {"program_sha256": "0" * 64}, {"bodies": {}},
+                    {"keys": {}}, {"keys": {"one": "another-name.md"}}, {"left_online": []}):
+            proven.write_text(json.dumps({**whole, **bad}), encoding="utf-8")
+            code, client, _ = run("one\n")
+            self.assertEqual((code, len(client.uploads)), (3, 0), bad)
+        proven.write_text(json.dumps(whole), encoding="utf-8")
+
+        # Old copies that would stay beside the new ones: from another library folder, all of them.
+        before = lcs.load_state(self.base / "state-josh-private-library.json")
+        lcs.save_state(self.base / "state-josh-private-library.json", {**before, "items": {**before["items"], "other": {**entry, "root_id": "elsewhere"}}})
+        self.assertEqual(run("one\n")[0], 3)
+        lcs.save_state(self.base / "state-josh-private-library.json", before)
+
+        for part in (["--source", "clinical_library"], ["--limit", "5"]):  # every kind of partial run with a proof does the same
+            state_dir = self.base / part[0].strip("-")
+            lcs.save_state(state_dir / "state-josh-private-library.json", before)
+            client = FakeClient()
+            with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
+                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", *proof]), 0)
+            self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
+            self.assertNotIn("old", client.deletes)
+
+        code, client, after = run("# made up\none\n", fail_uploads=1)
+        self.assertEqual(code, 1)
+        self.assertNotIn("old-title-id", client.deletes)  # the new copy isn't up, so the others stay
+        self.assertIn("old-title", after["items"])
         code, client, after = run("# made up\none\n")
         self.assertEqual((code, len(client.uploads)), (0, 1))
         self.assertIn("gone", after["items"])
+        self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
+        self.assertEqual(sum(v["origin"].startswith("one") for v in after["items"].values()), 1)
+        self.assertEqual(sum(v["origin"] == "two" for v in after["items"].values()), 1)
         for ids in ("", "one\nmissing\n"):
             code, client, _ = run(ids)
             self.assertEqual((code, len(client.uploads)), (3, 0))
