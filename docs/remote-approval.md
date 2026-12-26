@@ -92,7 +92,7 @@ unchanged.
 
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
 - The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
-- Guard, hook and hardstop changes need Josh's exact words for that change, given once in his chat (24 Dec 2026 21:25 AWST, replacing 19 Dec); agents then do the rest, including the merge.
+- Guard, hook and hardstop changes need Josh's exact words for that change, given once in his chat (24 Dec 2026 21:25 AWST, replacing 19 Dec); agents then do the rest, including the merge. One line covers that exact file everywhere it is used, never the emergency stop or patient filter (26 Dec 2026 19:57 AWST).
 
 ## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
 
