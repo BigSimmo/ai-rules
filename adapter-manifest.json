@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "0fa3e0633307c2f4160939c3219ac48ebb6d427435b3b38c260f62730511258c",
+    "sha256": "6a73bcfa2a05c297ac9a06315081300b79b69f89813f6c6a3b9908d676ef2ccb",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "b0644da082d85ae76bb0821209ff4c9b20b2f96860697a4113ae4b061db4607c",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "0fa3e0633307c2f4160939c3219ac48ebb6d427435b3b38c260f62730511258c"
+      "sha256": "6a73bcfa2a05c297ac9a06315081300b79b69f89813f6c6a3b9908d676ef2ccb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -807,7 +807,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/core-facts.md",
-      "sha256": "1aee0437044f4b18cdd2d1877ae91bb1d6b34b2f960b2d2fec68aa586d0a8f98"
+      "sha256": "1a45987722e5423fcc1823a894eed7b484c6ccee2fb805fd6d67fa954bb6cbdc"
     },
     {
       "path": "C:/Users/joshs/ai-rules/codex-subagent-rule.md",
@@ -819,11 +819,11 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "620b1b3ce731e9be75fbe76d1ab1c000b2f52b6c5cc1f32270b21a16ad4d40a0"
+      "sha256": "af4923c4e25e4b279fdd62862e6d21a69d7a8943a74d98122b7aa849d9c7f7fa"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "e914b80abb05b8a7085feea049ca6f7565287d31c9bd3de96e8c8e4706b566a7"
+      "sha256": "f58d0f92d310d04abeccc350a26a0b9c9b5254fc59c1711feb315686917a903d"
     }
   ],
   "loading_gaps": [
@@ -1507,12 +1507,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-26T11:55:18Z",
-    "reviewed": "Merge wording: the short list of PRs an agent may merge now also names the ready-to-merge label already allowed two paragraphs above (22 Dec 2026).",
+    "utc": "2026-12-26T11:58:56Z",
+    "reviewed": "Josh, 26 Dec 2026 19:57 AWST: one approval covers that exact guard file everywhere it is used, never the emergency stop or patient filter; and the merge list names the ready-to-merge label as the label rule already allows",
     "recorded_changes": [
-      "source_master.sha256: c9a5a4b80dea -> 0fa3e0633307",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c9a5a4b80dea -> 0fa3e0633307",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: f3b38305d581 -> e914b80abb05"
+      "source_master.sha256: 0fa3e0633307 -> 6a73bcfa2a05",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 0fa3e0633307 -> 6a73bcfa2a05",
+      "C:/Users/joshs/ai-rules/core-facts.md: 1aee0437044f -> 1a45987722e5",
+      "C:/Users/joshs/ai-rules/hermes-profile.md: 620b1b3ce731 -> af4923c4e25e",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: e914b80abb05 -> f58d0f92d310"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
