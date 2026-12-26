@@ -1003,6 +1003,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 if prev_entries:
                     buckets_h, phis_h = labels.get(did, (set(), []))
                     has_b3_h = _has_bucket_3(buckets_h)
+                    buckets_h, _ = resolve_label_conflict(buckets_h)
                     rec_h: dict[str, Any] = {"buckets": sorted(buckets_h), "phi_flags": list(phis_h), "doc_id": did}
                     def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
                         ok_, why_ = may_publish(rec_h, rte, gr, approvals)
@@ -1039,7 +1040,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 return False
             buckets, phis = labels.get(did, (set(), []))
             has_b3 = _has_bucket_3(buckets)
-            # Pass original labels (never collapsed) so conflicting B1+B2 documents are refused as ambiguous.
+            # Public in one list and health-service in another: treated as health-service, so it never reaches a public route.
+            # With BUCKET_3, a blank or an unknown label nothing is resolved and may_publish() refuses it.
+            buckets, conflicted = resolve_label_conflict(buckets)
+            report.label_conflicts_resolved += conflicted
             record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)

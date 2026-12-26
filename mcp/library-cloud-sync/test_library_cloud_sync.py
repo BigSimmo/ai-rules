@@ -1002,7 +1002,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
-    def test_label_conflict_refused_as_ambiguous_and_b3_stays_immediate(self):
+    def test_public_and_health_service_labels_count_as_health_service_and_b3_stays_immediate(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
         self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
                              ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
@@ -1010,16 +1010,16 @@ class SyncTests(unittest.TestCase):
             {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}, {"doc_id": "d2", "privacy_bucket": B2, "phi_flags": 0},
             {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
             {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         state, r = self.run_sync(apply=True)
-        # Original labels go straight to may_publish(): d2 (B1 vs B2) and d4 (B1 vs junk) are refused as ambiguous; d3 stays B3.
-        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.label_conflicts_resolved, 0)
-        self.assertNotIn("d2", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 2)  # d2 and d4
+        # d2 (B1 vs B2) goes up as B2, never B1; d4 (B1 vs junk) stays refused as ambiguous; d3 counts as B3 and is refused.
+        self.assertEqual({v["origin"]: v["meta"].get(lcs.SCREENING_FIELD) for v in state["items"].values()}, {"d1": "c:B1:0", "d2": "c:B2:0"})
+        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
         self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
         self.assertIn("d3", r.refused_origins)
-        self.assertIn("d2", r.guarded_origins)
-        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 0)
+        self.assertIn("d4", r.guarded_origins)
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
 
     def test_resolve_label_conflict_helper(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
@@ -1853,7 +1853,7 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(client.uploads, [])
 
 
-    def test_conflicting_b1_b2_catalogue_doc_refused_and_held_conflict_flagged(self):
+    def test_b1_b2_catalogue_doc_goes_up_as_health_service_only_on_the_private_route(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
         # First sync: clean unambiguous B1, B2, and held B2 documents.
         self.make_catalogue([
@@ -1865,8 +1865,8 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         state, _ = self._run_real(self.config, route="private", apply=True)
         self.assertEqual(len(state["items"]), 3)
         # Now add conflicting labels via router (same text hashes):
-        # - c_new (new doc with B1 in catalogue + B2 in router) must be REFUSED on upload.
-        # - h_conf (held B2 doc that gains B1 in router) must be FLAGGED, NOT deleted.
+        # - c_new (new doc with B1 in catalogue + B2 in router) goes up as B2 on the private route and is refused on a public one.
+        # - h_conf (held B2 doc that gains B1 in router) is still B2: not sent, not flagged, NOT deleted.
         self.make_catalogue([
             ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
             ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
@@ -1882,14 +1882,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
+        _, public = self._run_real(self.config, route="public", state={"items": {}}, apply=False, client=client)
+        self.assertNotIn("c_new", public.admissions)
         state_after, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
-        self.assertEqual(client.uploads, [])
+        self.assertEqual([m["screening"] for _, m in client.uploads], ["c:B2:0"])
         self.assertEqual(client.deletes, [])
-        self.assertNotIn("c_new", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # c_new refused
-        self.assertEqual(r.held_label_changes, 1)  # h_conf flagged
-        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
-        self.assertEqual(len(state_after["items"]), 3)
+        self.assertEqual(r.held_label_changes, 0)
+        self.assertEqual(len(state_after["items"]), 4)
 
     def test_all_present_label_columns_inspected_across_catalogue_router_and_chunks(self):
         import sqlite3
@@ -1948,13 +1947,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         cfg["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
         state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
-        expected_ok = ["ok_b1"] if has_pq else ["chunk_clash", "ok_b1"]
+        expected_ok = ["b1_and_b2", "ok_b1"] if has_pq else ["b1_and_b2", "chunk_clash", "ok_b1"]
         self.assertEqual(sorted(r.admissions), expected_ok)
         self.assertIn("b1_and_b3", r.refused_origins)
         self.assertIn("router_clash", r.refused_origins)
         if has_pq:
             self.assertIn("chunk_clash", r.refused_origins)
-        self.assertIn("b1_and_b2", r.guarded_origins)
+        self.assertNotIn("b1_and_b2", r.guarded_origins | r.refused_origins)
         self.assertIn("phi_clash", r.guarded_origins)
         self.assertEqual(r.held_label_changes, 1)
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
