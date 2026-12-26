@@ -518,7 +518,6 @@
         ".agents/skills/cloudflare-publish/SKILL.md",
         ".claude/skills/cloudflare-publish/SKILL.md",
         ".gemini/config/skills/cloudflare-publish/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/cloudflare-publish/SKILL.md",
         ".grok/skills/cloudflare-publish/SKILL.md",
         "hermes-cloud-mirror/skills/cloudflare-publish/SKILL.md"
       ],
@@ -614,7 +613,6 @@
         ".codex/skills/clinical-rag/SKILL.md",
         ".gemini/config/skills/clinical-rag/SKILL.md",
         ".grok/skills/clinical-rag/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/clinical-rag/SKILL.md",
         "hermes-cloud-mirror/skills/clinical-rag/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -669,7 +667,6 @@
         ".codex/skills/colab-operator/SKILL.md",
         ".gemini/config/skills/colab-operator/SKILL.md",
         ".grok/skills/colab-operator/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/colab-operator/SKILL.md",
         "hermes-cloud-mirror/skills/colab-operator/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -705,7 +702,6 @@
         ".codex/skills/colab-offload/SKILL.md",
         ".gemini/config/skills/colab-offload/SKILL.md",
         ".grok/skills/colab-offload/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/colab-offload/SKILL.md",
         "hermes-cloud-mirror/skills/colab-offload/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -731,7 +727,6 @@
         ".codex/skills/cloud-gpu/SKILL.md",
         ".gemini/config/skills/cloud-gpu/SKILL.md",
         ".grok/skills/cloud-gpu/SKILL.md",
-        "AppData/Local/hermes/skills/josh-ops/cloud-gpu/SKILL.md",
         "hermes-cloud-mirror/skills/cloud-gpu/SKILL.md"
       ],
       "known_previous_sha256": [
