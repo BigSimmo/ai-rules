@@ -233,6 +233,22 @@ class T(unittest.TestCase):
         d2 = self.doc('Live status: run status.ps1.\nThe relay is running.\n')
         self.assertEqual(__import__('json').loads(run([d2, '--status', '--json'])[1]), [])
 
+    def test_conditional_is_down_does_not_warn_as_status_claim(self):
+        d = self.doc(
+            'If Paperclip is down, finish current work.\n'
+            'Rule text (note: when the relay is down, retry).\n'
+            'Check if the gateway is down before escalating.\n'
+            'Unless the tunnel is down, use the PC listener.\n'
+            'Paperclip is down right now.\n'
+            'If the check fails, Paperclip is down.\n'
+            'If Paperclip is down and currently unreachable, wait.\n'
+            'While Paperclip is down, use fallback.\n'
+        )
+        code, out = run([d, '--status', '--json'])
+        self.assertEqual(code, 0)
+        res = __import__('json').loads(out)
+        self.assertEqual([r['line'] for r in res], [5, 6, 7, 8])
+
     def test_map_lets_windows_paths_resolve_elsewhere(self):
         d = self.doc('See C:\\Users\\nobody\\scripts\\ok.py now.\n')
         self.assertEqual(run([d])[0], 1)
