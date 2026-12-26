@@ -1173,6 +1173,15 @@ class SyncTests(unittest.TestCase):
         for start in range(0, len(out) - 1600, 200):  # any search passage of ordinary size
             self.assertIn("## DO NOT use:", out[start:start + 1600])
         self.assertEqual(re.sub(r"## DO NOT use:(?: \(continued\))?\n\n", "", out), drugs)
+        # A list with one item a line, with or without bullets, is repeated too, and nothing is lost from it.
+        for mark in ("- ", ""):
+            listed = "\n".join(f"{mark}drug number {i}" for i in range(400))
+            out = lcs.with_heading("Guide > DO NOT use:", listed, "Guide")
+            gaps = [len(part) for part in out.split("## DO NOT use:")]
+            self.assertLess(max(gaps), 2600)
+            self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
+        rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
+        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## DO NOT use:\n\n{rows}")
         self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## Contraindications > Absolute\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## First line\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## Options\n\n{drugs}")

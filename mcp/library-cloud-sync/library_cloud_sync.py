@@ -920,14 +920,18 @@ def with_heading(path: Any, text: str, title: str) -> str:
     opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
         out, since = [], 0
-        for block in text.split("\n\n"):
-            # Never between the rows of a table: only before a block of its own.
-            if since > REPEAT_HEADING_EVERY and not block.lstrip().startswith("|"):
-                out.append(f"## {heading} (continued)")
-                since = 0
-            out.append(block)
-            since += len(block) + 2
-        text = "\n\n".join(out)
+        for n, block in enumerate(text.split("\n\n")):
+            for m, line in enumerate(block.split("\n")):
+                # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
+                fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
+                if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
+                    out.append(f"\n\n## {heading} (continued)\n\n")
+                    since = 0
+                elif n or m:
+                    out.append("\n" if m else "\n\n")
+                out.append(line)
+                since += len(line) + 1
+        text = "".join(out)
     return text if opens else f"## {heading}\n\n{text}"
 
 
