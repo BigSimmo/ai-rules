@@ -2269,7 +2269,7 @@ def main(argv: list[str] | None = None) -> int:
         month_before = month_tokens_used(state)
         if args.source or args.limit or args.only_doc_ids:
             # Partial runs never delete, except the old copies that a proven file replaces.
-            deletes = replaced_copies(keep, state) if args.only_doc_ids and args.proven else []
+            deletes = replaced_copies(keep, state) if args.proven else []
             report.to_delete = len(deletes)
         if args.apply or args.proven:  # with a dry run, this says beforehand whether the real run would be allowed
             check_proven(uploads, args.proven, state=state)

@@ -1345,6 +1345,15 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(run("one\n")[0], 3)
         lcs.save_state(self.base / "state-josh-private-library.json", before)
 
+        for part in (["--source", "clinical_library"], ["--limit", "5"]):  # every kind of partial run with a proof does the same
+            state_dir = self.base / part[0].strip("-")
+            lcs.save_state(state_dir / "state-josh-private-library.json", before)
+            client = FakeClient()
+            with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
+                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", *proof]), 0)
+            self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
+            self.assertNotIn("old", client.deletes)
+
         code, client, after = run("# made up\none\n", fail_uploads=1)
         self.assertEqual(code, 1)
         self.assertNotIn("old-title-id", client.deletes)  # the new copy isn't up, so the others stay
