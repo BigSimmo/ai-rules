@@ -909,9 +909,19 @@ def in_page_order(sections: list[tuple], opens: dict[str, int]) -> list[tuple]:
     placed, page = [], 0
     for n, s in enumerate(sorted(sections, key=lambda s: section_order(s[0]))):
         prose = "__parent_" in str(s[0])
-        page = opens.get(s[0], page if prose else 10**9)
-        placed.append((page, not prose, n, s))
+        at = opens.get(s[0], page if prose else 10**9)
+        page = at if prose else page
+        placed.append((at, not prose, n, s))
     return [s for *_, s in sorted(placed, key=lambda x: x[:3])]
+
+
+def table_name(path: Any, page: int | None) -> str:
+    """A heading for a table the library names only by its file, or by one word. Without one, a dosing table that falls after
+    "Contraindications" would read as part of it."""
+    def name(m: re.Match[str]) -> str:
+        where = f"Table on page {page}" if page else "Table"
+        return where if re.fullmatch(r"(?:table)?_?\d+", m[1], re.I) else f"{where}: {m[1]}"
+    return re.sub(r"\bTable: (\w+)$", name, str(path or ""))
 
 
 # A list under one of these reads as its opposite when the heading is lost.
@@ -1148,6 +1158,8 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             for pid, text, path in sections:
                 body = str(text or "")
                 if p_path:
+                    if paged and "__table_" in str(pid):
+                        path = table_name(path, opens.get(pid))
                     part = with_heading(path, body, meta[did], after_reading)
                     if body.strip():
                         # A table or figure can now sit between two sections. What follows it says whose it is.
@@ -1853,7 +1865,20 @@ def only_listed(keep: list[Candidate], path: Path) -> list[Candidate]:
     return listed
 
 
-def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None) -> None:
+def _document(origin: Any) -> str:
+    return str(origin or "").split("#p")[0]
+
+
+def replaced_copies(keep: list[Candidate], state: dict[str, Any]) -> list[str]:
+    """Online copies of the listed documents that this run's files don't overwrite: the old title, or a part no longer needed.
+    They hold the old text, so they go once the new copy of that document is up."""
+    ours = [c for c in keep if c.source == "clinical_library"]
+    docs, keys = {_document(c.origin) for c in ours}, {c.key for c in ours}
+    return [k for k, v in state.get("items", {}).items()
+            if v.get("source") == "clinical_library" and _document(v.get("origin")) in docs and k not in keys]
+
+
+def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None, state: dict[str, Any] | None = None) -> None:
     """Josh, 26 Dec 2026: "never upload until everything is perfected". A clinical document goes up only with the proof written
     by the whole-library check (finish_check.py, in clinical-rag-mcp), and only word for word as that check read it. Any
     difference, in one document or in this program, stops the whole run."""
@@ -1864,10 +1889,11 @@ def check_proven(uploads: list[Candidate], path: Path | None, program: Path | No
         raise FailClosed("--proven is missing: clinical documents go up only after the whole-library check has passed; nothing sent")
     try:
         proof = json.loads(path.read_text(encoding="utf-8-sig"))
-        ready, bodies, made_by = proof["ready"], proof["bodies"], proof["program_sha256"]
+        ready, bodies, made_by, keys = proof["ready"], proof["bodies"], proof["program_sha256"], proof["keys"]
+        left_ok = set(proof["left_online"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise FailClosed(f"--proven can't be read: {type(exc).__name__}; nothing sent") from exc
-    if ready is not True or not isinstance(bodies, dict):
+    if ready is not True or not isinstance(bodies, dict) or not isinstance(keys, dict):
         raise FailClosed("--proven doesn't say the library passed; nothing sent")
     # The checker hashes this file and a closing zero byte.
     if made_by != hashlib.sha256((program or Path(__file__)).read_bytes() + b"\0").hexdigest():
@@ -1875,6 +1901,16 @@ def check_proven(uploads: list[Candidate], path: Path | None, program: Path | No
     changed = sum(1 for c in ours if not c.content_sha or bodies.get(c.origin) != c.content_sha)
     if changed:
         raise FailClosed(f"--proven: {changed} of {len(ours)} documents differ from what was checked; run the check again. Nothing sent")
+    # An online copy is overwritten only under the same name. Another name, or another library folder in the settings, would
+    # leave the old text online beside the new.
+    if renamed := sum(1 for c in ours if keys.get(c.origin) != c.key):
+        raise FailClosed(f"--proven: {renamed} of {len(ours)} files have another online name than was checked; is the library folder in the settings the same? Nothing sent")
+    known, roots = {_document(o) for o in bodies}, {c.root_id for c in ours}
+    old = {k: v for k, v in (state or {}).get("items", {}).items() if v.get("source") == "clinical_library"}
+    if elsewhere := sum(1 for v in old.values() if v.get("root_id") not in roots):
+        raise FailClosed(f"--proven: {elsewhere} online copies were sent from another library folder and wouldn't be replaced; nothing sent")
+    if unchecked := sum(1 for k, v in old.items() if _document(v.get("origin")) not in known and k not in left_ok):
+        raise FailClosed(f"--proven: {unchecked} online copies would stay as they are and weren't checked; nothing sent")
 
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
@@ -2023,6 +2059,9 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 for fut in [pool.submit(upload_one, c, tmp) for c in uploads]:
                     fut.result()
+        # An old copy goes only when every file of its document is up, so a failed upload never leaves a gap.
+        failed = {(c.root_id, _document(c.origin)) for c in uploads if items.get(c.key, {}).get("md_sha") != c.md_sha}
+        deletes = [k for k in deletes if (items[k].get("root_id"), _document(items[k].get("origin"))) not in failed]
         for k in guarded + deletes:
             delete_key(k)
     save_state(state_path, state)
@@ -2229,10 +2268,11 @@ def main(argv: list[str] | None = None) -> int:
         uploads, deletes = plan(keep, readable, state, report, args.max_tokens)
         month_before = month_tokens_used(state)
         if args.source or args.limit or args.only_doc_ids:
-            deletes = []  # partial runs never delete
-            report.to_delete = 0
+            # Partial runs never delete, except the old copies that a proven file replaces.
+            deletes = replaced_copies(keep, state) if args.only_doc_ids and args.proven else []
+            report.to_delete = len(deletes)
         if args.apply or args.proven:  # with a dry run, this says beforehand whether the real run would be allowed
-            check_proven(uploads, args.proven)
+            check_proven(uploads, args.proven, state=state)
         if args.apply:
             apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
                   route=route, grant=current_grant(config, route),
