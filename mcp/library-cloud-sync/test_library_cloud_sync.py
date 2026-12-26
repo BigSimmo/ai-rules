@@ -1240,7 +1240,7 @@ class SyncTests(unittest.TestCase):
 
     def test_a_limit_in_a_heading_keeps_what_it_limits(self):
         for path, shown in (("Guide > Age > 2 months : dose", "Age > 2 months : dose"), ("Guide > 2. Urine pH > 7.5 with Alkalinization.", "2. Urine pH > 7.5 with Alkalinization."),
-                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers")):
+                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers"), ("Guide > Women Aged > 40 Years", "Women Aged > 40 Years"), ("Guide > Downtime expected to be > 2 Hours", "Downtime expected to be > 2 Hours"), ("Guide > Visits > 36 Weeks GPO or Midwife", "36 Weeks GPO or Midwife"), ("1a2b3c4d Guide > 6300 kJ/day plans", "6300 kJ/day plans")):
             self.assertEqual(lcs.with_heading(path, "text", "Guide"), f"## [Section: {shown}]\n\ntext")
         root, src = self.heading_store([
             ("guide", "Made Up Guide > Visual OCR Rescue p.5", "read by AI"),

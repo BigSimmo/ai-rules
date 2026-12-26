@@ -925,7 +925,7 @@ def with_heading(path: Any, text: str, title: str) -> str:
     # The path is joined with " > ", so "Age > 2 months" comes back in two. Rejoin it, or the limit loses what it limits.
     # A numbered or ordinal heading ("10.2 Cessation", "1st line") is a heading of its own.
     for i in range(len(parts) - 1, 0, -1):
-        if re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and not re.match(r"\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+(?:st|nd|rd|th)\b", parts[i]) and plain(parts[i - 1]) != plain(title):
+        if re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and not re.match(r"(?!\d+\s*(?:Hours?|Days?|Weeks?|Months?|Years?)\W*(?:Gestation\b.*)?$)\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+(?:st|nd|rd|th)\b", parts[i]) and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1])):
             parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
     parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
     if not parts:
