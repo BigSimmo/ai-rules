@@ -672,6 +672,14 @@ HARD_OWNER_TOKEN_CEILING = 52_000_000
 # into paid usage, up to the owner ceiling above, instead of stopping at the free 5M. Set the env vars below (or the
 # flags) to a lower number to cap it again; the free allowance is FREE_MONTHLY_TOKENS.
 DEFAULT_TOKEN_CAP = HARD_OWNER_TOKEN_CEILING
+# One-off higher monthly ceilings Josh has approved, by Perth month. The default stays the ordinary ceiling: a run must
+# ask for more with --monthly-token-cap, and in any other month the ordinary ceiling applies. --max-tokens is unchanged.
+# 2026-12: re-sending the library with its section headings. 90M in all is about US$63.75 for the month.
+ONE_OFF_MONTHLY_CEILINGS = {"2026-12": 90_000_000}
+
+
+def monthly_ceiling(now: dt.datetime | None = None) -> int:
+    return ONE_OFF_MONTHLY_CEILINGS.get(perth_month(now), HARD_OWNER_TOKEN_CEILING)
 
 
 def env_token_cap(var: str, default: int = DEFAULT_TOKEN_CAP) -> int:
@@ -897,13 +905,21 @@ def section_order(parent_id: Any) -> str:
 # A list under one of these reads as its opposite when the heading is lost.
 WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bnever\b|\bavoid|\bmust not\b|\bshould not\b|\bnot (?:be|to|for|recommended|suitable)\b|"
                              r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
+# An AI reading of a whole page. The library hides the wrong ones by page, so every passage of one must say its page.
+PAGE_READING = re.compile(r"\bVisual OCR Rescue p\.\s?\d+|\bPage \d+ Visual OCR Rescue\b", re.I)
+# In a heading: a number that starts one of its own ("10.2 Cessation", "3. aspirin", "1st line"), and one that is a limit whatever follows it.
+OWN_NUMBER = re.compile(r"\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+[.):]\s|\d+(?:st|nd|rd|th)\b")
+LIMIT = re.compile(r"\d+(?:\.\d+)?\s*(?:(?:hours?|hrs?|days?|weeks?|months?|years?|yrs?|min(?:ute)?s?|ms(?:ec)?|sec|m?kg|mg|mcg|ml|mm|cm|mmhg|m?mol/l|units?)"
+                   r"\W*(?:of age\W*|gestation\b.*)?$|with\b)", re.I)
 REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each passage of a long "Do not use" list says so
 
 
-def with_heading(path: Any, text: str, title: str) -> str:
+def with_heading(path: Any, text: str, title: str, after_reading: bool = False) -> str:
     """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
-    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section.
-    No heading is added when it is the title or a table's file name, or when the text already opens with it."""
+    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section. So is
+    one that says the section is an AI reading of a page.
+    No heading is added when it is the title or a table's file name, or when the text already opens with it. After an AI
+    reading of a page the text always gets one, or it would seem to belong to that reading and be hidden with it."""
     if not text.strip():
         return text
 
@@ -911,13 +927,22 @@ def with_heading(path: Any, text: str, title: str) -> str:
         return re.sub(r"[\W_]+", "", value).casefold()
 
     parts = [re.sub(r"\s+", " ", p).strip() for p in str(path or "").split(" > ")]
+    # The path is joined with " > ", so "Age > 2 months" comes back in two. Rejoin it, or the limit loses what it limits.
+    # A numbered or ordinal heading ("10.2 Cessation", "1st line") is a heading of its own.
+    for i in range(len(parts) - 1, 0, -1):
+        if (re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and (LIMIT.match(parts[i]) or not OWN_NUMBER.match(parts[i]))
+                and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1]))):
+            parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
     parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
     if not parts:
-        return text
-    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p)] + parts[-1:]
+        name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
+        return f"## [Section: {name}]\n\n{text}" if after_reading else text
+    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
-    warns = bool(WARNING_HEADING.search(heading))
-    opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
+    # Marked as ours, so the library's own hides and cautions can read the stored text without it.
+    mark = heading.replace("[", "(").replace("]", ")")
+    warns = bool(WARNING_HEADING.search(heading) or PAGE_READING.search(heading))
+    opens = not after_reading and not PAGE_READING.search(heading) and plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
         out, since = [], 0
         for n, block in enumerate(text.split("\n\n")):
@@ -925,14 +950,14 @@ def with_heading(path: Any, text: str, title: str) -> str:
                 # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
                 fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
                 if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
-                    out.append(f"\n\n## {heading} (continued)\n\n")
+                    out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
                     since = 0
                 elif n or m:
                     out.append("\n" if m else "\n\n")
                 out.append(line)
                 since += len(line) + 1
         text = "".join(out)
-    return text if opens else f"## {heading}\n\n{text}"
+    return text if opens else f"## [Section: {mark}]\n\n{text}"
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
@@ -1001,6 +1026,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 if prev_entries:
                     buckets_h, phis_h = labels.get(did, (set(), []))
                     has_b3_h = _has_bucket_3(buckets_h)
+                    buckets_h, _ = resolve_label_conflict(buckets_h)
                     rec_h: dict[str, Any] = {"buckets": sorted(buckets_h), "phi_flags": list(phis_h), "doc_id": did}
                     def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
                         ok_, why_ = may_publish(rec_h, rte, gr, approvals)
@@ -1037,7 +1063,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 return False
             buckets, phis = labels.get(did, (set(), []))
             has_b3 = _has_bucket_3(buckets)
-            # Pass original labels (never collapsed) so conflicting B1+B2 documents are refused as ambiguous.
+            # Public in one list and health-service in another: treated as health-service, so it never reaches a public route.
+            # With BUCKET_3, a blank or an unknown label nothing is resolved and may_publish() refuses it.
+            buckets, conflicted = resolve_label_conflict(buckets)
+            report.label_conflicts_resolved += conflicted
             record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)
@@ -1062,12 +1091,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 else:
                     if prev_entries:
                         report.label_changes_detected += 1
-                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public" and not conflicted:
                         report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
                     elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3") or has_b3:
                         report.refused_origins.add(did)  # explicit B3 (alone or conflicting): removed at once, never held back by a guard
                     else:
-                        report.guarded_origins.add(did)  # ambiguous, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                        report.guarded_origins.add(did)  # both public and health-service, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
             report.label_shas[did] = compute_label_sha(record)
@@ -1084,6 +1113,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         order = f"{p_doc}, {by}"
         cur_id: str | None = None
         parts: list[str] = []
+        after_reading = False
         done: set[str] = set()
         rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'} FROM parent_sections ORDER BY {order}")
         for did, text, path in itertools.chain(rows, [(None, None, None)]):
@@ -1093,10 +1123,16 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                     done.add(cur_id)
                     if cur_id in ok_ids:
                         yield cur_id, meta[cur_id], "\n\n".join(parts)
-                cur_id, parts = did, []
+                cur_id, parts, after_reading = did, [], False
             if did is not None:
                 body = str(text or "")
-                parts.append(with_heading(path, body, meta.get(did, "")) if p_path else body)
+                if p_path:
+                    title = meta.get(did, "")
+                    part = with_heading(path, body, title, after_reading)
+                    if body.strip():
+                        after_reading = bool(PAGE_READING.search(str(path or "")))
+                    body = part
+                parts.append(body)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
@@ -1874,6 +1910,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
     month_used = month_tokens_used(state, now)
+    monthly_cap = min(monthly_cap, monthly_ceiling(now))  # a run that crosses into a new month loses a one-off ceiling
     if uploads and month_used + report.tokens_to_upload > monthly_cap:
         raise FailClosed(f"Upload (about {report.tokens_to_upload:,} tokens) plus {month_used:,} already used this month (Perth) is over "
                          f"--monthly-token-cap {monthly_cap:,}; nothing sent")
@@ -2090,7 +2127,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="send only the catalogue documents listed in this file, one id a line, and delete nothing; the run stops if an id isn't ready to send")
     ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
-                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it)")
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it, except a one-off month in ONE_OFF_MONTHLY_CEILINGS)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
@@ -2100,6 +2137,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         ap.error(f"--workers must be 1 to {MAX_WORKERS}")
+    from_setting = args.monthly_token_cap is None
     try:
         if args.max_tokens is None:
             args.max_tokens = env_token_cap("LIBRARY_SYNC_MAX_TOKENS")
@@ -2108,9 +2146,13 @@ def main(argv: list[str] | None = None) -> int:
     except FailClosed as e:
         print(json.dumps({"ok": False, "fail_closed": str(e)}))
         return 3
-    for flag, val in (("--max-tokens", args.max_tokens), ("--monthly-token-cap", args.monthly_token_cap)):
-        if not 1 <= val <= HARD_OWNER_TOKEN_CEILING:
-            ap.error(f"{flag} must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
+    # The one-off month's higher ceiling has to be asked for on the command line, not left behind in a setting.
+    if from_setting and args.monthly_token_cap > HARD_OWNER_TOKEN_CEILING:
+        ap.error(f"LIBRARY_SYNC_MONTHLY_TOKEN_CAP must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
+    for flag, val, top in (("--max-tokens", args.max_tokens, HARD_OWNER_TOKEN_CEILING),
+                           ("--monthly-token-cap", args.monthly_token_cap, monthly_ceiling())):
+        if not 1 <= val <= top:
+            ap.error(f"{flag} must be 1 to {top:,} (the owner's hard spend ceiling)")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
