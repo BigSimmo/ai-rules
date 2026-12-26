@@ -1132,6 +1132,75 @@ class SyncTests(unittest.TestCase):
         short = [f"short__table_table_{i:02d}" for i in range(1, 100)] + [f"short__fig_fig_{i:02d}" for i in range(1, 9)]
         self.assertEqual(sorted(short, key=lcs.section_order), sorted(short))
 
+    def heading_store(self, rows, path_column=True, headings=True):
+        import sqlite3
+        root = self.base / "heads"
+        root.mkdir()
+        con = sqlite3.connect(root / "guidelines_catalog.sqlite")
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT)")
+        con.execute(f"CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, parent_section_text TEXT{', section_path TEXT' if path_column else ''})")
+        for did in sorted({r[0] for r in rows}):
+            con.execute("INSERT INTO documents VALUES (?,?)", (did, "Made Up Guide"))
+        for i, (did, path, text) in enumerate(rows):
+            con.execute(f"INSERT INTO parent_sections VALUES (?,?,?{',?' if path_column else ''})",
+                        (f"{did}__parent_{i:03d}", did, text, *([path] if path_column else [])))
+        con.commit(); con.close()
+        b1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        (root / "guidelines_router.json").write_text(json.dumps(
+            {"documents": [{"doc_id": d, "privacy_bucket": b1, "phi_flags": 0} for d in {r[0] for r in rows}]}), encoding="utf-8")
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "allowed_buckets": [b1],
+               **({"section_headings": True} if headings else {})}
+        self.config = {"sources": [src]}
+        return root, src
+
+    def test_each_section_goes_up_under_its_own_heading(self):
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide", "Opening words."),
+            ("guide", "Made Up Guide > DO NOT use the following for the treatment of X:", "drug A\n\ndrug B"),
+            ("guide", "Made Up Guide > Dose", "**Dose:** one a day"),   # the text already opens with it
+            ("guide", "Made Up Guide > Table: table_01", "| a | b |"),   # only a file name, not a heading
+            ("guide", None, "Loose words."),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertEqual(text, "Opening words.\n\n## DO NOT use the following for the treatment of X:\n\ndrug A\n\ndrug B\n\n"
+                               "**Dose:** one a day\n\n| a | b |\n\nLoose words.")
+        plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
+        self.assertEqual(plain, text.replace("## DO NOT use the following for the treatment of X:\n\n", ""))
+
+    def test_headings_wanted_but_not_stored_fails_closed(self):
+        root, src = self.heading_store([("guide", "", "Words.")], path_column=False)
+        with self.assertRaises(lcs.FailClosed):
+            list(lcs.rag_store_documents(root, src, lcs.Report(), "private", True))
+
+    def test_the_real_catalogue_source_sends_headings(self):
+        cfg = json.loads((Path(lcs.__file__).parent / "sources.json").read_text(encoding="utf-8"))
+        self.assertTrue(all(s.get("section_headings") is True for s in cfg["sources"] if s["kind"] == "rag_store"))
+
+    def test_only_listed_documents_go_up_and_nothing_is_deleted(self):
+        self.heading_store([("one", "G > Avoid", CLEAN), ("two", "G > Avoid", CLEAN + " two")], headings=False)
+        state, _ = self.run_sync(apply=True)
+        state["items"]["gone"] = {**next(iter(state["items"].values())), "origin": "gone", "item_id": "old"}
+        lcs.save_state(self.base / "state-josh-private-library.json", state)
+        self.config["sources"][0]["section_headings"] = True
+        cfg, listed = self.base / "cfg.json", self.base / "ids.txt"
+        cfg.write_text(json.dumps({**self.config, "route": "private", "cloud_grants": GRANT}), encoding="utf-8")
+        import io
+        from contextlib import redirect_stdout
+
+        def run(ids):
+            client = FakeClient()
+            listed.write_text(ids, encoding="utf-8")
+            with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
+                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply"])
+            return code, client, lcs.load_state(self.base / "state-josh-private-library.json")
+
+        code, client, after = run("# made up\none\n")
+        self.assertEqual((code, len(client.uploads)), (0, 1))
+        self.assertIn("gone", after["items"])
+        for ids in ("", "one\nmissing\n"):
+            code, client, _ = run(ids)
+            self.assertEqual((code, len(client.uploads)), (3, 0))
+
     def test_rag_store_labels_from_chunks_and_router(self):
         try:
             import pyarrow  # noqa: F401

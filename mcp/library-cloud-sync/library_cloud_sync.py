@@ -894,6 +894,20 @@ def section_order(parent_id: Any) -> str:
     return re.sub(r"(__parent_|__table_(?:table_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
 
 
+def section_heading(path: Any, text: str, title: str) -> str:
+    """The section's own heading as a Markdown line, or "" when there is none, it only names a table, or the text already
+    opens with it. The catalogue keeps headings apart from the text, so without this a "Do not use" list goes up bare."""
+    heading = re.sub(r"\s+", " ", str(path or "").rsplit(" > ", 1)[-1]).strip()
+
+    def plain(value: str) -> str:
+        return re.sub(r"[\W_]+", "", value).casefold()
+
+    key = plain(heading)
+    if len(key) < 2 or key == plain(title) or re.match(r"Table: \w+$", heading) or plain(text[:len(heading) * 3 + 40]).startswith(key):
+        return ""
+    return f"## {heading}"
+
+
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
                         label_fallback_root: Path | None = None,
                         prev_by_origin: dict[str, list[dict[str, Any]]] | None = None):
@@ -922,6 +936,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         d_title = _pick(dcols, ["title", "doc_title", "display_title", "name", "filename", "source_file"])
         p_doc = _pick(pcols, ["doc_id", "document_id"])
         p_text = _pick(pcols, ["parent_section_text", "text"])
+        # Set per source. Switching it on changes nearly every document, so the next full run re-sends the library.
+        p_path = _pick(pcols, ["section_path"]) if src.get("section_headings") is True else None
+        if src.get("section_headings") is True and not p_path:
+            raise FailClosed("section_headings is on, but parent_sections has no section_path column")
         p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
         if not (d_id and p_doc and p_text):
             raise FailClosed(
@@ -1040,8 +1058,8 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         cur_id: str | None = None
         parts: list[str] = []
         done: set[str] = set()
-        rows = con.execute(f"SELECT {p_doc}, {p_text} FROM parent_sections ORDER BY {order}")
-        for did, text in itertools.chain(rows, [(None, None)]):
+        rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'} FROM parent_sections ORDER BY {order}")
+        for did, text, path in itertools.chain(rows, [(None, None, None)]):
             did = None if did is None else str(did)
             if did != cur_id:
                 if cur_id is not None and cur_id in meta:
@@ -1050,7 +1068,9 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                         yield cur_id, meta[cur_id], "\n\n".join(parts)
                 cur_id, parts = did, []
             if did is not None:
-                parts.append(str(text or ""))
+                body = str(text or "")
+                heading = section_heading(path, body, meta.get(did, "")) if p_path and body.strip() else ""
+                parts.append(f"{heading}\n\n{body}" if heading else body)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
@@ -1732,6 +1752,23 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     return uploads, deletes
 
 
+def only_listed(keep: list[Candidate], path: Path) -> list[Candidate]:
+    """The candidates whose catalogue id is in the file. A list that is empty, unreadable or names a document that didn't pass
+    every check stops the run, so a small upload never quietly does less, or more, than its list says."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FailClosed(f"--only-doc-ids can't be read: {type(exc).__name__}") from exc
+    wanted = {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+    if not wanted:
+        raise FailClosed("--only-doc-ids lists no documents")
+    listed = [c for c in keep if c.source == "clinical_library" and c.origin.split("#p")[0] in wanted]
+    missing = len(wanted - {c.origin.split("#p")[0] for c in listed})
+    if missing:
+        raise FailClosed(f"--only-doc-ids: {missing} of {len(wanted)} listed documents aren't ready to send; nothing sent")
+    return listed
+
+
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1,
           route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
@@ -2023,6 +2060,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
+    ap.add_argument("--only-doc-ids", type=Path, metavar="FILE",
+                    help="send only the catalogue documents listed in this file, one id a line, and delete nothing; the run stops if an id isn't ready to send")
     ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
                     help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it)")
@@ -2069,9 +2108,11 @@ def main(argv: list[str] | None = None) -> int:
         report.warnings.extend(route_warnings)
         keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit, route=route,
                                  refresh_metadata=args.refresh_metadata)
+        if args.only_doc_ids:
+            keep = only_listed(keep, args.only_doc_ids)
         uploads, deletes = plan(keep, readable, state, report, args.max_tokens)
         month_before = month_tokens_used(state)
-        if args.source or args.limit:
+        if args.source or args.limit or args.only_doc_ids:
             deletes = []  # partial runs never delete
             report.to_delete = 0
         if args.apply:

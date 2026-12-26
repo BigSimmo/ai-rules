@@ -45,6 +45,7 @@
     {
       "source": "clinical_library",
       "kind": "rag_store",
+      "section_headings": true,
       "root": "%USERPROFILE%\\.gemini\\antigravity\\scratch\\clinical-ocr-pipeline\\output_clinical_library_unified",
       "store": "guidelines_catalog.sqlite",
       "allowed_buckets": [
