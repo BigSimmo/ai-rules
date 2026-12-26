@@ -1068,12 +1068,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 else:
                     if prev_entries:
                         report.label_changes_detected += 1
-                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public" and not conflicted:
                         report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
                     elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3") or has_b3:
                         report.refused_origins.add(did)  # explicit B3 (alone or conflicting): removed at once, never held back by a guard
                     else:
-                        report.guarded_origins.add(did)  # ambiguous, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                        report.guarded_origins.add(did)  # both public and health-service, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
             report.label_shas[did] = compute_label_sha(record)

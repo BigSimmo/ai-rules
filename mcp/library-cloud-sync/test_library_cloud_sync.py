@@ -1771,6 +1771,19 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
             self.assertFalse(lcs.may_publish(bad, "private", True)[0], bad)
             self.assertFalse(lcs.may_publish(bad, "public", True)[0], bad)
 
+    def test_public_copy_newly_labelled_health_service_as_well_is_removed(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
+        self.make_catalogue([(f"d{i}", f"T{i}", B1, 0, [CLEAN + str(i)]) for i in range(10)])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="public", apply=True)
+        self.assertEqual(len(state["items"]), 10)
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B2, "phi_flags": 0}]}), encoding="utf-8")
+        client = FakeClient()
+        state, r = self._run_real(self.config, route="public", state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 1)
+        self.assertNotIn("d1", {v["origin"] for v in state["items"].values()})
+
     def test_label_change_detected_with_unchanged_text_hash(self):
         B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
         docs = [
