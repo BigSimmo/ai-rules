@@ -905,12 +905,15 @@ def section_order(parent_id: Any) -> str:
 # A list under one of these reads as its opposite when the heading is lost.
 WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bnever\b|\bavoid|\bmust not\b|\bshould not\b|\bnot (?:be|to|for|recommended|suitable)\b|"
                              r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
+# An AI reading of a whole page. The library hides the wrong ones by page, so every passage of one must say its page.
+PAGE_READING = re.compile(r"\bVisual OCR Rescue p\.\s?\d+|\bPage \d+ Visual OCR Rescue\b", re.I)
 REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each passage of a long "Do not use" list says so
 
 
 def with_heading(path: Any, text: str, title: str) -> str:
     """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
-    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section.
+    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section. So is
+    one that says the section is an AI reading of a page.
     No heading is added when it is the title or a table's file name, or when the text already opens with it."""
     if not text.strip():
         return text
@@ -919,14 +922,19 @@ def with_heading(path: Any, text: str, title: str) -> str:
         return re.sub(r"[\W_]+", "", value).casefold()
 
     parts = [re.sub(r"\s+", " ", p).strip() for p in str(path or "").split(" > ")]
+    # The path is joined with " > ", so "Age > 2 months" comes back in two. Rejoin it, or the limit loses what it limits.
+    # A numbered or ordinal heading ("10.2 Cessation", "1st line") is a heading of its own.
+    for i in range(len(parts) - 1, 0, -1):
+        if re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and not re.match(r"\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+(?:st|nd|rd|th)\b", parts[i]) and plain(parts[i - 1]) != plain(title):
+            parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
     parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
     if not parts:
         return text
-    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p)] + parts[-1:]
+    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
     # Marked as ours, so the library's own hides and cautions can read the stored text without it.
     mark = heading.replace("[", "(").replace("]", ")")
-    warns = bool(WARNING_HEADING.search(heading))
+    warns = bool(WARNING_HEADING.search(heading) or PAGE_READING.search(heading))
     opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
         out, since = [], 0
@@ -1098,6 +1106,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         order = f"{p_doc}, {by}"
         cur_id: str | None = None
         parts: list[str] = []
+        after_reading = False
         done: set[str] = set()
         rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'} FROM parent_sections ORDER BY {order}")
         for did, text, path in itertools.chain(rows, [(None, None, None)]):
@@ -1107,10 +1116,19 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                     done.add(cur_id)
                     if cur_id in ok_ids:
                         yield cur_id, meta[cur_id], "\n\n".join(parts)
-                cur_id, parts = did, []
+                cur_id, parts, after_reading = did, [], False
             if did is not None:
                 body = str(text or "")
-                parts.append(with_heading(path, body, meta.get(did, "")) if p_path else body)
+                if p_path:
+                    title = meta.get(did, "")
+                    part = with_heading(path, body, title)
+                    if part == body and body.strip() and after_reading:  # it would seem to belong to the reading above it
+                        name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
+                        part = f"## [Section: {name}]\n\n{body}"
+                    if body.strip():
+                        after_reading = bool(PAGE_READING.search(str(path or "")))
+                    body = part
+                parts.append(body)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:

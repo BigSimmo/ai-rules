@@ -1230,6 +1230,26 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## [Section: Options]\n\n{drugs}")
 
+    def test_an_ai_page_reading_says_its_page_throughout_and_ends_where_the_next_section_starts(self):
+        steps = "\n\n".join(f"step {i}" for i in range(600))
+        out = lcs.with_heading("Guide > Visual OCR Rescue p.5", steps, "Guide")
+        for start in range(0, len(out) - 1600, 200):
+            self.assertIn("## [Section: Visual OCR Rescue p.5", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## \[Section: Visual OCR Rescue p\.5(?: \(continued\))?\]\n\n", "", out), steps)
+        self.assertEqual(lcs.with_heading("Guide > Visual OCR Rescue p.5 > Steps", "one", "Guide"), "## [Section: Visual OCR Rescue p.5 > Steps]\n\none")
+
+    def test_a_limit_in_a_heading_keeps_what_it_limits(self):
+        for path, shown in (("Guide > Age > 2 months : dose", "Age > 2 months : dose"), ("Guide > 2. Urine pH > 7.5 with Alkalinization.", "2. Urine pH > 7.5 with Alkalinization."),
+                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers")):
+            self.assertEqual(lcs.with_heading(path, "text", "Guide"), f"## [Section: {shown}]\n\ntext")
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide > Visual OCR Rescue p.5", "read by AI"),
+            ("guide", "Made Up Guide", "The page's own words."),
+            ("guide", "Made Up Guide > Table: table_01", "| a | b |"),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertEqual(text, "## [Section: Visual OCR Rescue p.5]\n\nread by AI\n\n## [Section: Made Up Guide]\n\nThe page's own words.\n\n| a | b |")
+
     def test_headings_wanted_but_not_stored_fails_closed(self):
         root, src = self.heading_store([("guide", "", "Words.")], path_column=False)
         with self.assertRaises(lcs.FailClosed):
