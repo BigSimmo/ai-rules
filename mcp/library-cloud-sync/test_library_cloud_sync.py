@@ -1002,7 +1002,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
-    def test_label_conflict_refused_as_ambiguous_and_b3_stays_immediate(self):
+    def test_public_and_health_service_labels_count_as_health_service_and_b3_stays_immediate(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
         self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
                              ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
@@ -1010,16 +1010,16 @@ class SyncTests(unittest.TestCase):
             {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}, {"doc_id": "d2", "privacy_bucket": B2, "phi_flags": 0},
             {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
             {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         state, r = self.run_sync(apply=True)
-        # Original labels go straight to may_publish(): d2 (B1 vs B2) and d4 (B1 vs junk) are refused as ambiguous; d3 stays B3.
-        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.label_conflicts_resolved, 0)
-        self.assertNotIn("d2", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 2)  # d2 and d4
+        # d2 (B1 vs B2) goes up as B2, never B1; d4 (B1 vs junk) stays refused as ambiguous; d3 counts as B3 and is refused.
+        self.assertEqual({v["origin"]: v["meta"].get(lcs.SCREENING_FIELD) for v in state["items"].values()}, {"d1": "c:B1:0", "d2": "c:B2:0"})
+        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
         self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
         self.assertIn("d3", r.refused_origins)
-        self.assertIn("d2", r.guarded_origins)
-        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 0)
+        self.assertIn("d4", r.guarded_origins)
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
 
     def test_resolve_label_conflict_helper(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
@@ -1162,29 +1162,30 @@ class SyncTests(unittest.TestCase):
             ("guide", None, "Loose words."),
         ])
         text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
-        self.assertEqual(text, "Opening words.\n\n## DO NOT use the following for the treatment of X:\n\ndrug A\n\ndrug B\n\n"
+        self.assertEqual(text, "Opening words.\n\n## [Section: DO NOT use the following for the treatment of X:]\n\ndrug A\n\ndrug B\n\n"
                                "**Dose:** one a day\n\n| a | b |\n\nLoose words.")
         plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
-        self.assertEqual(plain, text.replace("## DO NOT use the following for the treatment of X:\n\n", ""))
+        self.assertEqual(plain, text.replace("## [Section: DO NOT use the following for the treatment of X:]\n\n", ""))
 
     def test_a_warning_heading_reaches_every_part_of_its_list(self):
         drugs = "\n\n".join(f"made-up drug {i}" for i in range(400))
         out = lcs.with_heading("Guide > DO NOT use:", drugs, "Guide")
         for start in range(0, len(out) - 1600, 200):  # any search passage of ordinary size
-            self.assertIn("## DO NOT use:", out[start:start + 1600])
-        self.assertEqual(re.sub(r"## DO NOT use:(?: \(continued\))?\n\n", "", out), drugs)
+            self.assertIn("## [Section: DO NOT use:", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## \[Section: DO NOT use:(?: \(continued\))?\]\n\n", "", out), drugs)
         # A list with one item a line, with or without bullets, is repeated too, and nothing is lost from it.
         for mark in ("- ", ""):
             listed = "\n".join(f"{mark}drug number {i}" for i in range(400))
             out = lcs.with_heading("Guide > DO NOT use:", listed, "Guide")
-            gaps = [len(part) for part in out.split("## DO NOT use:")]
+            gaps = [len(part) for part in out.split("## [Section: DO NOT use:")]
             self.assertLess(max(gaps), 2600)
             self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
         rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
-        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## DO NOT use:\n\n{rows}")
-        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## Contraindications > Absolute\n\ndrug A")
-        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## First line\n\ndrug A")
-        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## Options\n\n{drugs}")
+        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## [Section: DO NOT use:]\n\n{rows}")
+        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## [Section: Contraindications > Absolute]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## [Section: First line]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## [Section: Options]\n\n{drugs}")
 
     def test_headings_wanted_but_not_stored_fails_closed(self):
         root, src = self.heading_store([("guide", "", "Words.")], path_column=False)
@@ -1770,6 +1771,19 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
             self.assertFalse(lcs.may_publish(bad, "private", True)[0], bad)
             self.assertFalse(lcs.may_publish(bad, "public", True)[0], bad)
 
+    def test_public_copy_newly_labelled_health_service_as_well_is_removed(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
+        self.make_catalogue([(f"d{i}", f"T{i}", B1, 0, [CLEAN + str(i)]) for i in range(10)])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="public", apply=True)
+        self.assertEqual(len(state["items"]), 10)
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B2, "phi_flags": 0}]}), encoding="utf-8")
+        client = FakeClient()
+        state, r = self._run_real(self.config, route="public", state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 1)
+        self.assertNotIn("d1", {v["origin"] for v in state["items"].values()})
+
     def test_label_change_detected_with_unchanged_text_hash(self):
         B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
         docs = [
@@ -1852,7 +1866,7 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(client.uploads, [])
 
 
-    def test_conflicting_b1_b2_catalogue_doc_refused_and_held_conflict_flagged(self):
+    def test_b1_b2_catalogue_doc_goes_up_as_health_service_only_on_the_private_route(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
         # First sync: clean unambiguous B1, B2, and held B2 documents.
         self.make_catalogue([
@@ -1864,8 +1878,8 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         state, _ = self._run_real(self.config, route="private", apply=True)
         self.assertEqual(len(state["items"]), 3)
         # Now add conflicting labels via router (same text hashes):
-        # - c_new (new doc with B1 in catalogue + B2 in router) must be REFUSED on upload.
-        # - h_conf (held B2 doc that gains B1 in router) must be FLAGGED, NOT deleted.
+        # - c_new (new doc with B1 in catalogue + B2 in router) goes up as B2 on the private route and is refused on a public one.
+        # - h_conf (held B2 doc that gains B1 in router) is still B2: not sent, not flagged, NOT deleted.
         self.make_catalogue([
             ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
             ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
@@ -1881,14 +1895,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
+        _, public = self._run_real(self.config, route="public", state={"items": {}}, apply=False, client=client)
+        self.assertNotIn("c_new", public.admissions)
         state_after, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
-        self.assertEqual(client.uploads, [])
+        self.assertEqual([m["screening"] for _, m in client.uploads], ["c:B2:0"])
         self.assertEqual(client.deletes, [])
-        self.assertNotIn("c_new", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # c_new refused
-        self.assertEqual(r.held_label_changes, 1)  # h_conf flagged
-        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
-        self.assertEqual(len(state_after["items"]), 3)
+        self.assertEqual(r.held_label_changes, 0)
+        self.assertEqual(len(state_after["items"]), 4)
 
     def test_all_present_label_columns_inspected_across_catalogue_router_and_chunks(self):
         import sqlite3
@@ -1947,13 +1960,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         cfg["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
         state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
-        expected_ok = ["ok_b1"] if has_pq else ["chunk_clash", "ok_b1"]
+        expected_ok = ["b1_and_b2", "ok_b1"] if has_pq else ["b1_and_b2", "chunk_clash", "ok_b1"]
         self.assertEqual(sorted(r.admissions), expected_ok)
         self.assertIn("b1_and_b3", r.refused_origins)
         self.assertIn("router_clash", r.refused_origins)
         if has_pq:
             self.assertIn("chunk_clash", r.refused_origins)
-        self.assertIn("b1_and_b2", r.guarded_origins)
+        self.assertNotIn("b1_and_b2", r.guarded_origins | r.refused_origins)
         self.assertIn("phi_clash", r.guarded_origins)
         self.assertEqual(r.held_label_changes, 1)
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)

@@ -916,6 +916,8 @@ def with_heading(path: Any, text: str, title: str) -> str:
         return text
     shown = [p for p in parts[:-1] if WARNING_HEADING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
+    # Marked as ours, so the library's own hides and cautions can read the stored text without it.
+    mark = heading.replace("[", "(").replace("]", ")")
     warns = bool(WARNING_HEADING.search(heading))
     opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
@@ -925,14 +927,14 @@ def with_heading(path: Any, text: str, title: str) -> str:
                 # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
                 fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
                 if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
-                    out.append(f"\n\n## {heading} (continued)\n\n")
+                    out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
                     since = 0
                 elif n or m:
                     out.append("\n" if m else "\n\n")
                 out.append(line)
                 since += len(line) + 1
         text = "".join(out)
-    return text if opens else f"## {heading}\n\n{text}"
+    return text if opens else f"## [Section: {mark}]\n\n{text}"
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
@@ -1001,6 +1003,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 if prev_entries:
                     buckets_h, phis_h = labels.get(did, (set(), []))
                     has_b3_h = _has_bucket_3(buckets_h)
+                    buckets_h, _ = resolve_label_conflict(buckets_h)
                     rec_h: dict[str, Any] = {"buckets": sorted(buckets_h), "phi_flags": list(phis_h), "doc_id": did}
                     def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
                         ok_, why_ = may_publish(rec_h, rte, gr, approvals)
@@ -1037,7 +1040,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 return False
             buckets, phis = labels.get(did, (set(), []))
             has_b3 = _has_bucket_3(buckets)
-            # Pass original labels (never collapsed) so conflicting B1+B2 documents are refused as ambiguous.
+            # Public in one list and health-service in another: treated as health-service, so it never reaches a public route.
+            # With BUCKET_3, a blank or an unknown label nothing is resolved and may_publish() refuses it.
+            buckets, conflicted = resolve_label_conflict(buckets)
+            report.label_conflicts_resolved += conflicted
             record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)
@@ -1062,12 +1068,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 else:
                     if prev_entries:
                         report.label_changes_detected += 1
-                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public" and not conflicted:
                         report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
                     elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3") or has_b3:
                         report.refused_origins.add(did)  # explicit B3 (alone or conflicting): removed at once, never held back by a guard
                     else:
-                        report.guarded_origins.add(did)  # ambiguous, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                        report.guarded_origins.add(did)  # both public and health-service, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
             report.label_shas[did] = compute_label_sha(record)
