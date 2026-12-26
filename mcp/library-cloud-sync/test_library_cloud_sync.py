@@ -1162,29 +1162,30 @@ class SyncTests(unittest.TestCase):
             ("guide", None, "Loose words."),
         ])
         text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
-        self.assertEqual(text, "Opening words.\n\n## DO NOT use the following for the treatment of X:\n\ndrug A\n\ndrug B\n\n"
+        self.assertEqual(text, "Opening words.\n\n## [Section: DO NOT use the following for the treatment of X:]\n\ndrug A\n\ndrug B\n\n"
                                "**Dose:** one a day\n\n| a | b |\n\nLoose words.")
         plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
-        self.assertEqual(plain, text.replace("## DO NOT use the following for the treatment of X:\n\n", ""))
+        self.assertEqual(plain, text.replace("## [Section: DO NOT use the following for the treatment of X:]\n\n", ""))
 
     def test_a_warning_heading_reaches_every_part_of_its_list(self):
         drugs = "\n\n".join(f"made-up drug {i}" for i in range(400))
         out = lcs.with_heading("Guide > DO NOT use:", drugs, "Guide")
         for start in range(0, len(out) - 1600, 200):  # any search passage of ordinary size
-            self.assertIn("## DO NOT use:", out[start:start + 1600])
-        self.assertEqual(re.sub(r"## DO NOT use:(?: \(continued\))?\n\n", "", out), drugs)
+            self.assertIn("## [Section: DO NOT use:", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## \[Section: DO NOT use:(?: \(continued\))?\]\n\n", "", out), drugs)
         # A list with one item a line, with or without bullets, is repeated too, and nothing is lost from it.
         for mark in ("- ", ""):
             listed = "\n".join(f"{mark}drug number {i}" for i in range(400))
             out = lcs.with_heading("Guide > DO NOT use:", listed, "Guide")
-            gaps = [len(part) for part in out.split("## DO NOT use:")]
+            gaps = [len(part) for part in out.split("## [Section: DO NOT use:")]
             self.assertLess(max(gaps), 2600)
             self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
         rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
-        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## DO NOT use:\n\n{rows}")
-        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## Contraindications > Absolute\n\ndrug A")
-        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## First line\n\ndrug A")
-        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## Options\n\n{drugs}")
+        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## [Section: DO NOT use:]\n\n{rows}")
+        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## [Section: Contraindications > Absolute]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## [Section: First line]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## [Section: Options]\n\n{drugs}")
 
     def test_headings_wanted_but_not_stored_fails_closed(self):
         root, src = self.heading_store([("guide", "", "Words.")], path_column=False)

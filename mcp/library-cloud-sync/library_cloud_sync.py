@@ -916,6 +916,8 @@ def with_heading(path: Any, text: str, title: str) -> str:
         return text
     shown = [p for p in parts[:-1] if WARNING_HEADING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
+    # Marked as ours, so the library's own hides and cautions can read the stored text without it.
+    mark = heading.replace("[", "(").replace("]", ")")
     warns = bool(WARNING_HEADING.search(heading))
     opens = plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
     if warns and len(text) > REPEAT_HEADING_EVERY:
@@ -925,14 +927,14 @@ def with_heading(path: Any, text: str, title: str) -> str:
                 # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
                 fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
                 if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
-                    out.append(f"\n\n## {heading} (continued)\n\n")
+                    out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
                     since = 0
                 elif n or m:
                     out.append("\n" if m else "\n\n")
                 out.append(line)
                 since += len(line) + 1
         text = "".join(out)
-    return text if opens else f"## {heading}\n\n{text}"
+    return text if opens else f"## [Section: {mark}]\n\n{text}"
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
