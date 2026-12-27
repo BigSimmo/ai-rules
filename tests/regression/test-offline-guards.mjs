@@ -58,3 +58,25 @@ test('memory deletion requires review and an ordinary memory read does not', () 
   assert.match(memoryReasons('mcp__memory__delete_note', input)[0], /deletes from a memory store/);
   assert.deepEqual(memoryReasons('mcp__memory__read_note', input), []);
 });
+
+test('piped Invoke-Expression/iex inspects protected-root deletes without blocking benign pipes', () => {
+  const ps = (command) => JSON.stringify({ tool_name: 'PowerShell', cwd: 'C:/synthetic/ward', tool_input: { command } });
+
+  for (const blocked of [
+    "rg -n 'Remove-Item D:/secrets/source.ts' C:/synthetic/source.ps1 | Invoke-Expression",
+    "echo 'Remove-Item -Recurse -Force D:/secrets' | iex",
+    "Write-Output 'Remove-Item D:/secrets/source.ts' | Microsoft.PowerShell.Utility\\Invoke-Expression",
+  ]) {
+    assert.ok(protectDecision(ps(blocked)), `expected block for: ${blocked}`);
+  }
+
+  for (const allowed of [
+    "rg -n 'Remove-Item D:/secrets/source.ts' C:/synthetic/source.ps1 | Select-Object -First 5",
+    'Get-ChildItem C:/Users/joshs/Backups | Select-String del',
+    'echo hello | iex',
+    "echo 'echo hello world' | Invoke-Expression",
+    "rg -n 'Remove-Item C:/synthetic/ward/source.ts' C:/synthetic/source.ps1 | Invoke-Expression",
+  ]) {
+    assert.equal(protectDecision(ps(allowed)), null, `expected allow for: ${allowed}`);
+  }
+});
