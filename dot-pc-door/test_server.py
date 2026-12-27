@@ -56,6 +56,18 @@ class DoorTests(unittest.TestCase):
     def test_notification_gets_no_reply(self):
         self.assertIsNone(self.door.handle_rpc({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
+    @mock.patch.object(server.os, "name", "nt")
+    @mock.patch.object(server.subprocess, "NORMAL_PRIORITY_CLASS", 0x20, create=True)
+    def test_only_dot_commands_request_normal_priority(self):
+        for mode in ("dot", "owner"):
+            with self.subTest(mode=mode), mock.patch.object(self.door, "mode", mode), mock.patch.object(
+                server.subprocess, "Popen", side_effect=OSError("test launch")
+            ) as launch:
+                with self.assertRaises(server.ToolError):
+                    self.door._run_now("echo test", None, 5)
+                expected = server.subprocess.NORMAL_PRIORITY_CLASS if mode == "dot" else None
+                self.assertEqual(launch.call_args.kwargs.get("creationflags"), expected)
+
     @unittest.skipUnless(POSIX, "uses /bin/sh")
     def test_run_command_runs(self):
         res = self.call("run_command", {"command": "echo hello"})

@@ -1095,6 +1095,9 @@ class Door:
     def _run_now(self, command: str, cwd: str | None, timeout: int) -> str:
         started = time.monotonic()
         popen_kw = {"start_new_session": True} if os.name == "posix" else {}
+        if os.name == "nt" and self.mode == "dot":
+            # A scheduled listener can run BelowNormal and starve PowerShell during startup.
+            popen_kw["creationflags"] = subprocess.NORMAL_PRIORITY_CLASS
         try:
             proc = subprocess.Popen(self.shell + [command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, **popen_kw)
         except OSError as exc:
