@@ -59,51 +59,53 @@ export function memoryReasons(toolName, toolInput) {
   return reasons;
 }
 
-function isMemoryWriteCall(toolName, toolInput) {
-  if (typeof toolName !== 'string' || !toolName.startsWith('mcp__')) return false;
+function memoryEgressKind(toolName, toolInput) {
+  if (typeof toolName !== 'string' || !toolName.startsWith('mcp__')) return null;
   const parts = toolName.split('__');
   const server = parts.length > 2 ? parts[1] : '';
   const base = parts[parts.length - 1];
   const input = toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput) ? toolInput : {};
   if (/composio/i.test(toolName)) {
     const slugs = [input.tool_slug, ...(Array.isArray(input.tools) ? input.tools.map(t => t?.tool_slug) : [])];
-    if (slugs.some(s => typeof s === 'string' && isSlugWrite(s))) return true;
-    // Proxy calls to a memory host, and workbench code that calls a memory slug, are writes unless every slug named is a read.
+    if (slugs.some(s => typeof s === 'string' && isSlugWrite(s))) return 'write';
+    // Proxy calls to a memory host, and workbench code that calls a memory slug, are screened for outbound PHI.
+    // Plain proxy GETs (no body, no write verb/slug) are distinguished from writes while still screening params/endpoint.
     const blob = JSON.stringify(input);
+    if ((blob.match(MEMORY_SLUG_IN_CODE_RE) ?? []).some(s => isSlugWrite(s))) return 'write';
     const isPlainProxyGet = /PROXY/i.test(base)
-      && !/WORKBENCH|BASH|EXEC|CODE/i.test(base)
+      && !/(?:^|_)(?:WORKBENCH|BASH|EXEC|CODE)(?:_|$)/i.test(base)
       && String(input.method ?? '').trim().toUpperCase() === 'GET'
       && input.body == null && input.data == null && input.json == null && input.payload == null
       && !/\b(?:POST|PUT|PATCH|DELETE)\b/i.test(blob);
-    if (MEMORY_HOST_RE.test(blob) && !isPlainProxyGet) return true;
-    return (blob.match(MEMORY_SLUG_IN_CODE_RE) ?? []).some(s => isSlugWrite(s));
+    if (MEMORY_HOST_RE.test(blob)) return isPlainProxyGet ? 'proxy-get' : 'write';
+    return null;
   }
   const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
-  if (!memoryish) return false;
-  if (WRITE_NAME.test(base)) return true;
+  if (!memoryish) return null;
+  if (WRITE_NAME.test(base)) return 'write';
   const values = [];
   const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };
   for (const k of ['action', 'operation', 'mode', 'actions']) take(input[k]);
   if (Array.isArray(input.actions)) for (const a of input.actions) if (a && typeof a === 'object') for (const k of ['action', 'operation', 'mode']) take(a[k]);
-  return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember|upload|ingest|import)([-_]|$)|^(save|add|store|upsert|update|create|write|remember|upload|ingest|import)[A-Z]/i.test(v));
+  return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember|upload|ingest|import)([-_]|$)|^(save|add|store|upsert|update|create|write|remember|upload|ingest|import)[A-Z]/i.test(v)) ? 'write' : null;
 }
 
-/** Hard-deny memory writes with a UMRN/MRN near a likely patient name (the one shared rule, Josh 11 Dec 2026). */
+/** Hard-deny memory writes (and memory-host proxy GETs carrying outbound PHI) with a UMRN/MRN near a likely patient name (the one shared rule, Josh 11 Dec 2026). */
 export function memoryWritePhiDecision(payload) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const toolInput = payload.tool_input ?? payload.toolInput;
-  if (!isMemoryWriteCall(toolName, toolInput)) return null;
+  const kind = memoryEgressKind(toolName, toolInput);
+  if (!kind) return null;
   const phi = checkObjectPatientData(toolInput, { tier: PATIENT_WRITE_TIER });
   if (!phi.blocked) return null;
+  const verb = kind === 'proxy-get' ? 'sending' : 'saving';
   return {
     hard: true,
     reasons: phi.reasons,
     message: hasCoreNonPatientReason(phi.reasons)
-      ? `Memory guard (core content filter): blocked saving ${describeFilterReasons(phi.reasons)} (${phi.reasons.join(', ')}) to a memory store.`
-      : 'Memory guard (patient filter): blocked saving patient-identifying data (' +
-        phi.reasons.join(', ') +
-        ') to a memory store.',
+      ? `Memory guard (core content filter): blocked ${verb} ${describeFilterReasons(phi.reasons)} (${phi.reasons.join(', ')}) to a memory store.`
+      : `Memory guard (patient filter): blocked ${verb} patient-identifying data (${phi.reasons.join(', ')}) to a memory store.`,
   };
 }
 

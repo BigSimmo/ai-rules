@@ -132,6 +132,56 @@ test('method=GET bypass on memory-host workbench and proxy-with-body calls is cl
     },
   });
   assert.equal(proxyBodyGet?.hard, true, 'proxy GET with body must still screen PHI');
+  assert.match(proxyBodyGet?.message ?? '', /blocked saving/);
+
+  const proxyParamsPhiGet = memoryWritePhiDecision({
+    tool_name: 'mcp__composio__COMPOSIO_PROXY_EXECUTE',
+    tool_input: {
+      method: 'GET',
+      endpoint: 'https://api.supermemory.ai/v3/documents',
+      params: { q: PHI_CONTENT },
+    },
+  });
+  assert.equal(proxyParamsPhiGet?.hard, true, 'proxy GET with PHI in params.q must still be hard-blocked');
+  assert.match(proxyParamsPhiGet?.message ?? '', /blocked sending/);
+
+  const proxyEndpointPhiGet = memoryWritePhiDecision({
+    tool_name: 'mcp__composio__COMPOSIO_PROXY_EXECUTE',
+    tool_input: {
+      method: 'GET',
+      endpoint: `https://api.supermemory.ai/v3/documents?q=${PHI_CONTENT}`,
+    },
+  });
+  assert.equal(proxyEndpointPhiGet?.hard, true, 'proxy GET with PHI in endpoint URL must still be hard-blocked');
+  assert.match(proxyEndpointPhiGet?.message ?? '', /blocked sending/);
+
+  const proxyEndpointEncodedPhiGet = memoryWritePhiDecision({
+    tool_name: 'mcp__composio__COMPOSIO_PROXY_EXECUTE',
+    tool_input: {
+      method: 'GET',
+      endpoint: `https://api.supermemory.ai/v3/documents?q=${encodeURIComponent(PHI_CONTENT)}`,
+    },
+  });
+  assert.equal(proxyEndpointEncodedPhiGet?.hard, true, 'proxy GET with URL-encoded PHI in endpoint must still be hard-blocked');
+  assert.match(proxyEndpointEncodedPhiGet?.message ?? '', /blocked sending/);
+
+  for (const tool of [
+    'mcp__composio__COMPOSIO_PROXY_EXEC',
+    'mcp__composio__COMPOSIO_PROXY_WORKBENCH',
+    'mcp__composio__COMPOSIO_PROXY_BASH',
+    'mcp__composio__COMPOSIO_PROXY_CODE',
+  ]) {
+    const d = memoryWritePhiDecision({
+      tool_name: tool,
+      tool_input: {
+        method: 'GET',
+        endpoint: 'https://api.supermemory.ai/v3/documents',
+        params: { q: PHI_CONTENT },
+      },
+    });
+    assert.equal(d?.hard, true, `${tool} GET with PHI must be hard-blocked`);
+    assert.match(d?.message ?? '', /blocked saving/, `${tool} must remain classified as a write, not plain proxy GET`);
+  }
 
   const plainProxyGet = memoryWritePhiDecision({
     tool_name: 'mcp__composio__COMPOSIO_PROXY_EXECUTE',
@@ -141,4 +191,14 @@ test('method=GET bypass on memory-host workbench and proxy-with-body calls is cl
     },
   });
   assert.equal(plainProxyGet, null, 'plain proxy GET without body should remain allowed');
+
+  const plainProxyGetParams = memoryWritePhiDecision({
+    tool_name: 'mcp__composio__COMPOSIO_PROXY_EXECUTE',
+    tool_input: {
+      method: 'GET',
+      endpoint: 'https://api.supermemory.ai/v3/documents',
+      params: { limit: 10, q: 'workflow checklist' },
+    },
+  });
+  assert.equal(plainProxyGetParams, null, 'clean non-PHI proxy GET with params should remain allowed');
 });
