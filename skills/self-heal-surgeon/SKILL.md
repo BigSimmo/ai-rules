@@ -39,6 +39,6 @@ Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (
 
 ## When to hand off a repair
 
-Stage an ordinary reviewed PR for guard, hook or repository changes. Use the [Agent contract](C:/Users/joshs/ai-rules/AGENT-CONTRACT.md) (Rules) for merge and live-change authority, including the backup, undo and verification. Follow the narrower authority of this automated runner and route work outside that scope through the source task.
+Stage an ordinary reviewed PR for guard, hook or repository changes. Use the [Agent contract](https://github.com/BigSimmo/ai-rules/blob/main/AGENT-CONTRACT.md#rules) for merge and live-change authority, including the backup, undo and verification. Follow the narrower authority of this automated runner and route work outside that scope through the source task.
 
 Stop on a live hold, an unresolved checkout or two repeated failures. Preserve protected files, unpushed branches and the restrictions on direct pushes and force-pushes. Follow the existing hard lines for irreversible deletes, spending, patient data and sending mail. Where a hard-line decision or physical sign-in is required, ask once in the originating chat.
