@@ -1110,6 +1110,10 @@ class Door:
         except OSError as exc:
             raise ToolError(f"cannot start command: {exc.strerror or exc}") from None
         with self._lock:
+            # A prior timeout may have left a live child. Reap tracking only after exit.
+            for pid, child in list(self._children.items()):
+                if child["proc"].poll() is not None:
+                    del self._children[pid]
             self._children[proc.pid] = {"proc": proc, "start": _proc_start_token(proc.pid), "since": time.time()}
         try:
             try:
@@ -1126,7 +1130,9 @@ class Door:
                 ) from None
         finally:
             with self._lock:
-                self._children.pop(proc.pid, None)
+                rec = self._children.get(proc.pid)
+                if rec and rec["proc"] is proc and proc.poll() is not None:
+                    del self._children[proc.pid]
         self.audit("run_command", "ran", exit_code=proc.returncode, out_chars=len(stdout) + len(stderr),
                    seconds=round(time.monotonic() - started, 1))
         parts = [f"exit code: {proc.returncode}"]
@@ -1275,6 +1281,8 @@ class Door:
         if _proc_start_token(pid) != rec["start"]:  # pid reused by another process
             raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
         _kill_tree(proc)
+        if proc.poll() is None:
+            raise ToolError("Process termination not confirmed. Check process_list before retrying.")
         self.audit("process_stop", "stopped")
         return f"stopped process {pid}"
 
@@ -1503,34 +1511,44 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _run_logged(argv: list[str] | None = None) -> int:
-    """Run main(); if start-up fails, leave the traceback in the state folder.
+def _startup_failure(argv: list[str] | None, reason: str) -> None:
+    # Scheduled tasks can lose stderr. Never record argument values or exception text.
+    args = list(sys.argv[1:] if argv is None else argv)
 
-    The door runs as dot-agent from a scheduled task, where stderr is lost, so a crash
-    at start-up would otherwise leave nothing to diagnose. The log holds no request content.
-    """
+    def option(name, default):
+        for i, arg in enumerate(args):
+            if arg == name and i + 1 < len(args):
+                return args[i + 1]
+            if arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+        return default
+
+    mode = option("--mode", os.environ.get("PC_LOCAL_MODE", "dot"))
+    folder = "pc-local-owner" if mode == "owner" else "dot-pc-door"
+    state = option("--state-dir", os.environ.get("DOT_PC_DOOR_STATE"))
+    root = pathlib.Path(state) if state else pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / folder
     try:
-        return main(argv)
-    except (SystemExit, KeyboardInterrupt):
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / "startup-error.log").open("a", encoding="utf-8") as fh:
+            fh.write(f"{_dt.datetime.now(_dt.timezone.utc).isoformat()} {reason}\n")
+    except (OSError, ValueError):
+        pass
+
+
+def _run_logged(argv: list[str] | None = None) -> int:
+    """Keep scheduled startup failures observable without logging private arguments."""
+    try:
+        code = main(argv)
+    except SystemExit as exc:
+        if exc.code:
+            _startup_failure(argv, "argument parsing failed")
         raise
-    except BaseException:
-        import traceback
-        state = None
-        args = list(sys.argv[1:] if argv is None else argv)
-        if "--state-dir" in args and args.index("--state-dir") + 1 < len(args):
-            state = args[args.index("--state-dir") + 1]
-        # Same fallback as main(), so a crash with no --state-dir still leaves a log.
-        state = state or os.environ.get("DOT_PC_DOOR_STATE") or str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / "dot-pc-door")
-        try:
-            if state:
-                log = pathlib.Path(state) / "startup-error.log"
-                log.parent.mkdir(parents=True, exist_ok=True)
-                stamp = _dt.datetime.now(_dt.timezone.utc).isoformat()
-                with log.open("a", encoding="utf-8") as fh:
-                    fh.write(f"--- {stamp} user={os.environ.get('USERNAME', '?')}\n{traceback.format_exc()}\n")
-        except OSError:
-            pass
+    except Exception as exc:
+        _startup_failure(argv, f"startup exception: {type(exc).__name__}")
         raise
+    if code:
+        _startup_failure(argv, f"configuration rejected (exit {code})")
+    return code
 
 
 if __name__ == "__main__":

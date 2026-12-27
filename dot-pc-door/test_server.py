@@ -82,6 +82,38 @@ class DoorTests(unittest.TestCase):
         self.assertNotIn(proc.pid, self.door._children)
         self.assertEqual(audit.call_args.args, ("run_command", "timeout"))
 
+    def test_unconfirmed_stop_remains_tracked_until_exit(self):
+        proc = mock.Mock(pid=4243)
+        proc.poll.return_value = None
+        proc.communicate.side_effect = server.subprocess.TimeoutExpired("synthetic", 1)
+        with mock.patch.object(server, "_proc_start_token", return_value="token"), \
+             mock.patch.object(server, "_kill_tree"), \
+             mock.patch.object(server.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(server.CommandTimedOut):
+                self.door._run_now("echo hello", None, 1)
+            self.assertIn("4243", self.door._t_process_list({}))
+            with self.assertRaisesRegex(server.ToolError, "not confirmed"):
+                self.door._t_process_stop({"pid": proc.pid})
+            proc.poll.return_value = 1
+            self.assertNotIn("4243", self.door._t_process_list({}))
+
+    def test_startup_failures_log_categories_without_argument_values(self):
+        args = ["--state-dir", str(self.state), "--mode", "owner"]
+        log = self.state / "startup-error.log"
+        with mock.patch.object(server, "main", return_value=2):
+            self.assertEqual(server._run_logged(args), 2)
+        with mock.patch.object(server, "main", side_effect=SystemExit(2)):
+            with self.assertRaises(SystemExit):
+                server._run_logged(args + ["private-value"])
+        with mock.patch.object(server, "main", side_effect=ValueError("private-value")):
+            with self.assertRaises(ValueError):
+                server._run_logged(args)
+        text = log.read_text()
+        self.assertIn("configuration rejected", text)
+        self.assertIn("argument parsing failed", text)
+        self.assertIn("ValueError", text)
+        self.assertNotIn("private-value", text)
+
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})
         self.assertTrue(res["isError"])

@@ -29,8 +29,9 @@
 
 .NOTES
   Contract with server.py (build step 1, edited by another agent): this script starts it as
-      pythonw.exe -B app\server.py --instance owner --port 8751 --tokens-file state\tokens.json
+      pythonw.exe -B app\server.py --mode owner --port 8751
                      --state-dir state --owner-profile <profile> --estop-path <Hermes ESTOP>
+                     --edge-hub-url <hub> --edge-hub-token-file <file>
   and writes tokens.json as {"version":1,"tokens":[{"name","profile":"Full","instance":"owner",
   "sha256":"<hex of SHA-256 over the UTF-8 token text>","created":ISO,"expires":ISO}]}.
   If server.py uses other flag or field names, change Get-ServerArguments / New-TokenEntry only.
