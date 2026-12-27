@@ -186,18 +186,19 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                     "error_kind": None, "cache_sha256": None})
             except Exception:
                 return 1
+            def check_deadline() -> None:
+                if clock() - start >= ATTEMPT_DEADLINE_S:
+                    raise TimeoutError("attempt deadline elapsed")
             try:
                 body = fetcher(url)
                 now = utcnow()
                 stage = "validate"
-                if clock() - start >= ATTEMPT_DEADLINE_S:
-                    raise TimeoutError("attempt deadline elapsed")
+                check_deadline()
                 cache = build_cache(body, now, last_stop_ms(target, now))
-                if clock() - start >= ATTEMPT_DEADLINE_S:
-                    raise TimeoutError("attempt deadline elapsed")
+                check_deadline()
                 stage = "commit"
                 # Atomic replace; there is no retry on a lock/failure.
-                cache_sha256 = write_cache(target, cache)
+                cache_sha256 = write_cache(target, cache, before_replace=check_deadline)
                 outcome, stage, code = "success", "committed", 0
             except (subprocess.TimeoutExpired, TimeoutError) as exc:
                 outcome, error_kind = "timeout", type(exc).__name__
@@ -303,7 +304,7 @@ def cache_path() -> pathlib.Path:
     return hardstops.default_estop_path().parent / "scripts" / "state" / "estop-edge-cache.json"
 
 
-def write_cache(target: pathlib.Path, cache: dict) -> str:
+def write_cache(target: pathlib.Path, cache: dict, *, before_replace=None) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(cache).encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(prefix=f"{target.name}.tmp-", dir=target.parent)
@@ -318,6 +319,8 @@ def write_cache(target: pathlib.Path, cache: dict) -> str:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)

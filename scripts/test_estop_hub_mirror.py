@@ -357,10 +357,10 @@ class MirrorTest(unittest.TestCase):
         self.poll(STOPPED)
         orig = mirror.write_cache
         path = self.target.with_name(self.target.name + ".attempt.json")
-        def crash(target, data):
+        def crash(target, data, **kwargs):
             if target == path and data.get("outcome") == "success":
                 raise PermissionError("synthetic final receipt failure")
-            return orig(target, data)
+            return orig(target, data, **kwargs)
         with mock.patch.object(mirror, "write_cache", side_effect=crash):
             self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR, utcnow=lambda: LATER), 1)
         self.assertIsNone(json.loads(self.target.read_text())["estop"])
@@ -457,8 +457,39 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.receipt()["stage"], "validate")
         self.assertIsNone(self.receipt()["cache_sha256"])
 
+    def test_deadline_elapsed_during_fsync_aborts_replace(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        clock_calls = [0]
+        now_clock = [29.0]
+        def fake_clock():
+            clock_calls[0] += 1
+            return 0.0 if clock_calls[0] == 1 else now_clock[0]
+        orig_fsync = mirror.os.fsync
+        fsync_calls = [0]
+        def slow_fsync(fd):
+            fsync_calls[0] += 1
+            result = orig_fsync(fd)
+            if fsync_calls[0] == 2:  # 1st is in_progress receipt, 2nd is target cache
+                now_clock[0] = 31.0
+            return result
+        with mock.patch.object(mirror.os, "fsync", side_effect=slow_fsync):
+            self.assertEqual(mirror.run_attempt(
+                "https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                utcnow=lambda: LATER, clock=fake_clock), 1)
+        self.assertEqual(fsync_calls[0], 3)  # in_progress, target cache, timeout receipt
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+        self.assertEqual(self.receipt()["stage"], "commit")
+        self.assertEqual(self.receipt()["error_kind"], "TimeoutError")
+        self.assertIsNone(self.receipt()["cache_sha256"])
+        self.assertEqual(
+            sorted(p.name for p in self.target.parent.iterdir()),
+            sorted([self.target.name, f"{self.target.name}.lock", f"{self.target.name}.attempt.json"]),
+        )
+
     def test_duration_ms_clamped_non_negative(self):
-        clock = mock.Mock(side_effect=[10.0, 9.0, 8.0, 7.0])
+        clock = mock.Mock(side_effect=[10.0, 9.0, 8.0, 7.0, 6.0])
         self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR,
                                             utcnow=lambda: NOW, clock=clock), 0)
         self.assertEqual(self.receipt()["duration_ms"], 0)
