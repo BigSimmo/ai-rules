@@ -25,6 +25,15 @@ dry = "--dry-run" in sys.argv
 fast = "--fast" in sys.argv
 
 
+def _norm_unreadable(path_str):
+    s = str(path_str or "").strip()
+    if not s:
+        return ""
+    s = os.path.expandvars(os.path.expanduser(s.replace("\\", "/")))
+    s = os.path.normcase(os.path.normpath(s)).replace("\\", "/")
+    return s.rstrip("/") or s
+
+
 def run(args):
     # Match our decoder even when a Windows scheduled task uses a legacy code page.
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
@@ -116,7 +125,7 @@ def main():
     if fast_note:
         parts.append(fast_note)
 
-    unreadable_all = unreadable_refs | unreadable_map
+    unreadable_all = {k for k in (_norm_unreadable(p) for p in (unreadable_refs | unreadable_map)) if k}
     if unreadable_all:
         parts.append(f"{len(unreadable_all)} unreadable path(s)")
     if warns:

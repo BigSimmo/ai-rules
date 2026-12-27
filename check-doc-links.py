@@ -173,8 +173,12 @@ def absolute_paths(line, base):
 
 def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=False):
     findings = []
+    p = Path(doc)
     try:
-        text = Path(doc).read_text(encoding='utf-8', errors='replace')
+        p.is_file()
+        text = p.read_text(encoding='utf-8', errors='replace')
+    except PermissionError as e:
+        return [(0, 'warn-unreadable-path', str(doc), str(e))]
     except OSError as e:
         return [(0, 'unreadable', str(doc), str(e))]
     docdir = Path(doc).parent
@@ -338,12 +342,21 @@ def collect(paths):
         except OSError:
             is_dir = False
         if is_dir:
-            docs += sorted(x for x in q.rglob('*') if _check_path_state(x, file_only=True) == 'exists' and x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
+            docs += sorted(
+                x for x in q.rglob('*')
+                if x.suffix.lower() in ('.md', '.txt')
+                and '.git' not in x.parts
+                and 'node_modules' not in x.parts
+                and _check_path_state(x, file_only=True) in ('exists', 'unreadable')
+            )
         else:
             docs.append(q)  # missing/unreadable targets are reported by scan()
     out = []
     for d in docs:
-        rp = os.path.realpath(d)
+        try:
+            rp = os.path.realpath(d)
+        except OSError:
+            rp = str(d)
         if rp in real:
             continue  # junction or symlink alias of a document already listed
         real.add(rp)
@@ -435,11 +448,17 @@ def main(argv=None):
             return 2
     results = []
     for d in collect(paths):
-        if a.checkout_links and not d.resolve().is_relative_to(checkout):
-            print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
-            continue
+        if a.checkout_links:
+            try:
+                resolved_d = d.resolve()
+            except PermissionError as e:
+                results.append({'doc': str(d), 'line': 0, 'kind': 'warn-unreadable-path', 'ref': str(d), 'context': str(e)})
+                continue
+            if not resolved_d.is_relative_to(checkout):
+                print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
+                continue
         repo_root = checkout if a.checkout_links else d.parent
-        while not a.checkout_links and repo_root != repo_root.parent and not (repo_root / '.git').exists():
+        while not a.checkout_links and repo_root != repo_root.parent and _check_path_state(repo_root / '.git') != 'exists':
             repo_root = repo_root.parent
         for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status, stale, a.checkout_links):
             if ref in allow or f'{d.name}::{ref}' in allow:

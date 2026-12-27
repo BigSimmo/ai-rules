@@ -429,6 +429,50 @@ class T(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([(r['kind'], r['doc']) for r in res], [('warn-unreadable-path', str(restricted))])
 
+    def test_directory_scan_preserves_unreadable_markdown_for_warning(self):
+        scan_dir = self.root / 'scan-dir'
+        scan_dir.mkdir()
+        (scan_dir / 'ok.md').write_text('Fine.\n', encoding='utf-8')
+        (scan_dir / 'folder.md').mkdir()
+        locked = scan_dir / 'locked.md'
+        locked.write_text('Secret.\n', encoding='utf-8')
+        orig_is_file = Path.is_file
+
+        def fake_is_file(path_obj, *args, **kwargs):
+            if path_obj == locked:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_is_file(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'is_file', autospec=True, side_effect=fake_is_file):
+            code, out = run([str(scan_dir), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked), str(locked))])
+
+    def test_unreadable_file_permission_error_warns_while_missing_file_fails(self):
+        missing = self.root / 'does-not-exist.md'
+        code, out = run([str(missing), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(r['kind'], r['doc']) for r in res], [('unreadable', str(missing))])
+
+        locked = self.root / 'locked-read.md'
+        locked.write_text('Hidden.\n', encoding='utf-8')
+        orig_read_text = Path.read_text
+
+        def fake_read_text(path_obj, *args, **kwargs):
+            if path_obj == locked:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_read_text(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', autospec=True, side_effect=fake_read_text):
+            code, out = run([str(locked), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked), str(locked))])
+
 
 if __name__ == '__main__':
     unittest.main()
