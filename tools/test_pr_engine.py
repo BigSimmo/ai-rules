@@ -127,6 +127,49 @@ class FakeGitHubClient(pr_engine.GitHubClient):
 
 
 class AuthAndRedactionTests(unittest.TestCase):
+    def test_diagnose_probes_exact_pr_with_configured_cli(self):
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, "42\n", ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={}, runner=runner)
+
+        self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "gh")
+        self.assertEqual(client.mode, "gh")
+        runner.assert_called_once_with(
+            ["guarded-gh", "api", "-X", "GET", "/repos/BigSimmo/ai-rules/pulls/42", "--jq", ".number"],
+            env={}, timeout=45, input_text=None,
+        )
+
+    def test_diagnose_fails_closed_when_pr_access_is_unverified(self):
+        outcomes = (
+            pr_engine.ExecResult(1, "42", "denied"),
+            pr_engine.ExecResult(0, "43", ""),
+            subprocess.TimeoutExpired("guarded-gh", 45),
+        )
+        for outcome in outcomes:
+            with self.subTest(outcome=outcome):
+                runner = mock.Mock(side_effect=[outcome])
+                http_requester = mock.Mock()
+                client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={}, runner=runner, http_requester=http_requester)
+                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                self.assertIsNone(client._mode)
+                self.assertEqual(runner.call_count, 1)
+                http_requester.assert_not_called()
+
+    def test_diagnose_queries_pass_typed_variables_inline_to_the_guard(self):
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, '{"data": {}}', ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": "test"}, runner=runner)
+        variables = {"owner": "BigSimmo", "name": "ai-rules", "number": 42, "cursor": "abc+/="}
+
+        self.assertEqual(client.graphql(pr_engine.PR_FILES_PAGE_QUERY, variables), {"data": {}})
+        runner.assert_called_once_with(
+            ["guarded-gh", "api", "graphql", "-f", "query=" + " ".join(pr_engine.PR_FILES_PAGE_QUERY.split()),
+             "-f", "owner=BigSimmo", "-f", "name=ai-rules", "-F", "number=42", "-f", "cursor=abc+/="],
+            env={"GH_TOKEN": "test"}, timeout=45, input_text=None,
+        )
+        with self.assertRaisesRegex(pr_engine.PrEngineError, "Unexpected variable"):
+            client.graphql(pr_engine.PR_FILES_PAGE_QUERY, {**variables, "cursor": "unsafe&value"})
+        self.assertEqual(runner.call_count, 1)
+
     def test_prefers_gh_when_authenticated(self):
         calls = []
 

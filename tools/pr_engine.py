@@ -380,7 +380,7 @@ class GitHubClient:
                 self._token = read_token_from_env_file(self._env_file)
         return self._token
 
-    def resolve_mode(self) -> str:
+    def resolve_mode(self, *, for_pr: tuple[str, int] | None = None) -> str:
         with self._mode_lock:
             if self._mode is not None:
                 return self._mode
@@ -390,21 +390,37 @@ class GitHubClient:
                     self._mode = "gh"
                     return self._mode
                 try:
-                    res = self.runner([self._gh_bin, "auth", "status"], env=self._env, timeout=15)
-                    combined = (res.stdout + "\n" + res.stderr).lower()
-                    if res.returncode == 0 or (
-                        "active account: true" in combined
-                        and "not logged in" not in combined
-                        and not self._ensure_token_from_env_file()
-                    ):
+                    if for_pr is not None:
+                        slug, number = for_pr
+                        if (
+                            not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", slug)
+                            or slug.endswith(("/.", "/.."))
+                            or number < 1
+                        ):
+                            raise PrEngineError("A valid OWNER/REPO and positive PR number are required.")
+                        res = self._run_gh(["api", "-X", "GET", f"/repos/{slug}/pulls/{number}", "--jq", ".number"])
+                        gh_ready = res.returncode == 0 and res.stdout.strip() == str(number)
+                    else:
+                        res = self._run_gh(["auth", "status"], timeout=15)
+                        combined = (res.stdout + "\n" + res.stderr).lower()
+                        gh_ready = res.returncode == 0 or (
+                            "active account: true" in combined
+                            and "not logged in" not in combined
+                            and not self._ensure_token_from_env_file()
+                        )
+                    if gh_ready:
                         self._mode = "gh"
                         return self._mode
                 except subprocess.TimeoutExpired:
-                    if not self._ensure_token_from_env_file():
+                    if for_pr is None and not self._ensure_token_from_env_file():
                         self._mode = "gh"
                         return self._mode
                 except OSError:
                     pass
+
+            if for_pr is not None and self._gh_bin:
+                slug, number = for_pr
+                raise PrEngineError(f"GitHub CLI could not verify read access to {slug} PR #{number}.")
 
             if self._ensure_token_from_env_file():
                 self._mode = "https"
@@ -499,8 +515,20 @@ class GitHubClient:
     def graphql(self, query: str, variables: dict[str, Any] | None = None, *, timeout: int = 45) -> dict[str, Any]:
         vars_dict = {k: v for k, v in (variables or {}).items() if v is not None}
         if self.mode == "gh":
-            payload_obj = {"query": query, "variables": vars_dict}
-            res = self._run_gh(["api", "graphql", "--input", "-"], input_text=json.dumps(payload_obj), timeout=timeout)
+            if query in (DIAGNOSE_PR_QUERY, PR_FILES_PAGE_QUERY, PR_THREADS_PAGE_QUERY):
+                # The guarded CLI inspects inline queries. These fixed reads contain no string literals.
+                command = ["api", "graphql", "-f", "query=" + " ".join(query.split())]
+                for key, value in vars_dict.items():
+                    if key == "number" and type(value) is int:
+                        command.extend(["-F", f"{key}={value}"])
+                    elif key in ("owner", "name", "cursor") and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_./+=-]+", value):
+                        command.extend(["-f", f"{key}={value}"])
+                    else:
+                        raise PrEngineError("Unexpected variable for the PR read query.")
+                res = self._run_gh(command, timeout=timeout)
+            else:
+                payload_obj = {"query": query, "variables": vars_dict}
+                res = self._run_gh(["api", "graphql", "--input", "-"], input_text=json.dumps(payload_obj), timeout=timeout)
             if res.returncode != 0:
                 msg = self.redact((res.stderr or res.stdout or "").strip())
                 raise PrEngineError(f"GitHub GraphQL failed: {msg}")
@@ -2646,6 +2674,7 @@ def main(argv: Sequence[str] | None = None, *, client: GitHubClient | None = Non
         if args.subcommand == "sweep":
             result = cmd_sweep(gh_client, args.repos)
         elif args.subcommand == "diagnose":
+            gh_client.resolve_mode(for_pr=(normalize_repo(args.repo), args.pr))
             result = cmd_diagnose(gh_client, args.repo, args.pr)
         elif args.subcommand == "workspace":
             result = cmd_workspace(gh_client, args.repo, args.pr, allow_fork_read_only=args.allow_fork_read_only)
