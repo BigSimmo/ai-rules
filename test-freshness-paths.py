@@ -10,6 +10,16 @@ exec(compile(ast.Module(body=[node],type_ignores=[]),str(source),'exec'),env)
 resolve=env['selected_checkout_path']
 
 class Paths(unittest.TestCase):
+    def test_all_declared_targets_have_exact_home_paths(self):
+        contract = json.loads(source.with_name('sync-contract.json').read_text('utf8'))
+        lists = [node.iter for node in ast.walk(tree) if isinstance(node, ast.comprehension)
+                 and isinstance(node.iter, ast.List) and any(
+                     isinstance(item, ast.Constant) and item.value == '.claude/CLAUDE.md'
+                     for item in node.iter.elts)]
+        self.assertEqual(len(lists), 1)
+        allowed = set(ast.literal_eval(lists[0]))
+        self.assertFalse({block['target'] for block in contract['blocks']} - allowed)
+
     def test_declared_block_sources_are_in_reviewed_paths(self):
         from sync_delivery import DERIVED_COPIES, DERIVED_RULES
         contract=json.loads(source.with_name('sync-contract.json').read_text('utf8'))
