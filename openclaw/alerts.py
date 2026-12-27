@@ -57,6 +57,10 @@ LABELS = {
     'hosted_guard': 'OpenClaw safety guard enabled and its files unchanged',
     'hosted_offsite': 'OpenClaw weekly encrypted copy reached the PC in the last 8 days',
     'agent_browser_hidden': 'OpenClaw agent browser runs hidden',
+    'supermemory_legacy_config_key': 'Supermemory legacy containerTag/empty namespace config (31 Dec 2026 shutdown)',
+    'supermemory_guard': 'Supermemory guard active',
+    'supermemory_base_url_dead': 'Supermemory plugin baseUrl pinned to dead address (127.0.0.1:9)',
+    'supermemory_raw_auto_capture': 'Supermemory raw config.autoCapture stays false (fail-safe)',
 }
 FEATURE_GAPS = {
     'supermemory_runtime': 'No hosted runtime receipt is accessible through this local health API.',
@@ -80,6 +84,14 @@ ASSESSED = LOCAL_CHECKS + (
     'pc_expanded_commands', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue',
     'global_model_chain', 'openai_sign_in', 'openai_usage', 'alert_schedule', 'alert_task_schedule',
     'supermemory_auto_capture', 'supermemory_auto_recall', 'hosted_memory', 'hosted_guard', 'hosted_offsite')
+# Optional checks emitted by assess()/status_checks() when reported as booleans (or kept open after an incident).
+OPTIONAL_ALERT_CHECKS = {
+    'hosted_disk': (lambda h: h.get('hosted_disk_ok'), True),
+    'supermemory_legacy_config_key': (lambda h: h.get('supermemory_legacy_config_key'), False),
+    'supermemory_guard': (lambda h: h.get('supermemory_guard_ok'), True),
+    'supermemory_base_url_dead': (lambda h: h.get('supermemory_base_url_dead'), True),
+    'supermemory_raw_auto_capture': (lambda h: h.get('supermemory_raw_auto_capture'), False),
+}
 # Task name, expected program, expected argument pattern, expected repeat interval.
 WATCHDOG_TASK = ('Hermes-Always-On-Watchdog', r'C:\Windows\System32\wscript.exe',
                  '*Run-HiddenPs1.vbs*watchdog.ps1*', 'PT5M')
@@ -87,31 +99,50 @@ ALERT_TASK = ('OpenClaw Integration Health Alerts',
               r'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe',
               r'*\Integrations\workflows\alerts.py*', 'P1D')
 SDK_IMPORT_DETAIL = 'Local OpenClaw gateway SDK could not load.'
+OUTPUT_TOO_LARGE_DETAIL = 'Hosted collector output exceeded 8192 bytes.'
 
 
-def collect_schedule(spec=WATCHDOG_TASK):
-    """Read one fixed task: enabled, expected action, expected repeat interval, no random delay, future run."""
+def _valid_schedule_entry(value):
+    flags = ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')
+    return (isinstance(value, dict) and all(type(value.get(key)) is bool for key in flags)
+            and type(value.get('last_result')) is int)
+
+
+def _ps_quote(text):
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def _ps_task_snippet(spec, key):
     name, execute, arguments, interval = spec
-    command = r"""
-$ErrorActionPreference='Stop'
-$task=Get-ScheduledTask -TaskName '__NAME__'
-$info=$task|Get-ScheduledTaskInfo
-$actions=@($task.Actions)
-$triggers=@($task.Triggers)
-$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq '__EXECUTE__' -and $actions[0].Arguments -like '__ARGUMENTS__'
-$timeTrigger=$triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -ceq 'MSFT_TaskTimeTrigger' -and $_.Repetition.Interval -ceq '__INTERVAL__' } | Select-Object -First 1
-$repeat=$null -ne $timeTrigger
-$noDelay=$false
-if ($repeat) {
-    $delay=$timeTrigger.RandomDelay
-    $noDelay=[string]::IsNullOrEmpty($delay)
-    if (-not $noDelay) {
-        try { $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }
-        catch { $noDelay=$false }
-    }
-}
-[pscustomobject]@{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int64]$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
-""".replace('__NAME__', name).replace('__EXECUTE__', execute).replace('__ARGUMENTS__', arguments).replace('__INTERVAL__', interval)
+    return (
+        f"try {{ "
+        f"$task=Get-ScheduledTask -TaskName {_ps_quote(name)}; "
+        f"$info=$task|Get-ScheduledTaskInfo; "
+        f"$actions=@($task.Actions); "
+        f"$triggers=@($task.Triggers); "
+        f"$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq {_ps_quote(execute)} -and $actions[0].Arguments -like {_ps_quote(arguments)}; "
+        f"$timeTrigger=$triggers | Where-Object {{ $_.Enabled -and $_.CimClass.CimClassName -ceq 'MSFT_TaskTimeTrigger' -and $_.Repetition.Interval -ceq {_ps_quote(interval)} }} | Select-Object -First 1; "
+        f"$repeat=$null -ne $timeTrigger; "
+        f"$noDelay=$false; "
+        f"if ($repeat) {{ "
+        f"$delay=$timeTrigger.RandomDelay; "
+        f"$noDelay=[string]::IsNullOrEmpty($delay); "
+        f"if (-not $noDelay) {{ try {{ $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }} catch {{ $noDelay=$false }} }} "
+        f"}}; "
+        f"$out[{_ps_quote(key)}]=@{{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int64]$info.LastTaskResult;state=$task.State.ToString()}} "
+        f"}} catch {{ $out[{_ps_quote(key)}]=@{{error='Windows Task Scheduler query failed.'}} }}"
+    )
+
+
+def collect_schedules(watchdog_spec=WATCHDOG_TASK, alert_spec=ALERT_TASK):
+    """Read both fixed scheduled tasks in a single PowerShell call with one bounded retry."""
+    command = (
+        "$ErrorActionPreference='Stop'; $out=@{}; "
+        + _ps_task_snippet(watchdog_spec, 'schedule') + "; "
+        + _ps_task_snippet(alert_spec, 'alert_task') + "; "
+        + "$out | ConvertTo-Json -Depth 4 -Compress"
+    )
+    detail = 'Windows Task Scheduler query failed.'
     for _ in range(2):
         try:
             result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
@@ -131,24 +162,77 @@ if ($repeat) {
         except ValueError:
             detail = 'Windows Task Scheduler returned invalid metadata.'
             continue
-        flags = ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')
-        if (not isinstance(value, dict) or not all(type(value.get(key)) is bool for key in flags)
-                or type(value.get('last_result')) is not int):
+        if not isinstance(value, dict):
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        parsed = {}
+        invalid = False
+        for key in ('schedule', 'alert_task'):
+            entry = value.get(key)
+            if isinstance(entry, dict) and isinstance(entry.get('error'), str):
+                parsed[key] = {'error': 'Windows Task Scheduler query failed.'}
+            elif _valid_schedule_entry(entry):
+                parsed[key] = entry
+            else:
+                invalid = True
+                break
+        if invalid:
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        return parsed
+    err = {'error': detail}
+    return {'schedule': dict(err), 'alert_task': dict(err)}
+
+
+def collect_schedule(spec=WATCHDOG_TASK):
+    """Read one fixed task: enabled, expected action, expected repeat interval, no random delay, future run."""
+    command = (
+        "$ErrorActionPreference='Stop'; $out=@{}; "
+        + _ps_task_snippet(spec, 'schedule') + "; "
+        + "$out['schedule'] | ConvertTo-Json -Compress"
+    )
+    for _ in range(2):
+        try:
+            result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+                                     '-NoProfile', '-NonInteractive', '-Command', command],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45,  # lane E 22 Nov: PowerShell start can exceed 15 s here
+                                    encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode != 0:
+                detail = 'Windows Task Scheduler query failed.'
+                continue
+            value = json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            detail = 'Windows Task Scheduler query timed out.'
+            continue
+        except OSError:
+            detail = 'Windows Task Scheduler query could not start.'
+            continue
+        except ValueError:
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        if isinstance(value, dict) and isinstance(value.get('error'), str):
+            return {'error': 'Windows Task Scheduler query failed.'}
+        if not _valid_schedule_entry(value):
             detail = 'Windows Task Scheduler returned invalid metadata.'
             continue
         return value
     return {'error': detail}
 
 
-def collect_hosted():
+def collect_hosted(include_node_health=True):
+    cmd = ['C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe',
+           str(Path(__file__).with_name('hosted_health.mjs')), health.NATIVE_NODE, health.BROWSER_NODE]
+    if include_node_health:
+        cmd.append('--include-node-health')
     try:
         result = subprocess.run(
-            ['C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe',
-             str(Path(__file__).with_name('hosted_health.mjs')), health.NATIVE_NODE, health.BROWSER_NODE],
+            cmd,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
             encoding='utf-8', errors='strict', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode != 0 or len(result.stdout) > 8192:
+        if result.returncode != 0:
             return {}
+        if len(result.stdout) > 8192 or len(result.stdout.encode('utf-8')) > 8192:
+            return {'collector_error': 'output_too_large'}
         value = json.loads(result.stdout)
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
@@ -235,8 +319,11 @@ def assess(report):
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
-    if 'hosted_gateway' in issues and hosted.get('gateway_ok') is None and hosted.get('collector_error') == 'sdk_import_failed':
-        issues['hosted_gateway']['detail'] = SDK_IMPORT_DETAIL
+    if 'hosted_gateway' in issues and hosted.get('gateway_ok') is None:
+        if hosted.get('collector_error') == 'sdk_import_failed':
+            issues['hosted_gateway']['detail'] = SDK_IMPORT_DETAIL
+        elif hosted.get('collector_error') == 'output_too_large':
+            issues['hosted_gateway']['detail'] = OUTPUT_TOO_LARGE_DETAIL
     model_chain = hosted.get('global_model_chain_ok')
     if model_chain is not True:
         issues['global_model_chain'] = {
@@ -265,6 +352,26 @@ def assess(report):
             metrics.append(f'{avail} GB free')
         suffix = f" ({', '.join(metrics)})." if metrics else '.'
         issues['hosted_disk'] = {'state': 'failed', 'detail': f'OpenClaw cloud /data disk threshold breached{suffix}'}
+    if hosted.get('supermemory_legacy_config_key') is True:
+        issues['supermemory_legacy_config_key'] = {
+            'state': 'failed',
+            'detail': 'Plugin config uses legacy containerTag or empty namespace; migrate to namespace before 31 Dec 2026.',
+        }
+    if hosted.get('supermemory_guard_ok') is False:
+        issues['supermemory_guard'] = {
+            'state': 'failed',
+            'detail': 'Supermemory guard check failed or baseUrl is not pinned to http://127.0.0.1:9.',
+        }
+    if hosted.get('supermemory_base_url_dead') is False:
+        issues['supermemory_base_url_dead'] = {
+            'state': 'failed',
+            'detail': 'Plugin baseUrl is not http://127.0.0.1:9; unfiltered bypass risk if guard drops.',
+        }
+    if hosted.get('supermemory_raw_auto_capture') is True:
+        issues['supermemory_raw_auto_capture'] = {
+            'state': 'failed',
+            'detail': 'Raw config.autoCapture is true; keep it false and control capture via filter-switches.json.',
+        }
     for issue, key in (('alert_schedule', 'schedule'), ('alert_task_schedule', 'alert_task')):
         schedule_status = scheduling(report, key)
         if schedule_status == 'unverified':
@@ -298,14 +405,14 @@ def valid_state(value):
 def plan(issues, previous, now, report=None):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
-    # Optional /data disk telemetry is omitted when healthy or never observed.
-    # After a known incident, only an explicit successful reading is recovery;
-    # a missing or null reading stays unverified.
-    if 'hosted_disk' in old and 'hosted_disk' not in current:
-        hosted = report.get('hosted') if isinstance(report, dict) else None
-        disk_ok = hosted.get('hosted_disk_ok') if isinstance(hosted, dict) else None
-        if disk_ok is not True:
-            current['hosted_disk'] = 'unverified'
+    # Optional checks are omitted when healthy or absent; after a known incident,
+    # only an explicit safe boolean reading confirms recovery.
+    hosted = report.get('hosted') if isinstance(report, dict) else None
+    hosted = hosted if isinstance(hosted, dict) else {}
+    for opt_key, (getter, safe_value) in OPTIONAL_ALERT_CHECKS.items():
+        if opt_key in old and opt_key not in current:
+            if getter(hosted) is not safe_value:
+                current[opt_key] = 'unverified'
     # Keep a confirmed failure open while the current reading is unverified.
     for key, state in old.items():
         if state == 'failed' and current.get(key) == 'unverified':
@@ -321,11 +428,16 @@ def plan(issues, previous, now, report=None):
 
 
 def notification_body(issues, recovered):
-    lines = [f"{LABELS[key]}: {'FAILED' if value['state'] == 'failed' else 'UNVERIFIED'}"
-             for key, value in issues.items()]
+    # detail values in assess()/run() must remain static hardcoded or bounded numeric strings only (no secrets/PHI).
+    lines = []
+    for key, value in issues.items():
+        state = 'FAILED' if value['state'] == 'failed' else 'UNVERIFIED'
+        detail = value.get('detail')
+        if isinstance(detail, str) and detail.strip():
+            lines.append(f"{LABELS[key]}: {state} - {detail}")
+        else:
+            lines.append(f"{LABELS[key]}: {state}")
     lines.extend('Recovered: ' + LABELS[key] for key in recovered)
-    if issues.get('hosted_gateway', {}).get('detail') == SDK_IMPORT_DETAIL:
-        lines.append(SDK_IMPORT_DETAIL)
     lines.append('Run workflows.py alerts --status for details.')
     return '\n'.join(lines)
 
@@ -427,24 +539,29 @@ def send_telegram_fallback(title, body, runner=subprocess.run):
 
 
 def send_notification(title, body):
+    """Attempt Windows toast and always send Telegram regardless of toast exit code (locked/unattended PCs)."""
+    toast_ok = False
     try:
-        if send_toast(title, body):
-            return True
+        toast_ok = bool(send_toast(title, body))
     except Exception:
         pass
+    telegram_ok = False
     try:
-        return bool(send_telegram_fallback(title, body))
+        telegram_ok = bool(send_telegram_fallback(title, body))
     except Exception:
-        return False
+        pass
+    return toast_ok or telegram_ok
 
 
 def status_checks(report, issues=None):
     issues = assess(report) if issues is None else issues
     checks = {key: issues[key]['state'] if key in issues else 'ok' for key in ASSESSED}
     hosted = report.get('hosted') if isinstance(report, dict) else None
-    disk_ok = hosted.get('hosted_disk_ok') if isinstance(hosted, dict) else None
-    if isinstance(disk_ok, bool):
-        checks['hosted_disk'] = issues['hosted_disk']['state'] if 'hosted_disk' in issues else ('ok' if disk_ok else 'failed')
+    hosted = hosted if isinstance(hosted, dict) else {}
+    for opt_key, (getter, safe_value) in OPTIONAL_ALERT_CHECKS.items():
+        val = getter(hosted)
+        if isinstance(val, bool):
+            checks[opt_key] = issues[opt_key]['state'] if opt_key in issues else ('ok' if val is safe_value else 'failed')
     return checks
 
 
@@ -453,16 +570,21 @@ def main(argv=None):
     if argv not in ([], ['--status']):
         print('Usage: alerts.py [--status]', file=sys.stderr)
         return 2
+    hosted = collect_hosted()
+    local_execution = hosted.get('local_execution')
+    if not isinstance(local_execution, bool):
+        local_execution = None
     report = {'checks': {'gateway_connection': health.collect_gateway_connection(),
                          'phone_gateway': health.collect_phone_health(),
-                         # The real system.run probe: a blocked command must not go unnoticed between manual checks.
-                         'local_execution': health.collect_browser_node_health()[1],
+                         # Folded into collect_hosted() so alerts uses a single gateway session.
+                         'local_execution': local_execution,
                          'pc_exec_mode': health.collect_pc_exec_mode(),
                          'tray_node_mode_enabled': collect_tray_node_mode(),
                          'agent_browser_hidden': health.collect_agent_browser_hidden()}}
-    report['hosted'] = collect_hosted()
-    report['schedule'] = collect_schedule()
-    report['alert_task'] = collect_schedule(ALERT_TASK)
+    report['hosted'] = hosted
+    schedules = collect_schedules()
+    report['schedule'] = schedules['schedule']
+    report['alert_task'] = schedules['alert_task']
     if argv:
         issues = assess(report)
         result = {'issues': issues, 'limitations': limitations(report), 'delivery': 'not_requested',

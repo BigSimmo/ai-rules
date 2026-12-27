@@ -53,11 +53,10 @@ class AlertsContract(unittest.TestCase):
                     'time_matches': True, 'future_run': True, 'last_result': 0}
         with patch('alerts.health.collect_gateway_connection', return_value=True), \
              patch('alerts.health.collect_phone_health', return_value=True), \
-             patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
              patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
              patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
-             patch('alerts.collect_schedule', return_value=schedule), \
+             patch('alerts.collect_schedules', return_value={'schedule': schedule, 'alert_task': schedule}), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(alerts.main(['--status']), 1)
         result = json.loads(output.getvalue())
@@ -69,6 +68,17 @@ class AlertsContract(unittest.TestCase):
             'state': 'unverified', 'detail': 'Local OpenClaw gateway SDK could not load.'})
         self.assertIn('Local OpenClaw gateway SDK could not load.',
                       alerts.notification_body(result['issues'], []))
+
+    def test_collect_hosted_reports_output_too_large_error(self):
+        oversized = subprocess.CompletedProcess([], 0, stdout='{' + 'x' * 8200 + '}')
+        with patch('alerts.subprocess.run', return_value=oversized):
+            result = alerts.collect_hosted()
+        self.assertEqual(result, {'collector_error': 'output_too_large'})
+        self.report['hosted'] = result
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['hosted_gateway']['state'], 'unverified')
+        self.assertEqual(issues['hosted_gateway']['detail'], alerts.OUTPUT_TOO_LARGE_DETAIL)
+        self.assertIn(alerts.OUTPUT_TOO_LARGE_DETAIL, alerts.notification_body(issues, []))
 
     def test_global_model_drift_notifies_then_recovers_on_verified_config(self):
         self.report['hosted']['global_model_chain_ok'] = False
@@ -159,6 +169,32 @@ class AlertsContract(unittest.TestCase):
         self.report['hosted']['supermemory_recall_ok'] = False
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
 
+    def test_supermemory_safety_alerts_and_recovery_stickiness(self):
+        cases = [
+            ('supermemory_legacy_config_key', 'supermemory_legacy_config_key', True, False),
+            ('supermemory_guard', 'supermemory_guard_ok', False, True),
+            ('supermemory_base_url_dead', 'supermemory_base_url_dead', False, True),
+            ('supermemory_raw_auto_capture', 'supermemory_raw_auto_capture', True, False),
+        ]
+        for issue_key, field, bad_val, good_val in cases:
+            with self.subTest(issue_key=issue_key):
+                report = copy.deepcopy(self.report)
+                report['hosted'][field] = bad_val
+                issues = alerts.assess(report)
+                self.assertEqual(issues[issue_key]['state'], 'failed')
+                self.assertEqual(alerts.status_checks(report, issues)[issue_key], 'failed')
+                self.assertIn(issues[issue_key]['detail'], alerts.notification_body(issues, []))
+                first = alerts.plan(issues, {}, now=100, report=report)
+                missing = copy.deepcopy(self.report)
+                interim = alerts.plan(alerts.assess(missing), first['next_state'], now=101, report=missing)
+                self.assertEqual(interim['recovered'], [])
+                self.assertEqual(interim['next_state']['issues'][issue_key], 'failed')
+                fixed = copy.deepcopy(self.report)
+                fixed['hosted'][field] = good_val
+                recovered = alerts.plan(alerts.assess(fixed), interim['next_state'], now=102, report=fixed)
+                self.assertIn(issue_key, recovered['recovered'])
+                self.assertEqual(alerts.status_checks(fixed)[issue_key], 'ok')
+
     def test_retiring_old_tray_checks_does_not_send_spurious_recovery_notice(self):
         old = {'issues': {'supermemory_runtime': 'unverified',
                           'native_node': 'failed', 'native_device_dispatch': 'failed'}, 'last_notice': 100}
@@ -210,17 +246,43 @@ class AlertsContract(unittest.TestCase):
             result = alerts.run(self.report, path, unavailable, now=101)
             self.assertEqual(len(sent), 2)
 
-    def test_send_notification_falls_back_to_telegram_when_toast_fails(self):
+    def test_send_notification_always_sends_telegram_regardless_of_toast_exit_code(self):
         with patch('alerts.send_toast', return_value=False) as toast, \
              patch('alerts.send_telegram_fallback', return_value=True) as tg:
             self.assertTrue(alerts.send_notification('OpenClaw health alert', 'body'))
             toast.assert_called_once()
             tg.assert_called_once()
         with patch('alerts.send_toast', return_value=True) as toast, \
-             patch('alerts.send_telegram_fallback') as tg:
+             patch('alerts.send_telegram_fallback', return_value=True) as tg:
             self.assertTrue(alerts.send_notification('OpenClaw health alert', 'body'))
             toast.assert_called_once()
-            tg.assert_not_called()
+            tg.assert_called_once()
+        with patch('alerts.send_toast', return_value=True) as toast, \
+             patch('alerts.send_telegram_fallback', return_value=False) as tg:
+            self.assertTrue(alerts.send_notification('OpenClaw health alert', 'body'))
+            toast.assert_called_once()
+            tg.assert_called_once()
+        with patch('alerts.send_toast', return_value=False) as toast, \
+             patch('alerts.send_telegram_fallback', return_value=False) as tg:
+            self.assertFalse(alerts.send_notification('OpenClaw health alert', 'body'))
+            toast.assert_called_once()
+            tg.assert_called_once()
+
+    def test_notification_body_includes_safe_static_detail(self):
+        issues = {
+            'openai_sign_in': {
+                'state': 'failed',
+                'detail': 'OpenClaw ChatGPT sign-in has failed or expires within 3 days; sign in again from the OpenClaw app.',
+            },
+            'hosted_disk': {
+                'state': 'failed',
+                'detail': 'OpenClaw cloud /data disk threshold breached (91% used, 2.1 GB free).',
+            },
+        }
+        body = alerts.notification_body(issues, ['browser_node'])
+        self.assertIn('expires within 3 days', body)
+        self.assertIn('91% used, 2.1 GB free', body)
+        self.assertIn('Recovered: Windows browser node', body)
 
     def test_real_delivery_contract_deduplicates_and_sends_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -276,18 +338,20 @@ class AlertsContract(unittest.TestCase):
     def test_notifying_command_reports_assessment_success_separately_from_incidents(self):
         with patch('alerts.health.collect_gateway_connection', return_value=True), \
              patch('alerts.health.collect_phone_health', return_value=True), \
-             patch('alerts.health.collect_checks', side_effect=AssertionError('alerts use only the fixed node probe')) as local_execution, \
-             patch('alerts.health.collect_browser_node_health', return_value=(True, True)) as probe, \
+             patch('alerts.health.collect_checks', side_effect=AssertionError('alerts use only the single hosted session')) as local_execution, \
+             patch('alerts.health.collect_browser_node_health', side_effect=AssertionError('node health is folded into collect_hosted')) as separate_node, \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
              patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
-             patch('alerts.collect_hosted', return_value={}), \
-             patch('alerts.collect_schedule', return_value={}), \
+             patch('alerts.collect_hosted', return_value={'local_execution': True}) as hosted, \
+             patch('alerts.collect_schedules', return_value={'schedule': {}, 'alert_task': {}}) as schedules, \
              patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
              patch('builtins.print'):
             self.assertEqual(alerts.main([]), 0)
             self.assertEqual(alerts.main(['--status']), 1)
             local_execution.assert_not_called()
-            self.assertEqual(probe.call_count, 2)
+            separate_node.assert_not_called()
+            self.assertEqual(hosted.call_count, 2)
+            self.assertEqual(schedules.call_count, 2)
 
     def test_healthy_watchdog_does_not_certify_hosted_automatic_monitoring(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,
@@ -327,25 +391,25 @@ class AlertsContract(unittest.TestCase):
     def test_status_recovers_schedule_after_one_transient_read(self):
         raw = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
                'time_matches': True, 'future_run': True, 'last_result': 0}
-        healthy = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+        healthy = subprocess.CompletedProcess([], 0, stdout=json.dumps({'schedule': raw, 'alert_task': raw}))
         hosted = {**self.report['hosted'], 'browser_node': True, 'gateway_ok': True,
-                  'supermemory_active': True, 'supermemory_recall_ok': True, 'eligible_skills': 1}
+                  'supermemory_active': True, 'supermemory_recall_ok': True, 'eligible_skills': 1,
+                  'local_execution': True}
         cases = [subprocess.TimeoutExpired('powershell.exe', 15),
                  subprocess.CompletedProcess([], 1, stdout=''),
-                 subprocess.CompletedProcess([], 0, stdout='{"enabled":true}')]
+                 subprocess.CompletedProcess([], 0, stdout='{"schedule":{"enabled":true}}')]
         for first in cases:
             with self.subTest(first=first), \
                  patch('alerts.health.collect_gateway_connection', return_value=True), \
                  patch('alerts.health.collect_phone_health', return_value=True), \
-                 patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
                  patch('alerts.health.collect_pc_exec_mode', return_value=True), \
                  patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
                  patch('alerts.collect_hosted', return_value=hosted), \
-                 patch('alerts.subprocess.run', side_effect=[first, healthy, healthy]) as query, \
+                 patch('alerts.subprocess.run', side_effect=[first, healthy]) as query, \
                  redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(alerts.main(['--status']), 0)
                 self.assertEqual(json.loads(output.getvalue())['issues'], {})
-                self.assertEqual(query.call_count, 3)
+                self.assertEqual(query.call_count, 2)
 
     def test_schedule_reports_unavailable_after_bounded_attempts(self):
         failed = subprocess.CompletedProcess([], 1, stdout='')
@@ -380,16 +444,15 @@ class AlertsContract(unittest.TestCase):
             return subprocess.CompletedProcess([], 1)
 
         phone = alerts.health.collect_phone_health
-        node = alerts.health.collect_browser_node_health
+        hidden = alerts.health.collect_agent_browser_hidden
         toast = alerts.send_toast
         telegram = alerts.send_telegram_fallback
         with tempfile.TemporaryDirectory() as folder, \
              patch('alerts.STATE', Path(folder) / 'state.json'), \
              patch('alerts.health.collect_gateway_connection', side_effect=gateway), \
              patch('alerts.health.collect_phone_health', side_effect=lambda: phone(runner=unavailable)), \
-             patch('alerts.health.collect_browser_node_health', side_effect=lambda: node(runner=unavailable)), \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
-             patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
+             patch('alerts.health.collect_agent_browser_hidden', side_effect=lambda: hidden(runner=unavailable)), \
              patch('alerts.subprocess.run', side_effect=unavailable), \
              patch('alerts.send_toast', side_effect=lambda *args: toast(*args, runner=failed_delivery)), \
              patch('alerts.send_telegram_fallback', side_effect=lambda *args: telegram(*args, runner=failed_delivery)), \
@@ -400,13 +463,29 @@ class AlertsContract(unittest.TestCase):
             self.assertEqual(alerts.main([]), 2)
         self.assertEqual(json.loads(output.getvalue())['delivery'], 'failed')
         self.assertEqual(len(delivery_started), 3)
-        self.assertGreater(delivery_started[0], 240)
+        # 5 (gateway) + 120 (phone) + 60 (hidden) + 120 (hosted+node_health) + 90 (combined schedules) = 395s
+        self.assertEqual(delivery_started[0], 395)
+        self.assertEqual(elapsed, 505)
         self.assertLess(elapsed, limit, 'Windows must allow outage checks and all delivery fallbacks to finish')
+
+    def test_workflows_status_timeouts_exceed_worst_case_children(self):
+        import workflows
+        seen = {}
+        def fake_run(command, **kwargs):
+            seen[Path(command[1]).name] = kwargs['timeout']
+            return subprocess.CompletedProcess(command, 0, stdout='{"checks":{}}')
+        with redirect_stdout(io.StringIO()):
+            workflows.status(runner=fake_run)
+        self.assertGreater(seen['health.py'], 200)
+        self.assertGreater(seen['alerts.py'], 560)
 
     def test_integration_alerts_keep_joshs_daily_cadence(self):
         self.assertEqual(alerts.ALERT_TASK[3], 'P1D')
         installer = Path(__file__).with_name('install_alert_task.ps1').read_text(encoding='utf-8')
         self.assertIn("-At '09:00' -RepetitionInterval (New-TimeSpan -Days 1)", installer)
+        self.assertIn('param([switch]$Update)', installer)
+        self.assertIn('Export-ScheduledTask', installer)
+        self.assertIn('PT12M', installer)
 
     def test_retired_tray_node_never_fails_alerts_even_when_disconnected(self):
         self.report['hosted']['browser_node'] = True

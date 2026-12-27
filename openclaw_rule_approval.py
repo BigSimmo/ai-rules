@@ -66,6 +66,44 @@ def reviewed_core(pr, commit):
     ).stdout
 
 
+def _verify_staged_managed_block(pr, commit, before_path, candidate_path, *, for_apply=False):
+    before, candidate = read_staged(before_path), read_staged(candidate_path)
+    before_prefix, _, before_suffix = block(before)
+    prefix, managed, suffix = block(candidate)
+    if (prefix, suffix) != (before_prefix, before_suffix):
+        raise Blocked("bytes outside the managed block differ")
+    before_hash = sha256(before).hexdigest()
+    candidate_hash = sha256(candidate).hexdigest()
+    if for_apply and before_hash == candidate_hash:
+        raise Blocked("the candidate is identical to the preimage")
+    core = reviewed_core(pr, commit)
+    if not core.strip() or managed.replace(b"\r\n", b"\n") != core:
+        raise Blocked("staged block differs from the merged core")
+    return before_hash, candidate_hash, core
+
+
+def check_merged_pr(pr, commit, before_path, candidate_path, *, for_apply=False):
+    pr_text = str(pr)
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", pr_text):
+        raise Blocked("invalid pull request number")
+    if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise Blocked("invalid merge commit SHA")
+    before_hash, candidate_hash, core = _verify_staged_managed_block(
+        pr_text, commit, before_path, candidate_path, for_apply=for_apply
+    )
+    return {
+        "result": "write-scope-verified" if for_apply else "evidence-verified",
+        "mode": "merged-pr",
+        "target": TARGET,
+        "repository": REPO,
+        "pullRequest": int(pr_text),
+        "mergeCommit": commit,
+        "beforeSha256": before_hash,
+        "candidateSha256": candidate_hash,
+        "managedCoreSha256": sha256(core).hexdigest(),
+    }
+
+
 def check(reference, before_path, candidate_path, *, for_apply=False):
     source = verify(reference, allow_steered_turn=True, allow_openclaw_environment=True)
     approval = APPROVAL.fullmatch(source.text)
@@ -105,23 +143,38 @@ def check(reference, before_path, candidate_path, *, for_apply=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--session-id", required=True)
-    parser.add_argument("--turn-id", required=True)
-    parser.add_argument("--text-sha256", required=True)
+    parser.add_argument("--pr")
+    parser.add_argument("--commit")
+    parser.add_argument("--session-id")
+    parser.add_argument("--turn-id")
+    parser.add_argument("--text-sha256")
     parser.add_argument("--before", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--for-apply", action="store_true")
     args = parser.parse_args()
-    reference = {"sessionId": args.session_id, "turnId": args.turn_id, "textSha256": args.text_sha256}
+    pr_args = (args.pr, args.commit)
+    legacy_args = (args.session_id, args.turn_id, args.text_sha256)
+    has_pr = any(v is not None for v in pr_args)
+    has_legacy = any(v is not None for v in legacy_args)
     try:
-        if args.for_apply and args.session_id != os.environ.get("CODEX_THREAD_ID"):
-            raise Blocked("run from the Codex chat where Josh approved this rollout")
-        receipt = check(reference, args.before, args.candidate, for_apply=args.for_apply)
+        if has_pr and has_legacy:
+            raise Blocked("do not mix --pr/--commit with legacy Codex turn flags")
+        if has_pr:
+            if not all(pr_args):
+                raise Blocked("supply both --pr and --commit")
+            receipt = check_merged_pr(args.pr, args.commit, args.before, args.candidate, for_apply=args.for_apply)
+        elif has_legacy and all(legacy_args):
+            reference = {"sessionId": args.session_id, "turnId": args.turn_id, "textSha256": args.text_sha256}
+            if args.for_apply and args.session_id != os.environ.get("CODEX_THREAD_ID"):
+                raise Blocked("run from the Codex chat where Josh approved this rollout")
+            receipt = check(reference, args.before, args.candidate, for_apply=args.for_apply)
+        else:
+            raise Blocked("supply --pr/--commit or all legacy Codex turn flags")
     except Blocked as error:
         print(f"Blocked: {error}", file=sys.stderr)
         return 1
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
-        print("Blocked: could not verify the native turn, staging files or merged PR", file=sys.stderr)
+        print("Blocked: could not verify the merged PR, staging files or native turn", file=sys.stderr)
         return 1
     print(json.dumps(receipt, indent=2))
     return 0

@@ -1,16 +1,33 @@
 # One fixed task in the existing Windows Task Scheduler; no new daemon or model job.
+param([switch]$Update)
 $ErrorActionPreference = 'Stop'
 $name = 'OpenClaw Integration Health Alerts'
 $python = 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe'
 $script = 'C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py'
 if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath $script)) { throw 'Install the fixed runtime files first.' }
-if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Task already exists; inspect its ownership and action before changing it.' }
+$existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+if ($existing) {
+    if (-not $Update) { throw 'Task already exists; inspect its ownership and action before changing it (or pass -Update to back up XML and replace).' }
+    $backupDir = Join-Path $env:LOCALAPPDATA 'OpenClaw\task-backups'
+    New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+    $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+    $backupPath = Join-Path $backupDir ("OpenClaw-Integration-Health-Alerts-$stamp.xml")
+    $xml = Export-ScheduledTask -TaskName $name
+    if ([string]::IsNullOrWhiteSpace($xml)) { throw 'Refusing to update task: XML backup export was empty.' }
+    Set-Content -LiteralPath $backupPath -Value $xml -Encoding UTF8
+    if (-not (Test-Path -LiteralPath $backupPath) -or (Get-Item -LiteralPath $backupPath).Length -eq 0) { throw 'Refusing to update task: XML backup could not be verified.' }
+    Write-Output ("Backed up existing task XML to: " + $backupPath)
+}
 $action = New-ScheduledTaskAction -Execute $python -Argument ('-B "' + $script + '"') -WorkingDirectory (Split-Path -Parent $script)
 $trigger = New-ScheduledTaskTrigger -Once -At '09:00' -RepetitionInterval (New-TimeSpan -Days 1)
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-# Serial outage probes and all source delivery fallbacks allow 390 seconds; leave 90 seconds for startup/cleanup.
+# Worst-case outage probes (395s with single gateway session + combined Task Scheduler query) plus all source delivery fallbacks (110s) allow 505 seconds; PT12M (720 seconds) leaves 215 seconds for startup/cleanup.
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 12) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Fixed local and hosted OpenClaw checks; deduplicated desktop alerts. No model calls, repair or memory saves.' | Out-Null
+if ($existing) {
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -Description 'Fixed local and hosted OpenClaw checks; deduplicated desktop alerts. No model calls, repair or memory saves.' | Out-Null
+} else {
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Fixed local and hosted OpenClaw checks; deduplicated desktop alerts. No model calls, repair or memory saves.' | Out-Null
+}
 $actual = Get-ScheduledTask -TaskName $name
 if ($actual.Actions.Execute -ine $python -or $actual.Actions.Arguments -cne $action.Arguments -or $actual.Principal.LogonType -ne 'Interactive' -or $actual.Settings.ExecutionTimeLimit -cne 'PT12M' -or $actual.Triggers.Repetition.Interval -cne 'P1D') { throw 'Task readback did not match the intended route, deadline or daily cadence.' }
 $actual | Get-ScheduledTaskInfo | Select-Object LastRunTime,LastTaskResult,NextRunTime

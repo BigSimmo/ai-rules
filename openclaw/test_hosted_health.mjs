@@ -165,7 +165,7 @@ test('global model check: Sol primary (6.2 or 6.1), luna, then optional minimax 
   assert.equal(project(undefined).global_model_chain_ok, null);
 });
 
-test('OpenAI usage reports the highest window and warns at 80 percent', () => {
+test('OpenAI usage reports the highest window across all openai entries and warns at 80 percent', () => {
   const usage = windows => projectSnapshot({ usage: { providers: [
     { provider: 'other', windows: [{ usedPercent: 99 }] }, { provider: 'openai', windows }] } });
   assert.equal(usage([{ usedPercent: 12.4 }, { usedPercent: 79.4 }]).openai_usage_percent, 79);
@@ -174,14 +174,40 @@ test('OpenAI usage reports the highest window and warns at 80 percent', () => {
   assert.equal(usage([]).openai_usage_ok, null);
   assert.equal(usage([{ usedPercent: 'high' }]).openai_usage_percent, null);
   assert.equal(projectSnapshot({}).openai_usage_ok, null);
+
+  const multi = projectSnapshot({ usage: { providers: [
+    { provider: 'openai', windows: [{ usedPercent: 25 }] },
+    { provider: 'openai', windows: [{ usedPercent: 84.2 }] },
+  ] } });
+  assert.equal(multi.openai_usage_percent, 84);
+  assert.equal(multi.openai_usage_ok, false);
+
+  const multiWithMalformed = projectSnapshot({ usage: { providers: [
+    { provider: 'openai', windows: [{ usedPercent: 25 }] },
+    { provider: 'openai', windows: [] },
+  ] } });
+  assert.equal(multiWithMalformed.openai_usage_percent, null);
+  assert.equal(multiWithMalformed.openai_usage_ok, null);
+
+  const multiMalformedWithBreach = projectSnapshot({ usage: { providers: [
+    { provider: 'openai', windows: [{ usedPercent: 91 }] },
+    { provider: 'openai', windows: [] },
+  ] } });
+  assert.equal(multiMalformedWithBreach.openai_usage_percent, 91);
+  assert.equal(multiMalformedWithBreach.openai_usage_ok, false);
 });
 
-test('OpenAI sign-in days left is a small whole number or unknown', () => {
+test('OpenAI sign-in days left is the soonest across all openai entries or unknown', () => {
   const day = 24 * 60 * 60 * 1000;
   const auth = remainingMs => projectSnapshot({ authStatus: { providers: [{ provider: 'openai', expiry: { remainingMs } }] } });
   assert.equal(auth(8.5 * day).openai_auth_days_left, 8);
   assert.equal(auth(-5).openai_auth_days_left, 0);
   assert.equal(auth('soon').openai_auth_days_left, null);
+  const multi = projectSnapshot({ authStatus: { providers: [
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 10 * day } },
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 2.5 * day } },
+  ] } });
+  assert.equal(multi.openai_auth_days_left, 2);
 });
 
 test('iPhone node is an observation: connected, offline with hours, or unknown', () => {
@@ -198,7 +224,7 @@ test('iPhone node is an observation: connected, offline with hours, or unknown',
   assert.equal(snap([{ deviceFamily: 'iPhone', paired: false, connected: true }]).iphone_node, null);
 });
 
-test('OpenAI sign-in check warns within 3 days of expiry', () => {
+test('OpenAI sign-in check warns within 3 days of expiry across all openai entries', () => {
   const day = 24 * 60 * 60 * 1000;
   const status = (s, ms) => ({ providers: [{ provider: 'openai', status: s, expiry: { remainingMs: ms } }] });
   const auth = authStatus => projectSnapshot({ authStatus }).openai_auth_ok;
@@ -208,13 +234,25 @@ test('OpenAI sign-in check warns within 3 days of expiry', () => {
   assert.equal(auth({ providers: [] }), false);
   assert.equal(auth(status('ok', undefined)), null);
   assert.equal(auth(undefined), null);
+  assert.equal(auth({ providers: [
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 10 * day } },
+    { provider: 'openai', status: 'expired', expiry: { remainingMs: 10 * day } },
+  ] }), false);
+  assert.equal(auth({ providers: [
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 10 * day } },
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 1 * day } },
+  ] }), false);
+  assert.equal(auth({ providers: [
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: 10 * day } },
+    { provider: 'openai', status: 'ok', expiry: { remainingMs: NaN } },
+  ] }), null);
 });
 
 test('projects only fixed health metadata, never configuration secrets or skill text', () => {
   const result = projectSnapshot({
     health: { ok: true },
     config: { config: { plugins: { entries: { 'openclaw-supermemory': {
-      enabled: true, config: { apiKey: 'PRIVATE_FIXTURE', autoRecall: false, autoCapture: false }
+      enabled: true, config: { apiKey: 'PRIVATE_FIXTURE', autoRecall: false, autoCapture: false, namespace: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9' }
     } } } } },
     plugins: { plugins: [{ id: 'openclaw-supermemory', enabled: true, runtime: { state: 'active' }, version: '2.1.19' }] },
     skills: { skills: [{ eligible: true, description: 'PRIVATE_FIXTURE' }] },
@@ -222,10 +260,63 @@ test('projects only fixed health metadata, never configuration secrets or skill 
   });
   assert.equal(result.gateway_ok, true);
   assert.equal(result.supermemory_active, true);
-  assert.equal(result.supermemory_auto_capture, false);
+  assert.equal(result.supermemory_raw_auto_capture, false);
+  assert.equal(result.supermemory_auto_capture, null);
+  assert.equal(result.supermemory_legacy_config_key, false);
+  assert.equal(result.supermemory_base_url_dead, true);
   assert.equal(result.eligible_skills, 1);
   assert.equal(result.supermemory_recall_ok, true);
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_FIXTURE|apiKey|description/);
+});
+
+test('supermemory config telemetry flags legacy containerTag, empty namespace, non-dead baseUrl, and raw autoCapture:true', () => {
+  const now = Date.parse('2026-12-27T12:00:00.000Z');
+  const estate = (extra = {}) => ({
+    file: { content: JSON.stringify({ ts: new Date(now - 60000).toISOString(), guard: { ...GUARD_EXPECTED }, ...extra }) },
+  });
+  const snap = (smCfg, estExtra = {}, filterSwitches) => projectSnapshot({
+    config: { config: { plugins: { entries: { 'openclaw-supermemory': { enabled: true, config: smCfg } } } } },
+    estate: estate(estExtra),
+    filterSwitches,
+  }, {}, now);
+
+  const healthy = snap(
+    { namespace: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false },
+    { supermemoryGuardOk: true, effectiveAutoCapture: true },
+  );
+  assert.equal(healthy.supermemory_legacy_config_key, false);
+  assert.equal(healthy.supermemory_base_url_dead, true);
+  assert.equal(healthy.supermemory_guard_ok, true);
+  assert.equal(healthy.supermemory_raw_auto_capture, false);
+  assert.equal(healthy.supermemory_auto_capture, true);
+
+  const legacyTag = snap({ containerTag: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false });
+  assert.equal(legacyTag.supermemory_legacy_config_key, true);
+
+  const bothKeys = snap({ namespace: 'openclaw_josh', containerTag: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false });
+  assert.equal(bothKeys.supermemory_legacy_config_key, true);
+
+  const emptyNs = snap({ namespace: '', baseUrl: 'http://127.0.0.1:9', autoCapture: false });
+  assert.equal(emptyNs.supermemory_legacy_config_key, true);
+
+  const liveUrl = snap(
+    { namespace: 'openclaw_josh', baseUrl: 'https://api.supermemory.ai', autoCapture: true },
+    { supermemoryGuardOk: true },
+  );
+  assert.equal(liveUrl.supermemory_base_url_dead, false);
+  assert.equal(liveUrl.supermemory_guard_ok, false);
+  assert.equal(liveUrl.supermemory_raw_auto_capture, true);
+
+  const missingUrl = snap({ namespace: 'openclaw_josh', autoCapture: false }, { supermemoryGuardOk: true });
+  assert.equal(missingUrl.supermemory_base_url_dead, false);
+  assert.equal(missingUrl.supermemory_guard_ok, false);
+
+  const switchOverride = snap(
+    { namespace: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false },
+    { supermemoryGuardOk: true, effectiveAutoCapture: true },
+    { memory_auto_capture: false },
+  );
+  assert.equal(switchOverride.supermemory_auto_capture, false);
 });
 
 test('unavailable responses stay unknown; disabled and empty stay observable', () => {
@@ -474,7 +565,41 @@ test('readHostedRulesSha distinguishes identity setup and connection failures wi
   });
 });
 
-test('hostedMemory & hostedEstate project memory, disk, guard, and offsite fields accurately', () => {
+test('collectHosted folds --include-node-health into one session and handles empty namespace fallback', async () => {
+  const fixture = await isolatedCollector();
+  const browser = 'b'.repeat(64);
+  const native = 'a'.repeat(64);
+  const sdk = `export class GatewayClient {
+    constructor(options) { this.options = options; }
+    start() { this.options.onHelloOk(); }
+    async stopAndWait() {}
+    async request(method, params) {
+      if (method === 'health') return { ok: true };
+      if (method === 'config.get') return { config: { plugins: { entries: {
+        'openclaw-supermemory': { config: { namespace: '', containerTag: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false } }
+      } } } };
+      if (method === 'node.list') return { nodes: [{ nodeId: '${browser}', paired: true, connected: true, caps: ['browser'], commands: ['system.run'] }] };
+      if (method === 'node.invoke' && params?.command === 'system.run') {
+        return { ok: true, payload: { exitCode: 0, success: true, timedOut: false, stdout: 'OPENCLAW_HEALTH_OK\\n' } };
+      }
+      if (method === 'tools.invoke') {
+        return { ok: true, output: { details: { memories: [{ content: 'Cedar4827 violet sprockets' }] } } };
+      }
+      return {};
+    }
+  }`;
+  const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/g,
+    `import(${JSON.stringify(moduleUrl(sdk))})`);
+  const { collectHosted } = await import(moduleUrl(isolated));
+  const res = await collectHosted({ native, browser }, { includeNodeHealth: true });
+  assert.equal(res.gateway_ok, true);
+  assert.equal(res.local_execution, true);
+  assert.equal(res.supermemory_recall_ok, true);
+  assert.equal(res.supermemory_legacy_config_key, true);
+  assert.equal(res.supermemory_base_url_dead, true);
+});
+
+test('hostedMemory & hostedEstate project memory, disk, guard, future ts, missing fields, and offsite accurately', () => {
   const GIB = 1073741824;
   const now = Date.parse('2026-12-01T12:00:00.000Z');
   const memory = {
@@ -500,14 +625,61 @@ test('hostedMemory & hostedEstate project memory, disk, guard, and offsite field
       }),
     },
   };
-  const config = { config: { plugins: { entries: { 'shared-guard': { enabled: true } } } } };
+  const config = {
+    config: {
+      plugins: {
+        entries: {
+          'josh-estop-guard': { enabled: true },
+          'vital-path-guard': { enabled: true },
+          'shared-guard': { enabled: true },
+        },
+      },
+    },
+  };
 
   const okSnap = projectSnapshot({ memory, estate, config }, {}, now);
   assert.equal(okSnap.hosted_memory_ok, true);
   assert.equal(okSnap.hosted_disk_ok, true);
   assert.equal(okSnap.hosted_guard_ok, true);
+  assert.equal(okSnap.hosted_required_guards_ok, true);
+  assert.deepEqual(okSnap.hosted_required_guards_missing, []);
   assert.deepEqual(okSnap.hosted_guard_drift, []);
   assert.equal(okSnap.hosted_offsite_ok, true);
+
+  // Missing josh-estop-guard or vital-path-guard fails hosted_guard_ok even when shared-guard matches.
+  const partialConfig = { config: { plugins: { entries: { 'shared-guard': { enabled: true } } } } };
+  const partialSnap = projectSnapshot({ memory, estate, config: partialConfig }, {}, now);
+  assert.equal(partialSnap.hosted_guard_ok, false);
+  assert.equal(partialSnap.hosted_required_guards_ok, false);
+  assert.deepEqual(partialSnap.hosted_required_guards_missing, ['josh-estop-guard', 'vital-path-guard']);
+
+  // Never fall back to m.current or treat missing m.swap as passing.
+  const currentOnly = hostedMemory({
+    file: { content: JSON.stringify({ ts: new Date(now - 60000).toISOString(), max: 4 * GIB, current: 1 * GIB, swap: 0 }) },
+  }, now);
+  assert.equal(currentOnly.ok, null);
+  assert.equal(currentOnly.percent, null);
+  const missingSwap = hostedMemory({
+    file: { content: JSON.stringify({ ts: new Date(now - 60000).toISOString(), max: 4 * GIB, used: 1 * GIB }) },
+  }, now);
+  assert.equal(missingSwap.ok, null);
+  const missingUsedHighSwap = hostedMemory({
+    file: { content: JSON.stringify({ ts: new Date(now - 60000).toISOString(), max: 4 * GIB, swap: 1.5 * GIB }) },
+  }, now);
+  assert.equal(missingUsedHighSwap.ok, false);
+
+  // Reject future timestamps (> now + 5m) in both hostedMemory and hostedEstate.
+  const futureMem = hostedMemory({
+    file: { content: JSON.stringify({ ts: new Date(now + 6 * 60000).toISOString(), max: 4 * GIB, used: 1 * GIB, swap: 0 }) },
+  }, now);
+  assert.equal(futureMem.ok, null);
+  assert.equal(futureMem.stale, true);
+  const futureEst = hostedEstate({
+    file: { content: JSON.stringify({ ts: new Date(now + 6 * 60000).toISOString(), guard: { ...GUARD_EXPECTED } }) },
+  }, config, now);
+  assert.equal(futureEst.guardOk, null);
+  assert.equal(futureEst.offsiteOk, null);
+  assert.equal(futureEst.stale, true);
 
   const badEstate = {
     file: {

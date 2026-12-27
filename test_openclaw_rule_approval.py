@@ -102,6 +102,38 @@ class RuleApprovalTests(unittest.TestCase):
         with self.assertRaisesRegex(approval.Blocked, "differ from the approved hashes"):
             self.check(for_apply=True)
 
+    def test_merged_pr_mode_verifies_merged_main_and_rejects_bad_scope(self):
+        self.verify.side_effect = AssertionError("merged-PR mode must not require Codex turn provenance")
+        receipt = approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=True)
+        self.assertEqual(receipt["result"], "write-scope-verified")
+        self.assertEqual(receipt["mode"], "merged-pr")
+        self.assertEqual(receipt["pullRequest"], 196)
+        self.assertEqual(receipt["mergeCommit"], COMMIT)
+        with self.assertRaisesRegex(approval.Blocked, "pull request"):
+            approval.check_merged_pr(0, COMMIT, self.before, self.candidate)
+        with self.assertRaisesRegex(approval.Blocked, "commit SHA"):
+            approval.check_merged_pr(196, "bad", self.before, self.candidate)
+        self.github["baseRefName"] = "other"
+        with self.assertRaisesRegex(approval.Blocked, "merged into main"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.candidate)
+        self.github["baseRefName"] = "main"
+        with self.assertRaisesRegex(approval.Blocked, "identical to the preimage"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.before, for_apply=True)
+
+    def test_main_rejects_mixed_or_incomplete_mode_flags(self):
+        import io
+        from contextlib import redirect_stderr
+        common = ["--before", str(self.before), "--candidate", str(self.candidate)]
+        for argv in (
+            ["--pr", "196", *common],
+            ["--pr", "196", "--commit", COMMIT, "--session-id", "a", "--turn-id", "b", "--text-sha256", "c", *common],
+            common,
+        ):
+            with self.subTest(argv=argv), \
+                 patch("sys.argv", ["openclaw_rule_approval.py", *argv]), \
+                 redirect_stderr(io.StringIO()):
+                self.assertEqual(approval.main(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
