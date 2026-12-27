@@ -56,6 +56,18 @@ class DoorTests(unittest.TestCase):
     def test_notification_gets_no_reply(self):
         self.assertIsNone(self.door.handle_rpc({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
+    @mock.patch.object(server.os, "name", "nt")
+    @mock.patch.object(server.subprocess, "NORMAL_PRIORITY_CLASS", 0x20, create=True)
+    def test_only_dot_commands_request_normal_priority(self):
+        for mode in ("dot", "owner"):
+            with self.subTest(mode=mode), mock.patch.object(self.door, "mode", mode), mock.patch.object(
+                server.subprocess, "Popen", side_effect=OSError("test launch")
+            ) as launch:
+                with self.assertRaises(server.ToolError):
+                    self.door._run_now("echo test", None, 5)
+                expected = server.subprocess.NORMAL_PRIORITY_CLASS if mode == "dot" else None
+                self.assertEqual(launch.call_args.kwargs.get("creationflags"), expected)
+
     @unittest.skipUnless(POSIX, "uses /bin/sh")
     def test_run_command_runs(self):
         res = self.call("run_command", {"command": "echo hello"})
@@ -65,7 +77,8 @@ class DoorTests(unittest.TestCase):
 
     def test_timeout_is_not_success_and_never_waits_unbounded_for_inherited_pipes(self):
         proc = mock.Mock(pid=4242)
-        timeout = server.subprocess.TimeoutExpired("synthetic", 1, output=b"private partial output")
+        proc.stdout.encoding = "utf-8"
+        timeout = server.subprocess.TimeoutExpired("synthetic", 1, output=b"partial output")
         proc.communicate.side_effect = [timeout, timeout]
         with mock.patch.object(server, "_proc_start_token", return_value="test"), \
              mock.patch.object(server, "_kill_tree") as kill, \
@@ -74,7 +87,7 @@ class DoorTests(unittest.TestCase):
             res = self.call("run_command", {"command": "echo hello", "timeout_seconds": 1})
         self.assertTrue(res["isError"])
         self.assertIn("timed out after 1 s", res["content"][0]["text"])
-        self.assertNotIn("private partial output", str(res))
+        self.assertIn("Check the outcome before retrying.\npartial output", res["content"][0]["text"])
         self.assertEqual(launch.call_args.kwargs["stdin"], server.subprocess.DEVNULL)
         self.assertEqual(launch.call_count, 1)
         kill.assert_called_once_with(proc)
@@ -117,6 +130,60 @@ class DoorTests(unittest.TestCase):
         with mock.patch.object(server, "main", return_value=2):
             server._run_logged(["--state-dir", str(other), "--state-dir", str(self.state)])
         self.assertFalse((other / "startup-error.log").exists())
+
+    def test_timeout_does_not_wait_forever_for_inherited_pipes(self):
+        for held in (False, True):
+            with self.subTest(held=held), mock.patch.object(server.subprocess, "Popen") as spawn, \
+                    mock.patch.object(server, "_proc_start_token", return_value=None), \
+                    mock.patch.object(server, "_kill_tree") as kill, mock.patch.object(self.door, "audit") as audit:
+                proc = spawn.return_value
+                proc.pid = 123
+                proc.stdout.encoding = "utf-8"
+                expired = server.subprocess.TimeoutExpired
+                proc.communicate.side_effect = [
+                    expired("test", 5),
+                    expired("test", 2, output=b"partial") if held else ("partial", "stderr"),
+                ]
+                with self.assertRaises(server.CommandTimedOut) as raised:
+                    self.door._run_now("test", None, 5)
+                self.assertEqual(str(raised.exception),
+                                 "timed out after 5 s. Check the outcome before retrying.\npartial")
+                self.assertEqual(proc.communicate.call_args_list, [mock.call(timeout=5), mock.call(timeout=2)])
+                kill.assert_called_once_with(proc)
+                audit.assert_not_called()  # call() records the timeout outcome once
+                self.assertNotIn(proc.pid, self.door._children)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows subprocess pipe readers")
+    def test_timeout_keeps_finished_stdout_when_only_stderr_is_held(self):
+        # Keep a writer in this process to model an inherited stderr handle.
+        # The child exits normally before the timeout, so no real tree is killed.
+        reader, writer = os.pipe()
+        held = os.fdopen(reader, "r", encoding="utf-8")
+        self.addCleanup(held.close)
+        handle = os.fdopen(writer, "wb")
+        self.addCleanup(handle.close)
+        proc = server.subprocess.Popen(
+            [sys.executable, "-c", "print('already captured')"],
+            stdout=server.subprocess.PIPE, stderr=handle, text=True,
+        )
+        proc.wait(timeout=60)
+        proc.stderr = held
+        guard = threading.Timer(15, handle.close)
+        guard.start()
+        try:
+            with mock.patch.object(server.subprocess, "Popen", return_value=proc), \
+                    mock.patch.object(server, "_proc_start_token", return_value=None), \
+                    mock.patch.object(server, "_kill_tree"):
+                with self.assertRaises(server.CommandTimedOut) as raised:
+                    self.door._run_now("test", None, 1)
+            self.assertFalse(handle.closed, "output read waited for the held pipe")
+            self.assertEqual(str(raised.exception),
+                             "timed out after 1 s. Check the outcome before retrying.\nalready captured\n")
+        finally:
+            guard.cancel()
+            guard.join()
+            handle.close()
+            proc.communicate(timeout=10)
 
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})

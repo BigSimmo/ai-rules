@@ -72,22 +72,21 @@ Entries: 58 total (47 active, 11 superseded/retired). Ledger SHA-256 prefix: `bf
 
 ## Client Rollout Summary
 
-- Checked UTC: 2026-12-02T14:33:39+00:00 | Core SHA-256: `7c04ac594f7c` | Freshness: drift-owner-action-required
+- Checked UTC: 2026-12-27T08:50:37+00:00 | Core SHA-256: `8731f49d81d6` | Freshness: drift-owner-action-required
 
 | Agent / Surface | Delivered | Fresh-Session Loading | Evidence |
 | --- | --- | --- | --- |
 | Claude Code (Windows) | Matches core | Unverified | Managed file check |
-| Codex (Windows) | Matches core | Unverified | Managed file check |
-| Gemini / Antigravity (Windows) | Matches core | Unverified | Managed file check |
-| Copilot (Windows) | Matches core | Unverified | Managed file check |
-| Grok CLI (Windows) | Matches core | Unverified | Managed file check |
-| Hermes Local | Matches core | Unverified | Managed file check |
+| Codex (Windows) | Differs | Unverified | Managed file check |
+| Gemini / Antigravity (Windows) | Differs | Unverified | Managed file check |
+| Copilot (Windows) | Differs | Unverified | Managed file check |
+| Grok CLI (Windows) | Differs | Unverified | Managed file check |
+| Hermes Local | Differs | Unverified | Managed file check |
 | Hermes Cloud | Differs | Unverified | Reported core differs at scan time |
-| OpenClaw Cloud | Differs | Unverified | OpenClaw gateway reports 03590e0f, expected 7c04ac59 |
+| OpenClaw Cloud | Differs | Unverified | OpenClaw gateway reports a88783b7, expected 8731f49d |
 | OpenClaw Local | Unknown | Unverified | Needs its own supported receipt |
 | Codex Cloud / Dots | Unknown | Unverified | Needs its own supported receipt |
 | Claude hosted | Unknown | Unverified | Needs its own supported receipt |
 | Grok Bot | Unknown | Unverified | Needs its own supported receipt |
 | Notion custom agents | Unknown | Unverified | Needs its own supported receipt |
 | ChatGPT / Gemini web | Unknown | Unverified | Needs its own supported receipt |
-| Cursor GUI | Unknown | Unverified | Needs its own supported receipt |

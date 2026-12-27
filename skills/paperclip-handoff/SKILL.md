@@ -117,11 +117,11 @@ requests, so use it for previews only. After approval and guarded sync, send
 work items through the authorized Paperclip route only when private visibility
 can be set and read back. If that route is unavailable and no work item was
 delivered, use the private fallback in the [rollout
-procedure](../../README.md#publish-an-approved-rule-change-to-agents).
+procedure](https://github.com/BigSimmo/ai-rules/blob/main/README.md#publish-an-approved-rule-change-to-agents) ("Publish an approved rule change to agents").
 
 ## 4. Strict Boundaries & Privacy
 
 - **No UMRN/MRN with a patient name in Paperclip:** WA Health mailbox subjects, senders and body text may go into Paperclip issues, comments, or documents (Josh, 10 Dec 2026). A UMRN or MRN on its own may be written to Paperclip. A UMRN or MRN together with a patient name may not. The guard refuses a UMRN/MRN near a likely patient name, but pattern matching can miss unusual names, so leave out the patient name yourself whenever you include a UMRN/MRN.
 - **Zero secrets:** never include API keys, Paperclip agent keys, authorization headers, or passwords in any Paperclip field.
 - **Project isolation:** keep `PsychSift`, `Ward Flow` (synthetic data only; never touch PsychSift Supabase or Railway), and `Caring Contacts` strictly separate.
-- **Authority and hard lines:** Follow the [Agent contract](../../AGENT-CONTRACT.md#rules) for reviewed merges, deployments and production changes. Keep the existing hard lines for protected deletion, spending, clinical sign-off and email. Never push directly to the main branch or force-push a shared branch.
+- **Authority and hard lines:** Follow the [Agent contract](https://github.com/BigSimmo/ai-rules/blob/main/AGENT-CONTRACT.md#rules) for reviewed merges, deployments and production changes. Keep the existing hard lines for protected deletion, spending, clinical sign-off and email. Never push directly to the main branch or force-push a shared branch.

@@ -1102,6 +1102,9 @@ class Door:
     def _run_now(self, command: str, cwd: str | None, timeout: int) -> str:
         started = time.monotonic()
         popen_kw = {"start_new_session": True} if os.name == "posix" else {}
+        if os.name == "nt" and self.mode == "dot":
+            # A scheduled listener can run BelowNormal and starve PowerShell during startup.
+            popen_kw["creationflags"] = subprocess.NORMAL_PRIORITY_CLASS
         try:
             proc = subprocess.Popen(
                 self.shell + [command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -1120,13 +1123,24 @@ class Door:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_tree(proc)
-                # A descendant can retain the pipe handles even after the shell exits.
+                # An escaped descendant can keep a pipe open after the shell exits.
+                stdout = ""
                 try:
-                    proc.communicate(timeout=2)
-                except (subprocess.TimeoutExpired, UnicodeError, OSError):
+                    stdout, _ = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired as exc:
+                    # CPython on Windows leaves TimeoutExpired.stdout empty even
+                    # when the stdout reader finished and only stderr is held.
+                    # Its reader appends one complete string. Never read the pipe
+                    # concurrently or wait for the other reader here.
+                    captured = getattr(proc, "_stdout_buff", None)
+                    stdout = exc.stdout or (captured[0] if isinstance(captured, list) and captured else "")
+                    if isinstance(stdout, bytes):
+                        stdout = stdout.decode(proc.stdout.encoding or "utf-8", errors="replace")
+                except (UnicodeError, OSError):
                     pass
+                # The process was started, so report an error and never retry automatically.
                 raise CommandTimedOut(
-                    f"timed out after {timeout} s. Check the outcome before retrying."
+                    f"timed out after {timeout} s. Check the outcome before retrying.\n{stdout or ''}"
                 ) from None
         finally:
             with self._lock:
