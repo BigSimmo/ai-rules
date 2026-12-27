@@ -199,6 +199,18 @@ class T(unittest.TestCase):
                 adl._norm_unreadable(str(Path(self.tmp.name)).replace("\\", "/") + "/locked-root/"),
             }
             self.assertEqual(len(variants), 1, variants)
+            mapped_rules = {
+                adl._norm_unreadable(r"C:\Users\joshs\ai-rules\locked-dir"),
+                adl._norm_unreadable("c:/users/joshs/ai-rules/locked-dir/"),
+                adl._norm_unreadable(str(adl.RULES / "locked-dir")),
+            }
+            self.assertEqual(len(mapped_rules), 1, mapped_rules)
+            mapped_psych = {
+                adl._norm_unreadable(r"D:\Repos\PsychSift\locked-dir"),
+                adl._norm_unreadable("d:/repos/psychsift/locked-dir/"),
+                adl._norm_unreadable("D:/Repos/Database/locked-dir"),
+            }
+            self.assertEqual(len(mapped_psych), 1, mapped_psych)
             self.assertEqual(adl._norm_unreadable(""), "")
             self.assertEqual(adl._norm_unreadable("   "), "")
 
@@ -224,6 +236,24 @@ class T(unittest.TestCase):
             "        root_is_dir = root.is_dir()\n"
         )
         mapper.write_text(mapper_orig.replace("    try:\n        root_is_dir = root.is_dir()\n", mapper_hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
+    def test_unreadable_doc_map_file_stays_explicit_without_crashing(self):
+        locked_file = self.docs / "locked-doc.md"
+        locked_file.write_text("Secret.\n", encoding="utf-8")
+        mapper = self.rules / "doc-map.py"
+        original = mapper.read_text(encoding="utf-8")
+        hook = (
+            "    try:\n"
+            "        if p.name == 'locked-doc.md':\n"
+            "            raise PermissionError(13, 'Access is denied', str(p))\n"
+            "        st = p.stat()\n"
+        )
+        mapper.write_text(original.replace("    try:\n        st = p.stat()\n", hook, 1), encoding="utf-8")
         code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
         self.assertEqual((code, area["state"]), (0, "green"), area)
         self.assertNotIn("did not run", area["line"])

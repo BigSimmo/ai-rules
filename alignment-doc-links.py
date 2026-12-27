@@ -29,7 +29,16 @@ def _norm_unreadable(path_str):
     s = str(path_str or "").strip()
     if not s:
         return ""
-    s = os.path.expandvars(os.path.expanduser(s.replace("\\", "/")))
+    norm = s.replace("\\", "/")
+    for frm, to in (
+        ("C:/Users/joshs/ai-rules", str(RULES)),
+        ("D:/Repos/PsychSift", "D:/Repos/Database"),
+    ):
+        f = frm.rstrip("/")
+        if norm.lower().startswith(f.lower()) and (len(norm) == len(f) or norm[len(f)] == "/"):
+            norm = to.replace("\\", "/") + norm[len(f):]
+            break
+    s = os.path.expandvars(os.path.expanduser(norm))
     s = os.path.normcase(os.path.normpath(s)).replace("\\", "/")
     return s.rstrip("/") or s
 
@@ -103,7 +112,7 @@ def main():
                         for row in csv.DictReader(fh):
                             if "review overdue" in row["problems"]:
                                 overdue.append((row["path"], row["review_by"], row["owner"]))
-                            if row.get("kind") == "UNREADABLE folder":
+                            if row.get("kind") in ("UNREADABLE folder", "UNREADABLE file"):
                                 unreadable_map.add(row["path"])
                             elif "warn-unreadable-path" in row["problems"]:
                                 for part in row["problems"].split("; "):

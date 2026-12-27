@@ -67,13 +67,19 @@ def kind_of(p, owner):
 
 
 def add(p, owner):
-    rp = os.path.realpath(p)
+    try:
+        rp = os.path.realpath(p)
+    except OSError:
+        rp = str(p)
     if rp in real_seen:
         return  # junction alias of a file already listed
     real_seen.add(rp)
     try:
         st = p.stat()
         text = p.read_text(encoding="utf-8", errors="replace")
+    except PermissionError as e:
+        rows.append([str(p), "UNREADABLE file", "", owner, "", "", 0, f"unreadable file: {e}", ""])
+        return
     except OSError:
         return
     if len(text) > 400_000:

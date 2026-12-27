@@ -303,12 +303,18 @@ def scan_skills(roots):
         for f in files:
             if any(part.startswith('.') or part in ('references', 'merged') for part in f.relative_to(r).parts[:-1]):
                 continue
-            rp = os.path.realpath(f)
+            try:
+                rp = os.path.realpath(f)
+            except OSError:
+                rp = str(f)
             if rp in real_seen:
                 continue  # same file reached through a junction or symlink: one skill, two names
             real_seen.add(rp)
             try:
                 raw = f.read_bytes()
+            except PermissionError as e:
+                problems.append((str(f), 'warn-unreadable-path', str(e)))
+                continue
             except OSError as e:
                 problems.append((str(f), 'unreadable', str(e)))
                 continue
@@ -333,7 +339,7 @@ def scan_skills(roots):
     return problems
 
 
-def collect(paths):
+def collect(paths, unreadable=None):
     docs, real = [], set()
     for p in paths:
         q = Path(p)
@@ -342,13 +348,26 @@ def collect(paths):
         except OSError:
             is_dir = False
         if is_dir:
-            docs += sorted(
-                x for x in q.rglob('*')
-                if x.suffix.lower() in ('.md', '.txt')
-                and '.git' not in x.parts
-                and 'node_modules' not in x.parts
-                and _check_path_state(x, file_only=True) in ('exists', 'unreadable')
-            )
+            found = []
+
+            def _on_walk_error(err, _q=q):
+                if unreadable is not None and isinstance(err, PermissionError):
+                    bad = str(getattr(err, 'filename', None) or _q)
+                    unreadable.append((bad, str(err)))
+
+            for dp, dn, fn in os.walk(q, onerror=_on_walk_error):
+                dn[:] = [d for d in dn if d not in ('.git', 'node_modules')]
+                dpath = Path(dp)
+                for name in fn:
+                    x = dpath / name
+                    if (
+                        x.suffix.lower() in ('.md', '.txt')
+                        and '.git' not in x.parts
+                        and 'node_modules' not in x.parts
+                        and _check_path_state(x, file_only=True) in ('exists', 'unreadable')
+                    ):
+                        found.append(x)
+            docs += sorted(found)
         else:
             docs.append(q)  # missing/unreadable targets are reported by scan()
     out = []
@@ -408,16 +427,25 @@ def main(argv=None):
         ap.print_usage(sys.stderr)
         return 2
     paths = [apply_maps(p) for p in paths]
+    unreadable_targets = []
     if a.checkout_links:
         checkout = Path(RULES_CHECKOUT).resolve()
         checkout_paths = []
         for p in paths:
             target = Path(p)
-            if (os.name != 'nt' and re.match(r'^[A-Za-z]:[\\/]', p)) or not target.expanduser().resolve().is_relative_to(checkout):
+            if os.name != 'nt' and re.match(r'^[A-Za-z]:[\\/]', p):
+                print(f'warn-outside-checkout: skipped scan target {p}', file=sys.stderr)
+                continue
+            try:
+                resolved = target.expanduser().resolve()
+            except PermissionError as e:
+                unreadable_targets.append((str(target), str(e)))
+                continue
+            if not resolved.is_relative_to(checkout):
                 print(f'warn-outside-checkout: skipped scan target {p}', file=sys.stderr)
             else:
-                checkout_paths.append(str(target.expanduser().resolve()))
-        if not checkout_paths:
+                checkout_paths.append(str(resolved))
+        if not checkout_paths and not unreadable_targets:
             print('no checkout scan targets', file=sys.stderr)
             return 2
         paths = checkout_paths
@@ -447,12 +475,18 @@ def main(argv=None):
             print(f'cannot read --stale file: {e}', file=sys.stderr)
             return 2
     results = []
-    for d in collect(paths):
+    walk_unreadable = []
+    for bad, ctx in unreadable_targets:
+        if bad in allow or f'{Path(bad).name}::{bad}' in allow:
+            continue
+        results.append({'doc': bad, 'line': 0, 'kind': 'warn-unreadable-path', 'ref': bad, 'context': ctx})
+    for d in collect(paths, unreadable=walk_unreadable):
         if a.checkout_links:
             try:
                 resolved_d = d.resolve()
             except PermissionError as e:
-                results.append({'doc': str(d), 'line': 0, 'kind': 'warn-unreadable-path', 'ref': str(d), 'context': str(e)})
+                if str(d) not in allow and f'{d.name}::{d}' not in allow:
+                    results.append({'doc': str(d), 'line': 0, 'kind': 'warn-unreadable-path', 'ref': str(d), 'context': str(e)})
                 continue
             if not resolved_d.is_relative_to(checkout):
                 print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
@@ -464,6 +498,10 @@ def main(argv=None):
             if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})
+    for bad, ctx in walk_unreadable:
+        if bad in allow or f'{Path(bad).name}::{bad}' in allow:
+            continue
+        results.append({'doc': bad, 'line': 0, 'kind': 'warn-unreadable-path', 'ref': bad, 'context': ctx})
     if a.json:
         print(json.dumps(results, indent=2))
     else:
