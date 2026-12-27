@@ -307,7 +307,6 @@ try {
     $exitCode = 0
   } else {
 $refreshes = @{}
-if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
 if (-not $state.ContainsKey('alerted')) { $state['alerted'] = @{} } else { $state['alerted'] = ConvertTo-Table $state['alerted'] }
@@ -325,6 +324,29 @@ function Send-ControlAlert([string]$what) {
   if (-not $liveRoot -and $NoNotification) { return }
   if (Test-Path -LiteralPath $n) { try { & $n (Format-TripText 'AMBER' $what 'nothing; for information. Set ESTOP if this was not expected.') | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
 }
+
+function Restore-MissingGuardList([string]$gl) {
+  try {
+    if ($isControl -or $ReportOnly -or ($state['pausedUntil'] -and [datetime]$state['pausedUntil'] -gt (Get-Date))) {
+      throw 'Recovery disabled for this run'
+    }
+    $expected = $baseline[$gl].File
+    if (-not $expected) { throw 'Missing approved guard-list fingerprint' }
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $goodDir (Get-SafeName $gl)))
+    if ((Get-Sha $bytes) -ne $expected) { throw 'Guard-list backup does not match approval' }
+    # Publish precisely the bytes checked above. Never replace a concurrently recreated list.
+    $tmp = "$gl.$([guid]::NewGuid()).tmp"
+    try {
+      [IO.File]::WriteAllBytes($tmp, $bytes)
+      [IO.File]::Move($tmp, $gl)
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+  } catch {
+    [void](Send-TripAlert 'RED' 'guards.json is missing.' 'The scan cannot proceed.' 'Check the approved backup and run state.' -Key "$gl|missing-blocked")
+    throw
+  }
+  [void](Send-TripAlert 'RED' 'guards.json was missing.' 'Restored the approved guard list before scanning.' 'Investigate the removal.' -Key "$gl|missing-restored")
+}
+if (-not (Test-Path -LiteralPath $guardsFile)) { Restore-MissingGuardList ([IO.Path]::GetFullPath($guardsFile)) }
 
 # Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
 # edit (for example one that deletes entries, its own included) is restored first, then the list is read.

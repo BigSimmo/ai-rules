@@ -52,6 +52,12 @@ class HealthContract(unittest.TestCase):
         no_exec = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': True, 'local_execution': False}))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: ok), (True, True))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (True, False))
+        no_exec.returncode = 1
+        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (True, False))
+        no_exec.returncode = 2
+        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (False, False))
+        ok.returncode = 1
+        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: ok), (False, False))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: subprocess.CompletedProcess([], 1, stdout='')), (False, False))
 
     def test_real_execution_is_required_even_when_relay_and_phone_are_green(self):

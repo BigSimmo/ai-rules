@@ -14,6 +14,7 @@ END = b'<!-- END:shared-cloud-working-rules -->'
 PROJECT_BEGIN = b'<!-- BEGIN:project-context-and-memory -->'
 PROJECT_END = b'<!-- END:project-context-and-memory -->'
 CONTEXT_OUTPUT = 'public/shared-context-and-memory.md'
+ROOT_BUDGET = 24_000
 POINTER_MAX_BYTES = 1024
 POINTER_REQUIRED_TOKENS = (b'ai-rules', b'core.md')
 
@@ -106,6 +107,8 @@ def collect_targets(manifest, core, memory, *, read=lambda p: p.read_bytes(), al
                 if not body.strip():
                     raise ValueError(f'empty managed section: {target}')
                 wanted = b''.join(lines[:starts[0]+1]) + normal(source) + b'\n' + b''.join(lines[ends[0]:])
+                if len(wanted) > ROOT_BUDGET:
+                    raise ValueError(f'repository root exceeds {ROOT_BUDGET} bytes: {target}')
             else:
                 body, addendum = memory_parts(old)
                 projection = manifest.get('public_projection', {})

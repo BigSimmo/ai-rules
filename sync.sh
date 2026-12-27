@@ -16,8 +16,8 @@
 #
 # Each target holds the shared text between a BEGIN and an END marker line. Everything outside the
 # markers belongs to that tool (its own notes, Ward Flow rules, saved memories) and is never touched.
-# A target missing either marker is reported and skipped rather than guessed at. Exit 1 means at
-# least one copy differs (with --check) or is missing its markers.
+# If a required target has invalid or missing markers, planning fails before any sync changes.
+# Exit 1 reports drift, a conflict or a failed check or sync.
 set -uo pipefail
 # Git Bash launched from PowerShell may lack coreutils on PATH.
 export PATH="/usr/bin:/bin:$PATH"
@@ -30,6 +30,10 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 py_dir="$dir"
 if command -v cygpath >/dev/null 2>&1; then
   py_dir="$(cygpath -m "$dir")"
+  if [[ "${OSTYPE:-}" == msys* && "${HOME:-}" == /* ]]; then
+    native_home="$(cygpath -m "$HOME")" || exit 1
+    export HOME="$native_home"
+  fi
 fi
 mode="sync"
 scope="all"

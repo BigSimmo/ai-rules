@@ -18,6 +18,28 @@ class CheckReports(unittest.TestCase):
         rendered = marker('josh-rules-core', 'core.md') + b'\n' + body + b'\n<!-- END:josh-rules-core -->\n'
         self.assertEqual(budget['block_size']('josh-rules-core', 'core.md'), len(rendered))
 
+    def test_repository_root_counts_unmanaged_text_and_markers(self):
+        from repository_rule_targets import BEGIN, END, ROOT_BUDGET, collect_targets
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            source = b"See ai-rules/core.md."
+            managed = b"\n".join((BEGIN, source, END, b""))
+            prefix = b"x" * (ROOT_BUDGET - len(managed) - 2) + b"\n"
+            (repo / 'docs/agents').mkdir(parents=True)
+            context = b"Shared context.\n"
+            (repo / 'docs/agents/shared-context-and-memory.md').write_bytes(context)
+            root = repo / 'AGENTS.md'
+            manifest = {'repository_targets': [{'path': str(repo), 'required': True}]}
+
+            root.write_bytes(prefix + managed + b"x")
+            plans, _ = collect_targets(manifest, source, context, allowed=[repo])
+            self.assertEqual(len(plans[0]['wanted']), ROOT_BUDGET)
+
+            root.write_bytes(prefix + managed + b"xx")
+            with self.assertRaisesRegex(ValueError, 'repository root exceeds'):
+                collect_targets(manifest, source, context, allowed=[repo])
+
     def test_generated_header_and_prose(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -54,12 +54,18 @@ def collect_browser_node_health(node_id=BROWSER_NODE, runner=subprocess.run):
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=75,  # lane E 22 Nov: node import + 30 s exec probe
             encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
-        if result.returncode != 0 or len(result.stdout) > 4096:
+        if result.returncode not in (0, 1) or len(result.stdout) > 4096:
             return False, False
         data = json.loads(result.stdout)
         if not isinstance(data, dict):
             return False, False
-        return data.get('browser_node') is True, data.get('local_execution') is True
+        connected, executed = data.get('browser_node'), data.get('local_execution')
+        if type(connected) is not bool or type(executed) is not bool:
+            return False, False
+        # Exit 1 is the probe's diagnostic result for a failed check.
+        if result.returncode == 1 and executed:
+            return False, False
+        return connected, executed
     except Exception:
         return False, False
 
