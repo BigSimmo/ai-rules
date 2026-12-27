@@ -698,7 +698,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward-provider-read-adapter.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "57706e0405ac8727bce4d47af3d65b385133373873ad45f970af28cebc43575b"
+      "sha256": "8c4de335da658c3dea69f278b2664d17e55cee79e0a49a5a1139a33b5e4afd54"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward_provider_reads.py",
@@ -738,12 +738,12 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\native-memory-hook.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "9f2cc212de8eae2f70510f838312f3d4ff22943c660add51ef3fe531f88d9ff1"
+      "sha256": "25798a3f018f7f9c34bbef3a753ce9c7fbd8062dd8771f157d24a437dbfade7c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-native-provider-route.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "ee459f7d4d9d01b9173531c995da4e375b62cc2d3fcd970d4b1253f887084699"
+      "sha256": "de874eefcb57837ba6244d7ffa158ebc27ad043bb3a9d624e18a3557025a297d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\README.md",
@@ -1507,23 +1507,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-27T10:02:27Z",
-    "reviewed": "Register exact reviewed and delivered ai-rules #904 and #909 hashes; private core review carried forward from #904. Verified approved public outputs are byte-identical, 27 Dec 2026.",
+    "utc": "2026-12-27T11:01:39Z",
+    "reviewed": "PR #906 fail-closed native memory hook and bounded approval-store read; fix-author review by Claude (air-906) 27 Dec 2026, independent review required before merge",
     "recorded_changes": [
-      "source_master.sha256: 04b64e8a191b -> a2a0beb77725",
-      "source_master.core_sha256: a88783b78028 -> 8731f49d81d6",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 04b64e8a191b -> a2a0beb77725",
-      "C:\\Users\\joshs\\ai-rules\\core.md: a88783b78028 -> 8731f49d81d6",
-      "C:\\Users\\joshs\\ai-rules\\sync.sh: 2b9c8760a9e5 -> f496084b297b",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: e459576fd669 -> e54231765c9f",
-      "C:/Users/joshs/ai-rules/curated-supermemory-saving.md: bd26a08bb8ec -> 0cd00db571df",
-      "C:/Users/joshs/ai-rules/sync-contract.json: e0a6e3920016 -> 95022259cee5",
-      "C:/Users/joshs/ai-rules/test-sync-delivery.py: c255f410d491 -> a4d1d8f74dfb",
-      "C:/Users/joshs/ai-rules/core-facts.md: be190da5e642 -> 3e9eb3263122",
-      "C:/Users/joshs/ai-rules/codex-subagent-rule.md: fe0fa12cd262 -> 5040d4aadbbe",
-      "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md: e0fae4001acb -> 79403021cd47",
-      "C:/Users/joshs/ai-rules/hermes-profile.md: 9c4b71153913 -> 6ba7fdf22e87",
-      "public_projection.reviewed_private_sections: {'core': '71 -> {'core': '85"
+      "C:\\Users\\joshs\\ai-rules\\ward-provider-read-adapter.mjs: 57706e0405ac -> 8c4de335da65",
+      "C:\\Users\\joshs\\ai-rules\\native-memory-hook.py: 9f2cc212de8e -> 25798a3f018f",
+      "C:\\Users\\joshs\\ai-rules\\test-native-provider-route.mjs: ee459f7d4d9d -> de874eefcb57"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
