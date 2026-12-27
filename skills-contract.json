@@ -737,6 +737,30 @@
         "9832556e130eff95cc068d0ff0df6732f7fbe76850b4330d75eff57da58b14b3",
         "f78b96a6d1ef994c27f7ec53445e0fd7e4e5a9c6082a58353f2271ead57e81fb"
       ]
+    },
+    {
+      "name": "vault-rule",
+      "source": "skills/hermes/security/vault-rule/SKILL.md",
+      "targets": [
+        ".claude/skills/vault-rule/SKILL.md",
+        ".agents/skills/vault-rule/SKILL.md",
+        ".grok/skills/vault-rule/SKILL.md",
+        ".gemini/config/skills/vault-rule/SKILL.md"
+      ]
+    },
+    {
+      "name": "browser-fallback",
+      "source": "skills/hermes/web/browser-fallback/SKILL.md",
+      "targets": [
+        ".gemini/config/skills/browser-fallback/SKILL.md"
+      ]
+    },
+    {
+      "name": "prompt-library",
+      "source": "skills/prompt-library/SKILL.md",
+      "targets": [
+        ".gemini/config/skills/prompt-library/SKILL.md"
+      ]
     }
   ]
 }

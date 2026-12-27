@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -106,6 +107,9 @@ class FakeGitHubClient(pr_engine.GitHubClient):
             return {"login": "BigSimmo", "id": 123456, "name": "Josh", "email": None}
         raise AssertionError(f"Unhandled REST call: {method} {path}")
 
+    def failed_job_log(self, owner, repo, run_id, job_id):
+        return self.rest("GET", f"/repos/{owner}/{repo}/actions/jobs/{job_id}/logs", raw_text=True)
+
     def rerun_failed_jobs(self, owner: str, repo: str, run_id: int):
         self.rerun_calls.append((owner, repo, run_id))
         return {"run_id": run_id, "method": self._mode, "status": "requested"}
@@ -127,6 +131,91 @@ class FakeGitHubClient(pr_engine.GitHubClient):
 
 
 class AuthAndRedactionTests(unittest.TestCase):
+    def test_diagnose_probes_exact_pr_with_configured_cli(self):
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, "42\n", ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={}, runner=runner)
+
+        self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "gh")
+        self.assertEqual(client.mode, "gh")
+        runner.assert_called_once_with(
+            ["guarded-gh", "api", "-X", "GET", "/repos/BigSimmo/ai-rules/pulls/42", "--jq", ".number"],
+            env={}, timeout=45, input_text=None,
+        )
+
+    def test_diagnose_fails_closed_when_pr_access_is_unverified(self):
+        outcomes = (
+            pr_engine.ExecResult(1, "42", "denied"),
+            pr_engine.ExecResult(0, "43", ""),
+            pr_engine.ExecResult(4, "", "gh-agent: denied; To get started with GitHub CLI, please run: gh auth login"),
+            subprocess.TimeoutExpired("guarded-gh", 45),
+            PermissionError(errno.EACCES, "denied"),
+        )
+        for outcome in outcomes:
+            with self.subTest(outcome=outcome):
+                runner = mock.Mock(side_effect=[outcome])
+                http_requester = mock.Mock()
+                client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={}, runner=runner, http_requester=http_requester)
+                with mock.patch.object(client, "_ensure_token_from_env_file") as load_token:
+                    with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                        client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                    load_token.assert_not_called()
+                self.assertIsNone(client._mode)
+                self.assertEqual(runner.call_count, 1)
+                http_requester.assert_not_called()
+
+    def test_diagnose_preserves_explicit_https_when_cli_cannot_launch(self):
+        for error in (FileNotFoundError(errno.ENOENT, "missing"), OSError(errno.ENOEXEC, "bad executable")):
+            with self.subTest(error=error):
+                runner = mock.Mock(side_effect=error)
+                client = pr_engine.GitHubClient(gh_bin="missing-gh", env={"GH_TOKEN": "test"}, runner=runner)
+
+                self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "https")
+                runner.assert_called_once()
+
+    def test_diagnose_preserves_env_file_https_when_native_gh_has_no_session(self):
+        missing_session = pr_engine.ExecResult(4, "", "To get started with GitHub CLI, please run:  gh auth login\n")
+        with tempfile.TemporaryDirectory() as td:
+            env_file = Path(td) / ".env"
+            env_file.write_text("GITHUB_TOKEN=test\n", encoding="utf-8")
+            runner = mock.Mock(return_value=missing_session)
+            client = pr_engine.GitHubClient(gh_bin="gh", env_file=env_file, env={}, runner=runner)
+
+            self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "https")
+            runner.assert_called_once()
+
+    def test_diagnose_probes_even_with_a_token_or_cached_backend(self):
+        for environment in ({"GH_TOKEN": "test"}, {"GITHUB_TOKEN": "test"}, {}):
+            with self.subTest(environment=environment):
+                runner = mock.Mock(side_effect=[pr_engine.ExecResult(1, "", "denied"), pr_engine.ExecResult(1, "", "denied")])
+                client = pr_engine.GitHubClient(gh_bin="guarded-gh", env=environment, runner=runner)
+                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                if environment:
+                    self.assertEqual(client.mode, "gh")
+                else:
+                    client._mode = "gh"
+                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 43))
+                self.assertEqual(
+                    [call.args[0][4] for call in runner.call_args_list],
+                    ["/repos/BigSimmo/ai-rules/pulls/42", "/repos/BigSimmo/ai-rules/pulls/43"],
+                )
+
+    def test_diagnose_queries_pass_typed_variables_inline_to_the_guard(self):
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, '{"data": {}}', ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": "test"}, runner=runner)
+        variables = {"owner": "BigSimmo", "name": "ai-rules", "number": 42, "cursor": "abc+/="}
+
+        self.assertEqual(client.graphql(pr_engine.PR_FILES_PAGE_QUERY, variables), {"data": {}})
+        runner.assert_called_once_with(
+            ["guarded-gh", "api", "graphql", "-f", "query=" + " ".join(pr_engine.PR_FILES_PAGE_QUERY.split()),
+             "-f", "owner=BigSimmo", "-f", "name=ai-rules", "-F", "number=42", "-f", "cursor=abc+/="],
+            env={"GH_TOKEN": "test"}, timeout=45, input_text=None,
+        )
+        with self.assertRaisesRegex(pr_engine.PrEngineError, "Unexpected variable"):
+            client.graphql(pr_engine.PR_FILES_PAGE_QUERY, {**variables, "cursor": "unsafe&value"})
+        self.assertEqual(runner.call_count, 1)
+
     def test_prefers_gh_when_authenticated(self):
         calls = []
 
@@ -141,6 +230,27 @@ class AuthAndRedactionTests(unittest.TestCase):
         ident = client.get_user_identity()
         self.assertEqual(ident["email"], "42+BigSimmo@users.noreply.github.com")
         self.assertTrue(any(c[1:3] == ["auth", "status"] for c in calls))
+
+    def test_gh_failed_job_logs_use_the_exact_job_and_strip_terminal_controls(self):
+        secret = "redaction-test-token"
+        raw_log = "job\tstep\t2026-12-27T01:00:00Z \x1b[31mError\x1b[0m\x07: redaction-\x1b[31mtest-token\n"
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, raw_log, ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": secret}, runner=runner)
+
+        log = client.failed_job_log("BigSimmo", "ai-rules", 123, 45)
+        self.assertEqual(pr_engine.clean_log_tail(log), "Error: [REDACTED]")
+        runner.assert_called_once_with(
+            ["guarded-gh", "run", "view", "123", "-R", "BigSimmo/ai-rules", "--job", "45", "--log-failed"],
+            env={"GH_TOKEN": secret}, timeout=45, input_text=None,
+        )
+        with self.assertRaisesRegex(pr_engine.PrEngineError, "Invalid GitHub repository or job identifier"):
+            client.failed_job_log("BigSimmo", "ai-rules&unsafe", 123, 45)
+        self.assertEqual(runner.call_count, 1)
+
+        runner.return_value = pr_engine.ExecResult(1, "", raw_log)
+        with self.assertRaisesRegex(pr_engine.PrEngineError, r"Error: \[REDACTED\]") as error:
+            client.failed_job_log("BigSimmo", "ai-rules", 123, 45)
+        self.assertNotIn(secret, str(error.exception))
 
     def test_falls_back_to_env_file_https_and_never_leaks_token(self):
         secret = "ghp_" + "superSecretTokenValue99887766"
