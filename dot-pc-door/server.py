@@ -399,6 +399,8 @@ MAX_SEARCH_FILE_BYTES = 1024 * 1024
 # profile. (The other protected patterns above are reused as they are.)
 GUARD_PATH_RE = re.compile(
     r"(?i)[\\/](?:hardstops\.[^\\/\s'\"]*|pc-shell-gate\.[^\\/\s'\"]*|rules\.json)(?=$|[\s'\"])"
+    r"|[\\/](?:shared-guard-adapter\.mjs|guard-tripwire\.ps1|(?:global-rules|hard-lines|core|working-rules)\.md)(?=$|[\s'\"])"
+    r"|[\\/](?:admin-broker|dot-pc-door)(?=$|[\\/\s'\"])"
     r"|[\\/]ai-rules[\\/](?:hooks|\.claude|\.githooks)(?:[\\/]|$)"
     r"|[\\/]\.(?:aws|azure|wrangler|cloudflared|agentvault)(?:[\\/]|$)"
     r"|[\\/]appdata[\\/]local[\\/][^\\/]+[\\/]user data(?:[\\/]|$)"

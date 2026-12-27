@@ -189,6 +189,8 @@ class RulesetExceptionTests(unittest.TestCase):
 class OwnerDecisionExceptionTests(unittest.TestCase):
     def test_public_repo_exceptions_cover_only_visibility(self):
         self.assertEqual(set(rg.EXCEPTIONS["ai-rules"]), {"private"})
+        self.assertEqual(set(rg.EXCEPTIONS["agent-estate"]), {"private"})
+        self.assertEqual(set(rg.EXCEPTIONS["edge-platform"]), {"private"})
         self.assertEqual(set(rg.EXCEPTIONS["hermes-agent"]), {"private", "ruleset: scanner not required"})
 
     def test_public_visibility_passes_with_reason(self):
@@ -197,7 +199,7 @@ class OwnerDecisionExceptionTests(unittest.TestCase):
         self.assertIn("lock-down", reason)
 
     def test_other_public_repo_still_fails(self):
-        name, ok, why, reason = rg._apply_check_exception("agent-estate", "private", False, "visibility=public")
+        name, ok, why, reason = rg._apply_check_exception("josh-mcp-gateway", "private", False, "visibility=public")
         self.assertFalse(ok)
         self.assertIsNone(reason)
 

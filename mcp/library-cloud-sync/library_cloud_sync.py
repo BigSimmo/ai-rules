@@ -672,6 +672,14 @@ HARD_OWNER_TOKEN_CEILING = 52_000_000
 # into paid usage, up to the owner ceiling above, instead of stopping at the free 5M. Set the env vars below (or the
 # flags) to a lower number to cap it again; the free allowance is FREE_MONTHLY_TOKENS.
 DEFAULT_TOKEN_CAP = HARD_OWNER_TOKEN_CEILING
+# One-off higher monthly ceilings Josh has approved, by Perth month. The default stays the ordinary ceiling: a run must
+# ask for more with --monthly-token-cap, and in any other month the ordinary ceiling applies. --max-tokens is unchanged.
+# 2026-12: re-sending the library with its section headings. 90M in all is about US$63.75 for the month.
+ONE_OFF_MONTHLY_CEILINGS = {"2026-12": 90_000_000}
+
+
+def monthly_ceiling(now: dt.datetime | None = None) -> int:
+    return ONE_OFF_MONTHLY_CEILINGS.get(perth_month(now), HARD_OWNER_TOKEN_CEILING)
 
 
 def env_token_cap(var: str, default: int = DEFAULT_TOKEN_CAP) -> int:
@@ -891,7 +899,87 @@ def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[st
 
 
 def section_order(parent_id: Any) -> str:
-    return re.sub(r"(__parent_|__table_(?:table_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
+    return re.sub(r"(__parent_|__table_(?:table_)?|__rescue_|__fig_(?:fig_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
+
+
+def in_page_order(sections: list[tuple], opens: dict[str, int]) -> list[tuple]:
+    """One document's sections, each (parent id, ...), as a reader meets them. The library stores tables, figures and AI page
+    readings after all the prose, so each goes back to its page, after the prose that starts there. `opens` is the first page
+    of each. Prose with no known page stays after the section before it; anything else with none goes last."""
+    placed, page = [], 0
+    for n, s in enumerate(sorted(sections, key=lambda s: section_order(s[0]))):
+        prose = "__parent_" in str(s[0])
+        at = opens.get(s[0], page if prose else 10**9)
+        page = at if prose else page
+        placed.append((at, not prose, n, s))
+    return [s for *_, s in sorted(placed, key=lambda x: x[:3])]
+
+
+def table_name(path: Any, page: int | None) -> str:
+    """A heading for a table the library names only by its file, or by one word. Without one, a dosing table that falls after
+    "Contraindications" would read as part of it."""
+    def name(m: re.Match[str]) -> str:
+        where = f"Table on page {page}" if page else "Table"
+        return where if re.fullmatch(r"(?:table)?_?\d+", m[1], re.I) else f"{where}: {m[1]}"
+    return re.sub(r"\bTable: (\w+)$", name, str(path or ""))
+
+
+# A list under one of these reads as its opposite when the heading is lost.
+WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bnever\b|\bavoid|\bmust not\b|\bshould not\b|\bnot (?:be|to|for|recommended|suitable)\b|"
+                             r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
+# An AI reading of a whole page. The library hides the wrong ones by page, so every passage of one must say its page.
+PAGE_READING = re.compile(r"\bVisual OCR Rescue p\.\s?\d+|\bPage \d+ Visual OCR Rescue\b", re.I)
+# In a heading: a number that starts one of its own ("10.2 Cessation", "3. aspirin", "1st line"), and one that is a limit whatever follows it.
+OWN_NUMBER = re.compile(r"\d+(?:\.\d+)*[.):]?\s+[A-Z]|\d+[.):]\s|\d+(?:st|nd|rd|th)\b")
+LIMIT = re.compile(r"\d+(?:\.\d+)?\s*(?:(?:hours?|hrs?|days?|weeks?|months?|years?|yrs?|min(?:ute)?s?|ms(?:ec)?|sec|m?kg|mg|mcg|ml|mm|cm|mmhg|m?mol/l|units?)"
+                   r"\W*(?:of age\W*|gestation\b.*)?$|with\b)", re.I)
+REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each passage of a long "Do not use" list says so
+
+
+def with_heading(path: Any, text: str, title: str, after_reading: bool = False) -> str:
+    """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
+    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section. So is
+    one that says the section is an AI reading of a page.
+    No heading is added when it is the title or a table's file name, or when the text already opens with it. After an AI
+    reading of a page the text always gets one, or it would seem to belong to that reading and be hidden with it."""
+    if not text.strip():
+        return text
+
+    def plain(value: str) -> str:
+        return re.sub(r"[\W_]+", "", value).casefold()
+
+    parts = [re.sub(r"\s+", " ", p).strip() for p in str(path or "").split(" > ")]
+    # The path is joined with " > ", so "Age > 2 months" comes back in two. Rejoin it, or the limit loses what it limits.
+    # A numbered or ordinal heading ("10.2 Cessation", "1st line") is a heading of its own.
+    for i in range(len(parts) - 1, 0, -1):
+        if (re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and (LIMIT.match(parts[i]) or not OWN_NUMBER.match(parts[i]))
+                and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1]))):
+            parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
+    parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
+    if not parts:
+        name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
+        return f"## [Section: {name}]\n\n{text}" if after_reading else text
+    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p)] + parts[-1:]
+    heading = " > ".join(dict.fromkeys(shown))
+    # Marked as ours, so the library's own hides and cautions can read the stored text without it.
+    mark = heading.replace("[", "(").replace("]", ")")
+    warns = bool(WARNING_HEADING.search(heading) or PAGE_READING.search(heading))
+    opens = not after_reading and not PAGE_READING.search(heading) and plain(text[:len(heading) * 3 + 40]).startswith(plain(heading))
+    if warns and len(text) > REPEAT_HEADING_EVERY:
+        out, since = [], 0
+        for n, block in enumerate(text.split("\n\n")):
+            for m, line in enumerate(block.split("\n")):
+                # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
+                fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
+                if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
+                    out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
+                    since = 0
+                elif n or m:
+                    out.append("\n" if m else "\n\n")
+                out.append(line)
+                since += len(line) + 1
+        text = "".join(out)
+    return text if opens else f"## [Section: {mark}]\n\n{text}"
 
 
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
@@ -922,6 +1010,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         d_title = _pick(dcols, ["title", "doc_title", "display_title", "name", "filename", "source_file"])
         p_doc = _pick(pcols, ["doc_id", "document_id"])
         p_text = _pick(pcols, ["parent_section_text", "text"])
+        # Set per source. Switching it on changes nearly every document, so the next full run re-sends the library.
+        p_path = _pick(pcols, ["section_path"]) if src.get("section_headings") is True else None
+        if src.get("section_headings") is True and not p_path:
+            raise FailClosed("section_headings is on, but parent_sections has no section_path column")
         p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
         if not (d_id and p_doc and p_text):
             raise FailClosed(
@@ -956,6 +1048,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 if prev_entries:
                     buckets_h, phis_h = labels.get(did, (set(), []))
                     has_b3_h = _has_bucket_3(buckets_h)
+                    buckets_h, _ = resolve_label_conflict(buckets_h)
                     rec_h: dict[str, Any] = {"buckets": sorted(buckets_h), "phi_flags": list(phis_h), "doc_id": did}
                     def check_h(rte: Any, gr: bool) -> tuple[bool, str]:
                         ok_, why_ = may_publish(rec_h, rte, gr, approvals)
@@ -992,7 +1085,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 return False
             buckets, phis = labels.get(did, (set(), []))
             has_b3 = _has_bucket_3(buckets)
-            # Pass original labels (never collapsed) so conflicting B1+B2 documents are refused as ambiguous.
+            # Public in one list and health-service in another: treated as health-service, so it never reaches a public route.
+            # With BUCKET_3, a blank or an unknown label nothing is resolved and may_publish() refuses it.
+            buckets, conflicted = resolve_label_conflict(buckets)
+            report.label_conflicts_resolved += conflicted
             record = {"buckets": sorted(buckets), "phi_flags": list(phis), "doc_id": did}
             def check(rte: Any, gr: bool) -> tuple[bool, str]:
                 ok_, why_ = may_publish(record, rte, gr, approvals)
@@ -1017,12 +1113,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 else:
                     if prev_entries:
                         report.label_changes_detected += 1
-                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public":
+                    if why == "catalogue_bucket_not_allowed:BUCKET_2" and route == "public" and not conflicted:
                         report.held_origins.add(did)  # only the new tier tightening: held unless --allow-label-deletes
                     elif why.startswith("catalogue_bucket_not_allowed:BUCKET_3") or has_b3:
                         report.refused_origins.add(did)  # explicit B3 (alone or conflicting): removed at once, never held back by a guard
                     else:
-                        report.guarded_origins.add(did)  # ambiguous, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
+                        report.guarded_origins.add(did)  # both public and health-service, missing/non-zero phi_flags, allowed_buckets: removed under the 20% per-root guard
                 return False
             report.admissions[did] = record
             report.label_shas[did] = compute_label_sha(record)
@@ -1031,26 +1127,46 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         # Decide every document first, so a refused one is recorded even if it has no sections left.
         ok_ids = {did for did in sorted(meta) if allowed_doc(did)}
         # Stream one document at a time (the catalogue holds ~250M characters).
-        # Prose sections are named with three digits, so as plain text "parent_1000" sorts between "parent_100" and
-        # "parent_101", and "table_100" between "table_10" and "table_11". A wider number keeps a book of 1,000 or more
-        # sections, or 100 or more tables, in its own order and leaves every smaller document exactly as it was.
+        # Prose sections are named with three digits and tables with two, so as plain text "parent_1000" sorts between
+        # "parent_100" and "parent_101", "table_100" between "table_10" and "table_11", and an AI-read page 10 before page 2.
+        # A wider number keeps them all in the document's own order. With headings on, each also goes to its own page.
         con.create_function("section_order", 1, section_order, deterministic=True)
         by = f"section_order({p_order})" if p_order == "parent_id" else p_order or "rowid"
-        order = f"{p_doc}, {by}"
-        cur_id: str | None = None
-        parts: list[str] = []
+        ccols = cols("chunks_meta") if p_path and "parent_id" in pcols else []
+        paged = {"doc_id", "parent_id", "page_numbers"} <= set(ccols)
+        if paged:  # one small table instead of a scan for every document
+            con.execute("CREATE TEMP TABLE section_pages (doc_id TEXT, parent_id TEXT, pages TEXT)")
+            con.execute("INSERT INTO section_pages SELECT DISTINCT doc_id, parent_id, page_numbers FROM chunks_meta")
+            con.execute("CREATE INDEX temp.section_pages_doc ON section_pages (doc_id)")
         done: set[str] = set()
-        rows = con.execute(f"SELECT {p_doc}, {p_text} FROM parent_sections ORDER BY {order}")
-        for did, text in itertools.chain(rows, [(None, None)]):
-            did = None if did is None else str(did)
-            if did != cur_id:
-                if cur_id is not None and cur_id in meta:
-                    done.add(cur_id)
-                    if cur_id in ok_ids:
-                        yield cur_id, meta[cur_id], "\n\n".join(parts)
-                cur_id, parts = did, []
-            if did is not None:
-                parts.append(str(text or ""))
+        rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'}, {'parent_id' if paged else 'NULL'} FROM parent_sections ORDER BY {p_doc}, {by}")
+        for did, group in itertools.groupby(rows, key=lambda r: str(r[0])):
+            if did not in meta:
+                continue
+            done.add(did)
+            if did not in ok_ids:
+                continue
+            sections = [(pid, text, path) for _, text, path, pid in group]
+            if paged:
+                opens: dict[str, int] = {}
+                for pid, pages in con.execute("SELECT parent_id, pages FROM section_pages WHERE doc_id = ?", (did,)):
+                    if nums := [int(n) for n in re.findall(r"\d+", str(pages or ""))]:
+                        opens[pid] = min(opens.get(pid, nums[0]), *nums)
+                sections = in_page_order(sections, opens)
+            parts: list[str] = []
+            after_reading = False
+            for pid, text, path in sections:
+                body = str(text or "")
+                if p_path:
+                    if paged and "__table_" in str(pid):
+                        path = table_name(path, opens.get(pid))
+                    part = with_heading(path, body, meta[did], after_reading)
+                    if body.strip():
+                        # A table or figure can now sit between two sections. What follows it says whose it is.
+                        after_reading = bool(PAGE_READING.search(str(path or ""))) or paged and "__parent_" not in str(pid)
+                    body = part
+                parts.append(body)
+            yield did, meta[did], "\n\n".join(parts)
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
@@ -1732,6 +1848,71 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     return uploads, deletes
 
 
+def only_listed(keep: list[Candidate], path: Path) -> list[Candidate]:
+    """The candidates whose catalogue id is in the file. A list that is empty, unreadable or names a document that didn't pass
+    every check stops the run, so a small upload never quietly does less, or more, than its list says."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FailClosed(f"--only-doc-ids can't be read: {type(exc).__name__}") from exc
+    wanted = {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+    if not wanted:
+        raise FailClosed("--only-doc-ids lists no documents")
+    listed = [c for c in keep if c.source == "clinical_library" and c.origin.split("#p")[0] in wanted]
+    missing = len(wanted - {c.origin.split("#p")[0] for c in listed})
+    if missing:
+        raise FailClosed(f"--only-doc-ids: {missing} of {len(wanted)} listed documents aren't ready to send; nothing sent")
+    return listed
+
+
+def _document(origin: Any) -> str:
+    return str(origin or "").split("#p")[0]
+
+
+def replaced_copies(keep: list[Candidate], state: dict[str, Any]) -> list[str]:
+    """Online copies of the listed documents that this run's files don't overwrite: the old title, or a part no longer needed.
+    They hold the old text, so they go once the new copy of that document is up."""
+    ours = [c for c in keep if c.source == "clinical_library"]
+    docs, keys = {_document(c.origin) for c in ours}, {c.key for c in ours}
+    return [k for k, v in state.get("items", {}).items()
+            if v.get("source") == "clinical_library" and _document(v.get("origin")) in docs and k not in keys]
+
+
+def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None, state: dict[str, Any] | None = None) -> None:
+    """Josh, 26 Dec 2026: "never upload until everything is perfected". A clinical document goes up only with the proof written
+    by the whole-library check (finish_check.py, in clinical-rag-mcp), and only word for word as that check read it. Any
+    difference, in one document or in this program, stops the whole run."""
+    ours = [c for c in uploads if c.source == "clinical_library"]
+    if not ours:
+        return
+    if path is None:
+        raise FailClosed("--proven is missing: clinical documents go up only after the whole-library check has passed; nothing sent")
+    try:
+        proof = json.loads(path.read_text(encoding="utf-8-sig"))
+        ready, bodies, made_by, keys = proof["ready"], proof["bodies"], proof["program_sha256"], proof["keys"]
+        left_ok = set(proof["left_online"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise FailClosed(f"--proven can't be read: {type(exc).__name__}; nothing sent") from exc
+    if ready is not True or not isinstance(bodies, dict) or not isinstance(keys, dict):
+        raise FailClosed("--proven doesn't say the library passed; nothing sent")
+    # The checker hashes this file and a closing zero byte.
+    if made_by != hashlib.sha256((program or Path(__file__)).read_bytes() + b"\0").hexdigest():
+        raise FailClosed("--proven was made with another version of this program; run the check again. Nothing sent")
+    changed = sum(1 for c in ours if not c.content_sha or bodies.get(c.origin) != c.content_sha)
+    if changed:
+        raise FailClosed(f"--proven: {changed} of {len(ours)} documents differ from what was checked; run the check again. Nothing sent")
+    # An online copy is overwritten only under the same name. Another name, or another library folder in the settings, would
+    # leave the old text online beside the new.
+    if renamed := sum(1 for c in ours if keys.get(c.origin) != c.key):
+        raise FailClosed(f"--proven: {renamed} of {len(ours)} files have another online name than was checked; is the library folder in the settings the same? Nothing sent")
+    known, roots = {_document(o) for o in bodies}, {c.root_id for c in ours}
+    old = {k: v for k, v in (state or {}).get("items", {}).items() if v.get("source") == "clinical_library"}
+    if elsewhere := sum(1 for v in old.values() if v.get("root_id") not in roots):
+        raise FailClosed(f"--proven: {elsewhere} online copies were sent from another library folder and wouldn't be replaced; nothing sent")
+    if unchecked := sum(1 for k, v in old.items() if _document(v.get("origin")) not in known and k not in left_ok):
+        raise FailClosed(f"--proven: {unchecked} online copies would stay as they are and weren't checked; nothing sent")
+
+
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1,
           route: str | None = None, grant: bool = False, allow_label_deletes: bool = False,
@@ -1811,6 +1992,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
     month_used = month_tokens_used(state, now)
+    monthly_cap = min(monthly_cap, monthly_ceiling(now))  # a run that crosses into a new month loses a one-off ceiling
     if uploads and month_used + report.tokens_to_upload > monthly_cap:
         raise FailClosed(f"Upload (about {report.tokens_to_upload:,} tokens) plus {month_used:,} already used this month (Perth) is over "
                          f"--monthly-token-cap {monthly_cap:,}; nothing sent")
@@ -1877,6 +2059,9 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 for fut in [pool.submit(upload_one, c, tmp) for c in uploads]:
                     fut.result()
+        # An old copy goes only when every file of its document is up, so a failed upload never leaves a gap.
+        failed = {(c.root_id, _document(c.origin)) for c in uploads if items.get(c.key, {}).get("md_sha") != c.md_sha}
+        deletes = [k for k in deletes if (items[k].get("root_id"), _document(items[k].get("origin"))) not in failed]
         for k in guarded + deletes:
             delete_key(k)
     save_state(state_path, state)
@@ -1884,24 +2069,84 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
 
 # --------------------------------------------------------------------------------------------- state + main
 
+def token_months_path(path: Path) -> Path:
+    """A second record of tokens uploaded per month, kept beside the state file. If the state file is lost or reset, the
+    month's count survives here, so the monthly cap still counts what was already sent."""
+    return path.with_name(path.stem + "-tokens-by-month.json")
+
+
+def _valid_months(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(m): v for m, v in value.items() if isinstance(v, int) and not isinstance(v, bool) and v > 0}
+
+
+def _read_token_months(path: Path) -> dict[str, int] | None:
+    """The spare counts. {} when there is no spare file or it is damaged (nothing to keep). None when it exists but
+    can't be read just now (locked, say), so it must not be overwritten."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, UnicodeDecodeError):
+        return {}  # none, or not UTF-8 (a hand edit saved as UTF-16, say): nothing to keep, so it gets rewritten
+    except OSError:
+        return None
+    try:
+        return _valid_months(json.loads(text))
+    except ValueError:
+        return {}
+
+
+def _merge_months(into: dict[str, Any], other: dict[str, int]) -> None:
+    """Keep the larger count for each month: counts only ever grow, so the larger one is the true lower bound."""
+    for month, v in other.items():
+        cur = into.get(month, 0)
+        if not (isinstance(cur, int) and not isinstance(cur, bool)) or v > cur:
+            into[month] = v
+
+
 def load_state(path: Path) -> dict[str, Any]:
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {"items": {}}
+    state = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {"items": {}}
+    saved = _read_token_months(token_months_path(path)) or {}
+    if saved:
+        _merge_months(state.setdefault("tokens_by_month", {}), saved)
+    return state
+
+
+def _replace(tmp: Path, path: Path, tries: int = 10) -> None:
+    for attempt in range(tries):  # Windows: a reader or antivirus holding the file makes os.replace fail briefly
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
-    for attempt in range(10):  # Windows: a reader or antivirus holding the file makes os.replace fail briefly
+    _replace(tmp, path)
+    months = _valid_months(state.get("tokens_by_month"))
+    if not months:
+        return
+    side = token_months_path(path)
+    existing = _read_token_months(side)
+    if existing is None:
+        return  # can't read it now (locked, say): leave it as it is rather than overwrite a higher count
+    side_tmp = side.with_suffix(".tmp")
+    try:
+        merged: dict[str, Any] = dict(existing or {})
+        _merge_months(merged, months)
+        side_tmp.write_text(json.dumps(merged, indent=1, sort_keys=True), encoding="utf-8")
+        _replace(side_tmp, side, tries=1)  # one try: a spare must never hold up an upload
+    except OSError:
+        # The state file above already holds the count; this copy is a spare.
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 9:
-                raise
-            time.sleep(0.5 * (attempt + 1))
+            side_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def write_local_report(state_dir: Path, report: Report) -> Path:
@@ -1963,9 +2208,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
     ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
+    ap.add_argument("--only-doc-ids", type=Path, metavar="FILE",
+                    help="send only the catalogue documents listed in this file, one id a line, and delete nothing; the run stops if an id isn't ready to send")
+    ap.add_argument("--proven", type=Path, metavar="FILE",
+                    help="proven.json from the whole-library check; needed to send any clinical document, and each must match it exactly")
     ap.add_argument("--max-tokens", type=int, default=None, help="cost cap for one run (default the owner ceiling, 52M, so a run may go past the free 5M into paid usage; or env LIBRARY_SYNC_MAX_TOKENS; never above the owner ceiling)")
     ap.add_argument("--monthly-token-cap", type=int, default=None,
-                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it)")
+                    help="cap on tokens uploaded per calendar month, Perth time, counted in the state file (default the owner ceiling, 52M, or env LIBRARY_SYNC_MONTHLY_TOKEN_CAP; never above it, except a one-off month in ONE_OFF_MONTHLY_CEILINGS)")
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
@@ -1975,6 +2224,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         ap.error(f"--workers must be 1 to {MAX_WORKERS}")
+    from_setting = args.monthly_token_cap is None
     try:
         if args.max_tokens is None:
             args.max_tokens = env_token_cap("LIBRARY_SYNC_MAX_TOKENS")
@@ -1983,9 +2233,13 @@ def main(argv: list[str] | None = None) -> int:
     except FailClosed as e:
         print(json.dumps({"ok": False, "fail_closed": str(e)}))
         return 3
-    for flag, val in (("--max-tokens", args.max_tokens), ("--monthly-token-cap", args.monthly_token_cap)):
-        if not 1 <= val <= HARD_OWNER_TOKEN_CEILING:
-            ap.error(f"{flag} must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
+    # The one-off month's higher ceiling has to be asked for on the command line, not left behind in a setting.
+    if from_setting and args.monthly_token_cap > HARD_OWNER_TOKEN_CEILING:
+        ap.error(f"LIBRARY_SYNC_MONTHLY_TOKEN_CAP must be 1 to {HARD_OWNER_TOKEN_CEILING:,} (the owner's hard spend ceiling)")
+    for flag, val, top in (("--max-tokens", args.max_tokens, HARD_OWNER_TOKEN_CEILING),
+                           ("--monthly-token-cap", args.monthly_token_cap, monthly_ceiling())):
+        if not 1 <= val <= top:
+            ap.error(f"{flag} must be 1 to {top:,} (the owner's hard spend ceiling)")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
@@ -2009,11 +2263,16 @@ def main(argv: list[str] | None = None) -> int:
         report.warnings.extend(route_warnings)
         keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit, route=route,
                                  refresh_metadata=args.refresh_metadata)
+        if args.only_doc_ids:
+            keep = only_listed(keep, args.only_doc_ids)
         uploads, deletes = plan(keep, readable, state, report, args.max_tokens)
         month_before = month_tokens_used(state)
-        if args.source or args.limit:
-            deletes = []  # partial runs never delete
-            report.to_delete = 0
+        if args.source or args.limit or args.only_doc_ids:
+            # Partial runs never delete, except the old copies that a proven file replaces.
+            deletes = replaced_copies(keep, state) if args.proven else []
+            report.to_delete = len(deletes)
+        if args.apply or args.proven:  # with a dry run, this says beforehand whether the real run would be allowed
+            check_proven(uploads, args.proven, state=state)
         if args.apply:
             apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
                   route=route, grant=current_grant(config, route),

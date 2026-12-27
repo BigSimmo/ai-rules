@@ -1052,7 +1052,8 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(len(self.documents()), 0)
 
     def test_grok_work_mail_chat_is_never_saved(self):
-        for idx, name in enumerate(('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read')):
+        for idx, name in enumerate(('outlook-local__outlook_read', 'mcp__josh_gateway__mail_read',
+                                    'mcp__josh_gateway__mail_calendar', 'outlook-local__documents_search')):
             with self.subTest(name=name):
                 self.requests.clear()
                 sid = f'{SESSION}-mail-{idx}'

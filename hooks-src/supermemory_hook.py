@@ -2425,10 +2425,18 @@ _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS = re.compile(
     r'|documents_search)\Z',
     re.IGNORECASE,
 )
+# Josh, 26 Dec 2026 ("Yes, close the gaps, keep the rest"): a chat that used the work calendar or searched the letters is
+# not saved automatically either. This is for the automatic save alone; memories saved on purpose are not affected.
+_CALENDAR_OR_LETTERS_TOOL_RE = re.compile(
+    r'(?:outlook_(?:calendar|event)|(?:^|[^a-z])mail_calendar|documents_search)', re.IGNORECASE)
+# In a damaged line the tool must be named as a tool: such a line may also just talk about one.
+_CALENDAR_OR_LETTERS_NAMED_RE = re.compile(
+    r'"(?:name|tool|tool_?name|tool_slug)\\*"\s*:\s*\\*"[\w-]*(?:outlook_(?:calendar|event)|mail_calendar|documents_search)', re.IGNORECASE)
+_NO_TOOL_RE = re.compile(r'(?!)')
 _SEARCH_EVERYWHERE_TOOL_RE = re.compile(r'search[ _-]?everywhere', re.IGNORECASE)
-_WA_MAIL_SEARCH_SOURCE_RE = re.compile(r'(?:mail_wa_health|mail_archive|wa[_-]?health.*mail|outlook)', re.IGNORECASE)
+_WA_MAIL_SEARCH_SOURCE_RE = re.compile(r'(?:mail_wa_health|mail_archive|calendar_wa_health|wa[_-]?health.*mail|outlook)', re.IGNORECASE)
 _SEARCH_EVERYWHERE_MAIL_RESULT_RE = re.compile(
-    r'\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|outlook[^"\\]*)\\*"',
+    r'\\*"source\\*"\s*:\s*\\*"(?:mail_wa_health|mail_archive|calendar_wa_health|outlook[^"\\]*)\\*"',
     re.IGNORECASE,
 )
 _ANTIGRAVITY_TOOL_FIELDS = ('tool_call', 'toolCall', 'tool_calls', 'toolCalls',
@@ -2570,11 +2578,11 @@ def _result_row_has_wa_mail_source(row: dict) -> bool:
     return bool(_SEARCH_EVERYWHERE_MAIL_RESULT_RE.search(json.dumps(row)))
 
 
-def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
-    """Return True if an Antigravity transcript step invoked a WA Health mail content / patient-lookup tool."""
+def _antigravity_step_has_tool(obj: dict, wanted: re.Pattern[str], allowed: re.Pattern[str]) -> bool:
+    """Return True if an Antigravity transcript step invoked a tool named by ``wanted`` and not by ``allowed``."""
     for tc in _extract_step_calls(obj):
         if isinstance(tc, str):
-            if _ANTIGRAVITY_PATIENT_TOOL_RE.search(tc) and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(tc):
+            if wanted.search(tc) and not allowed.fullmatch(tc):
                 return True
             continue
         if not isinstance(tc, dict):
@@ -2601,14 +2609,14 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
             if isinstance(source, dict):
                 for key in ('name', 'tool_name', 'toolName', 'ToolName', 'tool'):
                     alias = str(source.get(key) or '').strip().strip('"')
-                    if (_ANTIGRAVITY_PATIENT_TOOL_RE.search(alias)
-                            and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(alias)):
+                    if (wanted.search(alias)
+                            and not allowed.fullmatch(alias)):
                         return True
         # One wrapper call can run several named tools.
         batch = args.get('tools') if isinstance(args, dict) else None
         if any(isinstance(item, dict)
-               and _ANTIGRAVITY_PATIENT_TOOL_RE.search(str(item.get('tool_slug') or item.get('name') or ''))
-               and not _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(str(item.get('tool_slug') or item.get('name') or ''))
+               and wanted.search(str(item.get('tool_slug') or item.get('name') or ''))
+               and not allowed.fullmatch(str(item.get('tool_slug') or item.get('name') or ''))
                for item in (batch if isinstance(batch, list) else [])):
             return True
         if any(c and _SEARCH_EVERYWHERE_TOOL_RE.search(c) for c in (tc_name, tool, server)):
@@ -2617,12 +2625,21 @@ def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
                 return True
             continue
         primary_tool = tool or tc_name
-        if _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
+        if allowed.fullmatch(primary_tool) and (not tool or tool == tc_name or tc_name in ('', 'call_mcp_tool')):
             continue
         for candidate in (tc_name, tool, f'{server}__{tool}' if server and tool else server):
-            if candidate and _ANTIGRAVITY_PATIENT_TOOL_RE.search(candidate):
+            if candidate and wanted.search(candidate):
                 return True
     return False
+
+
+def _antigravity_step_has_patient_mail_tool(obj: dict) -> bool:
+    """Return True if an Antigravity transcript step invoked a WA Health mail content / patient-lookup tool."""
+    return _antigravity_step_has_tool(obj, _ANTIGRAVITY_PATIENT_TOOL_RE, _ANTIGRAVITY_OUTLOOK_METADATA_TOOLS)
+
+
+def _step_has_calendar_or_letters_tool(obj: dict) -> bool:
+    return _antigravity_step_has_tool(obj, _CALENDAR_OR_LETTERS_TOOL_RE, _NO_TOOL_RE)
 
 
 _ANTIGRAVITY_PATIENT_MAIL_TEXT = re.compile(r'\bpatient[ _-]+(?:e[ _-]?)?mails?\b', re.I)
@@ -2697,7 +2714,7 @@ def _tool_field_cut(row: dict) -> bool:
 
 
 def _chat_rows_checked(path: pathlib.Path) -> tuple[list[dict], bool]:
-    """Return readable dict rows, and whether any damaged line itself named a WA Health mail tool."""
+    """Return readable dict rows, and whether any damaged line itself named a work mail, calendar or letters tool."""
     rows, damaged_mail = [], False
     with path.open(encoding='utf-8', errors='replace') as lines:
         for line in lines:
@@ -2709,15 +2726,16 @@ def _chat_rows_checked(path: pathlib.Path) -> tuple[list[dict], bool]:
                 row = None
             if isinstance(row, dict):
                 rows.append(row)
-            elif _ANTIGRAVITY_PATIENT_TOOL_RE.search(line):
+            elif _ANTIGRAVITY_PATIENT_TOOL_RE.search(line) or _CALENDAR_OR_LETTERS_NAMED_RE.search(line):
                 damaged_mail = True
     return rows, damaged_mail
 
 
 def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | None = None) -> str:
-    """Return 'mail' when the chat or a readable helper called a WA Health mail tool, else ''.
+    """Return 'mail' when the chat or a helper of it called a work mail, calendar or letters tool.
 
-    Missing helpers, truncated non-mail rows and damaged non-mail lines do not hold the chat.
+    Return 'unknown' when the record of a helper is missing or unreadable, so nothing is saved now and the next Stop
+    looks again. Otherwise return ''. Truncated non-mail rows and damaged non-mail lines do not hold the chat.
     """
     seen = seen if seen is not None else set()
     seen.add(path)
@@ -2739,9 +2757,10 @@ def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | No
                         if known is not None:
                             rows[number] = known
     except (OSError, ValueError, TypeError):
-        return ''
+        return 'unknown'
+    result = '' if rows else 'unknown'
     for number, row in enumerate(rows):
-        if _antigravity_step_has_patient_mail_tool(row):
+        if _antigravity_step_has_patient_mail_tool(row) or _step_has_calendar_or_letters_tool(row):
             return 'mail'
         se_state = _step_search_everywhere_state(row)
         if se_state == 'wa_mail':
@@ -2755,14 +2774,18 @@ def _work_mail_use(path: pathlib.Path, client: str, seen: set[pathlib.Path] | No
         started = _helpers_started(row)
         if not started:
             continue
-        # The rows just after the call name the helper's own chat record; check every one that exists.
+        # The rows just after the call name the helper's own chat record; every helper needs one.
         named = dict.fromkeys(_CHAT_ID_RE.findall(json.dumps(rows[number + 1:number + 3 + started])))
         helpers = [found for found in (_helper_transcript(path, chat_id, client) for chat_id in named)
                    if found is not None and found != path]
+        if len(helpers) < started:
+            result = 'unknown'
         for helper in helpers:
-            if helper not in seen and _work_mail_use(helper, client, seen) == 'mail':
+            used = _work_mail_use(helper, client, seen) if helper not in seen else ''
+            if used == 'mail':
                 return 'mail'
-    return ''
+            result = used or result
+    return result
 
 
 def _antigravity_patient_mail_text(value: object) -> bool:

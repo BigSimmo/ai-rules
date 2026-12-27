@@ -1,6 +1,7 @@
 """Tests for library_cloud_sync.py. Made-up data only. Run: python -I mcp/library-cloud-sync/test_library_cloud_sync.py"""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import os
@@ -765,6 +766,49 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             lcs.main(["--state-dir", str(self.base / "st"), "--max-tokens", str(lcs.HARD_OWNER_TOKEN_CEILING + 1)])
 
+    def test_one_off_december_ceiling_needs_asking_for_and_ends_with_the_month(self):
+        import contextlib
+        import datetime as dt
+        import io
+        from unittest import mock
+        utc = dt.timezone.utc
+        self.assertEqual(lcs.monthly_ceiling(dt.datetime(2026, 12, 31, 15, 59, tzinfo=utc)), 90_000_000)
+        for other in (dt.datetime(2026, 12, 31, 16, 0, tzinfo=utc), dt.datetime(2026, 11, 30, 15, 59, tzinfo=utc),
+                      dt.datetime(2027, 12, 26, tzinfo=utc)):
+            self.assertEqual(lcs.monthly_ceiling(other), 52_000_000)
+        self.assertEqual(lcs.DEFAULT_TOKEN_CAP, 52_000_000)
+        base = ["--state-dir", str(self.base / "st3"), "--config", str(self.base / "missing.json")]
+
+        def code(month, *flags):
+            with mock.patch.object(lcs, "perth_month", lambda now=None: month), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    return lcs.main(base + list(flags))
+                except SystemExit as e:
+                    return e.code
+                except FileNotFoundError:
+                    return "accepted"  # past the limits; stops on the missing settings file
+        self.assertEqual(code("2026-12", "--monthly-token-cap", "90000000"), "accepted")
+        self.assertEqual(code("2026-12", "--monthly-token-cap", "90000001"), 2)
+        self.assertEqual(code("2027-01", "--monthly-token-cap", "90000000"), 2)
+        self.assertEqual(code("2026-12", "--max-tokens", "52000001"), 2)
+
+    def test_one_off_ceiling_is_checked_again_when_the_upload_starts(self):
+        import datetime as dt
+        from unittest import mock
+
+        def go(when, month):
+            report = lcs.Report()
+            report.tokens_to_upload = 1000
+            client = type("C", (), {"public_endpoint_off": lambda self: True})()
+            state = {"items": {}, "tokens_by_month": {month: 60_000_000}}
+            with mock.patch.object(lcs, "may_publish", return_value=(True, "")):
+                lcs.apply([mock.MagicMock()], [], state, report, client, 52_000_000, False,
+                          self.base / "s.json", 1, monthly_cap=90_000_000, now=when)
+        utc = dt.timezone.utc
+        with self.assertRaisesRegex(lcs.FailClosed, "52,000,000"):
+            go(dt.datetime(2027, 1, 2, tzinfo=utc), "2027-01")
+
     def test_rag_store_generation_dir_missing_fails_closed_unless_opted_in(self):
         self.make_catalogue([("d1", "Doc", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])])
         self.config["sources"][0]["latest_generation_dir"] = "generations"
@@ -1002,7 +1046,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
-    def test_label_conflict_refused_as_ambiguous_and_b3_stays_immediate(self):
+    def test_public_and_health_service_labels_count_as_health_service_and_b3_stays_immediate(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
         self.make_catalogue([("d1", "Agree", B1, 0, [CLEAN]), ("d2", "B1 vs B2", B1, 0, [CLEAN + " two"]),
                              ("d3", "B1 vs B3", B1, 0, [CLEAN + " three"]), ("d4", "B1 vs junk", B1, 0, [CLEAN + " four"])])
@@ -1010,16 +1054,16 @@ class SyncTests(unittest.TestCase):
             {"doc_id": "d1", "privacy_bucket": B1, "phi_flags": 0}, {"doc_id": "d2", "privacy_bucket": B2, "phi_flags": 0},
             {"doc_id": "d3", "privacy_bucket": "BUCKET_3_PATIENT", "phi_flags": 0},
             {"doc_id": "d4", "privacy_bucket": "WHATEVER", "phi_flags": 0}]}), encoding="utf-8")
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         state, r = self.run_sync(apply=True)
-        # Original labels go straight to may_publish(): d2 (B1 vs B2) and d4 (B1 vs junk) are refused as ambiguous; d3 stays B3.
-        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.label_conflicts_resolved, 0)
-        self.assertNotIn("d2", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 2)  # d2 and d4
+        # d2 (B1 vs B2) goes up as B2, never B1; d4 (B1 vs junk) stays refused as ambiguous; d3 counts as B3 and is refused.
+        self.assertEqual({v["origin"]: v["meta"].get(lcs.SCREENING_FIELD) for v in state["items"].values()}, {"d1": "c:B1:0", "d2": "c:B2:0"})
+        self.assertEqual(r.label_conflicts_resolved, 2)  # d2 and d3
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # d4
         self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)  # d3
         self.assertIn("d3", r.refused_origins)
-        self.assertIn("d2", r.guarded_origins)
-        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 0)
+        self.assertIn("d4", r.guarded_origins)
+        self.assertEqual(lcs.summary(r, False)["label_conflicts_resolved"], 2)
 
     def test_resolve_label_conflict_helper(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X"
@@ -1097,7 +1141,7 @@ class SyncTests(unittest.TestCase):
             con.execute("INSERT INTO documents VALUES (?,?)", (did, did))
             con.executemany("INSERT INTO parent_sections VALUES (?,?,?,?)",
                             [(f"{did}__parent_{i:03d}", did, "s", f"Section {i}. {CLEAN}") for i in range(n)])
-        for page in (10, 9):  # AI-read pages keep the order they had, so no smaller document is sent again
+        for page in (10, 9):  # as text, page 10 sorts before page 9
             con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"short__rescue_{page}", "short", "s", f"Rescue {page}. {CLEAN}"))
         con.commit(); con.close()
         b1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
@@ -1118,11 +1162,44 @@ class SyncTests(unittest.TestCase):
             old = read()
             state, _ = self.run_sync(apply=True)
         self.assertNotEqual(numbers(old["book"]), list(range(1200)))
-        self.assertEqual(old["short"], new["short"])
-        # The new order alone counts as a change, and only for the long book.
+        self.assertLess(new["short"].index("Rescue 9."), new["short"].index("Rescue 10."))
+        self.assertGreater(old["short"].index("Rescue 9."), old["short"].index("Rescue 10."))
+        # The new order alone counts as a change.
         client = FakeClient()
         self.run_sync(state=state, apply=True, client=client)
-        self.assertEqual(len(client.uploads), 1)
+        self.assertEqual(len(client.uploads), 2)
+
+    def test_tables_and_readings_go_to_their_own_page(self):
+        opens = {"d__parent_001": 1, "d__parent_002": 3, "d__parent_003": 2, "d__table_table_01": 1, "d__table_table_02": 3, "d__fig_fig_01": 2, "d__rescue_2": 2}
+        got = [s[0][3:] for s in lcs.in_page_order([(k,) for k in (*opens, "d__parent_004", "d__table_table_03")], opens)]
+        # Section 3 (a heading alone, numbered last) goes to page 2; section 4 has no page and stays after it.
+        self.assertEqual(got, ["parent_001", "table_table_01", "parent_003", "parent_004", "fig_fig_01", "rescue_2",
+                               "parent_002", "table_table_02", "table_table_03"])
+        # A figure with no page doesn't drag the prose after it to the end.
+        opens = {"d__parent_001": 1, "d__parent_003": 2}
+        got = [s[0] for s in lcs.in_page_order([("d__fig_fig_01",), ("d__parent_001",), ("d__parent_002",), ("d__parent_003",)], opens)]
+        self.assertEqual(got, ["d__parent_001", "d__parent_002", "d__parent_003", "d__fig_fig_01"])
+
+    def test_a_table_with_no_name_gets_its_own_heading(self):
+        for path, page, want in (("G > Table: table_01", 5, "G > Table on page 5"), ("G > Do not use > Table: 3", None, "G > Do not use > Table"),
+                                 ("G > Table: Warfarin", 5, "G > Table on page 5: Warfarin"), ("G > Table: Warfarin doses", 5, "G > Table: Warfarin doses")):
+            self.assertEqual(lcs.table_name(path, page), want)
+
+    def test_page_order_in_the_file_that_goes_up(self):
+        import sqlite3
+        self.heading_store([("one", "G > Doses", "First page. " + CLEAN), ("one", "G > Avoid", "Third page. " + CLEAN), ("one", "G > Table: table_01", "Table row 5 mg")])
+        db = Path(self.config["sources"][0]["root"]) / "guidelines_catalog.sqlite"
+        con = sqlite3.connect(db)
+        ids = [r[0] for r in con.execute("SELECT parent_id FROM parent_sections ORDER BY rowid")]
+        con.execute("UPDATE parent_sections SET parent_id = 'one__table_table_01' WHERE parent_id = ?", (ids[2],))
+        con.execute("CREATE TABLE chunks_meta (chunk_id TEXT, doc_id TEXT, parent_id TEXT, page_numbers TEXT)")
+        con.executemany("INSERT INTO chunks_meta VALUES ('c', 'one', ?, ?)", [(ids[0], "[1]"), (ids[1], "[3, 4]"), ("one__table_table_01", "[2]")])
+        con.commit(); con.close()
+        src = self.config["sources"][0]
+        (_, _, text), = lcs.rag_store_documents(Path(src["root"]), src, lcs.Report(), "private", True)
+        self.assertTrue(text.index("First page") < text.index("Table row") < text.index("Third page"), text)
+        self.assertRegex(text, r"\[Section: [^\]]*Avoid\]\s+Third page")
+        self.assertIn("## [Section: Table on page 2]\n\nTable row 5 mg", text)
 
     def test_a_book_of_over_a_hundred_tables_keeps_its_table_order(self):
         """table_100 sorts as text between table_10 and table_11. Fewer than 100 tables sort as before."""
@@ -1131,6 +1208,165 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(sorted(ids, key=lcs.section_order), ids)
         short = [f"short__table_table_{i:02d}" for i in range(1, 100)] + [f"short__fig_fig_{i:02d}" for i in range(1, 9)]
         self.assertEqual(sorted(short, key=lcs.section_order), sorted(short))
+
+    def heading_store(self, rows, path_column=True, headings=True):
+        import sqlite3
+        root = self.base / "heads"
+        root.mkdir()
+        con = sqlite3.connect(root / "guidelines_catalog.sqlite")
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT)")
+        con.execute(f"CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, parent_section_text TEXT{', section_path TEXT' if path_column else ''})")
+        for did in sorted({r[0] for r in rows}):
+            con.execute("INSERT INTO documents VALUES (?,?)", (did, "Made Up Guide"))
+        for i, (did, path, text) in enumerate(rows):
+            con.execute(f"INSERT INTO parent_sections VALUES (?,?,?{',?' if path_column else ''})",
+                        (f"{did}__parent_{i:03d}", did, text, *([path] if path_column else [])))
+        con.commit(); con.close()
+        b1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        (root / "guidelines_router.json").write_text(json.dumps(
+            {"documents": [{"doc_id": d, "privacy_bucket": b1, "phi_flags": 0} for d in {r[0] for r in rows}]}), encoding="utf-8")
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "allowed_buckets": [b1],
+               **({"section_headings": True} if headings else {})}
+        self.config = {"sources": [src]}
+        return root, src
+
+    def test_each_section_goes_up_under_its_own_heading(self):
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide", "Opening words."),
+            ("guide", "Made Up Guide > DO NOT use the following for the treatment of X:", "drug A\n\ndrug B"),
+            ("guide", "Made Up Guide > Dose", "**Dose:** one a day"),   # the text already opens with it
+            ("guide", "Made Up Guide > Table: table_01", "| a | b |"),   # only a file name, not a heading
+            ("guide", None, "Loose words."),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertEqual(text, "Opening words.\n\n## [Section: DO NOT use the following for the treatment of X:]\n\ndrug A\n\ndrug B\n\n"
+                               "**Dose:** one a day\n\n| a | b |\n\nLoose words.")
+        plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
+        self.assertEqual(plain, text.replace("## [Section: DO NOT use the following for the treatment of X:]\n\n", ""))
+
+    def test_a_warning_heading_reaches_every_part_of_its_list(self):
+        drugs = "\n\n".join(f"made-up drug {i}" for i in range(400))
+        out = lcs.with_heading("Guide > DO NOT use:", drugs, "Guide")
+        for start in range(0, len(out) - 1600, 200):  # any search passage of ordinary size
+            self.assertIn("## [Section: DO NOT use:", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## \[Section: DO NOT use:(?: \(continued\))?\]\n\n", "", out), drugs)
+        # A list with one item a line, with or without bullets, is repeated too, and nothing is lost from it.
+        for mark in ("- ", ""):
+            listed = "\n".join(f"{mark}drug number {i}" for i in range(400))
+            out = lcs.with_heading("Guide > DO NOT use:", listed, "Guide")
+            gaps = [len(part) for part in out.split("## [Section: DO NOT use:")]
+            self.assertLess(max(gaps), 2600)
+            self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
+        rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
+        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## [Section: DO NOT use:]\n\n{rows}")
+        self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## [Section: Contraindications > Absolute]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## [Section: First line]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
+        self.assertEqual(lcs.with_heading("Guide > Options", drugs, "Guide"), f"## [Section: Options]\n\n{drugs}")
+
+    def test_an_ai_page_reading_says_its_page_throughout_and_ends_where_the_next_section_starts(self):
+        steps = "\n\n".join(f"step {i}" for i in range(600))
+        out = lcs.with_heading("Guide > Visual OCR Rescue p.5", steps, "Guide")
+        for start in range(0, len(out) - 1600, 200):
+            self.assertIn("## [Section: Visual OCR Rescue p.5", out[start:start + 1600])
+        self.assertEqual(re.sub(r"## \[Section: Visual OCR Rescue p\.5(?: \(continued\))?\]\n\n", "", out), steps)
+        self.assertEqual(lcs.with_heading("Guide > Visual OCR Rescue p.5 > Steps", "one", "Guide"), "## [Section: Visual OCR Rescue p.5 > Steps]\n\none")
+
+    def test_a_limit_in_a_heading_keeps_what_it_limits(self):
+        for path, shown in (("Guide > Age > 2 months : dose", "Age > 2 months : dose"), ("Guide > 2. Urine pH > 7.5 with Alkalinization.", "2. Urine pH > 7.5 with Alkalinization."),
+                            ("Guide > K+ > 5", "K+ > 5"), ("Guide > Infusion > 10.2 Cessation", "10.2 Cessation"), ("Guide > Treatment > 1st line", "1st line"), ("Guide > 24/7 numbers", "24/7 numbers"), ("Guide > Women Aged > 40 Years", "Women Aged > 40 Years"), ("Guide > Age > 65 Years of age", "Age > 65 Years of age"), ("Guide > QTc > 500 MS", "QTc > 500 MS"), ("Guide > INR > 5 With bleeding", "INR > 5 With bleeding"), ("Guide > Management > 1. aspirin", "1. aspirin"), ("Guide > Downtime expected to be > 2 Hours", "Downtime expected to be > 2 Hours"), ("Guide > Visits > 36 Weeks GPO or Midwife", "36 Weeks GPO or Midwife"), ("1a2b3c4d Guide > 6300 kJ/day plans", "6300 kJ/day plans")):
+            self.assertEqual(lcs.with_heading(path, "text", "Guide"), f"## [Section: {shown}]\n\ntext")
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide > Visual OCR Rescue p.5", "read by AI"),
+            ("guide", "Made Up Guide", "The page's own words."),
+            ("guide", "Made Up Guide > Table: table_01", "| a | b |"),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertEqual(text, "## [Section: Visual OCR Rescue p.5]\n\nread by AI\n\n## [Section: Made Up Guide]\n\nThe page's own words.\n\n| a | b |")
+
+    def test_a_long_list_after_an_ai_page_reading_starts_with_its_own_heading(self):
+        listed = "Contraindications\n\n" + "\n".join(f"- made-up reason number {i} not to give it" for i in range(60))
+        root, src = self.heading_store([
+            ("guide", "Made Up Guide > Visual OCR Rescue p.8", "- aa"),
+            ("guide", "Made Up Guide > Contraindications", listed),
+        ])
+        text = [t for _, _, t in lcs.rag_store_documents(root, src, lcs.Report(), "private", True)][0]
+        self.assertTrue(text.startswith("## [Section: Visual OCR Rescue p.8]\n\n- aa\n\n## [Section: Contraindications]\n\nContraindications\n\n- made-up reason number 0"))
+        self.assertTrue(lcs.with_heading("Guide > Visual OCR Rescue p.8", "Visual OCR Rescue p.8\n\n- aa", "Guide").startswith("## [Section: Visual OCR Rescue p.8]"))
+
+    def test_headings_wanted_but_not_stored_fails_closed(self):
+        root, src = self.heading_store([("guide", "", "Words.")], path_column=False)
+        with self.assertRaises(lcs.FailClosed):
+            list(lcs.rag_store_documents(root, src, lcs.Report(), "private", True))
+
+    def test_the_real_catalogue_source_sends_headings(self):
+        cfg = json.loads((Path(lcs.__file__).parent / "sources.json").read_text(encoding="utf-8"))
+        self.assertTrue(all(s.get("section_headings") is True for s in cfg["sources"] if s["kind"] == "rag_store"))
+
+    def test_only_listed_documents_go_up_and_only_what_they_replace_is_deleted(self):
+        self.heading_store([("one", "G > Avoid", CLEAN), ("two", "G > Avoid", CLEAN + " two")], headings=False)
+        state, _ = self.run_sync(apply=True)
+        entry = next(v for v in state["items"].values() if v["origin"] == "one")
+        state["items"]["gone"] = {**entry, "origin": "gone", "item_id": "old"}
+        state["items"]["old-title"] = {**entry, "item_id": "old-title-id"}
+        state["items"]["old-part"] = {**entry, "origin": "one#p2", "item_id": "old-part-id"}
+        lcs.save_state(self.base / "state-josh-private-library.json", state)
+        self.config["sources"][0]["section_headings"] = True
+        cfg, listed = self.base / "cfg.json", self.base / "ids.txt"
+        cfg.write_text(json.dumps({**self.config, "route": "private", "cloud_grants": GRANT}), encoding="utf-8")
+        import io
+        from contextlib import redirect_stdout
+
+        def run(ids, **more):
+            client = FakeClient(**more)
+            listed.write_text(ids, encoding="utf-8")
+            with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
+                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", *proof])
+            return code, client, lcs.load_state(self.base / "state-josh-private-library.json")
+
+        proven = self.base / "proven.json"
+        keep, _ = lcs.collect({**self.config, "route": "private", "cloud_grants": GRANT}, {"items": {}}, lcs.Report(), "-", route="private")
+        whole = {"ready": True, "bodies": {c.origin: c.content_sha for c in keep}, "keys": {c.origin: c.key for c in keep}, "left_online": ["gone"],
+                 "program_sha256": hashlib.sha256(Path(lcs.__file__).read_bytes() + b"\0").hexdigest()}
+        # Nothing goes up without the whole-library check's proof, or if anything differs from it.
+        proof = []
+        self.assertEqual(run("one\n")[:1] + (len(run("one\n")[1].uploads),), (3, 0))
+        proof = ["--proven", str(proven)]
+        for bad in ({"ready": False}, {"bodies": {"one": "other"}}, {"program_sha256": "0" * 64}, {"bodies": {}},
+                    {"keys": {}}, {"keys": {"one": "another-name.md"}}, {"left_online": []}):
+            proven.write_text(json.dumps({**whole, **bad}), encoding="utf-8")
+            code, client, _ = run("one\n")
+            self.assertEqual((code, len(client.uploads)), (3, 0), bad)
+        proven.write_text(json.dumps(whole), encoding="utf-8")
+
+        # Old copies that would stay beside the new ones: from another library folder, all of them.
+        before = lcs.load_state(self.base / "state-josh-private-library.json")
+        lcs.save_state(self.base / "state-josh-private-library.json", {**before, "items": {**before["items"], "other": {**entry, "root_id": "elsewhere"}}})
+        self.assertEqual(run("one\n")[0], 3)
+        lcs.save_state(self.base / "state-josh-private-library.json", before)
+
+        for part in (["--source", "clinical_library"], ["--limit", "5"]):  # every kind of partial run with a proof does the same
+            state_dir = self.base / part[0].strip("-")
+            lcs.save_state(state_dir / "state-josh-private-library.json", before)
+            client = FakeClient()
+            with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
+                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", *proof]), 0)
+            self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
+            self.assertNotIn("old", client.deletes)
+
+        code, client, after = run("# made up\none\n", fail_uploads=1)
+        self.assertEqual(code, 1)
+        self.assertNotIn("old-title-id", client.deletes)  # the new copy isn't up, so the others stay
+        self.assertIn("old-title", after["items"])
+        code, client, after = run("# made up\none\n")
+        self.assertEqual((code, len(client.uploads)), (0, 1))
+        self.assertIn("gone", after["items"])
+        self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
+        self.assertEqual(sum(v["origin"].startswith("one") for v in after["items"].values()), 1)
+        self.assertEqual(sum(v["origin"] == "two" for v in after["items"].values()), 1)
+        for ids in ("", "one\nmissing\n"):
+            code, client, _ = run(ids)
+            self.assertEqual((code, len(client.uploads)), (3, 0))
 
     def test_rag_store_labels_from_chunks_and_router(self):
         try:
@@ -1462,6 +1698,93 @@ class WindowsRobustnessTests(unittest.TestCase):
             self.assertEqual(len(calls), 3); self.assertTrue(p.exists())
 
 
+class MonthCountSurvivesTests(unittest.TestCase):
+    """A lost or reset state file must not reset the month's token count, or the monthly cap could be passed twice."""
+
+    def test_count_survives_a_lost_state_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {"k": {}}, "tokens_by_month": {month: 40_000_000}})
+            self.assertTrue(lcs.token_months_path(p).is_file())
+            p.unlink()
+            state = lcs.load_state(p)
+            self.assertEqual(state["items"], {})
+            self.assertEqual(lcs.month_tokens_used(state), 40_000_000)
+
+    def test_count_survives_a_reset_state_file_and_never_goes_down(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 30_000_000, "2026-11": 2}})
+            p.write_text(json.dumps({"items": {}, "tokens_by_month": {month: 1_000}}), encoding="utf-8")  # reset by hand
+            state = lcs.load_state(p)
+            self.assertEqual(lcs.month_tokens_used(state), 30_000_000)
+            self.assertEqual(state["tokens_by_month"]["2026-11"], 2)
+            state["tokens_by_month"][month] += 5
+            lcs.save_state(p, state)
+            self.assertEqual(json.loads(lcs.token_months_path(p).read_text(encoding="utf-8"))[month], 30_000_005)
+
+    def test_a_damaged_spare_copy_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            p.write_text(json.dumps({"items": {}, "tokens_by_month": {month: 7}}), encoding="utf-8")
+            lcs.token_months_path(p).write_text("{not json", encoding="utf-8")
+            self.assertEqual(lcs.month_tokens_used(lcs.load_state(p)), 7)
+            lcs.save_state(p, lcs.load_state(p))  # repairs the spare copy
+            self.assertEqual(json.loads(lcs.token_months_path(p).read_text(encoding="utf-8")), {month: 7})
+
+    def test_a_locked_spare_never_holds_up_a_save_or_loses_its_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 9}})
+            side = lcs.token_months_path(p)
+            real_read = Path.read_text
+            def locked(self, *a, **k):
+                if self == side:
+                    raise PermissionError("locked")
+                return real_read(self, *a, **k)
+            with mock.patch.object(Path, "read_text", locked), mock.patch.object(lcs.time, "sleep") as slept:
+                lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 3}})
+            slept.assert_not_called()
+            self.assertEqual(json.loads(side.read_text(encoding="utf-8")), {month: 9})
+            real_replace = os.replace
+            def stuck(a, b):
+                if Path(b) == side:
+                    raise PermissionError("locked")
+                real_replace(a, b)
+            with mock.patch.object(lcs.os, "replace", stuck), mock.patch.object(lcs.time, "sleep") as slept:
+                lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 12}})
+            slept.assert_not_called()
+            self.assertTrue(p.is_file())
+            self.assertFalse(side.with_suffix(".tmp").exists())
+
+    def test_a_spare_with_a_byte_order_mark_still_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            lcs.token_months_path(p).write_text("\ufeff" + json.dumps({month: 11}), encoding="utf-8")
+            self.assertEqual(lcs.month_tokens_used(lcs.load_state(p)), 11)
+
+    def test_a_spare_saved_as_utf16_is_rewritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            month = lcs.perth_month()
+            side = lcs.token_months_path(p)
+            side.write_bytes(json.dumps({month: 5}).encode("utf-16"))
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {month: 30}})
+            self.assertEqual(json.loads(side.read_text(encoding="utf-8")), {month: 30})
+
+    def test_no_spare_copy_without_a_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            lcs.save_state(p, {"items": {}})
+            self.assertFalse(lcs.token_months_path(p).exists())
+            self.assertEqual(lcs.load_state(p), {"items": {}})
+
+
 class RunSyncWrapperTests(unittest.TestCase):
     """The scheduled wrapper must pass a failure through to Task Scheduler (no false success)."""
 
@@ -1595,6 +1918,19 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
             self.assertFalse(lcs.may_publish(bad, "private", True)[0], bad)
             self.assertFalse(lcs.may_publish(bad, "public", True)[0], bad)
 
+    def test_public_copy_newly_labelled_health_service_as_well_is_removed(self):
+        B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
+        self.make_catalogue([(f"d{i}", f"T{i}", B1, 0, [CLEAN + str(i)]) for i in range(10)])
+        self.config["sources"][0]["allowed_buckets"] = [B1, B2]
+        state, _ = self._run_real(self.config, route="public", apply=True)
+        self.assertEqual(len(state["items"]), 10)
+        (self.base / "clin" / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "d1", "privacy_bucket": B2, "phi_flags": 0}]}), encoding="utf-8")
+        client = FakeClient()
+        state, r = self._run_real(self.config, route="public", state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 1)
+        self.assertNotIn("d1", {v["origin"] for v in state["items"].values()})
+
     def test_label_change_detected_with_unchanged_text_hash(self):
         B1, B2, B3 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW", "BUCKET_3_PATIENT"
         docs = [
@@ -1677,7 +2013,7 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(client.uploads, [])
 
 
-    def test_conflicting_b1_b2_catalogue_doc_refused_and_held_conflict_flagged(self):
+    def test_b1_b2_catalogue_doc_goes_up_as_health_service_only_on_the_private_route(self):
         B1, B2 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_HEALTH_SERVICE_SOP_REVIEW"
         # First sync: clean unambiguous B1, B2, and held B2 documents.
         self.make_catalogue([
@@ -1689,8 +2025,8 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         state, _ = self._run_real(self.config, route="private", apply=True)
         self.assertEqual(len(state["items"]), 3)
         # Now add conflicting labels via router (same text hashes):
-        # - c_new (new doc with B1 in catalogue + B2 in router) must be REFUSED on upload.
-        # - h_conf (held B2 doc that gains B1 in router) must be FLAGGED, NOT deleted.
+        # - c_new (new doc with B1 in catalogue + B2 in router) goes up as B2 on the private route and is refused on a public one.
+        # - h_conf (held B2 doc that gains B1 in router) is still B2: not sent, not flagged, NOT deleted.
         self.make_catalogue([
             ("c_b1", "CleanB1", B1, 0, [CLEAN + "1"]),
             ("c_b2", "CleanB2", B2, 0, [CLEAN + "2"]),
@@ -1706,14 +2042,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.config["sources"][0]["allowed_buckets"] = [B1, B2]
         self.config["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
+        _, public = self._run_real(self.config, route="public", state={"items": {}}, apply=False, client=client)
+        self.assertNotIn("c_new", public.admissions)
         state_after, r = self._run_real(self.config, route="private", state=state, apply=True, client=client)
-        self.assertEqual(client.uploads, [])
+        self.assertEqual([m["screening"] for _, m in client.uploads], ["c:B2:0"])
         self.assertEqual(client.deletes, [])
-        self.assertNotIn("c_new", r.admissions)
-        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:ambiguous"), 1)  # c_new refused
-        self.assertEqual(r.held_label_changes, 1)  # h_conf flagged
-        self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:ambiguous"), 1)
-        self.assertEqual(len(state_after["items"]), 3)
+        self.assertEqual(r.held_label_changes, 0)
+        self.assertEqual(len(state_after["items"]), 4)
 
     def test_all_present_label_columns_inspected_across_catalogue_router_and_chunks(self):
         import sqlite3
@@ -1772,13 +2107,13 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         cfg["sources"][0]["hold_doc_ids_file"] = str(hold)
         client = FakeClient()
         state_after, r = self._run_real(cfg, route="private", state=state, apply=True, client=client)
-        expected_ok = ["ok_b1"] if has_pq else ["chunk_clash", "ok_b1"]
+        expected_ok = ["b1_and_b2", "ok_b1"] if has_pq else ["b1_and_b2", "chunk_clash", "ok_b1"]
         self.assertEqual(sorted(r.admissions), expected_ok)
         self.assertIn("b1_and_b3", r.refused_origins)
         self.assertIn("router_clash", r.refused_origins)
         if has_pq:
             self.assertIn("chunk_clash", r.refused_origins)
-        self.assertIn("b1_and_b2", r.guarded_origins)
+        self.assertNotIn("b1_and_b2", r.guarded_origins | r.refused_origins)
         self.assertIn("phi_clash", r.guarded_origins)
         self.assertEqual(r.held_label_changes, 1)
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)

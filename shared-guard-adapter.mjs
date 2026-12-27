@@ -19,6 +19,8 @@ let deobfuscateShell = text => text;
 let extractIexBodies = () => [];
 let shellStatementWriteTargets = () => [];
 let UNINSPECTABLE_SHELL_WRITE = null;
+let permanentDeleteToolReason = () => null;
+try { ({ permanentDeleteToolReason } = await import(new URL('./permanent-delete-guard.mjs', import.meta.url).href)); } catch {}
 try {
   ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
 } catch {}
@@ -1270,7 +1272,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|permanent-delete-guard\.mjs|command-context\.mjs|save-before-delete\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1868,7 +1870,7 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
-  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|permanent-delete-guard|command-context|save-before-delete|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
   /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval|file_tools_write_guards)\.py$/i,
   /(?:^|\/)[^/]*guard[^/]*\.(?:mjs|py)$/i,
   /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
@@ -2176,6 +2178,14 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
   // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
   if (decision?.decision === 'deny') return decision;
+  // Permanent-delete class (permanent-delete-guard.mjs): asks whatever the environment or resource name, and overrides
+  // the non-production and allow results above. A fault here leaves the earlier decision standing.
+  let permanent = null;
+  try { permanent = permanentDeleteToolReason(mcpPayload?.tool_name, mcpPayload?.tool_input); } catch {}
+  if (permanent && decision?.decision !== 'ask') {
+    if (opts.canAsk) return { decision: 'ask', vital: true, reason: permanent };
+    return { decision: 'deny', vital: true, reason: headlessVitalDeny(permanent, mcpPayload?.tool_name) };
+  }
   const reason = mcpBillingActionReason(mcpPayload, rawTool);
   if (!reason) return decision;
   if (opts.canAsk) return { decision: 'ask', vital: true, reason };

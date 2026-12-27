@@ -542,6 +542,18 @@ class ApprovalSyncTests(unittest.TestCase):
                            now=fixed, monthly_cap=10**9)
         self.assertEqual(rep.uploaded, 3)
 
+    def test_monthly_cap_still_refuses_after_the_state_file_is_lost(self):
+        root = self.catalogue([(f"m{i}", B1, 0) for i in range(3)])
+        fixed = dt.datetime(2026, 12, 31, 17, 0, tzinfo=dt.timezone.utc)               # 2027-01 in Perth
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state-x.json"
+            lcs.save_state(p, {"items": {}, "tokens_by_month": {"2027-01": 4_999_990}})
+            p.unlink()                                                                  # state file lost
+            sink = RecordingSink()
+            with self.assertRaises(lcs.FailClosed):
+                self.go(self.cfg(root, None), "private", sink, state=lcs.load_state(p), now=fixed)
+            self.assertEqual(sink.uploads, [])
+
     def test_guarded_hard_refusals_stop_above_20_percent_and_run_after_checks(self):
         rows = [(f"q{i}", B1, 0) for i in range(10)]
         root = self.catalogue(rows)

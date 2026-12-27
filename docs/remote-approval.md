@@ -46,7 +46,7 @@ unchanged.
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
 
-   Tiers (Josh, 19 Dec 2026 17:51 AWST, plan Q25 "yes, automatic checker"): a routine command passes the automatic rule checker with no wait and no second agent. A risky command (security settings, accounts, remote access) waits until a *different* agent runs `admin.mjs approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"`, or until Josh's words arrive through approve-in-chat. Nobody approves their own request; the broker re-checks this when it runs. The auto-approve helper stays uninstalled.
+   Tiers (Josh, 19 Dec 2026 17:51 AWST, plan Q25 "yes, automatic checker"): a routine command passes the automatic rule checker with no wait and no second agent. A risky command (security settings, accounts, remote access) waits until a *different* agent runs `admin.mjs approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"`, or until a signed record of Josh's typed words arrives through `approve-by-record`. A disk, boot, BitLocker, restore-point or shadow-copy command takes only that signed record (Josh, 22 Dec 2026: another agent can never approve it). Nobody approves their own request; the broker re-checks this when it runs. The auto-approve helper stays uninstalled.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026. The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
    only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an
@@ -92,7 +92,7 @@ unchanged.
 
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
 - The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
-- Guard, hook and hardstop changes need Josh's exact words for that change, given once in his chat (24 Dec 2026 21:25 AWST, replacing 19 Dec); agents then do the rest, including the merge.
+- Guard, hook and hardstop changes need Josh's exact words for that change, given once in his chat (24 Dec 2026 21:25 AWST, replacing 19 Dec); agents then do the rest, including the merge. One line covers that exact file everywhere it is used, never the emergency stop or patient filter (26 Dec 2026 19:57 AWST).
 
 ## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
 
