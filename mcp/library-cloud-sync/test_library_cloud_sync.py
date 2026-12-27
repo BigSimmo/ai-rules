@@ -2353,6 +2353,46 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertIn(b_old_id, c_refuse.deletes)
         self.assertNotIn("pending_deletes", st2)
 
+        # Consecutive unresolved replacements: v1 (c_old_id) -> v2 (no ID, find_id fails) -> v3 (pre-upload find_id
+        # resolves v2-id, v3 upload also returns no ID & post-upload find_id fails) must preserve BOTH c_old_id & v2-id.
+        class ConsecutiveClient(FakeClient):
+            def __init__(self, find_seq):
+                super().__init__()
+                self.find_seq = list(find_seq)
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_id(self, key: str) -> str:
+                nxt = self.find_seq.pop(0) if self.find_seq else ""
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+        p3 = self.write("c.md", CLEAN)
+        st3, _ = self.run_sync(apply=True)
+        c_key = [k for k in st3["items"] if "c.md" in st3["items"][k]["origin"]][0]
+        c_old_id = st3["items"][c_key]["item_id"]
+        p3.write_text(CLEAN + " v2", encoding="utf-8")
+        st3, _ = self.run_sync(st3, apply=True, client=ConsecutiveClient([RuntimeError("timeout")]))
+        self.assertEqual(st3["items"][c_key].get("pending_old_id"), c_old_id)
+        # v3 edit: pre-upload find_id returns "id-c-v2", post-upload find_id times out -> c_old_id is deleted/queued
+        # and pending_old_id becomes "id-c-v2".
+        p3.write_text(CLEAN + " version 3 longer", encoding="utf-8")
+        c_v3 = ConsecutiveClient(["id-c-v2", RuntimeError("post timeout")])
+        st3, r_v3 = self.run_sync(st3, apply=True, client=c_v3)
+        self.assertEqual(r_v3.upload_errors, 1)
+        self.assertIn(c_old_id, c_v3.deletes)
+        self.assertEqual(st3["items"][c_key].get("pending_old_id"), "id-c-v2")
+        # Final unchanged run resolves v3 ID and deletes id-c-v2.
+        c_v4 = ConsecutiveClient(["id-c-v3"])
+        st3, r_v4 = self.run_sync(st3, apply=True, client=c_v4)
+        self.assertEqual(r_v4.upload_errors, 0)
+        self.assertEqual(c_v4.deletes, ["id-c-v2"])
+        self.assertEqual(st3["items"][c_key]["item_id"], "id-c-v3")
+        self.assertNotIn("pending_old_id", st3["items"][c_key])
+
 
 if __name__ == "__main__":
     unittest.main()

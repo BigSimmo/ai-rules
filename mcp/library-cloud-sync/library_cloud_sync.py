@@ -2197,6 +2197,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 if not item_id and unresolved_old_id:
                     entry["pending_old_id"] = unresolved_old_id
                     tried_pending_replacements.add(c.key)
+                    if prev_pending_old and old_id and prev_pending_old != old_id:
+                        _queue_pending_delete(prev_pending_old)
                 items[c.key] = entry
                 if item_id:
                     for stale in (old_id, prev_pending_old):
