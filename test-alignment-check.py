@@ -2,6 +2,7 @@
 import importlib.util, json, sys, shutil, subprocess, tempfile, unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('alignment', ROOT / 'alignment-check.py'); al = importlib.util.module_from_spec(spec); spec.loader.exec_module(al)
 NOW = datetime(2026, 11, 22, 3, 0, 0)
@@ -28,6 +29,9 @@ def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, F
 
 class Alignment(unittest.TestCase):
     def setUp(self):
+        checkout_lag = patch.object(al, 'check_repo_lag', return_value=0)
+        checkout_lag.start()
+        self.addCleanup(checkout_lag.stop)
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.estate = self.dir / 'estate-copy-state.json'; self.notion = self.dir / 'notion-state.json'
@@ -98,6 +102,17 @@ class Alignment(unittest.TestCase):
         self.assertIn('STALE_CHECKOUT', rl['line'])
         self.assertIn('5 commit(s)', rl['line'])
         self.assertFalse(any('sync.sh' in ' '.join(map(str, c)) and '--check' not in c for c in r_calls.calls))
+
+    def test_unavailable_repo_lag_suppresses_fix(self):
+        self.all_external()
+        r_calls = runner(sync_check=1, sync_out='DIFFERS x', skills_check=1, skills_out='SKILL DIFFERS x')
+        r = al.aggregate(self.dir, fix=True, runner=r_calls, now=NOW, lag_fn=lambda: None)
+        self.assertEqual(self.area_of(r, 'repo_lag')['state'], 'amber')
+        for script in ('sync.sh', 'sync_delivery.py', 'rules-watch.py'):
+            with self.subTest(script=script):
+                calls = [c for c in r_calls.calls if Path(c[1]).name == script]
+                self.assertEqual(len(calls), 1)
+                self.assertIn('--check', calls[0])
 
     def put(self, name, state='green', updated=NOW, line='ok'):
         (self.dir / 'areas').mkdir(parents=True, exist_ok=True)
@@ -174,7 +189,6 @@ class Alignment(unittest.TestCase):
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
 
     def test_slow_scan_ages_reports_at_read_time_and_rejects_real_future(self):
-        from unittest.mock import patch
         finished = NOW + timedelta(minutes=9)
         class Clock(datetime):
             instant = NOW

@@ -6,8 +6,8 @@ rules_freshness (read-only freshness check; project repositories compared at the
 doc_links (lane H), hooks (lane Q), agent_parity (lane G). A missing or stale (over 26 hours) area file is amber, never silent.
 
 States: green (aligned), amber (drift or no recent report), red (a real conflict or a failing check).
---fix regenerates drifted generated files first (the rules sync) and alerts only on what is still
-wrong afterwards (a real conflict). Default is report only. Result: <dir>/alignment-latest.json and one
+--fix regenerates drifted generated files when the checkout is current and alerts on remaining drift.
+Default is report only. Result: <dir>/alignment-latest.json and one
 line appended to <dir>/alignment-history.jsonl. Times are the PC clock. Exit 0 green, 1 amber, 2 red, 3 could not write the result.
 Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast reuses the latest plugin-pins report)
 """
@@ -278,13 +278,13 @@ def check_repo_lag(root=ROOT):
 def repo_lag(now, lag_fn=check_repo_lag):
     behind = lag_fn()
     if behind is None:
-        return area('repo_lag', 'amber', 'STALE_CHECKOUT check unavailable (git rev-list failed)', 'git rev-list HEAD..origin/main', now)
+        return area('repo_lag', 'amber', 'STALE_CHECKOUT: git rev-list failed (--fix suppressed)', 'git rev-list HEAD..origin/main', now)
     if behind > 0:
         return area('repo_lag', 'amber', f'STALE_CHECKOUT: ai-rules HEAD is {behind} commit(s) behind origin/main (--fix suppressed)', 'git rev-list HEAD..origin/main', now)
     return area('repo_lag', 'green', 'ai-rules HEAD matches or leads local origin/main', 'git rev-list HEAD..origin/main', now)
 
 
-def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None, lag_fn=check_repo_lag):
+def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None, lag_fn=None):
     live_clock = now is None
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
@@ -298,8 +298,8 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
             return fn()
         except Exception as exc:
             return area(name, 'red', f'check could not run: {type(exc).__name__}', 'alignment-check.py', now)
-    rl = safe('repo_lag', lambda: repo_lag(now, lag_fn))
-    effective_fix = fix and not (rl['state'] == 'amber' and 'STALE_CHECKOUT:' in rl['line'])
+    rl = safe('repo_lag', lambda: repo_lag(now, lag_fn or check_repo_lag))
+    effective_fix = fix and rl['state'] == 'green'
     sk = safe('skills', lambda: skills(runner, effective_fix, now))
     rs = safe('rules_sync', lambda: rules_sync(runner, effective_fix, now))
     areas = [rl, rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
