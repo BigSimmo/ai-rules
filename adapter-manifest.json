@@ -417,7 +417,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
-      "sha256": "093d2cdc53a82efa66d05541d7c4b2b7bac9b89ac6d46f12583e496f26b07997"
+      "sha256": "61ab51f7b873669c9c8ac6762f641c82068bfa7f69a85155e391d431c55966ca"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
@@ -1507,17 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-27T09:01:08Z",
-    "reviewed": "Claude reviewer, 27 Dec 2026: PR 901 doc-audit wording checked against core-facts.md, AGENT-CONTRACT.md, docs/WHICH-AGENT.md and the 7 Dec phone-link note; no public block changed. Hash registration only; independent merge review still applies.",
+    "utc": "2026-12-27T09:40:28Z",
+    "reviewed": "Shared-AI repository history and separate memory and task receipt references reviewed by the coordinating Codex agent, 27 Dec 2026",
     "recorded_changes": [
-      "source_master.sha256: 51bb5f93c766 -> 04b64e8a191b",
-      "source_master.detail_sha256: 8edfa6abaad1 -> 920a6b7077e1",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 51bb5f93c766 -> 04b64e8a191b",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 8edfa6abaad1 -> 920a6b7077e1",
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: fe7c7c4e9a7a -> 6d4237134ff2",
-      "C:/Users/joshs/ai-rules/core-facts.md: 1a45987722e5 -> be190da5e642",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 6edf777eefed -> f71f81aaf063",
-      "public_projection.reviewed_private_sections: {'core': '71 -> {'core': '71"
+      "D:\\Repos\\Shared-AI\\docs\\repositories.md: 093d2cdc53a8 -> 61ab51f7b873"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
