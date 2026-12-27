@@ -62,8 +62,8 @@ def collect_browser_node_health(node_id=BROWSER_NODE, runner=subprocess.run):
         connected, executed = data.get('browser_node'), data.get('local_execution')
         if type(connected) is not bool or type(executed) is not bool:
             return False, False
-        # Exit 1 is the probe's diagnostic result for a failed check.
-        if result.returncode == 1 and executed:
+        # The probe exits 0 only after both checks pass and cannot execute while disconnected.
+        if (result.returncode == 0) != executed or (executed and not connected):
             return False, False
         return connected, executed
     except Exception:

@@ -36,6 +36,10 @@ class CheckReports(unittest.TestCase):
             plans, _ = collect_targets(manifest, source, context, allowed=[repo])
             self.assertEqual(len(plans[0]['wanted']), ROOT_BUDGET)
 
+            root.write_bytes(prefix + managed.replace(source + b"\n", source + b"\r\n") + b"x")
+            with self.assertRaisesRegex(ValueError, 'repository root exceeds'):
+                collect_targets(manifest, source, context, allowed=[repo])
+
             root.write_bytes(prefix + managed + b"xx")
             with self.assertRaisesRegex(ValueError, 'repository root exceeds'):
                 collect_targets(manifest, source, context, allowed=[repo])

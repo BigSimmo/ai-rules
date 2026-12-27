@@ -107,8 +107,6 @@ def collect_targets(manifest, core, memory, *, read=lambda p: p.read_bytes(), al
                 if not body.strip():
                     raise ValueError(f'empty managed section: {target}')
                 wanted = b''.join(lines[:starts[0]+1]) + normal(source) + b'\n' + b''.join(lines[ends[0]:])
-                if len(wanted) > ROOT_BUDGET:
-                    raise ValueError(f'repository root exceeds {ROOT_BUDGET} bytes: {target}')
             else:
                 body, addendum = memory_parts(old)
                 projection = manifest.get('public_projection', {})
@@ -121,7 +119,11 @@ def collect_targets(manifest, core, memory, *, read=lambda p: p.read_bytes(), al
                 if normal(body) != normal(source) and hashlib.sha256(normal(body) + b'\n').hexdigest() not in previous:
                     raise ValueError(f'unrecognized shared context edits; preserve and review: {target}')
                 wanted = source + addendum
-            plans.append(dict(path=target, old=old, wanted=wanted, matches=normal(body) == normal(source)))
+            matches = normal(body) == normal(source)
+            retained = old if matches else wanted
+            if relative == 'AGENTS.md' and len(retained) > ROOT_BUDGET:
+                raise ValueError(f'repository root exceeds {ROOT_BUDGET} bytes: {target}')
+            plans.append(dict(path=target, old=old, wanted=wanted, matches=matches))
     return plans, skipped
 
 

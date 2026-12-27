@@ -51,11 +51,13 @@ class HealthContract(unittest.TestCase):
         ok = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': True, 'local_execution': True}))
         no_exec = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': True, 'local_execution': False}))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: ok), (True, True))
-        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (True, False))
+        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (False, False))
         no_exec.returncode = 1
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (True, False))
         no_exec.returncode = 2
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (False, False))
+        disconnected = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': False, 'local_execution': True}))
+        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: disconnected), (False, False))
         ok.returncode = 1
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: ok), (False, False))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: subprocess.CompletedProcess([], 1, stdout='')), (False, False))
