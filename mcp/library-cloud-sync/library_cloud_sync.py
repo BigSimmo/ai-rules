@@ -2090,13 +2090,14 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             if not pending:
                 state.pop("pending_deletes", None)
 
-    def _find_replacement_id(key: str, exclude_id: str) -> str:
+    def _find_all_ids(key: str) -> list[str]:
         if hasattr(client, "find_ids") and callable(client.find_ids):
-            ids = [str(i) for i in (client.find_ids(key) or []) if i]
-        else:
-            one = client.find_id(key)
-            ids = [one] if one else []
-        for cid in ids:
+            return [str(i) for i in (client.find_ids(key) or []) if i]
+        one = client.find_id(key)
+        return [str(one)] if one else []
+
+    def _find_replacement_id(key: str, exclude_id: str) -> str:
+        for cid in _find_all_ids(key):
             if cid != exclude_id:
                 return cid
         return ""
@@ -2107,19 +2108,48 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     def delete_key(k: str) -> None:
         try:
             entry = items[k]
-            pending_old = entry.get("pending_old_id") or ""
-            item_id = entry.get("item_id") or client.find_id(k)
-            if pending_old and pending_old != item_id:
-                _queue_pending_delete(pending_old)
+            pending_old = str(entry.get("pending_old_id") or "")
+            pending_rep = bool(entry.get("pending_replacement"))
+            known_id = str(entry.get("item_id") or "")
+            targets: list[str] = []
+            if known_id:
+                targets.append(known_id)
+            if not known_id or pending_old or pending_rep:
+                for cid in _find_all_ids(k):
+                    if cid not in targets:
+                        targets.append(cid)
+            if pending_old and pending_old not in targets:
+                targets.append(pending_old)
+            replacement_unresolved = bool(
+                (pending_old or pending_rep) and not known_id and not any(cid != pending_old for cid in targets)
+            )
+            # Persist every discovered copy to pending_deletes before deleting so an error mid-loop never orphans a copy.
+            if len(targets) > 1 or pending_old or pending_rep:
+                for cid in targets:
+                    _queue_pending_delete(cid)
                 save_state(state_path, state)
-            if item_id:
-                client.delete(item_id)
-            items.pop(k, None)
-            report.deleted += 1
-            if pending_old and pending_old != item_id:
-                tried_pending_deletes.add(pending_old)
-                client.delete(pending_old)
-                _drop_pending_delete(pending_old)
+            failed_any = False
+            for cid in targets:
+                tried_pending_deletes.add(cid)
+                try:
+                    client.delete(cid)
+                    _drop_pending_delete(cid)
+                    if cid == pending_old:
+                        entry.pop("pending_old_id", None)
+                except RuntimeError:
+                    _queue_pending_delete(cid)
+                    failed_any = True
+                    report.upload_errors += 1
+            if replacement_unresolved:
+                # Replacement upload never surfaced in lookup yet; retain state so the next run deletes it once visible.
+                entry["pending_replacement"] = True
+                report.upload_errors += 1
+            elif not failed_any:
+                items.pop(k, None)
+                report.deleted += 1
+            elif len(targets) > 1 or pending_old or pending_rep:
+                # All failed IDs are durably recorded in pending_deletes for retry.
+                items.pop(k, None)
         except RuntimeError:
             report.upload_errors += 1
         save_state(state_path, state)

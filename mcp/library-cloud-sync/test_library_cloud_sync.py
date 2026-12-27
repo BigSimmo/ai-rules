@@ -2430,6 +2430,46 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertNotIn("pending_old_id", st4["items"][d_key])
         self.assertNotIn("pending_deletes", st4)
 
+        # Codex P1 (5067212185): refused unresolved replacement when find_ids lists [old_id, replacement_id]
+        # must delete BOTH copies (not stop at find_id() -> old_id and orphan replacement_id).
+        p5 = self.write("e.md", CLEAN)
+        st5, _ = self.run_sync(apply=True)
+        e_key = [k for k in st5["items"] if "e.md" in st5["items"][k]["origin"]][0]
+        e_old_id = st5["items"][e_key]["item_id"]
+        p5.write_text(CLEAN + " v2", encoding="utf-8")
+        st5, _ = self.run_sync(st5, apply=True, client=ListIdsClient([e_old_id]))
+        self.assertEqual(st5["items"][e_key]["item_id"], "")
+        self.assertEqual(st5["items"][e_key].get("pending_old_id"), e_old_id)
+        # Refuse e.md while lookup lists old_id BEFORE replacement_id.
+        p5.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "Q" * 24]) + "\n", encoding="utf-8")
+        c_ref_both = ListIdsClient([e_old_id, "id-e-replacement"])
+        st5, r_ref_both = self.run_sync(st5, apply=True, client=c_ref_both)
+        self.assertEqual(r_ref_both.upload_errors, 0)
+        self.assertEqual(set(c_ref_both.deletes), {e_old_id, "id-e-replacement"})
+        self.assertNotIn(e_key, st5["items"])
+        self.assertNotIn("pending_deletes", st5)
+
+        # Also when replacement has not surfaced in listing yet during refusal: delete old_id, retain unresolved entry,
+        # and remove replacement once it appears on the next run.
+        p6 = self.write("f.md", CLEAN)
+        st6, _ = self.run_sync(apply=True)
+        f_key = [k for k in st6["items"] if "f.md" in st6["items"][k]["origin"]][0]
+        f_old_id = st6["items"][f_key]["item_id"]
+        p6.write_text(CLEAN + " v2", encoding="utf-8")
+        st6, _ = self.run_sync(st6, apply=True, client=ListIdsClient([f_old_id]))
+        p6.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "R" * 24]) + "\n", encoding="utf-8")
+        c_only_old_ref = ListIdsClient([f_old_id])
+        st6, r_wait = self.run_sync(st6, apply=True, client=c_only_old_ref)
+        self.assertEqual(c_only_old_ref.deletes, [f_old_id])
+        self.assertEqual(r_wait.upload_errors, 1)
+        self.assertIn(f_key, st6["items"])
+        self.assertTrue(st6["items"][f_key].get("pending_replacement"))
+        c_late_rep = ListIdsClient(["id-f-replacement"])
+        st6, r_done = self.run_sync(st6, apply=True, client=c_late_rep)
+        self.assertEqual(r_done.upload_errors, 0)
+        self.assertEqual(c_late_rep.deletes, ["id-f-replacement"])
+        self.assertNotIn(f_key, st6["items"])
+
 
 if __name__ == "__main__":
     unittest.main()
