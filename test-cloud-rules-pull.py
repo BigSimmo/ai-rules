@@ -942,5 +942,46 @@ class PullTests(unittest.TestCase):
         self.assertIn('CLOUD_RULES_CANARY_TOKEN_FILE is group- or world-readable', r.stderr)
         self.assertNotIn('synthetic-canary-mode', r.stderr + r.stdout + json.dumps(self.receipt()))
 
+    # ---------------------------------------------------------------- B1-09 reliability fixes
+    def test_invalid_max_age_and_soak_fail_with_config_error_78(self):
+        for env in ({'CLOUD_RULES_MAX_AGE_HOURS': 'bad'}, {'CLOUD_RULES_MAX_AGE_HOURS': '0'},
+                    {'CLOUD_RULES_SOAK_MINUTES': 'bad'}, {'CLOUD_RULES_SOAK_MINUTES': '-1'}):
+            r = self.run_sh(**env)
+            self.assertEqual(r.returncode, 78, (env, r.stderr))
+        r_status = self.run_sh('--status', CLOUD_RULES_MAX_AGE_HOURS='bad')
+        self.assertEqual(r_status.returncode, 78, r_status.stderr)
+        self.assertIn('CLOUD_RULES_MAX_AGE_HOURS', r_status.stderr)
+
+    def test_status_detects_future_clock_skew(self):
+        self.publish(); self.run_sh()
+        rec_path = self.state / 'receipt.json'
+        rec = json.loads(rec_path.read_text())
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        rec['checked_utc'] = future
+        rec_path.write_text(json.dumps(rec))
+        r = self.run_sh('--status')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('CLOCK-SKEW', r.stdout)
+
+    def test_canary_401_with_token_file_logs_http_code(self):
+        self.publish(); self.set_canary(crm.build(self.work)['manifest_sha256']); CANARY_STUB['require_auth'] = 'Bearer right-tok'
+        tok = self.tmp / 'wrong-tok'; tok.write_text('wrong-tok\n'); tok.chmod(0o600)
+        r = self.run_sh(**self.ring_env(CLOUD_RULES_CANARY_TOKEN_FILE=str(tok)))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.receipt()['status'], 'waiting-canary')
+        self.assertIn('HTTP 401', self.receipt()['last_error'])
+        self.assertIn('CLOUD_RULES_CANARY_TOKEN_FILE', self.receipt()['last_error'])
+        self.assertNotIn('wrong-tok', self.receipt()['last_error'] + r.stderr)
+
+    def test_health_command_unsets_canary_token_file(self):
+        self.publish(); self.run_sh(); self.v2()
+        tok = self.tmp / 'ctok'; tok.write_text('synthetic-canary\n'); tok.chmod(0o600)
+        r = self.run_sh(
+            CLOUD_RULES_CANARY_TOKEN_FILE=str(tok),
+            CLOUD_RULES_HEALTH_CMD=f'echo "[${{CLOUD_RULES_CANARY_TOKEN_FILE:-}}]" > {self.tmp}/c.out',
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.tmp / 'c.out').read_text().strip(), '[]')
+
 if __name__ == '__main__':
     unittest.main()

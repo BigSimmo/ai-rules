@@ -175,8 +175,8 @@ A timer or cron job is not an agent session, so a report sent from one would be 
 Hermes Cloud and OpenClaw Cloud agents load rules from `SOUL.md`, which the pull never touches. The script writes the installed `core.md` between two marker lines in `SOUL.md` and changes nothing else:
 
 ```
-<!-- BEGIN ai-rules managed block -->
-<!-- END ai-rules managed block -->
+<!-- BEGIN:josh-hermes-shared-core -->
+<!-- END:josh-hermes-shared-core -->
 ```
 
 ```
@@ -184,6 +184,8 @@ soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md --dry-run   
 soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md             # write; backup SOUL.md.ai-rules-bak-<n>
 soul-managed-block.py --soul SOUL.md --undo                                     # put the block back from the newest backup (repeat to go further back)
 ```
+
+Annotated BEGIN lines such as `<!-- BEGIN:josh-hermes-shared-core source=core.md -->` match `josh-hermes-shared-core` (matching `sync_cloud_fast.py`, `sync-cloud-rules.ps1`, and `openclaw/hosted_health.mjs`); pass `--block-name <name>` (or `--legacy-markers` for the old `ai-rules managed block` pair) if a host uses another marker. Companion files (`core-facts.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`) are already delivered standalone by `INSTALL_SET` and can be written with `--block-name` if desired.
 
 A marker counts only on a line of its own (spaces or tabs around it are allowed), so a marker quoted in prose or a code span is ordinary text. Each marker line must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically through a new temp file in the same directory, keeping its mode, owner and group (owner and group are set back when the runner may, which root always may). A symlinked `SOUL.md` is refused: point `--soul` at the real file. SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. `--undo` puts only the managed block back to what the newest backup held and keeps the text outside the block as it is now, so edits made after the update survive; it first copies the current file to `SOUL.md.ai-rules-pre-undo-<n>` (newest 10 kept). When the newest backup had no block (the `--append-if-missing` run), `--undo` removes the appended block. This is optional and off until a host runs it, and it is not part of the pull's own roll-back.
 
@@ -227,3 +229,4 @@ All three token files (`GITHUB_TOKEN_FILE`, `CLOUD_RULES_CANARY_TOKEN_FILE`, `RU
 - It delivers whole files, not managed blocks inside files other tools own, and not guards, hooks or skills.
 - It does not update downstream project repositories' copies; those need their own PRs.
 - The PC checks keep running; nothing here reads the PC's installed copies.
+- `RULES-HOLD.txt` only holds PC-side `sync_source.py` routes (`post-merge-cloud-sync.ps1`, `sync-cloud-rules.ps1`, and `cloud-rules-pull.sh` ignore it). During a freeze, hold cloud pulls on each host with `cloud-rules-pull --undo` (or pause `ai-rules-cloud-pull.timer`), and release with `cloud-rules-pull --resume` afterwards.

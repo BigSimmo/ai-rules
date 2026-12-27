@@ -9,8 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PY = ROOT / 'scripts' / 'soul-managed-block.py'
-BEGIN = '<!-- BEGIN ai-rules managed block -->'
-END = '<!-- END ai-rules managed block -->'
+BEGIN = '<!-- BEGIN:josh-hermes-shared-core -->'
+END = '<!-- END:josh-hermes-shared-core -->'
+LEGACY_BEGIN = '<!-- BEGIN ai-rules managed block -->'
+LEGACY_END = '<!-- END ai-rules managed block -->'
 
 
 class SoulTests(unittest.TestCase):
@@ -198,6 +200,36 @@ class SoulTests(unittest.TestCase):
     def test_missing_soul_file_is_refused_not_created(self):
         r = self.run_py('--soul', str(self.tmp / 'nope.md'), '--source', str(self.src)); self.assertEqual(r.returncode, 1)
         self.assertFalse((self.tmp / 'nope.md').exists())
+
+    def test_annotated_begin_marker_matches_and_updates_in_place(self):
+        annotated = '<!-- BEGIN:josh-hermes-shared-core source=core.md sha256=deadbeef -->'
+        self.soul.write_text(f'# Soul\n{annotated}\nold\n{END}\ntail\n')
+        r = self.apply()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            self.soul.read_text(),
+            f'# Soul\n{annotated}\nsynthetic rule line 1\nsynthetic rule line 2\n{END}\ntail\n',
+        )
+
+    def test_block_name_and_legacy_markers_and_invalid_name(self):
+        custom_b, custom_e = '<!-- BEGIN:core-facts -->', '<!-- END:core-facts -->'
+        self.soul.write_text(f'# Soul\n{custom_b}\nold\n{custom_e}\n')
+        r = self.apply('--block-name', 'core-facts')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), f'# Soul\n{custom_b}\nsynthetic rule line 1\nsynthetic rule line 2\n{custom_e}\n')
+
+        self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nold\n{LEGACY_END}\n')
+        self.assertEqual(self.apply().returncode, 3)  # default marker is josh-hermes-shared-core
+        r_leg = self.apply('--legacy-markers')
+        self.assertEqual(r_leg.returncode, 0, r_leg.stderr)
+        self.assertIn('synthetic rule line 1', self.soul.read_text())
+
+        r_bad = self.apply('--block-name', 'bad name/../../x')
+        self.assertEqual(r_bad.returncode, 64)
+
+        self.src.write_text('x\n<!-- BEGIN:josh-hermes-shared-core source=evil -->\n')
+        self.soul.write_text(f'{BEGIN}\nold\n{END}\n')
+        self.assertEqual(self.apply().returncode, 1)
 
 
 if __name__ == '__main__':

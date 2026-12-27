@@ -15,7 +15,7 @@ Use when Josh asks to queue work overnight. Check if `kanban.dispatch_in_gateway
 ## When it is switched on (later, Josh's go-ahead)
 - Preview first: each task, the folder or branch, the model (included only), the longest run time, what is allowed, and the stop time. Josh approves that batch only. It is not open-ended permission.
 - Use the existing Paperclip board and dispatcher (Notion is docs-only). No second queue, and no Crosswalk or Notion task list.
-- `/pause` is the brake. A pause needs an automatic expiry; check the timed resume exists.
+- `/pause` is the brake. A global emergency stop (ESTOP) has NO automatic expiry and holds until Josh clears it; only a task-scoped queue stop time applies to this batch.
 - Order tasks sensibly, use fresh limits, stop at the spend ceiling, and never spend beyond included subscriptions.
 - Follow the [Agent contract](../../../../AGENT-CONTRACT.md#rules) and hold any action awaiting a hard-line decision.
 - Edits only on a feature branch or worktree. Never delete unpushed work.

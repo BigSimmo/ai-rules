@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Write the installed rules into the managed block of a host's SOUL.md, and nothing else.
 
-  soul-managed-block.py --soul FILE --source FILE [--dry-run] [--append-if-missing]
-  soul-managed-block.py --soul FILE --undo [--dry-run]
+  soul-managed-block.py --soul FILE --source FILE [--block-name NAME | --legacy-markers] [--dry-run] [--append-if-missing]
+  soul-managed-block.py --soul FILE --undo [--block-name NAME | --legacy-markers] [--dry-run]
 
-Only the bytes between the two marker lines change:
-  <!-- BEGIN ai-rules managed block -->  ...  <!-- END ai-rules managed block -->
+Only the bytes between the two marker lines change (default block name: josh-hermes-shared-core, matching
+sync_cloud_fast.py, sync-cloud-rules.ps1, and openclaw/hosted_health.mjs):
+  <!-- BEGIN:josh-hermes-shared-core -->  ...  <!-- END:josh-hermes-shared-core -->
+Annotated BEGIN lines such as <!-- BEGIN:josh-hermes-shared-core source=core.md --> also match the default or
+--block-name marker. Pass --legacy-markers for the older <!-- BEGIN ai-rules managed block --> pair.
 A marker counts only on a line of its own (spaces or tabs around it are allowed); a marker quoted inside other
 text is ordinary text. Each marker line must appear exactly once, BEGIN before END. Everything outside is kept
 byte for byte. A missing marker pair is refused (exit 3) unless --append-if-missing is given, which appends a new
@@ -26,17 +29,32 @@ import re
 import sys
 import tempfile
 
-BEGIN = b'<!-- BEGIN ai-rules managed block -->'
-END = b'<!-- END ai-rules managed block -->'
+DEFAULT_BLOCK_NAME = 'josh-hermes-shared-core'
+BLOCK_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+LEGACY_BEGIN = b'<!-- BEGIN ai-rules managed block -->'
+LEGACY_END = b'<!-- END ai-rules managed block -->'
 KEEP = 10
 
 
-def marker_re(marker):
-    # a whole line: optional spaces/tabs, the marker, optional spaces/tabs, optional CR, then end of line
+def marker_re(marker, allow_attrs=False):
+    # a whole line: optional spaces/tabs, the marker (optionally annotated for BEGIN), optional spaces/tabs, optional CR, then end of line
+    if allow_attrs:
+        return re.compile(rb'^[ \t]*' + re.escape(marker) + rb'(?:[ \t]+[^>\n\r]+)?[ \t]*-->[ \t]*(\r?)$', re.M)
     return re.compile(rb'^[ \t]*' + re.escape(marker) + rb'[ \t]*(\r?)$', re.M)
 
 
-BEGIN_RE, END_RE = marker_re(BEGIN), marker_re(END)
+def make_markers(block_name=DEFAULT_BLOCK_NAME, legacy=False):
+    if legacy:
+        return LEGACY_BEGIN, LEGACY_END, marker_re(LEGACY_BEGIN), marker_re(LEGACY_END)
+    if not BLOCK_NAME_RE.fullmatch(block_name):
+        die(f'invalid --block-name {block_name!r} (allowed: letters, digits, ., _, -)', 64)
+    prefix = f'<!-- BEGIN:{block_name}'.encode('ascii')
+    begin = prefix + b' -->'
+    end = f'<!-- END:{block_name} -->'.encode('ascii')
+    return begin, end, marker_re(prefix, allow_attrs=True), marker_re(end)
+
+
+BEGIN, END, BEGIN_RE, END_RE = make_markers()
 
 
 def die(msg, code=1):
@@ -158,10 +176,15 @@ def main():
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--append-if-missing', action='store_true')
     ap.add_argument('--undo', action='store_true')
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument('--block-name', default=DEFAULT_BLOCK_NAME)
+    grp.add_argument('--legacy-markers', action='store_true')
     try:
         a = ap.parse_args()
     except SystemExit as e:
         sys.exit(64 if e.code else 0)
+    global BEGIN, END, BEGIN_RE, END_RE
+    BEGIN, END, BEGIN_RE, END_RE = make_markers(a.block_name, legacy=a.legacy_markers)
     if os.path.islink(a.soul):
         die(f'{a.soul} is a symlink; refusing (point --soul at the real file)')
     if not os.path.isfile(a.soul):
@@ -205,7 +228,7 @@ def main():
     body = body.strip(b'\n')
     if not body.strip():
         die('source is empty; refusing to write an empty block')
-    if BEGIN in body or END in body:
+    if BEGIN_RE.search(body) or END_RE.search(body) or BEGIN in body or END in body:
         die('source contains a managed block marker; refusing')
     with open(real, 'rb') as f:
         data = f.read()

@@ -102,9 +102,9 @@ Do exactly this and nothing else:
 1. Save a copy of the current /opt/data/SOUL.md first.
 2. In a staged copy under /opt/data/staging (see step 4), replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing in SOUL.md, report the line numbers, and still do step 3. Change nothing outside the markers.
 3. Prepare the OpenClaw Cloud candidate by the existing route. Keep it review-only and report any missing route. Do not change the live workspace.
-4. Do not touch any guard file: the rollback script, hook scripts, usage-limit script, or the approval and scheduler settings.
-   Stage only. Keep the candidate and manifest under /opt/data/staging and report the plan ID and full manifest SHA. Do not arm a guard or write a live file. The acting agent handles the supported reviewed-rule update and its PC-signed proof. If a decision is reserved to Josh, ask once in the originating chat for the exact scope. Never route approval through another agent or ask Josh to paste commands. Preserve the backup from step 1 and report the OpenClaw backup path if applicable.
-5. Report, on its own lines: 'STAGED_PLAN=<full plan id>', 'STAGED_SHA256=<full 64-hex sha the Apply must name>', and 'HERMES_SHA256=<hash>' with the SHA-256 of the text between the markers in the STAGED SOUL.md (expected $sha); if you found more than one block, also write the line 'MULTIPLE_BLOCKS'. Also report, the same for OpenClaw Cloud or 'not delivered' with the reason, and the path of the saved copy.
+4. Do not touch any guard file: the rollback script, hook scripts, usage-limit script, ESTOP, patient filter, or the approval and scheduler settings.
+   Stage only. Keep the candidate and manifest under /opt/data/staging and report the plan ID and full manifest SHA. Do not arm a guard or write a live file in this step. Routine non-guard rules/skills text applies directly with backup, one-step undo, and SHA-256 read-back (no Josh tap or PC-signed proof needed for routine text). Guard, ESTOP, patient-filter, or reserved hard-line decisions still require Josh's exact words once in the originating chat for the exact file SHA-256. Never route approval through another agent or ask Josh to paste commands. Preserve the backup from step 1 and report the OpenClaw backup path if applicable.
+5. Report, on its own lines: 'STAGED_PLAN=<full plan id>', 'STAGED_SHA256=<full 64-hex sha>', 'HERMES_SHA256=<hash>' with the SHA-256 of the text between the markers in the STAGED SOUL.md (expected $sha), and 'OPENCLAW_SHA256=<hash>' (or 'OPENCLAW_SHA256=not_delivered' with the reason); if you found more than one block, also write the line 'MULTIPLE_BLOCKS'. Also report the path of the saved copy.
 
 RULES TEXT (SHA-256 $sha, $($text.Length) characters):
 -----BEGIN RULES-----
@@ -116,29 +116,29 @@ if ($busy) { "HELD: the cloud inbox has $busy job(s) waiting or running. Try aga
 try { $out = & 'C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1' -Task $task -PlanId $id -Wait -TimeoutMin $TimeoutMin -From 'rules sync (ai-rules/sync-cloud-rules.ps1)' } catch { $out = @("ask-cloud failed: $_") }
 $out
 $rawAll = ($out | Out-String)
-$joined = $rawAll.ToLowerInvariant()
 # The waiter can crash while the report is still being written (sharing violation). The finished report sits in
 # the inbox 'done' folder: read it with shared access and retries, so the confirmation is not lost.
-$token = 'hermes_sha256=' + $sha
-if (-not $joined.Contains($token)) {
+$hermesLineRe = '(?im)^HERMES_SHA256=' + [regex]::Escape($sha) + '\s*$'
+if ($rawAll -notmatch $hermesLineRe) {
   $report = Join-Path $inbox "done\PLAN-$id-report.md"
-  for ($i = 0; $i -lt 10 -and -not $joined.Contains($token); $i++) {
+  for ($i = 0; $i -lt 10 -and $rawAll -notmatch $hermesLineRe; $i++) {
     Start-Sleep -Seconds 3
     foreach ($r in @($report, ($report -replace '-report\.md$', '-answer.md'))) {
       if (Test-Path -LiteralPath $r) {
         try {
           $fs = [IO.File]::Open($r, 'Open', 'Read', 'ReadWrite')
-          try { $part = (New-Object IO.StreamReader($fs)).ReadToEnd(); $rawAll += $part; $joined += $part.ToLowerInvariant() } finally { $fs.Dispose() }
+          try { $part = (New-Object IO.StreamReader($fs)).ReadToEnd(); $rawAll += "`n" + $part } finally { $fs.Dispose() }
         } catch { }
       }
     }
   }
 }
-# Match only the fixed token (not the expected hash quoted in the instructions), and fail on duplicate blocks.
-$hermes = $joined.Contains($token) -and -not $joined.Contains('multiple_blocks')
-# Staging is not delivery: the live SOUL.md changes only after Josh's Apply tap and the signed Confirm. -Check proves it later.
-$stagedPlan = if ($rawAll -cmatch 'STAGED_PLAN=(PLAN-[A-Za-z0-9._-]+)') { $Matches[1] } else { $null }
-$stagedSha = if ($joined -match 'staged_sha256=([0-9a-f]{64})\b') { $Matches[1] } else { $null }
+# Require line-anchored tokens only (never echoed prompts or error substrings), and fail on duplicate blocks.
+$hermes = ($rawAll -match $hermesLineRe) -and ($rawAll -cnotmatch '(?m)^MULTIPLE_BLOCKS\s*$')
+$stagedPlan = if ($rawAll -cmatch '(?m)^STAGED_PLAN=(PLAN-[A-Za-z0-9._-]+)\s*$') { $Matches[1] } else { $null }
+$stagedSha = if ($rawAll -match '(?im)^STAGED_SHA256=([0-9a-f]{64})\s*$') { $Matches[1].ToLowerInvariant() } else { $null }
+$openclawLineRe = '(?im)^OPENCLAW_SHA256=' + [regex]::Escape($sha) + '\s*$'
+$openclawDelivered = $hermes -and ($rawAll -match $openclawLineRe)
 if ($hermes -and -not ($stagedPlan -and $stagedSha)) { $hermes = $false }
-[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $null; staged = $hermes; staged_plan = $stagedPlan; staged_bundle_sha256 = $stagedSha; staged_at = (Get-Date).ToString('s'); openclaw_delivered = ($joined -notmatch 'not delivered') -and $hermes; note = 'written by -Send; read the cloud report in hermes-cloud-inbox done' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-if ($hermes) { "STAGED $stagedPlan $stagedSha (not live yet): show the plan ID and full SHA in the original chat for one scoped decision. Verify signed activation with -Check."; exit 0 } else { 'cloud did NOT stage the expected fingerprint with a plan id and sha'; exit 1 }
+[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $null; staged = $hermes; staged_plan = $stagedPlan; staged_bundle_sha256 = $stagedSha; staged_at = (Get-Date).ToString('s'); openclaw_delivered = $openclawDelivered; note = 'written by -Send; read the cloud report in hermes-cloud-inbox done' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+if ($hermes) { "STAGED $stagedPlan $stagedSha (not live yet): routine non-guard rules apply with backup, one-step undo, and SHA-256 read-back; guard/ESTOP/patient-filter changes require Josh's exact words in the originating chat. Verify with -Check."; exit 0 } else { 'cloud did NOT stage the expected fingerprint with a plan id and sha'; exit 1 }

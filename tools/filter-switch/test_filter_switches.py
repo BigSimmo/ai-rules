@@ -221,6 +221,63 @@ class FilterSwitchCliTests(unittest.TestCase):
         ])
         self.assertEqual(drifted, ['paperclip_privacy_filter'])
 
+    def test_invalid_local_file_refused_unless_reset(self) -> None:
+        self.path.write_text('{broken json', encoding='utf-8')
+        rc, _, err = self._run(['on', 'paperclip', '--local-only'])
+        self.assertEqual(rc, 1)
+        self.assertIn('--reset', err)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), '{broken json')
+
+        rc_preset, _, err_preset = self._run(['preset', 'josh-default', '--local-only'])
+        self.assertEqual(rc_preset, 1)
+        self.assertIn('--reset', err_preset)
+
+        rc_ok, _, _ = self._run(['preset', 'josh-default', '--local-only', '--reset'])
+        self.assertEqual(rc_ok, 0)
+        self.assertEqual(json.loads(self.path.read_text(encoding='utf-8')), SPEC_DEFAULTS)
+
+    def test_corrupt_hosts_json_warns_and_rollback_cmd_uses_prior_state(self) -> None:
+        hosts_file = pathlib.Path(self.tmp.name) / 'hosts.json'
+        hosts_file.write_text('{not json', encoding='utf-8')
+        old_hosts = os.environ.get('JOSH_FILTERS_HOSTS_PATH')
+        os.environ['JOSH_FILTERS_HOSTS_PATH'] = str(hosts_file)
+        try:
+            err = io.StringIO()
+            with redirect_stderr(err):
+                filter_switch.load_remote_hosts()
+            self.assertIn('WARNING:', err.getvalue())
+        finally:
+            if old_hosts is None:
+                os.environ.pop('JOSH_FILTERS_HOSTS_PATH', None)
+            else:
+                os.environ['JOSH_FILTERS_HOSTS_PATH'] = old_hosts
+
+        rb = filter_switch._build_rollback_cmd(
+            {**SPEC_DEFAULTS, 'memory_patient_filter': True, 'paperclip_privacy_filter': False},
+            {**SPEC_DEFAULTS, 'memory_patient_filter': False, 'paperclip_privacy_filter': True},
+        )
+        self.assertIn('filters off paperclip', rb)
+        self.assertIn('filters on memory-filter', rb)
+
+    def test_actor_flag_and_remote_mktemp(self) -> None:
+        parser = filter_switch.build_parser()
+        self.assertEqual(parser.parse_args(['--actor', 'codex', 'off', 'paperclip']).actor, 'codex')
+        self.assertEqual(parser.parse_args(['off', 'paperclip', '--actor', 'hermes']).actor, 'hermes')
+        self.assertTrue(filter_switch._default_ledger_script().name == 'estate_ledger.py')
+        from unittest import mock
+        captured = {}
+        def fake_run(cmd, **_kw):
+            captured['cmd'] = cmd[-1]
+            return mock.Mock(returncode=0, stdout=json.dumps(SPEC_DEFAULTS), stderr='')
+        with mock.patch.object(filter_switch.subprocess, 'run', fake_run):
+            st, msg = filter_switch.sync_remote_state(
+                {'host': 'vm', 'path': '/etc/paperclip/filter-switches.json'},
+                SPEC_DEFAULTS,
+            )
+        self.assertEqual((st, msg), ('SYNCED', 'verified'))
+        self.assertIn('mktemp ', captured['cmd'])
+        self.assertNotIn('.tmp-filter-switch', captured['cmd'])
+
 
 class PatientFilterSwitchTests(unittest.TestCase):
     """The shared Python filter: the switch file can turn the name and number check off, never the secret check."""

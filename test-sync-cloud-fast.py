@@ -752,6 +752,129 @@ class SyncCloudFastTests(unittest.TestCase):
                 scf.main(["--help"])
         self.assertEqual(ctx.exception.code, 0)
 
+    def test_rules_apply_verify_rc_2_not_masked_by_new_actions(self) -> None:
+        state = {"dispatched": False}
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "dispatch-cloud.ps1" in joined and "-Health" in cmd:
+                return _cp(json.dumps({"ok": True, "transport": "tailscale-https-443"}))
+            if "dispatch-cloud.ps1" in joined:
+                state["dispatched"] = True
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_x"}))
+            if "-List" in cmd:
+                if not state["dispatched"]:
+                    return _cp(json.dumps({"ok": True, "api_runs": [], "api_waiting_count": 0, "pending_skills_count": 0, "pending_skills": [], "pending_memory_count": 0, "pending_memory": [], "preflight_open": []}))
+                return _cp(json.dumps({
+                    "ok": True,
+                    "api_runs": [],
+                    "api_waiting_count": 0,
+                    "pending_skills_count": 1,
+                    "pending_skills": [{"id": "sk_unrelated", "summary": "other"}],
+                    "pending_memory_count": 0,
+                    "pending_memory": [],
+                    "preflight_open": [],
+                }))
+            if cmd[0] == "ssh":
+                return _cp("", "Connection timed out", 255)
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res, rc = scf.run_cli(["--rules", "--apply"], self._make_cfg(handler))
+        self.assertEqual(rc, 2)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "error")
+        self.assertIn("Post-dispatch verification probe failed", res["error"])
+
+    def test_approve_words_targets_matching_action_when_unrelated_pending_exists(self) -> None:
+        bundle_sha = "abcdef123456" + ("0" * 52)
+        actions = scf.format_approval_commands(
+            self._make_cfg(lambda *_a, **_k: _cp()),
+            before={"pending_skills": [], "api_runs": [], "preflight_open": []},
+            after={
+                "pending_skills": [{"id": "sk_other", "summary": "unrelated"}],
+                "api_runs": [],
+                "preflight_open": [{"task_id": "PLAN-GUARD", "status": "open", "bundle_sha256": bundle_sha}],
+            },
+            sender="antigravity",
+        )
+        called: list[list[str]] = []
+
+        def handler(cmd, **_kwargs):
+            called.append(cmd)
+            return _cp(json.dumps({"ok": True, "action": "apply-guard", "task_id": "PLAN-GUARD"}))
+
+        ok, executed, err = scf.maybe_execute_approval(
+            self._make_cfg(handler), actions, "Apply guard PLAN-GUARD abcdef123456", sender="antigravity"
+        )
+        self.assertTrue(ok, msg=err)
+        self.assertEqual(len(executed), 1)
+        self.assertEqual(executed[0]["id"], "PLAN-GUARD")
+        self.assertEqual(len(called), 1)
+
+    def test_dispatch_passes_deterministic_idempotency_key_and_fallback_handles_timeout(self) -> None:
+        keys: list[str] = []
+
+        def handler(cmd, **_kwargs):
+            if "-IdempotencyKey" in cmd:
+                keys.append(cmd[cmd.index("-IdempotencyKey") + 1])
+            if "sync-cloud-rules.ps1" in " ".join(cmd):
+                raise subprocess.TimeoutExpired(cmd, 1800)
+            return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642"}))
+
+        cfg = self._make_cfg(handler)
+        scf.dispatch_prompt(cfg, prompt_text="Hello\n", sender="antigravity", session="s1", timeout_sec=30)
+        scf.dispatch_prompt(cfg, prompt_text="Hello\r\n", sender="antigravity", session="s1", timeout_sec=30)
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(keys[0], keys[1])
+        self.assertTrue(keys[0].startswith("sync-"))
+
+        res_to, rc_to = scf._run_rules_inbox_fallback(cfg, self.core_sha, reason="down")
+        self.assertEqual(rc_to, 1)
+        self.assertFalse(res_to["ok"])
+        self.assertTrue(res_to["timed_out"])
+        self.assertEqual(res_to["fallback_rc"], 124)
+
+    def test_all_skills_partial_failure_reports_succeeded_and_not_attempted(self) -> None:
+        empty_approvals = json.dumps({
+            "ok": True,
+            "api_runs": [],
+            "api_waiting_count": 0,
+            "pending_skills_count": 0,
+            "pending_skills": [],
+            "pending_memory_count": 0,
+            "pending_memory": [],
+            "preflight_open": [],
+        })
+        disp_calls = {"n": 0}
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "-List" in cmd:
+                return _cp(empty_approvals)
+            if "dispatch-cloud.ps1" in joined:
+                disp_calls["n"] += 1
+                if disp_calls["n"] == 1:
+                    return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642"}))
+                return _cp(json.dumps({"ok": False, "error": "boom"}), "", 1)
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        # Add the 3rd mirror file so all 3 skills are attempted (1 ok, 2 fail, 3 not_attempted)
+        third_dir = self.home / "hermes-cloud-mirror" / "skills" / "self-heal-surgeon"
+        third_dir.mkdir(parents=True, exist_ok=True)
+        (third_dir / "SKILL.md").write_text("---\nname: self-heal-surgeon\n---\nSafe heal.\n", encoding="utf-8")
+
+        res, rc = scf.run_cli(["--all-skills", "--apply"], self._make_cfg(handler))
+        self.assertEqual(rc, 1)
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["partial"])
+        self.assertEqual(res["succeeded"], ["auto-capabilities"])
+        self.assertEqual(res["failed"], "remember")
+        self.assertEqual(res["not_attempted"], ["self-heal-surgeon"])
+
 
 if __name__ == "__main__":
     unittest.main()

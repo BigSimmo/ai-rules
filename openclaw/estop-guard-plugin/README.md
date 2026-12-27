@@ -61,10 +61,10 @@ Since 19 Dec 2026 (13:51 AWST, "Keep mask and mail rule") node exec, the file-tr
 
 ## Open questions
 
-- Unverified: `verify-loaded.mjs` only reads `openclaw.json`. `plugins.load.paths` is the key used in this rollout; the "enabled" shape is a guess (it accepts `plugins.entries.josh-estop-guard` not set to `enabled:false`, or the id in a `plugins.enabled` array). Whether `api.logger.info` exists on the plugin API is also unconfirmed; `register()` falls back to `console.log`.
+- `verify-loaded.mjs` only reads `openclaw.json`. Live OpenClaw configs use `plugins.load.paths` plus `plugins.entries.josh-estop-guard.enabled` (or `plugins.enabled`); keep confirming on the live host after edits. Whether `api.logger.info` exists on the plugin API remains unconfirmed on current builds (`register()` falls back to `console.log`).
 - Zone handling: v2 times are parsed with this plugin's ISO-only parser, stricter than `parseEstopTime` locally; an unusual v2 time format fails closed (stays active).
 - The default read-only tool names follow OpenClaw 2026.11.3 built-ins. Check them against the gateway's tool list.
-- The Edge Hub ESTOP status endpoint and its auth have not been confirmed yet. Until then, rely on the marker files plus a Hermes-side writer.
+- Edge Hub's public `https://edge.joshsimpson.me/api/estop/state` endpoint is live and tokenless (returns `stopped`, `corrupt`, `effective_expiry`, `server_time`). Set `remoteUrl` to that URL in live `openclaw.json` alongside local marker files and a Hermes-side writer (verified live on the Hostinger gateway separately).
 
 ## Test
 

@@ -112,6 +112,34 @@ class HermesPromptPerfectorTests(unittest.TestCase):
             with self.subTest(ev=ev):
                 self.assertIsNone(self.mod.prompt_perfector_hook(**ev))
 
+    def test_skips_cron_sessions(self) -> None:
+        complex_prompt = next(c["prompt"] for c in self.cases if c["id"] == "C01")
+        with mock.patch.dict(os.environ, {"HERMES_CRON_SESSION": ""}, clear=False):
+            for ev in (
+                {"user_message": complex_prompt, "platform": "cron"},
+                {"user_message": complex_prompt, "platform": "CRON"},
+                {"user_message": complex_prompt, "task_id": "cron:abc:def"},
+                {"user_message": complex_prompt, "taskId": "cron:xyz"},
+            ):
+                with self.subTest(ev=ev):
+                    gate = self.mod.evaluate_gate(complex_prompt, ev)
+                    self.assertFalse(gate["trigger"])
+                    self.assertEqual(gate["reason"], "skip:cron_session")
+                    self.assertIsNone(self.mod.prompt_perfector_hook(**ev))
+
+            # Non-cron session still triggers
+            self.assertTrue(
+                self.mod.evaluate_gate(complex_prompt, {"platform": "telegram", "task_id": "chat:1"})["trigger"]
+            )
+
+        for env_val in ("1", "true", "0"):
+            with self.subTest(HERMES_CRON_SESSION=env_val):
+                with mock.patch.dict(os.environ, {"HERMES_CRON_SESSION": env_val}, clear=False):
+                    gate = self.mod.evaluate_gate(complex_prompt, {"platform": "telegram"})
+                    self.assertFalse(gate["trigger"])
+                    self.assertEqual(gate["reason"], "skip:cron_session")
+                    self.assertIsNone(self.mod.prompt_perfector_hook(user_message=complex_prompt))
+
     def test_gap_analysis_and_clinical_domain(self) -> None:
         c04 = next(c for c in self.cases if c["id"] == "C04")
         gaps = self.mod.analyze_prompt_gaps(c04["prompt"])
