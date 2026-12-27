@@ -64,9 +64,29 @@ def main() -> int:
     grouped: dict[str, list[str]] = collections.defaultdict(list)
     # The same order the sync sends, so a long book's joined text here is the text that would go up.
     con.create_function("section_order", 1, lcs.section_order, deterministic=True)
-    for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, section_order(parent_id)"):
+    ccols = {r[1] for r in con.execute("PRAGMA table_info(chunks_meta)")}
+    paged = {"doc_id", "parent_id", "page_numbers"} <= ccols
+    raw_sections: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
+    for did, pid, text in con.execute(
+        "SELECT doc_id, parent_id, parent_section_text FROM parent_sections ORDER BY doc_id, section_order(parent_id)"
+    ):
         if str(did) in want:
-            grouped[str(did)].append(text or "")
+            raw_sections[str(did)].append((str(pid or ""), text or ""))
+    opens_by_doc: dict[str, dict[str, int]] = collections.defaultdict(dict)
+    if paged:
+        import re as _re
+        for did, pid, pages in con.execute("SELECT DISTINCT doc_id, parent_id, page_numbers FROM chunks_meta"):
+            did_s = str(did)
+            if did_s not in want:
+                continue
+            nums = [int(n) for n in _re.findall(r"\d+", str(pages or ""))]
+            if nums:
+                pid_s = str(pid or "")
+                cur = opens_by_doc[did_s].get(pid_s, nums[0])
+                opens_by_doc[did_s][pid_s] = min(cur, *nums)
+    for did_s, secs_list in raw_sections.items():
+        ordered = lcs.in_page_order(secs_list, opens_by_doc.get(did_s, {})) if paged else secs_list
+        grouped[did_s] = [text for _, text in ordered]
     for did in matched:
         title, organisation = docs[did]
         org[organisation[:40] or "none"] += 1

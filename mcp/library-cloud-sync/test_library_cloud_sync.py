@@ -446,12 +446,22 @@ class SyncTests(unittest.TestCase):
     def test_failed_upload_is_retried_next_run(self):
         p = self.write("a.md", CLEAN)
         state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_sha = state["items"][old_key]["md_sha"]
+        tokens_before = lcs.month_tokens_used(state)
         p.write_text(CLEAN + " changed", encoding="utf-8")
-        state, r = self.run_sync(state, apply=True, client=FakeClient(fail_uploads=1))
+        fail_client = FakeClient(fail_uploads=1)
+        state, r = self.run_sync(state, apply=True, client=fail_client)
         self.assertEqual(r.upload_errors, 1)
-        self.assertEqual(state["items"], {})
+        # SYNC-DOC-09: old live copy stays intact on Cloudflare and in state on upload failure.
+        self.assertEqual(fail_client.deletes, [])
+        self.assertIn(old_key, state["items"])
+        self.assertEqual(state["items"][old_key]["md_sha"], old_sha)
+        # Tentative spend was reserved before calling client.upload.
+        self.assertGreater(lcs.month_tokens_used(state), tokens_before)
         state, r = self.run_sync(state, apply=True)
         self.assertEqual(r.uploaded, 1)
+        self.assertNotEqual(state["items"][old_key]["md_sha"], old_sha)
 
     def test_public_endpoint_not_confirmed_off_sends_nothing(self):
         self.write("a.md", CLEAN)
@@ -1258,7 +1268,9 @@ class SyncTests(unittest.TestCase):
             self.assertLess(max(gaps), 2600)
             self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
         rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
-        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## [Section: DO NOT use:]\n\n{rows}")
+        table_out = lcs.with_heading("Guide > DO NOT use:", rows, "Guide")
+        self.assertIn("## [Section: DO NOT use: (continued)]", table_out)
+        self.assertEqual([x for x in table_out.split("\n") if x.startswith("| drug ")], rows.split("\n"))
         self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## [Section: Contraindications > Absolute]\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## [Section: First line]\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
@@ -1321,7 +1333,7 @@ class SyncTests(unittest.TestCase):
             client = FakeClient(**more)
             listed.write_text(ids, encoding="utf-8")
             with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
-                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", *proof])
+                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", "--release-write-hold", *proof])
             return code, client, lcs.load_state(self.base / "state-josh-private-library.json")
 
         proven = self.base / "proven.json"
@@ -1350,7 +1362,7 @@ class SyncTests(unittest.TestCase):
             lcs.save_state(state_dir / "state-josh-private-library.json", before)
             client = FakeClient()
             with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
-                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", *proof]), 0)
+                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", "--release-write-hold", *proof]), 0)
             self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
             self.assertNotIn("old", client.deletes)
 
@@ -2119,6 +2131,113 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
         self.assertEqual(client.deletes, [])
         self.assertEqual(sorted(v["origin"] for v in state_after["items"].values()), sorted(["held_clash", *expected_ok]))
+
+
+class ClusterBFixRegressionTests(unittest.TestCase):
+    setUp = SyncTests.setUp
+    tearDown = SyncTests.tearDown
+
+    def test_sync_doc_03_no_filter_screen_uses_canonical_secrets_and_fails_closed(self):
+        # Construct synthetic secrets via concatenation so no literal secret pattern appears in source.
+        samples = [
+            "github_" + "pat_" + "A" * 22 + "_" + "B" * 59,
+            "sb_" + "secret_" + "A" * 24,
+            "gsk" + "_" + "A" * 44,
+            "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "DB_" + "PASSWORD=RealSyntheticValue99",
+            "CF-Access-Client-" + "Secret: 9f8e7d6c5b4a39281726354453627180",
+            "mcpsk" + "_" + "A" * 20,  # covered by SECRET_MARKERS belt-and-braces
+        ]
+        for secret in samples:
+            c = lcs.Candidate(source="clinical_library", origin="doc1", path=Path("doc1"), title="Guide")
+            rep = lcs.Report()
+            self.assertIsNone(lcs.no_filter_screen(c, f"clean header\n{secret}\n", rep), secret[:12])
+            self.assertEqual(rep.skipped.get("secret_marker"), 1)
+        # Degraded / unavailable canonical scanner must fail closed.
+        c = lcs.Candidate(source="clinical_library", origin="doc1", path=Path("doc1"), title="Guide")
+        with mock.patch.object(lcs.patient_filter, "check_patient_data", return_value={"degraded": True, "reasons": []}):
+            with self.assertRaises(lcs.FailClosed):
+                lcs.no_filter_screen(c, CLEAN, lcs.Report())
+        with mock.patch.object(lcs, "patient_filter", None):
+            with self.assertRaises(lcs.FailClosed):
+                lcs.no_filter_screen(c, CLEAN, lcs.Report())
+
+    def test_sync_doc_05_with_heading_keeps_qualifiers_and_repeats_table_headers(self):
+        cases = [
+            ("Weight > 40 kg > Adults", "## [Section: Weight > 40 kg > Adults]"),
+            ("Paediatric > Dosing", "## [Section: Paediatric > Dosing]"),
+            ("Pregnancy > Avoid", "## [Section: Pregnancy > Avoid]"),
+            ("Renal impairment > eGFR < 30 mL/min", "## [Section: Renal impairment > eGFR < 30 mL/min]"),
+            ("Age > 2 months > 10.2 Cessation", "## [Section: Age > 2 months > 10.2 Cessation]"),
+            ("Contraindications > Severe > Hepatic", "## [Section: Contraindications > Severe > Hepatic]"),
+        ]
+        for path, want in cases:
+            out = lcs.with_heading(path, "synthetic text", "Guide")
+            self.assertTrue(out.startswith(want + "\n\n"), f"{path!r} -> {out!r}")
+        table = "| Drug | Reason |\n| --- | --- |\n" + "\n".join(f"| drug-{i} | contraindicated example line {i} |" for i in range(60))
+        out = lcs.with_heading("Guide > Contraindications", table, "Guide")
+        self.assertGreaterEqual(out.count("## [Section: Contraindications (continued)]"), 1)
+        self.assertGreaterEqual(out.count("| Drug | Reason |\n| --- | --- |"), 2)
+
+    def test_sync_doc_06_composite_ids_table_name_and_missing_pages(self):
+        self.assertEqual(sorted(["d__table_p10_1", "d__table_p2_1"], key=lcs.section_order), ["d__table_p2_1", "d__table_p10_1"])
+        self.assertEqual(sorted(["d__table_p10_t2", "d__table_p2_t1"], key=lcs.section_order), ["d__table_p2_t1", "d__table_p10_t2"])
+        self.assertEqual(sorted(["d__fig_p10_f1", "d__fig_p2_f1"], key=lcs.section_order), ["d__fig_p2_f1", "d__fig_p10_f1"])
+        self.assertEqual(sorted(["d__rescue_p10", "d__rescue_p2"], key=lcs.section_order), ["d__rescue_p2", "d__rescue_p10"])
+        self.assertEqual(sorted(["d__table_10_part2", "d__table_2_part1"], key=lcs.section_order), ["d__table_2_part1", "d__table_10_part2"])
+        self.assertEqual(lcs.table_name("Sec > Table: Table 1", 5), "Sec > Table on page 5")
+        self.assertEqual(lcs.table_name("Sec > Table: table-2", 5), "Sec > Table on page 5")
+        missing: list[str] = []
+        ordered = lcs.in_page_order(
+            [("d__parent_001",), ("d__table_p2_1",), ("d__parent_002",), ("d__table_mystery",)],
+            {"d__parent_001": 1, "d__parent_002": 3},
+            missing_pages=missing,
+        )
+        self.assertEqual([x[0] for x in ordered], ["d__parent_001", "d__table_p2_1", "d__parent_002", "d__table_mystery"])
+        self.assertEqual(missing, ["d__table_mystery"])
+
+    def test_sync_doc_07_write_hold_and_delete_only_proven_check(self):
+        import io
+        from contextlib import redirect_stdout
+        cfg = self.base / "cfg-hold.json"
+        cfg.write_text(json.dumps(self.config), encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base / "st-hold"), "--apply"])
+        self.assertEqual(code, 3)
+        self.assertIn("Write-mode hold", json.loads(buf.getvalue())["fail_closed"])
+        # Delete-only clinical_library --apply requires --proven; refused PHI/secret/B3 removals do not.
+        state = {"items": {"k1": {"source": "clinical_library", "origin": "d1", "root_id": "r1"}}}
+        with self.assertRaises(lcs.FailClosed):
+            lcs.check_proven([], None, state=state, deletes=["k1"], refused_keys=set())
+        lcs.check_proven([], None, state=state, deletes=["k1"], refused_keys={"k1"})
+        ps1 = (Path(__file__).parent / "run-sync.ps1").read_text(encoding="utf-8")
+        self.assertIn("-ReleaseWriteHold", ps1)
+        self.assertIn("-Proven", ps1)
+        self.assertIn("Write-mode hold (21 Dec 2026)", ps1)
+
+    def test_sync_doc_17_split_headings_fingerprint_and_unique_temp_files(self):
+        doc = "## [Section: Contraindications]\n\n" + "\n\n".join(f"item {i} " + ("word " * 120) for i in range(30))
+        parts = lcs.split_for_upload(doc, limit=2000)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p.encode("utf-8")) <= 2000 for p in parts))
+        self.assertTrue(parts[1].startswith("## [Section: Contraindications (continued)]\n\n"))
+        # screen_fingerprint changes when patient_filter.__file__ changes.
+        fp1 = lcs.screen_fingerprint()
+        pf_copy = self.base / "pf_fake.py"
+        pf_copy.write_bytes(Path(lcs.patient_filter.__file__).read_bytes() + b"\n# changed\n")
+        with mock.patch.object(lcs.patient_filter, "__file__", str(pf_copy)):
+            fp2 = lcs.screen_fingerprint()
+        self.assertNotEqual(fp1, fp2)
+        # save_state leaves no .tmp artifacts behind.
+        st_path = self.base / "state-test.json"
+        lcs.save_state(st_path, {"items": {}, "tokens_by_month": {"2026-12": 42}})
+        self.assertEqual(list(self.base.glob("*.tmp")), [])
+
+    def test_diagnose_refused_uses_in_page_order(self):
+        src = (Path(__file__).parent / "diagnose_refused.py").read_text(encoding="utf-8")
+        self.assertIn("lcs.in_page_order", src)
+        self.assertIn("chunks_meta", src)
 
 
 if __name__ == "__main__":

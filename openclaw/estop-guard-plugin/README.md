@@ -55,7 +55,8 @@ Since 19 Dec 2026 (13:51 AWST, "Keep mask and mail rule") node exec, the file-tr
 1. Copy this folder to the gateway, for example `/data/.openclaw/plugins/josh-estop-guard`.
 2. Add the folder to `plugins.load.paths` and enable `josh-estop-guard` in the gateway `openclaw.json`. Set `estopFiles` and, optionally, `remoteUrl` and `remoteTokenEnv`. The token goes in an env var, never in the config file.
 3. Restart the gateway gracefully inside the window.
-4. Confirm the config would load it: `node verify-loaded.mjs /data/.openclaw/openclaw.json` (checks `plugins.load.paths` contains this folder and `josh-estop-guard` is enabled). After restart, look in the gateway log for `[josh-estop-guard] ESTOP guard active ... Watching files: ...`. If the plugin does not load, the gateway runs with NO ESTOP guard (fails open, and nothing inside the plugin can change that), so treat a missing log line as a failed rollout.
+4. Confirm the config and runtime files: `node verify-loaded.mjs /data/.openclaw/openclaw.json` (checks `plugins.load.paths` contains this folder, all required plugin files exist, `openclaw.plugin.json` id matches, optional `remoteUrl` is valid, and `josh-estop-guard` is enabled). After restart, run the fail-closed log gate: `node verify-loaded.mjs /data/.openclaw/openclaw.json --log /data/.openclaw/gateway.log --require-log` (verifies `[josh-estop-guard] ESTOP guard active` appears with no later load error for `josh-estop-guard`).
+   - **Fail-closed startup watchdog (required because OpenClaw itself fails open):** If the plugin does not load, the gateway runs with NO ESTOP guard (nothing inside the plugin can prevent that). Wire the gateway host entrypoint / systemd `ExecStartPost` (or restart wrapper) to run `node verify-loaded.mjs /data/.openclaw/openclaw.json --log <gateway-log> --require-log` after boot and **stop the gateway / refuse traffic** on any non-zero exit code. Treat a missing startup log line as a failed rollout.
 5. Verify: create the marker file, ask the agent to run any command, and expect "BLOCKED: Global emergency stop". Then remove the marker and confirm commands run again.
 6. Rollback: take the path out of `plugins.load.paths` and restart.
 
@@ -68,4 +69,4 @@ Since 19 Dec 2026 (13:51 AWST, "Keep mask and mail rule") node exec, the file-tr
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (43 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (46 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
