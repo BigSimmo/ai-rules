@@ -9,4 +9,4 @@ This workflow is consolidated into the canonical **`pr`** skill (`/pr <repo> <nu
 
 - Run `pr-engine diagnose <owner/repo> <num> --json` and `pr-engine workspace <owner/repo> <num>`.
 - Fix CI / rerun transient flakes (`pr-engine rerun-flakes`), resolve conflicts (`pr-engine sync-conflict` via `git merge origin/<base>`, never force-push), and reply+resolve threads (`pr-engine resolve-threads`).
-- Use the three-cycle fix loop and stop if an identical failure repeats twice. Use the [Agent contract](../../AGENT-CONTRACT.md#rules) for review and landing, including the PsychSift safeguard.
+- Use the three-cycle fix loop and stop if an identical failure repeats twice. Use the [Agent contract](C:/Users/joshs/ai-rules/AGENT-CONTRACT.md) (Rules) for review and landing, including the PsychSift safeguard.
