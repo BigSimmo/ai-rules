@@ -19,7 +19,7 @@ OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and 
 
 ## When to use
 - Rungs 3 and 4 of the browser ladder (see `browser-fallback`): the one agent browser, headless or with its window.
-- Last fallback for sending work to the PC, only when held-open SSH and a fresh SSH connection both fail.
+- Use `send-to-local` for PC handoffs. If its supported route is unavailable, report the blocker in the originating chat. Consider a different permitted route only after confirming non-delivery and rechecking scope.
 - Not for anything the main tools can do.
 
 ## How to hand it a task
@@ -33,6 +33,7 @@ OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and 
 
 ## What it may do
 - It may run tasks unasked (for example from its own Telegram or schedule).
+- Never push directly to `main` or force-push. Use a feature branch and the project's normal PR route.
 - It has a **block-list**. It must not do these without Josh:
   - merges or deploys that `core.md`, the Agent contract or the project's own rules keep for Josh (PsychSift has no standing auto-merge, and its database changes need his yes). Other reversible ones may go ahead with a backup, a one-step undo, a check after and any needed review
   - live databases

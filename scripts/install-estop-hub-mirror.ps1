@@ -18,10 +18,11 @@ if (-not $py) { throw 'pythonw.exe not found' }
 $action = New-ScheduledTaskAction -Execute $py -Argument ('-B "' + $script + '" ' + $StatusUrl) -WorkingDirectory $PSScriptRoot
 $minute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-# The worker's isolated network budget is 15 s; 45 s is a hard scheduler backstop,
-# below the 60 s recurrence. A hung attempt cannot overlap the next cycle.
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 45) `
-  -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+# The worker's isolated network budget is 15 s and the attempt deadline is 30 s.
+# 3 min and Normal priority (-Priority 4, #923) prevent starvation/0x41306 kills under load;
+# IgnoreNew and the single-writer lock prevent overlapping runs.
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 3) `
+  -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Action $action -Trigger @($minute, $logon) -Settings $settings `
   -Principal $principal -Description 'Copies the hub emergency-stop status to this PC every minute. Never clears a stop set here. Source: ai-rules scripts/estop_hub_mirror.py.' -Force | Out-Null

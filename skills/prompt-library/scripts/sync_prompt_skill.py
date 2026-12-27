@@ -21,13 +21,9 @@ SKILL_TARGETS = (
     Path(".claude/skills/prompt-library"),
     Path(".codex/skills/prompt-library"),
     Path(".agents/skills/prompt-library"),
-    Path(".config/opencode/skills/prompt-library"),
-    Path(".copilot/skills/prompt-library"),
     Path("AppData/Local/hermes/skills/josh-ops/prompt-library"),
     Path(".grok/skills/prompt-library"),
     Path("hermes-cloud-mirror/skills/josh-ops/prompt-library"),
-    Path(".trae/skills/prompt-library"),
-    Path(".commandcode/skills/prompt-library"),
 )
 
 WORKFLOW_SOURCE = Path("workflows/store-prompt.md")
@@ -36,8 +32,6 @@ WORKFLOW_TARGETS = (
     Path(".claude/commands/store-prompt.md"),
     Path(".codex/prompts/store-prompt.md"),
     Path(".grok/commands/store-prompt.md"),
-    Path(".config/opencode/command/store-prompt.md"),
-    Path(".config/opencode/commands/store-prompt.md"),
 )
 
 IGNORED_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
@@ -106,9 +100,12 @@ def iter_target_files(target_dir: Path) -> dict[Path, Path]:
     for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False, onerror=_raise_walk_error):
         dp = Path(dirpath)
         assert_safe_path(dp)
-        for d in list(dirnames):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_NAMES)
+        for d in dirnames:
             assert_safe_path(dp / d)
         for fname in filenames:
+            if fname in IGNORED_NAMES or Path(fname).suffix in IGNORED_SUFFIXES:
+                continue
             full = dp / fname
             assert_safe_path(full)
             found[full.relative_to(target_dir)] = full
@@ -200,6 +197,8 @@ def sync_all(source_root: Path, home: Path) -> None:
         # Clean empty leftover subdirectories inside target_dir
         for dirpath, dirnames, filenames in os.walk(target_dir, topdown=False, followlinks=False, onerror=_raise_walk_error):
             dp = Path(dirpath)
+            if any(part in IGNORED_NAMES for part in dp.relative_to(target_dir).parts):
+                continue
             if dp != target_dir and not any(dp.iterdir()):
                 dp.rmdir()
 

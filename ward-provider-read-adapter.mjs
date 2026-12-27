@@ -1,7 +1,7 @@
 // Local operator-attestation admission, independent of historical provider grants.
 // The native hook envelope supplies session provenance; tool arguments cannot do so.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const legacyHelper = fileURLToPath(new URL('./ward_provider_reads.py', import.meta.url));
@@ -16,9 +16,25 @@ export function scopedProviderRead(payload) {
     // Operator admissions use independently checked exact-scope approvals.
     // Other existing task-specific kinds retain their owning validator; no
     // new route or authority is inferred for an unknown kind here.
-    const raw = readFileSync('C:/Users/joshs/.codex/hooks/ward-provider-read-approvals.json');
-    if (raw.length > 32768) return false;
-    const records = JSON.parse(raw).approvals;
+    const limit = 32768;
+    const fd = openSync('C:/Users/joshs/.codex/hooks/ward-provider-read-approvals.json', 'r');
+    let records;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > limit) return false;
+      // Read one extra byte to reject growth after fstat, even on short reads.
+      const raw = Buffer.alloc(limit + 1);
+      let used = 0;
+      while (used < raw.length) {
+        const n = readSync(fd, raw, used, raw.length - used, null);
+        if (!n) break;
+        used += n;
+      }
+      if (used !== stat.size || used > limit) return false;
+      records = JSON.parse(raw.subarray(0, used).toString('utf8')).approvals;
+    } finally {
+      closeSync(fd);
+    }
     if (!Array.isArray(records) || records.length > 32) return false;
     const matching = records.filter(row => row?.subjectSessionId === payload?.session_id);
     if (matching.length !== 1) return false;

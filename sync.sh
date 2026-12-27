@@ -57,6 +57,11 @@ if [ "$scope" = "repos" ]; then
 fi
 
 if [ "$scope" = "all" ] && [ "$mode" = "--check" ]; then
+  # Warn loudly if this checkout lags origin/main (local ref only; no network) so stale checkouts aren't misread as client drift.
+  behind="$(git -C "$py_dir" rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
+  if [ "${behind:-0}" -gt 0 ] 2>/dev/null; then
+    echo "STALE_CHECKOUT   ai-rules HEAD is $behind commit(s) behind origin/main (run sync.sh or fast-forward before trusting diffs)"
+  fi
   # Keep the first failure but still run every feature check, so one run reports all drift.
   rc=0
   python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || rc=$?

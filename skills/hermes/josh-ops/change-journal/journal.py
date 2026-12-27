@@ -98,10 +98,24 @@ def iter_files(root):
 
 def file_sig(p):
     st = os.stat(p)
-    if st.st_size > 5_000_000:
-        return {"h": "size:%d" % st.st_size, "m": st.st_mtime}
+    digest = hashlib.sha256()
     with open(p, "rb") as f:
-        return {"h": hashlib.sha256(f.read()).hexdigest()[:16], "m": st.st_mtime}
+        for chunk in iter(lambda: f.read(256 * 1024), b""):
+            digest.update(chunk)
+    return {"h": digest.hexdigest()[:16], "m": st.st_mtime}
+
+
+def legacy_unchanged(old_sig, new_sig, path):
+    # Older indexes kept a size-only signature for large files. Accept it once
+    # when size and mtime still match, so the upgrade to full hashing does not
+    # report every large file as an outside edit.
+    h = old_sig.get("h")
+    if not isinstance(h, str) or not h.startswith("size:") or old_sig.get("m") != new_sig["m"]:
+        return False
+    try:
+        return h == "size:%d" % os.path.getsize(path)
+    except OSError:
+        return False
 
 
 def scan(cfg):
@@ -233,7 +247,8 @@ def run(args):
     if not baseline:
         for rel, s in cur.items():
             o = old.get(rel)
-            if o is None or o["h"] != s["h"]:
+            if o is None or (o.get("h") != s["h"]
+                             and not legacy_unchanged(o, s, os.path.join(home, rel))):
                 changed.add(rel)
                 kind = "new file" if o is None else "modified"
                 ev.append({"ts": s["m"], "what": "%s: %s" % (kind, rel), "source": "file-watch",
