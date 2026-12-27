@@ -1106,7 +1106,13 @@ class Door:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_tree(proc)
-                stdout, stderr = proc.communicate()
+                # An escaped descendant can keep a pipe open after the shell exits.
+                try:
+                    stdout, _ = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired as exc:
+                    stdout = exc.stdout or ""
+                    if isinstance(stdout, bytes):
+                        stdout = stdout.decode(proc.stdout.encoding or "utf-8", errors="replace")
                 self.audit("run_command", "timeout", seconds=timeout)
                 return f"timed out after {timeout} s\n{stdout or ''}"
         finally:

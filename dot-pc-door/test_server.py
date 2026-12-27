@@ -63,6 +63,25 @@ class DoorTests(unittest.TestCase):
         self.assertIn("hello", res["content"][0]["text"])
         self.assertIn("exit code: 0", res["content"][0]["text"])
 
+    def test_timeout_does_not_wait_forever_for_inherited_pipes(self):
+        for held in (False, True):
+            with self.subTest(held=held), mock.patch.object(server.subprocess, "Popen") as spawn, \
+                    mock.patch.object(server, "_proc_start_token", return_value=None), \
+                    mock.patch.object(server, "_kill_tree") as kill, mock.patch.object(self.door, "audit") as audit:
+                proc = spawn.return_value
+                proc.pid = 123
+                proc.stdout.encoding = "utf-8"
+                expired = server.subprocess.TimeoutExpired
+                proc.communicate.side_effect = [
+                    expired("test", 5),
+                    expired("test", 2, output=b"partial") if held else ("partial", "stderr"),
+                ]
+                self.assertEqual(self.door._run_now("test", None, 5), "timed out after 5 s\npartial")
+                self.assertEqual(proc.communicate.call_args_list, [mock.call(timeout=5), mock.call(timeout=2)])
+                kill.assert_called_once_with(proc)
+                audit.assert_called_once_with("run_command", "timeout", seconds=5)
+                self.assertNotIn(proc.pid, self.door._children)
+
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})
         self.assertTrue(res["isError"])
