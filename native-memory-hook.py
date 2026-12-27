@@ -2,8 +2,8 @@
 import json
 import sys
 sys.path.insert(0,r'C:\Users\joshs\LocalNotes\BasicMemory\curated-supermemory\runtime')
-import memory_ops
 try:
+    import memory_ops
     raw=sys.stdin.buffer.read(65537)
     if len(raw)>65536:raise ValueError('oversize')
     rewritten=memory_ops.native_hook_arguments(json.loads(raw))
