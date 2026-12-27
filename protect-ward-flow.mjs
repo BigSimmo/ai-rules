@@ -410,6 +410,10 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '`' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n'))) {
+        i += out[i + 1] === '\r' ? 2 : 1;
+        continue;
+      }
       if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
         continue;
       }
@@ -438,6 +442,10 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (!quote && /[\s;&|()<>]/.test(c)) tokStart = i + 1;
+      if (c === '\\' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n')) && !isWinPathTok(i)) {
+        i += out[i + 1] === '\r' ? 2 : 1;
+        continue;
+      }
       if (!quote && c === '\\' && i + 1 < out.length && /[A-Za-z0-9_.\-/ ]/.test(out[i + 1]) && !isWinPathTok(i)) {
         continue;
       }
@@ -2553,12 +2561,12 @@ function remoteBranchSaved(dir, remote, name) {
   return !!sha && commitsSaved(dir, [sha]);
 }
 
-function resolveWorktreeTarget(spec, dir) {
+function resolveWorktreeTarget(spec, dir, gitArgs = []) {
   const candidate = absolutePath(spec, dir);
   if (!candidate || existsSync(candidate) || !dir || !spec) return candidate;
   const normSpec = String(spec).replaceAll('\\', '/').replace(/\/+$/, '');
   if (!normSpec || /^[A-Za-z]:$|^\/?$/.test(normSpec)) return candidate;
-  const list = gitRead(dir, ['worktree', 'list', '--porcelain']);
+  const list = gitRead(dir, [...gitArgs, 'worktree', 'list', '--porcelain']);
   if (!list) return candidate;
   const fold = process.platform === 'win32' ? s => s.toLowerCase() : s => s;
   const needle = fold(normSpec);
@@ -2573,13 +2581,15 @@ const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
   // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
-  let i = 0, dir = cwd;
+  let i = 0, dir = cwd, gitDirRaw = null;
   gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
     if (a.startsWith('-C') && a.length > 2) { dir = absolutePath(a.slice(2), dir); i++; continue; }
-    if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
+    if (a === '--git-dir') { gitDirRaw = args[i + 1] ?? ''; i += 2; continue; }
+    if (a.startsWith('--git-dir=')) { gitDirRaw = a.slice(10); i++; continue; }
+    if (['-c', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
     i++;
   }
   const sub = args[i], rest = args.slice(i + 1);
@@ -2590,7 +2600,8 @@ function gitDecision(args, cwd, envRepo = false) {
     const endOfOptions = rest.indexOf('--');
     const options = endOfOptions < 0 ? rest.slice(1) : rest.slice(1, endOfOptions);
     const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : rest.slice(endOfOptions + 1));
-    const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir) : null;
+    const gitDirArgs = gitDirRaw ? ['--git-dir', absolutePath(gitDirRaw, dir) ?? gitDirRaw] : [];
+    const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir, gitDirArgs) : null;
     const forced = options.some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
     if (forced) {
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);

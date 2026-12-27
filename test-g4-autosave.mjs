@@ -258,6 +258,54 @@ test('plain worktree removal treats an ignored tsbuildinfo as rebuildable (PR 91
   assert.match(decide(command, dir), /ignored/, 'other ignored files still block');
 });
 
+test('plain worktree removal resolves unique basenames under --git-dir (PR 918 audit)', () => {
+  const dir = fresh('remove-git-dir');
+  const other = `${root}/other-git-dir-cwd`;
+  const worktree = `${root}/nested-git-dir/wt-secret`;
+  const cleanWt = `${root}/nested-git-dir/wt-clean`;
+  mkdirSync(other, { recursive: true });
+  git(dir, 'worktree', 'add', '-q', '-b', 'git-dir-dirty', worktree);
+  git(dir, 'worktree', 'add', '-q', '-b', 'git-dir-clean', cleanWt);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore env');
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(decide(`git --git-dir="${dir}/.git" worktree remove wt-secret`, other), /ignored/);
+  assert.match(decide(`git --git-dir "${dir}/.git" worktree remove wt-secret`, other), /ignored/);
+  assert.equal(decide(`git --git-dir="${dir}/.git" worktree remove wt-clean`, other), null);
+});
+
+test('line-continuation forced worktree removals stay blocked in strict and autosave modes (PR 918 audit)', () => {
+  const dir = fresh('remove-line-cont');
+  const worktree = `${root}/line-cont-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'line-cont-branch', worktree);
+  const bashCases = [
+    `git worktree remove \\\n--force "${worktree}"`,
+    `git worktree remove \\\r\n--force "${worktree}"`,
+    `git worktree remove \\\n-f "${worktree}"`,
+    `git worktree remove "${worktree}" \\\n--force`,
+    `git worktree \\\nremove --force "${worktree}"`,
+    `git -C "${dir}" worktree remove \\\n--force "${worktree}"`,
+  ];
+  const pwshCases = [
+    `git worktree remove \`\n--force "${worktree}"`,
+  ];
+  for (const key of ['HARDSTOPS_STRICT', 'HARDSTOPS_NO_AUTOSAVE']) {
+    withEnv(key, () => {
+      for (const cmd of bashCases) {
+        assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(cmd)}`);
+      }
+      for (const cmd of pwshCases) {
+        assert.match(String(decideTool({ tool_name: 'PowerShell', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(cmd)}`);
+      }
+    });
+  }
+  for (const cmd of bashCases) {
+    assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `autosave: ${JSON.stringify(cmd)}`);
+  }
+  assert.match(String(decideTool({ tool_name: 'PowerShell', tool_input: { command: pwshCases[0] }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, 'autosave pwsh');
+  // Plain removal split across lines stays allowed when clean.
+  assert.equal(decideTool({ tool_name: 'Bash', tool_input: { command: `git -C "${dir}" worktree remove \\\n"${worktree}"` }, cwd: dir }), null);
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {
