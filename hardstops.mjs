@@ -1030,10 +1030,63 @@ export function computeEstopDigest(obj) {
  * Check ESTOP flag file (fail-closed if corrupt/tampered).
  * Validates estop.v2 schema & integrity digest before honoring active=false or expiry.
  */
-export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } = {}) {
+const ESTOP_FRESHNESS_MS = 5 * 60_000;
+const ESTOP_FRESHNESS_REASON = 'BLOCKED: Edge Hub ESTOP freshness unverified (new effects held)';
+const HUB_RECEIPT_TIME_RE = /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+function strictClearCacheText(text) {
+  try {
+    if (text.includes('\\')) return false; // writer clear primitives are unescaped
+    const keys = [...text.matchAll(/"([a-z_]+)"\s*:/g)].map(m => m[1]);
+    const required = ['last_success_at', 'estop'];
+    const permitted = [...required, 'hub_time'];
+    if (keys.length < 2 || keys.length > 3 || new Set(keys).size !== keys.length
+        || required.some(k => !keys.includes(k)) || keys.some(k => !permitted.includes(k))) return false;
+    const clear = JSON.parse(text);
+    if (!clear || typeof clear !== 'object' || Array.isArray(clear) || Object.keys(clear).length !== keys.length
+        || required.some(k => !Object.hasOwn(clear, k)) || Object.keys(clear).some(k => !permitted.includes(k))
+        || clear.estop !== null) return false;
+    if (typeof clear.last_success_at !== 'string' || !HUB_RECEIPT_TIME_RE.test(clear.last_success_at)
+        || parseEstopTimestampMs(clear.last_success_at) === null) return false;
+    if (Object.hasOwn(clear, 'hub_time') && (typeof clear.hub_time !== 'string'
+        || !clear.hub_time.endsWith('Z') || !HUB_RECEIPT_TIME_RE.test(clear.hub_time)
+        || parseEstopTimestampMs(clear.hub_time) === null)) return false;
+    return true;
+  } catch { return false; }
+}
+
+function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
+  try {
+    const last = parseEstopTimestampMs(cache.last_success_at);
+    if (last === null || now - last < 0 || now - last > ESTOP_FRESHNESS_MS) return false;
+    const receiptPath = mirrorPath + '.attempt.json';
+    const stat = lstatSync(receiptPath);
+    if (!stat.isFile() || stat.size > 2048) return false;
+    const bytes = readFileSync(receiptPath);
+    if (bytes.length > 2048) return false;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (text.includes('\\')) return false; // all legitimate receipt fields are unescaped ASCII
+    // Writer schema is flat and primitive; field inventory/count prevents duplicate/escaped-key ambiguity.
+    const keys = [...text.matchAll(/"([a-z0-9_]+)"\s*:/g)].map(m => m[1]);
+    const required = ['started_at', 'completed_at', 'duration_ms', 'outcome', 'stage', 'error_kind', 'cache_sha256'];
+    if (keys.length !== required.length || new Set(keys).size !== required.length || required.some(k => !keys.includes(k))) return false;
+    if (!/"duration_ms"\s*:\s*(?:0|[1-9]\d*)\s*[,}]/.test(text)) return false;
+    const r = JSON.parse(text);
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).length !== required.length || required.some(k => !Object.hasOwn(r, k))) return false;
+    if (r.outcome !== 'success' || r.stage !== 'committed' || r.error_kind !== null) return false;
+    if (typeof r.cache_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.cache_sha256) || !cacheSha || r.cache_sha256 !== cacheSha) return false;
+    if (![r.started_at, r.completed_at].every(v => typeof v === 'string' && HUB_RECEIPT_TIME_RE.test(v))) return false;
+    const begin = parseEstopTimestampMs(r.started_at), completed = parseEstopTimestampMs(r.completed_at);
+    return Number.isInteger(r.duration_ms) && r.duration_ms >= 0 && r.duration_ms <= 45_000
+      && begin !== null && completed !== null && begin <= last && last <= completed && completed <= now
+      && completed - begin <= 45_000;
+  } catch { return false; }
+}
+
+export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now(), requireFreshMirroredEstop = false } = {}) {
   const local = checkEstopFile(estopPath, now);
-  if (local.blocked || !estopPath) return local;
-  const mirrored = checkEstopMirror(path.join(path.dirname(String(estopPath)), 'scripts', 'state', 'estop-edge-cache.json'), now);
+  if (local.blocked) return local;
+  if (!estopPath) return requireFreshMirroredEstop === true ? { blocked: true, reason: ESTOP_FRESHNESS_REASON, freshnessHold: true } : local;
+  const mirrored = checkEstopMirror(path.join(path.dirname(String(estopPath)), 'scripts', 'state', 'estop-edge-cache.json'), now, requireFreshMirroredEstop === true);
   return mirrored.blocked ? mirrored : local;
 }
 
@@ -1042,15 +1095,19 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
  * Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete copy:
  * blocked. An active copy never expires here, whatever its times say: only a newer answer from the hub replaces it.
  */
-function checkEstopMirror(mirrorPath, now) {
+function checkEstopMirror(mirrorPath, now, required = false) {
+  const freshness = { blocked: true, reason: ESTOP_FRESHNESS_REASON, freshnessHold: true };
   const corrupt = { blocked: true, reason: 'BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)' };
   try {
-    const cache = readHubCopy(mirrorPath);
-    if (cache === undefined) return { blocked: false, reason: 'estop_clear' };
+    const evidence = {};
+    const cache = readHubCopy(mirrorPath, required ? evidence : undefined);
+    if (cache === undefined) return required ? freshness : { blocked: false, reason: 'estop_clear' };
     if (parseEstopTimestampMs(cache.last_success_at) === null) return corrupt;
-    if (cache.estop === null) return { blocked: false, reason: 'estop_clear' };
+    if (cache.estop === null) return required && (evidence.strictClearValid !== true || !freshMirrorClear(mirrorPath, cache, evidence.cache_sha256, now))
+      ? freshness : { blocked: false, reason: 'estop_clear' };
     if (typeof cache.estop !== 'object' || cache.estop.schema_version !== 2) return corrupt;
-    return evaluateEstopText(JSON.stringify(cache.estop), now, { expires: false });
+    const verdict = evaluateEstopText(JSON.stringify(cache.estop), now, { expires: false });
+    return required && !verdict.blocked ? freshness : verdict;
   } catch {
     return corrupt;
   }
@@ -1061,7 +1118,7 @@ function checkEstopMirror(mirrorPath, now) {
  * undefined when there is no file. Throws on anything the writer would not produce, so odd content blocks in every reader.
  * The same function is in protect-ward-flow.mjs, and hardstops.py has the same rules: change all three together.
  */
-function readHubCopy(file) {
+function readHubCopy(file, evidence) {
   try {
     lstatSync(file); // a dangling link counts as present, and so as unreadable
   } catch (err) {
@@ -1069,8 +1126,10 @@ function readHubCopy(file) {
     throw err;
   }
   const bytes = readFileSync(file);
+  if (evidence) evidence.cache_sha256 = createHash('sha256').update(bytes).digest('hex');
   if (bytes.length > 8192) throw new Error('hub copy too large');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (evidence) evidence.strictClearValid = strictClearCacheText(text);
   if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text) || /"\s*:\s*-?\d+[.eE]/.test(text)) throw new Error('hub copy has an unexpected shape');
   const copy = JSON.parse(text);
   if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
@@ -1336,12 +1395,14 @@ export function evaluateHardstops(request, opts = {}) {
     }
     const now = opts.now ?? Date.now();
     const estopFile = opts.estopPath ?? defaultEstopPath(opts.env);
-    const estop = checkEstop({ estopPath: estopFile, now });
+    // Trusted adapter configuration only; not request or environmental opt-in/owner claims.
+    const estop = checkEstop({ estopPath: estopFile, now, requireFreshMirroredEstop: opts.requireFreshMirroredEstop === true });
     if (estop.blocked) {
       // Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
       estopCorruptAlert(estop.reason, opts.estopAlertPath ?? path.join(path.dirname(String(estopFile)), 'estop-alerts.log'));
       const readOnlyCall = !request.action && estopReadOnlyCall({ toolName: request.toolName ?? request.tool_name, command: request.command });
-      if (!readOnlyCall) return { allowed: false, code: 'ESTOP_ACTIVE', reason: estop.reason };
+      if (!readOnlyCall || (opts.requireFreshMirroredEstop === true && opts.authorisedEstopReadOnly !== true))
+        return { allowed: false, code: estop.freshnessHold ? 'ESTOP_FRESHNESS_UNKNOWN' : 'ESTOP_ACTIVE', reason: estop.reason };
     }
 
     // JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
