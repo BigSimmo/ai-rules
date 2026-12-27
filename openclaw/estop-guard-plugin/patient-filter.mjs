@@ -1450,9 +1450,9 @@ const READ_LABEL_WORDS = new Set(
 
 // Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and label
 // words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN.
-function readWideNameSpans(text) {
+function readWideNameSpans(text, { broad, lower }) {
   const out = [];
-  for (const [start, end] of [...paperclipNameSpans(text), ...paperclipLowerLabelSpans(text)]) {
+  for (const [start, end] of [...broad, ...lower]) {
     const words = (text.slice(start, end).match(/[A-Za-z][A-Za-z'’-]*/g) || []).filter((w) => !READ_LABEL_WORDS.has(w.toLowerCase()));
     if (words.some((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) out.push([start, end]);
   }
@@ -1496,15 +1496,31 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
   // Josh, 19 Dec 2026 13:51 AWST: 'store_send' is the core filter unless HARDSTOPS_STRICT=1 (then the older store_send patterns).
   const legacyStoreSend = normalizedTier === 'store_send' && coreFilterStrict();
   const coreTier = normalizedTier !== 'read';
-  let views = null; // built once, when a check below first needs it
+  // Reuse only within this evaluation. Identifier offsets depend on the original
+  // view and its decoding map. Name patterns depend only on the resulting text.
+  let views = null;
+  let nameCache;
+  function namesFor(value) {
+    const cache = nameCache ??= new Map();
+    if (!cache.has(value)) cache.set(value, {
+      broad: paperclipNameSpans(value),
+      lower: paperclipLowerLabelSpans(value),
+    });
+    return cache.get(value);
+  }
+  function scanViews() {
+    return views ??= paperclipViews(text, c.knownOnly).map(view => ({
+      ...view, ids: identifierSpans(c, view, text),
+    }));
+  }
   const mayHoldNumber = SIX_DIGITS_RE.test(text);
   if (patientCheckEnabled && mayHoldNumber && (normalizedTier === PAPERCLIP_WRITE_TIER || (normalizedTier === 'store_send' && !legacyStoreSend))) {
     // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
     // everything the read tier blocks, so it never allows what the read tier would refuse.
     const prox = [];
-    for (const view of (views ??= paperclipViews(text, c.knownOnly))) {
+    for (const view of scanViews()) {
       const vt = view.text;
-      const ids = identifierSpans(c, view, text);
+      const ids = view.ids;
       const umrnSpans = [...ids.bare, ...ids.labelled];
       if (!umrnSpans.length) continue;
       // Next to a broad (unlabelled) name guess, a bare id that starts with a lower-case hex letter (a-f) is skipped:
@@ -1515,10 +1531,11 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
         ...ids.labelled,
       ];
       const readNames = findSpans(c.patientNameRe, vt);
+      const { broad, lower } = namesFor(vt);
       pushAll(prox, mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
-        ...findProximitySpans(broadUmrns, paperclipNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
-        ...findProximitySpans(umrnSpans, paperclipLowerLabelSpans(vt), PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(broadUmrns, broad, PAPERCLIP_PROXIMITY_CHARS),
+        ...findProximitySpans(umrnSpans, lower, PAPERCLIP_PROXIMITY_CHARS),
         ...labelledUmrnAfterNameSpans(vt, ids.labelled),
       ], view, text.length));
     }
@@ -1532,7 +1549,7 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
   const runRead = patientCheckEnabled && mayHoldNumber && (normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier));
   if (runRead) {
     // The views come first: web text can hold a number the raw text does not show.
-    const viewIds = (views ??= paperclipViews(text, c.knownOnly)).map((view) => identifierSpans(c, view, text));
+    const viewIds = scanViews().map(view => view.ids);
     const umrnSpans = [...viewIds[0].bare, ...viewIds[0].labelled];
     const found = c.knownOnly ? viewIds.slice(0, 1) : viewIds;
     if (found.some((ids) => ids.bare.length || ids.labelled.length)) {
@@ -1554,7 +1571,7 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
             ...viewIds[i].labelled,
           ];
           if (!viewUmrns.length) continue;
-          pushAll(prox, mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS), view, text.length));
+          pushAll(prox, mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt, namesFor(vt)), PAPERCLIP_PROXIMITY_CHARS), view, text.length));
         }
         if (prox.length) {
           reasons.push('read_umrn_and_name');
