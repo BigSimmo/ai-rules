@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 PERTH = timezone(timedelta(hours=8))  # Australia/Perth, no DST
 UNKNOWN = "unknown/outside edit"
+LEGACY_SIZE_ONLY_BYTES = 5_000_000
 SECRET_PAT = re.compile(r"(auth\.json|^\.env|mcp-token|vault|secret|credential|token|\.pem$|\.key$|id_rsa)", re.I)
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv"}
 DEFAULT_WATCH = ["config.yaml", "SOUL.md", "AGENTS.md", "skills", "scripts", "hooks", "plugins"]
@@ -106,16 +108,24 @@ def file_sig(p):
 
 
 def legacy_unchanged(old_sig, new_sig, path):
-    # Older indexes kept a size-only signature for large files. Accept it once
+    # Older indexes kept a size-only signature for files over 5 MB. Accept it once
     # when size and mtime still match, so the upgrade to full hashing does not
     # report every large file as an outside edit.
+    if not isinstance(old_sig, dict) or not isinstance(new_sig, dict):
+        return False
     h = old_sig.get("h")
-    if not isinstance(h, str) or not h.startswith("size:") or old_sig.get("m") != new_sig["m"]:
+    m = old_sig.get("m")
+    nm = new_sig.get("m")
+    if (not isinstance(h, str) or not h.startswith("size:")
+            or isinstance(m, bool) or not isinstance(m, (int, float))
+            or isinstance(nm, bool) or m != nm):
         return False
     try:
-        return h == "size:%d" % os.path.getsize(path)
+        st = os.lstat(path)
     except OSError:
         return False
+    return (stat.S_ISREG(st.st_mode) and st.st_size > LEGACY_SIZE_ONLY_BYTES
+            and h == "size:%d" % st.st_size)
 
 
 def scan(cfg):
@@ -247,8 +257,8 @@ def run(args):
     if not baseline:
         for rel, s in cur.items():
             o = old.get(rel)
-            if o is None or (o.get("h") != s["h"]
-                             and not legacy_unchanged(o, s, os.path.join(home, rel))):
+            if not isinstance(o, dict) or (o.get("h") != s["h"]
+                                           and not legacy_unchanged(o, s, os.path.join(home, rel))):
                 changed.add(rel)
                 kind = "new file" if o is None else "modified"
                 ev.append({"ts": s["m"], "what": "%s: %s" % (kind, rel), "source": "file-watch",

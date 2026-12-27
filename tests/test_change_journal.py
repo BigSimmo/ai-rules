@@ -56,6 +56,61 @@ class JournalTests(unittest.TestCase):
         self.assertFalse(json.loads(index.read_text())["large.md"]["h"].startswith("size:"))
         self.assertEqual(self._watch_once(config), [])
 
+    def test_legacy_size_signature_rejects_small_bool_non_dict_and_symlink(self):
+        at_limit = self.home / "at_limit.md"
+        at_limit.write_bytes(b"x" * 5_000_000)
+        small = self.home / "small.md"
+        small.write_bytes(b"hello")
+        large = self.home / "large.md"
+        large.write_bytes(b"x" * 5_000_001)
+        corrupt = self.home / "corrupt.md"
+        corrupt.write_text("ok")
+
+        self.assertFalse(journal.legacy_unchanged(
+            {"h": "size:5000000", "m": at_limit.stat().st_mtime},
+            {"h": "new", "m": at_limit.stat().st_mtime},
+            at_limit,
+        ))
+        self.assertFalse(journal.legacy_unchanged(
+            {"h": "size:5", "m": small.stat().st_mtime},
+            {"h": "new", "m": small.stat().st_mtime},
+            small,
+        ))
+        self.assertFalse(journal.legacy_unchanged(
+            {"h": "size:5000001", "m": True}, {"h": "new", "m": 1.0}, large
+        ))
+        self.assertFalse(journal.legacy_unchanged(
+            {"h": "size:5000001", "m": False}, {"h": "new", "m": 0.0}, large
+        ))
+        for bad in ("size:5000001", 123, ["size:5000001"], None):
+            self.assertFalse(journal.legacy_unchanged(
+                bad, {"h": "new", "m": large.stat().st_mtime}, large
+            ))
+        try:
+            link = self.home / "large_link.md"
+            link.symlink_to(large)
+        except OSError:
+            pass
+        else:
+            self.assertFalse(journal.legacy_unchanged(
+                {"h": "size:5000001", "m": large.stat().st_mtime},
+                {"h": "new", "m": large.stat().st_mtime},
+                link,
+            ))
+
+        self.cfg["watch"] = ["at_limit.md", "corrupt.md"]
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        index = self.base / "index.json"
+        index.write_text(json.dumps({
+            "at_limit.md": {"h": "size:5000000", "m": at_limit.stat().st_mtime},
+            "corrupt.md": "not-a-dict",
+        }))
+        self.assertEqual(
+            set(self._watch_once(config)),
+            {"modified: at_limit.md", "modified: corrupt.md"},
+        )
+
     def test_watch_selection(self):
         for name in ["normal.md", ".env.example", "a/one.key", "vault/a.md",
                      "a/normal.md", "../outside.md"]:
