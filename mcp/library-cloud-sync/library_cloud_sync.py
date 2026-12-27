@@ -2096,9 +2096,11 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         one = client.find_id(key)
         return [str(one)] if one else []
 
-    def _find_replacement_id(key: str, exclude_id: str) -> str:
+    def _find_replacement_id(key: str, exclude_ids: str | set[str] | list[str] | tuple[str, ...]) -> str:
+        excluded: set[str] = {exclude_ids} if isinstance(exclude_ids, str) else {str(i) for i in exclude_ids if i}
+        excluded.discard("")
         for cid in _find_all_ids(key):
-            if cid != exclude_id:
+            if cid not in excluded:
                 return cid
         return ""
 
@@ -2111,6 +2113,10 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             pending_old = str(entry.get("pending_old_id") or "")
             pending_rep = bool(entry.get("pending_replacement"))
             known_id = str(entry.get("item_id") or "")
+            superseded: list[str] = [str(i) for i in (entry.get("superseded_ids") or []) if i]
+            if pending_old and pending_old not in superseded:
+                superseded.append(pending_old)
+            superseded_set = set(superseded) | {str(i) for i in (state.get("pending_deletes") or []) if i}
             targets: list[str] = []
             if known_id:
                 targets.append(known_id)
@@ -2121,7 +2127,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             if pending_old and pending_old not in targets:
                 targets.append(pending_old)
             replacement_unresolved = bool(
-                (pending_old or pending_rep) and not known_id and not any(cid != pending_old for cid in targets)
+                (pending_old or pending_rep) and not known_id and not any(cid not in superseded_set for cid in targets)
             )
             # Persist every discovered copy to pending_deletes before deleting so an error mid-loop never orphans a copy.
             if len(targets) > 1 or pending_old or pending_rep:
@@ -2141,8 +2147,11 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     failed_any = True
                     report.upload_errors += 1
             if replacement_unresolved:
-                # Replacement upload never surfaced in lookup yet; retain state so the next run deletes it once visible.
+                # Replacement upload never surfaced in lookup yet; retain superseded_ids so stale listings of an
+                # already-deleted old copy are never mistaken for the replacement on a subsequent retry.
                 entry["pending_replacement"] = True
+                if superseded:
+                    entry["superseded_ids"] = superseded
                 report.upload_errors += 1
             elif not failed_any:
                 items.pop(k, None)
@@ -2214,8 +2223,11 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 prev_entry = items.get(c.key, {})
                 old_id = prev_entry.get("item_id") or ""
                 prev_pending_old = prev_entry.get("pending_old_id") or ""
+                prev_superseded = [str(i) for i in (prev_entry.get("superseded_ids") or []) if i]
+                pending_del_snap = {str(i) for i in (state.get("pending_deletes") or []) if i}
             if known and not old_id:
-                old_id = _find_replacement_id(c.key, prev_pending_old)
+                pre_excluded = {x for x in (prev_pending_old, *prev_superseded) if x} | pending_del_snap
+                old_id = _find_replacement_id(c.key, pre_excluded)
             # Reserve tentative spend before calling client.upload so a client-side timeout after server ingest
             # is never undercounted against the monthly ceiling.
             est_tokens = int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
@@ -2233,6 +2245,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             # Record the replacement (and durably queue old_id for cleanup or later ID resolution) before deleting
             # old_id so neither a delete error nor an unresolved replacement ID ever loses track of stale content.
             unresolved_old_id = old_id or prev_pending_old
+            all_superseded = list(dict.fromkeys([*prev_superseded, *(x for x in (prev_pending_old, old_id) if x)]))
             with state_lock:
                 entry = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
@@ -2244,6 +2257,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     entry["label_sha"] = lsha
                 if not item_id and unresolved_old_id:
                     entry["pending_old_id"] = unresolved_old_id
+                    if all_superseded:
+                        entry["superseded_ids"] = all_superseded
                     tried_pending_replacements.add(c.key)
                     if prev_pending_old and old_id and prev_pending_old != old_id:
                         _queue_pending_delete(prev_pending_old)
@@ -2264,14 +2279,19 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     _drop_pending_delete(old_id)
                     save_state(state_path, state)
             if not item_id:
+                with state_lock:
+                    post_excluded = set(all_superseded) | {str(i) for i in (state.get("pending_deletes") or []) if i}
+                    if unresolved_old_id:
+                        post_excluded.add(unresolved_old_id)
                 try:
-                    found = _find_replacement_id(c.key, unresolved_old_id)
+                    found = _find_replacement_id(c.key, post_excluded)
                 except RuntimeError:
                     found = ""
                 if found:
                     with state_lock:
                         items[c.key]["item_id"] = found
                         items[c.key].pop("pending_old_id", None)
+                        items[c.key].pop("superseded_ids", None)
                         if unresolved_old_id and found != unresolved_old_id:
                             _queue_pending_delete(unresolved_old_id)
                             tried_pending_deletes.add(unresolved_old_id)
@@ -2311,13 +2331,17 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             pending_old = entry.get("pending_old_id") or ""
             if not pending_old:
                 continue
+            excluded = {pending_old} | {str(i) for i in (entry.get("superseded_ids") or []) if i} | {
+                str(i) for i in (state.get("pending_deletes") or []) if i
+            }
             try:
-                found = _find_replacement_id(k, pending_old)
+                found = _find_replacement_id(k, excluded)
             except RuntimeError:
                 found = ""
             if found:
                 entry["item_id"] = found
                 entry.pop("pending_old_id", None)
+                entry.pop("superseded_ids", None)
                 if found != pending_old:
                     _queue_pending_delete(pending_old)
             else:

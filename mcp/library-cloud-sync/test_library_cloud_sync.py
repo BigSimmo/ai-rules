@@ -2464,11 +2464,55 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertEqual(r_wait.upload_errors, 1)
         self.assertIn(f_key, st6["items"])
         self.assertTrue(st6["items"][f_key].get("pending_replacement"))
+        # Codex P1 (5067586394): a second stale listing still showing [f_old_id] must NOT mistake f_old_id for the replacement.
+        c_stale_old_again = ListIdsClient([f_old_id])
+        st6, r_wait2 = self.run_sync(st6, apply=True, client=c_stale_old_again)
+        self.assertEqual(r_wait2.upload_errors, 1)
+        self.assertIn(f_key, st6["items"])
+        self.assertIn(f_old_id, st6["items"][f_key].get("superseded_ids", []))
         c_late_rep = ListIdsClient(["id-f-replacement"])
         st6, r_done = self.run_sync(st6, apply=True, client=c_late_rep)
         self.assertEqual(r_done.upload_errors, 0)
         self.assertEqual(c_late_rep.deletes, ["id-f-replacement"])
         self.assertNotIn(f_key, st6["items"])
+
+        # Codex P1 (5067586399): after consecutive unresolved replacements where v1 stays in pending_deletes due to a
+        # failed delete, a listing ordered [v1, v2, v3] must exclude v1 and v2 and select v3 as the live replacement.
+        class FailDeleteForClient(ListIdsClient):
+            def __init__(self, listed_ids, fail_ids):
+                super().__init__(listed_ids)
+                self.fail_ids = set(fail_ids)
+
+            def delete(self, item_id: str) -> None:
+                if item_id in self.fail_ids:
+                    raise RuntimeError(f"delete failed for {item_id}")
+                super().delete(item_id)
+
+        p7 = self.write("g.md", CLEAN)
+        st7, _ = self.run_sync(apply=True)
+        g_key = [k for k in st7["items"] if "g.md" in st7["items"][k]["origin"]][0]
+        v1 = st7["items"][g_key]["item_id"]
+        # v2 upload returns "" and listing still only shows [v1] -> pending_old_id = v1.
+        p7.write_text(CLEAN + " v2", encoding="utf-8")
+        st7, _ = self.run_sync(st7, apply=True, client=ListIdsClient([v1]))
+        self.assertEqual(st7["items"][g_key].get("pending_old_id"), v1)
+        # v3 edit: pre-upload sees [v1, "id-g-v2"] (resolves old_id="id-g-v2"), post-upload sees only [v1, "id-g-v2"],
+        # and deleting v1 fails so v1 remains in pending_deletes while pending_old_id becomes "id-g-v2".
+        p7.write_text(CLEAN + " version 3", encoding="utf-8")
+        c_g_v3 = FailDeleteForClient([v1, "id-g-v2"], fail_ids={v1})
+        st7, r_g_v3 = self.run_sync(st7, apply=True, client=c_g_v3)
+        self.assertGreaterEqual(r_g_v3.upload_errors, 1)
+        self.assertIn(v1, st7.get("pending_deletes", []))
+        self.assertEqual(st7["items"][g_key].get("pending_old_id"), "id-g-v2")
+        # Next unchanged run: listing is [v1, "id-g-v2", "id-g-v3"] -> must pick "id-g-v3" and delete BOTH v1 and "id-g-v2".
+        c_g_resolve = ListIdsClient([v1, "id-g-v2", "id-g-v3"])
+        st7, r_g_res = self.run_sync(st7, apply=True, client=c_g_resolve)
+        self.assertEqual(r_g_res.upload_errors, 0)
+        self.assertEqual(st7["items"][g_key]["item_id"], "id-g-v3")
+        self.assertEqual(set(c_g_resolve.deletes), {v1, "id-g-v2"})
+        self.assertNotIn("pending_old_id", st7["items"][g_key])
+        self.assertNotIn("superseded_ids", st7["items"][g_key])
+        self.assertNotIn("pending_deletes", st7)
 
 
 if __name__ == "__main__":
