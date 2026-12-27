@@ -45,6 +45,8 @@ test('verify-loaded enforces --log, --require-log invocation boundaries, restart
   const restartLog = path.join(dir, 'restart.log');
   const prior = '2026-12-27T09:00:01Z pid=1001 [josh-estop-guard] ESTOP guard active. Watching files: /data/.openclaw/ESTOP\n';
   writeFileSync(restartLog, `${prior}2026-12-27T10:00:00Z gateway starting pid=2002\n2026-12-27T10:00:01Z gateway ready without plugin\n`);
+  const wsRestartLog = path.join(dir, 'ws-restart.log');
+  writeFileSync(wsRestartLog, '2026-12-27T10:00:01Z [josh-estop-guard] ESTOP guard active. Watching files: /data/.openclaw/ESTOP\n2026-12-27T10:00:05Z listening on ws://127.0.0.1:18789\n');
 
   // --require-log without a current-invocation boundary fails closed.
   assert.equal(runArgs(enabled, ['--log', okLog, '--require-log']).status, 1);
@@ -57,6 +59,7 @@ test('verify-loaded enforces --log, --require-log invocation boundaries, restart
   assert.equal(runArgs(enabled, ['--log', okLog, '--pid', '9999', '--require-log']).status, 1);
   assert.equal(runArgs(enabled, ['--log', restartLog, '--after-byte', String(Buffer.byteLength(prior)), '--require-log']).status, 1);
   assert.equal(runArgs(enabled, ['--log', restartLog]).status, 1);
+  assert.equal(runArgs(enabled, ['--log', wsRestartLog, '--since', '2026-12-27T10:00:00Z', '--require-log']).status, 1);
   assert.equal(runArgs(enabled, ['--log', okLog, '--after-byte', '999999', '--require-log']).status, 1);
   // Missing active line, load error after active line, missing log, bad remoteUrl all fail closed.
   assert.equal(runArgs(enabled, ['--log', badLog, '--after-byte', '0', '--require-log']).status, 1);

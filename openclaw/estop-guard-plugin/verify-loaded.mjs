@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const PLUGIN_ID = 'josh-estop-guard';
 const STARTUP_LINE = '[josh-estop-guard] ESTOP guard active';
-const RESTART_BOUNDARY_RE = /\b(?:starting openclaw|openclaw gateway\b.*\bstarting|gateway starting|gateway started|listening on ws:|started openclaw gateway)\b/i;
+const RESTART_BOUNDARY_RE = /\b(?:(?:starting openclaw|openclaw gateway\b.*\bstarting|gateway starting|gateway started|started openclaw gateway)\b|listening on wss?:\/\/)/i;
 const LOAD_ERROR_RE = /(?:failed to load|error loading|cannot find module|syntaxerror|typeerror)/i;
 const ISO_TS_RE = /\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))\b/;
 const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
