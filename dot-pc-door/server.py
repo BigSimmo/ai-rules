@@ -1095,6 +1095,9 @@ class Door:
     def _run_now(self, command: str, cwd: str | None, timeout: int) -> str:
         started = time.monotonic()
         popen_kw = {"start_new_session": True} if os.name == "posix" else {}
+        if os.name == "nt" and self.mode == "dot":
+            # A scheduled listener can run BelowNormal and starve PowerShell during startup.
+            popen_kw["creationflags"] = subprocess.NORMAL_PRIORITY_CLASS
         try:
             proc = subprocess.Popen(self.shell + [command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, **popen_kw)
         except OSError as exc:
@@ -1106,7 +1109,18 @@ class Door:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_tree(proc)
-                stdout, stderr = proc.communicate()
+                # An escaped descendant can keep a pipe open after the shell exits.
+                try:
+                    stdout, _ = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired as exc:
+                    # CPython on Windows leaves TimeoutExpired.stdout empty even
+                    # when the stdout reader finished and only stderr is held.
+                    # Its reader appends one complete string. Never read the pipe
+                    # concurrently or wait for the other reader here.
+                    captured = getattr(proc, "_stdout_buff", None)
+                    stdout = exc.stdout or (captured[0] if captured else "")
+                    if isinstance(stdout, bytes):
+                        stdout = stdout.decode(proc.stdout.encoding or "utf-8", errors="replace")
                 self.audit("run_command", "timeout", seconds=timeout)
                 return f"timed out after {timeout} s\n{stdout or ''}"
         finally:

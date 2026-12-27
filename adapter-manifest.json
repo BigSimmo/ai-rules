@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "51bb5f93c7664b6cb0615fb37069a93a5cf7c0dbac43f065a14763430915efe9",
+    "sha256": "04b64e8a191bb5653f0797dc044b1dea9a53ff3754412a0ffe54f599dc57a5c0",
     "core_sha256": "a88783b780284b883075ec6316f178d56b1aea398b1f6529a5d0d8d5ecb3a149",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31",
+    "detail_sha256": "920a6b7077e1e5e84d47eedfbd513b4537dcacd2fcf4ae082fd80ba08d2c8749",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "51bb5f93c7664b6cb0615fb37069a93a5cf7c0dbac43f065a14763430915efe9"
+      "sha256": "04b64e8a191bb5653f0797dc044b1dea9a53ff3754412a0ffe54f599dc57a5c0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31"
+      "sha256": "920a6b7077e1e5e84d47eedfbd513b4537dcacd2fcf4ae082fd80ba08d2c8749"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -417,7 +417,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
-      "sha256": "093d2cdc53a82efa66d05541d7c4b2b7bac9b89ac6d46f12583e496f26b07997"
+      "sha256": "61ab51f7b873669c9c8ac6762f641c82068bfa7f69a85155e391d431c55966ca"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "fe7c7c4e9a7ab4a9358198819fac4fdba909b83625dd3f0034a6bb50d9777a00"
+      "sha256": "6d4237134ff2447151cb6c1cbc30dd4de0273a5664fddb30055952b1b9a8e2a2"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -807,7 +807,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/core-facts.md",
-      "sha256": "1a45987722e5423fcc1823a894eed7b484c6ccee2fb805fd6d67fa954bb6cbdc"
+      "sha256": "be190da5e64252de25418fb2ad1861a149f02e0aa2f65a73d68096a43710551f"
     },
     {
       "path": "C:/Users/joshs/ai-rules/codex-subagent-rule.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "6edf777eefedd616f8573d05319f00ec63c21f7658f19e48e899549341c31f3d"
+      "sha256": "f71f81aaf063fe3b6412790c5af8f388e86e0f7c88f1740126cf6b0a2e909860"
     }
   ],
   "loading_gaps": [
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "712706f3389fd794869afdbeacb07c4b84cd3388d1e8da12f5ee225272b798ae",
-      "detail": "8edfa6abaad1fce46710fc5d25ec17fec7ad35b9c3db7d9021fd4d8abe9ffe31"
+      "detail": "920a6b7077e1e5e84d47eedfbd513b4537dcacd2fcf4ae082fd80ba08d2c8749"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,11 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-27T08:43:44Z",
-    "reviewed": "Shared-AI README.md and docs/repositories.md 27 Dec 2026 doc-audit updates verified against core-facts.md (Antigravity)",
+    "utc": "2026-12-27T09:40:28Z",
+    "reviewed": "Shared-AI repository history and separate memory and task receipt references reviewed by the coordinating Codex agent, 27 Dec 2026",
     "recorded_changes": [
-      "D:\\Repos\\Shared-AI\\README.md: 395f437f7489 -> 010f74dbfe10",
-      "D:\\Repos\\Shared-AI\\docs\\repositories.md: 9e8fe42e4301 -> 093d2cdc53a8"
+      "D:\\Repos\\Shared-AI\\docs\\repositories.md: 093d2cdc53a8 -> 61ab51f7b873"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
