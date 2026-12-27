@@ -32,8 +32,9 @@ class Delivery(unittest.TestCase):
         result = subprocess.run(
             [str(bash), '--noprofile', '--norc', '-c',
              'export HOME="$PWD/test home"; '
-             'expected=$(cygpath -m "$HOME") || exit 2; '
-             'python() { [[ "$HOME" == "$expected" ]] || exit 3; command python "$@"; }; '
+             'expected=$(/usr/bin/cygpath -m "$HOME") || exit 2; '
+             'python() { [[ "$HOME" == "$expected" ]] || '
+             '{ echo "ostype=$OSTYPE expected=$expected got=$HOME" >&2; exit 3; }; command python "$@"; }; '
              'source ./sync.sh --local --check', './sync.sh'],
             cwd=root, env={**os.environ, 'MSYS_NO_PATHCONV': '1', 'MSYS2_ARG_CONV_EXCL': '*'},
             capture_output=True, text=True, timeout=30)
