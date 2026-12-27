@@ -82,6 +82,36 @@ class DoorTests(unittest.TestCase):
                 audit.assert_called_once_with("run_command", "timeout", seconds=5)
                 self.assertNotIn(proc.pid, self.door._children)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows subprocess pipe readers")
+    def test_timeout_keeps_finished_stdout_when_only_stderr_is_held(self):
+        # Keep a writer in this process to model an inherited stderr handle.
+        # The child exits normally before the timeout, so no real tree is killed.
+        reader, writer = os.pipe()
+        held = os.fdopen(reader, "r", encoding="utf-8")
+        self.addCleanup(held.close)
+        handle = os.fdopen(writer, "wb")
+        self.addCleanup(handle.close)
+        proc = server.subprocess.Popen(
+            [sys.executable, "-c", "print('already captured')"],
+            stdout=server.subprocess.PIPE, stderr=handle, text=True,
+        )
+        proc.wait(timeout=60)
+        proc.stderr = held
+        guard = threading.Timer(15, handle.close)
+        guard.start()
+        try:
+            with mock.patch.object(server.subprocess, "Popen", return_value=proc), \
+                    mock.patch.object(server, "_proc_start_token", return_value=None), \
+                    mock.patch.object(server, "_kill_tree"):
+                result = self.door._run_now("test", None, 1)
+            self.assertFalse(handle.closed, "output read waited for the held pipe")
+            self.assertEqual(result, "timed out after 1 s\nalready captured\n")
+        finally:
+            guard.cancel()
+            guard.join()
+            handle.close()
+            proc.communicate(timeout=10)
+
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})
         self.assertTrue(res["isError"])

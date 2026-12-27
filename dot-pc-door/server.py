@@ -1110,7 +1110,12 @@ class Door:
                 try:
                     stdout, _ = proc.communicate(timeout=2)
                 except subprocess.TimeoutExpired as exc:
-                    stdout = exc.stdout or ""
+                    # CPython on Windows leaves TimeoutExpired.stdout empty even
+                    # when the stdout reader finished and only stderr is held.
+                    # Its reader appends one complete string. Never read the pipe
+                    # concurrently or wait for the other reader here.
+                    captured = getattr(proc, "_stdout_buff", None)
+                    stdout = exc.stdout or (captured[0] if captured else "")
                     if isinstance(stdout, bytes):
                         stdout = stdout.decode(proc.stdout.encoding or "utf-8", errors="replace")
                 self.audit("run_command", "timeout", seconds=timeout)
