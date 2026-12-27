@@ -166,7 +166,7 @@ Last checked: 2026-12-27. Full source: Paperclip `Decisions`, then docs/STANDING
 - **Mail & privacy:** WA Health mail Draft-Only (never email IT/privacy/mail mgmt); no Supermemory. Patient data OK on Josh's agents (name+UMRN masked; no public/free tools or unmasked MiniMax; `ai_read.py` MiniMax-M3 masked-only, `joshmail` `fallback_providers: []`). Shared filter (excl. Paperclip, 23 Dec): secrets, card/bank, TFN/Medicare/passport, UMRN+name. Ward Flow synthetic-only, separate from PsychSift.
 - **Paperclip & memory:** Paperclip = only task ledger (`Deferred`, `Lessons`); Crosswalk retired; Todoist = personal/work only; Notion = docs; "save this" = Drive + link. NO Paperclip run-blocking filter (23 Dec). Auto Supermemory ON across all 8 non-WA-Health agents; `joshmail` `auto_capture: false` (23 Dec).
 - **Colab & GPU (23–24 Dec):** Any `B1+B2+B3` doc -> Colab without per-run yes (patient-named held; raw WA Health mail off). Use Colab units + confirmed GCP credit without asking, trigger phrase or not; ask with price only if no/unconfirmed credit or huge job (24 Dec 20:23–20:37). "start Cloud GPU": 1st Colab Pro+, overflow -> `cloud-gpu` (3 L4 slots, `$0` idle).
-- **Spend & comms:** 0 per-run caps; Paperclip A$60/mo; standing A$5/svc, A$20 total; Railway US$75/mo alert-only; MiniMax sole paid fallback. Quiet 21:00–07:00 AWST (hold alerts except ESTOP/safety). 24h default = recommended.
+- **Spend & comms:** 0 per-run caps; Paperclip A$60/mo; standing A$5/svc, A$20 total; Railway US$75/mo alert-only; MiniMax sole paid fallback. Quiet 21:00–07:00 AWST (hold alerts except ESTOP/safety). 24h default = recommended. Hard lines wait for Josh.
 
 ### Shared skills (from `skills/INDEX.md`)
 
