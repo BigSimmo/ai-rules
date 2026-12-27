@@ -27,7 +27,7 @@ class Delivery(unittest.TestCase):
             "from pathlib import Path\n"
             "import os, sys\n"
             "assert sys.argv[1:] == ['--scope', 'local', '--check']\n"
-            "assert Path(os.environ['HOME']) == Path.cwd() / 'test home'\n"
+            "assert Path(os.environ['HOME']).samefile(Path.cwd() / 'test home')\n"
             "print('native paths verified')\n", encoding='utf-8')
         result = subprocess.run(
             [str(bash), '--noprofile', '--norc', '-c',
