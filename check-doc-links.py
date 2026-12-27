@@ -151,7 +151,7 @@ def absolute_paths(line, base):
         if path is not None:
             # A backticked command can begin with an absolute script path.
             end = windows_command_end(path, base) if m.group('delimiter') == '`' else None
-            if end is not None and end < len(path) and not exists(path, base):
+            if end is not None and end < len(path) and path_state(path, base) == 'missing':
                 yield path[:end]
                 yield from absolute_paths(path[end:], base)
             else:
@@ -199,7 +199,11 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 if path.startswith(('/', '~')):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
                     continue
-                target = (docdir / path).resolve()
+                try:
+                    target = (docdir / path).resolve()
+                except PermissionError:
+                    findings.append((n, 'warn-unreadable-path', ref, ''))
+                    continue
                 if not target.is_relative_to(repo_root):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
                 else:
@@ -259,13 +263,38 @@ def scan_skills(roots):
     problems, seen, real_seen = [], {}, set()
     for root in roots:
         r = Path(root)
-        if not r.is_dir():
+        try:
+            r_is_dir = r.is_dir()
+        except PermissionError as e:
+            problems.append((str(r), 'warn-unreadable-path', str(e)))
+            continue
+        if not r_is_dir:
             problems.append((str(r), 'missing-root', ''))
             continue
-        files = [f for f in sorted(r.rglob('SKILL.md')) if 'synced' not in f.relative_to(r).parts]
+        files = []
+        for sdp, _sdn, sfn in os.walk(r, onerror=lambda err, _r=r: problems.append((str(getattr(err, 'filename', None) or _r), 'warn-unreadable-path', str(err))) if isinstance(err, PermissionError) else None):
+            if 'SKILL.md' in sfn:
+                f = Path(sdp) / 'SKILL.md'
+                if 'synced' not in f.relative_to(r).parts:
+                    files.append(f)
+        files.sort()
         dirs = {f.parent for f in files}
-        for d in sorted(x for x in r.iterdir() if x.is_dir() and not x.name.startswith(('.', '_')) and x.name != 'synced'):
-            if not (d / 'SKILL.md').exists() and not any(s.is_relative_to(d) for s in dirs):
+        try:
+            root_entries = list(r.iterdir())
+        except PermissionError as e:
+            problems.append((str(r), 'warn-unreadable-path', str(e)))
+            continue
+        for d in sorted(x for x in root_entries if _check_path_state(x) == 'exists' and not x.name.startswith(('.', '_')) and x.name != 'synced'):
+            try:
+                if not d.is_dir():
+                    continue
+            except PermissionError as e:
+                problems.append((str(d), 'warn-unreadable-path', str(e)))
+                continue
+            skill_state = _check_path_state(d / 'SKILL.md')
+            if skill_state == 'unreadable':
+                problems.append((str(d / 'SKILL.md'), 'warn-unreadable-path', 'access denied'))
+            elif skill_state == 'missing' and not any(s.is_relative_to(d) for s in dirs):
                 problems.append((str(d), 'no-skill-md', 'folder has no SKILL.md'))
         for f in files:
             if any(part.startswith('.') or part in ('references', 'merged') for part in f.relative_to(r).parts[:-1]):
@@ -291,7 +320,7 @@ def scan_skills(roots):
                 if not fm.get('description'):
                     problems.append((str(f), 'no-description', name))
             for extra in sorted(f.parent.rglob('*')):
-                if extra.is_file() and INSTALLER.match(extra.name) and 'merged' not in extra.relative_to(f.parent).parts and 'references' not in extra.relative_to(f.parent).parts:
+                if _check_path_state(extra, file_only=True) == 'exists' and INSTALLER.match(extra.name) and 'merged' not in extra.relative_to(f.parent).parts and 'references' not in extra.relative_to(f.parent).parts:
                     problems.append((str(f), 'warn-skill-ships-installer', extra.relative_to(f.parent).as_posix()))
             seen.setdefault(name, []).append((str(f), hashlib.sha1(raw).hexdigest()[:8]))
     for name, items in sorted(seen.items()):

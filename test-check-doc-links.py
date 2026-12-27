@@ -414,6 +414,21 @@ class T(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([(r['kind'], r['ref']) for r in res], [('warn-unreadable-path', restricted)])
 
+    def test_scan_skills_permission_error_is_explicit_warning_not_crash(self):
+        restricted = Path(self.tmp.name) / 'restricted-skills'
+        orig_is_dir = Path.is_dir
+
+        def fake_is_dir(path_obj, *args, **kwargs):
+            if path_obj == restricted:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_is_dir(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'is_dir', autospec=True, side_effect=fake_is_dir):
+            code, out = run(['--skills', str(restricted), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc']) for r in res], [('warn-unreadable-path', str(restricted))])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -163,6 +163,26 @@ class T(unittest.TestCase):
         self.assertIn("1 unreadable path(s)", area["line"])
         self.assertIn("None", digest)
 
+    def test_unreadable_doc_map_root_folder_stays_explicit_without_crashing(self):
+        restricted_root = Path(self.tmp.name) / "locked-root"
+        roots = json.loads(self.roots.read_text(encoding="utf-8"))
+        roots.append({"path": str(restricted_root), "depth": 1, "owner": "test", "prune": []})
+        self.roots.write_text(json.dumps(roots), encoding="utf-8")
+        mapper = self.rules / "doc-map.py"
+        original = mapper.read_text(encoding="utf-8")
+        hook = (
+            "    try:\n"
+            "        if root.name == 'locked-root':\n"
+            "            raise PermissionError(13, 'Access is denied', str(root))\n"
+            "        root_is_dir = root.is_dir()\n"
+        )
+        mapper.write_text(original.replace("    try:\n        root_is_dir = root.is_dir()\n", hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
 
 if __name__ == "__main__":
     unittest.main()

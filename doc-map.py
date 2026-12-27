@@ -91,7 +91,7 @@ def add(p, owner):
         flags.append("duplicate of " + seen_hash[key])
     seen_hash.setdefault(key, str(p))
     rr = p.parent
-    while rr != rr.parent and not (rr / ".git").exists():
+    while rr != rr.parent and cdl._check_path_state(rr / ".git") != "exists":
         rr = rr.parent
     if rr == rr.parent:
         rr = p.parent
