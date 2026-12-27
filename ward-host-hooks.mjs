@@ -240,7 +240,15 @@ function publicationRecords(command,depth=0,shell='bash') {
         break;
       }
       const subcommand=arguments_[subIdx]??'';
-      const pr=subcommand==='pr'?subIdx:-1, action=pr>=0?arguments_[pr+1]:undefined;
+      const pr=subcommand==='pr'?subIdx:-1;
+      let actionIdx=pr>=0?pr+1:-1;
+      while(pr>=0&&actionIdx<arguments_.length) {
+        const v=arguments_[actionIdx];
+        if(['-R','--repo','--hostname'].includes(v)){actionIdx+=2;continue;}
+        if(v.startsWith('-')){if(v==='--')break;actionIdx++;continue;}
+        break;
+      }
+      const action=actionIdx>=0?arguments_[actionIdx]:undefined;
       const valueFlags={
         create:['-a','--assignee','-B','--base','-b','--body','-F','--body-file','-H','--head','-l','--label','-m','--milestone','-p','--project','--recover','-r','--reviewer','-T','--template','-t','--title'],
         merge:['-A','--author-email','-b','--body','-F','--body-file','--match-head-commit','-t','--subject'],
@@ -250,7 +258,7 @@ function publicationRecords(command,depth=0,shell='bash') {
       let help=false, literal=false;
       for(let at=0;at<arguments_.length;at++) {
         const value=arguments_[at];
-        if(pr>=0&&(at===pr||at===pr+1))continue;
+        if(pr>=0&&(at===pr||at===actionIdx))continue;
         if(literal){positionals.push(value);continue;}
         if(value==='--'){literal=true;continue;}
         if(valueFlags[operation]?.includes(value)){at++;continue;}
@@ -520,14 +528,22 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
       if (parsed?.state !== 'OPEN') {
         return { verified: false, reason: `PR state is ${parsed?.state || 'unknown'}, not OPEN`, gated: [] };
       }
-      const receiptRepo = typeof parsed.url === 'string'
-        ? /^https:\/\/github\.com\/(BigSimmo\/[^/]+)\/pull\/[1-9]\d*$/i.exec(parsed.url)?.[1]
+      const receiptMatch = typeof parsed.url === 'string'
+        ? /^https:\/\/github\.com\/(BigSimmo\/[^/]+)\/pull\/([1-9]\d*)$/i.exec(parsed.url)
         : null;
+      const receiptRepo = receiptMatch?.[1] ?? null;
+      const receiptNumber = receiptMatch?.[2] ?? null;
       if (!receiptRepo) {
         return { verified: false, reason: 'PR URL is missing or outside BigSimmo repositories', gated: [] };
       }
       if (receiptRepo.toLowerCase() !== expectedRepo) {
         return { verified: false, reason: 'PR URL does not match target repository', gated: [] };
+      }
+      const expectedPrNumber = prRef
+        ? (/^\d+$/.test(prRef) ? prRef.replace(/^0+/, '') : /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/([1-9]\d*)(?:[/?#].*)?$/i.exec(prRef)?.[1] ?? null)
+        : null;
+      if (expectedPrNumber && receiptNumber !== expectedPrNumber) {
+        return { verified: false, reason: 'PR URL does not match target pull request number', gated: [] };
       }
       const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
       if (typeof parsed.changedFiles === 'number' && rawFiles.length !== parsed.changedFiles && rawFiles.length < 100) {

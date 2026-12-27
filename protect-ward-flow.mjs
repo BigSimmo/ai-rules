@@ -65,7 +65,7 @@ const DESTRUCTIVE = new RegExp([
   String.raw`(?:\b|\.)promises\s*\[\s*['"](?:rm|rmdir|unlink|rename)['"]\s*\]\s*\(`,
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
-const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
+const GIT_OPTIONS = /git(\.exe)?(\s+(?:(?:-C|-c)\s*|--(?:git-dir|work-tree|namespace|config-env|exec-path)(?:\s+|=))("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
 // Protected roots: anything in them, wherever a command NAMES them (or the tool's own working folder
 // is inside them). 17 Nov 2026: the Ward-name, wardquestions, nostalgic-vaughan, pr-2390-fix and
 // outstanding-issues entries were dropped. Those paths and branches still exist, but they are git
@@ -2533,6 +2533,22 @@ function remoteBranchSaved(dir, remote, name) {
   return !!sha && commitsSaved(dir, [sha]);
 }
 
+function resolveWorktreeTarget(spec, dir) {
+  const candidate = absolutePath(spec, dir);
+  if (!candidate || existsSync(candidate) || !dir || !spec) return candidate;
+  const normSpec = String(spec).replaceAll('\\', '/').replace(/\/+$/, '');
+  if (!normSpec || /^[A-Za-z]:$|^\/?$/.test(normSpec)) return candidate;
+  const list = gitRead(dir, ['worktree', 'list', '--porcelain']);
+  if (!list) return candidate;
+  const fold = process.platform === 'win32' ? s => s.toLowerCase() : s => s;
+  const needle = fold(normSpec);
+  const matches = list.split(/\r?\n/)
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice(9).replaceAll('\\', '/').replace(/\/+$/, ''))
+    .filter(wt => fold(wt) === needle || fold(wt).endsWith('/' + needle));
+  return matches.length === 1 ? matches[0] : candidate;
+}
+
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
@@ -2554,7 +2570,7 @@ function gitDecision(args, cwd, envRepo = false) {
     const endOfOptions = rest.indexOf('--');
     const options = endOfOptions < 0 ? rest.slice(1) : rest.slice(1, endOfOptions);
     const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : rest.slice(endOfOptions + 1));
-    const target = paths.length === 1 ? absolutePath(paths[0], dir) : null;
+    const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir) : null;
     const forced = options.some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
     if (forced) {
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
@@ -2562,7 +2578,7 @@ function gitDecision(args, cwd, envRepo = false) {
     if (!target || !existsSync(target)) return null;
     // Git refuses dirty working copies but can discard ignored files and a detached HEAD.
     if (worktreeIgnoredContentAtRisk(target)) return 'BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. Move them out before removing it.';
-    if (autosaveEnabled() && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
+    if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
     return null;
   }
   if (sub === 'branch') {

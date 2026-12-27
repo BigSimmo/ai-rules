@@ -159,6 +159,14 @@ test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
     }
     response = verified;
     assert.equal(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), null);
+    assert.equal(decision('gh pr -R BigSimmo/ai-rules merge 1 --squash'), null);
+    assert.equal(decision('gh pr --repo=BigSimmo/ai-rules merge 1 --squash'), null);
+    assert.equal(decision('gh pr -R BigSimmo/Ward-Flow view 1'), null);
+    response = { ...verified, files: [{ path: 'ward-host-hooks.mjs', changeType: 'MODIFIED' }] };
+    assert.match(decision('gh pr -R BigSimmo/ai-rules merge 1 --squash'), /BLOCKED:/);
+    response = { ...verified, url: 'https://github.com/BigSimmo/ai-rules/pull/999' };
+    assert.match(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), /PR URL does not match target pull request number/);
+    assert.match(decision('gh pr merge https://github.com/BigSimmo/ai-rules/pull/1 --squash'), /PR URL does not match target pull request number/);
     response = { ...verified, url: 'https://github.com/BigSimmo/PsychSift/pull/1' };
     assert.match(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), /PR URL does not match target repository/);
     response = { ...verified, url: 'https://github.com/BigSimmo/PsychSift/pull/7' };

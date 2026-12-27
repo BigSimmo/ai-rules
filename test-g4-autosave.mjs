@@ -90,6 +90,49 @@ test('plain worktree remove protects local-only ignored files', () => {
   assert.match(decide(`${command} -- "${worktree}"`, dir), /ignored/);
 });
 
+test('worktree remove resolves unique basenames and attached/global git options', () => {
+  const dir = fresh('remove-basename');
+  const worktree = `${root}/unique-wt-name`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-basename-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n');
+  git(worktree, 'add', '.gitignore');
+  git(worktree, 'commit', '-qm', 'ignore env');
+  assert.equal(decide(`git -C "${dir}" worktree remove unique-wt-name`, dir), null, 'clean unique basename remains allowed');
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(decide(`git -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git -C"${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git -cfoo=bar -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git --exec-path=/usr/lib/git-core -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git --config-env=test.val=HOME -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  const forced = decide(`git -C "${dir}" worktree remove --force unique-wt-name`, dir);
+  assert.match(forced, /SAVE FIRST/);
+  assert.ok(forced.includes(saveCommand(worktree)), 'SAVE FIRST names the resolved worktree path');
+  assert.equal(decide(`git -C"${dir}" worktree remove --force unique-wt-name`, dir), forced);
+  rmSync(`${worktree}/.env`);
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.equal(decide(`git -C "${dir}" worktree remove --force unique-wt-name`, dir), null);
+});
+
+test('plain worktree remove still guards unique detached HEAD when autosave is off or strict mode is on', () => {
+  const dir = fresh('remove-detached-strict');
+  const wt = `${root}/dw-strict-wt`;
+  git(dir, 'worktree', 'add', '-q', '--detach', wt);
+  const wtBranch = `${root}/dw-strict-branch`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'kept-branch', wtBranch);
+  writeFileSync(`${wt}/u.txt`, 'u'); git(wt, 'add', 'u.txt'); git(wt, 'commit', '-qm', 'unique detached');
+  for (const key of ['HARDSTOPS_NO_AUTOSAVE', 'HARDSTOPS_STRICT']) {
+    process.env[key] = '1';
+    try {
+      const blocked = decide(`git -C "${dir}" worktree remove "${wt}"`, dir);
+      assert.match(blocked, /BLOCKED/);
+      assert.doesNotMatch(blocked, /SAVE FIRST/);
+      assert.equal(decide(`git -C "${dir}" worktree remove "${wtBranch}"`, dir), null, `clean branch worktree stays allowed under ${key}`);
+    } finally {
+      delete process.env[key];
+    }
+  }
+});
+
 test('a checkout holding a nested repository stays blocked after a save (Codex, PR 721)', () => {
   const dir = fresh('n1'); const wt = `${root}/n1-wt`;
   git(dir, 'worktree', 'add', '-q', '-b', 'n-branch', wt);
