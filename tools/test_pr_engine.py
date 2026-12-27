@@ -233,7 +233,7 @@ class AuthAndRedactionTests(unittest.TestCase):
 
     def test_gh_failed_job_logs_use_the_exact_job_and_strip_terminal_controls(self):
         secret = "redaction-test-token"
-        raw_log = f"job\tstep\t2026-12-27T01:00:00Z \x1b[31mError\x1b[0m\x07: {secret}\n"
+        raw_log = "job\tstep\t2026-12-27T01:00:00Z \x1b[31mError\x1b[0m\x07: redaction-\x1b[31mtest-token\n"
         runner = mock.Mock(return_value=pr_engine.ExecResult(0, raw_log, ""))
         client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": secret}, runner=runner)
 
@@ -246,6 +246,11 @@ class AuthAndRedactionTests(unittest.TestCase):
         with self.assertRaisesRegex(pr_engine.PrEngineError, "Invalid GitHub repository or job identifier"):
             client.failed_job_log("BigSimmo", "ai-rules&unsafe", 123, 45)
         self.assertEqual(runner.call_count, 1)
+
+        runner.return_value = pr_engine.ExecResult(1, "", raw_log)
+        with self.assertRaisesRegex(pr_engine.PrEngineError, r"Error: \[REDACTED\]") as error:
+            client.failed_job_log("BigSimmo", "ai-rules", 123, 45)
+        self.assertNotIn(secret, str(error.exception))
 
     def test_falls_back_to_env_file_https_and_never_leaks_token(self):
         secret = "ghp_" + "superSecretTokenValue99887766"

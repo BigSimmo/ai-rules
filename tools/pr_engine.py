@@ -590,10 +590,11 @@ class GitHubClient:
             except (OSError, subprocess.TimeoutExpired):
                 raise PrEngineError(f"gh run view could not read job {job_id}.") from None
             if res.returncode != 0:
-                message = clean_log_tail(self.redact(res.stderr or res.stdout))
+                message = clean_log_tail(self.redact(strip_log_controls(res.stderr or res.stdout)))
                 raise PrEngineError(f"gh run view could not read job {job_id}: {message}")
-            return self.redact(res.stdout)
-        return self.rest("GET", f"/repos/{slug}/actions/jobs/{job_id}/logs", raw_text=True, timeout=30)
+            return self.redact(strip_log_controls(res.stdout))
+        log = self.rest("GET", f"/repos/{slug}/actions/jobs/{job_id}/logs", raw_text=True, timeout=30)
+        return self.redact(strip_log_controls(log))
 
     def rerun_failed_jobs(self, owner: str, repo: str, run_id: int) -> dict[str, Any]:
         if self.mode == "gh":
@@ -988,12 +989,15 @@ def extract_run_id_from_url(url: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def strip_log_controls(text: str) -> str:
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", ANSI_ESCAPE_RE.sub("", text))
+
+
 def clean_log_tail(raw_log: str, *, max_lines: int = 80, max_chars: int = 4000) -> str:
     """Strip ANSI codes/timestamps and extract concise failure tail."""
     if not raw_log:
         return ""
-    stripped = ANSI_ESCAPE_RE.sub("", raw_log)
-    stripped = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", stripped)
+    stripped = strip_log_controls(raw_log)
     lines = [ln.rstrip() for ln in stripped.splitlines()]
     # The CLI may prefix the same ISO timestamp with tab-separated job and step names.
     ts_re = re.compile(r"^(?:[^\t]+\t[^\t]+\t)?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
