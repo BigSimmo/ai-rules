@@ -23,7 +23,7 @@ V8 = [  # (pattern, note) contradictions with the current estate plan (v9) and i
     (re.compile(r"skillshare|localskills", re.I), "mentions skillshare/localskills (D37: not used)"),
 ]
 STATUS = re.compile(r"\b(currently|as at|as of|status:|is running|is live|is enabled|is down|now (?:runs|uses|has))\b", re.I)
-GEN = re.compile(r"BEGIN josh-rules|<!--\s*BEGIN\s+josh|generated (?:by|from)|do not edit|auto-?generated", re.I)
+GEN = re.compile(r"^(?:<!--\s*|#\s*)?(?:BEGIN\s+josh|generated (?:by|from)|do not edit|auto-?generated)\b", re.I)
 
 rows, seen_hash = [], {}
 real_seen = set()
@@ -78,7 +78,7 @@ def add(p, owner):
         text = text[:400_000]
     key = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
     flags = []
-    gen = "generated block + hand-written" if re.search(r"BEGIN josh-rules", text) else ("generated" if GEN.search(text[:3000]) else "hand-written")
+    gen = "generated block + hand-written" if re.search(r"BEGIN josh-rules", text) else ("generated" if GEN.match(text.lstrip()) else "hand-written")
     age = (time.time() - st.st_mtime) / 86400
     third = bool(re.search(r"[\\/](plugins|skills|design-system-opsm)[\\/]|\.grok[\\/]README|installed-plugins", str(p)))
     if third:
