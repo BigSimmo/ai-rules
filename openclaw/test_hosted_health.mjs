@@ -274,10 +274,9 @@ test('supermemory config telemetry flags legacy containerTag, empty namespace, n
   const estate = (extra = {}) => ({
     file: { content: JSON.stringify({ ts: new Date(now - 60000).toISOString(), guard: { ...GUARD_EXPECTED }, ...extra }) },
   });
-  const snap = (smCfg, estExtra = {}, filterSwitches) => projectSnapshot({
+  const snap = (smCfg, estExtra = {}) => projectSnapshot({
     config: { config: { plugins: { entries: { 'openclaw-supermemory': { enabled: true, config: smCfg } } } } },
     estate: estate(estExtra),
-    filterSwitches,
   }, {}, now);
 
   const healthy = snap(
@@ -311,12 +310,11 @@ test('supermemory config telemetry flags legacy containerTag, empty namespace, n
   assert.equal(missingUrl.supermemory_base_url_dead, false);
   assert.equal(missingUrl.supermemory_guard_ok, false);
 
-  const switchOverride = snap(
+  const switchDisabled = snap(
     { namespace: 'openclaw_josh', baseUrl: 'http://127.0.0.1:9', autoCapture: false },
-    { supermemoryGuardOk: true, effectiveAutoCapture: true },
-    { memory_auto_capture: false },
+    { supermemoryGuardOk: true, filterSwitches: { memory_auto_capture: false } },
   );
-  assert.equal(switchOverride.supermemory_auto_capture, false);
+  assert.equal(switchDisabled.supermemory_auto_capture, false);
 });
 
 test('unavailable responses stay unknown; disabled and empty stay observable', () => {
@@ -585,6 +583,9 @@ test('collectHosted folds --include-node-health into one session and handles emp
       if (method === 'tools.invoke') {
         return { ok: true, output: { details: { memories: [{ content: 'Cedar4827 violet sprockets' }] } } };
       }
+      if (method === 'agents.workspace.get' && params?.path === 'state/estate-status.json') {
+        return { file: { content: JSON.stringify({ ts: new Date().toISOString(), supermemoryGuardOk: true, effectiveAutoCapture: true }) } };
+      }
       return {};
     }
   }`;
@@ -597,6 +598,8 @@ test('collectHosted folds --include-node-health into one session and handles emp
   assert.equal(res.supermemory_recall_ok, true);
   assert.equal(res.supermemory_legacy_config_key, true);
   assert.equal(res.supermemory_base_url_dead, true);
+  assert.equal(res.supermemory_guard_ok, true);
+  assert.equal(res.supermemory_auto_capture, true);
 });
 
 test('hostedMemory & hostedEstate project memory, disk, guard, future ts, missing fields, and offsite accurately', () => {

@@ -199,18 +199,6 @@ function supermemoryConfigStatus(config) {
   return { legacyKey, baseUrlDead, rawAutoCapture };
 }
 
-function parseSwitchAutoCapture(filterSwitches) {
-  if (filterSwitches === undefined || filterSwitches === null) return null;
-  try {
-    const sw = typeof filterSwitches?.file?.content === 'string'
-      ? JSON.parse(filterSwitches.file.content)
-      : filterSwitches;
-    return typeof sw?.memory_auto_capture === 'boolean' ? sw.memory_auto_capture : null;
-  } catch {
-    return null;
-  }
-}
-
 export const USAGE_WARN_PERCENT = 80;
 
 export const MEMORY_WARN_PERCENT = 85;
@@ -308,12 +296,11 @@ export function hostedEstate(estate, config, now = Date.now()) {
   }
 }
 
-export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus, usage, memory, estate, filterSwitches }, ids = {}, now = Date.now()) {
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus, usage, memory, estate }, ids = {}, now = Date.now()) {
   const mem = hostedMemory(memory, now);
   const est = hostedEstate(estate, config, now);
   const sm = supermemoryConfigStatus(config);
-  const switchAutoCapture = parseSwitchAutoCapture(filterSwitches);
-  const effectiveAutoCapture = switchAutoCapture !== null ? switchAutoCapture : (est.effectiveAutoCapture ?? null);
+  const effectiveAutoCapture = est.effectiveAutoCapture ?? null;
   const supermemoryGuardOk = sm.baseUrlDead === false ? false : (est.supermemoryGuardOk ?? null);
   const usagePercent = openaiUsagePercent(usage);
   const iphone = iphoneNode(nodes, now);
