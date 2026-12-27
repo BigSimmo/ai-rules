@@ -417,7 +417,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
-      "sha256": "84f4df9d9fff82db5ac1187c89347e72ce6bb8001397d76b8a6dbea157bf94c6"
+      "sha256": "61ab51f7b873669c9c8ac6762f641c82068bfa7f69a85155e391d431c55966ca"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
@@ -1507,10 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-27T09:22:22Z",
-    "reviewed": "Shared-AI repository history and section 7 reference reviewed by the coordinating Codex agent, 27 Dec 2026",
+    "utc": "2026-12-27T09:31:10Z",
+    "reviewed": "Shared-AI repository history and separate memory and task receipt references reviewed by the coordinating Codex agent, 27 Dec 2026",
     "recorded_changes": [
-      "D:\\Repos\\Shared-AI\\docs\\repositories.md: 093d2cdc53a8 -> 84f4df9d9fff"
+      "D:\\Repos\\Shared-AI\\docs\\repositories.md: 84f4df9d9fff -> 61ab51f7b873"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
