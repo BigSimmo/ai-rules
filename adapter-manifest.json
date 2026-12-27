@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "7ea61043d505c7f29f02ff956a426f824fcca5178027b04880baf35b906f4ffa"
+      "sha256": "489f49fce69516073bab5527a7ebaf27247e101e67c3fa738572275574aacc3a"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -1507,14 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-27T14:28:48Z",
-    "reviewed": "consent-review approved scoped consent wording a1a25463. Codex checked unchanged public sections.",
+    "utc": "2026-12-27T14:30:39Z",
+    "reviewed": "consent-review checked generated Cursor rule wording. Codex reconciled its tracked hash.",
     "recorded_changes": [
-      "source_master.sha256: 9c965437b32e -> e57c1b1874a6",
-      "source_master.core_sha256: bdd1ab54655f -> f1a4edbffb59",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 9c965437b32e -> e57c1b1874a6",
-      "C:\\Users\\joshs\\ai-rules\\core.md: bdd1ab54655f -> f1a4edbffb59",
-      "public_projection.reviewed_private_sections: {'core': '3c -> {'core': '8b"
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 7ea61043d505 -> 489f49fce695"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
