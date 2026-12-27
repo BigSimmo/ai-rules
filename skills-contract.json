@@ -128,7 +128,8 @@
       "targets": [
         ".codex/skills/remember/agents/openai.yaml"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [],
+      "install_if_missing": true
     },
     {
       "name": "remember-batch-export-runner",

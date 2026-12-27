@@ -33,7 +33,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 
 ### Stage 2: Recall Notion + Supermemory
 1. Query Notion `Prompt Vault` (`collection://4187889e-8a22-8105-9aed-000bae39807a`) exclusively for existing prompts with the same purpose or `Hermes Key`. *(Legacy `Hermes reusable prompts` is retired and must not be targeted.)*
-2. Recall Supermemory `josh_preferences` (plus the single verified project namespace if project-scoped) for durable style and domain constraints (Australian English, any active punctuation preferences such as zero semicolons/em dashes when requested, synthetic-only Ward Flow rules).
+2. Recall relevant durable style and domain constraints. For Recall / Find, search for the prompt's safe title or known topic key in the corresponding Stage 5 namespace using the host's approved, scoped Supermemory route. Use any card as a pointer and confirm the entry in Prompt Vault. If the route is unavailable, search Prompt Vault alone.
 
 ### Stage 3: Duplicate & Update Guard
 - **Same purpose exists in `Prompt Vault`:** Update that existing page in place. Move the prior prompt text into `<toggle color="gray">Original Draft & Improvements Made</toggle>`, update `Last Refined` to today's ISO date, and post the updated Supermemory card on the same `topic_key` using the Stage 5 replacement format.
@@ -50,14 +50,15 @@ Read `references/perfection-rubric.md` and transform the draft before saving:
 ### Stage 5: Save Notion + Index Compact Metadata in Supermemory
 Read `references/notion-schema-and-format.md` for exact IDs, properties, and syntax.
 1. **Write Notion (`Prompt Vault`):** Create or update the page using the exact Page-Shape Recipe below, then **fetch the page back** with `notion-fetch` to confirm properties, intact toggles, and intact code-fence rendering.
-2. **Write Supermemory (Metadata Index Only):** Save one compact card (`< 1 KB`, never full prompt body or raw code snippets) to the single verified namespace:
+2. **Write Supermemory (Metadata Index Only)** If the host's current memory rules permit an explicit save, use its approved writer. Save at most one compact card (`< 1 KB`) to the single verified namespace. Keep the prompt body and raw code in Notion. If the approved writer is unavailable or refuses, report the Notion result and skip the card.
    - `josh_preferences` — general, clinical-template, or writing-style prompts
    - `codex_continuity` — general coding, agent, or meta-prompting workflows
    - `psychsift_engineering` / `wardflow_design` / `caring_contacts_engineering` / `communication_engineering` — project-scoped prompts (keep strictly isolated)
+   - For clinical templates, use a general, filter-safe title and purpose. Omit clinical terminology, placeholder labels for patient data, patient details and all sample values. Skip the card if the remaining metadata cannot pass the filter or identify the page safely.
    - New card
      `YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
    - Replacement card
-     `YYYY-MM-DD. Supersedes <previous ISO date> note. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
+     `Supersedes <previous ISO date> note: YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
 3. **Return:** Notion page link, Supermemory namespace/status, the ready-to-copy Perfected Prompt, and key refinements made.
 
 ## Notion Page-Shape Recipe (Required Order)
@@ -76,7 +77,6 @@ Set the page title in the `Prompt` database property; do not repeat `# Title` in
 
 | Excuse | Reality |
 |---|---|
-| "Auto-capture in Antigravity/Claude/Codex/Hermes is enough; skip explicit Supermemory save" | Each client writes auto-capture to its own container (`hermes` vs repo+personal). Cross-agent recall fails without an explicit `< 1 KB` index card in the shared verified namespace. |
 | "I don't know the Notion IDs, so search and improvise a subpage under Prompts" | Improvising subpages fragments prompts and drops `Prompt Vault` filters. Use `references/notion-schema-and-format.md`. |
 | "The user only gave a rough fragment or named a prompt, so save `[Insert prompt here]` as a Draft" | Draft placeholders pollute `Prompt Vault`. Inspect thread/repo context, run the Perfection Pass, or gather the text before writing. |
 | "Put a status/metadata callout and Purpose heading above the copy box" | Buries the Copy button below the fold. Put only the 1-line `🎯` callout above `#### Prompt`, and put metadata in properties and collapsed toggles. |
