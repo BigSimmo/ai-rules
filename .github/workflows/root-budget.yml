@@ -138,6 +138,10 @@ jobs:
           python -B test-hardstops.py
           node --test test-agent-pause.mjs
           python -B -m unittest test_agent_pause
+      - name: Worktree removal save-first guards and review bypasses (PR 918)
+        run: |
+          node --test test-g4-autosave.mjs
+          node test-guard-review-bypasses.mjs
       - name: Autonomy loosening and admin broker (12 Dec 2026)
         run: |
           node test-autonomy-loosening.mjs

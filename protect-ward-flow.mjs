@@ -91,6 +91,17 @@ const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$
 const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/[^/]+|/root)`;
 const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 const WORKTREE_GIT_MOVE = /git(?:\.exe)?\s+worktree\s+move/i;
+// A forcing flag on `git worktree remove`: --force and git's accepted abbreviations (--f, --fo, --for, --forc),
+// or a short-flag cluster holding f (-f, -ff, -qf). It must start a word, so a path such as D:/wf-wt/pr-5 is not one.
+const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)?|-[A-Za-z]*f[A-Za-z]*)(?=$|[\s"'\\;&|)])`;
+// Strict mode (HARDSTOPS_STRICT=1 / HARDSTOPS_NO_AUTOSAVE=1) blocks a worktree move and a forced removal from the plain
+// text, wherever it sits (xargs, find -exec, eval, a non-shell tool's arguments), because the command parser that
+// decides forced removals in autosave mode does not see through every wrapper (independent review of PR 918).
+const WORKTREE_GIT = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+(?:move|remove(?=[^;&|\n]*${WORKTREE_FORCE_FLAG}))`, 'i');
+// A plain (unforced) removal. Git refuses a dirty worktree, so on its own it is not a protected-root delete: the
+// protected-root checks skip it (as on main) and the parser still checks ignored files, nested repos and a detached HEAD.
+// The scrub stops at a command substitution ($( ), backticks, <( ), >( )), so a delete hidden in one is still checked.
+const PLAIN_WORKTREE_REMOVE = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+remove(?![^;&|\n]*${WORKTREE_FORCE_FLAG})(?:[^;&|\n\`$<>]|\$(?!\()|[<>](?!\())*`, 'gi');
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
 // page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
@@ -1309,21 +1320,30 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
-    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
+    const destructiveIn = text => anyLine(text, DESTRUCTIVE) || (structured && anyLine(text, STRUCTURED_DESTRUCTIVE)) || (INLINE_INPUT_READ.test(text) && INLINE_RECURSIVE_DELETE.test(text));
+    if (!destructiveIn(scan)) return null;
 
-    if (anyLine(gitNormalised, WORKTREE_GIT_MOVE)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // G4: in autosave mode `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and
+    // strict mode keep the plain-text block.
+    if (anyLine(gitNormalised, autosaveEnabled() ? WORKTREE_GIT_MOVE : WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // Nothing destructive but plain worktree removals: a non-shell tool is allowed as on main (the parser cannot read it);
+    // a command line skips the protected-root checks and goes to the parser's ignored-file and detached-HEAD checks.
+    const onlyPlainWorktreeRemoval = !destructiveIn(perLine(scan, line => line.replace(PLAIN_WORKTREE_REMOVE, 'git WORKTREE-SAFE')));
+    if (onlyPlainWorktreeRemoval && structured) return null;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
     // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
     // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
     // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
-    if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    if (structured || archiveSource !== null) {
-      const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
-      if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    } else if (namedProtectedDecision(scanForStructure, shell, base)) {
-      return PROTECTED_REASON + OVERRIDE_NOTE;
+    if (!onlyPlainWorktreeRemoval) {
+      if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      if (structured || archiveSource !== null) {
+        const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
+        if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      } else if (namedProtectedDecision(scanForStructure, shell, base)) {
+        return PROTECTED_REASON + OVERRIDE_NOTE;
+      }
     }
     // Relative paths resolve against the tool's folder, else the session folder.
     if (structured) {

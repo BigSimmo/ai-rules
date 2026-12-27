@@ -178,6 +178,86 @@ test('a failed save keeps the block (not a repo)', () => {
   assert.equal(saveCheckout(plain).ok, false);
 });
 
+// Independent review of PR 918 (27 Dec 2026): strict mode lost the plain-text block on forced worktree removal, so
+// wrapped forms the parser cannot see through passed; and plain removals inside protected roots were wrongly refused.
+const decideTool = payload => protectDecision(JSON.stringify(payload));
+const withEnv = (key, fn) => {
+  const before = process.env[key];
+  process.env[key] = '1';
+  try { return fn(); } finally { if (before === undefined) delete process.env[key]; else process.env[key] = before; }
+};
+
+test('strict mode blocks forced worktree removal however it is wrapped (PR 918 review)', () => {
+  const wrapped = [
+    { tool_name: 'Bash', tool_input: { command: 'echo /tmp/wtX | xargs git worktree remove --force' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'find /tmp -maxdepth 0 -exec git worktree remove --force {} \\;' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'eval "git worktree remove --force /tmp/wtX"' }, cwd: '/tmp' },
+    { tool_name: 'mcp__git__git_command', tool_input: { args: 'git worktree remove --force /tmp/wtX' } },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove --fo /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove -qf /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/wtX --force' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe worktree remove --force /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe -C /tmp worktree remove --fo /tmp/wtX' }, cwd: '/tmp' },
+  ];
+  for (const key of ['HARDSTOPS_STRICT', 'HARDSTOPS_NO_AUTOSAVE']) {
+    withEnv(key, () => {
+      for (const payload of wrapped) {
+        assert.match(String(decideTool(payload)), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(payload.tool_input)}`);
+      }
+      // A plain removal and a path that only contains "-f" inside a word stay allowed.
+      assert.equal(decideTool({ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/agent-fix' }, cwd: '/tmp' }), null);
+    });
+  }
+});
+
+test('plain worktree removal inside a protected root is allowed again, with its checks kept (PR 918 review)', () => {
+  const allowed = [
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git -C D:/Ward-Flow worktree remove D:/wf-wt/pr-5' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe -C D:/Ward-Flow worktree remove D:/wf-wt/pr-5' }, cwd: '/tmp' },
+    { tool_name: 'exec_command', tool_input: { cmd: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1', workdir: 'D:/Ward-Flow' } },
+    { tool_name: 'mcp__git__git_command', tool_input: { args: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1' } },
+  ];
+  const blocked = [
+    // Forced removal and other deletes in the same command keep the protected-root block.
+    [{ tool_name: 'Bash', tool_input: { command: 'git -C D:/Ward-Flow worktree remove --force D:/wf-wt/pr-5' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1 && rm -rf D:/Backups/y' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/x $(rm -rf D:/Backups/y)' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/x `rm -rf D:/Backups/y`' }, cwd: '/tmp' }, /BLOCKED/],
+  ];
+  for (const mode of [null, 'HARDSTOPS_STRICT']) {
+    const run = () => {
+      for (const payload of allowed) assert.equal(decideTool(payload), null, `${mode ?? 'autosave'}: ${JSON.stringify(payload.tool_input)}`);
+      for (const [payload, re] of blocked) assert.match(String(decideTool(payload)), re, `${mode ?? 'autosave'}: ${JSON.stringify(payload.tool_input)}`);
+    };
+    if (mode) withEnv(mode, run); else run();
+  }
+  // The parser's ignored-file check still runs when the tool's own folder is a protected root.
+  const dir = fresh('remove-protected-cwd');
+  const worktree = `${root}/protected-cwd-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'protected-cwd-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore env');
+  const codex = { tool_name: 'exec_command', tool_input: { cmd: `git -C "${dir}" worktree remove "${worktree}"`, workdir: 'D:/Ward-Flow' } };
+  assert.equal(decideTool(codex), null);
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(String(decideTool(codex)), /ignored/);
+});
+
+test('plain worktree removal treats an ignored tsbuildinfo as rebuildable (PR 918 review)', () => {
+  const dir = fresh('remove-tsbuildinfo');
+  const worktree = `${root}/tsbuildinfo-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'tsbuildinfo-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '*.tsbuildinfo\nnotes.txt\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore build info');
+  mkdirSync(`${worktree}/packages/app`, { recursive: true });
+  writeFileSync(`${worktree}/packages/app/index.ts`, 'export {};\n'); git(worktree, 'add', 'packages'); git(worktree, 'commit', '-qm', 'app');
+  writeFileSync(`${worktree}/tsconfig.tsbuildinfo`, '{"program":{}}');
+  writeFileSync(`${worktree}/packages/app/tsconfig.tsbuildinfo`, '{"program":{}}');
+  const command = `git -C "${dir}" worktree remove "${worktree}"`;
+  assert.equal(decide(command, dir), null);
+  writeFileSync(`${worktree}/notes.txt`, 'local only');
+  assert.match(decide(command, dir), /ignored/, 'other ignored files still block');
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {
