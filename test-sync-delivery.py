@@ -12,6 +12,35 @@ class Delivery(unittest.TestCase):
     def setUp(self):
         self.p=isolated_fixture(self); self.a=self.p/'a'; self.b=self.p/'b'
         self.a.write_bytes(b'old a'); self.b.write_bytes(b'old b')
+
+    @unittest.skipUnless(os.name == 'nt', 'requires Git for Windows')
+    def test_git_bash_home_without_argument_conversion(self):
+        import subprocess
+        bash = Path(os.environ['ProgramFiles']) / 'Git' / 'bin' / 'bash.exe'
+        if not bash.is_file() and not os.environ.get('GITHUB_ACTIONS'):
+            self.skipTest('Git for Windows unavailable')
+        root = self.p / 'rules checkout'
+        root.mkdir()
+        (root / 'test home').mkdir()
+        (root / 'sync.sh').write_bytes((ROOT / 'sync.sh').read_bytes())
+        (root / 'sync_delivery.py').write_text(
+            "from pathlib import Path\n"
+            "import os, sys\n"
+            "assert sys.argv[1:] == ['--scope', 'local', '--check']\n"
+            "assert Path(os.environ['HOME']).samefile(Path.cwd() / 'test home')\n"
+            "print('native paths verified')\n", encoding='utf-8')
+        result = subprocess.run(
+            [str(bash), '--noprofile', '--norc', '-c',
+             'export HOME="$PWD/test home"; '
+             'expected=$(/usr/bin/cygpath -m "$HOME") || exit 2; '
+             'python() { [[ "$HOME" == "$expected" ]] || '
+             '{ echo "ostype=$OSTYPE expected=$expected got=$HOME" >&2; exit 3; }; command python "$@"; }; '
+             'source ./sync.sh --local --check', './sync.sh'],
+            cwd=root, env={**os.environ, 'MSYS_NO_PATHCONV': '1', 'MSYS2_ARG_CONV_EXCL': '*'},
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('native paths verified', result.stdout)
+
     def items(self): return [(self.a,b'old a',b'new a'),(self.b,b'old b',b'new b')]
     def test_peer_edit_after_plan(self):
         sources={self.a:b'old a',self.b:b'old b'}; self.a.write_bytes(b'peer outside block')
