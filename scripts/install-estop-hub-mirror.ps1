@@ -4,7 +4,7 @@
 # Usage: install-estop-hub-mirror.ps1 -StatusUrl <https address of the hub's public stop status>
 # Undo: Unregister-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Confirm:$false
 #   If a hub stop was on at that moment, its last copy stays until a newer answer replaces it. Resume at the hub and let the task run once before undoing.
-param([Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9./-]+$')][string]$StatusUrl)
+param([Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9./-]+\z')][string]$StatusUrl)
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'estop_hub_mirror.py'
 if (-not (Test-Path -LiteralPath $script)) { throw "Not found: $script" }

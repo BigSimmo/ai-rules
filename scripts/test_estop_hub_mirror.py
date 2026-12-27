@@ -258,6 +258,7 @@ class MirrorTest(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 mirror.bounded_fetch("https://hub.invalid", deadline_s=0.01)
             self.assertEqual(launch.call_args.kwargs["timeout"], 0.01)
+            self.assertIs(launch.call_args.kwargs["stdin"], subprocess.DEVNULL)
             self.assertIn("--fetch-json", launch.call_args.args[0])
             self.assertNotIn(str(self.target), launch.call_args.args[0])
 
@@ -374,6 +375,91 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), old)
         self.assertEqual(self.receipt()["outcome"], "failed")
         self.assertIsNone(self.receipt()["cache_sha256"])
+
+    @unittest.skipIf(os.name == "nt", "links need extra rights on Windows")
+    def test_writer_lock_rejects_symlink_without_touching_target(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        sentinel = self.dir / "sentinel"
+        sentinel.write_bytes(b"keep")
+        lock = self.target.with_name(self.target.name + ".lock")
+        lock.symlink_to(sentinel)
+        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
+        fetch.assert_not_called()
+        self.assertEqual(sentinel.read_bytes(), b"keep")
+        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+
+    @unittest.skipIf(os.name == "nt", "FIFOs are POSIX-only")
+    def test_writer_lock_rejects_fifo_without_blocking(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.target.with_name(self.target.name + ".lock")
+        os.mkfifo(lock)
+        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
+        fetch.assert_not_called()
+        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+
+    @unittest.skipIf(os.name == "nt", "links need extra rights on Windows")
+    def test_write_cache_ignores_predictable_pid_temp_symlink(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        victim = self.dir / "victim"
+        victim.write_bytes(b"untouched")
+        planted = self.target.with_name(f"{self.target.name}.tmp-{os.getpid()}")
+        planted.symlink_to(victim)
+        digest = mirror.write_cache(self.target, {"estop": None})
+        self.assertEqual(victim.read_bytes(), b"untouched")
+        self.assertFalse(self.target.is_symlink())
+        self.assertEqual(digest, hashlib.sha256(self.target.read_bytes()).hexdigest())
+
+    def test_write_cache_fsyncs_before_atomic_replace(self):
+        events = []
+        orig_fsync = mirror.os.fsync
+        orig_replace = mirror.os.replace
+        def track_fsync(fd):
+            events.append("fsync")
+            return orig_fsync(fd)
+        def track_replace(src, dst):
+            events.append("replace")
+            return orig_replace(src, dst)
+        with mock.patch.object(mirror.os, "fsync", side_effect=track_fsync), \
+                mock.patch.object(mirror.os, "replace", side_effect=track_replace):
+            digest = mirror.write_cache(self.target, {"estop": None})
+        self.assertEqual(events, ["fsync", "replace"])
+        self.assertEqual(digest, hashlib.sha256(self.target.read_bytes()).hexdigest())
+
+    def test_elapsed_deadline_does_not_clamp_target_mtime(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        self.target.write_text("damaged", encoding="utf-8")
+        future = NOW.timestamp() + 86_400
+        os.utime(self.target, (future, future))
+        before_mtime = self.target.lstat().st_mtime
+        clock = mock.Mock(side_effect=[0, mirror.ATTEMPT_DEADLINE_S, mirror.ATTEMPT_DEADLINE_S])
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                            utcnow=lambda: NOW, clock=clock), 1)
+        self.assertEqual(self.target.lstat().st_mtime, before_mtime)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+
+    def test_duration_ms_clamped_non_negative(self):
+        clock = mock.Mock(side_effect=[10.0, 9.0, 8.0])
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR,
+                                            utcnow=lambda: NOW, clock=clock), 0)
+        self.assertEqual(self.receipt()["duration_ms"], 0)
+
+    @unittest.skipIf(os.name == "nt", "links need extra rights on Windows")
+    def test_last_stop_ms_does_not_utime_symlink_target(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        victim = self.dir / "victim"
+        victim.write_text("keep", encoding="utf-8")
+        future = NOW.timestamp() + 86_400
+        os.utime(victim, (future, future))
+        self.target.symlink_to(victim)
+        os.utime(self.target, (future, future), follow_symlinks=False)
+        self.assertEqual(mirror.last_stop_ms(self.target, NOW), int(NOW.timestamp() * 1000))
+        self.assertEqual(int(victim.lstat().st_mtime), int(future))
+
+    def test_installer_status_url_pattern_rejects_trailing_newline(self):
+        installer = (HERE / "install-estop-hub-mirror.ps1").read_text(encoding="utf-8")
+        self.assertIn(r"ValidatePattern('^https://[A-Za-z0-9./-]+\z')", installer)
 
     def test_no_temporary_files_are_left(self):
         self.poll(STOPPED)

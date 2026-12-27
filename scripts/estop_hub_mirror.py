@@ -22,8 +22,10 @@ import json
 import os
 import pathlib
 import re
-import sys
+import stat
 import subprocess
+import sys
+import tempfile
 import time
 from contextlib import contextmanager
 import urllib.request
@@ -75,28 +77,51 @@ def _writer_lock(target: pathlib.Path):
     """One writer per target, also for manual overlap. OS releases the lease on crash."""
     lock = target.with_name(target.name + ".lock")
     target.parent.mkdir(parents=True, exist_ok=True)
-    if lock.is_symlink():
-        raise OSError("writer lock is a symlink")
-    with lock.open("a+b") as fd:
-        fd.seek(0, os.SEEK_END)
-        if fd.tell() == 0:
-            fd.write(b"\0")
-            fd.flush()
-        fd.seek(0)
+    if os.name == "nt":
+        if lock.is_symlink():
+            raise OSError("writer lock is a symlink")
+        handle = lock.open("a+b")
+    else:
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        raw_fd = os.open(lock, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(raw_fd).st_mode):
+                raise OSError("writer lock is not a regular file")
+            handle = os.fdopen(raw_fd, "r+b")
+        except Exception:
+            os.close(raw_fd)
+            raise
+    with handle as fd:
         if os.name == "nt":
+            if not stat.S_ISREG(os.fstat(fd.fileno()).st_mode):
+                raise OSError("writer lock is not a regular file")
             import msvcrt
+            fd.seek(0)
             try:
                 msvcrt.locking(fd.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as exc:
                 raise _AlreadyRunning() from exc
+            try:
+                fd.seek(0, os.SEEK_END)
+                if fd.tell() == 0:
+                    fd.write(b"\0")
+                    fd.flush()
+                # The file is intentionally retained: unlinking the path can split the lock across inodes.
+                yield
+            finally:
+                try:
+                    fd.seek(0)
+                    msvcrt.locking(fd.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
         else:
             import fcntl
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise _AlreadyRunning() from exc
-        # The file is intentionally retained: unlinking the path can split the lock across inodes.
-        yield
+            # The file is intentionally retained: unlinking the path can split the lock across inodes.
+            yield
 
 
 def _minimal_status(body: object) -> dict:
@@ -133,8 +158,8 @@ def bounded_fetch(url: str, *, deadline_s: float = FETCH_DEADLINE_S) -> object:
             executable = console_exe
     result = subprocess.run(
         [str(executable), "-B", str(pathlib.Path(__file__).resolve()), "--fetch-json", url],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=deadline_s,
-        check=True, **kwargs,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=deadline_s, check=True, **kwargs,
     )
     if len(result.stdout) > 512:
         raise ValueError("worker output too large")
@@ -165,9 +190,9 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                 body = fetcher(url)
                 now = utcnow()
                 stage = "validate"
-                cache = build_cache(body, now, last_stop_ms(target, now))
                 if clock() - start >= ATTEMPT_DEADLINE_S:
                     raise TimeoutError("attempt deadline elapsed")
+                cache = build_cache(body, now, last_stop_ms(target, now))
                 stage = "commit"
                 # Atomic replace; there is no retry on a lock/failure.
                 cache_sha256 = write_cache(target, cache)
@@ -182,7 +207,7 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
             receipt = {
                 "started_at": started_at,
                 "completed_at": utcnow().isoformat(timespec="seconds"),
-                "duration_ms": int((clock() - start) * 1000),
+                "duration_ms": max(0, int((clock() - start) * 1000)),
                 "outcome": outcome,
                 "stage": stage,
                 "error_kind": error_kind,
@@ -230,9 +255,15 @@ def last_stop_ms(target: pathlib.Path, now: dt.datetime) -> int | None:
         pass
     if found is not None and found > now_ms + MAX_SKEW_MS:
         found = None  # a time in the future can't be right, and would hold the stop for good
-    if found is None and target.lstat().st_mtime * 1000 > now_ms + MAX_SKEW_MS:
-        os.utime(target, (now.timestamp(), now.timestamp()))
-    return int(target.lstat().st_mtime * 1000) if found is None else found
+    if found is None:
+        st = target.lstat()
+        if st.st_mtime * 1000 > now_ms + MAX_SKEW_MS:
+            if stat.S_ISLNK(st.st_mode):
+                return now_ms
+            os.utime(target, (now.timestamp(), now.timestamp()))
+            st = target.lstat()
+        return int(st.st_mtime * 1000)
+    return found
 
 
 def build_cache(body: object, now: dt.datetime, stop_ms: int | None = None) -> dict:
@@ -272,10 +303,19 @@ def cache_path() -> pathlib.Path:
 
 def write_cache(target: pathlib.Path, cache: dict) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
     data = json.dumps(cache).encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f"{target.name}.tmp-", dir=target.parent)
+    tmp = pathlib.Path(tmp_name)
     try:
-        tmp.write_bytes(data)
+        try:
+            handle = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
