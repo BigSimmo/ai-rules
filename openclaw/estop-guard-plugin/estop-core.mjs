@@ -136,7 +136,7 @@ export const CLEAR_AFTER_STOP_MS = 90_000;
 
 // The hub writes its time as UTC with a Z. Any other form is not a time.
 function hubTime(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) ? Date.parse(value) : NaN;
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value) && validCalendar(value) ? Date.parse(value) : NaN;
 }
 
 // Reads one remote answer. Only the hub's public status is accepted: { stopped, corrupt, effective_expiry, server_time }.
@@ -227,7 +227,7 @@ export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = {
     }
     if (rec.active === false) return { active: false, reason: 'agent pause released' };
     if (rec.expires_at != null) {
-      const exp = typeof rec.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rec.expires_at) ? Date.parse(rec.expires_at) : NaN;
+      const exp = parseAwst(rec.expires_at);
       if (!Number.isFinite(exp)) return { active: true, reason: `agent ${id} pause expiry unreadable (fail-closed for this agent)` };
       if (now >= exp) return { active: false, reason: 'agent pause expired' };
     }

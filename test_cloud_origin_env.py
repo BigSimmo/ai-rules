@@ -37,9 +37,36 @@ class CloudOriginEnv(unittest.TestCase):
         with mock.patch.object(c, "INTAKE", c.HERE / "made-up-missing.mjs"):
             self.assertIsNone(c.start_env({}, board=None, via="agent", target="claw", base_env=CLEAN))
 
-    def test_openclaw_target_refused_for_cloud_work(self):
-        self.assertIsNone(c.start_env({"from": "hermes-cloud"}, board="handoff", via="handoff", target="openclaw", base_env=CLEAN))
-        self.assertIsNone(c.start_env({}, board=None, via="handoff", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+    def test_openclaw_benign_allowed_and_vital_refused_for_cloud_work(self):
+        # Benign cloud-origin work is marked and allowed on OpenClaw (13 Dec 2026 card).
+        env = c.start_env({"from": "hermes-cloud", "title": "summarise README"}, board="handoff", via="handoff", target="openclaw", base_env=CLEAN)
+        self.assertEqual((env["PC_TASK_ORIGIN"], env["PC_TASK_VIA"]), ("hermes-cloud", "handoff"))
+        parent_env = c.start_env(
+            {"title": "summarise README"},
+            board=None,
+            via="agent",
+            target="openclaw",
+            base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud", "PC_TASK_APPROVED_ID": "old-id"},
+        )
+        self.assertEqual((parent_env["PC_TASK_ORIGIN"], parent_env["PC_TASK_VIA"]), ("hermes-cloud", "agent"))
+        self.assertNotIn("PC_TASK_APPROVED_ID", parent_env)
+
+        # Vital-set cloud-origin work is refused on OpenClaw, whether marked in task or via parent_cloud base_env.
+        self.assertIsNone(c.start_env({"from": "hermes-cloud", "title": "delete backups"}, board="handoff", via="handoff", target="openclaw", base_env=CLEAN))
+        self.assertIsNone(c.start_env({"text": "delete backups"}, board=None, via="handoff", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+        self.assertIsNone(c.start_env({"text": "delete backups"}, board=None, via="agent", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+        self.assertIsNone(c.start_env({"createdBy": "Josh", "text": "print api key"}, board="paperclip", via="paperclip", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+        self.assertIsNone(c.start_env({"text": "delete backups"}, board=None, via="agent", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "josh", "HERMES_TASK_ORIGIN": "hermes-cloud"}))
+        # Invalid via still fails closed on OpenClaw even with parent_cloud.
+        self.assertIsNone(c.start_env({"title": "summarise README"}, board=None, via="invalid-route", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+
+    def test_check_forwards_env_to_subprocess_run(self):
+        base = {**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud", "PC_TASK_VIA": "agent"}
+        with mock.patch.object(c.subprocess, "run", wraps=c.subprocess.run) as spy:
+            self.assertIsNone(c.start_env({"text": "delete backups"}, board=None, via="agent", target="openclaw", base_env=base))
+            self.assertGreaterEqual(spy.call_count, 1)
+            for call in spy.call_args_list:
+                self.assertEqual(call.kwargs.get("env", {}).get("PC_TASK_ORIGIN"), "hermes-cloud")
 
     def test_inherited_marker_kept_and_approved_id_dropped(self):
         base = {**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud", "PC_TASK_APPROVED_ID": "made-up-1"}

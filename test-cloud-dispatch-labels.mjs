@@ -55,3 +55,28 @@ test('WA Health and Medicare labels are not tripwires any more', () => {
   assert.equal(firstBlocking('WA Health roster and Medicare rebate item numbers', pats), null);
   assert.equal(firstBlocking('UMRN 1234567', pats), 'patient_umrn');
 });
+
+test('fixed system phrases do not trigger name veto while real names and from veto remain intact', () => {
+  const pats = casePatterns();
+  for (const ok of [
+    'No UMRN in WA Health reports',
+    'UMRN is masked in Edge Hub',
+    'No UMRN saved to Hermes Cloud or OpenClaw Cloud',
+    'No UMRN in Paperclip Hub, Google Drive, or Agent Ops',
+  ]) {
+    assert.equal(firstBlocking(ok, pats), null, ok);
+  }
+  assert.equal(firstBlocking('No UMRN in WA Health reports for John Citizen', pats), 'patient_umrn');
+  assert.equal(firstBlocking('Never copy UMRN from mail', pats), 'patient_umrn');
+  assert.equal(firstBlocking('No UMRN from Alice', pats), 'patient_umrn');
+});
+
+test('linear _NameVeto avoids quadratic backtracking on long repetitive runs', () => {
+  const ctx = createLabelContext({ ...DEFAULT_SPEC, max_clause_chars: 200_000 });
+  const pats = [['patient_umrn', /\bumrns?\b/i]];
+  const t0 = performance.now();
+  assert.equal(ctx.firstBlocking(`no UMRN ${"Ab'".repeat(50_000)} x`, pats), null);
+  assert.ok(performance.now() - t0 < 1000, 'linear _NameVeto took too long');
+  assert.equal(ctx.firstBlocking(`no UMRN ${"Ab'".repeat(50_000)} Smith`, pats), 'patient_umrn');
+});
+

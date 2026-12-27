@@ -15,12 +15,17 @@ const BENIGN_OBJECT = /(^|[-_])(comments?|tags?|labels?|cache[ds]?|tokens?|webho
 // Josh, 12 Dec 2026 (review): whole name parts only (delete_small_cache is a cache delete); sessions are memory scopes (zep), so not benign.
 const MEMORY_OBJECT = /(^|[-_])(memor(y|ies)|documents?|spaces?|entities|entity|observations?|relations?|notes?|projects?|graphs?|facts?|all|bulk)([-_]|$)|[a-z](Memor(y|ies)|Documents?|Notes?|Facts?)(?=[A-Z_-]|$)/i;
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
-const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(DELETE|FORGET|REMOVE|PURGE)/i;
+const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_(?:.*(?:DELETE|FORGET|REMOVE|PURGE)|(?:.*_)?(?:ERASE|WIPE|CLEAR|RESET)(?:_|$))/i;
 const WRITE_NAME = /(^|[-_])(save|add|store|upsert|update|create|write|append|insert|put|remember|upload|ingest|import)([-_]|$)|^(save|add|store|upsert|update|create|write|remember|upload|ingest|import)[A-Z]/i;
 // Any memory-service slug that is not a plain read counts as a write (owner, 19 Dec 2026: patient details to an outside memory service are blocked).
-const SLUG_WRITE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_(?!.*(?:GET|LIST|SEARCH|FIND|READ|QUERY|FETCH|RETRIEVE|PROFILE|WHOAMI))/i;
+// Match whole underscore-delimited tokens so words like TARGET/THREAD/FINDING/READING never masquerade as reads,
+// keep write verbs blocked even when a read noun also appears (e.g. SAVE_READING_LIST), and never exempt PROFILE on write verbs.
+const SLUG_PREFIX_RE = /^(?:SUPERMEMORY|MEM0|ZEP|LETTA)_/i;
+const SLUG_WRITE_VERB_RE = /(?:^|_)(?:SAVE|ADD|STORE|UPSERT|UPDATE|CREATE|WRITE|APPEND|INSERT|PUT|REMEMBER|UPLOAD|INGEST|IMPORT|SET|EDIT|MODIFY|PATCH|POST|SEND|SYNC|MERGE|REPLACE|COPY|MOVE|TAG|LINK|BATCH|BULK|PROCESS|INDEX|RUN|EXECUTE|DELETE|FORGET|REMOVE|PURGE|ERASE|WIPE|CLEAR|RESET)(?:_|$)/i;
+const SLUG_READ_ONLY_RE = /^(?:SUPERMEMORY|MEM0|ZEP|LETTA)_(?:(?:.*_)?(?:GET|LIST|SEARCH|FIND|READ|QUERY|FETCH|RETRIEVE|WHOAMI)(?:_|$)|(?:USER_)?PROFILE$)/i;
+const isSlugWrite = s => SLUG_PREFIX_RE.test(s) && (SLUG_WRITE_VERB_RE.test(s) || !SLUG_READ_ONLY_RE.test(s));
 const MEMORY_HOST_RE = /api\.supermemory\.ai|api\.mem0\.ai|api\.getzep\.com|api\.letta\.com/i;
-const MEMORY_SLUG_IN_CODE_RE = /\b(?:SUPERMEMORY|MEM0|ZEP|LETTA)_[A-Z_]+/g;
+const MEMORY_SLUG_IN_CODE_RE = /\b(?:SUPERMEMORY|MEM0|ZEP|LETTA)_[A-Z0-9_]+/gi;
 
 /** Returns a list of reasons; empty means not a memory delete. */
 export function memoryReasons(toolName, toolInput) {
@@ -62,11 +67,16 @@ function isMemoryWriteCall(toolName, toolInput) {
   const input = toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput) ? toolInput : {};
   if (/composio/i.test(toolName)) {
     const slugs = [input.tool_slug, ...(Array.isArray(input.tools) ? input.tools.map(t => t?.tool_slug) : [])];
-    if (slugs.some(s => typeof s === 'string' && SLUG_WRITE.test(s))) return true;
+    if (slugs.some(s => typeof s === 'string' && isSlugWrite(s))) return true;
     // Proxy calls to a memory host, and workbench code that calls a memory slug, are writes unless every slug named is a read.
     const blob = JSON.stringify(input);
-    if (MEMORY_HOST_RE.test(blob) && String(input.method ?? 'POST').toUpperCase() !== 'GET') return true;
-    return (blob.match(MEMORY_SLUG_IN_CODE_RE) ?? []).some(s => SLUG_WRITE.test(s));
+    const isPlainProxyGet = /PROXY/i.test(base)
+      && !/WORKBENCH|BASH|EXEC|CODE/i.test(base)
+      && String(input.method ?? '').trim().toUpperCase() === 'GET'
+      && input.body == null && input.data == null && input.json == null && input.payload == null
+      && !/\b(?:POST|PUT|PATCH|DELETE)\b/i.test(blob);
+    if (MEMORY_HOST_RE.test(blob) && !isPlainProxyGet) return true;
+    return (blob.match(MEMORY_SLUG_IN_CODE_RE) ?? []).some(s => isSlugWrite(s));
   }
   const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
   if (!memoryish) return false;

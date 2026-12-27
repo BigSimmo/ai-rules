@@ -33,7 +33,7 @@ def env_is_cloud(env) -> bool:
     return any(m and not OWNER_RE.match(m) for m in markers)
 
 
-def check(task, *, board: str | None, via: str, target: str = "", node: str | None = None) -> dict:
+def check(task, *, board: str | None, via: str, target: str = "", node: str | None = None, env: dict | None = None) -> dict:
     """Returns {"start": bool, "cloud": bool, "env": {...vars to add}, "reason": str}. Fails closed."""
     node = node or shutil.which("node") or "node"
     args = [node, str(INTAKE), "--origin-env", "--board", board or "none", "--via", via]
@@ -41,7 +41,7 @@ def check(task, *, board: str | None, via: str, target: str = "", node: str | No
         args += ["--target", target]
     try:
         payload = json.dumps(task if task is not None else {}, default=str)
-        out = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=20, encoding="utf-8")
+        out = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=20, encoding="utf-8", env=env)
         result = json.loads(out.stdout.strip().splitlines()[-1])
         if not isinstance(result, dict) or "start" not in result:
             raise ValueError("unexpected answer")
@@ -53,14 +53,17 @@ def check(task, *, board: str | None, via: str, target: str = "", node: str | No
 
 
 def start_env(task, *, board: str | None, via: str, target: str = "", base_env: dict | None = None) -> dict | None:
-    """Full environment for the child, or None when the child must not be started (Cloud work on OpenClaw).
+    """Full environment for the child, or None when the child must not be started (vital-set Cloud work on OpenClaw).
 
     An origin marker the parent already carries is kept; no Cloud child keeps PC_TASK_APPROVED_ID."""
     env = dict(os.environ if base_env is None else base_env)
-    result = check(task, board=board, via=via, target=target)
     parent_cloud = env_is_cloud(env)
-    if parent_cloud and no_card_target(target):
-        return None
+    result = check(task, board=board, via=via, target=target, env=env)
+    # cloud-intake.mjs --origin-env currently passes baseEnv: {} (line 355), so forwarding env=env alone
+    # does not trigger its parentCloud branch. Re-check with board="handoff" so cloud-intake.mjs runs its
+    # own vital-set refusal for parent_cloud work targeting OpenClaw while preserving initial `via` validation.
+    if parent_cloud and no_card_target(target) and result.get("start") and not result.get("cloud"):
+        result = check(task, board="handoff", via=via, target=target, env=env)
     if not result.get("start"):
         return None
     add = {k: v for k, v in (result.get("env") or {}).items() if k in ORIGIN_KEYS}

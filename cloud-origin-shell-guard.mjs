@@ -25,6 +25,7 @@ const SHELL_TOOL_RE = /^(?:bash|shell|terminal|powershell|pwsh|exec|exec_command
 const WRITE_TOOL_RE = /^(?:write|edit|multiedit|notebookedit|apply_patch|write_file|replace|create_file|str_replace_editor|edit_file|patch)$/i;
 // Tools that only read or search, or reply on the task board. Anything not listed is refused for Cloud work.
 const READ_TOOL_RE = /^(?:read|glob|grep|ls|list_dir(?:ectory)?|read_file|read_many_files|search_files|search_file_content|view|view_file|find_by_name|grep_search|codebase_search|file_search|webfetch|web_fetch|websearch|web_search|google_web_search|todowrite|todo_write|toolsearch|think)$/i;
+const DEDICATED_READ_SEARCH_TOOL_RE = /^(?:read|glob|grep|ls|list_dir(?:ectory)?|read_file|read_many_files|search_files|search_file_content|view|view_file|find_by_name|grep_search|codebase_search|file_search)$/i;
 const MCP_READ_RE = /^mcp__[^_].*?__(?:read|get|list|search|fetch|query|view|find|lookup|status|whoami|who_am_i)[a-z0-9_-]*$/i;
 const MCP_REPLY_RE = /^mcp__(?:crosswalk__(?:post|tasks|read|open)|paperclip__paperclip(?:AddComment|UpdateIssue|ReleaseIssue|GetIssue|ListComments))$/i;
 
@@ -75,8 +76,10 @@ export function guardDecision(payload, { host = 'claude', env = process.env, pat
   // Sending a command to the card is not passing on an answer: any agent may run the exact submit line.
   if (isShellTool && !name.startsWith('mcp__') && !/^monitor$/i.test(name) && isGateSubmit(commandOf(input), paths)) return { decision: 'allow' };
 
+  const isDedicatedReadSearch = !isShellTool && !name.startsWith('mcp__') && !commandOf(input) && DEDICATED_READ_SEARCH_TOOL_RE.test(name);
   // Only Claude and Codex may pass on Josh's answer, so no other agent may otherwise touch the gate, whatever the work.
-  if (!RELAY_HOSTS.includes(host) && mentionsGate(inputText)) {
+  // Dedicated non-shell local read/search tools may mention gate filenames without blocking (never shell commands or MCP comments).
+  if (!RELAY_HOSTS.includes(host) && !isDedicatedReadSearch && mentionsGate(inputText)) {
     return deny("Only Claude or Codex may use the PC shell gate, because only they may pass on Josh's answer.");
   }
 
