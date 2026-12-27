@@ -27,6 +27,13 @@ the live run.
 returns the same record) to the store and each sink (Paperclip, hub), with `words`, `said_at` plus `said_at_awst`, `channel`,
 `chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`. Low risk lasts 1 hour, a hard line 30 minutes.
 
+The intake verifies the original signature before returning or redelivering a stored approval. A retry keeps the original
+scope and expiry. The action verifier still checks scope, expiry and prior use before applying it.
+
+A Paperclip connected-user identity identifies the account used for the API call. Automated activity can also use that
+account. To relay an approval outside the originating conversation, use a signed record from a verified channel adapter.
+A task label, account name, comment or copied chat text is evidence for review. It cannot authenticate a human decision.
+
 Accepted only when: the sender is verified (Telegram: numeric user id on the allowlist file, read at run time and never in
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
 not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
