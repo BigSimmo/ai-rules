@@ -72,8 +72,8 @@
       "host_binding": "cloud",
       "cloud_endpoint": "https://mcp.notion.com/mcp",
       "patient_data_boundary": "no patient/work-mail PII; store/send-tier filtered",
-      "credential_ref": "Windows Credential Manager / 1Password: static Notion integration token (Claude/Codex/Antigravity via launch-notion-mcp.mjs or :8746/notion; Hermes Local & disabled Grok on OAuth)",
-      "notes": "Docs-only (Paperclip holds tasks; dot Task Ledger is read-only history). Claude Code, Codex, and Antigravity run static launch-notion-mcp.mjs / :8746/notion; Hermes Local (and disabled Grok) remain on OAuth.",
+      "credential_ref": "Windows Credential Manager / 1Password: static Notion integration token (Claude/Codex/Antigravity/Grok via launch-notion-mcp.mjs or :8746/notion; Hermes Local on OAuth)",
+      "notes": "Docs-only (Paperclip holds tasks; dot Task Ledger is read-only history). Claude Code, Codex, Antigravity, and Grok CLI enable notion in their Dec 18 audit snapshots; Hermes Local remains on OAuth.",
       "local_endpoint": "launch-notion-mcp.mjs (static token); http://127.0.0.1:8746/notion (Codex hub)"
     },
     "paperclip": {
@@ -97,7 +97,7 @@
       "local_endpoint": "http://127.0.0.1:8744/mcp (launch-local-http-mcp.mjs)",
       "patient_data_boundary": "academic library only; no PHI",
       "credential_ref": "DPAPI: %LOCALAPPDATA%\\hermes\\healthwa\\.zotero_mcp_token.dpapi",
-      "notes": "Batch 2 (L1.5) live in Claude Code and Grok CLI (Wave 8); Hermes Local staged under guards.json."
+      "notes": "Batch 2 (L1.5). Dec 18 audit snapshot: enabled in Hermes Local and Gemini CLI, declared external in Claude Code, disabled in Antigravity and Grok CLI."
     },
     "browser-use": {
       "t_ref": "T10",
@@ -305,7 +305,7 @@
       "cloud_endpoint": "https://mcp.cloudflare.com/mcp",
       "patient_data_boundary": "read-only prod verbs only (L1.9); pin cf 0.15.0 (Q259)",
       "credential_ref": "1Password: HermesSecrets/CLOUDFLARE_MCP_API_TOKEN (read-only minted at S2)",
-      "notes": "Read-only prod verbs (L1.9); enabled in Grok CLI, Hermes Local, and Gemini CLI; disabled in Antigravity mcp_config.json and marketplace plugin off.",
+      "notes": "Read-only prod verbs (L1.9); enabled in Antigravity mcp_config.json (marketplace plugin off), Grok CLI, Hermes Local, and Gemini CLI; declared external in Claude Code.",
       "local_endpoint": "http://127.0.0.1:8746/cloudflare (Codex hub); launch-static-mcp.mjs"
     },
     "edge-hub": {
@@ -420,7 +420,7 @@
       "cloud_endpoint": "via existing Cloudflare MCP gateway allow-list, per-agent expiring service token (planned)",
       "patient_data_boundary": "program names only; no window titles, command lines, paths, event log text, screenshots or clipboard; store/send-tier patient filter on every reply",
       "credential_ref": "DPAPI token file in %USERPROFILE%\\.pc-monitor (made by the server, read only by the server and the Codex hub); no bot",
-      "notes": "Built in pc-monitor/ (docs/pc-monitor-connector-spec.md). Live across all 7 local PC clients (routed via :8746/pc-monitor on Antigravity, Claude Code, Codex, Grok, Hermes Local, Copilot CLI; Gemini CLI pending guarded settings.json update from :8752). Readings and allow-listed open need no approval; close and connector restart wait for Josh's approval card."
+      "notes": "Built in pc-monitor/ (docs/pc-monitor-connector-spec.md). Live across all 7 local PC clients (routed via :8746/pc-monitor on Antigravity, Claude Code, Codex, Grok, Hermes Local, Copilot CLI; Gemini CLI pending guarded settings.json update from :8752). Under Josh's 19 Dec 2026 full autonomy rule (permissions-matrix.json), readings, allow-listed open, close, and restartable connector restarts need no approval card; protected system/guard processes in pc-monitor/protected.json remain blocked."
     },
     "deepwiki": {
       "t_ref": "T27-DW",
@@ -771,7 +771,7 @@
         "colab-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "15 live MCP servers, all enabled, 0 disabled (incl. local-chats, node_repl, openclaw-tray, pc-monitor; colab-headless & composio pending guarded config.toml approval) + 14 enabled plugins verified",
+        "b1_client_surface": "16 live MCP servers, all enabled, 0 disabled (incl. colab-headless, estate-heal, local-chats, node_repl, openclaw-tray, pc-monitor; composio pending guarded config.toml approval) + 14 enabled plugins verified",
         "b2_keep_list": "3/5 Q258 tools present (clinical-rag, outlook-local, paperclip via :8746 hub); chrome-devtools-mcp and colab-mcp absent from config.toml",
         "b3_supermemory": "1 active writer (mcp-proxy.js)",
         "b4_sign_in_loop_risk": "notion uses static launch-notion-mcp.mjs (OAuth sign-in loop resolved); lazy-start synced with L6-16"
@@ -897,10 +897,10 @@
         "colab-mcp": "absent from mcp_config.json at 2026-12-17 audit (on-demand Q258 preserved by re-adding when needed)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "17 live MCP servers (12 enabled incl. pc-monitor, 5 disabled: chrome-devtools-mcp, cloudflare, composio, edge-hub, zotero) + 15 active plugins",
+        "b1_client_surface": "17 live MCP servers (13 enabled incl. cloudflare, estate-heal, pc-monitor; 4 disabled: chrome-devtools-mcp, composio, edge-hub, zotero) + 15 active plugins",
         "b2_keep_list": "4/5 Q258 tools in mcp_config.json (colab-mcp on-demand, absent locally); clinical-rag, outlook-local, paperclip enabled",
         "b3_supermemory": "1 active writer (supermemory_hook.py + hosted supermemory MCP via :8746/supermemory)",
-        "b4_sign_in_loop_risk": "cloudflare & supabase plugins disabled; mcp:cloudflare disabled in mcp_config.json; notion routes via static :8746/notion"
+        "b4_sign_in_loop_risk": "cloudflare & supabase marketplace plugins disabled; mcp:cloudflare enabled in mcp_config.json using read-only static token; notion routes via static :8746/notion"
       }
     },
     "grok": {
@@ -995,8 +995,8 @@
       },
       "duplicates_and_prune": [
         {
-          "item": "mcp:notion (OAuth -> enable with static token at S2)",
-          "reason": "Currently disabled; plugin:cursor-supermemory disabled and supermemory-docs/frontendchecklist pruned in Wave 5 (L1.2/L7.8)",
+          "item": "mcp:notion (verify static token parity)",
+          "reason": "Enabled in Dec 18 audit snapshot; confirm static token vs OAuth alignment; plugin:cursor-supermemory disabled and supermemory-docs/frontendchecklist pruned in Wave 5 (L1.2/L7.8)",
           "lane": "L1.2"
         }
       ],
@@ -1008,10 +1008,10 @@
         "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "20 live MCP servers (12 enabled incl. agentvault, browser-use, colab-headless, pc-monitor; 8 disabled incl. hermes, notion, railway) + 0 enabled plugins (sentry disabled)",
+        "b1_client_surface": "20 live MCP servers (14 enabled incl. agentvault, browser-use, colab-headless, estate-heal, notion, pc-monitor; 6 disabled: chrome-devtools-mcp, colab-mcp, composio, hermes, railway, zotero) + 0 enabled plugins (sentry disabled)",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "PASS: 1 active writer (supermemory_hook.py + mcp:supermemory; cursor-supermemory & supermemory plugins disabled)",
-        "b4_sign_in_loop_risk": "notion disabled due to OAuth; A13 upstream workers moved off (reached via josh-estate-mcp-portal); railway args fixed 17 Dec 2026"
+        "b4_sign_in_loop_risk": "notion enabled in Dec 18 audit snapshot; A13 upstream workers moved off (reached via josh-estate-mcp-portal); railway args fixed 17 Dec 2026"
       }
     },
     "hermes_local": {
@@ -1132,10 +1132,10 @@
         "outlook-local": "present-enabled (hosts :8742; `hermes mcp test outlook-local` connected, 50 tools, checked 13 Dec 2026 by Claude Code on the PC)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "27 live MCP servers (23 enabled incl. external-agents, josh-gateway, openclaw-tray, pc-monitor; 4 disabled: hermes-cloud, hugging_face, onepassword, semgrep) verified in %LOCALAPPDATA%\\hermes\\config.yaml",
+        "b1_client_surface": "27 live MCP servers (22 enabled incl. estate-heal, external-agents, josh-gateway, openclaw-tray, pc-monitor, zotero; 5 disabled: colab-mcp, hermes-cloud, hugging_face, onepassword, semgrep) verified in %LOCALAPPDATA%\\hermes\\config.yaml",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "1 active writer (native memory.provider=supermemory)",
         "b4_sign_in_loop_risk": "notion remains on OAuth; outlook-local :8742 healthy (HTTP 200)"
@@ -1475,11 +1475,11 @@
         "outlook-local": "present-enabled (local :8742 bridge; config checked 13 Dec 2026 by Claude Code on the PC; same bridge as Claude Code, live OK)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "colab-mcp": "absent from ~/.gemini/settings.json at 2026-12-18 audit (on-demand Q258 preserved by re-adding when needed)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "18 live MCP servers verified in ~/.gemini/settings.json (incl. pc-monitor; notion & search-everywhere pending guarded settings.json approval)",
-        "b2_keep_list": "5/5 Q258 tools verified present",
+        "b1_client_surface": "17 live MCP servers verified in ~/.gemini/settings.json (incl. estate-heal, pc-monitor; notion & search-everywhere pending guarded settings.json approval; colab-mcp absent)",
+        "b2_keep_list": "4/5 Q258 tools verified present (colab-mcp on-demand, absent locally)",
         "b3_supermemory": "1 active writer (mcp:supermemory)",
         "b4_sign_in_loop_risk": "no OAuth loop MCPs configured"
       }
@@ -1556,7 +1556,7 @@
         "colab-mcp": "absent from ~/.copilot/mcp-config.json at 2026-12-17 audit (on-demand Q258 preserved by re-adding when needed)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "9 live MCP servers verified in ~/.copilot/mcp-config.json (incl. agentvault [flagged under L1.14 A5/Q222 for Josh review], context7, pc-monitor; colab-mcp absent)",
+        "b1_client_surface": "10 live MCP servers verified in ~/.copilot/mcp-config.json (incl. agentvault [flagged under L1.14 A5/Q222 for Josh review], context7, estate-heal, pc-monitor; colab-mcp absent)",
         "b2_keep_list": "2/5 present live (clinical-rag, outlook-local); secondary PC CLI (colab-mcp, paperclip, chrome-devtools-mcp on-demand)",
         "b3_supermemory": "1 active writer (mcp:supermemory)",
         "b4_sign_in_loop_risk": "minimal static config; no OAuth MCPs"
