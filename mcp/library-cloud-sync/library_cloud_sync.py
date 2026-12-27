@@ -1893,7 +1893,7 @@ class CfClient:
         )
         return parse_item_id(out)
 
-    def find_id(self, key: str) -> str:
+    def find_ids(self, key: str) -> list[str]:
         out = self._run(
             ["ai-search", "items", "list", "--id", self.instance, "--name", self.namespace, "--search", key],
             ["ai-search", "items", "list", self.instance, "--name", self.namespace, "--search", key],
@@ -1905,10 +1905,17 @@ class CfClient:
             raise RuntimeError("cf items list returned unreadable output") from exc
         if isinstance(rows, dict):
             rows = rows.get("result", [])
+        found: list[str] = []
         for row in rows if isinstance(rows, list) else []:
             if isinstance(row, dict) and row.get("key") == key:
-                return str(row.get("id") or "")
-        return ""
+                cid = str(row.get("id") or "")
+                if cid and cid not in found:
+                    found.append(cid)
+        return found
+
+    def find_id(self, key: str) -> str:
+        ids = self.find_ids(key)
+        return ids[0] if ids else ""
 
     def public_endpoint_off(self) -> bool:
         """True only when the instance config says the public endpoint is disabled. Unknown counts as not off."""
@@ -2083,6 +2090,17 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             if not pending:
                 state.pop("pending_deletes", None)
 
+    def _find_replacement_id(key: str, exclude_id: str) -> str:
+        if hasattr(client, "find_ids") and callable(client.find_ids):
+            ids = [str(i) for i in (client.find_ids(key) or []) if i]
+        else:
+            one = client.find_id(key)
+            ids = [one] if one else []
+        for cid in ids:
+            if cid != exclude_id:
+                return cid
+        return ""
+
     tried_pending_deletes: set[str] = set()
     tried_pending_replacements: set[str] = set()
 
@@ -2167,7 +2185,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 old_id = prev_entry.get("item_id") or ""
                 prev_pending_old = prev_entry.get("pending_old_id") or ""
             if known and not old_id:
-                old_id = client.find_id(c.key)
+                old_id = _find_replacement_id(c.key, prev_pending_old)
             # Reserve tentative spend before calling client.upload so a client-side timeout after server ingest
             # is never undercounted against the monthly ceiling.
             est_tokens = int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
@@ -2217,7 +2235,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     save_state(state_path, state)
             if not item_id:
                 try:
-                    found = client.find_id(c.key)
+                    found = _find_replacement_id(c.key, unresolved_old_id)
                 except RuntimeError:
                     found = ""
                 if found:
@@ -2234,7 +2252,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                             _drop_pending_delete(unresolved_old_id)
                             save_state(state_path, state)
                 elif unresolved_old_id:
-                    # Replacement ID could not be resolved yet; pending_old_id stays persisted for retry on next run.
+                    # Replacement ID could not be distinguished from old_id yet; keep pending_old_id for retry.
                     with state_lock:
                         report.upload_errors += 1
                         save_state(state_path, state)
@@ -2264,7 +2282,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             if not pending_old:
                 continue
             try:
-                found = client.find_id(k)
+                found = _find_replacement_id(k, pending_old)
             except RuntimeError:
                 found = ""
             if found:

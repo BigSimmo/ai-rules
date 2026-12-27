@@ -2393,6 +2393,43 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertEqual(st3["items"][c_key]["item_id"], "id-c-v3")
         self.assertNotIn("pending_old_id", st3["items"][c_key])
 
+        # Stale lookup returning only old_id (or [old_id, new_id]) must never clear pending_old_id using old_id.
+        class ListIdsClient(FakeClient):
+            def __init__(self, listed_ids):
+                super().__init__()
+                self.listed_ids = list(listed_ids)
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_ids(self, key: str) -> list[str]:
+                return list(self.listed_ids)
+
+            def find_id(self, key: str) -> str:
+                return self.listed_ids[0] if self.listed_ids else ""
+
+        p4 = self.write("d.md", CLEAN)
+        st4, _ = self.run_sync(apply=True)
+        d_key = [k for k in st4["items"] if "d.md" in st4["items"][k]["origin"]][0]
+        d_old_id = st4["items"][d_key]["item_id"]
+        p4.write_text(CLEAN + " d-version-2", encoding="utf-8")
+        # Upload returns "" and items list only shows d_old_id -> must stay unresolved with upload_errors == 1.
+        c_only_old = ListIdsClient([d_old_id])
+        st4, r_old = self.run_sync(st4, apply=True, client=c_only_old)
+        self.assertEqual(r_old.upload_errors, 1)
+        self.assertEqual(st4["items"][d_key]["item_id"], "")
+        self.assertEqual(st4["items"][d_key].get("pending_old_id"), d_old_id)
+        self.assertEqual(c_only_old.deletes, [])
+        # Next run: items list returns [d_old_id, "id-d-new"] -> picks "id-d-new" and deletes d_old_id.
+        c_both = ListIdsClient([d_old_id, "id-d-new"])
+        st4, r_both = self.run_sync(st4, apply=True, client=c_both)
+        self.assertEqual(r_both.upload_errors, 0)
+        self.assertEqual(st4["items"][d_key]["item_id"], "id-d-new")
+        self.assertEqual(c_both.deletes, [d_old_id])
+        self.assertNotIn("pending_old_id", st4["items"][d_key])
+        self.assertNotIn("pending_deletes", st4)
+
 
 if __name__ == "__main__":
     unittest.main()
