@@ -24,11 +24,10 @@ import argparse, hashlib, json, os, re, sys
 from pathlib import Path
 from urllib.parse import unquote
 
-ABS_WIN = re.compile(
-    r"""(?P<delimiter>[`'"])(?P<literal>[A-Za-z]:[\\/](?:(?!(?P=delimiter))[^\r\n])*)(?P=delimiter)|"""
-    r'(?<![A-Za-z0-9])(?P<bare>[A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
+ABS_PATH = re.compile(
+    r"""(?P<delimiter>[`'"])(?P<literal>(?:[A-Za-z]:|~)[\\/](?:(?!(?P=delimiter))[^\r\n])*)(?P=delimiter)|"""
+    r'(?<![A-Za-z0-9])(?P<bare>(?:[A-Za-z]:|~)[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
 )
-TILDE = re.compile(r'(?<![A-Za-z0-9])(?P<bare>~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
 WIN_SCRIPT_END = re.compile(r'\.(?:exe|com|cmd|bat|ps1|py|mjs|js|sh)(?=\s|[;&|]|$)', re.I)
 WIN_PATH_CONTINUATION = re.compile(r'''(?!\s*-)\s+[^:;&|'"\r\n]*[\\/][^:;&|'"\r\n]*''')
 MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
@@ -132,30 +131,29 @@ def windows_command_end(path, base):
 
 
 def absolute_paths(line, base):
-    for rx in (ABS_WIN, TILDE):
-        for m in rx.finditer(line):
-            if rx is ABS_WIN and m.group('literal') is not None:
-                path = m.group('literal')
-                # A backticked command can begin with an absolute script path.
-                end = windows_command_end(path, base) if m.group('delimiter') == '`' else None
-                if end is not None and end < len(path) and not exists(path, base):
-                    yield path[:end]
-                    yield from absolute_paths(path[end:], base)
-                else:
-                    yield path
-                continue
-            if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
-                continue  # path continues with a placeholder
-            p = clean(m.group('bare'))
-            if not exists(p, base):
-                # For an unquoted path, try extending over the next few words.
-                tail = line[m.end():]
-                for k in range(1, 4):
-                    w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
-                    if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
-                        p = p + ' ' + ' '.join(clean(x) for x in w)
-                        break
-            yield p
+    for m in ABS_PATH.finditer(line):
+        path = m.group('literal')
+        if path is not None:
+            # A backticked command can begin with an absolute script path.
+            end = windows_command_end(path, base) if m.group('delimiter') == '`' else None
+            if end is not None and end < len(path) and not exists(path, base):
+                yield path[:end]
+                yield from absolute_paths(path[end:], base)
+            else:
+                yield path
+            continue
+        if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
+            continue  # path continues with a placeholder
+        p = clean(m.group('bare'))
+        if not exists(p, base):
+            # For an unquoted path, try extending over the next few words.
+            tail = line[m.end():]
+            for k in range(1, 4):
+                w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
+                if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
+                    p = p + ' ' + ' '.join(clean(x) for x in w)
+                    break
+        yield p
 
 
 def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=False):
@@ -194,7 +192,9 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 continue
             if is_placeholder(ref) or hist:
                 continue
-            if kind in ('link', 'command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
+            if kind == 'link':
+                ok = (docdir / unquote(ref)).exists()
+            elif kind in ('command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
                 ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base)
             else:
                 ok = exists(ref, base)

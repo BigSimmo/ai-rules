@@ -1225,7 +1225,7 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
             body = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n{body}"
         if body:
             extra.append({**r, "body": body, "created_at": r.get("submitted_at")})
-    return sorted([*comments, *extra], key=lambda c: c.get("created_at") or "") if extra else comments
+    return sorted([*comments, *extra], key=lambda c: c.get("updated_at") or c.get("created_at") or "")
 
 
 def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:

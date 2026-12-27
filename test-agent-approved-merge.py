@@ -925,6 +925,9 @@ class TwoRounds(unittest.TestCase):
         self.assertEqual(state([early], formal("DISMISSED", f"REVIEW: CHANGES {SHA}")), "approved")
         self.assertEqual(state([early], formal("CHANGES_REQUESTED", assoc="NONE", login="stranger")), "approved")
         self.assertEqual(state([], formal("COMMENTED", f"REVIEW: APPROVE {SHA}", login="BigSimmo")), "none", "own approval")
+        edited_hold = dict(early, body=f"REVIEW: CHANGES {SHA}", updated_at="2026-12-24T03:00:00Z")
+        self.assertEqual(state([edited_hold], formal("APPROVED", f"REVIEW: APPROVE {SHA}")), "changes")
+        self.assertEqual(state([edited_hold, dict(early, created_at="2026-12-24T02:00:00Z")]), "changes")
 
     def test_the_reviews_only_app_is_trusted_by_account_number(self):
         def by(**user):
