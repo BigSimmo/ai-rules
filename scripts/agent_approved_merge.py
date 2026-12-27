@@ -1029,6 +1029,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
 REVIEW_CAP_ROUNDS = 2
 REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
 VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b", re.I)
+# with_formal_reviews keeps each entry's body as posted under this key, so review_rounds still counts a verdict whose
+# approval lines it dropped. Approvals and holds are read from "body" only.
+ROUND_BODY = "_round_body"
 
 
 def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
@@ -1041,7 +1044,9 @@ def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
     for c in comments:
         if not trusted_commenter(c):
             continue
-        body = c.get("body") or ""
+        # A verdict is a round even when with_formal_reviews dropped its approval lines (an edited comment, or a formal
+        # review approving another commit): dropping them must take away the approval, not a round of the review cap.
+        body = c.get(ROUND_BODY, c.get("body")) or ""
         if REVIEW_CAP_MARKER in body:
             continue
         if any(VERDICT_LINE_RE.match(line) for line in visible_lines(body)):
@@ -1210,22 +1215,61 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
         return same, unproven
 
 
+def _edited(c: dict) -> bool:
+    """True when GitHub says the comment changed after it was posted (updated_at later than created_at)."""
+    made, changed = _comment_time(c.get("created_at")), _comment_time(c.get("updated_at"))
+    return bool(made and changed and changed > made)
+
+
+def _drop_approvals(body: str, keep=None) -> str:
+    """The body with each clean column-0 approval line blanked, unless keep(sha) says it may stay.
+
+    Only lines parse_approvals would count are touched; holds, REVIEWER and every other line stay as they are."""
+    reviewer = declared_reviewer(body)
+    out = []
+    for raw in (body or "").replace("\r", "").split("\n"):
+        sha = _approval_sha(raw.rstrip(), reviewer)
+        out.append("" if sha and not (keep and keep(sha)) else raw)
+    return "\n".join(out)
+
+
 def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]:
     """Comments plus trusted formal GitHub reviews, oldest first, so a verdict counts wherever it was posted.
 
     A formal "Request changes" holds its commit even with no verdict line. A formal "Approve" with no verdict line adds
     nothing. A dismissed or unsent review is left out.
+
+    Edits fail closed. GitHub's REST API shows only a comment's current text and its last edit time, and anyone
+    with write access can edit someone else's comment, so:
+    - an edited comment that holds counts from its last edit, so a newer hold beats an older approval;
+    - an edited comment never approves (its approval lines are dropped), and every other edited comment keeps its
+      first-posted place, so re-editing an old approval can neither re-date it after a later hold nor point it at a
+      head pushed since; the reviewer posts a new comment instead;
+    - a formal review approves only the commit it was submitted on.
+    A dropped approval still counts as a review round: each entry keeps its body as posted under ROUND_BODY.
+    Removing a hold by editing it away cannot be seen through this API; the hold's author would have to be asked.
     """
     extra = []
     for r in reviews or []:
         if r.get("state") not in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED") or not trusted_commenter(r):
             continue
-        body = r.get("body") or ""
+        commit = (r.get("commit_id") or "").lower()
+        posted = r.get("body") or ""
+        body = _drop_approvals(posted, lambda sha: bool(commit) and sha_matches(sha, commit))
         if r["state"] == "CHANGES_REQUESTED":
-            body = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n{body}"
-        if body:
-            extra.append({**r, "body": body, "created_at": r.get("submitted_at")})
-    return sorted([*comments, *extra], key=lambda c: c.get("created_at") or "") if extra else comments
+            hold = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n"
+            body, posted = hold + body, hold + posted
+        if posted.strip():
+            extra.append({**r, "body": body, ROUND_BODY: posted, "created_at": r.get("submitted_at")})
+    entries = []
+    for c in [*comments, *extra]:
+        if _edited(c):
+            c = {ROUND_BODY: c.get("body") or "", **c, "body": _drop_approvals(c.get("body") or "")}
+            when = c.get("updated_at") if is_any_hold(c["body"]) else c.get("created_at")
+        else:
+            when = c.get("created_at")
+        entries.append((when or "", c))
+    return [c for _when, c in sorted(entries, key=lambda e: e[0])]
 
 
 def same_diff_heads(head: str, base: str, cited: list[str], compare) -> list[str]:

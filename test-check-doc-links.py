@@ -146,6 +146,37 @@ class T(unittest.TestCase):
         self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
                          [missing, r'G:\other missing'])
 
+    def test_nested_markdown_links_do_not_use_the_scan_base(self):
+        (self.root / 'other.md').touch()
+        nested = self.root / 'docs'
+        nested.mkdir()
+        doc = nested / 'guide.md'
+        doc.write_text('[missing](other.md) [present](../other.md)', encoding='utf-8')
+        code, out = run([str(doc), '--base', str(self.root), '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(r['kind'], r['ref']) for r in __import__('json').loads(out)],
+                         [('dead-link', 'other.md')])
+
+    def test_home_markdown_link_resolves_from_home(self):
+        (self.root / 'notes').mkdir()
+        (self.root / 'notes' / 'present.md').touch()
+        with patch.object(Path, 'home', return_value=self.root), patch.dict('os.environ', {'HOME': str(self.root), 'USERPROFILE': str(self.root)}):
+            doc = self.doc('[present](~/notes/present.md) [missing](~/notes/missing.md)')
+            code, out = run([doc, '--json'])
+        self.assertEqual(code, 1, out)
+        found = [(r['kind'], r['ref']) for r in __import__('json').loads(out)]
+        self.assertEqual(sorted(found), [('dead-link', '~/notes/missing.md'), ('dead-path', '~/notes/missing.md')])
+
+    def test_delimited_home_path_does_not_stop_at_existing_directory(self):
+        (self.root / 'work').mkdir()
+        (self.root / 'work files').mkdir()
+        (self.root / 'work files' / 'present.txt').touch()
+        with patch.object(Path, 'home', return_value=self.root), patch.dict('os.environ', {'HOME': str(self.root), 'USERPROFILE': str(self.root)}):
+            doc = self.doc('Read `~/work files/missing.txt` or "~/work files/present.txt".')
+            code, out = run([doc, '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)], ['~/work files/missing.txt'])
+
     def test_backticked_windows_script_can_have_flags(self):
         script = self.root / 'script tools' / 'check.ps1'
         script.parent.mkdir()

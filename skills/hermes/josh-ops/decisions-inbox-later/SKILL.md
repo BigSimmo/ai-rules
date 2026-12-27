@@ -20,7 +20,7 @@ Adds three answers to the existing `decisions-inbox` skill and its weekday job. 
 ## What each answer does
 - **Approve**: Josh accepts the proposal as shown. Use the [Agent contract](../../../../AGENT-CONTRACT.md#rules) and keep any separately required hard-line decision scoped to the exact action.
 - **Decline**: record the choice, keep the history, stop showing it as waiting. Do not delete the task or cancel related work.
-- **Later**: needs a time ("Later D1 until Monday 9 am"). With no time, ask for one; never leave it open-ended. It comes back once in the normal inbox at that time, and "Show D1 now" brings it back early. If Josh also wants a reminder, use `reminders-todoist-calendar`; do not make two reminders.
+- **Later** needs a time ("Later D1 until Monday 9 am"). Ask if missing. The item returns in the first normal inbox run after that time. "Show D1 now" brings it back early. If Josh requests an alert at the chosen time, use `reminders-todoist-calendar` once.
 
 ## Decision log
 - `/decisions` shows today's decisions, grouped by project. `/decisions <project>` filters.
