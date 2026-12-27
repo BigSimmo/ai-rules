@@ -199,6 +199,8 @@ try:
         '.copilot/copilot-instructions.md', '.gemini/config/GEMINI.md',
         '.grok/rules/josh-shared-core.md',
         'AppData/Local/hermes/SOUL.md', 'AppData/Local/hermes/AGENTS.md', 'hermes-cloud-mirror/AGENTS.md', 'hermes-cloud-mirror/SOUL.md',
+        'AppData/Local/hermes/profiles/questions/SOUL.md',
+        'AppData/Local/hermes/profiles/joshmail/SOUL.md',
         '.gemini/config/rules/josh-protection-notes.md',
         '.gemini/config/rules/antigravity-engineering-memory.md',
         '.gemini/config/skills/collaboration-policy/SKILL.md',

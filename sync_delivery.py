@@ -1,5 +1,5 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import argparse, contextlib, errno, hashlib, json, os, stat, subprocess, tempfile, time
 
 DERIVED_RULES = {
@@ -57,8 +57,10 @@ def contract(root, data=None):
     if len({(r['target'],r['name']) for r in rows})!=len(rows):
         raise ValueError('duplicate delivery mapping')
     for r in rows:
-        if any(Path(r[k]).is_absolute() or '..' in Path(r[k]).parts or ':' in r[k] for k in ('target','source')):
-            raise ValueError('unsafe delivery path')
+        for path in (r['target'], r['source']):
+            win_path = PureWindowsPath(path)
+            if win_path.anchor or '..' in win_path.parts or ':' in path:
+                raise ValueError('unsafe delivery path')
     return value
 
 def marker(name, source):
@@ -258,8 +260,15 @@ def record_skills(root,notes):
 def temporary(p,data):
     safe_path(p)
     fd,name=tempfile.mkstemp(prefix='.rules-sync-',dir=p.parent)
-    with os.fdopen(fd,'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
-    return Path(name)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd,'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
+        if os.name == 'posix' and p.exists():
+            tmp.chmod(p.stat().st_mode & 0o777)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
 
 @contextlib.contextmanager
 def lock(path, timeout=2):
