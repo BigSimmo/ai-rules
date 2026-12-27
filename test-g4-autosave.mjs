@@ -62,6 +62,34 @@ test('forced worktree remove and whole-folder removal are allowed only after a s
   assert.equal(decide(`rm -rf ${wt}`, dir), null);
 });
 
+test('worktree remove force abbreviations and repeated flags still need a save', () => {
+  const dir = fresh('remove-options');
+  const worktree = `${root}/worktree with spaces`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-options-branch', worktree);
+  const command = `git -C "${dir}" worktree remove`;
+  writeFileSync(`${worktree}/scratch.txt`, 'unsaved fixture');
+  assert.match(decide(`${command} --fo "${worktree}"`, dir), /SAVE FIRST/);
+  assert.match(decide(`${command} -ff "${worktree}"`, dir), /SAVE FIRST/);
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.equal(decide(`${command} --fo "${worktree}"`, dir), null);
+});
+
+test('plain worktree remove protects local-only ignored files', () => {
+  const dir = fresh('remove-ignored');
+  const worktree = `${root}/ignored worktree`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-ignored-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, 'local-only.txt\nnode_modules/\n');
+  git(worktree, 'add', '.gitignore');
+  git(worktree, 'commit', '-qm', 'ignored file fixture');
+  const command = `git -C "${dir}" worktree remove`;
+  assert.equal(decide(`${command} -- "${worktree}"`, dir), null);
+  mkdirSync(`${worktree}/node_modules`);
+  writeFileSync(`${worktree}/node_modules/module.js`, 'synthetic dependency');
+  assert.equal(decide(`${command} "${worktree}"`, dir), null);
+  writeFileSync(`${worktree}/local-only.txt`, 'ignored fixture');
+  assert.match(decide(`${command} -- "${worktree}"`, dir), /ignored/);
+});
+
 test('a checkout holding a nested repository stays blocked after a save (Codex, PR 721)', () => {
   const dir = fresh('n1'); const wt = `${root}/n1-wt`;
   git(dir, 'worktree', 'add', '-q', '-b', 'n-branch', wt);

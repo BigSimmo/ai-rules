@@ -284,6 +284,15 @@ function inspectIgnored(dir) {
   return { lost, repos };
 }
 
+export function worktreeIgnoredContentAtRisk(dir) {
+  try {
+    const scan = withinBudget(() => inspectIgnored(dir));
+    return !scan || scan.lost.length > 0 || scan.repos.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 /** Nested git repositories (populated submodules or embedded repos) inside the checkout, with those found in rebuildable
  *  ignored folders. A save records only their gitlink, not their commits or files, so their presence keeps whole-folder
  *  removal blocked (Codex, PR 721). null when git cannot list them. */

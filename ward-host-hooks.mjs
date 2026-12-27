@@ -498,8 +498,13 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
     return { verified: false, reason: 'externally scoped implicit merge cannot be verified', gated: [] };
   }
   const validWorkDir = Boolean(workDir && existsSync(workDir));
+  const checkout = !repoArg && validWorkDir ? identity(workDir) : null;
+  const expectedRepo = repoArg ?? (checkout?.known ? githubRepository(checkout.repository)?.toLowerCase() : null);
+  if (!expectedRepo) {
+    return { verified: false, reason: 'implicit target repository could not be verified from the checkout', gated: [] };
+  }
 
-  // 1. Prefer live `gh pr view <ref> --json changedFiles,files,state,url` when an explicit repo or valid local checkout exists.
+  // Keep the lookup implicit when the merge is implicit so gh resolves the same default repository.
   if ((prRef && repoArg) || validWorkDir) {
     const ghArgs = ['pr', 'view', ...(prRef ? [prRef] : []), ...(repoArg ? ['--repo', repoArg] : []), '--json', 'changedFiles,files,state,url'];
     try {
@@ -515,14 +520,14 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
       if (parsed?.state !== 'OPEN') {
         return { verified: false, reason: `PR state is ${parsed?.state || 'unknown'}, not OPEN`, gated: [] };
       }
-      if (repoArg && typeof parsed.url === 'string') {
-        const expectedPrefix = `https://github.com/${repoArg}/pull/`;
-        if (!parsed.url.toLowerCase().startsWith(expectedPrefix)) {
-          return { verified: false, reason: 'PR URL does not match target repository', gated: [] };
-        }
+      const receiptRepo = typeof parsed.url === 'string'
+        ? /^https:\/\/github\.com\/(BigSimmo\/[^/]+)\/pull\/[1-9]\d*$/i.exec(parsed.url)?.[1]
+        : null;
+      if (!receiptRepo) {
+        return { verified: false, reason: 'PR URL is missing or outside BigSimmo repositories', gated: [] };
       }
-      if (typeof parsed.url === 'string' && !/^https:\/\/github\.com\/BigSimmo\/[^/]+\/pull\/[1-9]\d*$/i.test(parsed.url)) {
-        return { verified: false, reason: 'PR URL is outside BigSimmo repositories', gated: [] };
+      if (receiptRepo.toLowerCase() !== expectedRepo) {
+        return { verified: false, reason: 'PR URL does not match target repository', gated: [] };
       }
       const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
       if (typeof parsed.changedFiles === 'number' && rawFiles.length !== parsed.changedFiles && rawFiles.length < 100) {
@@ -557,8 +562,9 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
     }
   }
 
-  // 2. Local fallback: `git diff --no-renames --name-only origin/main...HEAD` only when HEAD matches the PR target.
-  if (validWorkDir) {
+  // A local diff cannot establish which repository gh would choose implicitly.
+  // For an explicit repo, retain the local fallback when HEAD matches the PR target.
+  if (validWorkDir && repoArg) {
     const branch = git(workDir, ['rev-parse', '--abbrev-ref', 'HEAD']);
     if (!branch || branch === 'HEAD' || /^(main|master)$/i.test(branch)) {
       return { verified: false, reason: 'cannot verify PR changed files from main/master/detached HEAD', gated: [] };
@@ -566,11 +572,9 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
     if (prRef && prRef !== branch) {
       return { verified: false, reason: `PR ref '${prRef}' cannot be verified offline against local branch '${branch}'`, gated: [] };
     }
-    if (repoArg) {
-      const id = identity(workDir);
-      if (!id?.repository || id.repository.toLowerCase() !== repoArg) {
-        return { verified: false, reason: `local repo does not match target '${repoArg}'`, gated: [] };
-      }
+    const id = identity(workDir);
+    if (!id?.repository || id.repository.toLowerCase() !== repoArg) {
+      return { verified: false, reason: `local repo does not match target '${repoArg}'`, gated: [] };
     }
     let baseRef = '';
     for (const candidate of ['origin/main', 'origin/master']) {
