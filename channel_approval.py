@@ -19,6 +19,7 @@ An agent can never approve its own request: it has no way to supply words, only 
 from __future__ import annotations
 
 import base64
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -784,7 +785,7 @@ def _genuine(rec: dict, signer) -> bool:
     try:
         signer.public_key().verify(base64.b64decode(rec["sig"], validate=True), ar.canonical(rec))
         return True
-    except Exception:  # noqa: BLE001 - forged, damaged, or signed with another key: never logged
+    except Exception:  # noqa: BLE001 - forged, damaged, or signed with another key
         return False
 
 
@@ -873,22 +874,20 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     named = sinks if isinstance(sinks, dict) else {f"sink{i}": f for i, f in enumerate(sinks)}
     existing = store.find(rec_id)
     if existing:
+        if not _genuine(existing, signer):
+            raise Declined("invalid-stored-approval", "stored approval signature does not verify")
         try:
             _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         finally:   # logged after delivery, and also when delivery raises
-            # Only a genuinely signed record is logged, and every field comes from that record: a replay under
-            # another pending must never borrow its action, request id, channel or taker.
-            if _genuine(existing, signer):
-                try:
-                    fields = dict(request_id=existing.get("request_id") or "",
-                                  action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
-                                  channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
-                except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
-                    ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
-                else:
-                    _log_decision(decision_log, store, signer, decision="yes", decider="josh", at=now, **fields)
+            # Keep the original signed scope and provenance when logging redelivery.
+            try:
+                fields = dict(request_id=existing.get("request_id") or "",
+                              action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
+                              channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
+            except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
+                ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
             else:
-                ar.logger.warning("approval decision log skipped a replay whose signature does not verify")
+                _log_decision(decision_log, store, signer, decision="yes", decider="josh", at=now, **fields)
         return existing
     if store.has_request(pending.request_id):
         raise Declined("request-already-used", "one yes per request")
@@ -929,7 +928,7 @@ def _deliver(rec: dict, named: dict[str, Callable[[dict], None]], store: RecordS
         if name in done:
             continue
         try:
-            sink(rec)
+            sink(copy.deepcopy(rec))
             store.mark_delivered(rec["id"], name)
         except Exception as e:  # noqa: BLE001 - keep delivering to the other sinks
             failed[name] = type(e).__name__
