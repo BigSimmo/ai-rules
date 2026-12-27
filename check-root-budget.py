@@ -13,7 +13,7 @@ reference the startup detail was moved to). The budget is fixed; never raise it 
 """
 import argparse, os, re, sys
 from pathlib import Path
-from sync_delivery import contract
+from sync_delivery import contract, marker, normal
 
 BUDGET = 24_000
 ON_DEMAND_BLOCKS = {"josh-rules-reference"}
@@ -33,6 +33,13 @@ def size(name):
     return expanded_len(root / name)
 
 
+def block_size(name, source):
+    # Installed roots also include the begin and end comments and line breaks.
+    data = (root / source).read_bytes()
+    rendered = b'\n'.join((marker(name, source), normal(data), f'<!-- END:{name} -->'.encode(), b''))
+    return len(rendered) + size(source) - len(data)  # include expanded imports
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--installed', action='store_true',
@@ -44,15 +51,15 @@ def main(argv=None):
     for row in contract(root)['blocks']:
         block, src, dest = row['name'], row['source'], '$HOME/' + row['target']
         if block not in ON_DEMAND_BLOCKS:
-            targets.setdefault(dest, []).append(src)
+            targets.setdefault(dest, []).append((block, src))
             if row.get('optional') is True:
                 optional.add(dest)
     if not targets:
         sys.exit("check-root-budget: no sync.sh targets parsed; refusing to pass")
 
-    rows = {s: size(s) for srcs in targets.values() for s in srcs}
+    rows = {s: size(s) for srcs in targets.values() for _, s in srcs}
     rows["public/shared-working-rules.md"] = size("public/shared-working-rules.md")
-    rows.update({f"[aggregate] {d}": sum(size(s) for s in srcs) for d, srcs in targets.items()})
+    rows.update({f"[aggregate] {d}": sum(block_size(name, src) for name, src in srcs) for d, srcs in targets.items()})
 
     missing = []
     if args.installed:
