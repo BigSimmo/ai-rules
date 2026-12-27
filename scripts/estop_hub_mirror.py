@@ -4,7 +4,7 @@
 usage: estop_hub_mirror.py <https address of the hub's public stop status>
 Run once a minute by the scheduled task "Josh ESTOP hub mirror" (scripts/install-estop-hub-mirror.ps1).
 Writes <hermes>/scripts/state/estop-edge-cache.json atomically, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
-The scheduled entrypoint holds an OS writer lock and emits a separate bounded .attempt.json receipt (never stop authority).
+The scheduled entrypoint holds an OS writer lock and atomically fences a new attempt before fetching; its separate bounded .attempt.json receipt binds successful cache bytes by SHA-256 (never stop authority).
 Network fetches run in a disposable child with an absolute deadline; only three normalized public status fields leave the child.
 
 It never touches the ESTOP file or stop-all-agents.json, so it cannot clear a stop set on this PC. The copied stop is dropped
@@ -17,6 +17,7 @@ No credentials are sent and none are needed.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import pathlib
@@ -151,6 +152,15 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
             started_at = utcnow().isoformat(timespec="seconds")
             outcome, stage, code = "failed", "fetch", 1
             error_kind = None
+            cache_sha256 = None
+            receipt_path = target.with_name(target.name + ".attempt.json")
+            # Fence the prior success before any new fetch. If this cannot be persisted, do not start.
+            try:
+                write_cache(receipt_path, {"started_at": started_at, "completed_at": None,
+                    "duration_ms": 0, "outcome": "in_progress", "stage": "fetch",
+                    "error_kind": None, "cache_sha256": None})
+            except Exception:
+                return 1
             try:
                 body = fetcher(url)
                 now = utcnow()
@@ -160,7 +170,7 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                     raise TimeoutError("attempt deadline elapsed")
                 stage = "commit"
                 # Atomic replace; there is no retry on a lock/failure.
-                write_cache(target, cache)
+                cache_sha256 = write_cache(target, cache)
                 outcome, stage, code = "success", "committed", 0
             except (subprocess.TimeoutExpired, TimeoutError) as exc:
                 outcome, error_kind = "timeout", type(exc).__name__
@@ -176,9 +186,10 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                 "outcome": outcome,
                 "stage": stage,
                 "error_kind": error_kind,
+                "cache_sha256": cache_sha256 if code == 0 else None,
             }
             try:
-                write_cache(target.with_name(target.name + ".attempt.json"), receipt)
+                write_cache(receipt_path, receipt)
             except Exception:
                 return 1
             return code
@@ -259,14 +270,16 @@ def cache_path() -> pathlib.Path:
     return hardstops.default_estop_path().parent / "scripts" / "state" / "estop-edge-cache.json"
 
 
-def write_cache(target: pathlib.Path, cache: dict) -> None:
+def write_cache(target: pathlib.Path, cache: dict) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+    data = json.dumps(cache).encode("utf-8")
     try:
-        tmp.write_text(json.dumps(cache), encoding="utf-8")
+        tmp.write_bytes(data)
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+    return hashlib.sha256(data).hexdigest()
 
 
 def main(url: str, target: pathlib.Path | None = None, fetcher=fetch, now: dt.datetime | None = None) -> int:

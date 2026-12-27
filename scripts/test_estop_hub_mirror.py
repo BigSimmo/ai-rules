@@ -1,5 +1,6 @@
 """Offline tests for estop_hub_mirror.py. Made-up answers and temporary folders only; the live hub is never contacted."""
 import datetime as dt
+import hashlib
 import json
 import os
 import pathlib
@@ -328,6 +329,51 @@ class MirrorTest(unittest.TestCase):
                                           utcnow=lambda: LATER, clock=clock), 1)
         self.assertEqual(self.target.read_bytes(), before)
         self.assertEqual(self.receipt()["outcome"], "timeout")
+
+    def test_attempt_fence_and_exact_committed_digest(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        def inspect_then_answer(_):
+            self.assertEqual(self.target.read_bytes(), before)
+            self.assertEqual(self.receipt()["outcome"], "in_progress")
+            self.assertIsNone(self.receipt()["cache_sha256"])
+            return LATER_CLEAR
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target,
+                         fetcher=inspect_then_answer, utcnow=lambda: LATER), 0)
+        self.assertEqual(self.receipt()["cache_sha256"], hashlib.sha256(self.target.read_bytes()).hexdigest())
+        self.assertEqual(self.receipt()["outcome"], "success")
+
+    def test_preattempt_fence_failure_never_fetches(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
+        with mock.patch.object(mirror, "write_cache", side_effect=PermissionError("synthetic fence failure")):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 1)
+        fetch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), before)
+
+    def test_crash_before_final_receipt_holds_newly_committed_clear(self):
+        self.poll(STOPPED)
+        orig = mirror.write_cache
+        path = self.target.with_name(self.target.name + ".attempt.json")
+        def crash(target, data):
+            if target == path and data.get("outcome") == "success":
+                raise PermissionError("synthetic final receipt failure")
+            return orig(target, data)
+        with mock.patch.object(mirror, "write_cache", side_effect=crash):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR, utcnow=lambda: LATER), 1)
+        self.assertIsNone(json.loads(self.target.read_text())["estop"])
+        self.assertEqual(self.receipt()["outcome"], "in_progress")
+        self.assertIsNone(self.receipt()["cache_sha256"])
+
+    def test_failed_refresh_invalidates_previous_success(self):
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR, utcnow=lambda: NOW), 0)
+        old = self.target.read_bytes()
+        self.assertEqual(self.receipt()["outcome"], "success")
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fail, utcnow=lambda: NOW), 1)
+        self.assertEqual(self.target.read_bytes(), old)
+        self.assertEqual(self.receipt()["outcome"], "failed")
+        self.assertIsNone(self.receipt()["cache_sha256"])
 
     def test_no_temporary_files_are_left(self):
         self.poll(STOPPED)
