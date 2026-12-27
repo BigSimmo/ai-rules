@@ -31,7 +31,10 @@ class Delivery(unittest.TestCase):
             "print('native paths verified')\n", encoding='utf-8')
         result = subprocess.run(
             [str(bash), '--noprofile', '--norc', '-c',
-             'export HOME="$PWD/test home"; source ./sync.sh --local --check', './sync.sh'],
+             'export HOME="$PWD/test home"; '
+             'expected=$(cygpath -m "$HOME") || exit 2; '
+             'python() { [[ "$HOME" == "$expected" ]] || exit 3; command python "$@"; }; '
+             'source ./sync.sh --local --check', './sync.sh'],
             cwd=root, env={**os.environ, 'MSYS_NO_PATHCONV': '1', 'MSYS2_ARG_CONV_EXCL': '*'},
             capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
