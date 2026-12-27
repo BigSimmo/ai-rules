@@ -9,6 +9,7 @@ import {
   checkObjectCoreContent,
   checkObjectPatientData,
   checkPatientData,
+  colabPatientNamed,
   findCoreSpans,
   loadPatientSpec,
   redactPatientData,
@@ -1206,6 +1207,17 @@ check('a dose in web text is left whole or hidden whole, never cut', () => {
   ]) {
     for (const tier of ['store_send', 'paperclip_write']) assert.equal(redactPatientData(`Jane Citizen ${text}`, { tier, replacement: '#' }).text, want, text);
   }
+});
+
+check('colabPatientNamed stays fast on a line with many labelled numbers and still catches adjacent names', () => {
+  const manyIds = 'UMRN 1234567 '.repeat(500);
+  const t0 = performance.now();
+  assert.equal(colabPatientNamed(manyIds), null);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 500, `took ${ms.toFixed(1)} ms`);
+  assert.match(colabPatientNamed(`Jane Testcase\n${manyIds}`) ?? '', /line 2/);
+  assert.match(colabPatientNamed(`${manyIds}\nJane Testcase`) ?? '', /line 1/);
+  assert.equal(colabPatientNamed(`Form example template:\n${manyIds}\nJane Testcase`), null);
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
