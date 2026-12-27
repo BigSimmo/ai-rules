@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 27,
+  "expected_block_count": 29,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -139,6 +139,16 @@
       "name": "josh-core-facts",
       "source": "core-facts.md",
       "target": "AppData/Local/hermes/SOUL.md"
+    },
+    {
+      "name": "josh-hermes-shared-core",
+      "source": "core.md",
+      "target": "AppData/Local/hermes/profiles/questions/SOUL.md"
+    },
+    {
+      "name": "josh-hermes-shared-core",
+      "source": "core.md",
+      "target": "AppData/Local/hermes/profiles/joshmail/SOUL.md"
     }
   ]
 }
