@@ -145,6 +145,121 @@ class T(unittest.TestCase):
         self.assertEqual((p1.returncode, area1["state"]), (1, "amber"), area1)
         self.assertIn("past review-by", area1["line"])
 
+    def test_unreadable_referenced_path_stays_explicit_without_crashing_doc_map(self):
+        restricted = "~/restricted-door/app"
+        self.good.write_text(f"Protected path: `{restricted}`.\n", encoding="utf-8")
+        checker = self.rules / "check-doc-links.py"
+        original = checker.read_text(encoding="utf-8")
+        # Inject a deterministic PermissionError on the restricted marker without altering OS ACLs.
+        hook = (
+            "def _check_path_state(q, *, file_only=False):\n"
+            "    if 'restricted-door' in str(q):\n"
+            "        return 'unreadable'\n"
+        )
+        checker.write_text(original.replace("def _check_path_state(q, *, file_only=False):\n", hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
+    def test_unreadable_doc_map_root_folder_stays_explicit_without_crashing(self):
+        restricted_root = Path(self.tmp.name) / "locked-root"
+        roots = json.loads(self.roots.read_text(encoding="utf-8"))
+        roots.append({"path": str(restricted_root), "depth": 1, "owner": "test", "prune": []})
+        self.roots.write_text(json.dumps(roots), encoding="utf-8")
+        mapper = self.rules / "doc-map.py"
+        original = mapper.read_text(encoding="utf-8")
+        hook = (
+            "    try:\n"
+            "        if root.name == 'locked-root':\n"
+            "            raise PermissionError(13, 'Access is denied', str(root))\n"
+            "        root_is_dir = root.is_dir()\n"
+        )
+        mapper.write_text(original.replace("    try:\n        root_is_dir = root.is_dir()\n", hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
+    def test_unreadable_paths_deduplicate_across_tilde_and_slash_spellings(self):
+        import importlib.util
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location("adl", self.rules / "alignment-doc-links.py")
+        adl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adl)
+        with patch.dict(os.environ, {"USERPROFILE": str(self.tmp.name), "HOME": str(self.tmp.name)}):
+            variants = {
+                adl._norm_unreadable("~/locked-root"),
+                adl._norm_unreadable(r"~\locked-root"),
+                adl._norm_unreadable("~/locked-root/"),
+                adl._norm_unreadable(str(Path(self.tmp.name) / "locked-root")),
+                adl._norm_unreadable(str(Path(self.tmp.name)).replace("\\", "/") + "/locked-root/"),
+            }
+            self.assertEqual(len(variants), 1, variants)
+            mapped_rules = {
+                adl._norm_unreadable(r"C:\Users\joshs\ai-rules\locked-dir"),
+                adl._norm_unreadable("c:/users/joshs/ai-rules/locked-dir/"),
+                adl._norm_unreadable(str(adl.RULES / "locked-dir")),
+            }
+            self.assertEqual(len(mapped_rules), 1, mapped_rules)
+            mapped_psych = {
+                adl._norm_unreadable(r"D:\Repos\PsychSift\locked-dir"),
+                adl._norm_unreadable("d:/repos/psychsift/locked-dir/"),
+                adl._norm_unreadable("D:/Repos/Database/locked-dir"),
+            }
+            self.assertEqual(len(mapped_psych), 1, mapped_psych)
+            self.assertEqual(adl._norm_unreadable(""), "")
+            self.assertEqual(adl._norm_unreadable("   "), "")
+
+        restricted_root = Path(self.tmp.name) / "locked-root"
+        self.good.write_text("Refs: `~/locked-root` and `~\\locked-root`.\n", encoding="utf-8")
+        checker = self.rules / "check-doc-links.py"
+        checker_orig = checker.read_text(encoding="utf-8")
+        checker_hook = (
+            "def _check_path_state(q, *, file_only=False):\n"
+            "    if 'locked-root' in str(q):\n"
+            "        return 'unreadable'\n"
+        )
+        checker.write_text(checker_orig.replace("def _check_path_state(q, *, file_only=False):\n", checker_hook, 1), encoding="utf-8")
+        roots = json.loads(self.roots.read_text(encoding="utf-8"))
+        roots.append({"path": str(restricted_root), "depth": 1, "owner": "test", "prune": []})
+        self.roots.write_text(json.dumps(roots), encoding="utf-8")
+        mapper = self.rules / "doc-map.py"
+        mapper_orig = mapper.read_text(encoding="utf-8")
+        mapper_hook = (
+            "    try:\n"
+            "        if root.name == 'locked-root':\n"
+            "            raise PermissionError(13, 'Access is denied', str(root))\n"
+            "        root_is_dir = root.is_dir()\n"
+        )
+        mapper.write_text(mapper_orig.replace("    try:\n        root_is_dir = root.is_dir()\n", mapper_hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
+    def test_unreadable_doc_map_file_stays_explicit_without_crashing(self):
+        locked_file = self.docs / "locked-doc.md"
+        locked_file.write_text("Secret.\n", encoding="utf-8")
+        mapper = self.rules / "doc-map.py"
+        original = mapper.read_text(encoding="utf-8")
+        hook = (
+            "    try:\n"
+            "        if p.name == 'locked-doc.md':\n"
+            "            raise PermissionError(13, 'Access is denied', str(p))\n"
+            "        st = p.stat()\n"
+        )
+        mapper.write_text(original.replace("    try:\n        st = p.stat()\n", hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
 
 if __name__ == "__main__":
     unittest.main()
