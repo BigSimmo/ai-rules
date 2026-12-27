@@ -31,5 +31,5 @@ Use `cloud-coder` (on Windows `PATH`) whenever Josh says `"turn cloud on"`, `"us
   ```
 - **Refresh expired GitHub/Codex/Claude logins (only when Josh asks for it; it copies local logins to the cloud runner, so report pass/fail only and never print or paste any value):**
   ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\joshs\.gemini\antigravity\scratch\cloud-coding-runner\sync-cloud-secrets.ps1
+  powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\joshs\Tools\cloud-coding-runner\sync-cloud-secrets.ps1
   ```

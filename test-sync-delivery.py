@@ -172,7 +172,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         original=(ROOT/'sync-contract.json').read_bytes()
         # An explicit expected snapshot must be parsed without any second read.
         with patch.object(Path,'read_bytes',side_effect=AssertionError('second read')):
-            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],27)
+            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],29)
     def test_windows_reparse_flag_on_ancestor_refused(self):
         from unittest.mock import patch
         from types import SimpleNamespace
