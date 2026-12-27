@@ -399,7 +399,7 @@ class T(unittest.TestCase):
         self.assertEqual(__import__('json').loads(run(['--skills', str(r), '--allow', str(al), '--json'])[1]), [])
 
     def test_permission_error_path_is_explicit_warning_not_crash_or_dead(self):
-        restricted = str(self.root / 'restricted-door' / 'app')
+        restricted = '~/restricted-door/app'
         d = self.doc(f"Service root: `{restricted}`.\n")
         orig_exists = Path.exists
 

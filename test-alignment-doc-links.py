@@ -146,7 +146,7 @@ class T(unittest.TestCase):
         self.assertIn("past review-by", area1["line"])
 
     def test_unreadable_referenced_path_stays_explicit_without_crashing_doc_map(self):
-        restricted = str(self.docs / "restricted-door" / "app")
+        restricted = "~/restricted-door/app"
         self.good.write_text(f"Protected path: `{restricted}`.\n", encoding="utf-8")
         checker = self.rules / "check-doc-links.py"
         original = checker.read_text(encoding="utf-8")
