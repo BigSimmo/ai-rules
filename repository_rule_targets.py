@@ -14,6 +14,7 @@ END = b'<!-- END:shared-cloud-working-rules -->'
 PROJECT_BEGIN = b'<!-- BEGIN:project-context-and-memory -->'
 PROJECT_END = b'<!-- END:project-context-and-memory -->'
 CONTEXT_OUTPUT = 'public/shared-context-and-memory.md'
+ROOT_BUDGET = 24_000
 POINTER_MAX_BYTES = 1024
 POINTER_REQUIRED_TOKENS = (b'ai-rules', b'core.md')
 
@@ -118,7 +119,11 @@ def collect_targets(manifest, core, memory, *, read=lambda p: p.read_bytes(), al
                 if normal(body) != normal(source) and hashlib.sha256(normal(body) + b'\n').hexdigest() not in previous:
                     raise ValueError(f'unrecognized shared context edits; preserve and review: {target}')
                 wanted = source + addendum
-            plans.append(dict(path=target, old=old, wanted=wanted, matches=normal(body) == normal(source)))
+            matches = normal(body) == normal(source)
+            retained = old if matches else wanted
+            if relative == 'AGENTS.md' and len(retained) > ROOT_BUDGET:
+                raise ValueError(f'repository root exceeds {ROOT_BUDGET} bytes: {target}')
+            plans.append(dict(path=target, old=old, wanted=wanted, matches=matches))
     return plans, skipped
 
 

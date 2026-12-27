@@ -7,6 +7,7 @@ budgets"): the bytes this repo places into a natively loaded root instruction fi
   * every source written into a startup root by sync.sh (per file), and
   * every startup root target, summing all blocks sync.sh writes into it (aggregate),
   * public/shared-working-rules.md, embedded in each repository's root AGENTS.md.
+    Repository sync checks each complete projected root before writing.
 Out of scope by design: global-rules.md (the master, never imported whole), working-rules.md
 (on-demand josh-rules-reference skill) and public/shared-context-and-memory.md (the shared
 reference the startup detail was moved to). The budget is fixed; never raise it or exempt files.
@@ -14,8 +15,7 @@ reference the startup detail was moved to). The budget is fixed; never raise it 
 import argparse, os, re, sys
 from pathlib import Path
 from sync_delivery import contract, marker, normal
-
-BUDGET = 24_000
+from repository_rule_targets import ROOT_BUDGET as BUDGET
 ON_DEMAND_BLOCKS = {"josh-rules-reference"}
 root = Path(__file__).resolve().parent
 

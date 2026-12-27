@@ -252,6 +252,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B check-guard-dependencies.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify guard list recovery without a live notifier
+        shell: powershell
+        run: ./test-missing-guard-list.ps1
       - name: Exercise Windows delivery locks
         run: python -B test-sync-delivery.py
       - name: Rules folder updates itself before a sync (Windows)
