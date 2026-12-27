@@ -2291,6 +2291,48 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertEqual(r3.deleted, 0)
         self.assertNotIn("pending_deletes", state)
 
+    def test_sync_doc_09_unresolved_replacement_id_persists_and_cleans_up_next_run(self):
+        class EmptyIdClient(FakeClient):
+            def __init__(self, found_id="", fail_find=False):
+                super().__init__()
+                self.found_id = found_id
+                self.fail_find = fail_find
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_id(self, key: str) -> str:
+                if self.fail_find:
+                    raise RuntimeError("lookup timeout")
+                return self.found_id
+
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_id = state["items"][old_key]["item_id"]
+
+        # Replacement upload returns empty item_id and find_id fails -> pending_old_id persisted + upload_errors == 1.
+        p.write_text(CLEAN + " v2", encoding="utf-8")
+        c1 = EmptyIdClient(fail_find=True)
+        state, r1 = self.run_sync(state, apply=True, client=c1)
+        self.assertEqual(r1.uploaded, 1)
+        self.assertEqual(r1.upload_errors, 1)
+        self.assertEqual(state["items"][old_key]["item_id"], "")
+        self.assertEqual(state["items"][old_key].get("pending_old_id"), old_id)
+        self.assertEqual(c1.deletes, [])
+
+        # Next unchanged run resolves the replacement ID via find_id and deletes old_id.
+        c2 = EmptyIdClient(found_id="id-new-resolved")
+        state, r2 = self.run_sync(state, apply=True, client=c2)
+        self.assertEqual(r2.uploaded, 0)
+        self.assertEqual(r2.upload_errors, 0)
+        self.assertEqual(r2.deleted, 1)
+        self.assertEqual(c2.deletes, [old_id])
+        self.assertEqual(state["items"][old_key]["item_id"], "id-new-resolved")
+        self.assertNotIn("pending_old_id", state["items"][old_key])
+        self.assertNotIn("pending_deletes", state)
+
 
 if __name__ == "__main__":
     unittest.main()

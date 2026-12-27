@@ -2148,12 +2148,15 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 state.pop("pending_deletes", None)
 
     tried_pending_deletes: set[str] = set()
+    tried_pending_replacements: set[str] = set()
 
     def upload_one(c: Candidate, tmp: str) -> None:
         try:
             with state_lock:
                 known = c.key in items
-                old_id = items.get(c.key, {}).get("item_id") or ""
+                prev_entry = items.get(c.key, {})
+                old_id = prev_entry.get("item_id") or ""
+                prev_pending_old = prev_entry.get("pending_old_id") or ""
             if known and not old_id:
                 old_id = client.find_id(c.key)
             # Reserve tentative spend before calling client.upload so a client-side timeout after server ingest
@@ -2170,8 +2173,9 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 **c.meta,
             })
             p.unlink(missing_ok=True)
-            # Record the replacement (and durably queue old_id for cleanup) before deleting old_id so a delete error
-            # never loses track of either the live new copy or the stale copy awaiting deletion.
+            # Record the replacement (and durably queue old_id for cleanup or later ID resolution) before deleting
+            # old_id so neither a delete error nor an unresolved replacement ID ever loses track of stale content.
+            unresolved_old_id = old_id or prev_pending_old
             with state_lock:
                 entry = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
@@ -2181,9 +2185,14 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 lsha = getattr(c, "_label_sha", "")
                 if lsha:
                     entry["label_sha"] = lsha
+                if not item_id and unresolved_old_id:
+                    entry["pending_old_id"] = unresolved_old_id
+                    tried_pending_replacements.add(c.key)
                 items[c.key] = entry
-                if old_id and item_id and item_id != old_id:
-                    _queue_pending_delete(old_id)
+                if item_id:
+                    for stale in (old_id, prev_pending_old):
+                        if stale and stale != item_id:
+                            _queue_pending_delete(stale)
                 report.uploaded += 1
                 save_state(state_path, state)
             # Always upload first and delete the old copy only after the replacement is live (same id = replaced in place).
@@ -2199,19 +2208,25 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 try:
                     found = client.find_id(c.key)
                 except RuntimeError:
-                    found = ""  # the key is tracked; a later delete looks the id up again
+                    found = ""
                 if found:
                     with state_lock:
                         items[c.key]["item_id"] = found
-                        if old_id and found != old_id:
-                            _queue_pending_delete(old_id)
-                            tried_pending_deletes.add(old_id)
+                        items[c.key].pop("pending_old_id", None)
+                        if unresolved_old_id and found != unresolved_old_id:
+                            _queue_pending_delete(unresolved_old_id)
+                            tried_pending_deletes.add(unresolved_old_id)
                         save_state(state_path, state)
-                    if old_id and found != old_id:
-                        client.delete(old_id)
+                    if unresolved_old_id and found != unresolved_old_id:
+                        client.delete(unresolved_old_id)
                         with state_lock:
-                            _drop_pending_delete(old_id)
+                            _drop_pending_delete(unresolved_old_id)
                             save_state(state_path, state)
+                elif unresolved_old_id:
+                    # Replacement ID could not be resolved yet; pending_old_id stays persisted for retry on next run.
+                    with state_lock:
+                        report.upload_errors += 1
+                        save_state(state_path, state)
         except RuntimeError:
             with state_lock:
                 report.upload_errors += 1
@@ -2230,6 +2245,25 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         deletes = [k for k in deletes if (items[k].get("root_id"), _document(items[k].get("origin"))) not in failed]
         for k in guarded + deletes:
             delete_key(k)
+        # Retry ID resolution for any replacement from a prior run whose upload returned no ID and find_id failed.
+        for k, entry in list(items.items()):
+            if k in tried_pending_replacements or not isinstance(entry, dict):
+                continue
+            pending_old = entry.get("pending_old_id") or ""
+            if not pending_old:
+                continue
+            try:
+                found = client.find_id(k)
+            except RuntimeError:
+                found = ""
+            if found:
+                entry["item_id"] = found
+                entry.pop("pending_old_id", None)
+                if found != pending_old:
+                    _queue_pending_delete(pending_old)
+            else:
+                report.upload_errors += 1
+            save_state(state_path, state)
         # Drain any old superseded item IDs left over from an earlier run whose delete failed after replacement upload.
         pending = list(state.get("pending_deletes") or [])
         if pending:
