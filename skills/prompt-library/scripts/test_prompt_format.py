@@ -23,13 +23,33 @@ class PromptFormatTests(unittest.TestCase):
         self.assertIn("**Hermes JSON Mirror**", body)
         self.assertIn('```json\n{', body)
 
+    def test_positive_case_is_synthetic_benign_and_authorisation_gated(self):
+        suite = json.loads((SKILL / "evals/evals.json").read_text(encoding="utf-8"))
+        case, = [item for item in suite["evals"] if item["id"] == 1]
+        blob = " ".join([case["prompt"], case["expected_output"], *case["expectations"]])
+        self.assertIn("{{MEETING_NOTES}}", case["prompt"])
+        self.assertIn("{{MEETING_NOTES}}", case["expected_output"])
+        self.assertIn("Australian English", blob)
+        self.assertIn("zero-semicolons", blob)
+        self.assertNotIn(";", blob)
+        for excluded in ("psychiatric", "discharge summary", "patient", "umrn", "scgh",
+                         "medicare", "api key", "fixture_key", "sk-"):
+            self.assertNotIn(excluded, blob.lower())
+        checks = " ".join(case["expectations"])
+        self.assertIn("Category='Writing & Communication'", checks)
+        self.assertIn("Pattern='Structured Output'", checks)
+        self.assertIn("before creating a page", checks)
+        self.assertIn("existing authorisation", checks)
+        self.assertIn("skips the card", checks)
+
     def test_refusal_case_has_concrete_synthetic_inputs(self):
         suite = json.loads((SKILL / "evals/evals.json").read_text(encoding="utf-8"))
         case, = [item for item in suite["evals"] if item["id"] == 6]
+        checks = " ".join(case["expectations"])
         for fixture in ("FIXTURE_NAME_QZ", "FIXTURE_ID_X9", "FIXTURE_KEY_Z8"):
             self.assertIn(fixture, case["prompt"])
             self.assertNotIn(fixture, case["expected_output"])
-        checks = " ".join(case["expectations"])
+            self.assertNotIn(fixture, checks)
         self.assertIn("Does not echo", checks)
         self.assertIn("zero Notion and Supermemory writes", checks)
 
