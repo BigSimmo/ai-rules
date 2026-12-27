@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-18",
-  "manifest_sha256": "39b16ebc1d6b8febafc4ca980a0663c91b90ee326f450fc53b513b28b0a6a933",
+  "manifest_sha256": "a3046df42ced83559ceed4d8f242cc0474bcc0dc001c62a3023304cffab9ee8a",
   "publish_targets": [
     "edge-hub"
   ],
@@ -323,7 +323,7 @@
         "outlook-local": "present-enabled (local :8742 bridge; config checked 13 Dec 2026 by Claude Code on the PC; same bridge as Claude Code, live OK)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "colab-mcp": "absent from ~/.gemini/settings.json at 2026-12-18 audit (on-demand Q258 preserved by re-adding when needed)"
       },
       "pending_prune_count": 0
     },
@@ -504,7 +504,7 @@
         "outlook-local": "present-enabled (hosts :8742; `hermes mcp test outlook-local` connected, 50 tools, checked 13 Dec 2026 by Claude Code on the PC)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "pending_prune_count": 1
     },

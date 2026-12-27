@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { main, planChanges, targetsFor, crosswalkReady, HUB_ROUTES, DEFAULT_HUB } from './apply-claude-hub-routes.mjs';
+import { main, planChanges, targetsFor, restorableNames, HUB_ROUTES, DEFAULT_HUB } from './apply-claude-hub-routes.mjs';
 
-// Tests control the crosswalk preflight; the real value is never needed.
+// Even if a stale CROSSWALK_AUTHORIZATION env var is present, retired Crosswalk is never switched.
 process.env.CROSSWALK_AUTHORIZATION = 'Bearer test-placeholder-123';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hubroutes-'));
@@ -34,8 +34,9 @@ const log = (l) => out.push(l);
 // Dry run writes nothing and installs nothing.
 assert.equal(await main(common, log), 0);
 assert.deepEqual(JSON.parse(fs.readFileSync(cfg, 'utf8')), original);
-assert.ok(out.some((l) => l.includes('dry run: 4 entries')), out.join('\n'));
+assert.ok(out.some((l) => l.includes('dry run: 3 entries')), out.join('\n'));
 assert.ok(!out.some((l) => l.includes('pc-monitor')), 'pc-monitor is not a target');
+assert.ok(!out.some((l) => l.includes('crosswalk')), 'retired crosswalk is neither targeted nor logged');
 // Output never contains commands, args or credential references.
 assert.ok(!/launch-paperclip-mcp|CROSSWALK_AUTHORIZATION/.test(out.join('\n')));
 
@@ -49,8 +50,8 @@ assert.deepEqual(after.mcpServers['outlook-local'], { type: 'http', url: `${DEFA
 // Not switched on review: pc-monitor (hub raises scope) and paperclip (per-run identity).
 assert.deepEqual(after.mcpServers['pc-monitor'], original.mcpServers['pc-monitor']);
 assert.deepEqual(after.mcpServers.paperclip, original.mcpServers.paperclip);
-// The credential is stored only as an env reference, never a value.
-assert.deepEqual(after.mcpServers.crosswalk.headers, { Authorization: '${CROSSWALK_AUTHORIZATION}' });
+// Crosswalk is retired and left untouched even when CROSSWALK_AUTHORIZATION is present.
+assert.deepEqual(after.mcpServers.crosswalk, original.mcpServers.crosswalk);
 // The tray rejects Node's fetch (Sec-Fetch-* headers), so its stdio bridge stays.
 assert.deepEqual(after.mcpServers['openclaw-tray'], original.mcpServers['openclaw-tray']);
 assert.deepEqual(after.mcpServers['browser-use'], original.mcpServers['browser-use']);
@@ -64,6 +65,7 @@ assert.equal(backups.length, 1);
 
 // Idempotent.
 const targets = targetsFor(DEFAULT_HUB);
+assert.equal(targets.crosswalk, undefined);
 assert.ok(planChanges(after, targets).every((s) => s.action !== 'switch'));
 out.length = 0;
 assert.equal(await main([...common, '--apply', '--skip-health'], log), 0);
@@ -81,18 +83,16 @@ assert.equal(await main([...common, '--apply', '--skip-health'], log), 0);
 assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cfg, 'utf8')).mcpServers), ['hermes']);
 fs.writeFileSync(cfg, JSON.stringify(original));
 
-// Crosswalk preflight: missing or malformed env keeps crosswalk as stdio.
-assert.equal(crosswalkReady({}), false);
-assert.equal(crosswalkReady({ CROSSWALK_AUTHORIZATION: 'no-bearer-prefix-value' }), false);
-assert.equal(crosswalkReady({ CROSSWALK_AUTHORIZATION: 'Bearer abcdefgh123' }), true);
-assert.equal(targetsFor(DEFAULT_HUB, {}).crosswalk, undefined);
-const saved = process.env.CROSSWALK_AUTHORIZATION;
-delete process.env.CROSSWALK_AUTHORIZATION;
-out.length = 0;
-assert.equal(await main([...common, '--apply', '--skip-health'], log), 0);
+// Retired Crosswalk stays out of targetsFor regardless of env, while --undo still restores historical backups.
+assert.equal(targetsFor(DEFAULT_HUB).crosswalk, undefined);
+assert.ok(restorableNames().includes('crosswalk'));
+const historicalBackup = path.join(bak, 'claude.json.historical.bak');
+fs.writeFileSync(historicalBackup, JSON.stringify(original));
+const mutated = structuredClone(original);
+mutated.mcpServers.crosswalk = { type: 'http', url: 'https://mcp.crosswalk.to' };
+fs.writeFileSync(cfg, JSON.stringify(mutated));
+assert.equal(await main([...common, '--undo', historicalBackup], log), 0);
 assert.deepEqual(JSON.parse(fs.readFileSync(cfg, 'utf8')).mcpServers.crosswalk, original.mcpServers.crosswalk);
-assert.ok(out.some((l) => l.startsWith('skip') && l.includes('crosswalk')));
-process.env.CROSSWALK_AUTHORIZATION = saved;
 fs.writeFileSync(cfg, JSON.stringify(original));
 
 // Unhealthy hub: nothing written.
@@ -106,9 +106,3 @@ await assert.rejects(main([...common, '--apply', '--undo', 'x'], log), /not both
 assert.ok(Object.values(HUB_ROUTES).every((r) => r.startsWith('/')));
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('ok - apply-claude-hub-routes');
-
-// Undo restores crosswalk even when CROSSWALK_AUTHORIZATION is missing in the undo shell.
-{
-  const { restorableNames } = await import('./apply-claude-hub-routes.mjs');
-  assert.ok(restorableNames().includes('crosswalk'));
-}
