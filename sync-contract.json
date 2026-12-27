@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 25,
+  "expected_block_count": 27,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -30,6 +30,18 @@
     {
       "name": "josh-rules-core",
       "source": "core.md",
+      "target": ".openclaw/workspace/AGENTS.md",
+      "optional": true
+    },
+    {
+      "name": "curated-supermemory-saving",
+      "source": "curated-supermemory-saving.md",
+      "target": ".openclaw/workspace/AGENTS.md",
+      "optional": true
+    },
+    {
+      "name": "josh-core-facts",
+      "source": "core-facts.md",
       "target": ".openclaw/workspace/AGENTS.md",
       "optional": true
     },
