@@ -67,6 +67,19 @@ class PromptSkillWalkTests(unittest.TestCase):
         self.assertNotIn("SYNC OK", stdout.getvalue())
         self.assertGreaterEqual(attempts, occurrence)
 
+    def test_ignored_target_artifacts_survive_sync(self):
+        ignored = [self.target / "__pycache__" / "local.txt", self.target / ".DS_Store",
+                   self.target / "workflows" / "local.pyc", self.target / "Thumbs.db"]
+        for path in ignored:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"local")
+        with patch.multiple(sync, SKILL_TARGETS=(Path("skill"),), WORKFLOW_TARGETS=(Path("command.md"),)):
+            self.assertEqual(sync.check_parity(self.source, self.home), [])
+            with redirect_stdout(io.StringIO()):
+                sync.sync_all(self.source, self.home)
+        for path in ignored:
+            self.assertEqual(path.read_bytes(), b"local")
+
     def test_canonical_scan_failure_prevents_false_parity(self):
         unreadable = self.source / "subtree"
         unreadable.mkdir()
