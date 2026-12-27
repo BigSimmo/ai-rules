@@ -942,6 +942,33 @@ class TwoRounds(unittest.TestCase):
         self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}", sha=None)), "none")
         self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}")), "approved")
 
+    def test_a_dropped_approval_still_counts_as_a_review_round(self):
+        """Dropping an edited or wrong-commit approval takes away the approval, never a round of the review cap.
+
+        Otherwise a third round falls back to two and a low-risk PR merges new code with no approval of its head."""
+        a, b = "a" * 40, "b" * 40
+        at = lambda body, t, u=None: dict(comment(body), created_at=t, updated_at=u or t)  # noqa: E731
+        hold = at(f"REVIEW: CHANGES {a}", "2026-12-24T01:00:00Z")
+        approve = at(f"REVIEW: APPROVE {b}", "2026-12-24T02:00:00Z")
+        edited = at(f"REVIEW: APPROVE {b}", "2026-12-24T03:00:00Z", "2026-12-24T03:05:00Z")
+        other_commit = {"state": "COMMENTED", "body": f"REVIEW: APPROVE {b}", "commit_id": a,
+                        "submitted_at": "2026-12-24T03:00:00Z", "author_association": "COLLABORATOR",
+                        "user": {"login": "reviewer-two", "type": "User"}}
+        cap = ("skip", "review cap: new code after round 2 needs an independent REVIEW: APPROVE of the exact head")
+        for label, comments, reviews in (("edited approval", [hold, approve, edited], []),
+                                         ("formal review on another commit", [hold, approve], [other_commit])):
+            with self.subTest(label):
+                merged = aam.with_formal_reviews(comments, reviews)
+                self.assertEqual(aam.review_rounds(merged, reviews), 3)
+                self.assertEqual(aam.decide(pr(), ["docs/x.md"], merged, GREEN, {}), cap)
+                self.assertEqual(aam.review_state(merged, [b], "BigSimmo", None), "approved",
+                                 "the unedited approval of b still counts")
+                self.assertEqual(aam.review_state(merged, [SHA], "BigSimmo", None), "none",
+                                 "the dropped approval still does not approve")
+        # A formal "Approve" with no verdict line is still not a round, and a blanked review keeps no approval.
+        self.assertEqual(aam.review_rounds(aam.with_formal_reviews([], [dict(other_commit, body="")]), []), 0)
+        self.assertNotIn("APPROVE", aam.with_formal_reviews([], [other_commit])[0]["body"])
+
     def test_the_reviews_only_app_is_trusted_by_account_number(self):
         def by(**user):
             return {"body": f"REVIEW: APPROVE {SHA}\nREVIEWER: agent-two", "author_association": "NONE",

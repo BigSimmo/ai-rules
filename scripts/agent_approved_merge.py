@@ -1029,6 +1029,9 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
 REVIEW_CAP_ROUNDS = 2
 REVIEW_CAP_MARKER = "<!-- agent-approved-merge:review-cap -->"
 VERDICT_LINE_RE = re.compile(r"^REVIEW(?:ER)?: (?:APPROVE|CHANGES)\b", re.I)
+# with_formal_reviews keeps each entry's body as posted under this key, so review_rounds still counts a verdict whose
+# approval lines it dropped. Approvals and holds are read from "body" only.
+ROUND_BODY = "_round_body"
 
 
 def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
@@ -1041,7 +1044,9 @@ def review_rounds(comments: list[dict], reviews: list[dict]) -> int:
     for c in comments:
         if not trusted_commenter(c):
             continue
-        body = c.get("body") or ""
+        # A verdict is a round even when with_formal_reviews dropped its approval lines (an edited comment, or a formal
+        # review approving another commit): dropping them must take away the approval, not a round of the review cap.
+        body = c.get(ROUND_BODY, c.get("body")) or ""
         if REVIEW_CAP_MARKER in body:
             continue
         if any(VERDICT_LINE_RE.match(line) for line in visible_lines(body)):
@@ -1241,6 +1246,7 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
       first-posted place, so re-editing an old approval can neither re-date it after a later hold nor point it at a
       head pushed since; the reviewer posts a new comment instead;
     - a formal review approves only the commit it was submitted on.
+    A dropped approval still counts as a review round: each entry keeps its body as posted under ROUND_BODY.
     Removing a hold by editing it away cannot be seen through this API; the hold's author would have to be asked.
     """
     extra = []
@@ -1248,15 +1254,17 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
         if r.get("state") not in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED") or not trusted_commenter(r):
             continue
         commit = (r.get("commit_id") or "").lower()
-        body = _drop_approvals(r.get("body") or "", lambda sha: bool(commit) and sha_matches(sha, commit))
+        posted = r.get("body") or ""
+        body = _drop_approvals(posted, lambda sha: bool(commit) and sha_matches(sha, commit))
         if r["state"] == "CHANGES_REQUESTED":
-            body = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n{body}"
-        if body.strip():
-            extra.append({**r, "body": body, "created_at": r.get("submitted_at")})
+            hold = f"REVIEW: CHANGES {r.get('commit_id') or ''}\n"
+            body, posted = hold + body, hold + posted
+        if posted.strip():
+            extra.append({**r, "body": body, ROUND_BODY: posted, "created_at": r.get("submitted_at")})
     entries = []
     for c in [*comments, *extra]:
         if _edited(c):
-            c = {**c, "body": _drop_approvals(c.get("body") or "")}
+            c = {ROUND_BODY: c.get("body") or "", **c, "body": _drop_approvals(c.get("body") or "")}
             when = c.get("updated_at") if is_any_hold(c["body"]) else c.get("created_at")
         else:
             when = c.get("created_at")
