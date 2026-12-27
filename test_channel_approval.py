@@ -609,6 +609,9 @@ class Phase2(unittest.TestCase):
         self.assertEqual(self.code(ev(text="I give explicit permission to resume alpha"),
                                    pend(target="agent-pause", step="resume", question="Resume agent alpha?")),
                          "estop-josh-only")
+        for t in ("yes, blocker", "ok blocker", "yes blockers", "ok, blockers"):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), pend()), "not-affirmative", t)
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), merge), "not-affirmative", t)
         print("[PROOF] typed explicit permission counts; quoted, forwarded, bot and owner-only lifts still fail")
 
 

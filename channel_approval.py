@@ -51,7 +51,7 @@ confirmed, i agree, agreed, sounds good, sounds great, sounds fine, sounds good 
 fine, thats fine, that is fine, fine by me, fine with me, ok with me, ok by me, happy with that, i m happy with that, im
 happy with that, i am happy with that, happy for you to, i m happy for you to, im happy for you to, good to go, yes to
 that, yes to this, yes to it, you can, you may, thumbs up, that s ok, that s okay, that is ok, that is okay,
-override, i override, override the blocker, i give explicit permission, i give you explicit permission, i give permission,
+override, i override, override the blocker, override the blockers, i give explicit permission, i give you explicit permission, i give permission,
 i give you permission, you have my explicit permission, you have my permission, explicit permission, permission granted,
 i grant permission, i grant you permission, i grant explicit permission""".replace("\n", " ").split(", "))
 FILLER_PHRASES = tuple("""thank you, thank you very much, thanks very much, thanks a lot, thanks so much, no worries, no
@@ -59,7 +59,7 @@ problem, no rush, no need to ask again, no need to ask me again, don t need to a
 t ask again, don t ask me again, dont ask again, dont ask me again, right now, right away, straight away, nice one, good
 idea, good call, good stuff, that s the one, thats the one, that s right, that s correct, sounds perfect""".replace("\n", " ").split(", "))
 FILLER_WORDS = frozenset("""please thanks ta cheers mate great good perfect excellent awesome brilliant nice cool lovely
-fine now immediately asap then just actually oh ah it this that these those them recommended again blocker blockers""".split())
+fine now immediately asap then just actually oh ah it this that these those them recommended again""".split())
 JOINING_WORDS = frozenset("""and to for on of in with at from""".split())
 ARTICLES = frozenset("""a an the my our""".split())
 PLAIN_THINGS = frozenset("""service server worker app bot job task container program file files folder bucket database

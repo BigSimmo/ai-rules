@@ -424,11 +424,11 @@ GRANT_RE = re.compile(
 PERMISSION_GRANT_RE = re.compile(
     r"(?:(?:yes|ok|okay)[,.!:]? )?(?:please )?"
     r"(?:i approve|approve|approved|"
-    r"i give(?: you)?(?: explicit)? permission|you have my(?: explicit)? permission|"
-    r"explicit permission|permission granted|i grant(?: you)?(?: explicit)? permission|"
-    r"yes,? merge|please merge|merge)"
+    r"i give(?: you)?(?: explicit| full)? permission|you have my(?: explicit| full)? permission|"
+    r"explicit permission|full permission|permission granted|i grant(?: you)?(?: explicit| full)? permission|"
+    r"yes,? merge|please merge|merge|merging)"
     r"(?: (?:to|for|on|of|the|this|that))?"
-    r"(?: (?:merge|override|review|agent|blockers?|and))*"
+    r"(?: (?:merge|merging|override|review|agent|the|blockers?|and|on))*"
     r" (?:(?:prs?|pull requests?) )?#?"
     r"(#?[0-9]+(?:(?:, and|,| and)(?: prs?| pull requests?)? #?[0-9]+)*)"
     r"(?: and merge(?: it| them| both)?)?(?:,? (?:please|now))?[.!]?", re.I)
