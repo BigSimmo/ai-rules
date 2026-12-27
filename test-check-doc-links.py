@@ -157,6 +157,16 @@ class T(unittest.TestCase):
         self.assertEqual([(r['kind'], r['ref']) for r in __import__('json').loads(out)],
                          [('dead-link', 'other.md')])
 
+    def test_home_markdown_link_resolves_from_home(self):
+        (self.root / 'notes').mkdir()
+        (self.root / 'notes' / 'present.md').touch()
+        with patch.object(Path, 'home', return_value=self.root), patch.dict('os.environ', {'HOME': str(self.root), 'USERPROFILE': str(self.root)}):
+            doc = self.doc('[present](~/notes/present.md) [missing](~/notes/missing.md)')
+            code, out = run([doc, '--json'])
+        self.assertEqual(code, 1, out)
+        found = [(r['kind'], r['ref']) for r in __import__('json').loads(out)]
+        self.assertEqual(sorted(found), [('dead-link', '~/notes/missing.md'), ('dead-path', '~/notes/missing.md')])
+
     def test_delimited_home_path_does_not_stop_at_existing_directory(self):
         (self.root / 'work').mkdir()
         (self.root / 'work files').mkdir()

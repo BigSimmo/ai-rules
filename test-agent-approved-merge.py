@@ -928,6 +928,19 @@ class TwoRounds(unittest.TestCase):
         edited_hold = dict(early, body=f"REVIEW: CHANGES {SHA}", updated_at="2026-12-24T03:00:00Z")
         self.assertEqual(state([edited_hold], formal("APPROVED", f"REVIEW: APPROVE {SHA}")), "changes")
         self.assertEqual(state([edited_hold, dict(early, created_at="2026-12-24T02:00:00Z")]), "changes")
+        # An edit never helps an approval: it keeps its first-posted place, and its approval lines no longer count.
+        hold_later = dict(early, body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T02:00:00Z")
+        reedited = dict(early, updated_at="2026-12-24T03:00:00Z")
+        self.assertEqual(state([reedited, hold_later]), "changes", "an old approval edited after a later hold")
+        self.assertEqual(state([reedited]), "none", "an edited comment does not approve, e.g. one re-pointed at a new head")
+        self.assertEqual(state([dict(early, updated_at=early["created_at"])]), "approved", "unedited")
+        order = aam.with_formal_reviews([reedited, hold_later], [])
+        self.assertEqual([c["created_at"] for c in order], ["2026-12-24T01:00:00Z", "2026-12-24T02:00:00Z"])
+        self.assertIn("REVIEW: CHANGES", aam.with_formal_reviews([edited_hold], [])[0]["body"])
+        # A formal review approves only the commit it was submitted on.
+        self.assertEqual(state([], formal("COMMENTED", f"REVIEW: APPROVE {SHA}", sha="f" * 40)), "none")
+        self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}", sha=None)), "none")
+        self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}")), "approved")
 
     def test_the_reviews_only_app_is_trusted_by_account_number(self):
         def by(**user):

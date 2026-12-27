@@ -193,7 +193,8 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
             if is_placeholder(ref) or hist:
                 continue
             if kind == 'link':
-                ok = (docdir / unquote(ref)).exists()
+                # A relative link resolves from the referring file; a home link (~/...) from the home folder.
+                ok = exists(unquote(ref), base) if ref.startswith('~') else (docdir / unquote(ref)).exists()
             elif kind in ('command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
                 ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base)
             else:
