@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -205,6 +206,128 @@ class MirrorTest(unittest.TestCase):
     def test_plain_http_address_is_refused(self):
         self.assertEqual(mirror.main("http://hub.invalid", self.target, now=NOW), 1)
         self.assertFalse(self.target.exists())
+
+    def receipt(self):
+        return json.loads(self.target.with_name(self.target.name + ".attempt.json").read_text(encoding="utf-8"))
+
+    def test_read_only_child_serializes_only_minimal_status(self):
+        extra = {"unused": "SYNTHETIC_NOT_FOR_OUTPUT", "reason": {"nested": "SYNTHETIC_VALUE"}}
+        payload = mirror._status_payload({**STOPPED, **extra, "server_time": "SYNTHETIC_INVALID_TIME"})
+        self.assertEqual(json.loads(payload), {"stopped": True, "corrupt": False, "server_time": None})
+        self.assertNotIn(b"SYNTHETIC", payload)
+        self.assertIsNotNone(mirror.build_cache(json.loads(payload), NOW)["estop"])
+        payload = mirror._status_payload({**CLEAR, **extra})
+        self.assertEqual(json.loads(payload), {"stopped": False, "corrupt": False, "server_time": CLEAR["server_time"]})
+        self.assertNotIn(b"SYNTHETIC", payload)
+
+    def test_child_malformed_clear_never_becomes_clear(self):
+        for bad in (
+            {**CLEAR, "stopped": 0}, {**CLEAR, "stopped": "false"},
+            {**CLEAR, "corrupt": 0}, {**CLEAR, "corrupt": "false"},
+            {**CLEAR, "server_time": "2026-02-30T00:00:00Z"},
+            {**CLEAR, "server_time": "x" * 4096},
+            {**CLEAR, "server_time": {"nested": "SYNTHETIC"}},
+        ):
+            normalized = json.loads(mirror._status_payload(bad))
+            with self.assertRaises(ValueError):
+                mirror.build_cache(normalized, NOW)
+        with self.assertRaises(ValueError):
+            mirror._status_payload(["SYNTHETIC"])
+        with self.assertRaises(ValueError):
+            mirror._status_payload(json.loads('{"stopped":true,"stopped":false}', object_pairs_hook=mirror._unique))
+        # A true stop (or corrupt flag) survives missing or malformed other fields and time.
+        for body in ({"stopped": True, "corrupt": {}, "server_time": {}}, {"stopped": [], "corrupt": True}):
+            normalized = json.loads(mirror._status_payload(body))
+            self.assertIsNotNone(mirror.build_cache(normalized, NOW)["estop"])
+
+
+    def test_scheduled_timeout_preserves_stopped_cache(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        def hung(_):
+            raise subprocess.TimeoutExpired("synthetic", 0.01)
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=hung), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+        self.assertEqual(self.receipt()["stage"], "fetch")
+
+    def test_network_fetch_worker_has_absolute_timeout(self):
+        failure = subprocess.TimeoutExpired("synthetic", 0.01)
+        with mock.patch.object(mirror.subprocess, "run", side_effect=failure) as launch:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                mirror.bounded_fetch("https://hub.invalid", deadline_s=0.01)
+            self.assertEqual(launch.call_args.kwargs["timeout"], 0.01)
+            self.assertIn("--fetch-json", launch.call_args.args[0])
+            self.assertNotIn(str(self.target), launch.call_args.args[0])
+
+    def test_actual_offline_subprocess_timeout_is_reaped(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        real_run = subprocess.run
+        def sleeping_child(_args, **kwargs):
+            # Inject an offline process that never reaches a network call or cache.
+            return real_run([sys.executable, "-c", "import time; time.sleep(5)"], **kwargs)
+        with mock.patch.object(mirror.subprocess, "run", side_effect=sleeping_child):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target,
+                fetcher=lambda url: mirror.bounded_fetch(url, deadline_s=0.1)), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+        self.assertEqual(self.receipt()["error_kind"], "TimeoutExpired")
+
+    def test_scheduled_dns_failure_preserves_stopped_cache(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        with mock.patch.object(mirror.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "synthetic")):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["stage"], "fetch")
+        self.assertEqual(self.receipt()["outcome"], "failed")
+
+    def test_scheduled_locked_cache_preserved(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        orig = mirror.os.replace
+        def locked(a, b):
+            if pathlib.Path(b) == self.target:
+                raise PermissionError("synthetic file lock")
+            return orig(a, b)
+        with mock.patch.object(mirror.os, "replace", side_effect=locked):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                              utcnow=lambda: LATER), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["stage"], "commit")
+        self.assertEqual(self.receipt()["outcome"], "failed")
+
+    def test_scheduled_overlap_never_fetches_or_replaces_receipt(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
+        with mirror._writer_lock(self.target):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
+        fetch.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+
+    def test_scheduled_only_fresh_valid_clear_commits(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR,
+                                          utcnow=lambda: NOW), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["stage"], "validate")
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                          utcnow=lambda: LATER), 0)
+        self.assertEqual(self.receipt()["outcome"], "success")
+        self.assertFalse(self.blocked(LATER))
+
+    def test_scheduled_elapsed_deadline_aborts_commit(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        clock = mock.Mock(side_effect=[0, mirror.ATTEMPT_DEADLINE_S, mirror.ATTEMPT_DEADLINE_S])
+        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                          utcnow=lambda: LATER, clock=clock), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
 
     def test_no_temporary_files_are_left(self):
         self.poll(STOPPED)

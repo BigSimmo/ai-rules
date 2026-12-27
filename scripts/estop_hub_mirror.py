@@ -3,7 +3,9 @@
 
 usage: estop_hub_mirror.py <https address of the hub's public stop status>
 Run once a minute by the scheduled task "Josh ESTOP hub mirror" (scripts/install-estop-hub-mirror.ps1).
-Writes one file, <hermes>/scripts/state/estop-edge-cache.json, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
+Writes <hermes>/scripts/state/estop-edge-cache.json atomically, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
+The scheduled entrypoint holds an OS writer lock and emits a separate bounded .attempt.json receipt (never stop authority).
+Network fetches run in a disposable child with an absolute deadline; only three normalized public status fields leave the child.
 
 It never touches the ESTOP file or stop-all-agents.json, so it cannot clear a stop set on this PC. The copied stop is dropped
 only when the hub itself gives a fresh, complete "not stopped" answer, which happens after Josh resumes or when a timed stop ends.
@@ -20,12 +22,17 @@ import os
 import pathlib
 import re
 import sys
+import subprocess
+import time
+from contextlib import contextmanager
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import hardstops  # noqa: E402
 
-TIMEOUT_S = 10
+TIMEOUT_S = 10  # per socket operation; not an absolute deadline
+FETCH_DEADLINE_S = 15  # DNS, startup, connected slow-drip body and decoding together
+ATTEMPT_DEADLINE_S = 30  # check before committing a new cache; scheduler backstop is longer
 MAX_BYTES = 64 * 1024
 MAX_SKEW_MS = 120_000  # same window as the server relay
 CLEAR_AFTER_STOP_MS = 90_000  # the hub's own store can give an old answer for about a minute after a change
@@ -56,6 +63,128 @@ def fetch(url: str) -> object:
     if len(body) > MAX_BYTES:
         raise ValueError("answer too large")
     return json.loads(body.decode("utf-8"), object_pairs_hook=_unique, parse_constant=hardstops._reject_constant)
+
+
+class _AlreadyRunning(Exception):
+    pass
+
+
+@contextmanager
+def _writer_lock(target: pathlib.Path):
+    """One writer per target, also for manual overlap. OS releases the lease on crash."""
+    lock = target.with_name(target.name + ".lock")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if lock.is_symlink():
+        raise OSError("writer lock is a symlink")
+    with lock.open("a+b") as fd:
+        fd.seek(0, os.SEEK_END)
+        if fd.tell() == 0:
+            fd.write(b"\0")
+            fd.flush()
+        fd.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            try:
+                msvcrt.locking(fd.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise _AlreadyRunning() from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise _AlreadyRunning() from exc
+        # The file is intentionally retained: unlinking the path can split the lock across inodes.
+        yield
+
+
+def _minimal_status(body: object) -> dict:
+    """Reduce a public response to primitive status fields; never emit unknown data."""
+    if not isinstance(body, dict):
+        raise ValueError("answer is not an object")
+    stopped = body.get("stopped")
+    corrupt = body.get("corrupt")
+    server_time = body.get("server_time")
+    return {
+        "stopped": stopped if type(stopped) is bool else None,
+        "corrupt": corrupt if type(corrupt) is bool else None,
+        "server_time": server_time if _time_ms(server_time) is not None else None,
+    }
+
+
+def _status_payload(body: object) -> bytes:
+    return json.dumps(_minimal_status(body), separators=(",", ":")).encode("utf-8")
+
+
+def bounded_fetch(url: str, *, deadline_s: float = FETCH_DEADLINE_S) -> object:
+    """Isolate networking in a disposable, read-only process with an absolute timeout.
+
+    urllib's timeout alone cannot bound DNS resolution or repeated slow body reads.
+    The child receives no cache path and cannot commit; timeout kills/reaps it.
+    """
+    if not url.startswith("https://"):
+        raise ValueError("the hub address must be https")
+    kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    executable = pathlib.Path(sys.executable)
+    if os.name == "nt" and executable.name.lower() == "pythonw.exe":
+        console_exe = executable.with_name("python.exe")
+        if console_exe.is_file():
+            executable = console_exe
+    result = subprocess.run(
+        [str(executable), "-B", str(pathlib.Path(__file__).resolve()), "--fetch-json", url],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=deadline_s,
+        check=True, **kwargs,
+    )
+    if len(result.stdout) > 512:
+        raise ValueError("worker output too large")
+    return _minimal_status(json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique,
+                                      parse_constant=hardstops._reject_constant))
+
+
+def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded_fetch,
+                clock=time.monotonic, utcnow=lambda: dt.datetime.now(dt.timezone.utc)) -> int:
+    """Scheduled entrypoint; distinct attempt receipt, never a source of stop authority."""
+    target = target or cache_path()
+    try:
+        with _writer_lock(target):
+            start = clock()
+            started_at = utcnow().isoformat(timespec="seconds")
+            outcome, stage, code = "failed", "fetch", 1
+            error_kind = None
+            try:
+                body = fetcher(url)
+                now = utcnow()
+                stage = "validate"
+                cache = build_cache(body, now, last_stop_ms(target, now))
+                if clock() - start >= ATTEMPT_DEADLINE_S:
+                    raise TimeoutError("attempt deadline elapsed")
+                stage = "commit"
+                # Atomic replace; there is no retry on a lock/failure.
+                write_cache(target, cache)
+                outcome, stage, code = "success", "committed", 0
+            except (subprocess.TimeoutExpired, TimeoutError) as exc:
+                outcome, error_kind = "timeout", type(exc).__name__
+            except Exception as exc:
+                error_kind = type(exc).__name__
+            # No URL, body, reason text, traceback, credential or user data in the receipt.
+            # Cache last_success_at remains authoritative; successful attempt receipt is only added
+            # after write_cache returns. A receipt-write failure never rolls back a valid cache.
+            receipt = {
+                "started_at": started_at,
+                "completed_at": utcnow().isoformat(timespec="seconds"),
+                "duration_ms": int((clock() - start) * 1000),
+                "outcome": outcome,
+                "stage": stage,
+                "error_kind": error_kind,
+            }
+            try:
+                write_cache(target.with_name(target.name + ".attempt.json"), receipt)
+            except Exception:
+                return 1
+            return code
+    except (_AlreadyRunning, OSError):
+        # An overlapping or inaccessible writer is not success and does not replace its receipt.
+        return 2
 
 
 def _iso(moment: dt.datetime) -> str:
@@ -153,6 +282,14 @@ def main(url: str, target: pathlib.Path | None = None, fetcher=fetch, now: dt.da
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch-json":
+        # Read-only child. Its parent owns the writer lock and all cache/receipt commits.
+        try:
+            sys.stdout.buffer.write(_status_payload(fetch(sys.argv[2])))
+        except Exception:
+            # Keep error data, URLs and response fragments out of manual stdout/stderr too.
+            sys.exit(1)
+        sys.exit(0)
     if len(sys.argv) != 2:
         sys.exit("usage: estop_hub_mirror.py <https address of the hub's public stop status>")
-    sys.exit(main(sys.argv[1]))
+    sys.exit(run_attempt(sys.argv[1]))

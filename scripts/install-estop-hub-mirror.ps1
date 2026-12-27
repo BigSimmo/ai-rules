@@ -18,7 +18,9 @@ if (-not $py) { throw 'pythonw.exe not found' }
 $action = New-ScheduledTaskAction -Execute $py -Argument ('-B "' + $script + '" ' + $StatusUrl) -WorkingDirectory $PSScriptRoot
 $minute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 1) `
+# The worker's isolated network budget is 15 s; 45 s is a hard scheduler backstop,
+# below the 60 s recurrence. A hung attempt cannot overlap the next cycle.
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 45) `
   -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Action $action -Trigger @($minute, $logon) -Settings $settings `
