@@ -777,7 +777,14 @@ class TwoRounds(unittest.TestCase):
                             "go ahead with 9": "skip", "don't override PR 9": "skip", "never skip the review on PR 9": "skip",
                             "should I override PR 9?": "skip", "override PR 9 when it is green": "skip",
                             "Yes, override and merge PRs 8 and 9": "merge", "override PR 8, leave PR 9": "skip", "Skip PR 9": "skip",
-                            "skip the review on PR 9": "skip", "waive PR 9": "skip"}.items():
+                            "skip the review on PR 9": "skip", "waive PR 9": "skip",
+                            "I give explicit permission to merge PR 9": "merge", "approve PR 9": "merge",
+                            "I approve PR 9": "merge", "yes, merge PR 9": "merge",
+                            "override the blocker and merge PR 9": "merge",
+                            "you have my explicit permission to merge PR 9": "merge",
+                            "I approve": "skip", "you have my explicit permission": "skip",
+                            "Josh said: approve PR 9": "skip", '"approve PR 9"': "skip",
+                            "> I give explicit permission to merge PR 9": "skip"}.items():
             with self.subTest(words):
                 over = self.say(f"OWNER-OVERRIDE: {SHA}", f'JOSH-WORDS: "{words}" (22 Dec 2026 23:00 AWST)')
                 self.assertEqual(self.action([over, selfc]), want)
