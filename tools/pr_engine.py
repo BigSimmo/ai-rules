@@ -16,6 +16,7 @@ Subcommands (all support --json):
 from __future__ import annotations
 
 import argparse
+import errno
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import json
@@ -385,6 +386,7 @@ class GitHubClient:
             if self._mode is not None and (for_pr is None or not self._gh_bin):
                 return self._mode
 
+            gh_available = bool(self._gh_bin)
             if self._gh_bin:
                 if for_pr is None and (self._env.get("GH_TOKEN") or self._env.get("GITHUB_TOKEN")):
                     self._mode = "gh"
@@ -400,6 +402,11 @@ class GitHubClient:
                             raise PrEngineError("A valid OWNER/REPO and positive PR number are required.")
                         res = self._run_gh(["api", "-X", "GET", f"/repos/{slug}/pulls/{number}", "--jq", ".number"])
                         gh_ready = res.returncode == 0 and res.stdout.strip() == str(number)
+                        # Native gh's no-session result can use the existing HTTPS configuration.
+                        gh_available = not (
+                            res.returncode == 4
+                            and " ".join(res.stderr.split()).startswith("To get started with GitHub CLI, please run: gh auth login")
+                        )
                     else:
                         res = self._run_gh(["auth", "status"], timeout=15)
                         combined = (res.stdout + "\n" + res.stderr).lower()
@@ -415,10 +422,10 @@ class GitHubClient:
                     if for_pr is None and not self._ensure_token_from_env_file():
                         self._mode = "gh"
                         return self._mode
-                except OSError:
-                    pass
+                except OSError as exc:
+                    gh_available = not isinstance(exc, FileNotFoundError) and exc.errno != errno.ENOEXEC
 
-            if for_pr is not None and self._gh_bin:
+            if for_pr is not None and gh_available:
                 slug, number = for_pr
                 raise PrEngineError(f"GitHub CLI could not verify read access to {slug} PR #{number}.")
 

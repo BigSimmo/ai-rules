@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -142,18 +143,42 @@ class AuthAndRedactionTests(unittest.TestCase):
         outcomes = (
             pr_engine.ExecResult(1, "42", "denied"),
             pr_engine.ExecResult(0, "43", ""),
+            pr_engine.ExecResult(4, "", "gh-agent: denied; To get started with GitHub CLI, please run: gh auth login"),
             subprocess.TimeoutExpired("guarded-gh", 45),
+            PermissionError(errno.EACCES, "denied"),
         )
         for outcome in outcomes:
             with self.subTest(outcome=outcome):
                 runner = mock.Mock(side_effect=[outcome])
                 http_requester = mock.Mock()
                 client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={}, runner=runner, http_requester=http_requester)
-                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
-                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                with mock.patch.object(client, "_ensure_token_from_env_file") as load_token:
+                    with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                        client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                    load_token.assert_not_called()
                 self.assertIsNone(client._mode)
                 self.assertEqual(runner.call_count, 1)
                 http_requester.assert_not_called()
+
+    def test_diagnose_preserves_explicit_https_when_cli_cannot_launch(self):
+        for error in (FileNotFoundError(errno.ENOENT, "missing"), OSError(errno.ENOEXEC, "bad executable")):
+            with self.subTest(error=error):
+                runner = mock.Mock(side_effect=error)
+                client = pr_engine.GitHubClient(gh_bin="missing-gh", env={"GH_TOKEN": "test"}, runner=runner)
+
+                self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "https")
+                runner.assert_called_once()
+
+    def test_diagnose_preserves_env_file_https_when_native_gh_has_no_session(self):
+        missing_session = pr_engine.ExecResult(4, "", "To get started with GitHub CLI, please run:  gh auth login\n")
+        with tempfile.TemporaryDirectory() as td:
+            env_file = Path(td) / ".env"
+            env_file.write_text("GITHUB_TOKEN=test\n", encoding="utf-8")
+            runner = mock.Mock(return_value=missing_session)
+            client = pr_engine.GitHubClient(gh_bin="gh", env_file=env_file, env={}, runner=runner)
+
+            self.assertEqual(client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42)), "https")
+            runner.assert_called_once()
 
     def test_diagnose_probes_even_with_a_token_or_cached_backend(self):
         for environment in ({"GH_TOKEN": "test"}, {"GITHUB_TOKEN": "test"}, {}):
