@@ -2133,6 +2133,22 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     state_lock = threading.Lock()  # guards items, report counters and every state write
     workers = max(1, min(int(workers), MAX_WORKERS))
 
+    def _queue_pending_delete(stale_id: str) -> None:
+        if not stale_id:
+            return
+        pending = state.setdefault("pending_deletes", [])
+        if stale_id not in pending:
+            pending.append(stale_id)
+
+    def _drop_pending_delete(stale_id: str) -> None:
+        pending = state.get("pending_deletes")
+        if isinstance(pending, list) and stale_id in pending:
+            pending.remove(stale_id)
+            if not pending:
+                state.pop("pending_deletes", None)
+
+    tried_pending_deletes: set[str] = set()
+
     def upload_one(c: Candidate, tmp: str) -> None:
         try:
             with state_lock:
@@ -2154,7 +2170,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 **c.meta,
             })
             p.unlink(missing_ok=True)
-            # Record the replacement before deleting old_id so a delete error never loses track of the live new copy.
+            # Record the replacement (and durably queue old_id for cleanup) before deleting old_id so a delete error
+            # never loses track of either the live new copy or the stale copy awaiting deletion.
             with state_lock:
                 entry = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
@@ -2165,12 +2182,19 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 if lsha:
                     entry["label_sha"] = lsha
                 items[c.key] = entry
+                if old_id and item_id and item_id != old_id:
+                    _queue_pending_delete(old_id)
                 report.uploaded += 1
                 save_state(state_path, state)
             # Always upload first and delete the old copy only after the replacement is live (same id = replaced in place).
             # If client.upload fails above, old_id and items[c.key] stay untouched so nothing disappears online.
             if old_id and item_id and item_id != old_id:
+                with state_lock:
+                    tried_pending_deletes.add(old_id)
                 client.delete(old_id)
+                with state_lock:
+                    _drop_pending_delete(old_id)
+                    save_state(state_path, state)
             if not item_id:
                 try:
                     found = client.find_id(c.key)
@@ -2179,9 +2203,15 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 if found:
                     with state_lock:
                         items[c.key]["item_id"] = found
+                        if old_id and found != old_id:
+                            _queue_pending_delete(old_id)
+                            tried_pending_deletes.add(old_id)
                         save_state(state_path, state)
                     if old_id and found != old_id:
                         client.delete(old_id)
+                        with state_lock:
+                            _drop_pending_delete(old_id)
+                            save_state(state_path, state)
         except RuntimeError:
             with state_lock:
                 report.upload_errors += 1
@@ -2200,6 +2230,23 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         deletes = [k for k in deletes if (items[k].get("root_id"), _document(items[k].get("origin"))) not in failed]
         for k in guarded + deletes:
             delete_key(k)
+        # Drain any old superseded item IDs left over from an earlier run whose delete failed after replacement upload.
+        pending = list(state.get("pending_deletes") or [])
+        if pending:
+            live_ids = {v.get("item_id") for v in items.values() if isinstance(v, dict) and v.get("item_id")}
+            for stale_id in pending:
+                if stale_id in tried_pending_deletes:
+                    continue
+                if not stale_id or stale_id in live_ids:
+                    _drop_pending_delete(stale_id)
+                    continue
+                try:
+                    client.delete(stale_id)
+                    _drop_pending_delete(stale_id)
+                    report.deleted += 1
+                except RuntimeError:
+                    report.upload_errors += 1
+                save_state(state_path, state)
     save_state(state_path, state)
 
 

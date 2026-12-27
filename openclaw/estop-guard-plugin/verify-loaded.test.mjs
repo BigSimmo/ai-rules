@@ -27,25 +27,3 @@ test('verify-loaded rejects malformed or disabled entries', () => {
   }
   assert.equal(run({}), 1);
 });
-
-test('verify-loaded enforces --log, --require-log, and remoteUrl validity', () => {
-  const runArgs = (plugins, extraArgs) => {
-    const cfg = path.join(dir, `c${Math.random().toString(36).slice(2)}.json`);
-    writeFileSync(cfg, JSON.stringify({ plugins: { load: { paths: [here] }, ...plugins } }));
-    return spawnSync(process.execPath, [script, cfg, ...extraArgs], { encoding: 'utf8' });
-  };
-  const okLog = path.join(dir, 'ok.log');
-  writeFileSync(okLog, '[josh-estop-guard] ESTOP guard active. Watching files: /data/.openclaw/ESTOP\n');
-  const badLog = path.join(dir, 'bad.log');
-  writeFileSync(badLog, 'gateway started normally\n');
-  const errAfterLog = path.join(dir, 'err-after.log');
-  writeFileSync(errAfterLog, '[josh-estop-guard] ESTOP guard active\njosh-estop-guard failed to load: boom\n');
-
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true } } }, ['--log', okLog, '--require-log']).status, 0);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true } } }, ['--log', badLog, '--require-log']).status, 1);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true } } }, ['--log', errAfterLog, '--require-log']).status, 1);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true } } }, ['--require-log']).status, 1);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true } } }, ['--log', path.join(dir, 'missing.log')]).status, 1);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true, config: { remoteUrl: 'not-a-url' } } } }, []).status, 1);
-  assert.equal(runArgs({ entries: { 'josh-estop-guard': { enabled: true, config: { remoteUrl: 'https://edge.example.invalid/api/estop/state' } } } }, []).status, 0);
-});

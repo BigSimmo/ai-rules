@@ -2136,6 +2136,8 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
 class ClusterBFixRegressionTests(unittest.TestCase):
     setUp = SyncTests.setUp
     tearDown = SyncTests.tearDown
+    write = SyncTests.write
+    run_sync = SyncTests.run_sync
 
     def test_sync_doc_03_no_filter_screen_uses_canonical_secrets_and_fails_closed(self):
         import base64
@@ -2241,6 +2243,53 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         src = (Path(__file__).parent / "diagnose_refused.py").read_text(encoding="utf-8")
         self.assertIn("lcs.in_page_order", src)
         self.assertIn("chunks_meta", src)
+
+    def test_sync_doc_09_failed_old_id_delete_persists_and_retries_next_run(self):
+        class FailDeleteClient(FakeClient):
+            def __init__(self, fail_deletes=0):
+                super().__init__()
+                self.fail_deletes = fail_deletes
+
+            def delete(self, item_id: str) -> None:
+                if self.fail_deletes:
+                    self.fail_deletes -= 1
+                    raise RuntimeError("cf delete failed")
+                super().delete(item_id)
+
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_id = state["items"][old_key]["item_id"]
+        self.assertTrue(old_id)
+
+        # Edit document: replacement uploads cleanly (new id), old_id delete fails -> must persist in pending_deletes.
+        p.write_text(CLEAN + " updated version", encoding="utf-8")
+        c1 = FailDeleteClient(fail_deletes=1)
+        c1.n = 10  # ensure replacement gets a distinct item_id
+        state, r1 = self.run_sync(state, apply=True, client=c1)
+        new_id = state["items"][old_key]["item_id"]
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(r1.uploaded, 1)
+        self.assertEqual(r1.upload_errors, 1)
+        self.assertEqual(c1.deletes, [])
+        self.assertEqual(state.get("pending_deletes"), [old_id])
+
+        # Next run with NO file changes: plan() has 0 uploads / 0 deletes, yet apply() drains pending_deletes.
+        c2 = FailDeleteClient(fail_deletes=0)
+        state, r2 = self.run_sync(state, apply=True, client=c2)
+        self.assertEqual(r2.uploaded, 0)
+        self.assertEqual(r2.upload_errors, 0)
+        self.assertEqual(r2.deleted, 1)
+        self.assertEqual(c2.deletes, [old_id])
+        self.assertNotIn("pending_deletes", state)
+
+        # Guard: if pending_deletes ever contains a currently live item_id, never delete it.
+        state["pending_deletes"] = [new_id]
+        c3 = FailDeleteClient(fail_deletes=0)
+        state, r3 = self.run_sync(state, apply=True, client=c3)
+        self.assertEqual(c3.deletes, [])
+        self.assertEqual(r3.deleted, 0)
+        self.assertNotIn("pending_deletes", state)
 
 
 if __name__ == "__main__":
