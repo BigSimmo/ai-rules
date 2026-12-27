@@ -40,19 +40,11 @@ export const HUB_ROUTES = {
 //  - paperclip: the stdio launcher picks up PAPERCLIP_RUN_ID / PAPERCLIP_API_KEY for Paperclip-launched runs;
 //    the hub worker always uses the static CLAUDE_CLI key, so per-run identity would be lost.
 
-// Claude Code expands ${VAR} from its own process env only (the stdio launcher also fell back to HKCU\Environment),
-// so crosswalk is switched only when the variable is present here in the expected shape. The value is never printed.
-export function crosswalkReady(env = process.env) {
-  return /^Bearer\s+\S{8,}/.test(String(env.CROSSWALK_AUTHORIZATION || ''));
-}
-
-export function targetsFor(hub = DEFAULT_HUB, env = process.env) {
+// Crosswalk was retired on 18 Dec 2026 (see README.md); targetsFor no longer switches it,
+// while restorableNames() still includes 'crosswalk' so --undo can restore historical backups.
+export function targetsFor(hub = DEFAULT_HUB) {
   const t = {};
   for (const [name, route] of Object.entries(HUB_ROUTES)) t[name] = { type: 'http', url: `${hub}${route}` };
-  // CROSSWALK_AUTHORIZATION already holds "Bearer ..."; only the literal ${...} reference is stored.
-  if (crosswalkReady(env)) {
-    t.crosswalk = { type: 'http', url: 'https://mcp.crosswalk.to', headers: { Authorization: '${CROSSWALK_AUTHORIZATION}' } };
-  }
   return t;
 }
 
@@ -119,7 +111,7 @@ export function applyPlan(config, plan, targets) {
 
 // Undo must not depend on the current shell's credentials: restore every server this script can ever switch.
 export function restorableNames(hub = DEFAULT_HUB) {
-  return [...new Set([...Object.keys(targetsFor(hub, {})), 'crosswalk'])];
+  return [...new Set([...Object.keys(targetsFor(hub)), 'crosswalk'])];
 }
 
 export function undoFromBackup(config, backup, names) {
@@ -159,7 +151,6 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
   const plan = planChanges(config, targets);
   for (const s of plan) log(`${s.action.padEnd(8)} ${s.name} -> ${s.url}`);
   const todo = plan.filter((s) => s.action === 'switch');
-  if (!targets.crosswalk) log('skip     crosswalk: CROSSWALK_AUTHORIZATION not set in this process env (kept as stdio)');
   if (!opts.apply) {
     log(`dry run: ${todo.length} entr${todo.length === 1 ? 'y' : 'ies'} would switch; re-run with --apply`);
     return 0;
