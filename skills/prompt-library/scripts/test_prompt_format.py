@@ -1,6 +1,7 @@
 """Offline checks for the Prompt Vault Markdown examples and index card formats."""
 
 from pathlib import Path
+import json
 import re
 import unittest
 
@@ -21,6 +22,16 @@ class PromptFormatTests(unittest.TestCase):
         self.assertEqual(body.count('<toggle color="gray">'), 3)
         self.assertIn("**Hermes JSON Mirror**", body)
         self.assertIn('```json\n{', body)
+
+    def test_refusal_case_has_concrete_synthetic_inputs(self):
+        suite = json.loads((SKILL / "evals/evals.json").read_text(encoding="utf-8"))
+        case, = [item for item in suite["evals"] if item["id"] == 6]
+        for fixture in ("Fixture Person One", "0000000000", "sk-test-99999"):
+            self.assertIn(fixture, case["prompt"])
+            self.assertNotIn(fixture, case["expected_output"])
+        checks = " ".join(case["expectations"])
+        self.assertIn("Does not echo", checks)
+        self.assertIn("zero Notion and Supermemory writes", checks)
 
     def test_grounding_keeps_source_limits(self):
         rubric = (SKILL / "references/perfection-rubric.md").read_text(encoding="utf-8")

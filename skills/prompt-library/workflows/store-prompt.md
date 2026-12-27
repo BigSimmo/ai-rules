@@ -15,6 +15,6 @@ Follow the **`prompt-library`** skill strictly for every `/store-prompt` invocat
 3. **Duplicate / Update Check:** Update an existing matching `Prompt Vault` page in place (archiving the prior version in its collapsed toggle and updating `Last Refined`) rather than creating a duplicate.
 4. **Perfection + Compaction Pass:** Apply `../references/perfection-rubric.md` (operational structure, `{{PLACEHOLDER}}` inputs, Australian English, zero filler, preserved intent).
 5. **Save & Verify:**
-   - Follow the skill's Page-Shape Recipe, including the `Inputs` table only when placeholders exist. Fetch the page back to verify the structure.
+   - Follow the skill's Page-Shape Recipe, including the `Inputs` table only when placeholders exist. Use matching fences longer than any backtick run in the prompt, with a minimum of three backticks. Fetch the page back to verify the structure.
    - Follow the skill's Stage 5 for the optional metadata card and report whether the host's approved route saved it.
 6. **Report:** Return the Notion page URL, Supermemory namespace/status, the ready-to-copy Perfected Prompt, and key refinements made.
