@@ -264,7 +264,8 @@ root = Path.cwd()
 run = subprocess.run
 
 def offline(cmd, *args, **kwargs):
-    if cmd == ['git', '-C', str(root), 'rev-list', '--count', 'HEAD..origin/main']:
+    if (cmd[:2] == ['git', '-C'] and cmd[3:] == ['rev-list', '--count', 'HEAD..origin/main']
+            and Path(cmd[2]).resolve() == root.resolve()):
         return run(cmd, *args, **kwargs)
     if Path(cmd[1]).name == 'sync.sh':
         bash = cmd[0] if Path(cmd[0]).is_file() else shutil.which('bash')
