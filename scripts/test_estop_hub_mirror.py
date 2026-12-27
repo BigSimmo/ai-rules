@@ -439,8 +439,26 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.target.lstat().st_mtime, before_mtime)
         self.assertEqual(self.receipt()["outcome"], "timeout")
 
+    def test_deadline_elapsed_during_validation_aborts_commit(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        now_clock = [0.0]
+        orig_last_stop = mirror.last_stop_ms
+        def slow_last_stop(target, now):
+            result = orig_last_stop(target, now)
+            now_clock[0] = mirror.ATTEMPT_DEADLINE_S
+            return result
+        with mock.patch.object(mirror, "last_stop_ms", side_effect=slow_last_stop):
+            self.assertEqual(mirror.run_attempt(
+                "https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                utcnow=lambda: LATER, clock=lambda: now_clock[0]), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+        self.assertEqual(self.receipt()["stage"], "validate")
+        self.assertIsNone(self.receipt()["cache_sha256"])
+
     def test_duration_ms_clamped_non_negative(self):
-        clock = mock.Mock(side_effect=[10.0, 9.0, 8.0])
+        clock = mock.Mock(side_effect=[10.0, 9.0, 8.0, 7.0])
         self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR,
                                             utcnow=lambda: NOW, clock=clock), 0)
         self.assertEqual(self.receipt()["duration_ms"], 0)

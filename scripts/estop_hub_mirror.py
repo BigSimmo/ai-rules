@@ -193,6 +193,8 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                 if clock() - start >= ATTEMPT_DEADLINE_S:
                     raise TimeoutError("attempt deadline elapsed")
                 cache = build_cache(body, now, last_stop_ms(target, now))
+                if clock() - start >= ATTEMPT_DEADLINE_S:
+                    raise TimeoutError("attempt deadline elapsed")
                 stage = "commit"
                 # Atomic replace; there is no retry on a lock/failure.
                 cache_sha256 = write_cache(target, cache)
