@@ -830,7 +830,7 @@ function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
     if (!stat.isFile() || stat.size > 2048) return false;
     const bytes = readFileSync(receiptPath);
     if (bytes.length > 2048) return false;
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     if (text.includes('\\')) return false; // all legitimate receipt fields are unescaped ASCII
     // Writer schema is flat and primitive; field inventory/count prevents duplicate/escaped-key ambiguity.
     const keys = [...text.matchAll(/"([a-z0-9_]+)"\s*:/g)].map(m => m[1]);
@@ -850,12 +850,14 @@ function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
 }
 
 function readHubCopy(file, evidence) {
+  let stat;
   try {
-    lstatSync(file); // a dangling link counts as present, and so as unreadable
+    stat = lstatSync(file); // a dangling link counts as present, and so as unreadable
   } catch (err) {
     if (err?.code === 'ENOENT') return undefined;
     throw err;
   }
+  if (!stat.isFile() || stat.size > 8192) throw new Error('hub copy must be a bounded regular file');
   const bytes = readFileSync(file);
   if (evidence) evidence.cache_sha256 = createHash('sha256').update(bytes).digest('hex');
   if (bytes.length > 8192) throw new Error('hub copy too large');
@@ -932,6 +934,12 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
 }
 
 function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), isUnattended = false, actionClass = 'ordinary', requireFreshMirroredEstop = false, warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+  if (requireFreshMirroredEstop === true && (
+    (edgeCachePath == null && estopPath != null && !String(estopPath).trim())
+    || (edgeCachePath != null && !String(edgeCachePath).trim())
+  )) {
+    return ESTOP_FRESHNESS_REASON;
+  }
   const { target, state, edgeCache } = estopStateCandidates({ estopPath, stateDir });
 
   let estopStat = null;

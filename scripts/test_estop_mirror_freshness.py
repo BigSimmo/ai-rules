@@ -122,6 +122,75 @@ class CandidateTests(unittest.TestCase):
                     self.assertEqual(verdicts,[expected]*4)
                     print(f"{name}: all four {verdicts[0]}")
 
+    def test_parity_and_non_regular_file_regressions(self):
+        fresh={"last_success_at":stamp(),"estop":None}
+        fresh_bytes=json.dumps(fresh).encode()
+        fresh_sha=hashlib.sha256(fresh_bytes).hexdigest()
+        valid_receipt=json.dumps({"started_at":stamp(-1000),"completed_at":stamp(),"duration_ms":1000,
+            "outcome":"success","stage":"committed","error_kind":None,"cache_sha256":fresh_sha}).encode()
+        env={**os.environ,"HARDSTOPS_STRICT":"0","ESTOP_EDGE_REQUIRED":"0"}
+        def check_all(stop):
+            py=hardstops.check_estop(stop,MS,require_fresh_mirrored_estop=True)["blocked"]
+            out=subprocess.run(["node","--input-type=module","-e",NODE,str(ROOT),str(stop),str(MS)],
+                capture_output=True,text=True,check=True,timeout=5,env=env)
+            return [py,*[r["blocked"] for r in json.loads(out.stdout)]]
+        with tempfile.TemporaryDirectory() as scratch:
+            base=pathlib.Path(scratch)
+            # BOM-prefixed .attempt.json must be rejected by all four readers.
+            d=base/"bom-receipt";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+            c.write_bytes(fresh_bytes);c.with_name(c.name+".attempt.json").write_bytes(b"\xef\xbb\xbf"+valid_receipt)
+            self.assertEqual(check_all(d/"ESTOP"),[True]*4)
+            # duration_ms: -0 must be rejected by all four readers.
+            d=base/"neg-zero";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+            c.write_bytes(fresh_bytes)
+            c.with_name(c.name+".attempt.json").write_bytes(valid_receipt.replace(b'"duration_ms": 1000',b'"duration_ms": -0'))
+            self.assertEqual(check_all(d/"ESTOP"),[True]*4)
+            # Whitespace-only estopPath must hold in all four readers even if CWD holds a fresh cache.
+            d=base/"ws-cwd";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+            c.write_bytes(fresh_bytes);c.with_name(c.name+".attempt.json").write_bytes(valid_receipt)
+            ws_py=subprocess.run([sys.executable,"-B","-c",
+                f"import sys;sys.path.insert(0,{str(ROOT)!r});import hardstops;"
+                f"print(hardstops.check_estop('   ',{MS},require_fresh_mirrored_estop=True)['blocked'])"],
+                capture_output=True,text=True,check=True,timeout=5,cwd=str(d),env=env)
+            ws_js=subprocess.run(["node","--input-type=module","-e",NODE,str(ROOT),"   ",str(MS)],
+                capture_output=True,text=True,check=True,timeout=5,cwd=str(d),env=env)
+            self.assertEqual([ws_py.stdout.strip()=="True",*[r["blocked"] for r in json.loads(ws_js.stdout)]],[True]*4)
+            # Empty estop_path with a fresh cache under HOME must still hold in evaluate_hardstops / evaluateHardstops.
+            d=base/"empty-eval";hc=d/"hermes/scripts/state/estop-edge-cache.json";hc.parent.mkdir(parents=True)
+            hc.write_bytes(fresh_bytes);hc.with_name(hc.name+".attempt.json").write_bytes(valid_receipt)
+            py_ev=hardstops.evaluate_hardstops(
+                {"toolName":"Write","toolInput":{"file_path":"synthetic.txt"}},
+                {"estop_path":"","now_ms":MS,"agent_pause_dir":d/"p","estop_alert_path":d/"a",
+                 "env":{"HOME":str(d),"USERPROFILE":str(d),"LOCALAPPDATA":str(d)},"require_fresh_mirrored_estop":True})
+            js_ev=subprocess.run(["node","--input-type=module","-e",
+                "const [root,d,now]=process.argv.slice(1);const {pathToFileURL}=await import('node:url');"
+                "const res=[];for(const f of ['hardstops.mjs','openclaw/estop-guard-plugin/hardstops.mjs']){"
+                "const m=await import(pathToFileURL(root+'/'+f).href);"
+                "res.push(m.evaluateHardstops({toolName:'Write',toolInput:{file_path:'synthetic.txt'}},"
+                "{estopPath:'',now:Number(now),agentPauseDir:d+'/p',estopAlertPath:d+'/a',"
+                "env:{HOME:d,USERPROFILE:d,LOCALAPPDATA:d},requireFreshMirroredEstop:true}));}"
+                "console.log(JSON.stringify(res));",str(ROOT),str(d),str(MS)],
+                capture_output=True,text=True,check=True,timeout=5,env=env)
+            self.assertEqual(py_ev["code"],"ESTOP_FRESHNESS_UNKNOWN")
+            self.assertFalse(py_ev["allowed"])
+            for r in json.loads(js_ev.stdout):
+                self.assertEqual(r["code"],"ESTOP_FRESHNESS_UNKNOWN")
+                self.assertFalse(r["allowed"])
+            # Symlinked cache file must be rejected under opt-in freshness.
+            if os.name!="nt":
+                d=base/"symlink-cache";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+                real=d/"real.json";real.write_bytes(fresh_bytes);c.symlink_to(real)
+                c.with_name(c.name+".attempt.json").write_bytes(valid_receipt)
+                self.assertEqual(check_all(d/"ESTOP"),[True]*4)
+            # FIFO at .attempt.json or cache must return promptly (blocked), never hang.
+            if hasattr(os,"mkfifo"):
+                d=base/"fifo-receipt";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+                c.write_bytes(fresh_bytes);os.mkfifo(c.with_name(c.name+".attempt.json"))
+                self.assertEqual(check_all(d/"ESTOP"),[True]*4)
+                d=base/"fifo-cache";c=d/"scripts/state/estop-edge-cache.json";c.parent.mkdir(parents=True)
+                os.mkfifo(c);c.with_name(c.name+".attempt.json").write_bytes(valid_receipt)
+                self.assertEqual(check_all(d/"ESTOP"),[True]*4)
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

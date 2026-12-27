@@ -1063,7 +1063,7 @@ function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
     if (!stat.isFile() || stat.size > 2048) return false;
     const bytes = readFileSync(receiptPath);
     if (bytes.length > 2048) return false;
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     if (text.includes('\\')) return false; // all legitimate receipt fields are unescaped ASCII
     // Writer schema is flat and primitive; field inventory/count prevents duplicate/escaped-key ambiguity.
     const keys = [...text.matchAll(/"([a-z0-9_]+)"\s*:/g)].map(m => m[1]);
@@ -1083,9 +1083,11 @@ function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
 }
 
 export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now(), requireFreshMirroredEstop = false } = {}) {
+  if (requireFreshMirroredEstop === true && (!estopPath || !String(estopPath).trim())) {
+    return { blocked: true, reason: ESTOP_FRESHNESS_REASON, freshnessHold: true };
+  }
   const local = checkEstopFile(estopPath, now);
-  if (local.blocked) return local;
-  if (!estopPath) return requireFreshMirroredEstop === true ? { blocked: true, reason: ESTOP_FRESHNESS_REASON, freshnessHold: true } : local;
+  if (local.blocked || !estopPath) return local;
   const mirrored = checkEstopMirror(path.join(path.dirname(String(estopPath)), 'scripts', 'state', 'estop-edge-cache.json'), now, requireFreshMirroredEstop === true);
   return mirrored.blocked ? mirrored : local;
 }
@@ -1119,12 +1121,14 @@ function checkEstopMirror(mirrorPath, now, required = false) {
  * The same function is in protect-ward-flow.mjs, and hardstops.py has the same rules: change all three together.
  */
 function readHubCopy(file, evidence) {
+  let stat;
   try {
-    lstatSync(file); // a dangling link counts as present, and so as unreadable
+    stat = lstatSync(file); // a dangling link counts as present, and so as unreadable
   } catch (err) {
     if (err?.code === 'ENOENT') return undefined;
     throw err;
   }
+  if (!stat.isFile() || stat.size > 8192) throw new Error('hub copy must be a bounded regular file');
   const bytes = readFileSync(file);
   if (evidence) evidence.cache_sha256 = createHash('sha256').update(bytes).digest('hex');
   if (bytes.length > 8192) throw new Error('hub copy too large');

@@ -26,6 +26,7 @@ import math
 import os
 import pathlib
 import re
+import stat
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -1256,17 +1257,21 @@ def _fresh_mirror_clear(mirror: pathlib.Path, cache: dict, cache_sha: str | None
             return False
         # Bounded, private sidecar; never return raw data. Duplicate keys rejected.
         receipt_path = mirror.with_name(mirror.name + ".attempt.json")
-        if receipt_path.is_symlink():
+        st = os.lstat(receipt_path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 2048:
             return False
         with receipt_path.open("rb") as fd:
             raw = fd.read(2049)
         if len(raw) > 2048 or b"\\" in raw:
             return False
+        text = raw.decode("utf-8")
+        if not re.search(r'"duration_ms"\s*:\s*(?:0|[1-9][0-9]*)\s*[,}]', text):
+            return False
         def unique(pairs):
             if len({k for k, _ in pairs}) != len(pairs):
                 raise ValueError("duplicate receipt key")
             return dict(pairs)
-        receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=_reject_constant)
+        receipt = json.loads(text, object_pairs_hook=unique, parse_constant=_reject_constant)
         if not isinstance(receipt, dict) or set(receipt) != {
             "started_at", "completed_at", "duration_ms", "outcome", "stage", "error_kind", "cache_sha256"
         }:
@@ -1343,10 +1348,13 @@ def _read_hub_copy(file: pathlib.Path, *, evidence: dict | None = None) -> dict 
     Returns the parsed copy, or None when there is no file. Raises on anything the writer would not produce.
     """
     try:
-        os.lstat(file)  # a dangling link counts as present, and so as unreadable
+        st = os.lstat(file)  # a dangling link counts as present, and so as unreadable
     except FileNotFoundError:
         return None
-    data = file.read_bytes()
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 8192:
+        raise ValueError("hub copy must be a bounded regular file")
+    with file.open("rb") as fd:
+        data = fd.read(8193)
     if evidence is not None:
         evidence["cache_sha256"] = hashlib.sha256(data).hexdigest()
     if len(data) > 8192:
@@ -1656,9 +1664,11 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "MALFORMED_REQUEST", "reason": "BLOCKED: hardstops received malformed request (fail-closed)."}
         cfg = opts if isinstance(opts, dict) else {}
         now = cfg.get("now_ms", _now_ms())
-        estop_file = cfg.get("estop_path") or default_estop_path(cfg.get("env"))
+        raw_estop = cfg.get("estop_path")
+        require_fresh = cfg.get("require_fresh_mirrored_estop") is True
+        estop_file = raw_estop if (raw_estop is not None and (raw_estop or require_fresh)) else default_estop_path(cfg.get("env"))
         # This opt-in is an adapter-owned configuration, never inferred from request/env.
-        estop = check_estop(estop_file, now_ms=now, require_fresh_mirrored_estop=cfg.get("require_fresh_mirrored_estop") is True)
+        estop = check_estop(estop_file, now_ms=now, require_fresh_mirrored_estop=require_fresh)
         if estop["blocked"]:
             # Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
             estop_corrupt_alert(estop["reason"], cfg.get("estop_alert_path") or pathlib.Path(estop_file).parent / "estop-alerts.log")
