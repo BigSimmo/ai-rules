@@ -261,7 +261,30 @@ def external(adir, name, now):
     return {'area': name, 'state': state, 'line': str(d.get('line', ''))[:160], 'source': str(d.get('source', 'areas/' + name + '.json')), 'updated_at': updated.isoformat(timespec='seconds')}
 
 
-def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None):
+def check_repo_lag(root=ROOT):
+    try:
+        p = subprocess.run(
+            ['git', '-C', str(root), 'rev-list', '--count', 'HEAD..origin/main'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding='utf-8', errors='replace', timeout=30,
+        )
+        if p.returncode != 0:
+            return None
+        return int(p.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def repo_lag(now, lag_fn=check_repo_lag):
+    behind = lag_fn()
+    if behind is None:
+        return area('repo_lag', 'amber', 'STALE_CHECKOUT check unavailable (git rev-list failed)', 'git rev-list HEAD..origin/main', now)
+    if behind > 0:
+        return area('repo_lag', 'amber', f'STALE_CHECKOUT: ai-rules HEAD is {behind} commit(s) behind origin/main (--fix suppressed)', 'git rev-list HEAD..origin/main', now)
+    return area('repo_lag', 'green', 'ai-rules HEAD matches or leads local origin/main', 'git rev-list HEAD..origin/main', now)
+
+
+def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None, lag_fn=check_repo_lag):
     live_clock = now is None
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
@@ -275,10 +298,12 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
             return fn()
         except Exception as exc:
             return area(name, 'red', f'check could not run: {type(exc).__name__}', 'alignment-check.py', now)
-    sk = safe('skills', lambda: skills(runner, fix, now))
-    rs = safe('rules_sync', lambda: rules_sync(runner, fix, now))
-    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
-             safe('rules_watch', lambda: rules_watch(runner, fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state)),
+    rl = safe('repo_lag', lambda: repo_lag(now, lag_fn))
+    effective_fix = fix and not (rl['state'] == 'amber' and 'STALE_CHECKOUT:' in rl['line'])
+    sk = safe('skills', lambda: skills(runner, effective_fix, now))
+    rs = safe('rules_sync', lambda: rules_sync(runner, effective_fix, now))
+    areas = [rl, rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
+             safe('rules_watch', lambda: rules_watch(runner, effective_fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state)),
              safe('rules_batch', lambda: rules_batch(runner, now))]
     # A writer may finish several minutes after the scan started. Keep the
     # existing clock-skew and expiry limits, measured when reading its report.

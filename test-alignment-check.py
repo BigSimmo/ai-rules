@@ -89,6 +89,16 @@ class Alignment(unittest.TestCase):
         self.assertEqual(cr['state'], 'amber')
         self.assertIn('-Send', cr['line'])
 
+    def test_repo_lag_warns_and_suppresses_fix(self):
+        self.all_external()
+        r_calls = runner(sync_check=1, sync_out='DIFFERS x')
+        r = al.aggregate(self.dir, fix=True, runner=r_calls, now=NOW, lag_fn=lambda: 5)
+        rl = self.area_of(r, 'repo_lag')
+        self.assertEqual(rl['state'], 'amber')
+        self.assertIn('STALE_CHECKOUT', rl['line'])
+        self.assertIn('5 commit(s)', rl['line'])
+        self.assertFalse(any('sync.sh' in ' '.join(map(str, c)) and '--check' not in c for c in r_calls.calls))
+
     def put(self, name, state='green', updated=NOW, line='ok'):
         (self.dir / 'areas').mkdir(parents=True, exist_ok=True)
         (self.dir / 'areas' / f'{name}.json').write_text(json.dumps({'state': state, 'line': line, 'updated_at': updated.isoformat(), 'source': 'test'}))
@@ -99,7 +109,7 @@ class Alignment(unittest.TestCase):
     def test_all_green(self):
         self.all_external()
         r = al.aggregate(self.dir, False, runner(), NOW)
-        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 11)
+        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 12)
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
         self.assertEqual(len((self.dir / 'alignment-history.jsonl').read_text().splitlines()), 1)
 
@@ -320,7 +330,7 @@ class Alignment(unittest.TestCase):
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
         h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
-        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'rules_watch', 'estate_copy', 'rules_batch', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'repo_lag', 'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'rules_watch', 'estate_copy', 'rules_batch', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
 
 
     def test_writers_run_in_order_and_a_failed_one_is_noted_not_green(self):
