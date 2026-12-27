@@ -5,14 +5,14 @@ Reference for every agent that uses the shared cloud browser (global rules §5, 
 one-time/2FA codes (except an agent-vault login's TOTP on a non-sensitive site, Josh 14 Dec 2026), SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
 payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
 
-Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com.
+Checked 27 Dec 2026 (AWST) against live account, docs.browser-use.com, and `STANDING-DECISIONS.md` (`#45`, 23 Dec 2026).
 
 ## Fixed facts (none of these are secrets)
 
 | Item | Value |
 | --- | --- |
 | Account / project | joshsimpson@outlook.com.au, "Default Project" `cac11730-a543-464a-b3e4-1584caf8b021` |
-| Shared profile | `josh-shared`, id `38acbc2e-fe4e-4e8a-8208-14789d43a39a` (other profiles `hermes-login` and `Personal Profile` are not for shared use) |
+| Shared profile | `josh-shared`, id `38acbc2e-fe4e-4e8a-8208-14789d43a39a` (plus `ephemeral-clean` `e2c444f5-c18e-4d94-9808-97246d0812fa` for untrusted public pages; no other shared profiles) |
 | API keys (names only) | `key` (PC), `Overview 06/12/26 22:00` (box), `Hermes Cloud 2026-12`, `openclaw-cloud`. Never print, copy or commit a key; refer to it by name. |
 | 1Password integration | Service account `Browser Use Cloud`, read-only. Reaches **Agent Browser Logins** `fgp4sytzn7gzj7ssc5q66wna4e` and **Agent API Keys** `7tagrg6hpcwf2ul6laiuv74egi`. Never `Personal`. |
 | API | `https://api.browser-use.com`, header `X-Browser-Use-API-Key` (no `Bearer`). Browsers: `POST /api/v4/browsers`; hosted agent runs: `POST /api/v4/runs`. |
@@ -97,8 +97,7 @@ If a client cannot set a required field, report what is missing. Do not start a 
 - Google accounts sign in through the profile's cookies, not through a stored password. The Google
   session in `josh-shared` is created once by Josh himself in the live view (handover), and every later
   browser on the profile starts signed in (docs: Profiles, Sticky identity).
-- Keep the same proxy country (default `us`) for Google work. A profile keeps its fingerprint and,
-  best effort, its exit IP per country; switching country or IP can make Google ask again.
+- Default proxy country is `au` (keep the same proxy country per profile for sticky Google sessions; changing country or IP can trigger re-login).
 - Expect these prompts and hand them to Josh: "Verify it's you" / 2-Step (Google app Yes, code or
   passkey), "Couldn't sign you in: this browser or app may not be secure", a new-device security alert
   email, and Google's account chooser or consent screen on third-party "Sign in with Google" buttons.
@@ -119,7 +118,7 @@ If a client cannot set a required field, report what is missing. Do not start a 
 | Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
 | Claude Desktop (PC) | `browser-use` MCP in `claude_desktop_config.json` (`bu_mcp_wrapper.py`, no key in the file; the wrapper reads the PC key file) | `key` | none | Same MCP instructions; no skill folder (desktop app) |
 | Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
-| Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
+| Antigravity (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` (Gemini CLI dropped 12 Dec 2026) |
 | Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
 | Copilot CLI (PC) | `browser-use` MCP in `~/.copilot/mcp-config.json` (`bu_mcp_wrapper.py`, no key in the file) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.copilot/skills/browser-use-cloud/SKILL.md` (added 14 Dec 2026) |
 | Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
@@ -131,13 +130,9 @@ If a client cannot set a required field, report what is missing. Do not start a 
 Every agent: pass `profileId` (`josh-shared` for signed-in work, `ephemeral-clean` for untrusted public pages) on every start (a CDP URL needs `profileId=` as a query
 parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.
 
-## Cloud agents and work sign-ins (Josh, 12 Dec 2026)
+## Personal logins & cloud agents (`#45`, Josh 23 Dec 2026; 12 Dec 2026)
 
-Cloud agents (Hermes Cloud, OpenClaw Cloud, Dot and any later one) use only `josh-shared` and
-`ephemeral-clean`. Neither profile ever holds a WA Health, clinical-system or other sensitive-site sign-in
-(§5 list), and no agent creates a new profile that does. This restates §5 ("Agent profiles never hold a ...
-WA Health session"; never send patient data or WA Health material to this service): no approval changes
-that for Browser Use Cloud. Agents never drive Josh's own Chrome or Edge (hard lines).
+Under `#45` (`docs/STANDING-DECISIONS.md`), Josh-authorised personal account sign-in and OAuth consent (including Google Drive) are allowed on Browser Use Cloud when Josh completes passwords, MFA, and consent through an owner-controlled flow (no personal Chrome/Edge/`:9222`, no banking, WA Health, webmail, or secrets in chat; stop browser after use). Cloud agents (Hermes Cloud, OpenClaw Cloud, Dot and any later one) use only `josh-shared` and `ephemeral-clean`. Neither profile ever holds a WA Health, clinical-system, or banking sign-in (§5 list), and no agent creates a new profile that does.
 
 ## End-to-end check, per agent
 

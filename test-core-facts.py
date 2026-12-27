@@ -25,6 +25,9 @@ class CoreFacts(unittest.TestCase):
     def test_no_secrets(self):
         self.assertIsNone(SECRET.search(FACTS.read_text('utf8')))
 
+    def test_unanswered_questions_default_keeps_hard_line_exception(self):
+        self.assertIn('Hard lines wait for Josh.', FACTS.read_text('utf8'))
+
     def test_seed_inserts_block_sync_can_read(self):
         import importlib.util, tempfile, sys
         sys.path.insert(0, str(ROOT))

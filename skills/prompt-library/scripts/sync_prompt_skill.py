@@ -21,13 +21,9 @@ SKILL_TARGETS = (
     Path(".claude/skills/prompt-library"),
     Path(".codex/skills/prompt-library"),
     Path(".agents/skills/prompt-library"),
-    Path(".config/opencode/skills/prompt-library"),
-    Path(".copilot/skills/prompt-library"),
     Path("AppData/Local/hermes/skills/josh-ops/prompt-library"),
     Path(".grok/skills/prompt-library"),
     Path("hermes-cloud-mirror/skills/josh-ops/prompt-library"),
-    Path(".trae/skills/prompt-library"),
-    Path(".commandcode/skills/prompt-library"),
 )
 
 WORKFLOW_SOURCE = Path("workflows/store-prompt.md")
@@ -36,8 +32,6 @@ WORKFLOW_TARGETS = (
     Path(".claude/commands/store-prompt.md"),
     Path(".codex/prompts/store-prompt.md"),
     Path(".grok/commands/store-prompt.md"),
-    Path(".config/opencode/command/store-prompt.md"),
-    Path(".config/opencode/commands/store-prompt.md"),
 )
 
 IGNORED_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
