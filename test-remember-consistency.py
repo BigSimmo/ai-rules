@@ -14,6 +14,23 @@ REMOVED = ["skills/remember-codex/SKILL.md", "skills/remember-hermes-openclaw/SK
 
 
 class RememberConsistency(unittest.TestCase):
+    def test_codex_upgrade_delivers_missing_invocation_policy(self):
+        from sync_delivery import run
+        contract = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))
+        policy = next(item for item in contract["skills"] if item["name"] == "remember-codex-openai-yaml")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "rules"
+            home = Path(temp) / "home"
+            target = home / policy["targets"][0]
+            target.parent.parent.mkdir(parents=True)
+            (target.parent.parent / "SKILL.md").write_text("Existing Remember skill\n", encoding="utf-8")
+            source = root / policy["source"]
+            source.parent.mkdir(parents=True)
+            source.write_bytes((ROOT / policy["source"]).read_bytes())
+            (root / "skills-contract.json").write_text(json.dumps({"version": 1, "skills": [policy]}), encoding="utf-8")
+            self.assertEqual(run(root, home, "skills"), 0)
+            self.assertIn(b"allow_implicit_invocation: false", target.read_bytes())
+
     def test_exactly_one_remember_source(self):
         text = (ROOT / SOURCE).read_text(encoding="utf-8")
         self.assertIn("[hosts.md](references/hosts.md)", text)
