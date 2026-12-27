@@ -23,6 +23,39 @@ class JournalTests(unittest.TestCase):
         self.home.mkdir()
         self.cfg = {"hermes_home": str(self.home), "watch": [], "state_dir": str(self.base)}
 
+    def test_large_same_size_edit_changes_signature(self):
+        file = self.home / "large.md"
+        file.write_bytes(b"x" * 5_000_001)
+        before = journal.file_sig(file)["h"]
+        with file.open("r+b") as stream:
+            stream.seek(-1, 2)
+            stream.write(b"y")
+        self.assertNotEqual(journal.file_sig(file)["h"], before)
+
+    def _watch_once(self, config):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            journal.run(SimpleNamespace(config=str(config), since=None, watch_once=True,
+                                        json=True, no_save=False, all=False))
+        return [e["what"] for e in json.loads(output.getvalue())["events"]]
+
+    def test_legacy_size_signature_migrates_without_false_edit(self):
+        large = self.home / "large.md"
+        large.write_bytes(b"x" * 5_000_001)
+        moved = self.home / "moved.md"
+        moved.write_bytes(b"x" * 5_000_001)
+        self.cfg["watch"] = ["large.md", "moved.md"]
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        index = self.base / "index.json"
+        index.write_text(json.dumps({
+            "large.md": {"h": "size:5000001", "m": large.stat().st_mtime},
+            "moved.md": {"h": "size:5000001", "m": moved.stat().st_mtime - 10},
+        }))
+        self.assertEqual(self._watch_once(config), ["modified: moved.md"])
+        self.assertFalse(json.loads(index.read_text())["large.md"]["h"].startswith("size:"))
+        self.assertEqual(self._watch_once(config), [])
+
     def test_watch_selection(self):
         for name in ["normal.md", ".env.example", "a/one.key", "vault/a.md",
                      "a/normal.md", "../outside.md"]:

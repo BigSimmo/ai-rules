@@ -22,7 +22,7 @@ A PR shows red checks, an alert reports a failed run, or Josh asks "why is CI fa
    - Tell the states apart: pending (`gh pr checks` exits 8), cancelled and skipped are not failures. Pending means wait and report, without endless polling.
    - Read only the failing job: `gh run view <run-id> -R <owner/repo> --job <job-id> --log-failed`, into a bounded, sanitized working file, never streamed raw into chat. Find the first real error, not the cascade after it.
    - No failed log (expired, no permission) or a check that is not GitHub Actions: say what is missing; give only a source-based hypothesis, clearly marked unconfirmed.
-4. Compare with the last green run on the base branch (`gh run list --branch <base>`) to see what changed.
+4. Compare with the last green run on the base branch for the same workflow (`gh run list -R <owner/repo> --workflow <workflow> --branch <base> --status success --limit 1 --json headSha,url,conclusion`). If there is no matching run, say the baseline is unavailable.
 5. Say whether the cause is the code change, a flaky test, a missing secret or setting, or an outside service. Say what you could not tell.
 
 ## Report (short)

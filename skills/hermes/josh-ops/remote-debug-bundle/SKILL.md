@@ -20,7 +20,7 @@ Josh reports something broken ("the PC bot is silent"), a watchdog alert fires, 
 2. **Logs:** read the recent log lines around the fault time (Perth time). Look for the first error, not the last.
 3. **Bundle:** make the debug bundle with `hermes dump > bundle-dump.txt` (local, no upload), in a local working folder. Redact it before it moves: `hermes dump` lists API keys as set or not set, but scan it for key-like strings anyway.
 4. **Pass it over the link:** move the bundle to the other machine over the held-open Tailscale SSH route (cloud to PC with `ssh pc`, PC to cloud with the peer link or `ask-cloud.ps1`). Leave it in a working folder, not in a repo.
-5. **Explain:** tell Josh in plain English what is wrong, the evidence (one or two log lines), and the fix options.
+5. **Explain:** tell Josh in plain English what is wrong, the evidence (one or two sanitized lines or a safe summary), and the fix options.
 
 ## Blocked on purpose
 - **`hermes debug share` is blocked.** Never run it.
@@ -31,7 +31,7 @@ Josh reports something broken ("the PC bot is silent"), a watchdog alert fires, 
 Only fixes on the allowed list in section 13 of the master plan (`C:\Users\joshs\AppData\Local\hermes\docs\hermes-master-plan.md`) may be applied. Anything else: describe it and ask Josh. Restarting the gateway is allowed; changing settings, rules or accounts is not without his yes.
 
 ## Safety
-- Check the bundle for secrets and tokens before it moves. If anything looks unredacted, stop and delete only your own temporary copy.
+- Check the bundle and any quoted log excerpts for patient information, secrets and tokens before sharing. Remove those details locally from the copy. If uncertain, withhold the material and report only a safe status. If anything looks unredacted, stop and delete only your own temporary copy.
 - Never print environment values or keys in chat.
 - Delete the temporary bundle copy when the fault is closed, and say so.
 

@@ -24,7 +24,7 @@ Give the smallest useful proof, once:
 - the file path of any artifact
 - what was not checked
 
-Prefer a short excerpt or a link over a full log. If the work has changed since the check, say the evidence is old and rerun a targeted check.
+Prefer a short excerpt or a link over a full log. If the work has changed since the check, say the evidence is old. Run a permitted local check only. For CI diagnosis, follow `ci-diagnose` and report the latest observed result without triggering another workflow.
 
 ## Never
 - Invent or tidy output to fit a template. No receipt means "not verified".

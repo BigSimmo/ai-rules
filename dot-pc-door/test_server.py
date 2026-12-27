@@ -75,6 +75,62 @@ class DoorTests(unittest.TestCase):
         self.assertIn("hello", res["content"][0]["text"])
         self.assertIn("exit code: 0", res["content"][0]["text"])
 
+    def test_timeout_is_not_success_and_never_waits_unbounded_for_inherited_pipes(self):
+        proc = mock.Mock(pid=4242)
+        proc.stdout.encoding = "utf-8"
+        timeout = server.subprocess.TimeoutExpired("synthetic", 1, output=b"partial output")
+        proc.communicate.side_effect = [timeout, timeout]
+        with mock.patch.object(server, "_proc_start_token", return_value="test"), \
+             mock.patch.object(server, "_kill_tree") as kill, \
+             mock.patch.object(server.subprocess, "Popen", return_value=proc) as launch, \
+             mock.patch.object(self.door, "audit") as audit:
+            res = self.call("run_command", {"command": "echo hello", "timeout_seconds": 1})
+        self.assertTrue(res["isError"])
+        self.assertIn("timed out after 1 s", res["content"][0]["text"])
+        self.assertIn("Check the outcome before retrying.\npartial output", res["content"][0]["text"])
+        self.assertEqual(launch.call_args.kwargs["stdin"], server.subprocess.DEVNULL)
+        self.assertEqual(launch.call_count, 1)
+        kill.assert_called_once_with(proc)
+        self.assertTrue(all(c.kwargs.get("timeout", 0) > 0 for c in proc.communicate.call_args_list))
+        self.assertNotIn(proc.pid, self.door._children)
+        self.assertEqual(audit.call_args.args, ("run_command", "timeout"))
+
+    def test_unconfirmed_stop_remains_tracked_until_exit(self):
+        proc = mock.Mock(pid=4243)
+        proc.poll.return_value = None
+        proc.communicate.side_effect = server.subprocess.TimeoutExpired("synthetic", 1)
+        with mock.patch.object(server, "_proc_start_token", return_value="token"), \
+             mock.patch.object(server, "_kill_tree"), \
+             mock.patch.object(server.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(server.CommandTimedOut):
+                self.door._run_now("echo hello", None, 1)
+            self.assertIn("4243", self.door._t_process_list({}))
+            with self.assertRaisesRegex(server.ToolError, "not confirmed"):
+                self.door._t_process_stop({"pid": proc.pid})
+            proc.poll.return_value = 1
+            self.assertNotIn("4243", self.door._t_process_list({}))
+
+    def test_startup_failures_log_categories_without_argument_values(self):
+        args = ["--state-dir", str(self.state), "--mode", "owner"]
+        log = self.state / "startup-error.log"
+        with mock.patch.object(server, "main", return_value=2):
+            self.assertEqual(server._run_logged(args), 2)
+        with mock.patch.object(server, "main", side_effect=SystemExit(2)):
+            with self.assertRaises(SystemExit):
+                server._run_logged(args + ["private-value"])
+        with mock.patch.object(server, "main", side_effect=ValueError("private-value")):
+            with self.assertRaises(ValueError):
+                server._run_logged(args)
+        text = log.read_text()
+        self.assertIn("configuration rejected", text)
+        self.assertIn("argument parsing failed", text)
+        self.assertIn("ValueError", text)
+        self.assertNotIn("private-value", text)
+        other = self.state / "other"
+        with mock.patch.object(server, "main", return_value=2):
+            server._run_logged(["--state-dir", str(other), "--state-dir", str(self.state)])
+        self.assertFalse((other / "startup-error.log").exists())
+
     def test_timeout_does_not_wait_forever_for_inherited_pipes(self):
         for held in (False, True):
             with self.subTest(held=held), mock.patch.object(server.subprocess, "Popen") as spawn, \
@@ -88,10 +144,13 @@ class DoorTests(unittest.TestCase):
                     expired("test", 5),
                     expired("test", 2, output=b"partial") if held else ("partial", "stderr"),
                 ]
-                self.assertEqual(self.door._run_now("test", None, 5), "timed out after 5 s\npartial")
+                with self.assertRaises(server.CommandTimedOut) as raised:
+                    self.door._run_now("test", None, 5)
+                self.assertEqual(str(raised.exception),
+                                 "timed out after 5 s. Check the outcome before retrying.\npartial")
                 self.assertEqual(proc.communicate.call_args_list, [mock.call(timeout=5), mock.call(timeout=2)])
                 kill.assert_called_once_with(proc)
-                audit.assert_called_once_with("run_command", "timeout", seconds=5)
+                audit.assert_not_called()  # call() records the timeout outcome once
                 self.assertNotIn(proc.pid, self.door._children)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows subprocess pipe readers")
@@ -115,9 +174,11 @@ class DoorTests(unittest.TestCase):
             with mock.patch.object(server.subprocess, "Popen", return_value=proc), \
                     mock.patch.object(server, "_proc_start_token", return_value=None), \
                     mock.patch.object(server, "_kill_tree"):
-                result = self.door._run_now("test", None, 1)
+                with self.assertRaises(server.CommandTimedOut) as raised:
+                    self.door._run_now("test", None, 1)
             self.assertFalse(handle.closed, "output read waited for the held pipe")
-            self.assertEqual(result, "timed out after 1 s\nalready captured\n")
+            self.assertEqual(str(raised.exception),
+                             "timed out after 1 s. Check the outcome before retrying.\nalready captured\n")
         finally:
             guard.cancel()
             guard.join()
