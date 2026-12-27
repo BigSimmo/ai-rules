@@ -346,7 +346,15 @@ function Restore-MissingGuardList([string]$gl) {
   }
   [void](Send-TripAlert 'RED' 'guards.json was missing.' 'Restored the approved guard list before scanning.' 'Investigate the removal.' -Key "$gl|missing-restored")
 }
-if (-not (Test-Path -LiteralPath $guardsFile)) { Restore-MissingGuardList ([IO.Path]::GetFullPath($guardsFile)) }
+if (-not (Test-Path -LiteralPath $guardsFile)) {
+  try {
+    Restore-MissingGuardList ([IO.Path]::GetFullPath($guardsFile))
+  } catch {
+    # Persist Send-TripAlert's cooldown fingerprint so blocked 15-minute runs do not re-alert every run.
+    if (-not $ReportOnly) { try { Save-JsonFile $stateFile $state } catch { Write-TripLog 'could not save alert cooldown state' } }
+    throw
+  }
+}
 
 # Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
 # edit (for example one that deletes entries, its own included) is restored first, then the list is read.
