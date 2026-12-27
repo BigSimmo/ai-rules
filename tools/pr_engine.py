@@ -121,6 +121,7 @@ TOKEN_REDACT_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})\b"
 )
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+REPO_SLUG_RE = re.compile(r"[A-Za-z0-9-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
 RUN_URL_RE = re.compile(r"/actions/runs/(\d+)(?:/jobs?/(\d+))?")
 CONFLICT_MARKER_LINE_RE = re.compile(r"^(<{7}(?:\s.*)?|={7}|>{7}(?:\s.*)?)$")
 
@@ -394,11 +395,7 @@ class GitHubClient:
                 try:
                     if for_pr is not None:
                         slug, number = for_pr
-                        if (
-                            not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", slug)
-                            or slug.endswith(("/.", "/.."))
-                            or number < 1
-                        ):
+                        if not REPO_SLUG_RE.fullmatch(slug) or number < 1:
                             raise PrEngineError("A valid OWNER/REPO and positive PR number are required.")
                         res = self._run_gh(["api", "-X", "GET", f"/repos/{slug}/pulls/{number}", "--jq", ".number"])
                         gh_ready = res.returncode == 0 and res.stdout.strip() == str(number)
@@ -580,6 +577,23 @@ class GitHubClient:
             email = f"{uid}+{login}@users.noreply.github.com" if uid is not None else f"{login}@users.noreply.github.com"
         self._user_cache = {"login": login, "id": uid, "name": name, "email": str(email)}
         return dict(self._user_cache)
+
+    def failed_job_log(self, owner: str, repo: str, run_id: int, job_id: int) -> str:
+        slug = f"{owner}/{repo}"
+        if not REPO_SLUG_RE.fullmatch(slug) or type(run_id) is not int or type(job_id) is not int:
+            raise PrEngineError("Invalid GitHub repository or job identifier.")
+        if self.mode == "gh":
+            # The CLI's job reader handles logs that the raw API refuses to print.
+            args = ["run", "view", str(run_id), "-R", slug, "--job", str(job_id), "--log-failed"]
+            try:
+                res = self._run_gh(args)
+            except (OSError, subprocess.TimeoutExpired):
+                raise PrEngineError(f"gh run view could not read job {job_id}.") from None
+            if res.returncode != 0:
+                message = clean_log_tail(self.redact(res.stderr or res.stdout))
+                raise PrEngineError(f"gh run view could not read job {job_id}: {message}")
+            return self.redact(res.stdout)
+        return self.rest("GET", f"/repos/{slug}/actions/jobs/{job_id}/logs", raw_text=True, timeout=30)
 
     def rerun_failed_jobs(self, owner: str, repo: str, run_id: int) -> dict[str, Any]:
         if self.mode == "gh":
@@ -979,9 +993,10 @@ def clean_log_tail(raw_log: str, *, max_lines: int = 80, max_chars: int = 4000) 
     if not raw_log:
         return ""
     stripped = ANSI_ESCAPE_RE.sub("", raw_log)
+    stripped = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", stripped)
     lines = [ln.rstrip() for ln in stripped.splitlines()]
-    # Remove GitHub Actions leading ISO timestamp if present.
-    ts_re = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
+    # The CLI may prefix the same ISO timestamp with tab-separated job and step names.
+    ts_re = re.compile(r"^(?:[^\t]+\t[^\t]+\t)?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?")
     norm_lines = [ts_re.sub("", ln) for ln in lines if ln.strip()]
     if not norm_lines:
         return ""
@@ -1482,12 +1497,7 @@ def _collect_failed_job_logs(
             log_tail = ""
             if job_id and len(failed_jobs) < max_jobs:
                 try:
-                    raw_log = client.rest(
-                        "GET",
-                        f"/repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
-                        raw_text=True,
-                        timeout=30,
-                    )
+                    raw_log = client.failed_job_log(owner, repo, run_id, job_id)
                     log_tail = clean_log_tail(raw_log)
                 except PrEngineError as exc:
                     log_tail = f"<log unavailable: {exc}>"

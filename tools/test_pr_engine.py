@@ -107,6 +107,9 @@ class FakeGitHubClient(pr_engine.GitHubClient):
             return {"login": "BigSimmo", "id": 123456, "name": "Josh", "email": None}
         raise AssertionError(f"Unhandled REST call: {method} {path}")
 
+    def failed_job_log(self, owner, repo, run_id, job_id):
+        return self.rest("GET", f"/repos/{owner}/{repo}/actions/jobs/{job_id}/logs", raw_text=True)
+
     def rerun_failed_jobs(self, owner: str, repo: str, run_id: int):
         self.rerun_calls.append((owner, repo, run_id))
         return {"run_id": run_id, "method": self._mode, "status": "requested"}
@@ -227,6 +230,22 @@ class AuthAndRedactionTests(unittest.TestCase):
         ident = client.get_user_identity()
         self.assertEqual(ident["email"], "42+BigSimmo@users.noreply.github.com")
         self.assertTrue(any(c[1:3] == ["auth", "status"] for c in calls))
+
+    def test_gh_failed_job_logs_use_the_exact_job_and_strip_terminal_controls(self):
+        secret = "redaction-test-token"
+        raw_log = f"job\tstep\t2026-12-27T01:00:00Z \x1b[31mError\x1b[0m\x07: {secret}\n"
+        runner = mock.Mock(return_value=pr_engine.ExecResult(0, raw_log, ""))
+        client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": secret}, runner=runner)
+
+        log = client.failed_job_log("BigSimmo", "ai-rules", 123, 45)
+        self.assertEqual(pr_engine.clean_log_tail(log), "Error: [REDACTED]")
+        runner.assert_called_once_with(
+            ["guarded-gh", "run", "view", "123", "-R", "BigSimmo/ai-rules", "--job", "45", "--log-failed"],
+            env={"GH_TOKEN": secret}, timeout=45, input_text=None,
+        )
+        with self.assertRaisesRegex(pr_engine.PrEngineError, "Invalid GitHub repository or job identifier"):
+            client.failed_job_log("BigSimmo", "ai-rules&unsafe", 123, 45)
+        self.assertEqual(runner.call_count, 1)
 
     def test_falls_back_to_env_file_https_and_never_leaks_token(self):
         secret = "ghp_" + "superSecretTokenValue99887766"
