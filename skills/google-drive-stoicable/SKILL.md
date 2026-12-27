@@ -10,7 +10,7 @@ metadata:
 
 # Google Drive (`josh@stoicable.com`) — Unified Saving & Routing
 
-Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised email attachments (WA Health ones only in their own folder, below), and clean setup backups. Follow the [Agent contract](../../AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
+Use `josh@stoicable.com` (2 TB) as the single canonical Google Drive for AI agent outputs, Colab notebooks/exports, cross-agent handoffs, organised email attachments (WA Health ones only in their own folder, below), and clean setup backups. Follow the [Agent contract](https://github.com/BigSimmo/ai-rules/blob/main/AGENT-CONTRACT.md#tools) for the save default and retention. Root map: `G:\My Drive\README-DRIVE-MAP.md` (`1puRnPesM4exi-r5YPsUk4M7FNLOg_aiR`).
 
 **"Save this":** when Josh says it about a file, page or answer, save it at once to the folder below that fits, check it is there, then tell him the folder and give the link (working rules §7). `AI-Agent-Storage` is shared with his second account: nothing private goes there.
 

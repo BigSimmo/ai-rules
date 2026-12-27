@@ -2,10 +2,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sources import render_sources, verify_draft
+from sources import _split_draft, _strip_sources_block, render_sources, verify_draft
 
 
 class CitationVerificationTests(unittest.TestCase):
+    def test_fenced_header_does_not_cut_off_prose(self):
+        for marker in ('```', '~~~~'):
+            draft = f"Intro.\n{marker}md\n## Sources\n{marker}\nClosing."
+            self.assertEqual(_strip_sources_block(draft), draft)
+            self.assertEqual(_split_draft(draft), ("Intro.\nClosing.", {}))
+
     def verify(self, prose, url="https://example.com/reference"):
         ledger = [{"id": 1, "url": url, "title": "Reference"}]
         with tempfile.TemporaryDirectory() as temp:

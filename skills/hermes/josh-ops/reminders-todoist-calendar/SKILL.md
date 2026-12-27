@@ -13,7 +13,7 @@ metadata:
 Agents may create reminders, but only after Josh confirms the exact wording and time. Todoist holds things to do; the calendar holds appointments and time blocks. Do not add a third scheduler or a second task ledger.
 
 ## Before first use
-The Todoist connector must be added and the calendar signed in by Josh. Until then, say "reminders are not set up yet" and stop. Do not use cron as a stand-in, and do not buy or upgrade anything.
+Check only the destination requested. Todoist needs its connector. The calendar needs Josh's sign-in. If the requested destination is unavailable, say which one and report its setup blocker. Keep any already configured destination available for its own requests. Do not substitute cron, buy or upgrade anything.
 
 ## Steps
 1. Work out the time from a tool (Australia/Perth unless Josh says otherwise). Never guess today's date.

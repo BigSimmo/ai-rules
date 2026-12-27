@@ -51,7 +51,7 @@ SCHEMA_VERSION = 1
 _CITE_RE = re.compile(r"\[(\d{1,4})\](?![(:])")
 _SOURCES_HEADER_RE = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?sources:?(?:\*\*)?\s*$", re.IGNORECASE)
 _SOURCE_LINE_RE = re.compile(r"^\s*\[(\d{1,4})\]\s*[-–:]?\s*(\S+)")
-_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+_FENCE_RE = re.compile(r"^\s*(?:`{3,}|~{3,})")
 # Explicit declaration that a claim comes from model knowledge, not a source.
 _UNVERIFIED_RE = re.compile(r"\[unverified\]", re.IGNORECASE)
 # Post-punctuation provenance markers belong to the preceding sentence.
@@ -336,6 +336,23 @@ def render_sources(
 # ---------------------------------------------------------------------------
 
 
+def _outside_fences(lines):
+    fence = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+        elif match := _FENCE_RE.match(line):
+            fence = match.group().strip()
+        else:
+            yield i, line
+
+
+def _sources_header(lines: list[str]) -> int:
+    return max((i for i, line in _outside_fences(lines) if _SOURCES_HEADER_RE.match(line)), default=-1)
+
+
 def _split_draft(text: str) -> tuple[str, dict[int, str]]:
     """Split a draft into (prose, sources_block_map).
 
@@ -344,10 +361,7 @@ def _split_draft(text: str) -> tuple[str, dict[int, str]]:
     Fenced code blocks are dropped from prose.
     """
     lines = text.splitlines()
-    header_idx = -1
-    for i, line in enumerate(lines):
-        if _SOURCES_HEADER_RE.match(line):
-            header_idx = i
+    header_idx = _sources_header(lines)
     listed: dict[int, str] = {}
     if header_idx >= 0:
         for line in lines[header_idx + 1:]:
@@ -360,14 +374,7 @@ def _split_draft(text: str) -> tuple[str, dict[int, str]]:
         body_lines = lines[:header_idx]
     else:
         body_lines = lines
-    prose: list[str] = []
-    in_fence = False
-    for line in body_lines:
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
-            prose.append(line)
+    prose = [line for _, line in _outside_fences(body_lines)]
     return "\n".join(prose), listed
 
 
@@ -379,10 +386,7 @@ def _strip_sources_block(text: str) -> str:
     idempotent instead of stacking duplicate blocks.
     """
     lines = text.splitlines()
-    header_idx = -1
-    for i, line in enumerate(lines):
-        if _SOURCES_HEADER_RE.match(line):
-            header_idx = i
+    header_idx = _sources_header(lines)
     if header_idx < 0:
         return text
     return "\n".join(lines[:header_idx])

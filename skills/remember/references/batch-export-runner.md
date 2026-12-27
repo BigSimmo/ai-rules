@@ -11,6 +11,7 @@ Use for a supplied document over 15 KB or eight pages, an export, or a thread wi
 - **Google Docs / Drive:** **Always** run `gdocs readonly list-tabs DOC_ID` first and read **every** tab via `gdocs readonly read DOC_ID --tab TAB_ID` (prevents silent Tab-1 truncation). For Drive files, run `gdrive readonly export FILE_ID <scratch_out> --format md` (positional output path).
 - **Notion pages:** `notion-fetch` or `ntn pages get <page-id>`, inspecting child and linked blocks.
 - **`.md` / `.txt` / `.json` / `.jsonl`:** Continue beyond `read_file`'s 800-line or 46 KB limit in chunks bounded by headings or records. Continue past malformed JSONL rows and report gaps.
+- **Chat exports:** Identify the format before splitting records. A standard ChatGPT `conversations.json` export is one JSON array. Parse the array and process its entries as conversations, including when the array is formatted across lines. Use per-line parsing and malformed-row recovery only for JSONL.
 - **Images / screenshots:** Read inline with vision and extract useful takeaways, diagrams or settings. Keep raw OCR output out of memory.
 
 ## 2. Tier M & Tier L Deterministic Chunking & Map-Reduce

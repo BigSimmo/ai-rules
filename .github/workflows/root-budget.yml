@@ -21,6 +21,10 @@ jobs:
           python -B check-guard-dependencies.py
           python -B test-guard-dependencies.py
       - run: python check-root-budget.py
+      - name: Budget sizing, doc-map and citation fence tests (F046-F048)
+        run: |
+          python -B test-budget-doc-map.py
+          (cd skills/grounded-citations/scripts && python -B -m unittest -q test_sources)
       - name: Permissions matrix audit (CI-safe)
         run: python -B audit-permissions.py --matrix-only --check --json
       - name: Unified rule ledger check
