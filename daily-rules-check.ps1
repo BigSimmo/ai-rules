@@ -452,15 +452,17 @@ Complete-DailyRulesPhase $dailyRulesPhase
 # END daily rules phase timing
 
 # Refresh RULES-LEDGER.md rollout summary (R13-rules, non-fatal housekeeping).
-try {
-  $rolloutTmp = Join-Path $env:TEMP "rules-rollout-$PID.json"
-  & python -B "$dir/rules-rollout.py" --root "$dir" > $rolloutTmp 2>$null
-  if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $rolloutTmp)) {
-    & python -B "$dir/rule_ledger.py" render --rollout-json $rolloutTmp 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { $housekeeping += 'RULES-LEDGER.md rollout refresh failed' }
-  }
-  Remove-Item -LiteralPath $rolloutTmp -Force -ErrorAction SilentlyContinue
-} catch { }
+if (-not $CheckOnly) {
+  try {
+    $rolloutTmp = Join-Path $env:TEMP "rules-rollout-$PID.json"
+    & python -B "$dir/rules-rollout.py" --root "$dir" > $rolloutTmp 2>$null
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $rolloutTmp)) {
+      & python -B "$dir/rule_ledger.py" render --rollout-json $rolloutTmp 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { $housekeeping += 'RULES-LEDGER.md rollout refresh failed' }
+    }
+    Remove-Item -LiteralPath $rolloutTmp -Force -ErrorAction SilentlyContinue
+  } catch { }
+}
 
 # BEGIN daily rules phase timing
 $dailyRulesPhase = Start-DailyRulesPhase 'report'
