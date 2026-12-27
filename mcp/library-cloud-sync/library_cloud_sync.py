@@ -2069,13 +2069,39 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     report.to_upload = len(uploads)
     report.tokens_to_upload = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN) + 1 if uploads else 0
 
+    def _queue_pending_delete(stale_id: str) -> None:
+        if not stale_id:
+            return
+        pending = state.setdefault("pending_deletes", [])
+        if stale_id not in pending:
+            pending.append(stale_id)
+
+    def _drop_pending_delete(stale_id: str) -> None:
+        pending = state.get("pending_deletes")
+        if isinstance(pending, list) and stale_id in pending:
+            pending.remove(stale_id)
+            if not pending:
+                state.pop("pending_deletes", None)
+
+    tried_pending_deletes: set[str] = set()
+    tried_pending_replacements: set[str] = set()
+
     def delete_key(k: str) -> None:
         try:
-            item_id = items[k].get("item_id") or client.find_id(k)
+            entry = items[k]
+            pending_old = entry.get("pending_old_id") or ""
+            item_id = entry.get("item_id") or client.find_id(k)
+            if pending_old and pending_old != item_id:
+                _queue_pending_delete(pending_old)
+                save_state(state_path, state)
             if item_id:
                 client.delete(item_id)
             items.pop(k, None)
             report.deleted += 1
+            if pending_old and pending_old != item_id:
+                tried_pending_deletes.add(pending_old)
+                client.delete(pending_old)
+                _drop_pending_delete(pending_old)
         except RuntimeError:
             report.upload_errors += 1
         save_state(state_path, state)
@@ -2132,23 +2158,6 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                          f"--monthly-token-cap {monthly_cap:,}; nothing sent")
     state_lock = threading.Lock()  # guards items, report counters and every state write
     workers = max(1, min(int(workers), MAX_WORKERS))
-
-    def _queue_pending_delete(stale_id: str) -> None:
-        if not stale_id:
-            return
-        pending = state.setdefault("pending_deletes", [])
-        if stale_id not in pending:
-            pending.append(stale_id)
-
-    def _drop_pending_delete(stale_id: str) -> None:
-        pending = state.get("pending_deletes")
-        if isinstance(pending, list) and stale_id in pending:
-            pending.remove(stale_id)
-            if not pending:
-                state.pop("pending_deletes", None)
-
-    tried_pending_deletes: set[str] = set()
-    tried_pending_replacements: set[str] = set()
 
     def upload_one(c: Candidate, tmp: str) -> None:
         try:

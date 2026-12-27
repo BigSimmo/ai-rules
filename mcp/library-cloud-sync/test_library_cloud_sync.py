@@ -2333,6 +2333,26 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertNotIn("pending_old_id", state["items"][old_key])
         self.assertNotIn("pending_deletes", state)
 
+        # Refusal path: if an unresolved replacement subsequently fails screening, delete_key must also delete old_id
+        # (or retain it in pending_deletes if deleting old_id fails).
+        p2 = self.write("b.md", CLEAN)
+        st2, _ = self.run_sync(apply=True)
+        b_key = [k for k in st2["items"] if "b.md" in st2["items"][k]["origin"]][0]
+        b_old_id = st2["items"][b_key]["item_id"]
+        p2.write_text(CLEAN + " v2", encoding="utf-8")
+        st2, r_u = self.run_sync(st2, apply=True, client=EmptyIdClient(fail_find=True))
+        self.assertEqual(r_u.upload_errors, 1)
+        self.assertEqual(st2["items"][b_key].get("pending_old_id"), b_old_id)
+        # Now make b.md fail screening (synthetic secret token) -> immediate refused_keys delete must remove BOTH IDs.
+        p2.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "Z" * 24]) + "\n", encoding="utf-8")
+        c_refuse = EmptyIdClient(found_id="id-b-new")
+        st2, r_ref = self.run_sync(st2, apply=True, client=c_refuse)
+        self.assertEqual(r_ref.upload_errors, 0)
+        self.assertNotIn(b_key, st2["items"])
+        self.assertIn("id-b-new", c_refuse.deletes)
+        self.assertIn(b_old_id, c_refuse.deletes)
+        self.assertNotIn("pending_deletes", st2)
+
 
 if __name__ == "__main__":
     unittest.main()
