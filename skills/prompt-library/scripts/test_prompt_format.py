@@ -26,7 +26,7 @@ class PromptFormatTests(unittest.TestCase):
     def test_refusal_case_has_concrete_synthetic_inputs(self):
         suite = json.loads((SKILL / "evals/evals.json").read_text(encoding="utf-8"))
         case, = [item for item in suite["evals"] if item["id"] == 6]
-        for fixture in ("Fixture Person One", "0000000000", "sk-test-99999"):
+        for fixture in ("FIXTURE_NAME_QZ", "FIXTURE_ID_X9", "FIXTURE_KEY_Z8"):
             self.assertIn(fixture, case["prompt"])
             self.assertNotIn(fixture, case["expected_output"])
         checks = " ".join(case["expectations"])
