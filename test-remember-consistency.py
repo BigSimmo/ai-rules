@@ -87,7 +87,10 @@ class RememberConsistency(unittest.TestCase):
         self.assertIn("Carry the count through handovers", text)
         self.assertIn("report the unresolved stage without polling", text)
         self.assertNotIn("These are per-turn limits", text)
-        self.assertIn("Batch up to ten writes per turn", text)
+        self.assertNotIn("ten writes per turn", text.lower())
+        self.assertIn("batches of up to ten writes", text)
+        self.assertIn("Continue with the next batch in the same turn", text)
+        self.assertIn("Explicit `/remember` has no count cap", text)
 
     def test_current_host_routes_and_verification(self):
         for entry in [*VARIANTS, "skills/archive/SKILL.md"]:
