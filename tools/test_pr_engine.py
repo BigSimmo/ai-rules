@@ -155,6 +155,24 @@ class AuthAndRedactionTests(unittest.TestCase):
                 self.assertEqual(runner.call_count, 1)
                 http_requester.assert_not_called()
 
+    def test_diagnose_probes_even_with_a_token_or_cached_backend(self):
+        for environment in ({"GH_TOKEN": "test"}, {"GITHUB_TOKEN": "test"}, {}):
+            with self.subTest(environment=environment):
+                runner = mock.Mock(side_effect=[pr_engine.ExecResult(1, "", "denied"), pr_engine.ExecResult(1, "", "denied")])
+                client = pr_engine.GitHubClient(gh_bin="guarded-gh", env=environment, runner=runner)
+                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 42))
+                if environment:
+                    self.assertEqual(client.mode, "gh")
+                else:
+                    client._mode = "gh"
+                with self.assertRaisesRegex(pr_engine.PrEngineError, "could not verify read access"):
+                    client.resolve_mode(for_pr=("BigSimmo/ai-rules", 43))
+                self.assertEqual(
+                    [call.args[0][4] for call in runner.call_args_list],
+                    ["/repos/BigSimmo/ai-rules/pulls/42", "/repos/BigSimmo/ai-rules/pulls/43"],
+                )
+
     def test_diagnose_queries_pass_typed_variables_inline_to_the_guard(self):
         runner = mock.Mock(return_value=pr_engine.ExecResult(0, '{"data": {}}', ""))
         client = pr_engine.GitHubClient(gh_bin="guarded-gh", env={"GH_TOKEN": "test"}, runner=runner)

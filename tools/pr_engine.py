@@ -382,11 +382,11 @@ class GitHubClient:
 
     def resolve_mode(self, *, for_pr: tuple[str, int] | None = None) -> str:
         with self._mode_lock:
-            if self._mode is not None:
+            if self._mode is not None and (for_pr is None or not self._gh_bin):
                 return self._mode
 
             if self._gh_bin:
-                if self._env.get("GH_TOKEN") or self._env.get("GITHUB_TOKEN"):
+                if for_pr is None and (self._env.get("GH_TOKEN") or self._env.get("GITHUB_TOKEN")):
                     self._mode = "gh"
                     return self._mode
                 try:
