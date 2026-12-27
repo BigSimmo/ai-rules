@@ -576,6 +576,10 @@ class ToolError(Exception):
     pass
 
 
+class CommandTimedOut(ToolError):
+    """The process was started. Its side effects may already have occurred."""
+
+
 def _proc_start_token(pid: int) -> str | None:
     """A value that changes if the pid is reused: the process start time. None when it cannot be read."""
     try:
@@ -1047,6 +1051,9 @@ class Door:
             text = self.clean(handler(args))
             outcome = "ok"
             return text
+        except CommandTimedOut:
+            outcome = "timeout"
+            raise
         finally:
             self._ctx.principal = None
             self.audit(name if name in TOOL_DEFS else "unknown", outcome, agent=agent, profile=profile,
@@ -1096,7 +1103,10 @@ class Door:
         started = time.monotonic()
         popen_kw = {"start_new_session": True} if os.name == "posix" else {}
         try:
-            proc = subprocess.Popen(self.shell + [command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, **popen_kw)
+            proc = subprocess.Popen(
+                self.shell + [command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, cwd=cwd, **popen_kw,
+            )
         except OSError as exc:
             raise ToolError(f"cannot start command: {exc.strerror or exc}") from None
         with self._lock:
@@ -1106,9 +1116,14 @@ class Door:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_tree(proc)
-                stdout, stderr = proc.communicate()
-                self.audit("run_command", "timeout", seconds=timeout)
-                return f"timed out after {timeout} s\n{stdout or ''}"
+                # A descendant can retain the pipe handles even after the shell exits.
+                try:
+                    proc.communicate(timeout=2)
+                except (subprocess.TimeoutExpired, UnicodeError, OSError):
+                    pass
+                raise CommandTimedOut(
+                    f"timed out after {timeout} s. Check the outcome before retrying."
+                ) from None
         finally:
             with self._lock:
                 self._children.pop(proc.pid, None)

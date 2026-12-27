@@ -63,6 +63,25 @@ class DoorTests(unittest.TestCase):
         self.assertIn("hello", res["content"][0]["text"])
         self.assertIn("exit code: 0", res["content"][0]["text"])
 
+    def test_timeout_is_not_success_and_never_waits_unbounded_for_inherited_pipes(self):
+        proc = mock.Mock(pid=4242)
+        timeout = server.subprocess.TimeoutExpired("synthetic", 1, output=b"private partial output")
+        proc.communicate.side_effect = [timeout, timeout]
+        with mock.patch.object(server, "_proc_start_token", return_value="test"), \
+             mock.patch.object(server, "_kill_tree") as kill, \
+             mock.patch.object(server.subprocess, "Popen", return_value=proc) as launch, \
+             mock.patch.object(self.door, "audit") as audit:
+            res = self.call("run_command", {"command": "echo hello", "timeout_seconds": 1})
+        self.assertTrue(res["isError"])
+        self.assertIn("timed out after 1 s", res["content"][0]["text"])
+        self.assertNotIn("private partial output", str(res))
+        self.assertEqual(launch.call_args.kwargs["stdin"], server.subprocess.DEVNULL)
+        self.assertEqual(launch.call_count, 1)
+        kill.assert_called_once_with(proc)
+        self.assertTrue(all(c.kwargs.get("timeout", 0) > 0 for c in proc.communicate.call_args_list))
+        self.assertNotIn(proc.pid, self.door._children)
+        self.assertEqual(audit.call_args.args, ("run_command", "timeout"))
+
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})
         self.assertTrue(res["isError"])
