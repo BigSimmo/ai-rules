@@ -62,14 +62,22 @@ def die(msg, code=1):
     sys.exit(code)
 
 
+def backup_tags(block_name=DEFAULT_BLOCK_NAME, legacy=False):
+    if legacy:
+        return 'ai-rules-bak.legacy', 'ai-rules-pre-undo.legacy'
+    if block_name == DEFAULT_BLOCK_NAME:
+        return 'ai-rules-bak', 'ai-rules-pre-undo'
+    return f'ai-rules-bak.{block_name}', f'ai-rules-pre-undo.{block_name}'
+
+
 def numbered(real, tag):
     d, base = os.path.split(real)
     pat = re.compile(re.escape(base) + r'\.' + re.escape(tag) + r'-(\d{10})$')
     return sorted((int(m.group(1)), os.path.join(d, n)) for n in os.listdir(d) if (m := pat.match(n)))
 
 
-def backups(real):
-    return numbered(real, 'ai-rules-bak')
+def backups(real, tag='ai-rules-bak'):
+    return numbered(real, tag)
 
 
 def next_name(real, tag):
@@ -185,6 +193,7 @@ def main():
         sys.exit(64 if e.code else 0)
     global BEGIN, END, BEGIN_RE, END_RE
     BEGIN, END, BEGIN_RE, END_RE = make_markers(a.block_name, legacy=a.legacy_markers)
+    bak_tag, pre_undo_tag = backup_tags(a.block_name, legacy=a.legacy_markers)
     if os.path.islink(a.soul):
         die(f'{a.soul} is a symlink; refusing (point --soul at the real file)')
     if not os.path.isfile(a.soul):
@@ -193,7 +202,7 @@ def main():
     st = os.stat(real)
 
     if a.undo:
-        found = backups(real)
+        found = backups(real, bak_tag)
         if not found:
             die('no backup to restore', 66)
         _, newest = found[-1]
@@ -207,10 +216,10 @@ def main():
                   f'and delete that backup (dry run, nothing written)')
             return
         if new != current:
-            keep = next_name(real, 'ai-rules-pre-undo')
+            keep = next_name(real, pre_undo_tag)
             write_atomic(keep, current, st)
             write_atomic(real, new, st)
-            prune(real, 'ai-rules-pre-undo')
+            prune(real, pre_undo_tag)
             note = f'; previous file kept as {os.path.basename(keep)}'
         else:
             note = '; the block already matched, nothing written'
@@ -239,10 +248,10 @@ def main():
     if a.dry_run:
         print(f'would change {real}: {len(data)} -> {len(new)} bytes, only the managed block (dry run, nothing written)')
         return
-    bak = next_name(real, 'ai-rules-bak')
+    bak = next_name(real, bak_tag)
     write_atomic(bak, data, st)
     write_atomic(real, new, st)
-    prune(real, 'ai-rules-bak')
+    prune(real, bak_tag)
     print(f'updated managed block in {real}; backup {os.path.basename(bak)}; undo: --undo')
 
 

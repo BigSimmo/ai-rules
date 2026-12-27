@@ -231,6 +231,35 @@ class SoulTests(unittest.TestCase):
         self.soul.write_text(f'{BEGIN}\nold\n{END}\n')
         self.assertEqual(self.apply().returncode, 1)
 
+    def test_multiple_blocks_keep_independent_undo_histories(self):
+        custom_b, custom_e = '<!-- BEGIN:core-facts -->', '<!-- END:core-facts -->'
+        self.soul.write_text(
+            f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{custom_b}\nfacts v0\n{custom_e}\n'
+        )
+        self.src.write_text('core v1\n')
+        self.assertEqual(self.apply().returncode, 0)
+        self.src.write_text('facts v1\n')
+        self.assertEqual(self.apply('--block-name', 'core-facts').returncode, 0)
+        text = self.soul.read_text()
+        self.assertIn(f'{BEGIN}\ncore v1\n{END}', text)
+        self.assertIn(f'{custom_b}\nfacts v1\n{custom_e}', text)
+
+        # Undoing default core block must restore core v0 without consuming core-facts's backup or reverting core-facts.
+        r1 = self.run_py('--soul', str(self.soul), '--undo')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{BEGIN}\ncore v0\n{END}', text)
+        self.assertIn(f'{custom_b}\nfacts v1\n{custom_e}', text)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.core-facts-*'))), 1)
+
+        # Undoing core-facts next must still restore facts v0 cleanly.
+        r2 = self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core-facts')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{BEGIN}\ncore v0\n{END}', text)
+        self.assertIn(f'{custom_b}\nfacts v0\n{custom_e}', text)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core-facts').returncode, 66)
+
 
 if __name__ == '__main__':
     unittest.main()
