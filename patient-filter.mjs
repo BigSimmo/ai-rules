@@ -870,6 +870,8 @@ const PP_WORD_CHAR_RUN_RE = /[a-zA-Z'’-]+/g;
 const PP_NOT_ID_AT_RE = new RegExp(PP_NOT_ID, 'y');
 const PP_DOB_TAIL_RE = new RegExp(`(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'y');
 function capWordBeforeDobSpans(text) {
+  // Every DOB tail starts with one of these two spellings.
+  if (!/dob|D\.O\.B/i.test(text)) return [];
   const spans = [];
   const runRe = PP_WORD_CHAR_RUN_RE;
   runRe.lastIndex = 0;
@@ -975,15 +977,16 @@ function paperclipViews(text, knownOnly = false) {
   const spaced = joined
     ? text.replace(/_|(?<=[A-Za-z])-(?=[A-Za-z])/g, (ch, at) => (ch === '-' && hyphens.has(at) ? ch : ' '))
     : text;
+  let stripped;
   if (PAPERCLIP_ZERO_WIDTH_RE.test(text)) {
-    const chars = [];
-    const map = [];
+    const map = new Uint32Array(spaced.length);
+    let kept = 0;
     for (let i = 0; i < spaced.length; i += 1) {
       if (spaced.charCodeAt(i) >= 0x200b && PAPERCLIP_ZERO_WIDTH_RE.test(spaced[i])) continue;
-      chars.push(spaced[i]);
-      map.push(i);
+      map[kept++] = i;
     }
-    views.push({ text: chars.join(''), map });
+    stripped = { text: spaced.replace(new RegExp(PAPERCLIP_ZERO_WIDTH_RE.source, 'g'), ''), map: map.subarray(0, kept) };
+    views.push(stripped);
   } else if (spaced !== text) {
     views.push({ text: spaced, map: null });
   }
@@ -993,7 +996,11 @@ function paperclipViews(text, knownOnly = false) {
   }
   const web = knownOnly ? null : webTextView(text);
   if (web) views.push(web);
-  const hidden = knownOnly ? null : hiddenTextView(text);
+  // When both stripping rules are identical, share the map but keep both
+  // views. The decoded flag still controls how dose spans are projected.
+  const hidden = knownOnly ? null :
+    stripped && spaced === text && !/[\0\u00ad]/.test(text) && !webTextView(stripped.text)
+      ? { ...stripped, decoded: true } : hiddenTextView(text);
   if (hidden) views.push(hidden);
   if (!knownOnly && views.some((view) => ACCENT_RE.test(view.text))) pushAll(views, views.map(plainLetterView));
   return views;
@@ -1306,7 +1313,14 @@ function withoutMedicines(text, spans) {
       out.push([start, end, done]);
       continue;
     }
-    const words = [...text.slice(start, end).matchAll(/[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g)];
+    const part = text.slice(start, end);
+    // Medicine names, units and routes all require consecutive letters.
+    // Avoid materialising tens of thousands of isolated initials.
+    if (!/[A-Za-z\u00c0-\u024f]{2}/.test(part)) {
+      out.push([start, end]);
+      continue;
+    }
+    const words = [...part.matchAll(/[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'’]*/g)];
     const medicine = medicineFlags(text, start, words);
     if (!medicine.includes(true)) {
       out.push([start, end]);
@@ -1759,7 +1773,12 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec, sourc
   const siblingGroups = [];
   collectStrings(value, leaves, siblingGroups, new Set(), 0);
 
+  // Reasons are a set for this call. Repeated, identically formatted
+  // leaves add no new reasons. Keep every occurrence in both projections.
+  const seenLeaves = new Set();
   for (const leaf of leaves) {
+    if (seenLeaves.has(leaf)) continue;
+    if (seenLeaves.size < 1024) seenLeaves.add(leaf);
     const res = evaluateText(leaf, normalizedTier, resolvedSpec, { switchState: state });
     for (const r of res.reasons) reasons.add(r);
   }
