@@ -2014,12 +2014,17 @@ export function colabPatientNamed(value) {
     const window = lines.slice(Math.max(0, i - 1), i + 2);
     const isTemplate = window.some((w) => COLAB_TEMPLATE_RE.test(w));
     // 1. A labelled UMRN/MRN/URN with a person's name on the same line or the line either side.
+    let lineNames;
+    let adjHasName;
     for (const m of line.matchAll(COLAB_LABELLED_ID_RE)) {
       if (isTemplate && colabIsExampleNumber(m[1])) continue;
-      const same = [...colabNames(line), ...colabPatientLineNames(line, true)].filter((n) => !(n[0] <= m.index && m.index < n[1]));
-      const near = same.length ? same : [i > 0 ? window[0] : '', i + 1 < lines.length ? window.at(-1) : '']
-        .flatMap((w) => [...colabNames(w), ...colabPatientLineNames(w, true)]);
-      if (near.length) return `a labelled patient number next to a name (line ${i + 1})`;
+      if (!lineNames) lineNames = [...colabNames(line), ...colabPatientLineNames(line, true)];
+      if (lineNames.some((n) => !(n[0] <= m.index && m.index < n[1]))) return `a labelled patient number next to a name (line ${i + 1})`;
+      if (adjHasName === undefined) {
+        adjHasName = (i > 0 && (colabNames(window[0]).length > 0 || colabPatientLineNames(window[0], true).length > 0))
+          || (i + 1 < lines.length && (colabNames(window.at(-1)).length > 0 || colabPatientLineNames(window.at(-1), true).length > 0));
+      }
+      if (adjHasName) return `a labelled patient number next to a name (line ${i + 1})`;
     }
     // 2. An unlabelled UMRN-style number on a patient line that also carries the name.
     const pNames = colabPatientLineNames(line);
