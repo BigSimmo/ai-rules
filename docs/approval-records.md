@@ -1,8 +1,21 @@
 # F210 phase 1: one signed approval record for every agent (JOSA-965)
 
-This page describes the implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy and use an authorised verifier where available. Phase 1 records decisions from Claude chat; phase 2 (below) takes them from any chat he is using. The Claude thread issues one Ed25519-signed record
-(`approval_record.py`); every agent verifies it with the public key and acts only inside its scope. Josh never repeats
-it or pastes it into another agent's chat. No keys or hosts are stored in this repo.
+## Using an owner approval in practice
+
+1. Identify the layer that stopped the action. Check the effective session and host settings, the executing tool's policy, the estate guard result and any downstream service or project gate. A denial from one layer remains in force even when another layer accepts the request.
+2. Finish routine work under standing authority. For an eligible held action, ask in the originating conversation. State the exact action and target, which layer is holding it, the risk, whether it is reversible and when the decision expires. Use the native approval control when the executor requires it. Offer the narrowest available scope and preserve the pending task if Josh declines, cancels or narrows the request.
+3. Use a relayed decision only when the receiving executor supports the source's authenticated record and verifies the exact action, scope, identity, limits, expiry and replay state. Treat a changed command, target, revision or limit as a new request. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for typed approvals and owner-reserved decisions. Only Josh clears ESTOP. A resume requires Josh's direct instruction to the named agent in its chat.
+4. Record the result on the existing Paperclip issue using the request reference, source channel and message reference where available, decision time, exact non-sensitive scope, expiry and execution result. The task entry is an audit trail. The executing verifier or native host decides whether the approval is valid. Keep secrets and identifiable patient information out of the record.
+
+Codex Desktop and an interactive CLI can surface approval requests when the effective session allows them and the reviewer is the user. A saved user setting can be overridden by the session, launcher or managed requirements. An active session with approval policy `never` cannot present a native terminal escalation prompt. Check a fresh interactive session before relying on a settings change. A hosted or noninteractive runner follows its own permission boundary. OpenClaw checks exec approval on the executing gateway or node. Hermes native command review and an estate guard are independent checks. A Paperclip approval card or Telegram callback can apply only where its actor, request and resulting decision are verified by the intended executor. Check live adapter coverage before promising any cross-channel handoff.
+
+When a required control is absent, name the layer, retain the exact pending task and point Josh to the shortest supported route. If the executor rejects the request under mandatory policy, leave it blocked there. An editable note, forwarded message, role label or the agent's account connection never grants owner authority.
+
+## Signed record implementation
+
+This page describes the implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy. Phase 1 covers decisions from Claude chat. Phase 2 defines intake that other channels can use after their adapters are wired and verified. JOSA-993 tracks live phase 2 deployment.
+
+The Claude intake can issue one Ed25519-signed record (`approval_record.py`). A recipient with a verified adapter checks the record against its configured public key and acts within scope if its executor admits the action. That recipient can use the existing decision without asking Josh to repeat it. No keys or hosts are stored in this repo.
 
 Record: `v, id, kind (typed|card), words | card{id,question,option}, claude_msg_id, said_at, issued_at, expires_at,
 scope{targets,steps}, risk, key_id, sig`. Agents: hermes-local, hermes-cloud, openclaw-local, openclaw-cloud, codex,
