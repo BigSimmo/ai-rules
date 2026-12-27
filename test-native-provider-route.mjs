@@ -56,7 +56,7 @@ test('store input is bounded before parsing, including short reads',()=>{
 });
 
 test('a store that grows or shrinks after inspection is refused and closed',()=>{
-  for(const [size,reported] of [[65536,32768],[2048,4096]]) {
+  for(const [size,reported] of [[65536,32768],[4096,2048],[2048,4096]]) {
     fixture(grant,trace=>{
       assert.equal(scopedProviderRead(payload),false);
       assert.equal(trace.bytes,Math.min(size,32769));
