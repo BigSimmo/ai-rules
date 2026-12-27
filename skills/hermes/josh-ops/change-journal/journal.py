@@ -98,10 +98,11 @@ def iter_files(root):
 
 def file_sig(p):
     st = os.stat(p)
-    if st.st_size > 5_000_000:
-        return {"h": "size:%d" % st.st_size, "m": st.st_mtime}
+    digest = hashlib.sha256()
     with open(p, "rb") as f:
-        return {"h": hashlib.sha256(f.read()).hexdigest()[:16], "m": st.st_mtime}
+        for chunk in iter(lambda: f.read(256 * 1024), b""):
+            digest.update(chunk)
+    return {"h": digest.hexdigest()[:16], "m": st.st_mtime}
 
 
 def scan(cfg):

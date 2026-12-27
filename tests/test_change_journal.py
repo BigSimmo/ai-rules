@@ -23,6 +23,15 @@ class JournalTests(unittest.TestCase):
         self.home.mkdir()
         self.cfg = {"hermes_home": str(self.home), "watch": [], "state_dir": str(self.base)}
 
+    def test_large_same_size_edit_changes_signature(self):
+        file = self.home / "large.md"
+        file.write_bytes(b"x" * 5_000_001)
+        before = journal.file_sig(file)["h"]
+        with file.open("r+b") as stream:
+            stream.seek(-1, 2)
+            stream.write(b"y")
+        self.assertNotEqual(journal.file_sig(file)["h"], before)
+
     def test_watch_selection(self):
         for name in ["normal.md", ".env.example", "a/one.key", "vault/a.md",
                      "a/normal.md", "../outside.md"]:

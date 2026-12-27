@@ -106,9 +106,12 @@ def iter_target_files(target_dir: Path) -> dict[Path, Path]:
     for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False, onerror=_raise_walk_error):
         dp = Path(dirpath)
         assert_safe_path(dp)
-        for d in list(dirnames):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_NAMES)
+        for d in dirnames:
             assert_safe_path(dp / d)
         for fname in filenames:
+            if fname in IGNORED_NAMES or Path(fname).suffix in IGNORED_SUFFIXES:
+                continue
             full = dp / fname
             assert_safe_path(full)
             found[full.relative_to(target_dir)] = full
@@ -200,6 +203,8 @@ def sync_all(source_root: Path, home: Path) -> None:
         # Clean empty leftover subdirectories inside target_dir
         for dirpath, dirnames, filenames in os.walk(target_dir, topdown=False, followlinks=False, onerror=_raise_walk_error):
             dp = Path(dirpath)
+            if any(part in IGNORED_NAMES for part in dp.relative_to(target_dir).parts):
+                continue
             if dp != target_dir and not any(dp.iterdir()):
                 dp.rmdir()
 
