@@ -125,11 +125,22 @@ for r in json.loads(rf.read_text(encoding="utf-8")):
     ROOTS.append((Path(cdl.apply_maps(r["path"])), r["depth"], r["owner"], set(r["prune"])))
 done = set()
 for root, depth, owner, prune in ROOTS:
-    if not root.is_dir():
+    try:
+        root_is_dir = root.is_dir()
+    except PermissionError as e:
+        rows.append([str(root), "UNREADABLE folder", "", owner, "", "", 0, f"unreadable folder: {e}", ""])
+        continue
+    if not root_is_dir:
         rows.append([str(root), "MISSING folder", "", owner, "", "", 0, "folder does not exist", ""])
         continue
     base = len(root.parts)
-    for dp, dn, fn in os.walk(root):
+
+    def _on_walk_error(err, _owner=owner, _root=root):
+        if isinstance(err, PermissionError):
+            bad = getattr(err, "filename", None) or str(_root)
+            rows.append([str(bad), "UNREADABLE folder", "", _owner, "", "", 0, f"unreadable folder: {err}", ""])
+
+    for dp, dn, fn in os.walk(root, onerror=_on_walk_error):
         d = Path(dp)
         lvl = len(d.parts) - base
         dn[:] = [x for x in dn if x not in prune and not x.startswith(".git") and x not in ("node_modules", "__pycache__", "cache", "sessions", "venv")] if lvl < depth else []
@@ -151,9 +162,30 @@ for label, d, owner in [
     ("Hermes skills", H / "AppData/Local/hermes/skills", "Hermes local"),
     ("ai-rules skills (source)", Path(cdl.RULES_CHECKOUT) / "skills", "ai-rules (lane C)"),
 ]:
-    if d.is_dir():
-        n = sum(1 for _ in d.rglob("SKILL.md"))
-        newest = max((x.stat().st_mtime for x in d.rglob("SKILL.md")), default=0)
+    try:
+        d_is_dir = d.is_dir()
+    except PermissionError as e:
+        rows.append([str(d), "UNREADABLE folder", label, owner, "", "", 0, f"unreadable folder: {e}", ""])
+        continue
+    if d_is_dir:
+        skill_files = []
+        def _on_skill_walk_error(err, _o=owner, _l=label, _d=d):
+            if isinstance(err, PermissionError):
+                rows.append([
+                    str(getattr(err, "filename", None) or _d), "UNREADABLE folder", _l, _o, "", "", 0, f"unreadable folder: {err}", ""
+                ])
+
+        for sdp, sdn, sfn in os.walk(d, onerror=_on_skill_walk_error):
+            if "SKILL.md" in sfn:
+                skill_files.append(Path(sdp) / "SKILL.md")
+        n = len(skill_files)
+        mtimes = []
+        for x in skill_files:
+            try:
+                mtimes.append(x.stat().st_mtime)
+            except OSError:
+                pass
+        newest = max(mtimes, default=0)
         rows.append([str(d), "skill index", f"{label}: {n} skills", owner, "mixed (copies from ai-rules skills or vendor)",
                      datetime.datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M"), n, "", ""])
 

@@ -145,6 +145,24 @@ class T(unittest.TestCase):
         self.assertEqual((p1.returncode, area1["state"]), (1, "amber"), area1)
         self.assertIn("past review-by", area1["line"])
 
+    def test_unreadable_referenced_path_stays_explicit_without_crashing_doc_map(self):
+        restricted = str(self.docs / "restricted-door" / "app")
+        self.good.write_text(f"Protected path: `{restricted}`.\n", encoding="utf-8")
+        checker = self.rules / "check-doc-links.py"
+        original = checker.read_text(encoding="utf-8")
+        # Inject a deterministic PermissionError on the restricted marker without altering OS ACLs.
+        hook = (
+            "def _check_path_state(q, *, file_only=False):\n"
+            "    if 'restricted-door' in str(q):\n"
+            "        return 'unreadable'\n"
+        )
+        checker.write_text(original.replace("def _check_path_state(q, *, file_only=False):\n", hook, 1), encoding="utf-8")
+        code, area, digest = self.run_it(USERPROFILE=str(self.tmp.name), HOME=str(self.tmp.name))
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        self.assertNotIn("did not run", area["line"])
+        self.assertIn("1 unreadable path(s)", area["line"])
+        self.assertIn("None", digest)
+
 
 if __name__ == "__main__":
     unittest.main()

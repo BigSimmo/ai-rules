@@ -85,21 +85,36 @@ def apply_maps(p):
     return p
 
 
-def exists(p, base, *, file_only=False):
+def _check_path_state(q, *, file_only=False):
     check = Path.is_file if file_only else Path.exists
+    try:
+        return 'exists' if check(q) else 'missing'
+    except PermissionError:
+        return 'unreadable'
+    except OSError:
+        return 'missing'
+
+
+def path_state(p, base, *, file_only=False):
     p = apply_maps(p)
     norm = p.replace('\\', '/')
     if os.sep == '/':
         p = norm
-    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS) and check(Path.home() / norm):
-        return True
+    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS):
+        home_state = _check_path_state(Path.home() / norm, file_only=file_only)
+        if home_state != 'missing':
+            return home_state
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
     q = Path(p)
     if not q.is_absolute():
         if base is None:
-            return False
+            return 'missing'
         q = Path(base) / p
-    return check(q)
+    return _check_path_state(q, file_only=file_only)
+
+
+def exists(p, base, *, file_only=False):
+    return path_state(p, base, file_only=file_only) == 'exists'
 
 
 def load_stale(path):
@@ -145,12 +160,12 @@ def absolute_paths(line, base):
         if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
             continue  # path continues with a placeholder
         p = clean(m.group('bare'))
-        if not exists(p, base):
+        if path_state(p, base) == 'missing':
             # For an unquoted path, try extending over the next few words.
             tail = line[m.end():]
             for k in range(1, 4):
                 w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
-                if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
+                if len(w) == k and path_state(p + ' ' + ' '.join(clean(x) for x in w), base) != 'missing':
                     p = p + ' ' + ' '.join(clean(x) for x in w)
                     break
         yield p
@@ -187,19 +202,26 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 target = (docdir / path).resolve()
                 if not target.is_relative_to(repo_root):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
-                elif not target.exists():
-                    findings.append((n, 'dead-link', ref, ''))
+                else:
+                    state = _check_path_state(target)
+                    if state == 'unreadable':
+                        findings.append((n, 'warn-unreadable-path', ref, ''))
+                    elif state == 'missing':
+                        findings.append((n, 'dead-link', ref, ''))
                 continue
             if is_placeholder(ref) or hist:
                 continue
             if kind == 'link':
                 # A relative link resolves from the referring file; a home link (~/...) from the home folder.
-                ok = exists(unquote(ref), base) if ref.startswith('~') else (docdir / unquote(ref)).exists()
+                state = path_state(unquote(ref), base) if ref.startswith('~') else _check_path_state(docdir / unquote(ref))
             elif kind in ('command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
-                ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base)
+                states = (path_state(ref, docdir), path_state(ref, repo_root), path_state(ref, base))
+                state = 'exists' if 'exists' in states else ('unreadable' if 'unreadable' in states else 'missing')
             else:
-                ok = exists(ref, base)
-            if not ok:
+                state = path_state(ref, base)
+            if state == 'unreadable':
+                findings.append((n, 'warn-unreadable-path', ref, line.strip()[:140]))
+            elif state == 'missing':
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
         # The save word must share a sentence with OneDrive; one long rule line can cover several stores.
         saves_to_onedrive = onedrive and any(ONEDRIVE_SAVE.search(s) and SAVE_WORD.search(s) for s in re.split(r'(?<=[.;!?])\s+', line))
@@ -282,12 +304,14 @@ def collect(paths):
     docs, real = [], set()
     for p in paths:
         q = Path(p)
-        if q.is_dir():
-            docs += sorted(x for x in q.rglob('*') if x.is_file() and x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
-        elif q.exists():
-            docs.append(q)
+        try:
+            is_dir = q.is_dir()
+        except OSError:
+            is_dir = False
+        if is_dir:
+            docs += sorted(x for x in q.rglob('*') if _check_path_state(x, file_only=True) == 'exists' and x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
         else:
-            docs.append(q)  # reported as unreadable
+            docs.append(q)  # missing/unreadable targets are reported by scan()
     out = []
     for d in docs:
         rp = os.path.realpath(d)

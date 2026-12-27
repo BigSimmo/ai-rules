@@ -398,6 +398,22 @@ class T(unittest.TestCase):
         al.write_text('skill::tidy::warn-skill-ships-installer\n')
         self.assertEqual(__import__('json').loads(run(['--skills', str(r), '--allow', str(al), '--json'])[1]), [])
 
+    def test_permission_error_path_is_explicit_warning_not_crash_or_dead(self):
+        restricted = str(self.root / 'restricted-door' / 'app')
+        d = self.doc(f"Service root: `{restricted}`.\n")
+        orig_exists = Path.exists
+
+        def fake_exists(path_obj, *args, **kwargs):
+            if 'restricted-door' in str(path_obj):
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_exists(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'exists', autospec=True, side_effect=fake_exists):
+            code, out = run([d, '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['ref']) for r in res], [('warn-unreadable-path', restricted)])
+
 
 if __name__ == '__main__':
     unittest.main()
