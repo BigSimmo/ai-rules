@@ -113,6 +113,10 @@ class DoorTests(unittest.TestCase):
         self.assertIn("argument parsing failed", text)
         self.assertIn("ValueError", text)
         self.assertNotIn("private-value", text)
+        other = self.state / "other"
+        with mock.patch.object(server, "main", return_value=2):
+            server._run_logged(["--state-dir", str(other), "--state-dir", str(self.state)])
+        self.assertFalse((other / "startup-error.log").exists())
 
     def test_fence_blocks_force_push(self):
         res = self.call("run_command", {"command": "git push --force origin main"})

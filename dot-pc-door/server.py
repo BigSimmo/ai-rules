@@ -1516,12 +1516,14 @@ def _startup_failure(argv: list[str] | None, reason: str) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
 
     def option(name, default):
+        # argparse keeps the last occurrence, so the log goes where main() would have put state.
+        found = default
         for i, arg in enumerate(args):
             if arg == name and i + 1 < len(args):
-                return args[i + 1]
-            if arg.startswith(name + "="):
-                return arg.split("=", 1)[1]
-        return default
+                found = args[i + 1]
+            elif arg.startswith(name + "="):
+                found = arg.split("=", 1)[1]
+        return found
 
     mode = option("--mode", os.environ.get("PC_LOCAL_MODE", "dot"))
     folder = "pc-local-owner" if mode == "owner" else "dot-pc-door"
