@@ -2228,6 +2228,14 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
             if known and not old_id:
                 pre_excluded = {x for x in (prev_pending_old, *prev_superseded) if x} | pending_del_snap
                 old_id = _find_replacement_id(c.key, pre_excluded)
+                if prev_pending_old and not old_id:
+                    # Previous replacement ID is still unresolved; defer uploading another version
+                    # so two unresolved uploads can never share one pending_old_id.
+                    with state_lock:
+                        tried_pending_replacements.add(c.key)
+                        report.upload_errors += 1
+                        save_state(state_path, state)
+                    return
             # Reserve tentative spend before calling client.upload so a client-side timeout after server ingest
             # is never undercounted against the monthly ceiling.
             est_tokens = int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1

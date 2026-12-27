@@ -2514,6 +2514,28 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertNotIn("superseded_ids", st7["items"][g_key])
         self.assertNotIn("pending_deletes", st7)
 
+        # Codex P1 (PRRT_kwDOVOS7887JWrlK): while v2's replacement ID is still unresolved (lookup lists only [v1]),
+        # editing to v3 must defer uploading v3 instead of creating a second unresolved upload sharing pending_old_id.
+        p8 = self.write("h.md", CLEAN)
+        st8, _ = self.run_sync(apply=True)
+        h_key = [k for k in st8["items"] if "h.md" in st8["items"][k]["origin"]][0]
+        hv1 = st8["items"][h_key]["item_id"]
+        p8.write_text(CLEAN + " v2", encoding="utf-8")
+        st8, _ = self.run_sync(st8, apply=True, client=ListIdsClient([hv1]))
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), hv1)
+        p8.write_text(CLEAN + " version 3 deferred", encoding="utf-8")
+        c_defer = ListIdsClient([hv1])
+        st8, r_defer = self.run_sync(st8, apply=True, client=c_defer)
+        self.assertEqual(r_defer.upload_errors, 1)
+        self.assertEqual(c_defer.uploads, [])
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), hv1)
+        # Once v2 surfaces as [hv1, "id-h-v2"], v2 resolves, hv1 deletes, and v3 uploads cleanly.
+        c_resume = ListIdsClient([hv1, "id-h-v2"])
+        st8, r_resume = self.run_sync(st8, apply=True, client=c_resume)
+        self.assertEqual(r_resume.uploaded, 1)
+        self.assertIn(hv1, c_resume.deletes)
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), "id-h-v2")
+
 
 if __name__ == "__main__":
     unittest.main()
