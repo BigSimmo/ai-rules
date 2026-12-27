@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[1] / "skills/hermes/josh-ops/change-journal/journal.py"
 spec = importlib.util.spec_from_file_location("journal", SOURCE)
@@ -110,6 +111,75 @@ class JournalTests(unittest.TestCase):
             set(self._watch_once(config)),
             {"modified: at_limit.md", "modified: corrupt.md"},
         )
+
+    def test_invalid_existing_index_aborts_before_scan_and_preserves_bytes(self):
+        note = self.home / "note.md"
+        note.write_text("hello")
+        self.cfg["watch"] = ["note.md"]
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        index = self.base / "index.json"
+        cases = [
+            ("null", b"  null  \n", "got null"),
+            ("list", b"[1, 2]", "got list"),
+            ("int", b"42", "got int"),
+            ("float", b"3.14", "got float"),
+            ("string", b'"text"', "got str"),
+            ("true", b"true", "got bool"),
+            ("false", b"false", "got bool"),
+            ("malformed_json", b"{not-json", "invalid index"),
+            ("empty_file", b"", "invalid index"),
+            ("trailing_garbage", b"{} extra", "Extra data"),
+            ("invalid_utf8", b"\xff\xfe", "invalid index"),
+        ]
+        for label, raw, expected in cases:
+            with self.subTest(case=label):
+                index.write_bytes(raw)
+                args = SimpleNamespace(config=str(config), since=None, watch_once=True,
+                                       json=True, no_save=False, all=False)
+                with mock.patch.object(journal, "scan", side_effect=AssertionError("scan called")):
+                    with self.assertRaises(SystemExit) as ctx:
+                        journal.run(args)
+                msg = str(ctx.exception)
+                self.assertIn("invalid index", msg)
+                self.assertIn(expected, msg)
+                self.assertIn("rebuild", msg)
+                self.assertEqual(index.read_bytes(), raw)
+
+    def test_broken_symlink_index_aborts_before_scan(self):
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        target = self.base / "missing-target.json"
+        index = self.base / "index.json"
+        try:
+            index.symlink_to(target)
+        except OSError:
+            self.skipTest("cannot create symlinks")
+        args = SimpleNamespace(config=str(config), since=None, watch_once=True,
+                               json=True, no_save=False, all=False)
+        with mock.patch.object(journal, "scan", side_effect=AssertionError("scan called")):
+            with self.assertRaises(SystemExit) as ctx:
+                journal.run(args)
+        self.assertIn("broken link", str(ctx.exception))
+        self.assertTrue(index.is_symlink())
+        self.assertFalse(target.exists())
+
+    def test_absent_index_creates_baseline(self):
+        note = self.home / "note.md"
+        note.write_text("hello")
+        self.cfg["watch"] = ["note.md"]
+        config = self.base / "cfg.json"
+        config.write_text(json.dumps(self.cfg))
+        index = self.base / "index.json"
+        self.assertFalse(index.exists())
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            journal.run(SimpleNamespace(config=str(config), since=None, watch_once=True,
+                                        json=True, no_save=False, all=False))
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["baseline_created"])
+        self.assertEqual(payload["events"], [])
+        self.assertIn("note.md", json.loads(index.read_text(encoding="utf-8")))
 
     def test_watch_selection(self):
         for name in ["normal.md", ".env.example", "a/one.key", "vault/a.md",

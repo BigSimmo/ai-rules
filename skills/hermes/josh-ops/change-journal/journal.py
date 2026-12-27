@@ -243,16 +243,27 @@ def run(args):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     idx_path = os.path.join(cfg["state_dir"], "index.json")
     old = None
-    if os.path.isfile(idx_path):
+    baseline = True
+    try:
         with open(idx_path, encoding="utf-8") as f:
             old = json.load(f)
+    except FileNotFoundError:
+        if os.path.lexists(idx_path):
+            sys.exit("invalid index %s (broken link; remove or restore it to rebuild)" % idx_path)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        sys.exit("invalid index %s (%s; fix, restore, or remove it to rebuild)" % (idx_path, exc))
+    else:
+        if not isinstance(old, dict):
+            kind = "null" if old is None else type(old).__name__
+            sys.exit("invalid index %s (expected JSON object, got %s; fix, restore, or remove it to rebuild)"
+                     % (idx_path, kind))
+        baseline = False
     cur = scan(cfg)
     ledger = read_ledger(home)
     ev = store_events(home) + git_events(cfg["repos"], since)
     for r in ledger:
         ev.append({"ts": r["ts"], "what": "ledger: " + r["change"][:90], "source": "ledger",
                    "agent": r["lane"]})
-    baseline = old is None
     changed = set()
     if not baseline:
         for rel, s in cur.items():
