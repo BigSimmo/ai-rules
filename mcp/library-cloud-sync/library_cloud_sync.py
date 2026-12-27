@@ -42,6 +42,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -106,6 +107,8 @@ WA_HEALTH_MARKERS = re.compile(
 )
 
 SCRIPT_VERSION = "2026-12-14.5"  # unchanged on purpose: bumping it re-screens and re-uploads every item (review A3)
+# 21 Dec 2026 write-mode hold: no --apply writes or deletes unless the caller explicitly passes --release-write-hold.
+WRITE_MODE_HOLD_ACTIVE = True
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -899,17 +902,37 @@ def _stored_label_differs(prev_entries: list[dict[str, Any]], want_meta: dict[st
 
 
 def section_order(parent_id: Any) -> str:
-    return re.sub(r"(__parent_|__table_(?:table_)?|__rescue_|__fig_(?:fig_)?)(\d+)$", lambda m: m[1] + m[2].zfill(9), str(parent_id or ""))
+    # Pad every numeric run after the last section marker so composite IDs (table_p10_1, fig_p10_f1,
+    # rescue_p10, table_10_part2) and >=10-digit numbers sort naturally.
+    return re.sub(
+        r"(.*(?:__parent_|__table_|__rescue_|__fig_))(.*)$",
+        lambda m: m[1] + re.sub(r"\d+", lambda d: d[0].zfill(12), m[2]),
+        str(parent_id or ""),
+    )
 
 
-def in_page_order(sections: list[tuple], opens: dict[str, int]) -> list[tuple]:
+_EMBEDDED_PAGE_RE = re.compile(r"(?:__rescue_p?|__(?:table|fig)_(?:[a-z]+_)?p)(\d+)(?:\D|$)", re.I)
+
+
+def in_page_order(sections: list[tuple], opens: dict[str, int], *, missing_pages: list[str] | None = None) -> list[tuple]:
     """One document's sections, each (parent id, ...), as a reader meets them. The library stores tables, figures and AI page
     readings after all the prose, so each goes back to its page, after the prose that starts there. `opens` is the first page
-    of each. Prose with no known page stays after the section before it; anything else with none goes last."""
+    of each. Prose with no known page stays after the section before it; non-prose without a page uses an explicit p-prefixed
+    marker if present, otherwise goes last (and is recorded in `missing_pages` when supplied)."""
     placed, page = [], 0
     for n, s in enumerate(sorted(sections, key=lambda s: section_order(s[0]))):
-        prose = "__parent_" in str(s[0])
-        at = opens.get(s[0], page if prose else 10**9)
+        pid = str(s[0])
+        prose = "__parent_" in pid
+        if pid in opens:
+            at = opens[pid]
+        elif prose:
+            at = page
+        elif (m := _EMBEDDED_PAGE_RE.search(pid)):
+            at = int(m[1])
+        else:
+            at = 10**9
+            if missing_pages is not None:
+                missing_pages.append(pid)
         page = at if prose else page
         placed.append((at, not prose, n, s))
     return [s for *_, s in sorted(placed, key=lambda x: x[:3])]
@@ -919,14 +942,25 @@ def table_name(path: Any, page: int | None) -> str:
     """A heading for a table the library names only by its file, or by one word. Without one, a dosing table that falls after
     "Contraindications" would read as part of it."""
     def name(m: re.Match[str]) -> str:
+        raw = m[1].strip()
         where = f"Table on page {page}" if page else "Table"
-        return where if re.fullmatch(r"(?:table)?_?\d+", m[1], re.I) else f"{where}: {m[1]}"
-    return re.sub(r"\bTable: (\w+)$", name, str(path or ""))
+        return where if re.fullmatch(r"(?:table[\s_-]*)?\d+", raw, re.I) else f"{where}: {raw}"
+    return re.sub(r"\bTable:\s*(table[\s_-]*\d+|[\w-]+)$", name, str(path or ""), flags=re.I)
 
 
 # A list under one of these reads as its opposite when the heading is lost.
 WARNING_HEADING = re.compile(r"contra-?indicat|\bdo not\b|\bdon['\u2019]t\b|\bnever\b|\bavoid|\bmust not\b|\bshould not\b|\bnot (?:be|to|for|recommended|suitable)\b|"
                              r"\bexclu|\bunsuitable|\bstop\b|\bcease\b|\bwithh[eo]ld|\bcaution|\bwarning|\bprecaution", re.I)
+# Clinical qualifiers (population, organ impairment, severity, thresholds/limits) that alter who or when a section applies.
+QUALIFIER_HEADING = re.compile(
+    r"\b(?:pa?ediatr\w*|child(?:ren)?|infants?|neonat\w*|newborns?|adolescen\w*|pregnan\w*|breast[- ]?feed\w*|"
+    r"lactat\w*|post[- ]?partum|elderly|geriatr\w*|older adults?|renal|hepatic|liver|kidney|cardiac|"
+    r"heart failure|egfr|crcl|impair\w*|insufficien\w*|cirrhosis|dialysis|immunosuppress\w*|immunocompromis\w*|"
+    r"severe|moderate|mild|acute|chronic|life[- ]?threatening|uncontrolled|max(?:imum)?|min(?:imum)?|"
+    r"weight|age|allergy|allergic|anaphyla\w*|intoleran\w*|overdose|toxicity)\b|[<>\u2265\u2264]|"
+    r"(?<![A-Za-z])\d+(?:\.\d+)?\s*(?:kg|mg|mcg|\u00b5g|mL|ml|mmol|yr|yrs|years?|months?|weeks?|days?|hours?|hrs?|%)(?![A-Za-z])",
+    re.I,
+)
 # An AI reading of a whole page. The library hides the wrong ones by page, so every passage of one must say its page.
 PAGE_READING = re.compile(r"\bVisual OCR Rescue p\.\s?\d+|\bPage \d+ Visual OCR Rescue\b", re.I)
 # In a heading: a number that starts one of its own ("10.2 Cessation", "3. aspirin", "1st line"), and one that is a limit whatever follows it.
@@ -938,8 +972,8 @@ REPEAT_HEADING_EVERY = 1200  # characters: under one search passage, so each pas
 
 def with_heading(path: Any, text: str, title: str, after_reading: bool = False) -> str:
     """The section's text under its own heading. The catalogue keeps headings apart from the text, so without this a "Do not
-    use" list goes up bare. A warning heading higher up the path is kept as well, and is repeated through a long section. So is
-    one that says the section is an AI reading of a page.
+    use" list goes up bare. A warning, page-reading, or clinical-qualifier heading higher up the path is kept as well, and
+    warning/page-reading headings are repeated through a long section (including inside long Markdown tables).
     No heading is added when it is the title or a table's file name, or when the text already opens with it. After an AI
     reading of a page the text always gets one, or it would seem to belong to that reading and be hidden with it."""
     if not text.strip():
@@ -955,11 +989,11 @@ def with_heading(path: Any, text: str, title: str, after_reading: bool = False) 
         if (re.match(r"[=\u2265\u2264~]?\s*\d", parts[i]) and (LIMIT.match(parts[i]) or not OWN_NUMBER.match(parts[i]))
                 and not re.fullmatch(r"(?:[0-9a-f]{8})?" + re.escape(plain(title)), plain(parts[i - 1]))):
             parts[i - 1:i + 1] = [parts[i - 1] + " > " + parts[i]]
-    parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table: \w+$", p)]
+    parts = [p for p in parts if len(plain(p)) > 1 and plain(p) != plain(title) and not re.match(r"Table:\s*(?:table[\s_-]*\d+|\w+)$", p, re.I)]
     if not parts:
         name = re.sub(r"\s+", " ", title).strip().replace("[", "(").replace("]", ")") or "Document"
         return f"## [Section: {name}]\n\n{text}" if after_reading else text
-    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p)] + parts[-1:]
+    shown = [p for p in parts[:-1] if WARNING_HEADING.search(p) or PAGE_READING.search(p) or QUALIFIER_HEADING.search(p)] + parts[-1:]
     heading = " > ".join(dict.fromkeys(shown))
     # Marked as ours, so the library's own hides and cautions can read the stored text without it.
     mark = heading.replace("[", "(").replace("]", ")")
@@ -968,14 +1002,31 @@ def with_heading(path: Any, text: str, title: str, after_reading: bool = False) 
     if warns and len(text) > REPEAT_HEADING_EVERY:
         out, since = [], 0
         for n, block in enumerate(text.split("\n\n")):
-            for m, line in enumerate(block.split("\n")):
-                # Never between the rows of a table. Inside a block, wait for the next list item, but not for ever.
-                fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
-                if since > REPEAT_HEADING_EVERY and fits and not line.lstrip().startswith("|"):
-                    out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
-                    since = 0
-                elif n or m:
-                    out.append("\n" if m else "\n\n")
+            lines = block.split("\n")
+            is_table_block = bool(lines) and all(ln.lstrip().startswith("|") for ln in lines if ln.strip())
+            table_hdr = ""
+            hdr_len = 0
+            if is_table_block and len(lines) >= 2 and re.match(r"^\s*\|[\s:|=-]+\|\s*$", lines[1]):
+                table_hdr = f"{lines[0]}\n{lines[1]}\n"
+                hdr_len = 2
+            for m, line in enumerate(lines):
+                if line.lstrip().startswith("|"):
+                    # Inside a Markdown table, repeat the warning heading (and header/separator when present)
+                    # before a data row once past the interval, never splitting the header/separator pair.
+                    can_repeat = m == 0 or (m >= hdr_len and not re.match(r"^\s*\|[\s:|=-]+\|\s*$", line))
+                    if since > REPEAT_HEADING_EVERY and can_repeat:
+                        out.append(f"\n\n## [Section: {mark} (continued)]\n\n{table_hdr if m > 0 else ''}")
+                        since = 0
+                    elif n or m:
+                        out.append("\n" if m else "\n\n")
+                else:
+                    # Inside a block, wait for the next list item, but not for ever.
+                    fits = m == 0 or re.match(r"(?:[-*+\u2022]|\d+[.)])\s", line) or since > 2 * REPEAT_HEADING_EVERY
+                    if since > REPEAT_HEADING_EVERY and fits:
+                        out.append(f"\n\n## [Section: {mark} (continued)]\n\n")
+                        since = 0
+                    elif n or m:
+                        out.append("\n" if m else "\n\n")
                 out.append(line)
                 since += len(line) + 1
         text = "".join(out)
@@ -1131,7 +1182,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
         # "parent_100" and "parent_101", "table_100" between "table_10" and "table_11", and an AI-read page 10 before page 2.
         # A wider number keeps them all in the document's own order. With headings on, each also goes to its own page.
         con.create_function("section_order", 1, section_order, deterministic=True)
-        by = f"section_order({p_order})" if p_order == "parent_id" else p_order or "rowid"
+        if p_order == "parent_id":
+            by = f"section_order({p_order})"
+        elif p_order == "start_page" and "parent_id" in pcols:
+            by = f"{p_order}, section_order(parent_id)"
+        else:
+            by = p_order or "rowid"
         ccols = cols("chunks_meta") if p_path and "parent_id" in pcols else []
         paged = {"doc_id", "parent_id", "page_numbers"} <= set(ccols)
         if paged:  # one small table instead of a scan for every document
@@ -1139,6 +1195,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             con.execute("INSERT INTO section_pages SELECT DISTINCT doc_id, parent_id, page_numbers FROM chunks_meta")
             con.execute("CREATE INDEX temp.section_pages_doc ON section_pages (doc_id)")
         done: set[str] = set()
+        missing_non_prose_pages = 0
         rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'}, {'parent_id' if paged else 'NULL'} FROM parent_sections ORDER BY {p_doc}, {by}")
         for did, group in itertools.groupby(rows, key=lambda r: str(r[0])):
             if did not in meta:
@@ -1152,7 +1209,9 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 for pid, pages in con.execute("SELECT parent_id, pages FROM section_pages WHERE doc_id = ?", (did,)):
                     if nums := [int(n) for n in re.findall(r"\d+", str(pages or ""))]:
                         opens[pid] = min(opens.get(pid, nums[0]), *nums)
-                sections = in_page_order(sections, opens)
+                missing_here: list[str] = []
+                sections = in_page_order(sections, opens, missing_pages=missing_here)
+                missing_non_prose_pages += len(missing_here)
             parts: list[str] = []
             after_reading = False
             for pid, text, path in sections:
@@ -1167,6 +1226,8 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                     body = part
                 parts.append(body)
             yield did, meta[did], "\n\n".join(parts)
+        if missing_non_prose_pages:
+            report.warnings.append(f"{missing_non_prose_pages} non-prose section(s) lacked chunks_meta page numbers and were placed at the end of their document")
         for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
@@ -1288,6 +1349,11 @@ def screen_fingerprint() -> str:
         h.update(Path(spec).read_bytes() if spec else b"no-spec")
     except OSError:
         h.update(b"spec-unreadable")
+    pf_path = getattr(patient_filter, "__file__", None)
+    try:
+        h.update(Path(pf_path).read_bytes() if pf_path else b"no-filter-file")
+    except OSError:
+        h.update(b"filter-unreadable")
     for part in (HARD_EXCLUDED_SEGMENTS, HARD_EXCLUDED_FILE_GLOBS, WA_HEALTH_MARKERS.pattern, SECRET_MARKERS.pattern):
         h.update(json.dumps(part).encode())
     return h.hexdigest()[:16]
@@ -1376,31 +1442,90 @@ def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_i
     return text
 
 
+def _check_canonical_secrets(value: str) -> bool:
+    """True when canonical patient_filter.py flags a secret. Fails closed if unavailable or degraded."""
+    if patient_filter is None or not callable(getattr(patient_filter, "check_patient_data", None)):
+        raise FailClosed("Canonical patient_filter.py secret scanner is unavailable")
+    try:
+        res = patient_filter.check_patient_data(value, tier="store_send")
+    except Exception as exc:
+        raise FailClosed(f"Canonical patient_filter.py secret scan failed: {type(exc).__name__}") from exc
+    if not isinstance(res, dict) or res.get("degraded"):
+        raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+    secret_reason = getattr(patient_filter, "CORE_REASONS", {}).get("secret", "secret")
+    return secret_reason in (res.get("reasons") or ())
+
+
 def no_filter_screen(c: Candidate, text: str, report: Report) -> str | None:
     """patient_match "off" (Josh, 14 Dec 2026): no patient filter and no masking; only secrets stay on the PC."""
-    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(f"{c.title}\n{c.origin}"):
-        report.skip("secret_marker", c.path)
-        return None
+    for value in (text, c.title, c.origin):
+        if _check_canonical_secrets(value) or SECRET_MARKERS.search(value):
+            report.skip("secret_marker", c.path)
+            return None
     return text
 
 
+_SECTION_MARKER_RE = re.compile(r"^## \[Section: (.*?)(?: \(continued\))?\]$", re.MULTILINE)
+
+
 def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
-    """Whole document if it fits; otherwise parts on paragraph breaks, each under the upload size limit."""
+    """Whole document if it fits; otherwise parts on paragraph breaks, each under the upload size limit,
+    carrying the active ## [Section: ...] heading onto part 2+ so context is not lost across splits."""
     if len(text.encode("utf-8")) <= limit:
         return [text]
     parts: list[str] = []
     cur: list[str] = []
     size = 0
+    active_heading = ""
+
+    def carry_prefix() -> str:
+        if not active_heading or not parts:
+            return ""
+        cand = f"{active_heading[:-1]} (continued)]" if active_heading.endswith("]") and not active_heading.endswith("(continued)]") else active_heading
+        return f"{cand}\n\n" if len((cand + "\n\n").encode("utf-8")) < limit else ""
+
+    def start_new_part(first_para: str) -> None:
+        nonlocal cur, size
+        prefix = carry_prefix()
+        if prefix and not first_para.startswith("## [Section: "):
+            cur = [prefix.rstrip("\n")]
+            size = len(prefix.encode("utf-8"))
+        else:
+            cur = []
+            size = 0
+
     for para in text.split("\n\n"):
+        prefix = carry_prefix()
+        eff_limit = max(1, limit - (len(prefix.encode("utf-8")) if prefix and not cur and not para.startswith("## [Section: ") else 0))
         n = len(para.encode("utf-8")) + 2
-        while n > limit:  # one enormous paragraph: hard cut
+        if n > eff_limit:  # one enormous paragraph: hard cut while preserving heading prefix on #p2+
             if cur:
-                parts.append("\n\n".join(cur)); cur, size = [], 0
-            cut = para.encode("utf-8")[:limit].decode("utf-8", "ignore")
-            parts.append(cut); para = para[len(cut):]; n = len(para.encode("utf-8")) + 2
+                parts.append("\n\n".join(cur))
+                cur, size = [], 0
+            rest = para
+            while rest:
+                pfx = carry_prefix() if parts and not rest.startswith("## [Section: ") else ""
+                room = max(1, limit - len(pfx.encode("utf-8")))
+                cut = rest.encode("utf-8")[:room].decode("utf-8", "ignore")
+                if not cut:
+                    break
+                parts.append(pfx + cut)
+                for m in _SECTION_MARKER_RE.finditer(cut):
+                    active_heading = f"## [Section: {m[1]}]"
+                rest = rest[len(cut):]
+            continue
         if size + n > limit and cur:
-            parts.append("\n\n".join(cur)); cur, size = [], 0
-        cur.append(para); size += n
+            parts.append("\n\n".join(cur))
+            start_new_part(para)
+            if size + n > limit and cur:
+                # Heading carry-over itself crowded this paragraph; drop carry-over for this boundary only.
+                cur, size = [], 0
+        elif not cur and parts:
+            start_new_part(para)
+        cur.append(para)
+        size += n
+        for m in _SECTION_MARKER_RE.finditer(para):
+            active_heading = f"## [Section: {m[1]}]"
     if cur:
         parts.append("\n\n".join(cur))
     return parts
@@ -1878,39 +2003,48 @@ def replaced_copies(keep: list[Candidate], state: dict[str, Any]) -> list[str]:
             if v.get("source") == "clinical_library" and _document(v.get("origin")) in docs and k not in keys]
 
 
-def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None, state: dict[str, Any] | None = None) -> None:
-    """Josh, 26 Dec 2026: "never upload until everything is perfected". A clinical document goes up only with the proof written
-    by the whole-library check (finish_check.py, in clinical-rag-mcp), and only word for word as that check read it. Any
-    difference, in one document or in this program, stops the whole run."""
+def check_proven(uploads: list[Candidate], path: Path | None, program: Path | None = None,
+                 state: dict[str, Any] | None = None, deletes: list[str] | None = None,
+                 refused_keys: set[str] | None = None) -> None:
+    """Josh, 26 Dec 2026: "never upload until everything is perfected". A clinical document goes up (or is removed on a
+    non-refused catalogue change) only with the proof written by the whole-library check (finish_check.py, in
+    clinical-rag-mcp), and only word for word as that check read it. Any difference, in one document or in this program,
+    stops the whole run. Immediate PHI/secret/B3 removals (in `refused_keys`) stay allowed without --proven."""
     ours = [c for c in uploads if c.source == "clinical_library"]
-    if not ours:
+    items = (state or {}).get("items", {})
+    refused = refused_keys or set()
+    clinical_deletes = [k for k in (deletes or []) if k not in refused and items.get(k, {}).get("source") == "clinical_library"]
+    if not ours and not clinical_deletes:
         return
     if path is None:
-        raise FailClosed("--proven is missing: clinical documents go up only after the whole-library check has passed; nothing sent")
+        raise FailClosed("--proven is missing: clinical library changes go ahead only after the whole-library check has passed; nothing sent or deleted")
     try:
         proof = json.loads(path.read_text(encoding="utf-8-sig"))
         ready, bodies, made_by, keys = proof["ready"], proof["bodies"], proof["program_sha256"], proof["keys"]
         left_ok = set(proof["left_online"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise FailClosed(f"--proven can't be read: {type(exc).__name__}; nothing sent") from exc
+        raise FailClosed(f"--proven can't be read: {type(exc).__name__}; nothing sent or deleted") from exc
     if ready is not True or not isinstance(bodies, dict) or not isinstance(keys, dict):
-        raise FailClosed("--proven doesn't say the library passed; nothing sent")
+        raise FailClosed("--proven doesn't say the library passed; nothing sent or deleted")
     # The checker hashes this file and a closing zero byte.
     if made_by != hashlib.sha256((program or Path(__file__)).read_bytes() + b"\0").hexdigest():
-        raise FailClosed("--proven was made with another version of this program; run the check again. Nothing sent")
-    changed = sum(1 for c in ours if not c.content_sha or bodies.get(c.origin) != c.content_sha)
-    if changed:
-        raise FailClosed(f"--proven: {changed} of {len(ours)} documents differ from what was checked; run the check again. Nothing sent")
-    # An online copy is overwritten only under the same name. Another name, or another library folder in the settings, would
-    # leave the old text online beside the new.
-    if renamed := sum(1 for c in ours if keys.get(c.origin) != c.key):
-        raise FailClosed(f"--proven: {renamed} of {len(ours)} files have another online name than was checked; is the library folder in the settings the same? Nothing sent")
-    known, roots = {_document(o) for o in bodies}, {c.root_id for c in ours}
-    old = {k: v for k, v in (state or {}).get("items", {}).items() if v.get("source") == "clinical_library"}
-    if elsewhere := sum(1 for v in old.values() if v.get("root_id") not in roots):
-        raise FailClosed(f"--proven: {elsewhere} online copies were sent from another library folder and wouldn't be replaced; nothing sent")
-    if unchecked := sum(1 for k, v in old.items() if _document(v.get("origin")) not in known and k not in left_ok):
-        raise FailClosed(f"--proven: {unchecked} online copies would stay as they are and weren't checked; nothing sent")
+        raise FailClosed("--proven was made with another version of this program; run the check again. Nothing sent or deleted")
+    if ours:
+        changed = sum(1 for c in ours if not c.content_sha or bodies.get(c.origin) != c.content_sha)
+        if changed:
+            raise FailClosed(f"--proven: {changed} of {len(ours)} documents differ from what was checked; run the check again. Nothing sent")
+        # An online copy is overwritten only under the same name. Another name, or another library folder in the settings, would
+        # leave the old text online beside the new.
+        if renamed := sum(1 for c in ours if keys.get(c.origin) != c.key):
+            raise FailClosed(f"--proven: {renamed} of {len(ours)} files have another online name than was checked; is the library folder in the settings the same? Nothing sent")
+        known, roots = {_document(o) for o in bodies}, {c.root_id for c in ours}
+        old = {k: v for k, v in items.items() if v.get("source") == "clinical_library"}
+        if elsewhere := sum(1 for v in old.values() if v.get("root_id") not in roots):
+            raise FailClosed(f"--proven: {elsewhere} online copies were sent from another library folder and wouldn't be replaced; nothing sent")
+        if unchecked := sum(1 for k, v in old.items() if _document(v.get("origin")) not in known and k not in left_ok):
+            raise FailClosed(f"--proven: {unchecked} online copies would stay as they are and weren't checked; nothing sent")
+    if kept_clash := sum(1 for k in clinical_deletes if k in left_ok):
+        raise FailClosed(f"--proven: {kept_clash} clinical delete(s) are marked left_online in proven.json; nothing deleted")
 
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
@@ -2006,13 +2140,13 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 old_id = items.get(c.key, {}).get("item_id") or ""
             if known and not old_id:
                 old_id = client.find_id(c.key)
-            if old_id and not c.refresh:
-                client.delete(old_id)
-            # Forget the old copy before uploading: if the upload fails, the next run uploads again.
-            # (A metadata refresh uploads first and removes the old copy afterwards, so a failure never leaves a gap.)
-            if not c.refresh:
-                with state_lock:
-                    items.pop(c.key, None)
+            # Reserve tentative spend before calling client.upload so a client-side timeout after server ingest
+            # is never undercounted against the monthly ceiling.
+            est_tokens = int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
+            with state_lock:
+                by_month = state.setdefault("tokens_by_month", {})
+                by_month[perth_month(now)] = month_tokens_used(state, now) + est_tokens
+                save_state(state_path, state)
             p = Path(tmp) / c.key
             p.write_text(c.markdown, encoding="utf-8")
             item_id = client.upload(p, {
@@ -2020,9 +2154,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 **c.meta,
             })
             p.unlink(missing_ok=True)
-            if c.refresh and old_id and item_id and item_id != old_id:
-                client.delete(old_id)  # the new copy is up; now the old one goes (same id = replaced in place, keep it)
-            # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+            # Record the replacement before deleting old_id so a delete error never loses track of the live new copy.
             with state_lock:
                 entry = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
@@ -2034,9 +2166,11 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     entry["label_sha"] = lsha
                 items[c.key] = entry
                 report.uploaded += 1
-                by_month = state.setdefault("tokens_by_month", {})
-                by_month[perth_month(now)] = month_tokens_used(state, now) + int(len(c.markdown.encode("utf-8")) / BYTES_PER_TOKEN) + 1
                 save_state(state_path, state)
+            # Always upload first and delete the old copy only after the replacement is live (same id = replaced in place).
+            # If client.upload fails above, old_id and items[c.key] stay untouched so nothing disappears online.
+            if old_id and item_id and item_id != old_id:
+                client.delete(old_id)
             if not item_id:
                 try:
                     found = client.find_id(c.key)
@@ -2046,6 +2180,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     with state_lock:
                         items[c.key]["item_id"] = found
                         save_state(state_path, state)
+                    if old_id and found != old_id:
+                        client.delete(old_id)
         except RuntimeError:
             with state_lock:
                 report.upload_errors += 1
@@ -2125,9 +2261,17 @@ def _replace(tmp: Path, path: Path, tries: int = 10) -> None:
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
-    _replace(tmp, path)
+    tag = f"{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}"
+    tmp = path.with_name(f"{path.name}.{tag}.tmp")
+    try:
+        tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+        _replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     months = _valid_months(state.get("tokens_by_month"))
     if not months:
         return
@@ -2135,7 +2279,7 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
     existing = _read_token_months(side)
     if existing is None:
         return  # can't read it now (locked, say): leave it as it is rather than overwrite a higher count
-    side_tmp = side.with_suffix(".tmp")
+    side_tmp = side.with_name(f"{side.name}.{tag}.tmp")
     try:
         merged: dict[str, Any] = dict(existing or {})
         _merge_months(merged, months)
@@ -2218,6 +2362,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-mass-delete", action="store_true")
     ap.add_argument("--allow-label-deletes", action="store_true",
                     help="also delete items that are now refused by bucket/phi_flags labels (default off: they stay; still under the 20%% guard)")
+    ap.add_argument("--release-write-hold", action="store_true",
+                    help="explicit opt-in required to override the 21 Dec 2026 write-mode hold on --apply")
     ap.add_argument("--refresh-metadata", type=int, default=0, metavar="N",
                     help="re-send at most N unchanged items per run to add their cloud metadata (upload first, then delete the old copy; default 0 = none)")
     ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"parallel uploads (default {DEFAULT_WORKERS}, max {MAX_WORKERS})")
@@ -2241,18 +2387,35 @@ def main(argv: list[str] | None = None) -> int:
         if not 1 <= val <= top:
             ap.error(f"{flag} must be 1 to {top:,} (the owner's hard spend ceiling)")
 
+    if args.apply and WRITE_MODE_HOLD_ACTIVE and not args.release_write_hold:
+        print(json.dumps({
+            "ok": False,
+            "fail_closed": "Write-mode hold (21 Dec 2026) is active; pass --release-write-hold to apply writes or deletes. Nothing sent or deleted",
+        }))
+        return 3
+
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
-    except FileExistsError:
-        if time.time() - lock.stat().st_mtime < 6 * 3600:
-            print(json.dumps({"ok": False, "error": "another run is in progress"}))
-            return 2
-        lock.unlink(missing_ok=True)
-        return main(argv)
+    acquired = False
+    for _attempt in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            acquired = True
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if age < 6 * 3600:
+                print(json.dumps({"ok": False, "error": "another run is in progress"}))
+                return 2
+            lock.unlink(missing_ok=True)
+    if not acquired:
+        print(json.dumps({"ok": False, "error": "another run is in progress"}))
+        return 2
     try:
         config = json.loads(args.config.read_text(encoding="utf-8"))
         state_path = args.state_dir / f"state-{args.instance}.json"
@@ -2272,7 +2435,7 @@ def main(argv: list[str] | None = None) -> int:
             deletes = replaced_copies(keep, state) if args.proven else []
             report.to_delete = len(deletes)
         if args.apply or args.proven:  # with a dry run, this says beforehand whether the real run would be allowed
-            check_proven(uploads, args.proven, state=state)
+            check_proven(uploads, args.proven, state=state, deletes=deletes, refused_keys=report.refused_keys)
         if args.apply:
             apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers,
                   route=route, grant=current_grant(config, route),

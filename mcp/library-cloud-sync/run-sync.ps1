@@ -1,11 +1,22 @@
 # Runs the cloud library sync at low CPU priority, one run at a time, and keeps a short local log (counts only).
 # Default is a dry run. Add -Apply to upload. -Limit N for a first small test.
-# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File run-sync.ps1 [-Apply] [-Limit 20] [-Source library] [-Config path\to\sources.json] [-Workers 4]
-param([switch]$Apply, [int]$Limit = 0, [string]$Source = '', [int]$MaxTokens = 0, [string]$Config = '', [int]$Workers = 0)
+# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File run-sync.ps1 [-Apply] [-ReleaseWriteHold] [-Proven path\to\proven.json] [-Limit 20] [-Source library] [-Config path\to\sources.json] [-Workers 4]
+param([switch]$Apply, [switch]$ReleaseWriteHold, [string]$Proven = '', [int]$Limit = 0, [string]$Source = '', [int]$MaxTokens = 0, [string]$Config = '', [int]$Workers = 0)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logDir = Join-Path $env:LOCALAPPDATA 'library-cloud-sync'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+
+# 21 Dec 2026 write-mode hold: refuse -Apply unless -ReleaseWriteHold is explicitly passed.
+if ($Apply -and -not $ReleaseWriteHold) {
+  $holdMsg = 'Write-mode hold (21 Dec 2026) is active; pass -ReleaseWriteHold (and -Proven for clinical_library) to apply.'
+  Write-Error $holdMsg -ErrorAction Continue
+  try {
+    Set-Content -LiteralPath (Join-Path $logDir 'last-failure.txt') -Value ("{0} exit=3 reason=write_mode_hold" -f (Get-Date -Format s))
+    Add-Content (Join-Path $logDir 'runs.log') ("{0} exit=3" -f (Get-Date -Format s))
+  } catch {}
+  exit 3
+}
 
 # Pick a Python that can read PDFs (PyMuPDF or pypdf): newer Pythons on this PC may lack them. Never the Store stub.
 $choices = @()
@@ -33,6 +44,8 @@ $ErrorActionPreference = 'Stop'
 $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
 $argList = $pre + @(& $q (Join-Path $here 'library_cloud_sync.py'))
 if ($Apply) { $argList += '--apply' }
+if ($ReleaseWriteHold) { $argList += '--release-write-hold' }
+if ($Proven) { $argList += @('--proven', (& $q $Proven)) }
 if ($Limit -lt 0 -or $MaxTokens -lt 0) { throw '-Limit and -MaxTokens must be zero or greater' }
 if ($Limit -gt 0) { $argList += @('--limit', $Limit) }
 if ($Source) { $argList += @('--source', $Source) }
