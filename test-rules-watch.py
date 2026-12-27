@@ -264,6 +264,8 @@ root = Path.cwd()
 run = subprocess.run
 
 def offline(cmd, *args, **kwargs):
+    if cmd == ['git', '-C', str(root), 'rev-list', '--count', 'HEAD..origin/main']:
+        return run(cmd, *args, **kwargs)
     if Path(cmd[1]).name == 'sync.sh':
         bash = cmd[0] if Path(cmd[0]).is_file() else shutil.which('bash')
         return run([bash, *cmd[1:]], *args, **kwargs)
@@ -581,7 +583,8 @@ runpy.run_path(str(Path(__file__).with_name('fixture-feature-deploy.py')), run_n
                 self.assertEqual(self.client.read_bytes(), before)
         _, areas = self.alignment_fix()
         self.assertEqual(areas['rules_sync']['state'], 'amber', areas['rules_sync'])
-        self.assertIn('on hold', areas['rules_sync']['line'])
+        self.assertIn('--fix suppressed', areas['repo_lag']['line'])
+        self.assertEqual(self.client.read_bytes(), before)
         self.assertEqual(self.git('rev-parse', 'HEAD'), stale)
         hold.unlink()
         self.assertEqual(self.full_sync().returncode, 0)
