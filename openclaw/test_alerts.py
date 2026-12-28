@@ -486,6 +486,9 @@ class AlertsContract(unittest.TestCase):
         self.assertIn('param([switch]$Update)', installer)
         self.assertIn('Export-ScheduledTask', installer)
         self.assertIn('PT12M', installer)
+        self.assertIn('$wasDisabled', installer)
+        self.assertIn('$extraSettings.Disable = $true', installer)
+        self.assertIn('$actual.Settings.Enabled -ne (-not $wasDisabled)', installer)
 
     def test_retired_tray_node_never_fails_alerts_even_when_disconnected(self):
         self.report['hosted']['browser_node'] = True

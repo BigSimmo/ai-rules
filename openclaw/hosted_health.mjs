@@ -493,20 +493,26 @@ export async function collectHosted(ids = {}, { includeNodeHealth = false } = {}
         })());
       }
     }
-    await Promise.all(probeTasks);
     // Existing synthetic fixture only, in the verified OpenClaw space. No new save/writer.
     const smCfg = snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config;
     // v5 plugin config uses `namespace`; `containerTag` is the legacy name (routes shut down 31 Dec 2026).
     const smSpace = (typeof smCfg?.namespace === 'string' && smCfg.namespace.trim()) ? smCfg.namespace : smCfg?.containerTag;
     if (smSpace === 'openclaw_josh') {
-      try {
-        snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
-          args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
-      } catch { /* No tool result was observed. Keep retrieval unknown. */ }
+      probeTasks.push((async () => {
+        try {
+          snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
+            args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
+        } catch { /* No tool result was observed. Keep retrieval unknown. */ }
+      })());
     }
     // Lane E 22 Nov 2026: container memory recorded every 15 min by the hosted cron job 'memory-watch'.
-    try { snapshot.memory = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/memory-status.json' }); } catch {}
-    try { snapshot.estate = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/estate-status.json' }); } catch {}
+    probeTasks.push((async () => {
+      try { snapshot.memory = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/memory-status.json' }); } catch {}
+    })());
+    probeTasks.push((async () => {
+      try { snapshot.estate = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/estate-status.json' }); } catch {}
+    })());
+    await Promise.all(probeTasks);
     const projected = projectSnapshot(snapshot, ids);
     return includeNodeHealth ? { ...projected, local_execution: localExecution } : projected;
   } catch {
