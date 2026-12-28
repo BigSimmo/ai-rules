@@ -21,7 +21,6 @@ CHECKS = {
     "pc-memory": ("PC memory", "Check available RAM and the largest process families."),
     "cloud-reachability": ("Hermes Cloud watchdog", "Check the snapshot collector and tailnet dispatch health."),
     "connector-signin": ("Connector sign-in", "Identify the affected connector and check its sign-in."),
-    "crosswalk-unread": ("Crosswalk queue", "Check ownership and activity on pending handoffs."),
     "backup-cloud-mirror": ("Cloud backup mirror", "Check the latest backup and copy receipt."),
     "backup-nightly": ("Hermes nightly backup", "Check the task result and latest backup receipt."),
     "disk-space": ("PC disk space", "Check free space and the disk watchdog."),
