@@ -269,7 +269,7 @@ def _is_secret_var_name(name: str) -> bool:
 
 _INLINE_LANG_EXEC_RE = re.compile(r"^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b", re.I)
 _INLINE_RUNTIME_DELETE_RE = re.compile(
-    r"\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['\"](?:node:)?fs(?:/promises)?['\"]\s*\)|import\b[^;\n]*\bnode:fs)\b|\.(?:unlink|rmdir|rm)\s*\(",
+    r"\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['\"](?:node:)?fs(?:/promises)?['\"]\s*\)|import\b[^;\n]*\bnode:fs)\b|(?<![.\w])(?:eval|exec)\s*\(|\bgetattr\s*\(\s*Path\s*\(|\bgetattr\s*\([^,)]*,[^)]*\b(?:unlink|rmdir|rm(?:dir|tree|sync)?|rename(?:sync)?|replace|write(?:_text|_bytes|file(?:sync)?|sync)?|open(?:sync)?|remove|rmtree|system|popen|spawn(?:sync)?|exec(?:file(?:sync)?|sync)?)\b|\.(?:unlink|rmdir|rm|rename|write_text|write_bytes)\s*\(|\.replace\s*\((?!\s*(?:(?:year|month|day|hour|minute|second|microsecond|tzinfo|fold)\s*=|\{))[^,()]*(?:\([^,)]*\)[^,()]*)*\)|\.open\s*\([^)]*['\"](?:[wax](?:[tb]\+?|\+[tb]?)?|[tb](?:[wax]\+?|\+[wax])|\+(?:[wax][tb]?|[tb][wax])|r(?:[tb]\+|\+[tb]?)|[tb](?:r\+|\+r)|\+(?:r[tb]?|[tb]r))\\?['\"]",
     re.I,
 )
 
@@ -785,18 +785,63 @@ def touches_signing_key(text) -> bool:
                for i, norm in enumerate(_normalize_key_text(raw)))
 
 
+_SCRATCH_MD_WRITE_TOOL_RE = re.compile(r"^(?:write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file)$", re.I)
+_SCRATCH_MD_PATH_RE = re.compile(r"^[a-z]:/users/[^/]+/\.gemini/antigravity/brain/[0-9a-f-]{8,}/scratch/.+\.md$", re.I)
+
+
+def _is_scratch_markdown_doc_write(command, request) -> bool:
+    if command and str(command).strip():
+        return False
+    if not isinstance(request, dict):
+        return False
+    tool_name = str(request.get("toolName") or request.get("tool_name") or request.get("tool") or "").strip()
+    if not _SCRATCH_MD_WRITE_TOOL_RE.match(tool_name):
+        return False
+    inp = request.get("toolInput") if request.get("toolInput") is not None else (request.get("tool_input") if request.get("tool_input") is not None else request.get("args"))
+    raw_candidates = [
+        request.get("targetPath"), request.get("target_path"), request.get("path"), request.get("filePath"),
+        inp.get("Path") if isinstance(inp, dict) else None,
+        inp.get("TargetFile") if isinstance(inp, dict) else None,
+        inp.get("file_path") if isinstance(inp, dict) else None,
+        inp.get("path") if isinstance(inp, dict) else None,
+    ]
+    candidates = [v for v in raw_candidates if isinstance(v, str) and v.strip()]
+    if not candidates:
+        return False
+    for raw in candidates:
+        norm = re.sub(r"\\+", "/", raw.strip())
+        if re.search(r"(?:^|/)\.\.(?:/|$)", norm):
+            return False
+        if touches_signing_key(norm):
+            return False
+        if not _SCRATCH_MD_PATH_RE.match(norm):
+            return False
+    return True
+
+
 def _touches_prod_key_file(command, request) -> bool:
     # Josh, 12 Dec 2026 (review): also the configured file's own name and normalized path fields.
+    inp = request.get("toolInput") if request.get("toolInput") is not None else (request.get("tool_input") if request.get("tool_input") is not None else request.get("args", ""))
+    path_fields = [
+        request.get("targetPath", ""), request.get("target_path", ""), request.get("path", ""), request.get("filePath", ""),
+        inp.get("Path", "") if isinstance(inp, dict) else "",
+        inp.get("TargetFile", "") if isinstance(inp, dict) else "",
+        inp.get("file_path", "") if isinstance(inp, dict) else "",
+        inp.get("path", "") if isinstance(inp, dict) else "",
+    ]
+    own = default_prod_key_file().name.lower()
+    check_own = lambda s: bool(own) and own in str(s).lower().replace("\\", "/")
+    if _is_scratch_markdown_doc_write(command, request):
+        return any(touches_signing_key(str(p)) or check_own(p) for p in path_fields)
     try:
-        extra = json.dumps([request.get("toolInput") if request.get("toolInput") is not None else request.get("args", ""),
+        extra = json.dumps([inp,
                             request.get("targetPath", ""), request.get("target_path", ""), request.get("path", ""), request.get("filePath", "")], default=str)
     except Exception:
         extra = ""
     text = f"{command or ''}\n{extra}"
     if touches_signing_key(text):
         return True
-    own = default_prod_key_file().name.lower()
-    return bool(own) and own in text.lower()
+    return check_own(text)
 
 
 def is_secret_print_command(command: str | None) -> bool:
