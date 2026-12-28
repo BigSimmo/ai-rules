@@ -99,7 +99,7 @@ def source(fetch):
     delivery.safe_path(REPO)
     revision = remote_head()
     if fetch and not has_revision(revision):
-        git('fetch', '--no-tags', 'origin', f'refs/heads/main:{REVIEW_REF}')
+        git('fetch', '--no-tags', '--refmap=', 'origin', f'refs/heads/main:{REVIEW_REF}')
     if not has_revision(revision):
         raise ValueError('release not available locally')
     published = snapshots(revision, ['sync-contract.json','global-rules.md','hard-lines.md'], include_history=False)
