@@ -20,7 +20,7 @@ Every Claude Code session starts its own copy of each stdio MCP server, and each
 | notion | **unchanged** | No hub route. Proposal: add a hub stdio worker, or drop it where the claude.ai Notion connector is enough |
 | supermemory `mcp-proxy`, `1password-mcp` | **unchanged** | Owned by plugins, not by `~/.claude.json` |
 
-That is 4 fewer stdio servers per session: about 9 fewer processes counting their conhosts and the RAG venv launcher. The other browser-use and launcher copies seen on 14 Dec belong to Codex, Hermes and Gemini, not to Claude.
+That is 3 fewer stdio servers per session: about 7 fewer processes counting their conhosts and the RAG venv launcher (Crosswalk is retired and no longer switched; `--undo` still restores it from historical backups). The other browser-use and launcher copies seen on 14 Dec belong to Codex, Hermes and Gemini, not to Claude.
 
 **Why not turn servers off per project:** Claude Code keys project settings by folder path. Every worktree is a new path (73 project entries on 14 Dec), so a per-project off switch would not stick. Sharing fixes the cost in every folder.
 
