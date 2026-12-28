@@ -147,7 +147,7 @@ def inspect(target, pr, core, notify=False, stage=None):
             if after:
                 row.update(file="current" if after == expected else "outdated", observed=after)
                 if after == actual and checked_stage:
-                    row["stage"] = checked_stage
+                    row["stage"] = verify_stage(stage, core, after)
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError, TypeError):
         row["check_failed"] = True
     return row

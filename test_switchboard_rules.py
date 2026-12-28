@@ -113,6 +113,14 @@ class RulesTests(unittest.TestCase):
         self.assertNotIn("stage", row)
         self.assertEqual(row["file"], "unknown")
 
+    def test_outside_block_change_during_notice(self):
+        with patch.object(rules, "probe", return_value=OLD), \
+                patch.object(rules, "verify_stage", side_effect=[{"before": OLD}, ValueError()]), \
+                patch.object(rules, "notice", return_value=("answered", False)):
+            row = rules.inspect(TARGET, "969", CORE, True, self.stage)
+        self.assertNotIn("stage", row)
+        self.assertTrue(row["check_failed"])
+
     def test_readback_even_on_timeout(self):
         with patch.object(rules, "probe", side_effect=[OLD, NEW]), \
                 patch.object(rules, "notice", side_effect=subprocess.TimeoutExpired("test", 1)):
