@@ -12,6 +12,35 @@ Use the [Agent contract](AGENT-CONTRACT.md#rules) for review and authority. This
 
 ## Optional post-merge Cloud verification and delivery
 
+### Switchboard check for a merged rules PR
+
+From Codex on the PC, run `python -B switchboard_rules.py --pr 969` with the actual
+release PR number. The default only reads. Supply `--openclaw-stage DIR` to check
+an existing `before.md` and `candidate.md` against the gateway and merged block.
+The check compares the merged PR with current main and this checkout. It reads
+the managed block on both cloud hosts in parallel. Exit 0 means both files
+match, 1 means drift or incomplete evidence, and 2 means the release check failed.
+Fresh session behaviour still needs a separate check.
+
+For an authorised rollout add `--notify` to wake each confirmed outdated target
+through the installed Codex Switchboard connector. This sends only a PR number
+and core digest in a fixed question. Each target has its own stop check. The
+connector uses the existing ask route and Switchboard host routing. A notice
+does not install files, sign approvals or grant a cloud agent any tools.
+An answer proves a response only. Use the observed hashes for installation status.
+
+The PC keeps one record per release and target in `~/Backups/switchboard-rules`.
+On an uncertain answer, preserve the record and reconcile the same request ID.
+The recorded answer is a snapshot. Run the default check again for fresh file
+status. Do not repeat a pending activation. Reuse the original staged candidate
+when it still matches, follow the signed activation steps below for Hermes,
+and use [OpenClaw's managed operator](openclaw/README.md#applying-a-hosted-rules-update)
+for OpenClaw. Stop if the baseline changes. Check each live file again after activation.
+
+Run `python -B -m unittest test_switchboard_rules` for the offline tests.
+
+### Cloud delivery
+
 Cloud remains a separate rollout step. From a clean checkout of the exact merged
 revision, run `post-merge-cloud-sync.ps1` for a no-write preview or add `-Check`
 for read-only verification. Delivering a reviewed, merged revision needs no separate yes from Josh
