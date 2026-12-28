@@ -168,6 +168,36 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   return ['manual', 'smart'].includes(hermesApprovalsMode(env, home));
 }
 
+// Antigravity App/IDE GUI sessions inherit Windows User env HERMES_HEADLESS_NO_ASK=1 on Josh's PC.
+// Allow interactive PreToolUse "ask" prompts only when no unattended/cloud/Hermes headless marker is set
+// AND the payload positively attests a top-level Antigravity App or IDE GUI conversation (explicitly
+// excluding antigravity-cli, which headless `agy -p` / external_agents_mcp.py uses).
+export function antigravityMayAsk(payload, env = process.env) {
+  if (envOn(env.AGY_UNATTENDED) || envOn(env.ANTIGRAVITY_HEADLESS_NO_ASK)) return false;
+  if (['PC_TASK_ORIGIN', 'HERMES_TASK_ORIGIN', 'HERMES_SESSION_PLATFORM', 'HERMES_BRIDGE_DEPTH'].some(name => String(env[name] ?? '').trim() !== '')) return false;
+  if (HERMES_HEADLESS_MARKERS.some(name => name !== 'HERMES_HEADLESS_NO_ASK'
+    && String(env[name] ?? '').trim() !== ''
+    && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
+  if (String(env.HERMES_HEADLESS_NO_ASK ?? '').trim() !== '1') return true;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (payload.hookEventName !== 'PreToolUse') return false;
+  const convId = typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
+  if (!/^[A-Za-z0-9._-]{8,128}$/.test(convId) || !/[A-Za-z0-9]/.test(convId)) return false;
+  if (payload.rootConversationId !== undefined && payload.rootConversationId !== null) {
+    if (typeof payload.rootConversationId !== 'string') return false;
+    const rootId = payload.rootConversationId.trim();
+    if (rootId !== '' && rootId !== convId) return false;
+  }
+  const escapedConv = convId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const guiBrainRe = new RegExp(`(?:^|\\/)\\.gemini\\/antigravity(?:-ide)?\\/brain\\/${escapedConv}(?:\\/|$)`, 'i');
+  const cliBrainRe = /(?:^|\/)\.gemini\/antigravity-cli(?:\/|$)/i;
+  const paths = [payload.transcriptPath, payload.artifactDirectoryPath].filter(v => typeof v === 'string' && v.trim() !== '');
+  if (!paths.length) return false;
+  const normalized = paths.map(p => p.trim().replaceAll('\\', '/'));
+  if (normalized.some(p => /(?:^|\/)\.\.(?:\/|$)/.test(p) || cliBrainRe.test(p))) return false;
+  return normalized.some(p => guiBrainRe.test(p));
+}
+
 // Tool-hook interactive asks come only from Josh's Claude chat (or a terminal Hermes session); verified Telegram
 // owner approvals go through channel_approval.py (numeric ID allowlist; Josh, 19 Dec 2026 18:09 AWST, JOSA-993).
 
@@ -3728,6 +3758,7 @@ if (isDirect) {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
       // A kanban worker run is never an interactive session, whatever the environment claims.
       if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
+      if (HOST === 'antigravity') CAN_ASK = antigravityMayAsk(payload);
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
