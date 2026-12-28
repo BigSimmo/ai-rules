@@ -21,7 +21,7 @@ const RE = {
   privateOrSecretMarker: /<private\b|\b(?:(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
   quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
   taskComment: new RegExp(REQUEST + String.raw`(?:comment\s+on|(?:add|post|leave|record)\s+(?:(?:a|an|the|this)\s+)?(?:progress\s+)?(?:comment|note|update)\s+(?:on|to|for))\s+(?:(?:the|this)\s+)?(?:paperclip\s+(?:task|issue|job)|JOSA-\d+(?![\w-]))\b`, 'i'),
-  runError: /^(?:paperclip\s+(?:(?:rejected|denied|refused)\b.{0,64}\b(?:comment|update|write)\b|(?:write|comment|update)\s+(?:failed|rejected|denied)\b|(?:returned\s+)?403\b)|cross-issue writes need a run\b)/i,
+  runError: new RegExp(REQUEST + String.raw`(?:(?:find|check|explain|diagnose)\s+(?:out\s+)?why\s+)?(?:paperclip\s+(?:(?:rejected|denied|refused)\b.{0,64}\b(?:comment|update|write|it)\b|(?:write|comment|update)\s+(?:failed|rejected|denied)\b|(?:returned\s+)?403\b)|cross-issue writes need a run\b)`, 'i'),
   taskEdit: new RegExp(REQUEST + String.raw`(?:(?:review|verify|check)\s+(?:the\s+)?(?:evidence|proof|results?)\s+and\s+)?(?:edit|update|change|resolve|close|cancel|rename|reassign)\s+(?:(?:a|an|the|this|that)\s+)?(?:(?:priority|status|title|description|assignee)\s+(?:of|on|for)\s+)?(?:paperclip\s+(?:tasks?|issues?|jobs?)|JOSA-\d+(?![\w-]))\b`, 'i'),
   explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
   peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
@@ -81,7 +81,7 @@ export function evaluateRouting(text, meta = {}) {
       sawNegation = true;
       continue;
     }
-    if (RE.taskComment.test(clause) || RE.runError.test(clause)) return { trigger: true, reason: 'trigger:task_comment' };
+    if (RE.taskComment.test(clause) || RE.runError.test(clause.replace(/^,\s*/, ''))) return { trigger: true, reason: 'trigger:task_comment' };
     if (RE.taskEdit.test(clause)) return { trigger: true, reason: 'trigger:task_edit' };
     if (RE.explicitPaperclip.test(clause)) return { trigger: true, reason: 'trigger:explicit_paperclip' };
     if (RE.peerDelegation.test(clause) || RE.havePeerAct.test(clause)) {

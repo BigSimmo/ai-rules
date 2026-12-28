@@ -10,6 +10,7 @@ for (const request of ['Please edit JOSA-2139', 'Update a Paperclip task', 'Plea
   const hint = buildRoutingDirective(route.reason);
   assert.match(hint, /paperclip_update_task/);
   assert.match(hint, /adapter owns updates/);
+  assert.match(hint, /Never post agent comments/);
   assert.doesNotMatch(hint, /JOSA-2139|handoff --from/);
 }
 for (const request of ['Close JOSA-2139-updater.exe', 'Do not edit JOSA-2139', 'Edit my notes about JOSA-2139', 'Explain how to close JOSA-2139']) {
@@ -20,6 +21,7 @@ for (const request of [
   'Add a comment to JOSA-2081', 'Please post a progress note on JOSA-2081',
   'Can you comment on the Paperclip task?', 'Leave an update for JOSA-2081',
   'Paperclip rejected a comment with 403', 'Paperclip returned 403',
+  'Ok.., please can you find why Paperclip rejected it',
   'Cross-issue writes need a run to attribute them to',
 ]) {
   const route = evaluateRouting(request);
