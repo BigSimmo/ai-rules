@@ -1174,6 +1174,94 @@ try {
     }
   }
 
+  // Interactive Antigravity App/IDE GUI sessions may prompt (decision: ask) even when
+  // Windows User env HERMES_HEADLESS_NO_ASK=1 is inherited; CLI, subagents, unattended/cloud/Hermes
+  // headless markers, and WA Health sends stay strictly denied.
+  {
+    const convId = '39d243bf-a7c8-4a3f-b1ff-2c549956f3d6';
+    const guiAppPayload = (cmd = 'gmail mutate send --to outsider@example.com --subject hi --body test', extra = {}) => ({
+      hookEventName: 'PreToolUse',
+      conversationId: convId,
+      rootConversationId: convId,
+      transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+      artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}`,
+      tool_name: 'run_command',
+      toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      ...extra,
+    });
+    const guiBaseEnv = {
+      HERMES_HEADLESS_NO_ASK: '1',
+      AGY_UNATTENDED: '',
+      ANTIGRAVITY_HEADLESS_NO_ASK: '',
+      PC_TASK_ORIGIN: '',
+      HERMES_TASK_ORIGIN: '',
+      HERMES_SESSION_PLATFORM: '',
+      HERMES_BRIDGE_DEPTH: '',
+      HERMES_CRON_SESSION: '',
+      HERMES_SINGLE_QUERY_SESSION: '',
+      HERMES_GATEWAY_SESSION: '',
+      HERMES_EXEC_ASK: '',
+      HERMES_YOLO_MODE: '',
+    };
+
+    // App GUI interactive payload -> ask
+    r = run('antigravity', guiAppPayload(), guiBaseEnv);
+    assert.equal(r.status, 0, `antigravity App GUI ask status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask', `antigravity App GUI should ask: ${r.stdout}`);
+
+    // IDE GUI interactive payload -> ask
+    r = run('antigravity', guiAppPayload(undefined, {
+      transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity-ide\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+      artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity-ide\\brain\\${convId}`,
+    }), guiBaseEnv);
+    assert.equal(r.status, 0, `antigravity IDE GUI ask status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask', `antigravity IDE GUI should ask: ${r.stdout}`);
+
+    // WA Health recipient MUST stay hard-denied even in GUI interactive session
+    r = run('antigravity', guiAppPayload('gmail mutate send --to doc@health.wa.gov.au --subject hi --body test'), guiBaseEnv);
+    assert.equal(r.rawStatus, 0, `antigravity WA Health hard deny rawStatus: ${r.stdout} ${r.stderr}`);
+    assert.equal(r.status, 2, `antigravity WA Health hard deny mapped status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny', `antigravity WA Health must stay denied: ${r.stdout}`);
+
+    // Deny cases under HERMES_HEADLESS_NO_ASK=1
+    const agyDenyCases = [
+      ['antigravity-cli path', guiAppPayload(undefined, {
+        transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity-cli\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+        artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity-cli\\brain\\${convId}`,
+      }), guiBaseEnv],
+      ['subagent rootConversationId mismatch', guiAppPayload(undefined, { rootConversationId: 'other-conv-12345678' }), guiBaseEnv],
+      ['missing rootConversationId', guiAppPayload(undefined, { rootConversationId: undefined }), guiBaseEnv],
+      ['null rootConversationId', guiAppPayload(undefined, { rootConversationId: null }), guiBaseEnv],
+      ['empty rootConversationId', guiAppPayload(undefined, { rootConversationId: '' }), guiBaseEnv],
+      ['whitespace rootConversationId', guiAppPayload(undefined, { rootConversationId: '   ' }), guiBaseEnv],
+      ['mismatched brain conversationId path', guiAppPayload(undefined, {
+        transcriptPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\\.system_generated\\logs\\transcript.jsonl',
+        artifactDirectoryPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      }), guiBaseEnv],
+      ['path traversal in transcriptPath', guiAppPayload(undefined, {
+        transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}\\..\\..\\..\\antigravity-cli\\x`,
+        artifactDirectoryPath: '',
+      }), guiBaseEnv],
+      ['plain synthetic payload without GUI attestation', {
+        tool_name: 'run_command',
+        toolCall: { name: 'run_command', args: { CommandLine: 'gmail mutate send --to outsider@example.com --subject hi --body test' } },
+      }, guiBaseEnv],
+      ['AGY_UNATTENDED=1', guiAppPayload(), { ...guiBaseEnv, AGY_UNATTENDED: '1' }],
+      ['ANTIGRAVITY_HEADLESS_NO_ASK=1', guiAppPayload(), { ...guiBaseEnv, ANTIGRAVITY_HEADLESS_NO_ASK: '1' }],
+      ['PC_TASK_ORIGIN=hermes-cloud', guiAppPayload(), { ...guiBaseEnv, PC_TASK_ORIGIN: 'hermes-cloud' }],
+      ['PC_TASK_ORIGIN=hermes-cloud even when HERMES_HEADLESS_NO_ASK unset', guiAppPayload(), { ...guiBaseEnv, HERMES_HEADLESS_NO_ASK: '', PC_TASK_ORIGIN: 'hermes-cloud' }],
+      ['HERMES_TASK_ORIGIN=cloud', guiAppPayload(), { ...guiBaseEnv, HERMES_TASK_ORIGIN: 'cloud' }],
+      ['HERMES_CRON_SESSION=1', guiAppPayload(), { ...guiBaseEnv, HERMES_CRON_SESSION: '1' }],
+      ['HERMES_BRIDGE_DEPTH=1', guiAppPayload(), { ...guiBaseEnv, HERMES_BRIDGE_DEPTH: '1' }],
+    ];
+    for (const [label, payload, env] of agyDenyCases) {
+      r = run('antigravity', payload, env);
+      assert.equal(r.rawStatus, 0, `antigravity deny case (${label}) rawStatus exit 0: ${r.stdout} ${r.stderr}`);
+      assert.equal(r.status, 2, `antigravity deny case (${label}) mapped status 2: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).decision, 'deny', `antigravity deny case (${label}) must deny: ${r.stdout}`);
+    }
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask reason_code=/);
   assert.match(log, /antigravity.*refuse reason_code=/);
