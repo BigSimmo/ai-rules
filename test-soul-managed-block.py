@@ -260,6 +260,148 @@ class SoulTests(unittest.TestCase):
         self.assertIn(f'{custom_b}\nfacts v0\n{custom_e}', text)
         self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core-facts').returncode, 66)
 
+    def test_legacy_undo_falls_back_to_pre_upgrade_backups(self):
+        # Simulate pre-upgrade backups named SOUL.md.ai-rules-bak-* (pre-append and legacy update).
+        pre_append = '# Soul\nHand-written persona text.\n'
+        bak1 = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        bak1.write_text(pre_append)
+        bak2 = self.tmp / 'SOUL.md.ai-rules-bak-0000000002'
+        bak2.write_text(f'{pre_append}\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.soul.write_text(f'# Soul\nHand-written persona text, edited later.\n\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+
+        # Dry-run selects newest pre-upgrade legacy backup without modifying anything.
+        before = self.soul.read_bytes()
+        r_dry = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo', '--dry-run')
+        self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+        self.assertIn('SOUL.md.ai-rules-bak-0000000002', r_dry.stdout)
+        self.assertEqual(self.soul.read_bytes(), before)
+        self.assertTrue(bak2.exists())
+
+        # First undo restores legacy v0, keeps post-update outside edits, and writes pre-undo.legacy snapshot.
+        r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        text = self.soul.read_text()
+        self.assertIn('edited later', text)
+        self.assertIn(f'{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}', text)
+        self.assertFalse(bak2.exists())
+        self.assertTrue(bak1.exists())
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo.legacy-*'))), 1)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo-*')), [])
+
+        # Second undo restores pre-append backup (removes appended legacy block, keeps outside edits).
+        r2 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(self.soul.read_text(), '# Soul\nHand-written persona text, edited later.\n')
+        self.assertFalse(bak1.exists())
+
+        # Third undo has no remaining backups.
+        r3 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r3.returncode, 66, r3.stderr)
+
+    def test_legacy_undo_skips_default_corrupt_and_symlink_backups_in_mixed_history(self):
+        # 1. Default-block-only ai-rules-bak-* must never be restored or deleted by --legacy-markers --undo.
+        self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+        default_only = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        default_only.write_text(f'# Soul\n{BEGIN}\ncore v0\n{END}\n')
+        before = self.soul.read_bytes()
+        r_none = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_none.returncode, 66, r_none.stderr)
+        self.assertEqual(self.soul.read_bytes(), before)
+        self.assertTrue(default_only.exists())
+
+        # 2. Mixed history: skips newer default-only, corrupt-legacy, and symlink backups, falling through to older valid legacy backup.
+        default_only.unlink()
+        valid_legacy = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        valid_legacy.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        corrupt_legacy = self.tmp / 'SOUL.md.ai-rules-bak-0000000002'
+        corrupt_legacy.write_text(f'# Soul\n{LEGACY_BEGIN}\nmissing end marker\n')
+        outside_target = self.tmp / 'outside.md'
+        outside_target.write_text(f'# Soul\n{LEGACY_BEGIN}\nshould not read\n{LEGACY_END}\n')
+        symlink_bak = self.tmp / 'SOUL.md.ai-rules-bak-0000000003'
+        symlink_bak.symlink_to(outside_target)
+        newer_default = self.tmp / 'SOUL.md.ai-rules-bak-0000000004'
+        newer_default.write_text(f'# Soul\n{BEGIN}\ncore v0\n{END}\n')
+
+        r_fallthrough = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_fallthrough.returncode, 0, r_fallthrough.stderr)
+        self.assertEqual(self.soul.read_text(), f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.assertFalse(valid_legacy.exists())
+        self.assertTrue(newer_default.exists())
+        self.assertTrue(corrupt_legacy.exists())
+        self.assertTrue(symlink_bak.is_symlink())
+        self.assertTrue(outside_target.exists())
+
+        # 3. Dual-block file: default-block update backup (contains both markers, only default changed) is not stolen by legacy undo.
+        for p in (corrupt_legacy, symlink_bak, newer_default):
+            p.unlink()
+        self.soul.write_text(f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.src.write_text('core v1\n')
+        self.assertEqual(self.apply().returncode, 0)
+        r_dual = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_dual.returncode, 66, r_dual.stderr)
+        self.assertEqual(len(self.backups()), 1)
+        # Default undo still cleanly restores core v0.
+        r_def = self.run_py('--soul', str(self.soul), '--undo')
+        self.assertEqual(r_def.returncode, 0, r_def.stderr)
+        self.assertIn(f'{BEGIN}\ncore v0\n{END}', self.soul.read_text())
+
+        # 4. Annotated default BEGIN marker in ai-rules-bak-* is also skipped by --legacy-markers --undo.
+        annotated_default = self.tmp / 'SOUL.md.ai-rules-bak-0000000005'
+        annotated_default.write_text(f'# Soul\n<!-- BEGIN:josh-hermes-shared-core source=core.md -->\ncore v0\n{END}\n')
+        r_ann = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_ann.returncode, 66, r_ann.stderr)
+        self.assertTrue(annotated_default.exists())
+        annotated_default.unlink()
+
+        # 5. Dual-block file where default --append-if-missing created a backup without default markers (legacy unchanged) is not stolen.
+        self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+        self.src.write_text('core v1\n')
+        self.assertEqual(self.apply('--append-if-missing').returncode, 0)
+        r_def_append = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_def_append.returncode, 66, r_def_append.stderr)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--undo').returncode, 0)
+
+        # 6. Dual-block file with a genuine pre-upgrade legacy backup (default unchanged, legacy changed) still restores cleanly.
+        dual_pre = self.tmp / 'SOUL.md.ai-rules-bak-0000000006'
+        dual_pre.write_text(f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.soul.write_text(f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+        r_dual_leg = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_dual_leg.returncode, 0, r_dual_leg.stderr)
+        self.assertIn(f'{BEGIN}\ncore v0\n{END}', self.soul.read_text())
+        self.assertIn(f'{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}', self.soul.read_text())
+        self.assertFalse(dual_pre.exists())
+
+    def test_legacy_undo_prefers_namespaced_legacy_backups_before_fallback(self):
+        # Pre-upgrade backup holds legacy v0; current holds legacy v1.
+        bak_old = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        bak_old.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+
+        # Post-upgrade --legacy-markers update creates ai-rules-bak.legacy-0000000001 (legacy v1) and writes legacy v2.
+        self.src.write_text('legacy v2\n')
+        r_upd = self.apply('--legacy-markers')
+        self.assertEqual(r_upd.returncode, 0, r_upd.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\nlegacy v2\n{LEGACY_END}', self.soul.read_text())
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+
+        # First undo uses .legacy backup (v2 -> v1) and leaves pre-upgrade backup intact.
+        r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}', self.soul.read_text())
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*')), [])
+        self.assertTrue(bak_old.exists())
+
+        # Second undo falls back to pre-upgrade backup (v1 -> v0).
+        r2 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}', self.soul.read_text())
+        self.assertFalse(bak_old.exists())
+
+        # Third undo exits 66.
+        r3 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r3.returncode, 66, r3.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -55,6 +55,8 @@ def make_markers(block_name=DEFAULT_BLOCK_NAME, legacy=False):
 
 
 BEGIN, END, BEGIN_RE, END_RE = make_markers()
+_, _, DEFAULT_BEGIN_RE, DEFAULT_END_RE = make_markers(DEFAULT_BLOCK_NAME, legacy=False)
+_, _, LEGACY_BEGIN_RE, LEGACY_END_RE = make_markers(legacy=True)
 
 
 def die(msg, code=1):
@@ -139,6 +141,71 @@ def inner_span(data, mb, me):
     return mb.end() + 1, me.start()
 
 
+def find_block_state(data, begin_re, end_re):
+    """Return ('valid', (mb, me)), ('missing', None), or ('broken', None) without exiting."""
+    bs, es = list(begin_re.finditer(data)), list(end_re.finditer(data))
+    if not bs and not es:
+        return 'missing', None
+    if len(bs) != 1 or len(es) != 1 or es[0].start() < bs[0].start():
+        return 'broken', None
+    return 'valid', (bs[0], es[0])
+
+
+def is_legacy_fallback_backup(previous, current):
+    """Return True if an un-namespaced ai-rules-bak-* file is compatible with --legacy-markers --undo."""
+    leg_state, leg_match = find_block_state(previous, LEGACY_BEGIN_RE, LEGACY_END_RE)
+    if leg_state == 'broken':
+        return False
+    def_state, def_match = find_block_state(previous, DEFAULT_BEGIN_RE, DEFAULT_END_RE)
+    def_has = def_state != 'missing'
+    if leg_state == 'missing':
+        # Pre-append legacy backup: neither legacy nor default markers may be present.
+        return not def_has
+    # leg_state == 'valid'
+    cur_def_state, cur_def_match = find_block_state(current, DEFAULT_BEGIN_RE, DEFAULT_END_RE)
+    cur_leg_state, cur_leg_match = find_block_state(current, LEGACY_BEGIN_RE, LEGACY_END_RE)
+    if def_has:
+        # Both legacy and default markers are present in the backup: only accept if the
+        # backup's default block matches current (not a default-block update) and its
+        # legacy block differs from current.
+        if def_state != 'valid' or cur_def_state != 'valid' or cur_leg_state != 'valid':
+            return False
+        dps, dpe = inner_span(previous, *def_match)
+        dcs, dce = inner_span(current, *cur_def_match)
+        if previous[dps:dpe] != current[dcs:dce]:
+            return False
+        lps, lpe = inner_span(previous, *leg_match)
+        lcs, lce = inner_span(current, *cur_leg_match)
+        return previous[lps:lpe] != current[lcs:lce]
+    if cur_def_state != 'missing' and cur_leg_state == 'valid':
+        # Backup has no default markers while current does: if legacy content is unchanged,
+        # this backup came from default --append-if-missing rather than a legacy edit.
+        lps, lpe = inner_span(previous, *leg_match)
+        lcs, lce = inner_span(current, *cur_leg_match)
+        if previous[lps:lpe] == current[lcs:lce]:
+            return False
+    return True
+
+
+def select_undo_backup(real, bak_tag, legacy, current):
+    """Return (path, bytes) for the newest applicable backup, or None when none exists."""
+    found = backups(real, bak_tag)
+    if found:
+        _, newest = found[-1]
+        with open(newest, 'rb') as f:
+            return newest, f.read()
+    if not legacy:
+        return None
+    for _, cand in reversed(backups(real, 'ai-rules-bak')):
+        if os.path.islink(cand) or not os.path.isfile(cand):
+            continue
+        with open(cand, 'rb') as f:
+            previous = f.read()
+        if is_legacy_fallback_backup(previous, current):
+            return cand, previous
+    return None
+
+
 def build(data, body, append):
     found = find_block(data)
     if found is None:
@@ -202,14 +269,12 @@ def main():
     st = os.stat(real)
 
     if a.undo:
-        found = backups(real, bak_tag)
-        if not found:
-            die('no backup to restore', 66)
-        _, newest = found[-1]
-        with open(newest, 'rb') as f:
-            previous = f.read()
         with open(real, 'rb') as f:
             current = f.read()
+        picked = select_undo_backup(real, bak_tag, a.legacy_markers, current)
+        if picked is None:
+            die('no backup to restore', 66)
+        newest, previous = picked
         new = undo_content(current, previous)
         if a.dry_run:
             print(f'would restore the managed block in {real} from {os.path.basename(newest)}, keep text outside it, '
