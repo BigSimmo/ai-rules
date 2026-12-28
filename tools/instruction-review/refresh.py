@@ -25,6 +25,8 @@ STATE = HOME / 'AppData/Local/AgentInstructionReview/state'
 STOP = HOME / 'AppData/Local/hermes/ESTOP'
 PERTH = timezone(timedelta(hours=8))
 REMOTE = 'https://github.com/BigSimmo/ai-rules.git'
+# Fetch into a dedicated ref so hourly reviews never move origin/main ahead of HEAD (alignment-run.ps1 checks HEAD == origin/main).
+REVIEW_REF = 'refs/instruction-review/main'
 
 
 def week(now):
@@ -83,14 +85,22 @@ class Targets(dict):
     optional = frozenset()
 
 
+def has_revision(revision):
+    for ref in (REVIEW_REF, 'refs/remotes/origin/main'):
+        try:
+            if git('rev-parse', '--verify', ref).decode().strip() == revision:
+                return True
+        except subprocess.CalledProcessError:
+            continue
+    return False
+
+
 def source(fetch):
     delivery.safe_path(REPO)
     revision = remote_head()
-    local = git('rev-parse', 'origin/main').decode().strip()
-    if fetch and local != revision:
-        git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main')
-        local = git('rev-parse', 'origin/main').decode().strip()
-    if local != revision:
+    if fetch and not has_revision(revision):
+        git('fetch', '--no-tags', 'origin', f'refs/heads/main:{REVIEW_REF}')
+    if not has_revision(revision):
         raise ValueError('release not available locally')
     published = snapshots(revision, ['sync-contract.json','global-rules.md','hard-lines.md'], include_history=False)
     mapping = published['sync-contract.json'][0].encode()

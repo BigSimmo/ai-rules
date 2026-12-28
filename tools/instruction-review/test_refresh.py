@@ -301,6 +301,55 @@ class InstructionRefreshTests(unittest.TestCase):
             self.assertIn(state['active']['a'], state['pending'])
             self.assertEqual(state['published'][state['active']['b']], 'JOSA-1')
 
+    def test_source_fetches_into_dedicated_ref_not_origin_main(self):
+        rev = 'b' * 40
+        old = 'a' * 40
+        refs = {
+            refresh.REVIEW_REF: old,
+            'refs/remotes/origin/main': old,
+        }
+        calls = []
+
+        def fake_git(*args, **_kwargs):
+            calls.append(args)
+            if args[:2] == ('rev-parse', '--verify'):
+                return (refs[args[2]] + '\n').encode()
+            if args[:3] == ('fetch', '--no-tags', 'origin'):
+                self.assertEqual(args[3], f'refs/heads/main:{refresh.REVIEW_REF}')
+                refs[refresh.REVIEW_REF] = rev
+                return b''
+            raise AssertionError(f'unexpected git call: {args}')
+
+        with patch.object(refresh.delivery, 'safe_path'), \
+             patch.object(refresh, 'remote_head', return_value=rev), \
+             patch.object(refresh, 'git', side_effect=fake_git), \
+             patch.object(refresh, 'snapshots', side_effect=ValueError('stop-after-fetch')):
+            with self.assertRaisesRegex(ValueError, 'stop-after-fetch'):
+                refresh.source(fetch=True)
+
+        self.assertEqual(refs[refresh.REVIEW_REF], rev)
+        self.assertEqual(refs['refs/remotes/origin/main'], old)
+        self.assertIn(('fetch', '--no-tags', 'origin', f'refs/heads/main:{refresh.REVIEW_REF}'), calls)
+
+    def test_source_no_fetch_accepts_review_ref_or_origin_main_and_rejects_missing(self):
+        rev = 'c' * 40
+        for matched_ref in (refresh.REVIEW_REF, 'refs/remotes/origin/main', None):
+            with self.subTest(matched_ref=matched_ref):
+                def fake_git(*args, **_kwargs):
+                    if args[:2] == ('rev-parse', '--verify'):
+                        if args[2] == matched_ref:
+                            return (rev + '\n').encode()
+                        raise refresh.subprocess.CalledProcessError(128, args)
+                    raise AssertionError(f'unexpected git call: {args}')
+
+                with patch.object(refresh.delivery, 'safe_path'), \
+                     patch.object(refresh, 'remote_head', return_value=rev), \
+                     patch.object(refresh, 'git', side_effect=fake_git), \
+                     patch.object(refresh, 'snapshots', side_effect=ValueError('reached-snapshots')):
+                    expected = 'reached-snapshots' if matched_ref else 'release not available locally'
+                    with self.assertRaisesRegex(ValueError, expected):
+                        refresh.source(fetch=False)
+
 
 if __name__ == "__main__":
     unittest.main()
