@@ -3,8 +3,8 @@ name: cloud-gpu
 description: "On 'start Cloud GPU' / 'use cloud GPU' / 'use Cloud G4', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 or G4 (RTX PRO 6000, 96 GB; 3 slots each) or Colab Enterprise. Also when Colab has no GPU and Google Cloud credit is confirmed."
 metadata:
   owner: ai-rules
-  version: "1.4.0"
-  last-verified: "2026-12-28 antigravity: consumer Colab H100->G4->A100->L4->T4 cascade and maximal-GPU G4 overflow preference (supersedes PR #962)"
+  version: "1.4.1"
+  last-verified: "2026-12-28 antigravity: permit colab_privacy_guard-clean non-patient B1+B2+B3 clinical library pages on private Cloud Run G4/L4 & Colab Enterprise L4 up to US$125 GCP cap (ephemeral GCS wiped per job)"
 ---
 
 # Cloud GPU (Google Cloud Run L4 & G4 + Colab Enterprise)
@@ -68,5 +68,5 @@ pc 'cloud-gpu -Gpu g4 -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
 
 ## Hard Rules
 - **Never create or start a paid Compute Engine VM.** Use `$0`-idle Cloud Run GPU jobs (or Colab Enterprise templates once quota is approved).
-- **Data boundary:** Public, synthetic, or clean non-patient data only (no raw WA Health patient mail, no UMRN+name, no secrets/keys/tokens).
-- **Cost & lifecycle:** Draws from Josh's confirmed prepaid/free GCP credits (`~US$0.70–$0.95/hr` per active L4, `~US$3.20–$4.00/hr` est. per active G4/RTX PRO 6000 including 20 vCPU + 80 GiB RAM, `$0` idle; Josh, 24 Dec 20:23–20:37 AWST: use confirmed credit without asking, trigger phrase or not). Ask Josh first with the price only when no credit is left, credit cannot be confirmed, or a job would use lots and lots (`status` is `$0`). Report actual use. Never delete Cloud Run jobs or Colab Enterprise templates without Josh's yes.
+- **Data boundary:** Public, synthetic, or `colab_privacy_guard`-clean non-patient clinical library pages (`BUCKET_1 + BUCKET_2 + BUCKET_3`, `0` clearly patient-named docs, not original PDFs) on Josh's private Cloud Run `G4`/`L4` and `Colab Enterprise L4`, with ephemeral GCS staging wiped immediately after each job (`0` objects remaining). Keep held/off-cloud: patient-name+UMRN (`4` Batch 1 `#183` keys), raw WA Health patient mail, secrets/keys/DPAPI tokens, card/bank/TFN/Medicare/passport hits, original PDFs/live DB/hide files, and keep Cloudflare R2 cloud serving at `B1+B2` clean only.
+- **Cost & lifecycle:** Draws from Josh's confirmed prepaid/free GCP credits up to the **`US$125`** total GCP spend cap (`~US$0.70–$0.95/hr` per active L4, `~US$3.20–$4.00/hr` est. per active G4/RTX PRO 6000 including 20 vCPU + 80 GiB RAM, `$0` idle; Josh, 24 Dec 20:23–20:37 & 28 Dec 23:15/23:50 AWST: use confirmed credit within cap without asking, trigger phrase or not). Ask Josh first with the price only when no credit is left, credit cannot be confirmed, the `US$125` cap would be exceeded, or a job would use lots and lots (`status` is `$0`). Report actual use. Never delete Cloud Run jobs or Colab Enterprise templates without Josh's yes.
