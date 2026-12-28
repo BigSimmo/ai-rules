@@ -30,6 +30,8 @@ class RuleApprovalTests(unittest.TestCase):
         self.source(TEXT)
         self.run = self.enterContext(patch.object(approval.subprocess, "run"))
         self.github = {"state": "MERGED", "baseRefName": "main", "mergeCommit": {"oid": COMMIT}}
+        self.main_head = COMMIT
+        self.main_core = CORE
         self.run.side_effect = self.read_only_command
 
     def source(self, text):
@@ -39,6 +41,10 @@ class RuleApprovalTests(unittest.TestCase):
         if argv == ["gh", "pr", "view", "196", "-R", approval.REPO,
                     "--json", "state,baseRefName,mergeCommit"]:
             return CompletedProcess(argv, 0, json.dumps(self.github).encode())
+        if argv == ["git", "ls-remote", f"https://github.com/{approval.REPO}.git", "refs/heads/main"]:
+            return CompletedProcess(argv, 0, f"{self.main_head}\trefs/heads/main\n".encode())
+        if argv == ["git", "--no-replace-objects", "show", f"{self.main_head}:core.md"]:
+            return CompletedProcess(argv, 0, self.main_core)
         self.assertEqual(argv, ["git", "--no-replace-objects", "show", f"{COMMIT}:core.md"])
         return CompletedProcess(argv, 0, CORE)
 
@@ -110,6 +116,68 @@ class RuleApprovalTests(unittest.TestCase):
         self.candidate.write_bytes(PREFIX + CORE + SUFFIX)
         with self.assertRaisesRegex(approval.Blocked, "differ from the approved hashes"):
             self.check(for_apply=True)
+
+    def test_merged_pr_mode_verifies_merged_main_and_rejects_bad_scope(self):
+        self.verify.side_effect = AssertionError("merged-PR mode must not require Codex turn provenance")
+        receipt = approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=True)
+        self.assertEqual(receipt["result"], "write-scope-verified")
+        self.assertEqual(receipt["mode"], "merged-pr")
+        self.assertEqual(receipt["pullRequest"], 196)
+        self.assertEqual(receipt["mergeCommit"], COMMIT)
+        with self.assertRaisesRegex(approval.Blocked, "pull request"):
+            approval.check_merged_pr(0, COMMIT, self.before, self.candidate)
+        with self.assertRaisesRegex(approval.Blocked, "commit SHA"):
+            approval.check_merged_pr(196, "bad", self.before, self.candidate)
+        self.github["baseRefName"] = "other"
+        with self.assertRaisesRegex(approval.Blocked, "merged into main"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.candidate)
+        self.github["baseRefName"] = "main"
+        with self.assertRaisesRegex(approval.Blocked, "identical to the preimage"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.before, for_apply=True)
+
+    def test_merged_pr_mode_rejects_superseded_core_and_allows_unrelated_main_commits(self):
+        self.main_head = "d" * 40
+        receipt = approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=True)
+        self.assertEqual(receipt["result"], "write-scope-verified")
+        self.main_core = b"Newer authoritative rule\n"
+        with self.assertRaisesRegex(approval.Blocked, "superseded by current main"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=True)
+        with self.assertRaisesRegex(approval.Blocked, "superseded by current main"):
+            approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=False)
+
+    def test_merged_pr_mode_falls_back_to_gh_api_when_local_git_lacks_head(self):
+        self.main_head = "d" * 40
+
+        def fallback_run(argv, **kwargs):
+            if argv == ["git", "--no-replace-objects", "show", f"{self.main_head}:core.md"]:
+                raise approval.subprocess.CalledProcessError(128, argv)
+            if argv == ["gh", "api", f"repos/{approval.REPO}/contents/core.md?ref={self.main_head}",
+                        "-H", "Accept: application/vnd.github.raw+json"]:
+                return CompletedProcess(argv, 0, CORE)
+            return self.read_only_command(argv, **kwargs)
+
+        self.run.side_effect = fallback_run
+        receipt = approval.check_merged_pr(196, COMMIT, self.before, self.candidate, for_apply=True)
+        self.assertEqual(receipt["result"], "write-scope-verified")
+
+    def test_main_rejects_mixed_or_incomplete_mode_flags(self):
+        import io
+        from contextlib import redirect_stderr
+        common = ["--before", str(self.before), "--candidate", str(self.candidate)]
+        for argv in (
+            ["--pr", "196", *common],
+            ["--pr", "196", "--commit", COMMIT, "--session-id", "a", "--turn-id", "b", "--text-sha256", "c", *common],
+            common,
+        ):
+            with self.subTest(argv=argv), \
+                 patch("sys.argv", ["openclaw_rule_approval.py", *argv]), \
+                 redirect_stderr(io.StringIO()):
+                self.assertEqual(approval.main(), 1)
+        with patch("sys.argv", ["openclaw_rule_approval.py", "--preview-pr", "196", "--pr", "196", "--commit", COMMIT, *common]), \
+             redirect_stderr(io.StringIO()), \
+             self.assertRaises(SystemExit) as ctx:
+            approval.main()
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_preview_emits_exact_reply_and_native_short_reply_checks_both_modes(self):
         stdout = StringIO()

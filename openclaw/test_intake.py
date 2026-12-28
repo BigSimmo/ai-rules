@@ -211,6 +211,7 @@ class IntakeChecks(unittest.TestCase):
             resolve.assert_not_called()
 
 
+@unittest.skipUnless(intake.CONVERTER.is_file(), "Existing local MarkItDown executable is unavailable")
 class InstalledConverterChecks(unittest.TestCase):
     """Run explicitly on a configured host or as part of the full module suite."""
 

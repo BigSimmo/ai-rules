@@ -128,8 +128,8 @@ def status_lines(health_result, alerts_result, labels):
 def status(base=None, runner=subprocess.run):
     import alerts
     base = Path(__file__).resolve().parent if base is None else Path(base)
-    lines, ok = status_lines(run_json(build_command('health', base=base), 150, runner),
-                             run_json(build_command('alerts', '--status', base=base), 330, runner),
+    lines, ok = status_lines(run_json(build_command('health', base=base), 230, runner),
+                             run_json(build_command('alerts', '--status', base=base), 600, runner),
                              alerts.LABELS)
     for line in lines:
         print(line)
