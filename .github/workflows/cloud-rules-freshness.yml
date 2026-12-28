@@ -23,7 +23,8 @@ permissions:
   statuses: write
 jobs:
   cloud-rules-freshness:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    # Run the lightweight main-SHA gate for every completed Agent-approved merge run (including failure or
+    # cancellation, where an earlier PR may already have committed to main before the run stopped).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
