@@ -291,15 +291,20 @@ def _default_ledger_script() -> pathlib.Path:
     return pathlib.Path.home() / 'ai-rules' / 'ledger' / 'estate_ledger.py'
 
 
-def _build_rollback_cmd(previous: dict[str, bool] | None, updated: dict[str, bool]) -> str:
+def _build_rollback_cmd(
+    previous: dict[str, bool] | None,
+    updated: dict[str, bool],
+    local_only: bool = False,
+) -> str:
+    suffix = ' --local-only' if local_only else ''
     if previous is None:
-        return 'filters preset josh-default'
+        return f'filters preset josh-default{suffix}'
     restore = [
-        f'filters {"on" if previous.get(k, DEFAULT_SWITCHES[k]) else "off"} {PRIMARY_ALIAS[k]}'
+        f'filters {"on" if previous.get(k, DEFAULT_SWITCHES[k]) else "off"} {PRIMARY_ALIAS[k]}{suffix}'
         for k, new_val in updated.items()
         if k not in HARDLINE_SWITCHES and bool(previous.get(k, DEFAULT_SWITCHES[k])) != bool(new_val)
     ]
-    return ' && '.join(restore) if restore else 'filters preset josh-default'
+    return ' && '.join(restore) if restore else f'filters preset josh-default{suffix}'
 
 
 def log_to_estate_ledger(
@@ -442,7 +447,11 @@ def _apply_changes(
     next_data = dict(current if current is not None else DEFAULT_SWITCHES)
     next_data.update({k: bool(v) for k, v in updates.items()})
     next_data.update({k: True for k in HARDLINE_SWITCHES})
-    rollback_cmd = _build_rollback_cmd(current if state == 'OK' else None, next_data)
+    rollback_cmd = _build_rollback_cmd(
+        current if state == 'OK' else None,
+        next_data,
+        local_only=local_only,
+    )
 
     write_json_atomic(local_path, next_data)
     FS.clear_switches_cache()

@@ -13,11 +13,13 @@ A marker counts only on a line of its own (spaces or tabs around it are allowed)
 text is ordinary text. Each marker line must appear exactly once, BEGIN before END. Everything outside is kept
 byte for byte. A missing marker pair is refused (exit 3) unless --append-if-missing is given, which appends a new
 block at the end of the file (and only when neither marker line is present). A changed file is first copied to
-<FILE>.ai-rules-bak-<10-digit sequence>; the newest 10 are kept.
---undo puts the managed block back to what it held in the newest backup and removes that backup, so repeating it
-steps further back; text outside the block is kept as it is now (edits made after the update survive). Before it
-writes, the current file is copied to <FILE>.ai-rules-pre-undo-<10-digit sequence> (newest 10 kept). When the
-newest backup had no block (the run that appended it), --undo removes the appended block. No backup exits 66.
+<FILE>.ai-rules-bak-<10-digit sequence> for the default block, <FILE>.ai-rules-bak.<name>-<10-digit sequence> for
+--block-name <name>, or <FILE>.ai-rules-legacy-bak-<10-digit sequence> for --legacy-markers; the newest 10 per block
+are kept. --undo puts the managed block back to what it held in the newest backup and removes that backup, so repeating
+it steps further back; text outside the block is kept as it is now (edits made after the update survive). Before it
+writes, the current file is copied to <FILE>.ai-rules-pre-undo-<10-digit sequence> (or .ai-rules-pre-undo.<name>- /
+.ai-rules-legacy-pre-undo- for named / legacy blocks; newest 10 kept). When the newest backup had no block (the run
+that appended it), --undo removes the appended block. No backup exits 66.
 A no-change run writes nothing. The file is replaced atomically through a new temp file in the same directory,
 keeping its mode, owner and group (the owner and group are set back when the runner may; otherwise they are left
 as the runner's). A symlinked SOUL.md is refused, and SOUL.md must already exist.
@@ -158,12 +160,14 @@ def is_legacy_fallback_backup(previous, current):
         return False
     def_state, def_match = find_block_state(previous, DEFAULT_BEGIN_RE, DEFAULT_END_RE)
     def_has = def_state != 'missing'
-    if leg_state == 'missing':
-        # Pre-append legacy backup: neither legacy nor default markers may be present.
-        return not def_has
-    # leg_state == 'valid'
     cur_def_state, cur_def_match = find_block_state(current, DEFAULT_BEGIN_RE, DEFAULT_END_RE)
     cur_leg_state, cur_leg_match = find_block_state(current, LEGACY_BEGIN_RE, LEGACY_END_RE)
+    if leg_state == 'missing':
+        # Pre-append legacy backup: neither legacy nor default markers may be present in the backup,
+        # and current must hold a valid legacy block with no default block (otherwise the bare backup
+        # may belong to default --append-if-missing, or the legacy block was already removed).
+        return not def_has and cur_def_state == 'missing' and cur_leg_state == 'valid'
+    # leg_state == 'valid'
     if def_has:
         # Both legacy and default markers are present in the backup: only accept if the
         # backup's default block matches current (not a default-block update) and its
@@ -189,11 +193,14 @@ def is_legacy_fallback_backup(previous, current):
 
 def select_undo_backup(real, bak_tag, legacy, current):
     """Return (path, bytes) for the newest applicable backup, or None when none exists."""
-    found = backups(real, bak_tag)
-    if found:
-        _, newest = found[-1]
-        with open(newest, 'rb') as f:
-            return newest, f.read()
+    for _, cand in reversed(backups(real, bak_tag)):
+        if os.path.islink(cand) or not os.path.isfile(cand):
+            continue
+        with open(cand, 'rb') as f:
+            previous = f.read()
+        if not legacy and bak_tag == 'ai-rules-bak' and is_legacy_fallback_backup(previous, current):
+            continue
+        return cand, previous
     if not legacy:
         return None
     for _, cand in reversed(backups(real, 'ai-rules-bak')):
