@@ -1135,6 +1135,45 @@ try {
     assert.equal(JSON.parse(r.stdout).decision, 'ask', `supabase get_deleteFile must not allow as read-only: ${r.stdout}`);
   }
 
+  // Private-session state guard fail-closed checks: only ENOENT counts as non-private;
+  // damaged/non-object JSON, unreadable state paths, and .privacy_blocked.{txt,flag} markers across
+  // conversationId/conversation_id/session_id/sessionId all deny cleanly.
+  {
+    const smCases = [
+      ['healthy non-private JSON allows', { conversationId: 'conv-ok' }, d => writeFileSync(join(d, 'conv-ok.json'), JSON.stringify({ privacyBlocked: false })), 0, null],
+      ['healthy UTF-8 BOM JSON allows', { conversationId: 'conv-bom' }, d => writeFileSync(join(d, 'conv-bom.json'), '\uFEFF' + JSON.stringify({ privacyBlocked: false })), 0, null],
+      ['missing state file (ENOENT) allows', { conversationId: 'conv-missing' }, () => {}, 0, null],
+      ['snake_case conversation_id private JSON denies', { conversation_id: 'conv-priv' }, d => writeFileSync(join(d, 'conv-priv.json'), JSON.stringify({ privacyBlocked: true })), 2, /private session/i],
+      ['corrupt JSON fails closed', { conversationId: 'conv-bad' }, d => writeFileSync(join(d, 'conv-bad.json'), '{broken-json'), 2, /damaged or unreadable/i],
+      ['null JSON fails closed', { conversationId: 'conv-null' }, d => writeFileSync(join(d, 'conv-null.json'), 'null'), 2, /damaged or unreadable/i],
+      ['array JSON fails closed', { conversationId: 'conv-arr' }, d => writeFileSync(join(d, 'conv-arr.json'), '[]'), 2, /damaged or unreadable/i],
+      ['directory at state path (EISDIR) fails closed', { conversationId: 'conv-dir' }, d => mkdirSync(join(d, 'conv-dir.json')), 2, /damaged or unreadable/i],
+      ['privacy_blocked.txt marker denies', { conversationId: 'conv-txt' }, d => writeFileSync(join(d, 'conv-txt.privacy_blocked.txt'), '1'), 2, /private session/i],
+      ['privacy_blocked.flag marker denies', { conversationId: 'conv-flag' }, d => writeFileSync(join(d, 'conv-flag.privacy_blocked.flag'), '1'), 2, /private session/i],
+      ['whitespace conversationId falls back to default marker', { conversationId: '   ' }, d => writeFileSync(join(d, 'default.privacy_blocked.txt'), '1'), 2, /private session/i],
+      ['session_id marker denies', { session_id: 'sess-only' }, d => writeFileSync(join(d, 'sess-only.privacy_blocked.flag'), '1'), 2, /private session/i],
+      ['dual IDs with private session_id marker denies', { conversationId: 'conv-open', session_id: 'sess-priv' }, d => {
+        writeFileSync(join(d, 'conv-open.json'), JSON.stringify({ privacyBlocked: false }));
+        writeFileSync(join(d, 'sess-priv.privacy_blocked.txt'), '1');
+      }, 2, /private session/i],
+    ];
+    for (let i = 0; i < smCases.length; i++) {
+      const [label, idFields, setup, wantStatus, wantMsg] = smCases[i];
+      const smHome = join(tmp, `sm-state-${i}`);
+      const stateDir = join(smHome, '.gemini', 'config', 'supermemory', 'state');
+      mkdirSync(stateDir, { recursive: true });
+      setup(stateDir);
+      r = run('antigravity', {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'synthetic non-private note' },
+        ...idFields,
+      }, { HOME: smHome, USERPROFILE: smHome });
+      assert.equal(r.status, wantStatus, `${label}: expected status ${wantStatus}, got ${r.status}: ${r.stdout} ${r.stderr}`);
+      if (wantMsg) assert.match(r.stdout, wantMsg, `${label}: unexpected message: ${r.stdout}`);
+    }
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask reason_code=/);
   assert.match(log, /antigravity.*refuse reason_code=/);
