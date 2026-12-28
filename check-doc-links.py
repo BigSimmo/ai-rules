@@ -85,21 +85,36 @@ def apply_maps(p):
     return p
 
 
-def exists(p, base, *, file_only=False):
+def _check_path_state(q, *, file_only=False):
     check = Path.is_file if file_only else Path.exists
+    try:
+        return 'exists' if check(q) else 'missing'
+    except PermissionError:
+        return 'unreadable'
+    except OSError:
+        return 'missing'
+
+
+def path_state(p, base, *, file_only=False):
     p = apply_maps(p)
     norm = p.replace('\\', '/')
     if os.sep == '/':
         p = norm
-    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS) and check(Path.home() / norm):
-        return True
+    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS):
+        home_state = _check_path_state(Path.home() / norm, file_only=file_only)
+        if home_state != 'missing':
+            return home_state
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
     q = Path(p)
     if not q.is_absolute():
         if base is None:
-            return False
+            return 'missing'
         q = Path(base) / p
-    return check(q)
+    return _check_path_state(q, file_only=file_only)
+
+
+def exists(p, base, *, file_only=False):
+    return path_state(p, base, file_only=file_only) == 'exists'
 
 
 def load_stale(path):
@@ -136,7 +151,7 @@ def absolute_paths(line, base):
         if path is not None:
             # A backticked command can begin with an absolute script path.
             end = windows_command_end(path, base) if m.group('delimiter') == '`' else None
-            if end is not None and end < len(path) and not exists(path, base):
+            if end is not None and end < len(path) and path_state(path, base) == 'missing':
                 yield path[:end]
                 yield from absolute_paths(path[end:], base)
             else:
@@ -145,12 +160,12 @@ def absolute_paths(line, base):
         if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
             continue  # path continues with a placeholder
         p = clean(m.group('bare'))
-        if not exists(p, base):
+        if path_state(p, base) == 'missing':
             # For an unquoted path, try extending over the next few words.
             tail = line[m.end():]
             for k in range(1, 4):
                 w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
-                if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
+                if len(w) == k and path_state(p + ' ' + ' '.join(clean(x) for x in w), base) != 'missing':
                     p = p + ' ' + ' '.join(clean(x) for x in w)
                     break
         yield p
@@ -158,8 +173,12 @@ def absolute_paths(line, base):
 
 def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=False):
     findings = []
+    p = Path(doc)
     try:
-        text = Path(doc).read_text(encoding='utf-8', errors='replace')
+        p.is_file()
+        text = p.read_text(encoding='utf-8', errors='replace')
+    except PermissionError as e:
+        return [(0, 'warn-unreadable-path', str(doc), str(e))]
     except OSError as e:
         return [(0, 'unreadable', str(doc), str(e))]
     docdir = Path(doc).parent
@@ -184,22 +203,33 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 if path.startswith('/') or re.match(r'^~[\\/]', path):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
                     continue
-                target = (docdir / path).resolve()
+                try:
+                    target = (docdir / path).resolve()
+                except PermissionError:
+                    findings.append((n, 'warn-unreadable-path', ref, ''))
+                    continue
                 if not target.is_relative_to(repo_root):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
-                elif not target.exists():
-                    findings.append((n, 'dead-link', ref, ''))
+                else:
+                    state = _check_path_state(target)
+                    if state == 'unreadable':
+                        findings.append((n, 'warn-unreadable-path', ref, ''))
+                    elif state == 'missing':
+                        findings.append((n, 'dead-link', ref, ''))
                 continue
             if is_placeholder(ref) or hist:
                 continue
             if kind == 'link':
                 # A relative link resolves from the referring file; a home link (~/...) from the home folder.
-                ok = exists(unquote(ref), base) if re.match(r'^~[\\/]', ref) else (docdir / unquote(ref)).exists()
+                state = path_state(unquote(ref), base) if re.match(r'^~[\\/]', ref) else _check_path_state(docdir / unquote(ref))
             elif kind in ('command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
-                ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base)
+                states = (path_state(ref, docdir), path_state(ref, repo_root), path_state(ref, base))
+                state = 'exists' if 'exists' in states else ('unreadable' if 'unreadable' in states else 'missing')
             else:
-                ok = exists(ref, base)
-            if not ok:
+                state = path_state(ref, base)
+            if state == 'unreadable':
+                findings.append((n, 'warn-unreadable-path', ref, line.strip()[:140]))
+            elif state == 'missing':
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
         # The save word must share a sentence with OneDrive; one long rule line can cover several stores.
         saves_to_onedrive = onedrive and any(ONEDRIVE_SAVE.search(s) and SAVE_WORD.search(s) for s in re.split(r'(?<=[.;!?])\s+', line))
@@ -237,23 +267,54 @@ def scan_skills(roots):
     problems, seen, real_seen = [], {}, set()
     for root in roots:
         r = Path(root)
-        if not r.is_dir():
+        try:
+            r_is_dir = r.is_dir()
+        except PermissionError as e:
+            problems.append((str(r), 'warn-unreadable-path', str(e)))
+            continue
+        if not r_is_dir:
             problems.append((str(r), 'missing-root', ''))
             continue
-        files = [f for f in sorted(r.rglob('SKILL.md')) if 'synced' not in f.relative_to(r).parts]
+        files = []
+        for sdp, _sdn, sfn in os.walk(r, onerror=lambda err, _r=r: problems.append((str(getattr(err, 'filename', None) or _r), 'warn-unreadable-path', str(err))) if isinstance(err, PermissionError) else None):
+            if 'SKILL.md' in sfn:
+                f = Path(sdp) / 'SKILL.md'
+                if 'synced' not in f.relative_to(r).parts:
+                    files.append(f)
+        files.sort()
         dirs = {f.parent for f in files}
-        for d in sorted(x for x in r.iterdir() if x.is_dir() and not x.name.startswith(('.', '_')) and x.name != 'synced'):
-            if not (d / 'SKILL.md').exists() and not any(s.is_relative_to(d) for s in dirs):
+        try:
+            root_entries = list(r.iterdir())
+        except PermissionError as e:
+            problems.append((str(r), 'warn-unreadable-path', str(e)))
+            continue
+        for d in sorted(x for x in root_entries if _check_path_state(x) == 'exists' and not x.name.startswith(('.', '_')) and x.name != 'synced'):
+            try:
+                if not d.is_dir():
+                    continue
+            except PermissionError as e:
+                problems.append((str(d), 'warn-unreadable-path', str(e)))
+                continue
+            skill_state = _check_path_state(d / 'SKILL.md')
+            if skill_state == 'unreadable':
+                problems.append((str(d / 'SKILL.md'), 'warn-unreadable-path', 'access denied'))
+            elif skill_state == 'missing' and not any(s.is_relative_to(d) for s in dirs):
                 problems.append((str(d), 'no-skill-md', 'folder has no SKILL.md'))
         for f in files:
             if any(part.startswith('.') or part in ('references', 'merged') for part in f.relative_to(r).parts[:-1]):
                 continue
-            rp = os.path.realpath(f)
+            try:
+                rp = os.path.realpath(f)
+            except OSError:
+                rp = str(f)
             if rp in real_seen:
                 continue  # same file reached through a junction or symlink: one skill, two names
             real_seen.add(rp)
             try:
                 raw = f.read_bytes()
+            except PermissionError as e:
+                problems.append((str(f), 'warn-unreadable-path', str(e)))
+                continue
             except OSError as e:
                 problems.append((str(f), 'unreadable', str(e)))
                 continue
@@ -269,7 +330,7 @@ def scan_skills(roots):
                 if not fm.get('description'):
                     problems.append((str(f), 'no-description', name))
             for extra in sorted(f.parent.rglob('*')):
-                if extra.is_file() and INSTALLER.match(extra.name) and 'merged' not in extra.relative_to(f.parent).parts and 'references' not in extra.relative_to(f.parent).parts:
+                if _check_path_state(extra, file_only=True) == 'exists' and INSTALLER.match(extra.name) and 'merged' not in extra.relative_to(f.parent).parts and 'references' not in extra.relative_to(f.parent).parts:
                     problems.append((str(f), 'warn-skill-ships-installer', extra.relative_to(f.parent).as_posix()))
             seen.setdefault(name, []).append((str(f), hashlib.sha1(raw).hexdigest()[:8]))
     for name, items in sorted(seen.items()):
@@ -278,19 +339,43 @@ def scan_skills(roots):
     return problems
 
 
-def collect(paths):
+def collect(paths, unreadable=None):
     docs, real = [], set()
     for p in paths:
         q = Path(p)
-        if q.is_dir():
-            docs += sorted(x for x in q.rglob('*') if x.is_file() and x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
-        elif q.exists():
-            docs.append(q)
+        try:
+            is_dir = q.is_dir()
+        except OSError:
+            is_dir = False
+        if is_dir:
+            found = []
+
+            def _on_walk_error(err, _q=q):
+                if unreadable is not None and isinstance(err, PermissionError):
+                    bad = str(getattr(err, 'filename', None) or _q)
+                    unreadable.append((bad, str(err)))
+
+            for dp, dn, fn in os.walk(q, onerror=_on_walk_error):
+                dn[:] = [d for d in dn if d not in ('.git', 'node_modules')]
+                dpath = Path(dp)
+                for name in fn:
+                    x = dpath / name
+                    if (
+                        x.suffix.lower() in ('.md', '.txt')
+                        and '.git' not in x.parts
+                        and 'node_modules' not in x.parts
+                        and _check_path_state(x, file_only=True) in ('exists', 'unreadable')
+                    ):
+                        found.append(x)
+            docs += sorted(found)
         else:
-            docs.append(q)  # reported as unreadable
+            docs.append(q)  # missing/unreadable targets are reported by scan()
     out = []
     for d in docs:
-        rp = os.path.realpath(d)
+        try:
+            rp = os.path.realpath(d)
+        except OSError:
+            rp = str(d)
         if rp in real:
             continue  # junction or symlink alias of a document already listed
         real.add(rp)
@@ -342,16 +427,25 @@ def main(argv=None):
         ap.print_usage(sys.stderr)
         return 2
     paths = [apply_maps(p) for p in paths]
+    unreadable_targets = []
     if a.checkout_links:
         checkout = Path(RULES_CHECKOUT).resolve()
         checkout_paths = []
         for p in paths:
             target = Path(p)
-            if (os.name != 'nt' and re.match(r'^[A-Za-z]:[\\/]', p)) or not target.expanduser().resolve().is_relative_to(checkout):
+            if os.name != 'nt' and re.match(r'^[A-Za-z]:[\\/]', p):
+                print(f'warn-outside-checkout: skipped scan target {p}', file=sys.stderr)
+                continue
+            try:
+                resolved = target.expanduser().resolve()
+            except PermissionError as e:
+                unreadable_targets.append((str(target), str(e)))
+                continue
+            if not resolved.is_relative_to(checkout):
                 print(f'warn-outside-checkout: skipped scan target {p}', file=sys.stderr)
             else:
-                checkout_paths.append(str(target.expanduser().resolve()))
-        if not checkout_paths:
+                checkout_paths.append(str(resolved))
+        if not checkout_paths and not unreadable_targets:
             print('no checkout scan targets', file=sys.stderr)
             return 2
         paths = checkout_paths
@@ -381,17 +475,33 @@ def main(argv=None):
             print(f'cannot read --stale file: {e}', file=sys.stderr)
             return 2
     results = []
-    for d in collect(paths):
-        if a.checkout_links and not d.resolve().is_relative_to(checkout):
-            print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
+    walk_unreadable = []
+    for bad, ctx in unreadable_targets:
+        if bad in allow or f'{Path(bad).name}::{bad}' in allow:
             continue
+        results.append({'doc': bad, 'line': 0, 'kind': 'warn-unreadable-path', 'ref': bad, 'context': ctx})
+    for d in collect(paths, unreadable=walk_unreadable):
+        if a.checkout_links:
+            try:
+                resolved_d = d.resolve()
+            except PermissionError as e:
+                if str(d) not in allow and f'{d.name}::{d}' not in allow:
+                    results.append({'doc': str(d), 'line': 0, 'kind': 'warn-unreadable-path', 'ref': str(d), 'context': str(e)})
+                continue
+            if not resolved_d.is_relative_to(checkout):
+                print(f'warn-outside-checkout: skipped scan target {d}', file=sys.stderr)
+                continue
         repo_root = checkout if a.checkout_links else d.parent
-        while not a.checkout_links and repo_root != repo_root.parent and not (repo_root / '.git').exists():
+        while not a.checkout_links and repo_root != repo_root.parent and _check_path_state(repo_root / '.git') != 'exists':
             repo_root = repo_root.parent
         for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status, stale, a.checkout_links):
             if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})
+    for bad, ctx in walk_unreadable:
+        if bad in allow or f'{Path(bad).name}::{bad}' in allow:
+            continue
+        results.append({'doc': bad, 'line': 0, 'kind': 'warn-unreadable-path', 'ref': bad, 'context': ctx})
     if a.json:
         print(json.dumps(results, indent=2))
     else:

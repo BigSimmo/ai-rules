@@ -459,7 +459,7 @@ class DecisionLogTests(unittest.TestCase):
                          now=NOW, decision_log=ar.DecisionLog(noid_log))
         rows = [json.loads(line) for line in noid_log.read_text(encoding="utf-8").splitlines()] if noid_log.exists() else []
         self.assertNotIn("req-b", {row["request_id"] for row in rows})
-        # 2. A stored record whose scope was edited after signing: the replay logs nothing for it.
+        # 2. A stored record whose scope was edited after signing must not be relayed or logged.
         path = self.tmp / "records-forged.jsonl"
         store = ca.RecordStore(str(path))
         first = ca.Pending(request_id="req-a", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
@@ -471,11 +471,39 @@ class DecisionLogTests(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace('"svc"', '"db"').replace('"restart"', '"drop"'),
                         encoding="utf-8")
         forged_log = self.tmp / "forged.jsonl"
-        ca.take_approval(ev, other, taken_by="hermes-local", allowlist=owner, signer=key, store=ca.RecordStore(str(path)),
-                         sinks=[], now=NOW, decision_log=ar.DecisionLog(forged_log))
+        delivered = []
+        with self.assertRaises(ca.Declined) as refusal:
+            ca.take_approval(ev, other, taken_by="hermes-local", allowlist=owner, signer=key,
+                             store=ca.RecordStore(str(path)), sinks={"paperclip": delivered.append},
+                             now=NOW, decision_log=ar.DecisionLog(forged_log))
+        self.assertEqual(refusal.exception.code, "invalid-stored-approval")
+        self.assertEqual(delivered, [])
         rows = [json.loads(line) for line in forged_log.read_text(encoding="utf-8").splitlines()] if forged_log.exists() else []
         self.assertNotIn("db:drop", {row["action"] for row in rows})
         self.assertNotIn("web:reload", {row["action"] for row in rows})
+
+    def test_retry_keeps_signed_scope_when_a_sink_edits_its_payload(self):
+        key = Ed25519PrivateKey.generate()
+        owner = {"telegram": {OWNER}}
+        store = ca.RecordStore(str(self.tmp / "records-sink-copy.jsonl"))
+        pending = ca.Pending(request_id="req-sink", channel="telegram", chat_id=OWNER, asked_at=ASKED,
+                             target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
+        ev = ca.ChannelEvent(channel="telegram", chat_id=OWNER, chat_type="private", sender_id=OWNER,
+                             message_id="89", text="yes", sent_at=SENT, reply_to="req-sink")
+        issued = ca.take_approval(ev, pending, taken_by="hermes-local", allowlist=owner, signer=key, store=store,
+                                  sinks=[], now=NOW, decision_log=ar.DecisionLog(self.tmp / "sink-first.jsonl"))
+        received = []
+
+        def edit_payload(record):
+            record["scope"]["targets"][0] = "different-service"
+
+        replayed = ca.take_approval(ev, pending, taken_by="hermes-local", allowlist=owner, signer=key, store=store,
+                                   sinks={"paperclip": edit_payload, "hub": received.append}, now=NOW,
+                                   decision_log=ar.DecisionLog(self.log_path))
+        self.assertEqual(replayed, issued)
+        self.assertEqual(received, [issued])
+        rows = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([row["action"] for row in rows], ["svc:restart"])
 
     def test_repo_qualified_pr_target_logs_on_initial_and_replay_without_duplicating(self):
         key = Ed25519PrivateKey.generate()

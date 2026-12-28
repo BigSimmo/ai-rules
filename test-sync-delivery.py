@@ -12,6 +12,35 @@ class Delivery(unittest.TestCase):
     def setUp(self):
         self.p=isolated_fixture(self); self.a=self.p/'a'; self.b=self.p/'b'
         self.a.write_bytes(b'old a'); self.b.write_bytes(b'old b')
+
+    @unittest.skipUnless(os.name == 'nt', 'requires Git for Windows')
+    def test_git_bash_home_without_argument_conversion(self):
+        import subprocess
+        bash = Path(os.environ['ProgramFiles']) / 'Git' / 'bin' / 'bash.exe'
+        if not bash.is_file() and not os.environ.get('GITHUB_ACTIONS'):
+            self.skipTest('Git for Windows unavailable')
+        root = self.p / 'rules checkout'
+        root.mkdir()
+        (root / 'test home').mkdir()
+        (root / 'sync.sh').write_bytes((ROOT / 'sync.sh').read_bytes())
+        (root / 'sync_delivery.py').write_text(
+            "from pathlib import Path\n"
+            "import os, sys\n"
+            "assert sys.argv[1:] == ['--scope', 'local', '--check']\n"
+            "assert Path(os.environ['HOME']).samefile(Path.cwd() / 'test home')\n"
+            "print('native paths verified')\n", encoding='utf-8')
+        result = subprocess.run(
+            [str(bash), '--noprofile', '--norc', '-c',
+             'export HOME="$PWD/test home"; '
+             'expected=$(/usr/bin/cygpath -m "$HOME") || exit 2; '
+             'python() { [[ "$HOME" == "$expected" ]] || '
+             '{ echo "ostype=$OSTYPE expected=$expected got=$HOME" >&2; exit 3; }; command python "$@"; }; '
+             'source ./sync.sh --local --check', './sync.sh'],
+            cwd=root, env={**os.environ, 'MSYS_NO_PATHCONV': '1', 'MSYS2_ARG_CONV_EXCL': '*'},
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('native paths verified', result.stdout)
+
     def items(self): return [(self.a,b'old a',b'new a'),(self.b,b'old b',b'new b')]
     def test_peer_edit_after_plan(self):
         sources={self.a:b'old a',self.b:b'old b'}; self.a.write_bytes(b'peer outside block')
@@ -24,6 +53,31 @@ class Delivery(unittest.TestCase):
         with self.assertRaisesRegex(OSError,'late fixture failure'): d.apply({self.a:b'old a',self.b:b'old b'},self.items(),replace)
         self.assertEqual(self.a.read_bytes(),b'old a'); self.assertEqual(self.b.read_bytes(),b'old b')
         self.assertEqual(list(self.p.glob('.rules-sync-*')),[])
+    @unittest.skipUnless(os.name == 'posix', 'POSIX file modes')
+    def test_existing_permissions_survive_apply_and_rollback(self):
+        self.a.chmod(0o644)
+        self.b.chmod(0o640)
+        sources = {self.a: b'old a', self.b: b'old b'}
+
+        def replace(src, dst):
+            if dst == self.b:
+                self.assertEqual(self.a.stat().st_mode & 0o777, 0o644)
+                raise OSError('late fixture failure')
+            os.replace(src, dst)
+
+        with self.assertRaisesRegex(OSError, 'late fixture failure'):
+            d.apply(sources, self.items(), replace)
+        self.assertEqual(self.a.stat().st_mode & 0o777, 0o644)
+        d.apply(sources, self.items())
+        self.assertEqual(self.b.stat().st_mode & 0o777, 0o640)
+
+    def test_contract_rejects_rooted_and_parent_windows_paths(self):
+        original = json.loads((ROOT / 'sync-contract.json').read_text())
+        for bad in ('/outside.txt', r'\outside.txt', r'..\outside.txt'):
+            with self.subTest(path=bad), self.assertRaisesRegex(ValueError, 'unsafe delivery path'):
+                original['blocks'][0]['target'] = bad
+                d.contract(ROOT, json.dumps(original))
+
     def test_peer_change_prevents_rollback_retains_receipt(self):
         def replace(src,dst):
             if dst==self.b:
@@ -172,7 +226,7 @@ with sync_delivery.lock(Path(sys.argv[1])):
         original=(ROOT/'sync-contract.json').read_bytes()
         # An explicit expected snapshot must be parsed without any second read.
         with patch.object(Path,'read_bytes',side_effect=AssertionError('second read')):
-            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],27)
+            self.assertEqual(d.contract(ROOT,original)['expected_block_count'],29)
     def test_windows_reparse_flag_on_ancestor_refused(self):
         from unittest.mock import patch
         from types import SimpleNamespace
