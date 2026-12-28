@@ -4,6 +4,18 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildRoutingDirective, evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
 
+for (const request of ['Please edit JOSA-2139', 'Resolve this Paperclip job', 'Can you update the Paperclip task?']) {
+  const route = evaluateRouting(request);
+  assert.equal(route.reason, 'trigger:task_edit');
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /paperclip_update_task/);
+  assert.match(hint, /adapter owns updates/);
+  assert.doesNotMatch(hint, /JOSA-2139|handoff --from/);
+}
+for (const request of ['Do not edit JOSA-2139', 'Edit my notes about JOSA-2139', 'Explain how to close JOSA-2139']) {
+  assert.notEqual(evaluateRouting(request).reason, 'trigger:task_edit');
+}
+
 // 1. Positive triggers
 for (const text of [
   'Please ask Codex to review this diff when done',
