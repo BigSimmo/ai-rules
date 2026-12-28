@@ -2220,6 +2220,10 @@ class ClusterBFixRegressionTests(unittest.TestCase):
         self.assertIn("-ReleaseWriteHold", ps1)
         self.assertIn("-Proven", ps1)
         self.assertIn("Write-mode hold (21 Dec 2026)", ps1)
+        install_ps1 = (Path(__file__).parent / "install-schedule.ps1").read_text(encoding="utf-8")
+        self.assertIn("param([switch]$ReleaseWriteHold)", install_ps1)
+        self.assertIn("Write-mode hold (21 Dec 2026)", install_ps1)
+        self.assertIn("exit 3", install_ps1)
 
     def test_sync_doc_17_split_headings_fingerprint_and_unique_temp_files(self):
         doc = "## [Section: Contraindications]\n\n" + "\n\n".join(f"item {i} " + ("word " * 120) for i in range(30))
