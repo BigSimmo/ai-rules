@@ -42,6 +42,8 @@ def release(pr):
                         "-H", "Accept: application/vnd.github.raw+json"])
     if not core.strip() or core != upstream or core != (ROOT / "core.md").read_bytes().replace(b"\r\n", b"\n"):
         raise ValueError("stale release")
+    if run(["git", "--no-replace-objects", "show", f"{commit}^1:core.md"]) == core:
+        raise ValueError("not a core release")
     return commit, core
 
 
@@ -78,15 +80,18 @@ def notice(target, pr, expected):
             json.dump({"request_id": rid, "delivery": "unknown"}, out)
     except FileExistsError:
         previous = json.loads(path.read_text("ascii"))
-        if previous.get("request_id") == rid and previous.get("delivery") in ("answered", "waiting", "unresolved", "refused"):
-            return previous["delivery"]
-        return "unknown"
+        if previous.get("request_id") == rid and previous.get("delivery") in ("answered", "waiting", "unresolved", "refused", "unknown"):
+            return previous["delivery"], previous.get("receipt_id") == rid + "-again"
+        return "unknown", False
     reply = json.loads(run(["node", str(CONNECTOR), "codex"],
                            data=(json.dumps(message) + "\n").encode(), timeout=180))
     result = reply.get("result", {})
     receipt = result.get("structuredContent", {})
     state = "unknown"
-    if reply.get("id") == 1 and receipt.get("request_id") == rid:
+    # The installed connector retries only a host-full refusal before start.
+    # The second ask has its own stop check and a distinct Worker receipt.
+    retried = len(rid) <= 90 and receipt.get("request_id") == rid + "-again"
+    if reply.get("id") == 1 and (receipt.get("request_id") == rid or retried):
         if receipt.get("status") == "answered" and receipt.get("by") == target and not receipt.get("standinFor"):
             state = "answered"
         elif receipt.get("status") in ("waiting", "unresolved"):
@@ -95,9 +100,9 @@ def notice(target, pr, expected):
         state = "refused"
     # No raw model output, tool errors or credentials in the journal.
     with path.with_suffix(".tmp").open("x", encoding="ascii") as out:
-        json.dump({"request_id": rid, "delivery": state}, out)
+        json.dump({"request_id": rid, "receipt_id": rid + ("-again" if retried else ""), "delivery": state}, out)
     path.with_suffix(".tmp").replace(path)
-    return state
+    return state, retried
 
 
 def verify_stage(stage, core, current):
@@ -131,16 +136,18 @@ def inspect(target, pr, core, notify=False, stage=None):
         if notify:
             row["notice"] = "unknown"
             try:
-                row["notice"] = notice(target, pr, expected)
+                row["notice"], retry = notice(target, pr, expected)
+                row["receipt_id"] = f"rules-{pr}-{target}-{expected}" + ("-again" if retry else "")
             except (OSError, ValueError, subprocess.SubprocessError, AttributeError, TypeError):
                 row["notice_failed"] = True
             row["file"] = "unknown"
             row.pop("observed")
+            checked_stage = row.pop("stage", None)
             after = probe(target, expected)
             if after:
                 row.update(file="current" if after == expected else "outdated", observed=after)
-                if after != actual:
-                    row.pop("stage", None)
+                if after == actual and checked_stage:
+                    row["stage"] = checked_stage
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError, TypeError):
         row["check_failed"] = True
     return row
@@ -157,7 +164,7 @@ def main():
     try:
         commit, core = release(args.pr)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        parser.error("Cannot verify merged PR and current main. Check GitHub, fetch main and reconcile local core.")
+        parser.error("Cannot verify a merged core change. Check the release PR, GitHub, main and local core.")
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = {t: pool.submit(inspect, t, args.pr, core, args.notify, args.openclaw_stage) for t in TARGETS}
         agents = {t: job.result() for t, job in jobs.items()}

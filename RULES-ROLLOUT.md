@@ -31,7 +31,10 @@ An answer proves a response only. Use the observed hashes for installation statu
 
 The PC keeps one record per release and target in `~/Backups/switchboard-rules`.
 On an uncertain answer, preserve the record and reconcile the same request ID.
-The recorded answer is a snapshot. Run the default check again for fresh file
+The connector may retry a pre-start capacity refusal once. Its `-again` receipt
+is separate. Native notice lookup covers the original ID only. Reconcile a
+missing fallback receipt with the operator read-only and never replay an unknown
+delivery. The recorded answer is a snapshot. Run the default check again for fresh file
 status. Do not repeat a pending activation. Reuse the original staged candidate
 when it still matches, follow the signed activation steps below for Hermes,
 and use [OpenClaw's managed operator](openclaw/README.md#applying-a-hosted-rules-update)
