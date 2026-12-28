@@ -1489,7 +1489,7 @@ const INLINE_RECURSIVE_DELETE = /(?:shutil\.)?rmtree|\bos\.removedirs\b|\brimraf
 const INLINE_CODE_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'powershell', 'pwsh']);
 const INLINE_SCRIPT_LANG_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py']);
 const INLINE_PRINT_ONLY_RE = /^\s*(?:console\.(?:log|info|warn|error|debug)|print)\s*\(/i;
-const INLINE_RUNTIME_DANGER_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(/i;
+const INLINE_RUNTIME_DANGER_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|(?<![.\w])(?:eval|exec)\s*\(|\bgetattr\s*\(\s*Path\b|\bgetattr\s*\((?:[^()]|\([^()]*\))*?,\s*['"](?:unlink|rmdir|rm(?:dir|tree|sync)?|rename(?:sync)?|replace|write(?:_text|_bytes|file(?:sync)?|sync)?|open(?:sync)?|remove|rmtree|system|popen|spawn(?:sync)?|exec(?:file(?:sync)?|sync)?)['"]|\.(?:unlink|rmdir|rm|rename|write_text|write_bytes)\s*\(|\bPath\.replace\s*\(|\.replace\s*\((?!\s*(?:(?:year|month|day|hour|minute|second|microsecond|tzinfo|fold)\s*=|\{))(?:[^,()]|\([^)]*\))*\)|\.open\s*\((?:[^()]|\([^()]*\))*?['"](?:[wax](?:[tb]\+?|\+[tb]?)?|[tb](?:[wax]\+?|\+[wax])|\+(?:[wax][tb]?|[tb][wax])|r(?:[tb]\+|\+[tb]?)|[tb](?:r\+|\+r)|\+(?:r[tb]?|[tb]r))\\?['"]/i;
 
 function inlineCodeScriptSafe(stmt, seg, shell) {
   if (!INLINE_CODE_RUNNERS.has(seg.program)) return false;
@@ -1500,7 +1500,7 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   const outside = stmt.replace(code, '');
   if (PROTECTED.test(outside)) return false;
   if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return false;
-  if (/\b(?:eval|exec|Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
+  if (/(?<![.\w])(?:eval|exec)\b|\b(?:Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
   const isScriptLang = INLINE_SCRIPT_LANG_RUNNERS.has(seg.program);
   const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
   const protectedVars = new Set();

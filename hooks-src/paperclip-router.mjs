@@ -20,6 +20,9 @@ const RE = {
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
   privateOrSecretMarker: /<private\b|\b(?:(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
   quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
+  taskComment: new RegExp(REQUEST + String.raw`(?:comment\s+on|(?:add|post|leave|record)\s+(?:(?:a|an|the|this)\s+)?(?:progress\s+)?(?:comment|note|update)\s+(?:on|to|for))\s+(?:(?:the|this)\s+)?(?:paperclip\s+(?:task|issue|job)|JOSA-\d+(?![\w-]))\b`, 'i'),
+  runError: new RegExp(REQUEST + String.raw`(?:(?:find|check|explain|diagnose)\s+(?:out\s+)?why\s+)?(?:paperclip\s+(?:(?:rejected|denied|refused)\b.{0,64}\b(?:comment|update|write|it)\b|(?:write|comment|update)\s+(?:failed|rejected|denied)\b|(?:returned\s+)?403\b)|cross-issue writes need a run\b)`, 'i'),
+  taskEdit: new RegExp(REQUEST + String.raw`(?:(?:review|verify|check)\s+(?:the\s+)?(?:evidence|proof|results?)\s+and\s+)?(?:edit|update|change|resolve|close|cancel|rename|reassign)\s+(?:(?:a|an|the|this|that)\s+)?(?:(?:priority|status|title|description|assignee)\s+(?:of|on|for)\s+)?(?:paperclip\s+(?:tasks?|issues?|jobs?)|JOSA-\d+(?![\w-]))\b`, 'i'),
   explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
   peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
   havePeerAct: new RegExp(REQUEST + String.raw`have\s+` + AGENT + String.raw`\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b`, 'i'),
@@ -78,6 +81,8 @@ export function evaluateRouting(text, meta = {}) {
       sawNegation = true;
       continue;
     }
+    if (RE.taskComment.test(clause) || RE.runError.test(clause.replace(/^,\s*/, ''))) return { trigger: true, reason: 'trigger:task_comment' };
+    if (RE.taskEdit.test(clause)) return { trigger: true, reason: 'trigger:task_edit' };
     if (RE.explicitPaperclip.test(clause)) return { trigger: true, reason: 'trigger:explicit_paperclip' };
     if (RE.peerDelegation.test(clause) || RE.havePeerAct.test(clause)) {
       return { trigger: true, reason: 'trigger:peer_delegation' };
@@ -101,6 +106,16 @@ export function evaluateRouting(text, meta = {}) {
 }
 
 export function buildRoutingDirective(reason, platform = process.platform, hasHelper = existsSync) {
+  if (reason === 'trigger:task_comment') return [
+    '<paperclip-routing v="1" reason="trigger:task_comment">',
+    'Advisory only. Diagnose first. Read the target, owner, run and existing comments. A 403 alone grants no retry. Agent comments need the acting agent’s own run-scoped client. If the adapter owns updates, return evidence to it. Without a run, use the authorised handoff in paperclip-handoff or report the blocker. Never borrow a run ID, post as Josh or bypass a denial. Verify attribution and read back before any retry.',
+    '</paperclip-routing>',
+  ].join('\n');
+  if (reason === 'trigger:task_edit') return [
+    `<paperclip-routing v="1" reason="${reason}">`,
+    'Advisory only. Read the existing task, owner and active run first. Keep the requested scope, proof and review gates. Use the current run’s own Paperclip client. If the adapter owns updates, return evidence to it. Never post agent comments, approvals or closures as Josh. For authorised routine edits in interactive chat without a run, use an already connected Paperclip account (paperclip_connection, paperclip_search_tasks, paperclip_update_task) and disclose account attribution. Never borrow a run ID, switch identities to overcome a denial or approve for Josh. Re-read after writes or errors before retrying. See paperclip-handoff.',
+    '</paperclip-routing>',
+  ].join('\n');
   const handoff = 'C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs';
   const pcFallback = platform === 'win32' && hasHelper(handoff)
     ? ' On Josh\'s Windows PC only, the local fallback is `node ' + handoff + ' handoff --from <you> --to <peer> --issue <id> --comment "..."`.'
@@ -110,7 +125,7 @@ export function buildRoutingDirective(reason, platform = process.platform, hasHe
     'Advisory only. Keep any Paperclip action within the request and existing authority. Paperclip holds every task, every request to another agent and the discussion about it (one issue per task, one owner). Hand off to a peer with relevant capability or access, split independent parallel work into child issues (parentId), and keep work that resumes across sessions on its original issue. Quick in-session steps of a task already tracked in Paperclip need no issue of their own. Honour a no-delegation request: the work stays with you, still on its issue. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action.',
     'Crosswalk is retired. Do not use it. Deferred (parked) work is one unassigned Backlog task in the Paperclip Deferred project (resume: move to To do and assign; close: Done or Cancelled with a reason). New lessons are one task each in the Paperclip Lessons project. Notes go to Supermemory, secrets to 1Password, files to Drive.',
     'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops). Grok Bot\'s headless Paperclip seat is paused. Grok CLI is a separate interactive local client.',
-    'Use the configured Paperclip MCP to hand off (comment, release your own active lock, reassign, verify the new owner).' + pcFallback +
+    'Use the configured Paperclip MCP for authorised handoffs. Comments require your own run-scoped client or managing adapter. Never post comments, approvals or closures as Josh. Follow paperclip-handoff, release only your own lock and verify the new owner.' + pcFallback +
     ' Paperclip schedules assignment wakes for supported active seats. Check the existing task and delivery evidence before retrying. WA Health and work-mail content may go into Paperclip (Josh, 10 Dec 2026); keep patient documents that carry a UMRN/MRN together with a patient name, and secrets, out of Paperclip. Josh approves hard lines.',
     '</paperclip-routing>',
   ].join('\n');

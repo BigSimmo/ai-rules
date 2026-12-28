@@ -25,6 +25,24 @@ dry = "--dry-run" in sys.argv
 fast = "--fast" in sys.argv
 
 
+def _norm_unreadable(path_str):
+    s = str(path_str or "").strip()
+    if not s:
+        return ""
+    norm = s.replace("\\", "/")
+    for frm, to in (
+        ("C:/Users/joshs/ai-rules", str(RULES)),
+        ("D:/Repos/PsychSift", "D:/Repos/Database"),
+    ):
+        f = frm.rstrip("/")
+        if norm.lower().startswith(f.lower()) and (len(norm) == len(f) or norm[len(f)] == "/"):
+            norm = to.replace("\\", "/") + norm[len(f):]
+            break
+    s = os.path.expandvars(os.path.expanduser(norm))
+    s = os.path.normcase(os.path.normpath(s)).replace("\\", "/")
+    return s.rstrip("/") or s
+
+
 def run(args):
     # Match our decoder even when a Windows scheduled task uses a legacy code page.
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
@@ -47,8 +65,10 @@ def main():
         return finish("red", "link checker did not return a result", [])
     dead = [r for r in res if not r["kind"].startswith("warn-")]
     stale = [r for r in res if r["kind"] == "warn-stale-wording"]
-    warns = [r for r in res if r["kind"].startswith("warn-") and r["kind"] != "warn-stale-wording"]
+    unreadable_refs = {r.get("ref") or r.get("doc") for r in res if r["kind"] == "warn-unreadable-path"}
+    warns = [r for r in res if r["kind"].startswith("warn-") and r["kind"] not in ("warn-stale-wording", "warn-unreadable-path")]
     overdue = []
+    unreadable_map = set()
     mapfail = False
     fast_note = ""
     mapper = RULES / "doc-map.py"
@@ -92,6 +112,12 @@ def main():
                         for row in csv.DictReader(fh):
                             if "review overdue" in row["problems"]:
                                 overdue.append((row["path"], row["review_by"], row["owner"]))
+                            if row.get("kind") in ("UNREADABLE folder", "UNREADABLE file"):
+                                unreadable_map.add(row["path"])
+                            elif "warn-unreadable-path" in row["problems"]:
+                                for part in row["problems"].split("; "):
+                                    if part.startswith("warn-unreadable-path"):
+                                        unreadable_map.add(part.partition(": ")[2] or row["path"])
                 else:
                     mapfail = True
         except Exception:
@@ -108,6 +134,9 @@ def main():
     if fast_note:
         parts.append(fast_note)
 
+    unreadable_all = {k for k in (_norm_unreadable(p) for p in (unreadable_refs | unreadable_map)) if k}
+    if unreadable_all:
+        parts.append(f"{len(unreadable_all)} unreadable path(s)")
     if warns:
         parts.append(f"{len(warns)} status-claim warning(s)")
     state = "red" if dead else ("amber" if (stale or overdue or mapfail or fast_note) else "green")

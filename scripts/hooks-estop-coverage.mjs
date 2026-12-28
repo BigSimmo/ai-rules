@@ -51,7 +51,7 @@ export function coverageGaps(label, json) {
 // Claude Code and Hermes Local register the guard on a tool-name matcher (not ".*"), so each tool below must be named.
 // The adapter/hook checks ESTOP before anything else, so a tool the matcher skips is a tool ESTOP does not stop.
 export const REQUIRED_CLAUDE_TOOLS = ['Bash', 'PowerShell', 'ExitWorktree', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'WebFetch', 'WebSearch', 'Skill', 'mcp__server__tool'];
-export const REQUIRED_HERMES_TOOLS = ['terminal', 'execute_code', 'process', 'write_file', 'patch', 'delegate_task'];
+export const REQUIRED_HERMES_TOOLS = ['terminal', 'execute_code', 'process', 'process_manage', 'cronjob_manage', 'write_file', 'patch', 'delegate_task', 'browser_vault_unlock', 'browser_vault_fill', 'mcp__cloudflare__delete', 'mcp__railway__deploy', 'mcp__notion__update_page'];
 
 function requiredGaps(label, regs, required) {
   if (!regs.length) return [`${label}: guard is not registered on PreToolUse`];

@@ -412,24 +412,47 @@ def declared_high_risk(body: str, comments: list[dict]) -> bool:
 OWNER_OVERRIDE_RE = re.compile(r"^OWNER-OVERRIDE: ([0-9a-fA-F]{40})$")
 JOSH_WORDS_RE = re.compile(
     r'^JOSH-WORDS: "([^"]{3,})" \((?:.+AWST|https://claude\.ai/[^\s()]+)\)$')  # a time, or a link to his chat message
-# His words must be a plain instruction to override, naming the PR, and nothing else: "Yes, override and merge PR 9" or
-# "override the review on PRs 8 and 9". "Skip PR 9" can mean leave it alone, so it doesn't count; nor does a question, a
-# refusal, a condition or any other wording. Same rule as agent-estate's guard-review.
+# His words must name this PR and give permission: "Yes, override and merge PR 9", "override the review on PRs 8 and 9",
+# "approve PR 9", or "I give explicit permission to merge PR 9". "I approve" without the PR number does not count.
+# "Skip PR 9" can mean leave it alone, so it doesn't count; nor does a question, a refusal, a condition, a quote, or
+# relayed wording such as "Josh said: approve PR 9". Same owner-override record as agent-estate's guard-review.
 GRANT_RE = re.compile(
     r"(?:(?:yes|ok|okay)[,.!:]? )?(?:please |i )?override "
-    r"(?:(?:the|my|agent|guard|outside|independent|reviews?|checks?|and|merge|on|for|of|prs?|pull requests?) )*"
+    r"(?:(?:the|my|agent|guard|outside|independent|reviews?|checks?|blockers?|and|merge|on|for|of|prs?|pull requests?) )*"
     r"(#?[0-9]+(?:(?:, and|,| and)(?: prs?| pull requests?)? #?[0-9]+)*)"
     r"(?: and merge(?: it| them| both)?)?(?:,? (?:please|now))?[.!]?", re.I)
+PERMISSION_GRANT_RE = re.compile(
+    r"(?:(?:yes|ok|okay)[,.!:]? )?(?:please )?"
+    r"(?:i approve|approve|approved|"
+    r"i give(?: you)?(?: explicit| full)? permission|you have my(?: explicit| full)? permission|"
+    r"explicit permission|full permission|permission granted|i grant(?: you)?(?: explicit| full)? permission|"
+    r"yes,? merge|please merge|merge|merging)"
+    r"(?: (?:to|for|on|of|the|this|that))?"
+    r"(?: (?:merge|merging|override|review|agent|the|blockers?|and|on))*"
+    r" (?:(?:prs?|pull requests?) )?#?"
+    r"(#?[0-9]+(?:(?:, and|,| and)(?: prs?| pull requests?)? #?[0-9]+)*)"
+    r"(?: and merge(?: it| them| both)?)?(?:,? (?:please|now))?[.!]?", re.I)
+RELAYED_WORDS_RE = re.compile(
+    r'^\s*(?:>|"|\u201c|\'|\u2018)'
+    r'|\b(?:josh|he|she|they|owner|agent|user)\s+(?:said|wrote|replied|approved|quoted)\b'
+    r'|"[^"]{2,}"|\u201c[^\u201d]{2,}\u201d',
+    re.I)
 
 
 def grants_override(words: str, number: int) -> bool:
-    m = GRANT_RE.fullmatch(" ".join(words.split()))
-    return bool(m) and int(number) in {int(n) for n in re.findall(r"[0-9]+", m.group(1))}
+    text = " ".join((words or "").split())
+    if not text or "?" in text or RELAYED_WORDS_RE.search(words or "") or RELAYED_WORDS_RE.search(text):
+        return False
+    for rx in (GRANT_RE, PERMISSION_GRANT_RE):
+        m = rx.fullmatch(text)
+        if m and int(number) in {int(n) for n in re.findall(r"[0-9]+", m.group(1))}:
+            return True
+    return False
 
 
 def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None) -> bool:
     """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
-    must name this PR by number and say to override."""
+    must name this PR by number and give permission to proceed."""
     if not author or not head or not number:
         return False
     for c in comments:

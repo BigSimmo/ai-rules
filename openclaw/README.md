@@ -31,15 +31,29 @@ These Windows tools reuse installed Python, Node, MarkItDown, GitHub authenticat
 
 ## Applying a hosted rules update
 
-Since 19 Dec 2026 (Josh, full autonomy) any agent applies a merged managed rules block to the hosted OpenClaw `SOUL.md` itself. No approval sentence is needed. Take a backup of the live file first, note the one-step undo (put the backup back), apply only the managed core block from the merged PR, then run the health check and read the file back. Tell Josh in one line what changed.
+The standing decision of 19 Dec 2026 permits agents to apply a merged managed
+rules block to the hosted OpenClaw `SOUL.md`. The Windows operator still checks
+Josh's exact approval in the originating Codex chat before writing. Take a
+backup of the live file, retain the one-step undo, then verify the write with a
+health check and readback.
 
-Use the merged-to-`main` PR mode (`--pr` and `--commit`) with Python 3.12: `apply_managed_rules.mjs` refuses symlinks, verifies the Hub ESTOP endpoint (`scripts/check-stop-page.mjs`, fail-closed) before reserving or writing, cleans up an empty/partial claim directory if reservation writing fails before dispatch, never blindly resends an interrupted write, and guards any rollback with `expectedHash` matching `candidateSha256`. Legacy `--session-id`/`--turn-id`/`--text-sha256` flags remain for historical Codex-turn verification only.
+Use the merged-to-`main` PR mode (`--pr` and `--commit`) with Python 3.12, or preview the concise native approval reply (`--preview-pr`): `apply_managed_rules.mjs` refuses symlinks, verifies the Hub ESTOP endpoint (`scripts/check-stop-page.mjs`, fail-closed) before reserving or writing, cleans up an empty/partial claim directory if reservation writing fails before dispatch, never blindly resends an interrupted write, and guards any rollback with `expectedHash` matching `candidateSha256`. `probe` confirms the installed gateway can read the pinned workspace and its live file hash. Compare it with the staged preimage hash. Legacy `--session-id`/`--turn-id`/`--text-sha256` flags remain for Codex-turn verification.
 
 ```powershell
 node openclaw/apply_managed_rules.mjs probe
 node openclaw/apply_managed_rules.mjs --pr $pr --commit $mergeCommit --before $before --candidate $candidate
 node openclaw/apply_managed_rules.mjs --pr $pr --commit $mergeCommit --before $before --candidate $candidate --apply
+python -B openclaw_rule_approval.py --preview-pr $pr --before $before --candidate $candidate
+node openclaw/apply_managed_rules.mjs --session-id $sessionId --turn-id $turnId --text-sha256 $textSha256 --before $before --candidate $candidate
 ```
+
+The preview prints `Approve OpenClaw rules PR #<number> <full SHA-256>`.
+Show Josh the PR, merge commit, target, and both file hashes with that reply.
+The digest binds those details using a versioned OpenClaw-specific prefix.
+The Windows operator accepts the short reply or the existing long approval
+sentence recorded as Josh's native user turn. It still requires the session ID,
+turn ID, and SHA-256 of the exact user message. Only `--apply` writes to the
+gateway.
 
 Review the exact implementation before using it for live writes. With `--apply`,
 the Windows operator checks the Hub ESTOP state (holding if stopped or unreadable)

@@ -51,8 +51,9 @@ Accepted only when: the sender is verified (Telegram: numeric user id on the all
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
 not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
 nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
-the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it"). So any other word, a condition, a
-question or a quote is not an approval and he is asked again. Naming only part of the ask ("yes, just PR 13" for two),
+the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it", "I give explicit permission to merge PR 12",
+"you have my explicit permission"). So any other word, a condition, a question or a quote is not an approval and he is asked again.
+Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
 ask or name it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
