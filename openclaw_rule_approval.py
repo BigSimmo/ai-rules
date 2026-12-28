@@ -70,7 +70,7 @@ def merged_commit(pr):
     return commit
 
 
-def reviewed_core(pr, managed, approved_commit=None):
+def _release_core(pr, approved_commit=None):
     commit = merged_commit(pr)
     if approved_commit is not None and commit != approved_commit:
         raise Blocked("PR must be merged into main at the approved commit")
@@ -78,6 +78,19 @@ def reviewed_core(pr, managed, approved_commit=None):
         ["git", "--no-replace-objects", "show", f"{commit}:core.md"],
         cwd=Path(__file__).resolve().parent, check=True, capture_output=True, timeout=10,
     ).stdout
+    return commit, core
+
+
+def reviewed_core(pr, commit):
+    """Return the core bytes from the explicitly selected merged PR revision."""
+    if commit is None:
+        raise Blocked("PR must be merged into main at the approved commit")
+    _, core = _release_core(pr, commit)
+    return core
+
+
+def _verified_staged_core(pr, managed, approved_commit=None):
+    commit, core = _release_core(pr, approved_commit)
     if not core.strip() or managed.replace(b"\r\n", b"\n") != core:
         raise Blocked("staged block differs from the merged core")
     return commit, core
@@ -103,7 +116,7 @@ def preview(pr, before_path, candidate_path):
     before_hash, candidate_hash, managed = staged_scope(before_path, candidate_path)
     if before_hash == candidate_hash:
         raise Blocked("the candidate is identical to the preimage")
-    commit, _ = reviewed_core(pr, managed)
+    commit, _ = _verified_staged_core(pr, managed)
     return f"Approve OpenClaw rules PR #{pr} {approval_digest(pr, commit, before_hash, candidate_hash)}"
 
 
@@ -126,7 +139,7 @@ def check(reference, before_path, candidate_path, *, for_apply=False):
         raise Blocked("staged file hashes differ from the approved hashes")
     if (for_apply or short is not None) and before_hash == candidate_hash:
         raise Blocked("the candidate is identical to the preimage")
-    commit, core = reviewed_core(pr, managed, approved_commit)
+    commit, core = _verified_staged_core(pr, managed, approved_commit)
     if short is not None and digest != approval_digest(pr, commit, before_hash, candidate_hash):
         raise Blocked("the approval digest does not match the merged PR and staged file hashes")
 

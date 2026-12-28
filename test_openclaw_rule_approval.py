@@ -90,6 +90,13 @@ class RuleApprovalTests(unittest.TestCase):
         with self.assertRaisesRegex(approval.Blocked, "differs from the merged core"):
             self.check()
 
+    def test_reviewed_core_keeps_the_explicit_revision_and_returns_bytes(self):
+        self.assertEqual(approval.reviewed_core("196", COMMIT), CORE)
+        for invalid_commit in ("e" * 40, None):
+            with self.subTest(commit=invalid_commit):
+                with self.assertRaisesRegex(approval.Blocked, "approved commit"):
+                    approval.reviewed_core("196", invalid_commit)
+
     def test_live_scope_requires_and_matches_both_hashes(self):
         with self.assertRaisesRegex(approval.Blocked, "both file hashes"):
             self.check(for_apply=True)
