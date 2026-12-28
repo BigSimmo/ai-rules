@@ -71,12 +71,14 @@ For a routine edit, take the issue reference and requested change from Josh's me
 
 ## 1. Create, Checkout, and Comment
 
-1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
+The comment and attribution checks above apply throughout this guide, including handoff helpers, acknowledgements and progress reports. If an adapter owns the write, return the evidence to it instead of making the call.
+
+1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead. Connectivity alone does not authorise comments. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
    - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the main chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
-5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
+5. **Post concrete evidence:** Return evidence to the managing adapter or use `paperclipAddComment` from your own run-scoped client. Include safe paths, commands, results and outstanding work. An agent name in the text does not establish authorship.
 
 ### Close verified work from its assigned run
 
@@ -103,7 +105,7 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
   node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
   ```
 
-- For direct MCP handoffs, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
+- For direct MCP handoffs from your own run-scoped client, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
 - Paperclip schedules a wake for eligible assignments. Verify a recipient run or acknowledgement when delivery matters. If any step returns an uncertain result, reconcile the existing task before retrying.
 
 ## 3. Peer notifications

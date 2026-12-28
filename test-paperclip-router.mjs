@@ -37,6 +37,14 @@ for (const request of [
   'Skip Paperclip. Add a comment to JOSA-2081', 'Add a comment to my draft about JOSA-2081',
 ]) assert.equal(evaluateRouting(request).trigger, false, request);
 
+for (const request of ['Post a comment in Paperclip on JOSA-2081', 'Use Paperclip to post a comment on JOSA-2081', '/paperclip comment on JOSA-2081']) {
+  const route = evaluateRouting(request);
+  assert.equal(route.trigger, true, request);
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /own run-scoped client or managing adapter/);
+  assert.match(hint, /Never post comments, approvals or closures as Josh/);
+}
+
 // 1. Positive triggers
 for (const text of [
   'Please ask Codex to review this diff when done',
