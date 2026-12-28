@@ -658,14 +658,80 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
   const isTempPrompt = SM_SESSION_PRIVATE_RE.test(smStripQuoted(String(payload.lastUserInput ?? '')));
   let isTempState = false;
+  let stateDamaged = false;
+  const isTransientFsErr = err => ['EBUSY', 'EAGAIN', 'EPERM', 'EACCES'].includes(err?.code);
+  const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
   try {
-    const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
-    const stateFile = path.join(os.homedir(), '.gemini', 'config', 'supermemory', 'state', `${conv}.json`);
-    const st = JSON.parse(readFileSync(stateFile, 'utf8'));
-    if (st && st.privacyBlocked === true) isTempState = true;
-  } catch {}
+    // Match supermemory_hook.py:_event_ids(): check every distinct non-empty session/conversation ID
+    // (trimmed, skipping empty/'default'), falling back to ['default'] when none is provided.
+    const rawIds = [payload.conversationId, payload.conversation_id, payload.session_id, payload.sessionId]
+      .filter(v => typeof v === 'string')
+      .map(v => v.trim())
+      .filter(v => v && v !== 'default');
+    const convIds = rawIds.length
+      ? [...new Set(rawIds.map(id => id.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96)))]
+      : ['default'];
+    const stateDir = path.join(os.homedir(), '.gemini', 'config', 'supermemory', 'state');
+    // Match supermemory_hook.py:_privacy_marker_paths(): either marker file independently blocks.
+    // Retry briefly on transient Windows atomic-replace races (EBUSY/EAGAIN/EPERM/EACCES), then fail closed
+    // on any marker check error other than ENOENT (including dangling symlinks via lstatSync).
+    for (const conv of convIds) {
+      const markerFiles = [
+        path.join(stateDir, `${conv}.privacy_blocked.txt`),
+        path.join(stateDir, `${conv}.privacy_blocked.flag`),
+      ];
+      for (const markerFile of markerFiles) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            lstatSync(markerFile);
+            isTempState = true;
+            break;
+          } catch (markerErr) {
+            if (markerErr?.code === 'ENOENT') break;
+            if (isTransientFsErr(markerErr) && attempt < 2) {
+              await sleepMs(20 * (attempt + 1));
+              continue;
+            }
+            stateDamaged = true;
+            break;
+          }
+        }
+        if (isTempState || stateDamaged) break;
+      }
+      if (isTempState || stateDamaged) break;
+      const stateFile = path.join(stateDir, `${conv}.json`);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const rawState = readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '');
+          const st = JSON.parse(rawState);
+          if (!st || typeof st !== 'object' || Array.isArray(st)) {
+            stateDamaged = true;
+          } else if (st.privacyBlocked === true) {
+            isTempState = true;
+          }
+          break;
+        } catch (stateErr) {
+          // ONLY a missing state file (ENOENT) counts as "not private"; retry briefly on transient
+          // Windows atomic-replace sharing errors, then fail closed on any damaged/unreadable state.
+          if (stateErr?.code === 'ENOENT') break;
+          if (isTransientFsErr(stateErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (isTempState || stateDamaged) break;
+    }
+  } catch {
+    stateDamaged = true;
+  }
   if (isTempEnv || isTempFlag || isTempPrompt || isTempState) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
+  }
+  if (stateDamaged) {
+    return 'BLOCKED: Supermemory session state file is damaged or unreadable (fail-closed); verify or remove the broken state file to re-enable Supermemory for this chat.';
   }
 
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
