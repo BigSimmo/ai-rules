@@ -3,8 +3,8 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.0.6"
-  last-verified: "2026-12-24 claude: Colab and Cloud GPU credit rule from Josh"
+  version: "2.0.7"
+  last-verified: "2026-12-28 antigravity: cascade order updated to G4 -> L4 -> A100 -> H100 -> T4 per Josh"
 ---
 
 # Skill: Autonomous Colab Session Operator
@@ -42,12 +42,12 @@ Tell Josh in a line or two when Colab could help a task, with any catch such as 
 6. **Overflow on `"start Cloud GPU"` (see `cloud-gpu` skill):**
    - When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu`). When Colab has no GPU, or will not give any more, use that lane without a trigger phrase once you have confirmed that Google Cloud credit covers the run. No credit left or none confirmed, or a job that would use lots and lots: bring Josh the price and wait for his yes, trigger phrase or not (Josh, 24 Dec 2026).
 
-## Hardware Tier Selection & Quotas (Stronger-First Cascade)
-- **GPU cascade order (MANDATORY):** Always try stronger GPU tiers first:
-  **`L4 -> G4 -> A100 -> H100 -> T4`**
-  - `L4` (24 GB VRAM): primary default GPU tier.
-  - `G4` / `A100` / `H100`: step through automatically when `L4` hits its per-type cap (`2`) or capacity refusal (HTTP 503).
-  - `T4` (16 GB VRAM): fallback GPU tier only when `L4 -> G4 -> A100 -> H100` are unavailable/at cap.
+## Hardware Tier Selection & Quotas (G4-First Cascade)
+- **GPU cascade order (MANDATORY):** Always try G4 first, then L4:
+  **`G4 -> L4 -> A100 -> H100 -> T4`**
+  - `G4` (RTX PRO 6000, 96 GB VRAM): primary default GPU tier.
+  - `L4` (24 GB VRAM) / `A100` / `H100`: step through automatically when `G4` hits its per-type cap (`2`) or capacity refusal (HTTP 412 / 503).
+  - `T4` (16 GB VRAM): fallback GPU tier only when `G4 -> L4 -> A100 -> H100` are unavailable/at cap.
   - **No silent CPU fallback:** Never silently fall back to `"none"` (CPU) when a GPU is requested unless `allow_cpu_fallback=True` is explicitly passed.
   - `none` (CPU): only for explicitly CPU-intended lightweight Python scripts.
 - **Account concurrency caps (enforced atomically across all agents):**
@@ -62,14 +62,14 @@ Tell Josh in a line or two when Colab could help a task, with any catch such as 
 ### Pattern A: Ephemeral One-Shot Job (Preferred — Auto-Cleans VM!)
 Use `colab_run_script` (MCP) or `colab run` (CLI). Provisions VM via the atomic lease manager, runs script, captures stdout/stderr/exit code, and releases VM automatically even on error:
 ```powershell
-colab run --gpu L4 script.py arg1 arg2
+colab run --gpu G4 script.py arg1 arg2
 ```
 - `[colab] ...` status goes to **stderr**; script output goes to **stdout**.
 - Always pass isolated `--config` paths when using raw CLI so parallel agents never clobber `~/.config/colab-cli/sessions.json`.
 
 ### Pattern B: Persistent Session (Multi-Step Upload -> Run -> Download -> Stop)
 Use only when keeping packages/datasets/kernel state warm across steps:
-1. Provision: `colab_session_start(session="job1", gpu="L4")` or `colab new -s job1 --gpu L4`
+1. Provision: `colab_session_start(session="job1", gpu="G4")` or `colab new -s job1 --gpu G4`
 2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
 3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms your session is gone and **`Active assignments`** is back to what it was before you started. Leave other agents' sessions running.
 

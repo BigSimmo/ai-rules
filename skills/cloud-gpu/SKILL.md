@@ -3,8 +3,8 @@ name: cloud-gpu
 description: "On 'start Cloud GPU' / 'use cloud GPU' / 'use Cloud G4', queue first GPU on usual Colab Pro+ then route extra/overflow jobs to Cloud Run L4 or G4 (RTX PRO 6000, 96 GB; 3 slots each) or Colab Enterprise. Also when Colab has no GPU and Google Cloud credit is confirmed."
 metadata:
   owner: ai-rules
-  version: "1.3.0"
-  last-verified: "2026-12-28 antigravity: added Cloud Run G4 (RTX PRO 6000 96 GB) gpu-runner-g4 lane; -Mode test verified live (py/shell and pc-bridge G4 pending first run)"
+  version: "1.3.1"
+  last-verified: "2026-12-28 antigravity: Queue Order cascade updated to G4 -> L4 -> A100 -> H100 -> T4; G4 -Mode test verified live (py/shell and pc-bridge G4 pending first run)"
 ---
 
 # Cloud GPU (Google Cloud Run L4 & G4 + Colab Enterprise)
@@ -12,7 +12,7 @@ metadata:
 Use `cloud-gpu` (on Windows `PATH`) whenever Josh says `"start Cloud GPU"`, `"turn cloud GPU on"`, `"use cloud GPU"`, `"run on cloud GPU"`, `"cloud GPU"`, `"use Cloud G4"`, `"run on Cloud G4"`, `"start Cloud G4"`, or `"use RTX PRO 6000"`. When consumer Colab Pro+ has no GPU, or will not give any more, use this lane **without** a trigger phrase only if you have just confirmed that the remaining Google Cloud credit covers the run. No credit left, or you cannot confirm it: bring Josh the price and wait for his yes, trigger phrase or not. Ask first too if a job would use lots and lots (Josh, 24 Dec 2026).
 
 ## Queue Order (Usual Colab Pro+ First, Then Cloud GPU)
-1. **Queue the first GPU job on usual consumer Colab Pro+ first** (`$0` GCP spend): check `colab_status` / `colab usage` (also shown by `cloud-gpu -Mode status`). If no usual Colab Pro+ GPU job is already running or queued, start/queue the **first** job there via `colab-headless` MCP or `colab.cmd` (default cascade `L4 -> G4 -> A100 -> H100 -> T4`, see `colab-operator`). If Josh explicitly asks for **G4 / RTX PRO 6000** or the job needs **>24 GB VRAM**, request `G4` on Colab Pro+ first (skip `L4`).
+1. **Queue the first GPU job on usual consumer Colab Pro+ first** (`$0` GCP spend): check `colab_status` / `colab usage` (also shown by `cloud-gpu -Mode status`). If no usual Colab Pro+ GPU job is already running or queued, start/queue the **first** job there via `colab-headless` MCP or `colab.cmd` (default cascade `G4 -> L4 -> A100 -> H100 -> T4`, see `colab-operator`). If the job needs `<=24 GB` VRAM and `G4` is unavailable, `L4` follows automatically.
 2. **Route any more / overflow jobs to guaranteed Cloud GPU (`cloud-gpu`):** send **any additional concurrent GPU jobs (2nd+)** — or any job refused, 503'd, or full on consumer Colab Pro+ — straight to the guaranteed Cloud GPU lane below. Default general overflow to **`l4` (`24 GB`)**; use **`-Gpu g4` (`96 GB`)** only when >24 GB VRAM is needed or Josh requests G4 / RTX PRO 6000.
 
 ## Primary Lane: Cloud Run GPUs — L4 & G4 / RTX PRO 6000 (Ready Now, $0 Idle)
