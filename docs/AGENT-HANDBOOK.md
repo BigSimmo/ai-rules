@@ -52,7 +52,7 @@ How each part runs today is kept in the private [blueprint](https://github.com/B
 | Antigravity (`antigravity`) | Engineer / IDE & CLI worker | Josh's PC | PC worker | Full worker on demand (check live Paperclip state for transient error/exit-75 holds) |
 | Grok Bot (`grokbot`) | Research & triage | Cloud (`grokbot-box`). Grok CLI is a separate interactive local client | Headless Paperclip seat paused. No replacement wake route documented | Do not assign headless Paperclip runs while paused (check live Paperclip state) |
 | Claude Duet (`claude-duet`) | Cloud worker | Claude cloud | Paperclip cloud/connector | Included in live 12-agent Paperclip org roster |
-| Summarizer (`summarizer`) | Summary helper | Cloud | Paperclip (paused) | Paused pending owner review; do not assign or resume without Josh |
+| Summarizer (`summarizer`) | Summary helper | PC | Paperclip (paused) | Paused pending owner review; do not assign or resume without Josh |
 | Unified Notion Agent (`Josh Command`) | Documentation | Notion Cloud | Interactive access | Keep tasks and agent requests in Paperclip. Preserve the existing holds on legacy custom agents. |
 
 Requests targeting **"all agents across my system"** cover every agent above **plus** the **Paperclip setup** (Cloud Paperclip, worker adapters, agent instructions, projects, and guard proxy), **Unified Notion Agent setup** (`Josh Command`, keeping legacy custom agents disabled), and the **Shared Hubs & Infrastructure** layer (6 pillars): **MCP Gateway & Cloudflare Edge Hub** (`https://mcp.joshsimpson.me`), **Supermemory**, **Google Drive & Google Colab** (`josh@stoicable.com` `AI-Agent-Storage` / `drive-store`), **1Password Agent Vaults** (`Agent API Keys` & `Agent Browser Logins` + `agentvault`), **Browser Use Cloud & Local Agent Browsers** (`josh-shared` / `ephemeral-clean`), and **PC Ops & Health Layer** (Watchdog v2, Windows scheduled tasks, the PC SSH approval gate, `dot-pc-door`, and pre-tool safety hooks — hooks and guards always stay owner-gated).
@@ -216,7 +216,7 @@ Last checked: 2026-12-27. Full source: Paperclip `Decisions`, then docs/STANDING
 - Antigravity (`antigravity`): Engineer / IDE & CLI worker (runs on Josh's PC; woken by PC worker)
 - Grok Bot (`grokbot`): Research & triage (runs on Cloud (`grokbot-box`). Grok CLI is a separate interactive local client; woken by Headless Paperclip seat paused. No replacement wake route documented)
 - Claude Duet (`claude-duet`): Cloud worker (runs on Claude cloud; woken by Paperclip cloud/connector)
-- Summarizer (`summarizer`): Summary helper (runs on Cloud; woken by Paperclip (paused))
+- Summarizer (`summarizer`): Summary helper (runs on PC; woken by Paperclip (paused))
 - Unified Notion Agent (`Josh Command`): Documentation (runs on Notion Cloud; woken by Interactive access)
 
 ### How to get rules and memory
