@@ -16,6 +16,25 @@ for (const request of ['Close JOSA-2139-updater.exe', 'Do not edit JOSA-2139', '
   assert.notEqual(evaluateRouting(request).reason, 'trigger:task_edit');
 }
 
+for (const request of [
+  'Add a comment to JOSA-2081', 'Please post a progress note on JOSA-2081',
+  'Can you comment on the Paperclip task?', 'Leave an update for JOSA-2081',
+  'Paperclip rejected a comment with 403', 'Paperclip returned 403',
+  'Cross-issue writes need a run to attribute them to',
+]) {
+  const route = evaluateRouting(request);
+  assert.equal(route.reason, 'trigger:task_comment', request);
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /own run-scoped client/);
+  assert.match(hint, /read back before any retry/);
+  assert.doesNotMatch(hint, /paperclip_update_task|paperclip_add_comment|JOSA-2081/);
+}
+for (const request of [
+  'Do not comment on JOSA-2081', 'Comment on JOSA-2081-file.txt',
+  'Explain how to comment on JOSA-2081', '"Paperclip returned 403"',
+  'Skip Paperclip. Add a comment to JOSA-2081', 'Add a comment to my draft about JOSA-2081',
+]) assert.equal(evaluateRouting(request).trigger, false, request);
+
 // 1. Positive triggers
 for (const text of [
   'Please ask Codex to review this diff when done',
