@@ -277,7 +277,7 @@ class SoulTests(unittest.TestCase):
         self.assertEqual(self.soul.read_bytes(), before)
         self.assertTrue(bak2.exists())
 
-        # First undo restores legacy v0, keeps post-update outside edits, and writes pre-undo.legacy snapshot.
+        # First undo restores legacy v0, keeps post-update outside edits, and writes legacy-pre-undo snapshot.
         r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
         self.assertEqual(r1.returncode, 0, r1.stderr)
         text = self.soul.read_text()
@@ -285,8 +285,9 @@ class SoulTests(unittest.TestCase):
         self.assertIn(f'{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}', text)
         self.assertFalse(bak2.exists())
         self.assertTrue(bak1.exists())
-        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo.legacy-*'))), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-pre-undo-*'))), 1)
         self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo-*')), [])
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo.legacy-*')), [])
 
         # Second undo restores pre-append backup (removes appended legacy block, keeps outside edits).
         r2 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
@@ -378,18 +379,19 @@ class SoulTests(unittest.TestCase):
         bak_old.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
         self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
 
-        # Post-upgrade --legacy-markers update creates ai-rules-bak.legacy-0000000001 (legacy v1) and writes legacy v2.
+        # Post-upgrade --legacy-markers update creates ai-rules-legacy-bak-0000000001 (legacy v1) and writes legacy v2.
         self.src.write_text('legacy v2\n')
         r_upd = self.apply('--legacy-markers')
         self.assertEqual(r_upd.returncode, 0, r_upd.stderr)
         self.assertIn(f'{LEGACY_BEGIN}\nlegacy v2\n{LEGACY_END}', self.soul.read_text())
-        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*')), [])
 
-        # First undo uses .legacy backup (v2 -> v1) and leaves pre-upgrade backup intact.
+        # First undo uses ai-rules-legacy-bak backup (v2 -> v1) and leaves pre-upgrade backup intact.
         r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
         self.assertEqual(r1.returncode, 0, r1.stderr)
         self.assertIn(f'{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}', self.soul.read_text())
-        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*')), [])
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*')), [])
         self.assertTrue(bak_old.exists())
 
         # Second undo falls back to pre-upgrade backup (v1 -> v0).
@@ -401,6 +403,132 @@ class SoulTests(unittest.TestCase):
         # Third undo exits 66.
         r3 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
         self.assertEqual(r3.returncode, 66, r3.stderr)
+
+    def test_legacy_markers_and_block_name_legacy_keep_disjoint_backup_namespaces(self):
+        named_b, named_e = '<!-- BEGIN:legacy -->', '<!-- END:legacy -->'
+        self.soul.write_text(
+            f'# Soul\n{LEGACY_BEGIN}\norig v0\n{LEGACY_END}\n\n{named_b}\nnamed v0\n{named_e}\n'
+        )
+
+        # 1. Exact Codex repro: update --legacy-markers, update --block-name legacy, then undo each.
+        self.src.write_text('orig v1\n')
+        self.assertEqual(self.apply('--legacy-markers').returncode, 0)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*')), [])
+
+        self.src.write_text('named v1\n')
+        self.assertEqual(self.apply('--block-name', 'legacy').returncode, 0)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+        self.assertEqual(self.backups(), [])
+
+        # Undoing --legacy-markers restores orig v0 without touching named v1 or ai-rules-bak.legacy-*.
+        r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{LEGACY_BEGIN}\norig v0\n{LEGACY_END}', text)
+        self.assertIn(f'{named_b}\nnamed v1\n{named_e}', text)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*')), [])
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-pre-undo-*'))), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo.legacy-*')), [])
+
+        # Second --legacy-markers --undo exits 66 and still leaves ai-rules-bak.legacy-* intact.
+        r1_exhaust = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r1_exhaust.returncode, 66, r1_exhaust.stderr)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+
+        # Undoing --block-name legacy restores named v0 cleanly and writes pre-undo.legacy snapshot.
+        r2 = self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{LEGACY_BEGIN}\norig v0\n{LEGACY_END}', text)
+        self.assertIn(f'{named_b}\nnamed v0\n{named_e}', text)
+        self.assertEqual(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*')), [])
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-pre-undo.legacy-*'))), 1)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo').returncode, 66)
+
+        # 2. Reverse order: update --block-name legacy, update --legacy-markers, undo --block-name legacy first.
+        self.src.write_text('named v2\n')
+        self.assertEqual(self.apply('--block-name', 'legacy').returncode, 0)
+        self.src.write_text('orig v2\n')
+        self.assertEqual(self.apply('--legacy-markers').returncode, 0)
+
+        r_named = self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo')
+        self.assertEqual(r_named.returncode, 0, r_named.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{named_b}\nnamed v0\n{named_e}', text)
+        self.assertIn(f'{LEGACY_BEGIN}\norig v2\n{LEGACY_END}', text)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo').returncode, 66)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+
+        r_orig = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_orig.returncode, 0, r_orig.stderr)
+        text = self.soul.read_text()
+        self.assertIn(f'{LEGACY_BEGIN}\norig v0\n{LEGACY_END}', text)
+        self.assertIn(f'{named_b}\nnamed v0\n{named_e}', text)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo').returncode, 66)
+
+    def test_legacy_fallback_and_block_name_legacy_remain_isolated(self):
+        named_b, named_e = '<!-- BEGIN:legacy -->', '<!-- END:legacy -->'
+        # Pre-upgrade un-namespaced backup holds orig v0 alongside a named legacy block.
+        pre_upgrade = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        pre_upgrade.write_text(
+            f'# Soul\n{LEGACY_BEGIN}\norig v0\n{LEGACY_END}\n\n{named_b}\nnamed v0\n{named_e}\n'
+        )
+        self.soul.write_text(
+            f'# Soul\n{LEGACY_BEGIN}\norig v1\n{LEGACY_END}\n\n{named_b}\nnamed v0\n{named_e}\n'
+        )
+
+        # Post-upgrade updates to both --block-name legacy and --legacy-markers create disjoint backup files.
+        self.src.write_text('named v1\n')
+        self.assertEqual(self.apply('--block-name', 'legacy').returncode, 0)
+        self.src.write_text('orig v2\n')
+        self.assertEqual(self.apply('--legacy-markers').returncode, 0)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
+
+        # --legacy-markers --undo steps: ai-rules-legacy-bak-* (v2 -> v1), then pre-upgrade ai-rules-bak-* (v1 -> v0), then 66.
+        r1 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\norig v1\n{LEGACY_END}', self.soul.read_text())
+        self.assertIn(f'{named_b}\nnamed v1\n{named_e}', self.soul.read_text())
+        self.assertTrue(pre_upgrade.exists())
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+
+        r2 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\norig v0\n{LEGACY_END}', self.soul.read_text())
+        self.assertIn(f'{named_b}\nnamed v1\n{named_e}', self.soul.read_text())
+        self.assertFalse(pre_upgrade.exists())
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+
+        r3 = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r3.returncode, 66, r3.stderr)
+        self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
+
+        # --block-name legacy --undo still restores named v0 cleanly.
+        r_named = self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo')
+        self.assertEqual(r_named.returncode, 0, r_named.stderr)
+        self.assertIn(f'{LEGACY_BEGIN}\norig v0\n{LEGACY_END}', self.soul.read_text())
+        self.assertIn(f'{named_b}\nnamed v0\n{named_e}', self.soul.read_text())
+
+        # Even if both pre-upgrade ai-rules-bak-* and ai-rules-legacy-bak-* exist, --block-name legacy --undo never steals them.
+        pre_upgrade.write_text(
+            f'# Soul\n{LEGACY_BEGIN}\norig v0\n{LEGACY_END}\n\n{named_b}\nnamed older\n{named_e}\n'
+        )
+        legacy_bak = self.tmp / 'SOUL.md.ai-rules-legacy-bak-0000000001'
+        legacy_bak.write_text(
+            f'# Soul\n{LEGACY_BEGIN}\norig older\n{LEGACY_END}\n\n{named_b}\nnamed older\n{named_e}\n'
+        )
+        before = self.soul.read_bytes()
+        r_no_steal = self.run_py('--soul', str(self.soul), '--block-name', 'legacy', '--undo')
+        self.assertEqual(r_no_steal.returncode, 66, r_no_steal.stderr)
+        self.assertEqual(self.soul.read_bytes(), before)
+        self.assertTrue(pre_upgrade.exists())
+        self.assertTrue(legacy_bak.exists())
 
 
 if __name__ == '__main__':

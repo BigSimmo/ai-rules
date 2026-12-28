@@ -66,7 +66,7 @@ def die(msg, code=1):
 
 def backup_tags(block_name=DEFAULT_BLOCK_NAME, legacy=False):
     if legacy:
-        return 'ai-rules-bak.legacy', 'ai-rules-pre-undo.legacy'
+        return 'ai-rules-legacy-bak', 'ai-rules-legacy-pre-undo'
     if block_name == DEFAULT_BLOCK_NAME:
         return 'ai-rules-bak', 'ai-rules-pre-undo'
     return f'ai-rules-bak.{block_name}', f'ai-rules-pre-undo.{block_name}'
