@@ -20,6 +20,7 @@ const RE = {
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
   privateOrSecretMarker: /<private\b|\b(?:(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
   quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
+  taskEdit: new RegExp(REQUEST + String.raw`(?:(?:review|verify|check)\s+(?:the\s+)?(?:evidence|proof|results?)\s+and\s+)?(?:edit|update|change|resolve|close|cancel|rename|reassign)\s+(?:(?:a|an|the|this|that)\s+)?(?:(?:priority|status|title|description|assignee)\s+(?:of|on|for)\s+)?(?:paperclip\s+(?:tasks?|issues?|jobs?)|JOSA-\d+(?![\w-]))\b`, 'i'),
   explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
   peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
   havePeerAct: new RegExp(REQUEST + String.raw`have\s+` + AGENT + String.raw`\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b`, 'i'),
@@ -78,6 +79,7 @@ export function evaluateRouting(text, meta = {}) {
       sawNegation = true;
       continue;
     }
+    if (RE.taskEdit.test(clause)) return { trigger: true, reason: 'trigger:task_edit' };
     if (RE.explicitPaperclip.test(clause)) return { trigger: true, reason: 'trigger:explicit_paperclip' };
     if (RE.peerDelegation.test(clause) || RE.havePeerAct.test(clause)) {
       return { trigger: true, reason: 'trigger:peer_delegation' };
@@ -101,6 +103,11 @@ export function evaluateRouting(text, meta = {}) {
 }
 
 export function buildRoutingDirective(reason, platform = process.platform, hasHelper = existsSync) {
+  if (reason === 'trigger:task_edit') return [
+    `<paperclip-routing v="1" reason="${reason}">`,
+    'Advisory only. Read the existing task, owner and active run first. Keep the requested scope, proof and review gates. Use the current run’s own Paperclip client. If the adapter owns updates, return evidence to it. For authorised routine edits in interactive chat without a run, use an already connected Paperclip account (paperclip_connection, paperclip_search_tasks, paperclip_update_task) and disclose account attribution. Never borrow a run ID, switch identities to overcome a denial or approve for Josh. Re-read after writes or errors before retrying. See paperclip-handoff.',
+    '</paperclip-routing>',
+  ].join('\n');
   const handoff = 'C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs';
   const pcFallback = platform === 'win32' && hasHelper(handoff)
     ? ' On Josh\'s Windows PC only, the local fallback is `node ' + handoff + ' handoff --from <you> --to <peer> --issue <id> --comment "..."`.'

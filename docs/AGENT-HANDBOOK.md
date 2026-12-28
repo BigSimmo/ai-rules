@@ -188,7 +188,7 @@ Last checked: 2026-12-27. Full source: Paperclip `Decisions`, then docs/STANDING
 - `josh-decision-brief` (auto-applied): Auto-applied format for decision requests to Josh: plain summary first, one option + why, numbered Josh steps only.
 - `mcp-oauth-repair` (josh-ops): Diagnose and repair broken MCP OAuth loops safely without leaking tokens or starting loopback phone OAuth.
 - `memory-staleness-guard` (auto-applied): Auto-applied check verifying recalled memories against live git, files, Paperclip, and canonical rules.
-- `paperclip-handoff` (shared-core): Paperclip multi-agent handoff, auto-routing, and checkout protocol.
+- `paperclip-handoff` (shared-core): Edit, resolve or close Paperclip tasks, diagnose missing run context (403), and coordinate multi-agent handoffs and checkouts.
 - `plain-warm-writing` (shared-core): Draft letters/emails/summaries for Josh: answer first, short plain Australian English, warm, numbered actions.
 - `pr` (shared-core): Triage, fix CI/conflicts, resolve threads, and land PRs (/pr).
 - `prompt-library` (shared-core): Use when storing, perfecting, updating, or recalling prompts in the prompt library (/store-prompt), including clinical/coding prompts, with secret stripping.
