@@ -181,8 +181,29 @@ test('rollbackRules and post-verify rollback guard writes with expectedHash === 
     beforeContent: before,
     beforeSha256: evidence.beforeSha256,
     candidateSha256: evidence.candidateSha256,
+    checkEstop: estopGo,
   });
   assert.equal(skipped.result, 'rollback-skipped-hash-mismatch');
   assert.equal(gwChanged.getContent(), 'concurrent other write');
   assert.deepEqual(gwChanged.calls, ['agents.files.get']);
+
+  const { reserve: reserveBlocked } = fixture(t);
+  let estopState = 'go';
+  const gwBlocked = gateway();
+  const blocked = await updateRules({
+    request: gwBlocked.request,
+    candidate,
+    evidence,
+    apply: true,
+    reserve: reserveBlocked,
+    checkEstop: async () => ({ state: estopState }),
+    verifyAfter: async () => {
+      estopState = 'stopped';
+      return false;
+    },
+  });
+  assert.equal(blocked.result, 'rollback-blocked-estop');
+  assert.equal(blocked.liveSha256, evidence.candidateSha256);
+  assert.equal(gwBlocked.getContent(), candidate);
+  assert.deepEqual(gwBlocked.calls, ['agents.files.get', 'agents.files.set', 'agents.files.get']);
 });

@@ -117,7 +117,9 @@ export function reserveWrite(root, receipt, before, { writeFile = writeFileSync 
   return outcome => writeFile(join(claim, 'outcome.json'), JSON.stringify(outcome, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 }
 
-export async function rollbackRules({ request, beforeContent, beforeSha256, candidateSha256, current }) {
+export async function rollbackRules({
+  request, beforeContent, beforeSha256, candidateSha256, current, checkEstop = checkStopPage,
+}) {
   if (typeof beforeContent !== 'string' || !isHash(beforeSha256) || !isHash(candidateSha256) ||
       digest(beforeContent) !== beforeSha256) {
     throw new Blocked('invalid rollback preimage or hashes');
@@ -130,6 +132,16 @@ export async function rollbackRules({ request, beforeContent, beforeSha256, cand
       candidateSha256,
       beforeSha256,
     };
+  }
+  let estop;
+  try {
+    estop = await checkEstop();
+  } catch {
+    throw new Blocked('refusing rollback write: emergency stop check failed');
+  }
+  if (estop?.state !== 'go') {
+    const why = estop?.state === 'stopped' ? 'emergency stop is active' : 'emergency stop state is unreadable';
+    throw new Blocked(`refusing rollback write: ${why}`);
   }
   try {
     await request('agents.files.set', {
@@ -204,13 +216,27 @@ export async function updateRules({
       postOk = false;
     }
     if (!postOk) {
-      const rollback = await rollbackRules({
-        request,
-        beforeContent: before.content,
-        beforeSha256: before.hash,
-        candidateSha256: evidence.candidateSha256,
-        current: after,
-      });
+      let rollback;
+      try {
+        rollback = await rollbackRules({
+          request,
+          beforeContent: before.content,
+          beforeSha256: before.hash,
+          candidateSha256: evidence.candidateSha256,
+          current: after,
+          checkEstop,
+        });
+      } catch (err) {
+        outcome = {
+          result: 'rollback-blocked-estop',
+          liveSha256: after?.hash ?? null,
+          candidateSha256: evidence.candidateSha256,
+          beforeSha256: before.hash,
+          error: err instanceof Blocked ? err.message : 'rollback blocked',
+        };
+        record(outcome);
+        return outcome;
+      }
       outcome = {
         result: rollback.result,
         liveSha256: rollback.liveSha256,
