@@ -699,11 +699,61 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     const convIds = rawIds.length
       ? [...new Set(rawIds.map(id => id.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96)))]
       : ['default'];
-    const stateDir = path.join(os.homedir(), '.gemini', 'config', 'supermemory', 'state');
+    const stateSegments = ['.gemini', 'config', 'supermemory', 'state'];
+    const stateDir = path.join(os.homedir(), ...stateSegments);
+    // Validate stateDir and its ancestors top-down so a regular file or dangling symlink replacing any
+    // segment fails closed even on Windows (where libuv maps ERROR_PATH_NOT_FOUND on child paths to ENOENT).
+    let stateDirExists = true;
+    let curDir = os.homedir();
+    for (const seg of stateSegments) {
+      curDir = path.join(curDir, seg);
+      let dirStat = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          dirStat = lstatSync(curDir);
+          break;
+        } catch (dirErr) {
+          if (dirErr?.code === 'ENOENT') {
+            stateDirExists = false;
+            break;
+          }
+          if (isTransientFsErr(dirErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (!stateDirExists || stateDamaged) break;
+      if (dirStat.isSymbolicLink()) {
+        let targetStat = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            targetStat = statSync(curDir);
+            break;
+          } catch (targetErr) {
+            if (isTransientFsErr(targetErr) && attempt < 2) {
+              await sleepMs(20 * (attempt + 1));
+              continue;
+            }
+            stateDamaged = true;
+            break;
+          }
+        }
+        if (stateDamaged || !targetStat?.isDirectory()) {
+          stateDamaged = true;
+          break;
+        }
+      } else if (!dirStat.isDirectory()) {
+        stateDamaged = true;
+        break;
+      }
+    }
     // Match supermemory_hook.py:_privacy_marker_paths(): either marker file independently blocks.
     // Retry briefly on transient Windows atomic-replace races (EBUSY/EAGAIN/EPERM/EACCES), then fail closed
     // on any marker check error other than ENOENT (including dangling symlinks via lstatSync).
-    for (const conv of convIds) {
+    for (const conv of (stateDirExists && !stateDamaged ? convIds : [])) {
       const markerFiles = [
         path.join(stateDir, `${conv}.privacy_blocked.txt`),
         path.join(stateDir, `${conv}.privacy_blocked.flag`),
@@ -728,6 +778,27 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
       }
       if (isTempState || stateDamaged) break;
       const stateFile = path.join(stateDir, `${conv}.json`);
+      let stateFileStat = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          stateFileStat = lstatSync(stateFile);
+          break;
+        } catch (lstatErr) {
+          if (lstatErr?.code === 'ENOENT') break;
+          if (isTransientFsErr(lstatErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (stateDamaged) break;
+      if (!stateFileStat) continue;
+      if (stateFileStat.isDirectory()) {
+        stateDamaged = true;
+        break;
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const rawState = readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '');
@@ -739,9 +810,20 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
           }
           break;
         } catch (stateErr) {
-          // ONLY a missing state file (ENOENT) counts as "not private"; retry briefly on transient
-          // Windows atomic-replace sharing errors, then fail closed on any damaged/unreadable state.
-          if (stateErr?.code === 'ENOENT') break;
+          // ONLY a genuinely missing state file counts as "not private"; a dangling symlink fails closed.
+          if (stateErr?.code === 'ENOENT') {
+            if (stateFileStat.isSymbolicLink()) {
+              stateDamaged = true;
+            } else {
+              try {
+                lstatSync(stateFile);
+                stateDamaged = true;
+              } catch (recheckErr) {
+                if (recheckErr?.code !== 'ENOENT') stateDamaged = true;
+              }
+            }
+            break;
+          }
           if (isTransientFsErr(stateErr) && attempt < 2) {
             await sleepMs(20 * (attempt + 1));
             continue;
