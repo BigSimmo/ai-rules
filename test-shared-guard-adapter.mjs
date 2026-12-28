@@ -1172,6 +1172,69 @@ try {
       assert.equal(r.status, wantStatus, `${label}: expected status ${wantStatus}, got ${r.status}: ${r.stdout} ${r.stderr}`);
       if (wantMsg) assert.match(r.stdout, wantMsg, `${label}: unexpected message: ${r.stdout}`);
     }
+
+    const runSmState = (label, smHome, convId, wantStatus, wantMsg) => {
+      const res = run('antigravity', {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'synthetic non-private note' },
+        conversationId: convId,
+      }, { HOME: smHome, USERPROFILE: smHome });
+      assert.equal(res.status, wantStatus, `${label}: expected status ${wantStatus}, got ${res.status}: ${res.stdout} ${res.stderr}`);
+      if (wantMsg) assert.match(res.stdout, wantMsg, `${label}: unexpected message: ${res.stdout}`);
+    };
+
+    // 1. Fresh HOME with no .gemini directory allows cleanly.
+    const freshHome = join(tmp, 'sm-fresh-home');
+    mkdirSync(freshHome, { recursive: true });
+    runSmState('fresh HOME without stateDir allows', freshHome, 'conv-fresh', 0, null);
+
+    // 2. Regular file replacing stateDir fails closed.
+    const fileStateHome = join(tmp, 'sm-state-is-file');
+    mkdirSync(join(fileStateHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    writeFileSync(join(fileStateHome, '.gemini', 'config', 'supermemory', 'state'), 'not-a-dir');
+    runSmState('stateDir replaced by regular file fails closed', fileStateHome, 'conv-file-dir', 2, /damaged or unreadable/i);
+
+    // 3. Regular file replacing ancestor directory fails closed.
+    const fileAncestorHome = join(tmp, 'sm-ancestor-is-file');
+    mkdirSync(join(fileAncestorHome, '.gemini', 'config'), { recursive: true });
+    writeFileSync(join(fileAncestorHome, '.gemini', 'config', 'supermemory'), 'not-a-dir');
+    runSmState('stateDir ancestor replaced by regular file fails closed', fileAncestorHome, 'conv-file-anc', 2, /damaged or unreadable/i);
+
+    // 4. Valid symlink/junction at stateDir works for both non-private and private state files.
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const realStateDir = join(tmp, 'sm-real-state-dir');
+    mkdirSync(realStateDir, { recursive: true });
+    writeFileSync(join(realStateDir, 'conv-link-ok.json'), JSON.stringify({ privacyBlocked: false }));
+    writeFileSync(join(realStateDir, 'conv-link-priv.json'), JSON.stringify({ privacyBlocked: true }));
+    const linkStateHome = join(tmp, 'sm-state-valid-link');
+    mkdirSync(join(linkStateHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    symlinkSync(realStateDir, join(linkStateHome, '.gemini', 'config', 'supermemory', 'state'), linkType);
+    runSmState('valid stateDir link with non-private JSON allows', linkStateHome, 'conv-link-ok', 0, null);
+    runSmState('valid stateDir link with private JSON denies', linkStateHome, 'conv-link-priv', 2, /private session/i);
+
+    // 5. Dangling symlink/junction at stateDir fails closed.
+    const danglingDirHome = join(tmp, 'sm-state-dangling-dir');
+    mkdirSync(join(danglingDirHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    symlinkSync(join(tmp, 'sm-missing-dir-target'), join(danglingDirHome, '.gemini', 'config', 'supermemory', 'state'), linkType);
+    runSmState('dangling stateDir link fails closed', danglingDirHome, 'conv-dang-dir', 2, /damaged or unreadable/i);
+
+    // 6. Dangling symlink at <conv>.json fails closed.
+    const danglingFileHome = join(tmp, 'sm-state-dangling-file');
+    const danglingStateDir = join(danglingFileHome, '.gemini', 'config', 'supermemory', 'state');
+    mkdirSync(danglingStateDir, { recursive: true });
+    const danglingStateFile = join(danglingStateDir, 'conv-dang.json');
+    const missingStateTarget = join(tmp, 'sm-missing-state-target.json');
+    try {
+      symlinkSync(missingStateTarget, danglingStateFile, 'file');
+    } catch (symErr) {
+      if (process.platform === 'win32' && symErr?.code === 'EPERM') {
+        symlinkSync(missingStateTarget, danglingStateFile, 'junction');
+      } else {
+        throw symErr;
+      }
+    }
+    runSmState('dangling state file symlink fails closed', danglingFileHome, 'conv-dang', 2, /damaged or unreadable/i);
   }
 
   const log = readFileSync(logPath, 'utf8');
