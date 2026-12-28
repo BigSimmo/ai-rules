@@ -1230,6 +1230,10 @@ try {
         artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity-cli\\brain\\${convId}`,
       }), guiBaseEnv],
       ['subagent rootConversationId mismatch', guiAppPayload(undefined, { rootConversationId: 'other-conv-12345678' }), guiBaseEnv],
+      ['missing rootConversationId', guiAppPayload(undefined, { rootConversationId: undefined }), guiBaseEnv],
+      ['null rootConversationId', guiAppPayload(undefined, { rootConversationId: null }), guiBaseEnv],
+      ['empty rootConversationId', guiAppPayload(undefined, { rootConversationId: '' }), guiBaseEnv],
+      ['whitespace rootConversationId', guiAppPayload(undefined, { rootConversationId: '   ' }), guiBaseEnv],
       ['mismatched brain conversationId path', guiAppPayload(undefined, {
         transcriptPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\\.system_generated\\logs\\transcript.jsonl',
         artifactDirectoryPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
@@ -1245,6 +1249,7 @@ try {
       ['AGY_UNATTENDED=1', guiAppPayload(), { ...guiBaseEnv, AGY_UNATTENDED: '1' }],
       ['ANTIGRAVITY_HEADLESS_NO_ASK=1', guiAppPayload(), { ...guiBaseEnv, ANTIGRAVITY_HEADLESS_NO_ASK: '1' }],
       ['PC_TASK_ORIGIN=hermes-cloud', guiAppPayload(), { ...guiBaseEnv, PC_TASK_ORIGIN: 'hermes-cloud' }],
+      ['PC_TASK_ORIGIN=hermes-cloud even when HERMES_HEADLESS_NO_ASK unset', guiAppPayload(), { ...guiBaseEnv, HERMES_HEADLESS_NO_ASK: '', PC_TASK_ORIGIN: 'hermes-cloud' }],
       ['HERMES_TASK_ORIGIN=cloud', guiAppPayload(), { ...guiBaseEnv, HERMES_TASK_ORIGIN: 'cloud' }],
       ['HERMES_CRON_SESSION=1', guiAppPayload(), { ...guiBaseEnv, HERMES_CRON_SESSION: '1' }],
       ['HERMES_BRIDGE_DEPTH=1', guiAppPayload(), { ...guiBaseEnv, HERMES_BRIDGE_DEPTH: '1' }],

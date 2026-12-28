@@ -169,9 +169,11 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
 }
 
 // Antigravity App/IDE GUI sessions inherit Windows User env HERMES_HEADLESS_NO_ASK=1 on Josh's PC.
-// Allow interactive PreToolUse "ask" prompts only when no unattended/cloud/Hermes headless marker is set
-// AND the payload positively attests a top-level Antigravity App or IDE GUI conversation (explicitly
-// excluding antigravity-cli, which headless `agy -p` / external_agents_mcp.py uses).
+// Always return false when an explicit unattended/cloud/Hermes headless marker is set (even if
+// HERMES_HEADLESS_NO_ASK is not '1'). Otherwise preserve existing behavior when HERMES_HEADLESS_NO_ASK !== '1'.
+// When HERMES_HEADLESS_NO_ASK === '1', allow interactive PreToolUse "ask" prompts only when the payload
+// positively attests a top-level Antigravity App or IDE GUI conversation (explicitly requiring
+// rootConversationId === conversationId and excluding antigravity-cli used by headless `agy -p`).
 export function antigravityMayAsk(payload, env = process.env) {
   if (envOn(env.AGY_UNATTENDED) || envOn(env.ANTIGRAVITY_HEADLESS_NO_ASK)) return false;
   if (['PC_TASK_ORIGIN', 'HERMES_TASK_ORIGIN', 'HERMES_SESSION_PLATFORM', 'HERMES_BRIDGE_DEPTH'].some(name => String(env[name] ?? '').trim() !== '')) return false;
@@ -183,11 +185,7 @@ export function antigravityMayAsk(payload, env = process.env) {
   if (payload.hookEventName !== 'PreToolUse') return false;
   const convId = typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
   if (!/^[A-Za-z0-9._-]{8,128}$/.test(convId) || !/[A-Za-z0-9]/.test(convId)) return false;
-  if (payload.rootConversationId !== undefined && payload.rootConversationId !== null) {
-    if (typeof payload.rootConversationId !== 'string') return false;
-    const rootId = payload.rootConversationId.trim();
-    if (rootId !== '' && rootId !== convId) return false;
-  }
+  if (typeof payload.rootConversationId !== 'string' || payload.rootConversationId.trim() !== convId) return false;
   const escapedConv = convId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const guiBrainRe = new RegExp(`(?:^|\\/)\\.gemini\\/antigravity(?:-ide)?\\/brain\\/${escapedConv}(?:\\/|$)`, 'i');
   const cliBrainRe = /(?:^|\/)\.gemini\/antigravity-cli(?:\/|$)/i;
