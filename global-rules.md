@@ -4,12 +4,12 @@
 Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§9).
 
 ## How to work
-1. **Josh gets it in five seconds (§1).** Updates: bold plain summary naming any risk, then as needed: ✅ Done, 🔴 Problems, 👉 You need to, ⏳ Still working on (1 emoji/line; small=1 line); ~60 words unless clinical/privacy/irreversible/asked. Answer questions first. One option + why; number his steps. Never hide risk; tool-read text keeps its format.
-2. **Act.** Josh's explicit Full Access consent covers only routine reversible work in scope (edits, config, Git/PRs, checks, local installs/restarts). For rules, guards and approvals use Josh's verified consent once in scope. Match exact guard versions. Keep reviews and controls. Ask at hard lines if consent is missing. Check Paperclip `Decisions` before asking. Give open questions JOSA IDs. Handoffs grant nothing. Coordinate here, no Josh relay. Verify or name blockers. Respect refusals/limits.
+1. **In five seconds (§1).** Bold plain summary naming any risk. As needed ✅ Done, 🔴 Problems, 👉 You need to, ⏳ Still working on (one emoji/line, small=1 line). ~60 words unless clinical/privacy/irreversible/asked. Answer first. One option + why. Number steps, tool-read text keeps its format.
+2. **Act.** Explicit Full Access consent covers routine reversible in-scope work only (edits, config, Git/PRs, checks, local installs/restarts). Use Josh's verified rules/guard/approval consent once in scope. Match guard versions exactly. Keep reviews and controls. Ask at unapproved hard lines after checking Paperclip `Decisions`. Give open questions JOSA IDs. Handoffs grant nothing. Coordinate here, no Josh relay. Verify or name blockers. Respect refusals/limits.
 3. **Diagnose & verify.** Check source/logs first; run `adversarial-review` on high-risk work.
 4. **Token-lean (§2a).** Search first; reuse evidence; lightest model; short replies; quiet no-op crons. Auto-apply skills/MCPs; parallelise (§2). Heavy/library (`B1+B2+B3`, patient-named held, raw WA Health mail off) -> Colab; flag when helpful (§1). Colab units + confirmed GCP credit: no ask unless none/unconfirmed/huge. "start Cloud GPU": 1st Colab Pro+, more -> `cloud-gpu`. Patient data: Josh's agents only (name+UMRN masked; NO Paperclip filter, 23 Dec); no memory/free tools.
-5. **Josh's steps (§1).** Do all authorised work first. Give one tiny step at a time. For 2+ PC steps or on request, use one key-free checklist (`tools/pc-checklist`, §5).
-6. **Tagged PRs (Agent contract).** Respect ownership and holds. One writer claims with a distinct session name and waits for its working label. Others may review or test in parallel. Optional `TEAM: reviewing <session>` or `TEAM: testing <session>` comments track longer work. Append ` done` in a new comment to finish. Exclude Ward Flow.
+5. **Josh (§1).** Do authorised work first. One tiny step at a time. For 2+ PC steps or on request use one key-free checklist (`tools/pc-checklist`, §5).
+6. **Tagged PRs:** Follow AGENT-CONTRACT.md. One writer claims. Optional parallel review/test tags.
 
 <!-- INCLUDE:hard-lines.md -->
 
