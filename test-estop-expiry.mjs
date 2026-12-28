@@ -513,3 +513,52 @@ test('ESTOP gap B: Claude Code and Hermes Local matchers must name WebFetch/WebS
   const both = `hooks:\n  post_tool_call:\n    - matcher: ".*"\n      command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n  pre_tool_call:\n  - matcher: ".*"\n    command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n`;
   assert.deepEqual(hermesGaps('Hermes Local', both), []);
 });
+
+test('ESTOP gap B: hermesGaps accepts only direct shared-guard-adapter.mjs hermes commands', async () => {
+  const { hermesGaps } = await import('./scripts/hooks-estop-coverage.mjs');
+  const check = cmd => hermesGaps('Hermes Local', `hooks:\n  pre_tool_call:\n    - matcher: ".*"\n      command: ${cmd}\n`);
+
+  const positives = [
+    `'node shared-guard-adapter.mjs hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs hermes'`,
+    `'"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\hermes\\ai-rules\\shared-guard-adapter.mjs" hermes'`,
+    `'node "/home/user/hermes-notes/shared-guard-adapter.mjs" hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs --host hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs --host=hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs --host="hermes" --strict # note'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs hermes --strict -v --flag="a b" # note'`,
+    `"node /opt/ai-rules/shared-guard-adapter.mjs hermes"`,
+    `'"node" "/opt/ai-rules/shared-guard-adapter.mjs" "hermes"'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs hermes' # Josh's hook`,
+    `"\\"C:\\\\Program Files\\\\nodejs\\\\node.exe\\" \\"C:\\\\ai-rules\\\\shared-guard-adapter.mjs\\" hermes"`,
+    `node /opt/ai-rules/shared-guard-adapter.mjs hermes --strict # note`,
+  ];
+  for (const cmd of positives) {
+    assert.deepEqual(check(cmd), [], `expected accept: ${cmd}`);
+  }
+
+  const negatives = [
+    `'echo hermes shared-guard-adapter.mjs'`,
+    `'grep hermes shared-guard-adapter.mjs'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs openclaw # hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs antigravity # hermes'`,
+    `'node "/home/user/hermes-notes/shared-guard-adapter.mjs" openclaw'`,
+    `'node "C:\\Users\\hermes\\ai-rules\\shared-guard-adapter.mjs" grok'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs grok --note=hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs --host openclaw # hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs --host=openclaw --label hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs "grok" "--flag=hermes"'`,
+    `'# node /opt/ai-rules/shared-guard-adapter.mjs hermes'`,
+    `'echo "node /opt/ai-rules/shared-guard-adapter.mjs hermes"'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs hermes-other'`,
+    `"node" "shared-guard-adapter.mjs" "openclaw" # hermes`,
+    `'"node.exe" "x\\shared-guard-adapter.mjs" openclaw' # hermes`,
+    `'node /opt/ai-rules/fake-shared-guard-adapter.mjs hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs.bak hermes'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs hermes#notacomment'`,
+    `'node /opt/ai-rules/shared-guard-adapter.mjs openclaw && echo hermes'`,
+  ];
+  for (const cmd of negatives) {
+    assert.match(check(cmd)[0] ?? '', /not registered/, `expected reject: ${cmd}`);
+  }
+});

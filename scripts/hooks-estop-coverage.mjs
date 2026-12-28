@@ -96,14 +96,40 @@ export function preToolCallBlock(yamlText) {
   return out.join('\n');
 }
 
+// Unwrap a single outer YAML scalar quote pair (and ignore any comment after it) without mangling unquoted multi-token commands like `"node" "adapter.mjs" "openclaw"`.
+function unwrapYamlScalar(raw) {
+  const s = String(raw).trim();
+  if (/^'(?:[^']|'')*'(?:\s+#.*)?$/.test(s)) {
+    let i = 1;
+    while (i < s.length) {
+      if (s[i] === "'") {
+        if (s[i + 1] === "'") { i += 2; continue; }
+        return s.slice(1, i).replace(/''/g, "'");
+      }
+      i++;
+    }
+  }
+  if (/^"(?:[^"\\]|\\.)*"(?:\s+#.*)?$/.test(s)) {
+    let i = 1;
+    while (i < s.length) {
+      if (s[i] === '\\') { i += 2; continue; }
+      if (s[i] === '"') return s.slice(1, i).replace(/\\(["\\])/g, '$1');
+      i++;
+    }
+  }
+  return s;
+}
+
+// Match only a direct node invocation of shared-guard-adapter.mjs targeting the hermes host (linear, no nested ambiguous quantifiers).
+const HERMES_ADAPTER_CMD_RE = /^(?:"(?:[^"/\\]*[/\\])*node(?:\.exe)?"|'(?:[^'/\\]*[/\\])*node(?:\.exe)?'|(?:[^\s"'/\\]*[/\\])*node(?:\.exe)?)\s+(?:"(?:[^"/\\]*[/\\])*shared-guard-adapter\.mjs"|'(?:[^'/\\]*[/\\])*shared-guard-adapter\.mjs'|(?:[^\s"'/\\]*[/\\])*shared-guard-adapter\.mjs)\s+(?:--host(?:=|\s+))?(?:"hermes"|'hermes'|hermes)(?:\s+-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*(?:=(?:"[^"]*"|'[^']*'|[^\s#]*))?)*(?:\s+#.*)?$/i;
+
 // Hermes config.yaml: hooks.pre_tool_call list items of `matcher:` + `command:` running shared-guard-adapter.mjs hermes.
 export function hermesGaps(label, yamlText) {
   const regs = [];
   const items = preToolCallBlock(yamlText).split(/^\s*-\s+(?=matcher:)/m).slice(1);
   for (const item of items) {
-    const command = /^\s*command:\s*(.+)$/m.exec(item)?.[1] ?? '';
-    // Allow trailing flags/comments after `hermes` (e.g. `hermes --strict # note`).
-    if (!/shared-guard-adapter\.mjs/.test(command) || !/\bhermes\b/.test(command)) continue;
+    const command = unwrapYamlScalar(/^\s*command:\s*(.+)$/m.exec(item)?.[1] ?? '');
+    if (!HERMES_ADAPTER_CMD_RE.test(command)) continue;
     const raw = /^\s*matcher:\s*(.+)$/m.exec(item)?.[1]?.trim() ?? '';
     regs.push({ matcher: raw.replace(/^(["'])(.*)\1$/, '$2') });
   }

@@ -203,6 +203,9 @@ def select_undo_backup(real, bak_tag, legacy, current):
         return cand, previous
     if not legacy:
         return None
+    cur_leg_state, _ = find_block_state(current, LEGACY_BEGIN_RE, LEGACY_END_RE)
+    if cur_leg_state == 'missing':
+        return None
     for _, cand in reversed(backups(real, 'ai-rules-bak')):
         if os.path.islink(cand) or not os.path.isfile(cand):
             continue

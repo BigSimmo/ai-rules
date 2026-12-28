@@ -628,6 +628,24 @@ class SoulTests(unittest.TestCase):
             self.assertTrue(sym.is_symlink())
         self.assertTrue(dir_bak.is_dir())
 
+    def test_legacy_undo_exits_66_when_legacy_removed_with_only_pre_upgrade_backup(self):
+        # Pre-upgrade legacy-only ai-rules-bak-* alongside a current file where legacy markers were removed and only default exists.
+        pre_leg = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        pre_leg.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.soul.write_text(f'# Soul\n{BEGIN}\ncore v1\n{END}\n')
+        before = self.soul.read_bytes()
+
+        r_leg = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r_leg.returncode, 66, r_leg.stderr)
+        self.assertEqual(self.soul.read_bytes(), before)
+        self.assertTrue(pre_leg.exists())
+
+        # Default --undo still does not steal the legacy-only backup.
+        r_def = self.run_py('--soul', str(self.soul), '--undo')
+        self.assertEqual(r_def.returncode, 66, r_def.stderr)
+        self.assertEqual(self.soul.read_bytes(), before)
+        self.assertTrue(pre_leg.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

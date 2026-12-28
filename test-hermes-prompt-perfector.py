@@ -132,8 +132,23 @@ class HermesPromptPerfectorTests(unittest.TestCase):
                 self.mod.evaluate_gate(complex_prompt, {"platform": "telegram", "task_id": "chat:1"})["trigger"]
             )
 
-        for env_val in ("1", "true", "0"):
-            with self.subTest(HERMES_CRON_SESSION=env_val):
+        # Unset and falsy env values (matching shared-guard-adapter.mjs) do NOT skip.
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HERMES_CRON_SESSION", None)
+            gate = self.mod.evaluate_gate(complex_prompt, {"platform": "telegram"})
+            self.assertTrue(gate["trigger"], gate)
+            self.assertIsNotNone(self.mod.prompt_perfector_hook(user_message=complex_prompt))
+
+        for env_val in ("", "   ", "0", "false", "FALSE", "no", "off", " Off "):
+            with self.subTest(HERMES_CRON_SESSION_falsy=env_val):
+                with mock.patch.dict(os.environ, {"HERMES_CRON_SESSION": env_val}, clear=False):
+                    gate = self.mod.evaluate_gate(complex_prompt, {"platform": "telegram"})
+                    self.assertTrue(gate["trigger"], gate)
+                    self.assertNotEqual(gate["reason"], "skip:cron_session")
+                    self.assertIsNotNone(self.mod.prompt_perfector_hook(user_message=complex_prompt))
+
+        for env_val in ("1", "true", "TRUE", "yes", "on", "nightly-job"):
+            with self.subTest(HERMES_CRON_SESSION_truthy=env_val):
                 with mock.patch.dict(os.environ, {"HERMES_CRON_SESSION": env_val}, clear=False):
                     gate = self.mod.evaluate_gate(complex_prompt, {"platform": "telegram"})
                     self.assertFalse(gate["trigger"])

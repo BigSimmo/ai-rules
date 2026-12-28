@@ -105,7 +105,8 @@ def evaluate_gate(text: Any, meta: Optional[dict[str, Any]] = None) -> dict[str,
         return _skip("skip:subagent_or_background")
     platform = str(ev.get("platform") or "").strip().lower()
     task_id = str(ev.get("task_id") or ev.get("taskId") or "")
-    if platform == "cron" or task_id.startswith("cron:") or bool(os.environ.get("HERMES_CRON_SESSION")):
+    cron_env = os.environ.get("HERMES_CRON_SESSION", "").strip().lower()
+    if platform == "cron" or task_id.startswith("cron:") or cron_env not in ("", "0", "false", "no", "off"):
         return _skip("skip:cron_session")
     existing_ctx = str(ev.get("existing_context") or ev.get("existingContext") or "")
     if _SENTINEL in existing_ctx or (isinstance(text, str) and _SENTINEL in text):
