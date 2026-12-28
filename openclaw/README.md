@@ -31,20 +31,29 @@ These Windows tools reuse installed Python, Node, MarkItDown, GitHub authenticat
 
 ## Applying a hosted rules update
 
-Since 19 Dec 2026 (Josh, full autonomy) any agent applies a merged managed rules block to the hosted OpenClaw `SOUL.md` itself. No approval sentence is needed. Take a backup of the live file first, note the one-step undo (put the backup back), apply only the managed core block from the merged PR, then run the health check and read the file back. Tell Josh in one line what changed.
+The standing decision of 19 Dec 2026 permits agents to apply a merged managed
+rules block to the hosted OpenClaw `SOUL.md`. The Windows operator still checks
+Josh's exact approval in the originating Codex chat before writing. Take a
+backup of the live file, retain the one-step undo, then verify the write with a
+health check and readback.
 
-The tools below are still available, but the exact approval sentence, session and turn IDs are no longer required.
-
-The following commands are for the Windows operator. The older verifier checked
-the native Codex user turn and merged PR (session and turn IDs and the SHA-256 of
-Josh's exact message); that check is no longer required. `probe` confirms the installed gateway can
-read the pinned workspace and its native file hash. The staged check is also
-read-only until `--apply` is supplied in the originating Codex session.
+`probe` confirms the installed gateway can read the pinned workspace and its
+live file hash. Compare it with the staged preimage hash. Preview the exact
+approval reply from the merged PR number and staged files:
 
 ```powershell
 node openclaw/apply_managed_rules.mjs probe
+python -B openclaw_rule_approval.py --preview-pr $pr --before $before --candidate $candidate
 node openclaw/apply_managed_rules.mjs --session-id $sessionId --turn-id $turnId --text-sha256 $textSha256 --before $before --candidate $candidate
 ```
+
+The preview prints `Approve OpenClaw rules PR #<number> <full SHA-256>`.
+Show Josh the PR, merge commit, target, and both file hashes with that reply.
+The digest binds those details using a versioned OpenClaw-specific prefix.
+The Windows operator accepts the short reply or the existing long approval
+sentence recorded as Josh's native user turn. It still requires the session ID,
+turn ID, and SHA-256 of the exact user message. Only `--apply` writes to the
+gateway.
 
 Review the exact implementation before using it for live writes. With `--apply`,
 the Windows operator checks the native user record again, then uses its existing

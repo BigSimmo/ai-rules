@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -88,6 +90,13 @@ class RuleApprovalTests(unittest.TestCase):
         with self.assertRaisesRegex(approval.Blocked, "differs from the merged core"):
             self.check()
 
+    def test_reviewed_core_keeps_the_explicit_revision_and_returns_bytes(self):
+        self.assertEqual(approval.reviewed_core("196", COMMIT), CORE)
+        for invalid_commit in ("e" * 40, None):
+            with self.subTest(commit=invalid_commit):
+                with self.assertRaisesRegex(approval.Blocked, "approved commit"):
+                    approval.reviewed_core("196", invalid_commit)
+
     def test_live_scope_requires_and_matches_both_hashes(self):
         with self.assertRaisesRegex(approval.Blocked, "both file hashes"):
             self.check(for_apply=True)
@@ -101,6 +110,81 @@ class RuleApprovalTests(unittest.TestCase):
         self.candidate.write_bytes(PREFIX + CORE + SUFFIX)
         with self.assertRaisesRegex(approval.Blocked, "differ from the approved hashes"):
             self.check(for_apply=True)
+
+    def test_preview_emits_exact_reply_and_native_short_reply_checks_both_modes(self):
+        stdout = StringIO()
+        args = ["approval", "--preview-pr", "196", "--before", str(self.before),
+                "--candidate", str(self.candidate)]
+        with patch("sys.argv", args), redirect_stdout(stdout):
+            self.assertEqual(approval.main(), 0)
+        text = stdout.getvalue().removesuffix("\n")
+        self.assertRegex(text, r"^Approve OpenClaw rules PR #196 [a-f0-9]{64}$")
+        self.verify.assert_not_called()
+        self.source(text)
+        checked = self.check()
+        self.assertEqual(checked["result"], "evidence-verified")
+        self.assertEqual(self.check(for_apply=True), {**checked, "result": "write-scope-verified"})
+        self.assertEqual(self.verify.call_count, 2)
+
+    def test_short_reply_rejects_wrong_hash_or_changed_staged_bytes(self):
+        text = approval.preview("196", self.before, self.candidate)
+        self.source(text.rsplit(" ", 1)[0] + " " + "0" * 64)
+        with self.assertRaisesRegex(approval.Blocked, "digest does not match"):
+            self.check(for_apply=True)
+        self.source(text)
+        for path, revision in ((self.before, PREFIX + b"Other old rule\r\n" + SUFFIX),
+                               (self.candidate, PREFIX + CORE + SUFFIX)):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.write_bytes(revision)
+                with self.assertRaisesRegex(approval.Blocked, "digest does not match"):
+                    self.check(for_apply=True)
+                path.write_bytes(original)
+
+    def test_short_reply_scope_includes_release_target_and_file_hashes(self):
+        scope = ("196", COMMIT, "a" * 64, "b" * 64)
+        original = approval.approval_digest(*scope)
+        for index, change in enumerate(("197", "e" * 40, "c" * 64, "d" * 64)):
+            changed = list(scope)
+            changed[index] = change
+            self.assertNotEqual(approval.approval_digest(*changed), original)
+        for field in ("APPROVAL_DOMAIN", "REPO", "TARGET"):
+            with patch.object(approval, field, "different"):
+                self.assertNotEqual(approval.approval_digest(*scope), original)
+
+    def test_preview_requires_changed_candidate_and_pr_merged_into_main(self):
+        self.github["state"] = "OPEN"
+        with self.assertRaisesRegex(approval.Blocked, "merged into main"):
+            approval.preview("196", self.before, self.candidate)
+        self.github["state"] = "MERGED"
+        self.github["baseRefName"] = "other"
+        with self.assertRaisesRegex(approval.Blocked, "merged into main"):
+            approval.preview("196", self.before, self.candidate)
+        with self.assertRaisesRegex(approval.Blocked, "identical"):
+            approval.preview("196", self.before, self.before)
+        with self.assertRaisesRegex(approval.Blocked, "PR number"):
+            approval.preview("--help", self.before, self.candidate)
+
+    def test_short_reply_still_requires_native_source_and_originating_chat(self):
+        text = approval.preview("196", self.before, self.candidate)
+        for invalid in ("Approved", f"Quoted: {text}", f"{text}\nAdditional scope", text[:-1]):
+            with self.subTest(invalid=invalid):
+                self.source(invalid)
+                with self.assertRaisesRegex(approval.Blocked, "exact PR, commit and OpenClaw managed block"):
+                    self.check(for_apply=True)
+        self.source(text)
+        self.verify.side_effect = ValueError("native user turn unavailable")
+        with self.assertRaisesRegex(ValueError, "native user turn unavailable"):
+            self.check(for_apply=True)
+
+        stderr = StringIO()
+        args = ["approval", "--for-apply", "--session-id", "a", "--turn-id", "b", "--text-sha256", "c",
+                "--before", str(self.before), "--candidate", str(self.candidate)]
+        self.verify.reset_mock()
+        with patch("sys.argv", args), patch.dict(approval.os.environ, CODEX_THREAD_ID="wrong"), redirect_stderr(stderr):
+            self.assertEqual(approval.main(), 1)
+        self.assertIn("run from the Codex chat", stderr.getvalue())
+        self.verify.assert_not_called()
 
 
 if __name__ == "__main__":
