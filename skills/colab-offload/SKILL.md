@@ -3,8 +3,8 @@ name: colab-offload
 description: "Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up."
 metadata:
   owner: ai-rules
-  version: "1.0.3"
-  last-verified: "2026-12-24 claude: Colab and Cloud GPU credit rule from Josh"
+  version: "1.0.4"
+  last-verified: "2026-12-28 antigravity: default tier updated to G4 -> L4 -> A100 -> H100 -> T4 per Josh"
 ---
 
 # Skill: Colab offload quick start
@@ -32,10 +32,10 @@ Run it on the PC (machine-targeted shell for cloud agents).
    ```
 2. Run the script. It rents a GPU VM, runs the script, then stops the VM itself:
    ```
-   colab.cmd run --gpu L4 --timeout 120 D:\Temp\<job>\script.py [args] > D:\Temp\<job>\out.txt
+   colab.cmd run --gpu G4 --timeout 120 D:\Temp\<job>\script.py [args] > D:\Temp\<job>\out.txt
    ```
-   - Start with `--gpu L4`, the default tier. On a capacity refusal or HTTP 503 the wrapper steps down on its own
-     (stronger-first `L4 -> G4 -> A100 -> H100 -> T4`, see colab-operator) and prints `Retrying with cascade tier ...`.
+   - Start with `--gpu G4`, the default tier. On a capacity refusal or HTTP 503 the wrapper steps down on its own
+     (G4-first `G4 -> L4 -> A100 -> H100 -> T4`, see colab-operator) and prints `Retrying with cascade tier ...`.
      Add `--no-auto-fallback` only to pin one tier. Valid GPUs: `T4 L4 G4 A100 H100` (never any other string).
      No `--gpu` means CPU.
    - `--timeout` is seconds without output (default 30). Raise it for slow installs or model loads.
