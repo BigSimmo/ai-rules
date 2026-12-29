@@ -148,8 +148,10 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   // Each search keeps its own watermark, moved on only when every query and source of that search answered, so an
   // outage is searched again next run instead of skipped (Codex review, ai-rules 400). Seen hashes stop repeats.
   const watermarks = { ...(state.watermarks || {}) };
+  const prevRenewalsWatermark = watermarks.renewals || state.lastRun || null;
   const sections = [];
   const todoistCreates = [];
+  const todoistKeys = [];
   const problems = [];
   const newKeys = [];
   const date = awstDate(now);
@@ -179,6 +181,7 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         const title = oneLine(r.title);
         // Personal mail/calendar renewal hits belong in Todoist Renewals & bills, never Paperclip (Josh, 29 Dec 2026).
         if (s.key === 'renewals') {
+          todoistKeys.push(k);
           const hitDate = r.date ? r.date.slice(0, 10) : date;
           todoistCreates.push({
             project_id: TODOIST_RENEWALS_PROJECT_ID,
@@ -202,8 +205,8 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   const paperclipTotal = sections.reduce((n, x) => n + x.lines.length, 0);
   const total = paperclipTotal + todoistCreates.length;
   const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000), ownAlertKeys: [...ownAlertKeys] };
-  if (first || !total) return { create: null, todoistCreates: [], total, first, problems: [...new Set(problems)], nextState };
-  if (!paperclipTotal) return { create: null, todoistCreates, total, first, problems: [...new Set(problems)], nextState };
+  if (first || !total) return { create: null, todoistCreates: [], todoistKeys: [], prevRenewalsWatermark, total, first, problems: [...new Set(problems)], nextState };
+  if (!paperclipTotal) return { create: null, todoistCreates, todoistKeys, prevRenewalsWatermark, total, first, problems: [...new Set(problems)], nextState };
   const body = [
     `New results from Josh's saved searches since ${state.lastRun.slice(0, 16).replace('T', ' ')} UTC. Titles only; open each in its own tool.`,
     '',
@@ -212,21 +215,61 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   ].join('\n');
   return {
     create: { companyId: PAPERCLIP_COMPANY_ID, projectId: AGENT_OPS_PROJECT_ID, title: `Saved-search alerts, ${date}`, description: body },
-    todoistCreates, total, first, problems: [...new Set(problems)], nextState,
+    todoistCreates, todoistKeys, prevRenewalsWatermark, total, first, problems: [...new Set(problems)], nextState,
   };
 }
 
 const readCheckpoint = file => existsSync(file) ? readFileSync(file, 'utf8') : null;
 
+function withoutTodoistProgress(nextState, res) {
+  const drop = new Set(Array.isArray(res.todoistKeys) ? res.todoistKeys : []);
+  const seen = Array.isArray(nextState.seen) ? nextState.seen.filter(k => !drop.has(k)) : [];
+  const watermarks = { ...(nextState.watermarks || {}) };
+  if (res.prevRenewalsWatermark) watermarks.renewals = res.prevRenewalsWatermark;
+  else delete watermarks.renewals;
+  return { ...nextState, seen, watermarks };
+}
+
 // Reserve before sending. An interrupted or ambiguous write must be reconciled
-// against the board before the next send. Store only hashes and checkpoint data.
+// before the next send. Keep Todoist and Paperclip reservations independent so
+// a personal-task failure never blocks technical key-leak or agent-error alerts.
 export async function checkpointAlerts(statePath, original, res, client) {
   const pending = statePath + '.pending';
+  const todoistPending = statePath + '.todoist.pending';
   const staged = statePath + '.staged';
   mkdirSync(path.dirname(statePath), { recursive: true });
+  const todoistList = Array.isArray(res.todoistCreates) ? res.todoistCreates : [];
+
+  let todoistStatus = 'none';
+  if (todoistList.length && typeof client.createTodoistTask === 'function') {
+    const todoistHash = createHash('sha256').update(JSON.stringify(todoistList)).digest('hex');
+    let reservedTodoist = false;
+    try {
+      writeFileSync(todoistPending, JSON.stringify({ requestHash: todoistHash, count: todoistList.length }),
+        { flag: 'wx', mode: 0o600, flush: true });
+      reservedTodoist = true;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      todoistStatus = 'pending';
+    }
+    if (reservedTodoist) {
+      if (readCheckpoint(statePath) !== original) {
+        unlinkSync(todoistPending);
+        return 'superseded';
+      }
+      todoistStatus = 'confirmed';
+      for (const task of todoistList) {
+        try { await client.createTodoistTask(task); }
+        catch { todoistStatus = 'pending'; break; }
+      }
+      if (todoistStatus === 'confirmed') unlinkSync(todoistPending);
+    }
+  }
+
+  let next = todoistStatus === 'pending' ? withoutTodoistProgress(res.nextState, res) : res.nextState;
   const requestHash = res.create ? createHash('sha256').update(JSON.stringify(res.create)).digest('hex') : null;
   try {
-    writeFileSync(pending, JSON.stringify({ requestHash, nextState: res.nextState }),
+    writeFileSync(pending, JSON.stringify({ requestHash, nextState: next }),
       { flag: 'wx', mode: 0o600, flush: true });
   } catch (err) {
     if (err.code === 'EEXIST') return 'pending';
@@ -236,26 +279,25 @@ export async function checkpointAlerts(statePath, original, res, client) {
     unlinkSync(pending);
     return 'superseded';
   }
-  let next = res.nextState;
-  const todoistList = Array.isArray(res.todoistCreates) ? res.todoistCreates : [];
-  if (todoistList.length && typeof client.createTodoistTask === 'function') {
-    for (const task of todoistList) {
-      try { await client.createTodoistTask(task); }
-      catch { return 'pending'; }
-    }
-  }
+  let receivedId = false;
   if (res.create) {
     let created;
     try { created = await client.createTask(res.create); }
     catch { return 'pending'; }
     if (created === UNCONFIRMED_CREATE) return 'pending';
+    const beforeReceipt = next;
     next = recordAlertReceipt(next, created);
+    receivedId = next !== beforeReceipt;
+  }
+  if (!res.create && todoistStatus === 'pending') {
+    unlinkSync(pending);
+    return 'pending';
   }
   writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, statePath);
   unlinkSync(pending);
-  if (!res.create && todoistList.length) return 'todoist_confirmed';
-  return res.create ? (next === res.nextState ? 'accepted_without_id' : 'confirmed') : 'no_task';
+  if (!res.create && todoistStatus === 'confirmed') return 'todoist_confirmed';
+  return res.create ? (receivedId ? 'confirmed' : 'accepted_without_id') : 'no_task';
 }
 
 async function main() {
@@ -268,13 +310,19 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  const todoistPending = existsSync(statePath + '.todoist.pending');
   const client = makeHubClient();
   const res = await runAlerts({ client, state });
   const summary = { first_run: res.first, new_results: res.total, task: Boolean(res.create), problems: res.problems.length };
-  if (dry) { console.log(JSON.stringify({ dry_run: true, ...summary })); return; }
+  if (dry) { console.log(JSON.stringify({ dry_run: true, ...summary, ...(todoistPending && { todoist_status: 'creation_unconfirmed' }) })); return; }
   const status = await checkpointAlerts(statePath, original, res, client);
-  if (status === 'pending') process.exitCode = 1;
-  console.log(JSON.stringify({ ...summary, alert_status: status === 'pending' ? 'creation_unconfirmed' : status }));
+  const todoistUnconfirmed = existsSync(statePath + '.todoist.pending');
+  if (status === 'pending' || todoistUnconfirmed) process.exitCode = 1;
+  console.log(JSON.stringify({
+    ...summary,
+    alert_status: status === 'pending' ? 'creation_unconfirmed' : status,
+    ...(todoistUnconfirmed && { todoist_status: 'creation_unconfirmed' }),
+  }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

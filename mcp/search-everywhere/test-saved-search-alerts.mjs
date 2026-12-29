@@ -230,6 +230,47 @@ test('personal renewal mail/calendar hits route to Todoist only, never Paperclip
   assert.ok(res.todoistCreates[0].content.includes('Failed Libro.fm membership payment'));
 });
 
+test('Todoist failure stays isolated from Paperclip technical alerts (Codex review)', async t => {
+  const { file, original } = checkpointFixture(t);
+  const startState = JSON.parse(original);
+  const rows = [
+    { q: 'invoice', source: 'mail_personal', title: 'Failed renewal notice', date: '2026-12-28T01:00:00Z' },
+    { q: 'sk-ant-', source: 'pc_files', title: 'leak.txt', path: 'C:\\demo\\leak.txt' },
+  ];
+  const res = await runAlerts({ client: fakeClient(rows), state: startState, now: new Date('2026-12-28T23:30:00Z') });
+  assert.equal(res.todoistCreates.length, 1);
+  assert.ok(res.create);
+  let paperclipCalls = 0;
+  let todoistCalls = 0;
+  const client = {
+    async createTodoistTask() { todoistCalls++; throw new Error('todoist down'); },
+    async createTask() { paperclipCalls++; return { id: 'aaaaaaaa-0000-4000-8000-000000000009' }; },
+  };
+  assert.equal(await checkpointAlerts(file, original, res, client), 'confirmed');
+  assert.equal(todoistCalls, 1);
+  assert.equal(paperclipCalls, 1);
+  assert.equal(existsSync(file + '.pending'), false);
+  assert.equal(existsSync(file + '.todoist.pending'), true);
+  assert.ok(!readFileSync(file + '.todoist.pending', 'utf8').includes('Failed renewal notice'));
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.ownAlertKeys.length, 1);
+  assert.equal(saved.seen.length, 1, 'only the confirmed technical key is marked seen');
+  assert.equal(saved.watermarks.renewals, '2026-12-01', 'renewals watermark stays unadvanced on Todoist failure');
+
+  // A subsequent run with another technical hit still delivers to Paperclip and does not retry Todoist.
+  const nextRes = await runAlerts({
+    client: fakeClient([
+      { q: 'invoice', source: 'mail_personal', title: 'Failed renewal notice', date: '2026-12-28T01:00:00Z' },
+      { q: 'ghp_', source: 'pc_files', title: 'second.txt', path: 'C:\\demo\\second.txt' },
+    ]),
+    state: saved,
+    now: new Date('2026-12-29T23:30:00Z'),
+  });
+  assert.equal(await checkpointAlerts(file, readFileSync(file, 'utf8'), nextRes, client), 'confirmed');
+  assert.equal(todoistCalls, 1, 'ambiguous Todoist write is not retried while .todoist.pending exists');
+  assert.equal(paperclipCalls, 2, 'Paperclip technical alert is still delivered');
+});
+
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
   const hit = (commit, blob, q = 'ghp_') => ({ q, source: 'github', title: 'BigSimmo/demo: src/a.py', link: `https://github.com/BigSimmo/demo/blob/${commit.repeat(40)}/src/a.py`, ...(blob && { blobSha: blob.repeat(40) }) });
   const run = (rows, state) => runAlerts({ client: fakeClient(rows), state, now: new Date('2026-12-14T23:30:00Z') });
