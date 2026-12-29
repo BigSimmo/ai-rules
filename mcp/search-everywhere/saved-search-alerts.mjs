@@ -314,11 +314,23 @@ export async function checkpointTodoistAlerts(todoistStatePath, original, res, c
   return todoistList.length ? 'todoist_confirmed' : 'no_task';
 }
 
-async function main() {
-  const dry = process.argv.includes('--dry-run');
-  const statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE;
-  const todoistStatePath = process.env.SE_ALERTS_TODOIST_STATE || todoistStatePathFor(statePath);
-  const client = makeHubClient();
+export async function runMain({
+  dry = process.argv.includes('--dry-run'),
+  statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE,
+  todoistStatePath = process.env.SE_ALERTS_TODOIST_STATE || todoistStatePathFor(statePath),
+  client = makeHubClient(),
+  now = new Date(),
+} = {}) {
+  // Capture the pre-run legacy state BEFORE either lane writes so:
+  // (a) fresh installs stay empty/baseline-only in Todoist instead of inheriting Paperclip's new lastRun;
+  // (b) upgrades lacking watermarks.renewals keep the old lastRun cursor instead of skipping fresh renewals.
+  let preRunLegacyState = null;
+  try {
+    const rawLegacy = readCheckpoint(statePath);
+    if (rawLegacy !== null) preRunLegacyState = JSON.parse(rawLegacy);
+  } catch {
+    preRunLegacyState = null;
+  }
 
   let alertStatus = 'no_task';
   let paperclipFirst = false;
@@ -333,7 +345,7 @@ async function main() {
       alertStatus = 'creation_unconfirmed';
       process.exitCode = 1;
     } else {
-      const res = await runAlerts({ client, state, searches: PAPERCLIP_SEARCHES });
+      const res = await runAlerts({ client, state, now, searches: PAPERCLIP_SEARCHES });
       paperclipFirst = res.first;
       paperclipResults = res.total;
       paperclipTask = Boolean(res.create);
@@ -356,24 +368,12 @@ async function main() {
 
   try {
     const todoistOriginal = readCheckpoint(todoistStatePath);
-    let todoistState;
-    if (todoistOriginal === null) {
-      let legacyState = null;
-      try {
-        const rawLegacy = readCheckpoint(statePath);
-        if (rawLegacy !== null) legacyState = JSON.parse(rawLegacy);
-      } catch {
-        legacyState = null;
-      }
-      todoistState = seedTodoistState(legacyState);
-    } else {
-      todoistState = JSON.parse(todoistOriginal);
-    }
+    const todoistState = todoistOriginal === null ? seedTodoistState(preRunLegacyState) : JSON.parse(todoistOriginal);
     if (existsSync(todoistStatePath + '.pending')) {
       todoistStatus = 'creation_unconfirmed';
       process.exitCode = 1;
     } else {
-      const res = await runAlerts({ client, state: todoistState, searches: TODOIST_SEARCHES });
+      const res = await runAlerts({ client, state: todoistState, now, searches: TODOIST_SEARCHES });
       todoistResults = res.total;
       todoistTasks = res.todoistCreates.length;
       todoistProblems = res.problems.length;
@@ -388,7 +388,7 @@ async function main() {
     process.exitCode = 1;
   }
 
-  console.log(JSON.stringify({
+  return {
     ...(dry && { dry_run: true }),
     first_run: paperclipFirst,
     new_results: paperclipResults + todoistResults,
@@ -397,7 +397,12 @@ async function main() {
     problems: paperclipProblems + todoistProblems,
     alert_status: alertStatus,
     todoist_status: todoistStatus,
-  }));
+  };
+}
+
+async function main() {
+  const summary = await runMain();
+  console.log(JSON.stringify(summary));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

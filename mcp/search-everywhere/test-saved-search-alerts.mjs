@@ -17,6 +17,7 @@ import {
   makeHubClient,
   recordAlertReceipt,
   runAlerts,
+  runMain,
   seedTodoistState,
   todoistStatePathFor,
 } from './saved-search-alerts.mjs';
@@ -358,6 +359,50 @@ test('seedTodoistState preserves legacy renewal cursor on upgrade and stays empt
   assert.equal(res.first, false);
   assert.equal(res.todoistCreates.length, 1);
   assert.equal(res.todoistCreates[0].content, 'Check personal email renewal alert (2026-12-29)');
+});
+
+test('runMain captures pre-run state before Paperclip writes (fresh install + legacy upgrade)', async t => {
+  const folder1 = mkdtempSync(join(tmpdir(), 'se-fresh-'));
+  const folder2 = mkdtempSync(join(tmpdir(), 'se-upgrade-'));
+  t.after(() => {
+    rmSync(folder1, { recursive: true, force: true });
+    rmSync(folder2, { recursive: true, force: true });
+  });
+
+  // Fresh install: Paperclip writes statePath first, yet Todoist must still treat this as a baseline (0 creates).
+  let freshTodoistCreates = 0;
+  const freshSummary = await runMain({
+    dry: false,
+    statePath: join(folder1, 'state.json'),
+    todoistStatePath: join(folder1, 'state.todoist.json'),
+    now: new Date('2026-12-29T23:30:00Z'),
+    client: {
+      ...fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Old renewal', date: '2026-12-28T01:00:00Z' }]),
+      async createTask() { return { id: 'aaaaaaaa-0000-4000-8000-000000000020' }; },
+      async createTodoistTask() { freshTodoistCreates += 1; return { id: 'todoist-fresh' }; },
+    },
+  });
+  assert.equal(freshSummary.todoist_tasks, 0);
+  assert.equal(freshTodoistCreates, 0);
+
+  // Legacy upgrade without watermarks.renewals: Paperclip advances state.json, yet Todoist must still see the old lastRun.
+  const upgradeState = join(folder2, 'state.json');
+  writeFileSync(upgradeState, JSON.stringify({ lastRun: '2026-12-28T23:30:00Z', seen: [] }));
+  let upgradeTodoistCreates = 0;
+  const upgradeSummary = await runMain({
+    dry: false,
+    statePath: upgradeState,
+    todoistStatePath: join(folder2, 'state.todoist.json'),
+    now: new Date('2026-12-29T23:30:00Z'),
+    client: {
+      ...fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Fresh renewal', date: '2026-12-29T01:00:00Z' }]),
+      async createTask() { return { id: 'aaaaaaaa-0000-4000-8000-000000000021' }; },
+      async createTodoistTask() { upgradeTodoistCreates += 1; return { id: 'todoist-upgrade' }; },
+    },
+  });
+  assert.equal(upgradeSummary.todoist_tasks, 1);
+  assert.equal(upgradeTodoistCreates, 1);
+  assert.equal(upgradeSummary.todoist_status, 'todoist_confirmed');
 });
 
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
