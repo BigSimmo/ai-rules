@@ -231,6 +231,13 @@ def select_undo_backup(real, bak_tag, legacy, current):
     return None
 
 
+def has_any_block_marker(chunk):
+    return bool(
+        ANY_BEGIN_RE.search(chunk) or ANY_END_RE.search(chunk)
+        or LEGACY_BEGIN_RE.search(chunk) or LEGACY_END_RE.search(chunk)
+    )
+
+
 def build(data, body, append):
     found = find_block(data)
     if found is None:
@@ -241,6 +248,9 @@ def build(data, body, append):
         block = BEGIN + nl + body.replace(b'\n', nl) + nl + END + nl
         return data + sep + (nl if data else b'') + block
     mb, me = found
+    s, e = inner_span(data, mb, me)
+    if has_any_block_marker(data[s:e]):
+        die('existing managed block contains nested markers; file left untouched')
     nl = b'\r\n' if mb.group(1) else b'\n'
     return data[:mb.start(1)] + nl + body.replace(b'\n', nl) + nl + data[me.start():]
 
@@ -254,6 +264,9 @@ def undo_content(current, previous):
     if prev is None:
         # the backup predates the block (--append-if-missing added it): remove the block lines
         mb, me = cur
+        cs, ce = inner_span(current, mb, me)
+        if has_any_block_marker(current[cs:ce]):
+            die('current managed block contains nested markers; file left untouched')
         start = mb.start()
         end_line_end = current.find(b'\n', me.end())
         end = len(current) if end_line_end < 0 else end_line_end + 1
@@ -266,6 +279,8 @@ def undo_content(current, previous):
         return head + tail
     ps, pe = inner_span(previous, *prev)
     cs, ce = inner_span(current, *cur)
+    if has_any_block_marker(current[cs:ce]) or has_any_block_marker(previous[ps:pe]):
+        die('managed block contains nested markers; file left untouched')
     return current[:cs] + previous[ps:pe] + current[ce:]
 
 

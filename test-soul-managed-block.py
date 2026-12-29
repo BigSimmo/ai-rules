@@ -880,6 +880,41 @@ class SoulTests(unittest.TestCase):
                 self.assertIn('managed block marker', res.stderr)
                 self.assertEqual(self.soul.read_bytes(), before)
 
+        # Updating or undoing a block that already contains nested markers fails closed leaving SOUL.md untouched.
+        nested_soul = (
+            '<!-- BEGIN:Core -->\n'
+            '<!-- BEGIN:core -->\n'
+            'nested\n'
+            '<!-- END:core -->\n'
+            '<!-- END:Core -->\n'
+        )
+        self.soul.write_text(nested_soul)
+        src_upper.write_text('clean upper\n')
+        r_upd = self.run_py('--soul', str(self.soul), '--source', str(src_upper), '--block-name', 'Core')
+        self.assertEqual(r_upd.returncode, 1, r_upd.stderr)
+        self.assertIn('nested markers', r_upd.stderr)
+        self.assertEqual(self.soul.read_text(), nested_soul)
+
+        # Restoring from a backup whose block holds nested markers also refuses cleanly.
+        clean_soul = '<!-- BEGIN:Core -->\nclean\n<!-- END:Core -->\n'
+        self.soul.write_text(clean_soul)
+        bak_tags = [p for p in self.tmp.glob('SOUL.md.ai-rules-bak.Core~*')]
+        self.assertEqual(bak_tags, [])
+        bak_file = self.tmp / f'SOUL.md.ai-rules-bak.Core~{__import__("hashlib").sha256(b"Core").hexdigest()[:12]}-0000000001'
+        bak_file.write_text(nested_soul)
+        r_undo_prev = self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'Core')
+        self.assertEqual(r_undo_prev.returncode, 1, r_undo_prev.stderr)
+        self.assertIn('nested markers', r_undo_prev.stderr)
+        self.assertEqual(self.soul.read_text(), clean_soul)
+
+        # Undoing when the current block holds nested markers refuses cleanly too.
+        bak_file.write_text(clean_soul)
+        self.soul.write_text(nested_soul)
+        r_undo_cur = self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'Core')
+        self.assertEqual(r_undo_cur.returncode, 1, r_undo_cur.stderr)
+        self.assertIn('nested markers', r_undo_cur.stderr)
+        self.assertEqual(self.soul.read_text(), nested_soul)
+
 
 if __name__ == '__main__':
     unittest.main()
