@@ -152,20 +152,20 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 #### Operations & memory
 - **Restarts (R87):** Restart (gracefully) or stop OpenClaw/Hermes if needed; tell Josh (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
-- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders only. No sign-ins/keys/clinical. **Paperclip is the only task ledger** (Lessons, §6). Check Deferred before work/asks. “Add to deferred list” holds same ID until Josh resumes (§7). Codex closes with proof, verifies or flags blocker. Crosswalk retired. Supermemory notes, 1Password secrets, Drive files, Notion docs only. Prefix ☁️/💼/💻.
-- **Memory & rules:** Skip Supermemory in private chats and WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in the main chat. Rules: `global-rules.md`, sync + `--check`.
-- Vault saves/updates: `vault-rule` (§5). Relay only non-secret metadata.
-- **Drive & saving:** “Save this” = right Drive folder, then send the link; nothing private or WA Health mail in `AI-Agent-Storage` (§7, Agent contract).
-- **Estate ledger:** Log live edits no PR records: `ai-rules/ledger/estate_ledger.py`.
+- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders; no sign-ins/keys/clinical. **3-home tasks (29 Dec):** Todoist=personal/bills/medical, Cal `Subscriptions`=renewal dates, Paperclip=AI/code/infra (`Money` retired). Check Deferred first (§7). Codex closes w/ proof. Crosswalk retired. Supermemory=notes, 1P=secrets, Drive=files, Notion=docs. Prefix ☁️/💼/💻.
+- **Memory & rules:** Skip Supermemory in private/WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`. Rules: `global-rules.md`, sync+`--check`.
+- Vault: `vault-rule` (§5). Metadata only.
+- **Drive:** “Save this”=right folder+link; no private/WA Health mail in `AI-Agent-Storage` (§7).
+- **Ledger:** Live edits without PR: `ai-rules/ledger/estate_ledger.py`.
 
 ### Core facts (from `core-facts.md`)
 
-Last checked: 2026-12-28. Full source: Paperclip `Decisions`, then docs/STANDING-DECISIONS.md. Newest wins.
+Last checked: 2026-12-29. Full source: Paperclip `Decisions`, then docs/STANDING-DECISIONS.md. Newest wins.
 - **24–26 Dec:** Search `Decisions` before asking; open questions carry a Paperclip number; cloud agents check the emergency stop page before live changes. Agents may merge `ai-rules` PRs after independent review + green checks (24 Dec 21:25), and install one exact approved guard file everywhere with tests/backup/undo (26 Dec 19:57; never ESTOP or patient filter). Clinical content, patient data/filters, ESTOP, guards, permanent deletes, spend, and keys need Josh's exact words.
 - **Git & prod:** PRs only (no direct `main` or force-push). PsychSift: no standing auto-merge. Reversible deploys OK with backup, undo, check. Outside review only for `ai-rules` or serious-harm risk (max 2).
 - **Hard lines:** Josh keeps billing, new spend, clinical sign-off (typed), sending mail, ESTOP clear, irreversible deletes, Drive deletes (own-file Bin OK), personal Chrome/Edge/`:9222` (once/task). Never print secrets.
 - **Mail & privacy:** WA Health mail Draft-Only (never email IT/privacy/mail mgmt); no Supermemory. Patient data OK on Josh's agents (name+UMRN masked; no public/free tools or unmasked MiniMax; `ai_read.py` MiniMax-M3 masked-only, `joshmail` `fallback_providers: []`). Shared filter (excl. Paperclip, 23 Dec): secrets, card/bank, TFN/Medicare/passport, UMRN+name. Ward Flow synthetic-only, separate from PsychSift.
-- **Paperclip & memory:** Paperclip = only task ledger (`Deferred`, `Lessons`); Crosswalk retired; Todoist = personal/work only; Notion = docs; "save this" = Drive + link. NO Paperclip run-blocking filter (23 Dec). Auto Supermemory ON across all 8 non-WA-Health agents; `joshmail` `auto_capture: false` (23 Dec).
+- **Tasks & memory (29 Dec):** 3-home split: Todoist = personal/bills/medical; Cal `Subscriptions` = renewal dates; Paperclip = AI/code/infra only (`Deferred`, `Lessons`, `Decisions`; `Money` retired); Crosswalk retired; Notion = docs; "save this" = Drive + link. NO Paperclip run-blocking filter (23 Dec). Auto Supermemory ON across all 8 non-WA-Health agents; `joshmail` `auto_capture: false` (23 Dec).
 - **Colab & GPU (23–28 Dec):** Any `B1+B2+B3` doc -> Colab without per-run yes (patient-named held; raw WA Health mail off). Same `colab_privacy_guard`-clean non-patient `B1+B2+B3` pages (not original full PDFs on private GCP) also OK on Josh's private Cloud Run G4/L4 & Colab Enterprise L4 (ephemeral GCS wiped each job) up to `US$125` total GCP cap (28 Dec 23:15/23:50 AWST); Cloudflare R2 serving stays `B1+B2` only. Use Colab units + confirmed GCP credit without asking, trigger phrase or not; ask with price only if no/unconfirmed credit, above cap, or huge job (24 Dec 20:23–20:37). "start Cloud GPU": 1st Colab Pro+, overflow -> `cloud-gpu` (`H100->G4->A100->L4->T4`, `$0` idle).
 - **Spend & comms:** 0 per-run caps; Paperclip A$60/mo; standing A$5/svc, A$20 total; Railway US$75/mo alert-only; MiniMax sole paid fallback. Quiet 21:00–07:00 AWST (hold alerts except ESTOP/safety). 24h default = recommended. Hard lines wait for Josh.
 
