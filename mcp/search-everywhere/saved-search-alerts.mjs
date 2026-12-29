@@ -133,6 +133,10 @@ export function makeHubClient({ hub = HUB, fetchImpl = fetch, createTodoistTask 
   };
 }
 
+const hasTodoistTaskId = (r) => Boolean(
+  r && typeof r === 'object' && (r.id || r.task?.id || r.data?.id || r.data?.task?.id),
+);
+
 function defaultCreateTodoistTask(payload) {
   const out = execFileSync('composio', ['execute', 'TODOIST_CREATE_TASK', '-d', '-'], {
     input: JSON.stringify(payload),
@@ -142,7 +146,9 @@ function defaultCreateTodoistTask(payload) {
   });
   const parsed = JSON.parse(out);
   if (parsed?.successful === false) throw new Error(`TODOIST_CREATE_TASK: ${parsed.error || 'failed'}`);
-  return parsed?.data ?? parsed;
+  const receipt = parsed?.data ?? parsed;
+  if (!hasTodoistTaskId(receipt)) throw new Error('TODOIST_CREATE_TASK: missing task id receipt');
+  return receipt;
 }
 
 const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -284,8 +290,10 @@ export async function checkpointTodoistAlerts(todoistStatePath, original, res, c
     return 'superseded';
   }
   for (const task of todoistList) {
-    try { await client.createTodoistTask(task); }
+    let receipt;
+    try { receipt = await client.createTodoistTask(task); }
     catch { return 'pending'; }
+    if (!hasTodoistTaskId(receipt)) return 'pending';
   }
   writeFileSync(staged, JSON.stringify(res.nextState), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, todoistStatePath);
@@ -305,22 +313,27 @@ async function main() {
   let paperclipTask = false;
   let paperclipProblems = 0;
 
-  const original = readCheckpoint(statePath);
-  const state = original === null ? {} : JSON.parse(original);
-  if (state.pendingAlert || existsSync(statePath + '.pending')) {
-    alertStatus = 'creation_unconfirmed';
-    process.exitCode = 1;
-  } else {
-    const res = await runAlerts({ client, state, searches: PAPERCLIP_SEARCHES });
-    paperclipFirst = res.first;
-    paperclipResults = res.total;
-    paperclipTask = Boolean(res.create);
-    paperclipProblems = res.problems.length;
-    if (!dry) {
-      const st = await checkpointAlerts(statePath, original, res, client);
-      alertStatus = st === 'pending' ? 'creation_unconfirmed' : st;
-      if (st === 'pending') process.exitCode = 1;
+  try {
+    const original = readCheckpoint(statePath);
+    const state = original === null ? {} : JSON.parse(original);
+    if (state.pendingAlert || existsSync(statePath + '.pending')) {
+      alertStatus = 'creation_unconfirmed';
+      process.exitCode = 1;
+    } else {
+      const res = await runAlerts({ client, state, searches: PAPERCLIP_SEARCHES });
+      paperclipFirst = res.first;
+      paperclipResults = res.total;
+      paperclipTask = Boolean(res.create);
+      paperclipProblems = res.problems.length;
+      if (!dry) {
+        const st = await checkpointAlerts(statePath, original, res, client);
+        alertStatus = st === 'pending' ? 'creation_unconfirmed' : st;
+        if (st === 'pending') process.exitCode = 1;
+      }
     }
+  } catch {
+    alertStatus = 'error';
+    process.exitCode = 1;
   }
 
   let todoistStatus = 'no_task';
@@ -328,21 +341,26 @@ async function main() {
   let todoistTasks = 0;
   let todoistProblems = 0;
 
-  const todoistOriginal = readCheckpoint(todoistStatePath);
-  const todoistState = todoistOriginal === null ? {} : JSON.parse(todoistOriginal);
-  if (existsSync(todoistStatePath + '.pending')) {
-    todoistStatus = 'creation_unconfirmed';
-    process.exitCode = 1;
-  } else {
-    const res = await runAlerts({ client, state: todoistState, searches: TODOIST_SEARCHES });
-    todoistResults = res.total;
-    todoistTasks = res.todoistCreates.length;
-    todoistProblems = res.problems.length;
-    if (!dry) {
-      const st = await checkpointTodoistAlerts(todoistStatePath, todoistOriginal, res, client);
-      todoistStatus = st === 'pending' ? 'creation_unconfirmed' : st;
-      if (st === 'pending') process.exitCode = 1;
+  try {
+    const todoistOriginal = readCheckpoint(todoistStatePath);
+    const todoistState = todoistOriginal === null ? {} : JSON.parse(todoistOriginal);
+    if (existsSync(todoistStatePath + '.pending')) {
+      todoistStatus = 'creation_unconfirmed';
+      process.exitCode = 1;
+    } else {
+      const res = await runAlerts({ client, state: todoistState, searches: TODOIST_SEARCHES });
+      todoistResults = res.total;
+      todoistTasks = res.todoistCreates.length;
+      todoistProblems = res.problems.length;
+      if (!dry) {
+        const st = await checkpointTodoistAlerts(todoistStatePath, todoistOriginal, res, client);
+        todoistStatus = st === 'pending' ? 'creation_unconfirmed' : st;
+        if (st === 'pending') process.exitCode = 1;
+      }
     }
+  } catch {
+    todoistStatus = 'error';
+    process.exitCode = 1;
   }
 
   console.log(JSON.stringify({

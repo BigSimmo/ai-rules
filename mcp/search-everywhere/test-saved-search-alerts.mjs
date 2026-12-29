@@ -292,6 +292,7 @@ test('Todoist and Paperclip checkpoints stay completely isolated and race-free (
       async createTodoistTask() {
         pendingDuringWrite = existsSync(todoistFile + '.pending');
         await new Promise(resolve => setImmediate(resolve));
+        return { id: 'todoist-1' };
       },
     }),
   ]);
@@ -307,9 +308,17 @@ test('Todoist and Paperclip checkpoints stay completely isolated and race-free (
   const f2 = checkpointFixture(t);
   writeFileSync(f2.file + '.pending', '{}');
   assert.equal(
-    await checkpointTodoistAlerts(f2.todoistFile, null, todoistRes, { async createTodoistTask() {} }),
+    await checkpointTodoistAlerts(f2.todoistFile, null, todoistRes, { async createTodoistTask() { return { id: 'todoist-2' }; } }),
     'todoist_confirmed',
   );
+  // Empty / missing task ID receipt leaves Todoist .pending reserved instead of advancing state.
+  const fEmpty = checkpointFixture(t);
+  assert.equal(
+    await checkpointTodoistAlerts(fEmpty.todoistFile, null, todoistRes, { async createTodoistTask() { return {}; } }),
+    'pending',
+  );
+  assert.equal(existsSync(fEmpty.todoistFile + '.pending'), true);
+  assert.equal(existsSync(fEmpty.todoistFile), false);
   const f3 = checkpointFixture(t);
   mkdirSync(f3.todoistFile + '.pending');
   assert.equal(
