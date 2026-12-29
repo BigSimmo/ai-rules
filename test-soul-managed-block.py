@@ -660,6 +660,178 @@ class SoulTests(unittest.TestCase):
         self.assertEqual(self.soul.read_bytes(), before)
         self.assertTrue(pre_leg.exists())
 
+    def _acquire_external_lock(self, lock_path):
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        fh = os.fdopen(fd, 'r+b', buffering=0)
+        if os.name == 'nt':
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
+
+    def _release_external_lock(self, fh):
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+    def test_lock_serializes_concurrent_update_and_preserves_intervening_block_edit(self):
+        import time
+        b2_begin, b2_end = '<!-- BEGIN:core-facts -->', '<!-- END:core-facts -->'
+        self.soul.write_text(
+            f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{b2_begin}\nfacts v0\n{b2_end}\n'
+        )
+        self.src.write_text('core v1\n')
+        lock_file = self.tmp / '.SOUL.md.ai-rules-lock'
+        holder = self._acquire_external_lock(lock_file)
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, '-I', str(PY), '--soul', str(self.soul), '--source', str(self.src)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            # Subprocess must wait while the lock is held and must not modify SOUL.md yet.
+            time.sleep(0.25)
+            self.assertIsNone(proc.poll(), 'writer finished before lock was released')
+            self.assertIn('core v0', self.soul.read_text())
+
+            # Simulate another writer finishing its edit to a different block while holding the lock.
+            self.soul.write_text(
+                f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{b2_begin}\nfacts v1\n{b2_end}\n'
+            )
+        finally:
+            self._release_external_lock(holder)
+
+        out, err = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 0, err or out)
+        text = self.soul.read_text()
+        self.assertIn(f'{BEGIN}\ncore v1\n{END}', text)
+        self.assertIn(f'{b2_begin}\nfacts v1\n{b2_end}', text)
+
+    def test_lock_serializes_concurrent_undo_and_preserves_intervening_block_edit(self):
+        import time
+        b2_begin, b2_end = '<!-- BEGIN:core-facts -->', '<!-- END:core-facts -->'
+        self.soul.write_text(
+            f'# Soul\n{BEGIN}\ncore v0\n{END}\n\n{b2_begin}\nfacts v0\n{b2_end}\n'
+        )
+        self.src.write_text('core v1\n')
+        self.assertEqual(self.apply().returncode, 0)
+
+        lock_file = self.tmp / '.SOUL.md.ai-rules-lock'
+        holder = self._acquire_external_lock(lock_file)
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, '-I', str(PY), '--soul', str(self.soul), '--undo'],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            time.sleep(0.25)
+            self.assertIsNone(proc.poll(), 'undo finished before lock was released')
+            # Intervening update to core-facts completes before undo reads SOUL.md.
+            self.soul.write_text(
+                f'# Soul\n{BEGIN}\ncore v1\n{END}\n\n{b2_begin}\nfacts v1\n{b2_end}\n'
+            )
+        finally:
+            self._release_external_lock(holder)
+
+        out, err = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 0, err or out)
+        text = self.soul.read_text()
+        self.assertIn(f'{BEGIN}\ncore v0\n{END}', text)
+        self.assertIn(f'{b2_begin}\nfacts v1\n{b2_end}', text)
+
+    def test_concurrent_subprocesses_updating_distinct_blocks_lose_no_updates(self):
+        blocks = [f'block-{i}' for i in range(6)]
+        parts = ['# Soul\n']
+        for name in blocks:
+            parts.append(f'<!-- BEGIN:{name} -->\n{name} old\n<!-- END:{name} -->\n\n')
+        self.soul.write_text(''.join(parts))
+
+        procs = []
+        for name in blocks:
+            src = self.tmp / f'{name}.md'
+            src.write_text(f'{name} updated\n')
+            procs.append((
+                name,
+                subprocess.Popen(
+                    [sys.executable, '-I', str(PY), '--soul', str(self.soul), '--source', str(src), '--block-name', name],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                ),
+            ))
+
+        for name, proc in procs:
+            out, err = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, (name, out, err))
+
+        text = self.soul.read_text()
+        for name in blocks:
+            self.assertIn(f'<!-- BEGIN:{name} -->\n{name} updated\n<!-- END:{name} -->', text)
+
+    def test_lock_rejects_symlink_times_out_when_held_and_dry_run_creates_no_lock(self):
+        import importlib.util
+        import io
+        from unittest import mock
+
+        lock_file = self.tmp / '.SOUL.md.ai-rules-lock'
+        # Dry-run writes nothing, including no lock sentinel.
+        r_dry = self.apply('--dry-run')
+        self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+        self.assertFalse(lock_file.exists())
+
+        # Planted symlink at lock path must be refused without touching victim.
+        victim = self.tmp / 'lock_victim.txt'
+        victim.write_text('keep untouched\n')
+        lock_file.symlink_to(victim)
+        before = self.soul.read_bytes()
+        r_sym = self.apply()
+        self.assertEqual(r_sym.returncode, 1, r_sym.stderr)
+        self.assertIn('symlink', r_sym.stderr)
+        self.assertEqual(victim.read_text(), 'keep untouched\n')
+        self.assertEqual(self.soul.read_bytes(), before)
+        lock_file.unlink()
+
+        # Timeout while another holder holds the lock fails closed cleanly.
+        spec = importlib.util.spec_from_file_location('smb_lock', PY)
+        smb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(smb)
+        holder = self._acquire_external_lock(lock_file)
+        try:
+            err_buf = io.StringIO()
+            with mock.patch.object(smb.sys, 'stderr', err_buf):
+                with self.assertRaises(SystemExit) as ctx:
+                    with smb.soul_lock(str(self.soul), timeout=0.05):
+                        pass
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn('timed out waiting for lock', err_buf.getvalue())
+        finally:
+            self._release_external_lock(holder)
+
+        # Exercise the Windows msvcrt.locking retry + unlock branch cleanly on any platform.
+        calls = []
+
+        class FakeMsvcrt:
+            LK_NBLCK = 2
+            LK_UNLCK = 0
+
+            def locking(self, fd, mode, nbytes):
+                calls.append((mode, nbytes))
+                if mode == self.LK_NBLCK and len(calls) == 1:
+                    raise PermissionError(13, 'Permission denied')
+
+        with mock.patch.object(smb.os, 'name', 'nt'), mock.patch.dict(sys.modules, {'msvcrt': FakeMsvcrt()}):
+            with smb.soul_lock(str(self.soul), timeout=1.0):
+                pass
+        self.assertEqual(calls, [(2, 1), (2, 1), (0, 1)])
+
 
 if __name__ == '__main__':
     unittest.main()

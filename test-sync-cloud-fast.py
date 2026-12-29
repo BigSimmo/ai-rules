@@ -875,6 +875,33 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(res["failed"], "remember")
         self.assertEqual(res["not_attempted"], ["self-heal-surgeon"])
 
+    def test_prompts_preserve_self_heal_guard_and_no_bypass_wording(self) -> None:
+        cfg = self._make_cfg(lambda *_a, **_k: _cp())
+        spec = scf.load_mirror_skills(cfg)[0]
+        core_text = "# Core rules\nSafe standing guidance.\n"
+        skill_text = "---\nname: auto-capabilities\n---\nSafe skill body.\n"
+
+        rules_full = scf.build_rules_prompt(core_text, self.core_sha, "")
+        rules_targeted = scf.build_rules_prompt(core_text, self.core_sha, "Clarify check-in wording.")
+        skill_full = scf.build_skill_prompt(spec, skill_text, "")
+        skill_targeted = scf.build_skill_prompt(spec, None, "Add read-back reminder.")
+
+        for prompt in (rules_full, rules_targeted):
+            self.assertIn("self-heal-begin guard", prompt)
+            self.assertIn("do not bypass approvals", prompt)
+            self.assertIn("ESTOP", prompt)
+            self.assertIn("patient-filter", prompt)
+            self.assertIn("OPENCLAW_SHA256=", prompt)
+            self.assertIsNone(scf.check_sensitive(prompt, cfg.dispatch_api_py))
+
+        for prompt in (skill_full, skill_targeted):
+            self.assertIn("native /skills staging", prompt)
+            self.assertIn("self-heal-begin guard", prompt)
+            self.assertIn("do not bypass approvals", prompt)
+            self.assertIn("ESTOP", prompt)
+            self.assertIn("patient-filter", prompt)
+            self.assertIsNone(scf.check_sensitive(prompt, cfg.dispatch_api_py))
+
 
 if __name__ == "__main__":
     unittest.main()

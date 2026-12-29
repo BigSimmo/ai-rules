@@ -527,18 +527,20 @@ def build_rules_prompt(core_text: str, core_sha: str, instruction: str = "") -> 
     """Build the Hermes Cloud rules-sync instruction payload."""
     if instruction.strip():
         return (
-            "Update only the josh-hermes-shared-core marker block in /opt/data/SOUL.md (routine non-guard "
-            "rules text applies with backup, one-step undo, and SHA-256 read-back), forward the updated "
-            "block to OpenClaw Cloud via your existing route, and do not touch any guard, ESTOP, "
-            "patient-filter, rollback, hook, or scheduler files (those require Josh's exact words).\n\n"
+            "Update only the josh-hermes-shared-core marker block in /opt/data/SOUL.md using your "
+            "self-heal-begin guard (with backup, one-step undo, and SHA-256 read-back; do not bypass "
+            "approvals), forward the updated block to OpenClaw Cloud via your existing route, and do not "
+            "touch any guard, ESTOP, patient-filter, rollback, hook, or scheduler files (those require "
+            "Josh's exact words).\n\n"
             f"Requested targeted change:\n{instruction.strip()}\n\n"
             "Report HERMES_SHA256=<sha256> and OPENCLAW_SHA256=<sha256|not_delivered> when done."
         )
     norm = normalize_text(core_text)
     return (
         "Rules delivery from the PC rules master (ai-rules/core.md).\n"
-        "Routine non-guard rules text applies with backup, one-step undo, and SHA-256 read-back:\n"
-        "1. Save a backup copy of /opt/data/SOUL.md first.\n"
+        "Apply /opt/data/SOUL.md changes through your self-heal-begin guard (do not bypass approvals; "
+        "keep backup, one-step undo, and SHA-256 read-back) and do exactly this:\n"
+        "1. Save a backup copy of /opt/data/SOUL.md via your guard workflow.\n"
         "2. Replace ONLY the text between '<!-- BEGIN:josh-hermes-shared-core' and "
         "'<!-- END:josh-hermes-shared-core -->' in /opt/data/SOUL.md with the RULES TEXT below "
         "(LF line endings, exact content). If multiple blocks exist, make no edit and report line numbers.\n"
@@ -555,19 +557,21 @@ def build_skill_prompt(spec: MirrorSkillSpec, content: str | None, instruction: 
     """Build a safe, targeted Cloud skill update prompt."""
     if instruction.strip():
         return (
-            f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud with backup, one-step undo, "
-            "and SHA-256 read-back (never modify guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
+            f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud through your native /skills "
+            "staging or self-heal-begin guard with backup, one-step undo, and SHA-256 read-back "
+            "(do not bypass approvals or touch guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
             "Preserve existing frontmatter, version/metadata, and existing safety exclusions unless the "
             "targeted instruction explicitly modifies them.\n\n"
             f"Targeted change for {spec.cloud_path}:\n{instruction.strip()}\n\n"
-            "Report the applied or staged /skills pending ID (or self-heal task_id and bundle_sha256) and SHA-256."
+            "Report the applied or staged /skills pending ID (or self-heal task_id and bundle_sha256) and live/staged SHA-256."
         )
     assert content is not None
     norm = normalize_text(content)
     digest = sha256_normalized(norm)
     return (
-        f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud with backup, one-step undo, "
-        "and SHA-256 read-back (never modify guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
+        f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud through your native /skills "
+        "staging or self-heal-begin guard with backup, one-step undo, and SHA-256 read-back "
+        "(do not bypass approvals or touch guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
         f"Replace {spec.cloud_path} with the exact UTF-8 LF content below (expected SHA-256 {digest}), "
         "then report the applied or staged /skills pending ID (or self-heal task_id and bundle_sha256) and SHA-256.\n\n"
         "-----BEGIN SKILL-----\n"

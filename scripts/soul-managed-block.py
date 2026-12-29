@@ -22,20 +22,26 @@ writes, the current file is copied to <FILE>.ai-rules-pre-undo.<block name>-<10-
 that appended it), --undo removes the appended block. No backup exits 66.
 A no-change run writes nothing. The file is replaced atomically through a new temp file in the same directory,
 keeping its mode, owner and group (the owner and group are set back when the runner may; otherwise they are left
-as the runner's). A symlinked SOUL.md is refused, and SOUL.md must already exist.
+as the runner's). Mutating runs (writes and --undo) serialize their complete read-modify-write cycle using an
+exclusive OS lock on .<FILE>.ai-rules-lock in the same directory. A symlinked SOUL.md is refused, and SOUL.md must already exist.
 Exit: 0 ok / unchanged / dry run, 1 refused or failed, 3 markers missing, 64 usage, 66 no backup.
 """
 import argparse
+import contextlib
+import errno
 import os
 import re
+import stat
 import sys
 import tempfile
+import time
 
 DEFAULT_BLOCK_NAME = 'josh-hermes-shared-core'
 BLOCK_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 LEGACY_BEGIN = b'<!-- BEGIN ai-rules managed block -->'
 LEGACY_END = b'<!-- END ai-rules managed block -->'
 KEEP = 10
+LOCK_TIMEOUT = 30.0
 
 
 def marker_re(marker, allow_attrs=False):
@@ -252,6 +258,96 @@ def undo_content(current, previous):
     return current[:cs] + previous[ps:pe] + current[ce:]
 
 
+def lock_path_for(real):
+    d, base = os.path.split(real)
+    return os.path.join(d, f'.{base}.ai-rules-lock')
+
+
+def resolve_soul(soul_arg):
+    if os.path.islink(soul_arg):
+        die(f'{soul_arg} is a symlink; refusing (point --soul at the real file)')
+    if not os.path.isfile(soul_arg):
+        die(f'{soul_arg} does not exist; it is never created')
+    real = os.path.realpath(soul_arg)
+    return real, os.stat(real)
+
+
+@contextlib.contextmanager
+def soul_lock(real, st=None, timeout=LOCK_TIMEOUT):
+    """Serialize read-modify-write and undo operations on `real` across processes using a stable OS lock sentinel."""
+    lpath = lock_path_for(real)
+    if os.path.islink(lpath):
+        die(f'lock file {lpath} is a symlink; refusing')
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(lpath, flags, 0o600)
+    except OSError as e:
+        die(f'cannot open lock {lpath}: {e.strerror or e}')
+    try:
+        lst = os.fstat(fd)
+        if not stat.S_ISREG(lst.st_mode):
+            die(f'lock path {lpath} is not a regular file; refusing')
+        if st is not None and hasattr(os, 'geteuid'):
+            if (st.st_uid, st.st_gid) != (os.geteuid(), os.getegid()):
+                try:
+                    os.fchown(fd, st.st_uid, st.st_gid)
+                except (PermissionError, AttributeError, OSError):
+                    pass
+            lock_mode = 0o600 | (st.st_mode & 0o060)
+            if (lst.st_mode & 0o777) != lock_mode:
+                try:
+                    os.fchmod(fd, lock_mode)
+                except (PermissionError, AttributeError, OSError):
+                    pass
+        fh = os.fdopen(fd, 'r+b', buffering=0)
+    except BaseException:
+        os.close(fd)
+        raise
+
+    with fh:
+        if os.name == 'nt':
+            import msvcrt
+
+            def _try_lock():
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+
+            def _unlock():
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            def _try_lock():
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def _unlock():
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _try_lock()
+                break
+            except OSError as e:
+                if not isinstance(e, (BlockingIOError, PermissionError)) and e.errno not in (
+                    errno.EACCES, errno.EAGAIN, errno.EDEADLK,
+                ):
+                    die(f'cannot lock {real}: {e.strerror or e}')
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    die(f'timed out waiting for lock on {real}')
+                time.sleep(min(0.02, remaining))
+        # Keep the sentinel inode stable for contenders; unlocking and closing release the OS lock.
+        try:
+            yield
+        finally:
+            try:
+                _unlock()
+            except OSError:
+                pass
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=True, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--soul', required=True)
@@ -269,35 +365,40 @@ def main():
     global BEGIN, END, BEGIN_RE, END_RE
     BEGIN, END, BEGIN_RE, END_RE = make_markers(a.block_name, legacy=a.legacy_markers)
     bak_tag, pre_undo_tag = backup_tags(a.block_name, legacy=a.legacy_markers)
-    if os.path.islink(a.soul):
-        die(f'{a.soul} is a symlink; refusing (point --soul at the real file)')
-    if not os.path.isfile(a.soul):
-        die(f'{a.soul} does not exist; it is never created')
-    real = os.path.realpath(a.soul)
-    st = os.stat(real)
+    real, st = resolve_soul(a.soul)
 
     if a.undo:
-        with open(real, 'rb') as f:
-            current = f.read()
-        picked = select_undo_backup(real, bak_tag, a.legacy_markers, current)
-        if picked is None:
-            die('no backup to restore', 66)
-        newest, previous = picked
-        new = undo_content(current, previous)
+        def _do_undo(cur_real, cur_st):
+            with open(cur_real, 'rb') as f:
+                current = f.read()
+            picked = select_undo_backup(cur_real, bak_tag, a.legacy_markers, current)
+            if picked is None:
+                die('no backup to restore', 66)
+            newest, previous = picked
+            new = undo_content(current, previous)
+            if a.dry_run:
+                print(f'would restore the managed block in {cur_real} from {os.path.basename(newest)}, keep text outside it, '
+                      f'and delete that backup (dry run, nothing written)')
+                return
+            if new != current:
+                keep = next_name(cur_real, pre_undo_tag)
+                write_atomic(keep, current, cur_st)
+                write_atomic(cur_real, new, cur_st)
+                prune(cur_real, pre_undo_tag)
+                note = f'; previous file kept as {os.path.basename(keep)}'
+            else:
+                note = '; the block already matched, nothing written'
+            os.unlink(newest)
+            print(f'restored the managed block in {cur_real} from {os.path.basename(newest)}{note}')
+
         if a.dry_run:
-            print(f'would restore the managed block in {real} from {os.path.basename(newest)}, keep text outside it, '
-                  f'and delete that backup (dry run, nothing written)')
+            _do_undo(real, st)
             return
-        if new != current:
-            keep = next_name(real, pre_undo_tag)
-            write_atomic(keep, current, st)
-            write_atomic(real, new, st)
-            prune(real, pre_undo_tag)
-            note = f'; previous file kept as {os.path.basename(keep)}'
-        else:
-            note = '; the block already matched, nothing written'
-        os.unlink(newest)
-        print(f'restored the managed block in {real} from {os.path.basename(newest)}{note}')
+        with soul_lock(real, st):
+            locked_real, locked_st = resolve_soul(a.soul)
+            if locked_real != real:
+                die(f'{a.soul} target changed while waiting for lock; refusing')
+            _do_undo(locked_real, locked_st)
         return
 
     if not a.source:
@@ -312,20 +413,31 @@ def main():
         die('source is empty; refusing to write an empty block')
     if BEGIN_RE.search(body) or END_RE.search(body) or BEGIN in body or END in body:
         die('source contains a managed block marker; refusing')
-    with open(real, 'rb') as f:
-        data = f.read()
-    new = build(data, body, a.append_if_missing)
-    if new == data:
-        print('unchanged: managed block already current')
-        return
+
+    def _do_update(cur_real, cur_st):
+        with open(cur_real, 'rb') as f:
+            data = f.read()
+        new = build(data, body, a.append_if_missing)
+        if new == data:
+            print('unchanged: managed block already current')
+            return
+        if a.dry_run:
+            print(f'would change {cur_real}: {len(data)} -> {len(new)} bytes, only the managed block (dry run, nothing written)')
+            return
+        bak = next_name(cur_real, bak_tag)
+        write_atomic(bak, data, cur_st)
+        write_atomic(cur_real, new, cur_st)
+        prune(cur_real, bak_tag)
+        print(f'updated managed block in {cur_real}; backup {os.path.basename(bak)}; undo: --undo')
+
     if a.dry_run:
-        print(f'would change {real}: {len(data)} -> {len(new)} bytes, only the managed block (dry run, nothing written)')
+        _do_update(real, st)
         return
-    bak = next_name(real, bak_tag)
-    write_atomic(bak, data, st)
-    write_atomic(real, new, st)
-    prune(real, bak_tag)
-    print(f'updated managed block in {real}; backup {os.path.basename(bak)}; undo: --undo')
+    with soul_lock(real, st):
+        locked_real, locked_st = resolve_soul(a.soul)
+        if locked_real != real:
+            die(f'{a.soul} target changed while waiting for lock; refusing')
+        _do_update(locked_real, locked_st)
 
 
 if __name__ == '__main__':
