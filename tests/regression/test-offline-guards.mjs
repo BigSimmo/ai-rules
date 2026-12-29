@@ -66,6 +66,9 @@ test('piped Invoke-Expression/iex inspects protected-root deletes without blocki
     "rg -n 'Remove-Item D:/secrets/source.ts' C:/synthetic/source.ps1 | Invoke-Expression",
     "echo 'Remove-Item -Recurse -Force D:/secrets' | iex",
     "Write-Output 'Remove-Item D:/secrets/source.ts' | Microsoft.PowerShell.Utility\\Invoke-Expression",
+    // A path piped in while iex carries its own delete text was already blocked before this rule; it must stay so.
+    'echo D:/secrets/source.ts | iex rm',
+    "Get-ChildItem D:/secrets | iex -Command 'rm $_'",
   ]) {
     assert.ok(protectDecision(ps(blocked)), `expected block for: ${blocked}`);
   }

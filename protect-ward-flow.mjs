@@ -2275,7 +2275,8 @@ function structuralDecision(text, base, shell, depth) {
             const deny = structuralDecision(innerText, cwd, pipeShell, depth + 1);
             if (deny) return deny;
           }
-          continue;
+          // iex can also carry its own command text (`ls D:/secrets | iex 'rm $_'`), so it still gets the checks below.
+          if (SHELLS.has(program)) continue;
         }
       }
       if (INLINE_CODE_RUNNERS.has(program)) {
