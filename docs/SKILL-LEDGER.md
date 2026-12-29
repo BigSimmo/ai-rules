@@ -98,7 +98,7 @@ sets the fields without hand-editing YAML. Say how it was checked, honestly:
   Paths on the PC or cloud hosts are not checked.
 - `ran on a test task in <agent>`: the skill was actually invoked and worked.
 
-31 skills are currently tracked in `skills-contract.json` (23 were originally stamped at the first level on 14 Dec 2026).
+36 entries (32 skills plus 4 companion files) are currently tracked in `skills-contract.json` (23 were originally stamped at the first level on 14 Dec 2026).
 
 ## Daily scan
 

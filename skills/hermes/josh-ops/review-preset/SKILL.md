@@ -13,7 +13,7 @@ metadata:
 A second, different model looks over a plan or change and reports concerns. Built on what Hermes already has (Mixture-of-Agents and model presets). It adds no new cost.
 
 ## Rules
-- Included models only: ones covered by a subscription Josh already pays for. Never a pay-per-use fallback, and never Anthropic for now.
+- Included models only (plus any standing allowance in `core.md`, e.g. MiniMax paid fallback): never add unapproved pay-per-use spend beyond standing caps. Check current subscription/quota availability first.
 - Before using one, check it is signed in and has allowance left. A name in a table is not proof. Do not send test messages just to check.
 - Pick one different model, not several. The same model as the current one is not a second opinion; do not call it that.
 - If no suitable model is available, say "second-model review unavailable". Optionally offer a clearly labelled single-model read instead.

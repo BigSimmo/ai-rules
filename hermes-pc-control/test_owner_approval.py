@@ -179,6 +179,18 @@ class OwnerApprovalTests(unittest.TestCase):
         with self.assertRaisesRegex(oa.Refused, "not found"):
             oa.fetch_comment({"paperclip_url": "https://pc.example"}, ISSUE, "c2", "tok", opener=opener)
 
+    def test_corrupt_ledger_reports_line_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            ledger = os.path.join(d, "used.jsonl")
+            with open(ledger, "w", encoding="utf-8") as fh:
+                fh.write('{"comment_id":"ok"}\n{broken\n')
+            with self.assertRaisesRegex(oa.Refused, r"corrupt approval ledger .* line 2"):
+                oa._load_ledger(ledger)
+            with open(ledger, "w", encoding="utf-8") as fh:
+                fh.write('["not-an-object"]\n')
+            with self.assertRaisesRegex(oa.Refused, r"corrupt approval ledger .* line 1: expected JSON object"):
+                oa._load_ledger(ledger)
+
 
 if __name__ == "__main__":
     unittest.main()
