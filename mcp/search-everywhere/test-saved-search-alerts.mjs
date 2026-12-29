@@ -17,6 +17,7 @@ import {
   makeHubClient,
   recordAlertReceipt,
   runAlerts,
+  seedTodoistState,
   todoistStatePathFor,
 } from './saved-search-alerts.mjs';
 import { paperclipIssueKey } from './core.mjs';
@@ -334,6 +335,29 @@ test('Todoist and Paperclip checkpoints stay completely isolated and race-free (
     }),
     'confirmed',
   );
+});
+
+test('seedTodoistState preserves legacy renewal cursor on upgrade and stays empty on fresh install', async () => {
+  assert.deepEqual(seedTodoistState(null), {});
+  assert.deepEqual(seedTodoistState({}), {});
+  const legacy = {
+    lastRun: '2026-12-28T23:30:00Z',
+    watermarks: { renewals: '2026-12-27T23:30:00Z', agent_errors: '2026-12-28T23:30:00Z' },
+    seen: ['already-seen-hash'],
+  };
+  const seeded = seedTodoistState(legacy);
+  assert.equal(seeded.lastRun, '2026-12-27T23:30:00Z');
+  assert.deepEqual(seeded.watermarks, { renewals: '2026-12-27T23:30:00Z' });
+  assert.deepEqual(seeded.seen, ['already-seen-hash']);
+  const res = await runAlerts({
+    client: fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Fresh post-upgrade renewal', date: '2026-12-29T01:00:00Z' }]),
+    state: seeded,
+    now: new Date('2026-12-29T23:30:00Z'),
+    searches: TODOIST_SEARCHES,
+  });
+  assert.equal(res.first, false);
+  assert.equal(res.todoistCreates.length, 1);
+  assert.equal(res.todoistCreates[0].content, 'Check personal email renewal alert (2026-12-29)');
 });
 
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {

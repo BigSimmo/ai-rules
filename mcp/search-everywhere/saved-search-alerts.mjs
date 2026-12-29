@@ -63,6 +63,18 @@ export const DEFAULT_STATE = path.join(LOCAL, 'search-everywhere', 'saved-alerts
 export const todoistStatePathFor = (statePath) =>
   statePath.endsWith('.json') ? statePath.slice(0, -5) + '.todoist.json' : statePath + '.todoist.json';
 
+// On upgrade from the single-state layout, seed the new Todoist lane from the legacy renewal cursor and seen hashes
+// so a fresh renewal arriving right after upgrade is alerted immediately instead of silently baselined.
+export function seedTodoistState(legacyState) {
+  if (!legacyState || typeof legacyState !== 'object' || !legacyState.lastRun) return {};
+  const renewalsMark = legacyState.watermarks?.renewals || legacyState.lastRun;
+  return {
+    lastRun: renewalsMark,
+    watermarks: { renewals: renewalsMark },
+    seen: Array.isArray(legacyState.seen) ? legacyState.seen : [],
+  };
+}
+
 // Mail and calendar results carry no link, path or id, so their date tells repeat messages and occurrences with the
 // same subject apart (Codex review, ai-rules 400).
 // GitHub code links carry the commit id, so every commit looked like a new hit. A code hit with a content hash is keyed
@@ -344,7 +356,19 @@ async function main() {
 
   try {
     const todoistOriginal = readCheckpoint(todoistStatePath);
-    const todoistState = todoistOriginal === null ? {} : JSON.parse(todoistOriginal);
+    let todoistState;
+    if (todoistOriginal === null) {
+      let legacyState = null;
+      try {
+        const rawLegacy = readCheckpoint(statePath);
+        if (rawLegacy !== null) legacyState = JSON.parse(rawLegacy);
+      } catch {
+        legacyState = null;
+      }
+      todoistState = seedTodoistState(legacyState);
+    } else {
+      todoistState = JSON.parse(todoistOriginal);
+    }
     if (existsSync(todoistStatePath + '.pending')) {
       todoistStatus = 'creation_unconfirmed';
       process.exitCode = 1;
