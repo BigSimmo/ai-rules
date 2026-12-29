@@ -19,7 +19,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { paperclipIssueKey } from './core.mjs';
+import { paperclipIssueKey, redactSecrets } from './core.mjs';
+import { PATIENT_MASK, checkPatientData, redactPatientData } from '../../patient-filter.mjs';
 
 export const PAPERCLIP_COMPANY_ID = '9ce3e1b6-321c-44a2-9d62-f9a2956dbf01';
 export const AGENT_OPS_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea';
@@ -181,12 +182,17 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         const title = oneLine(r.title);
         // Personal mail/calendar renewal hits belong in Todoist Renewals & bills, never Paperclip (Josh, 29 Dec 2026).
         if (s.key === 'renewals') {
+          const maskedTitle = redactPatientData(redactSecrets(title), { tier: 'store_send', replacement: PATIENT_MASK }).text;
+          if (checkPatientData(maskedTitle, { tier: 'store_send' }).blocked) {
+            problems.push('renewals: skipped sensitive title');
+            continue;
+          }
           todoistKeys.push(k);
           const hitDate = r.date ? r.date.slice(0, 10) : date;
           todoistCreates.push({
             project_id: TODOIST_RENEWALS_PROJECT_ID,
             section_id: TODOIST_ACTION_SECTION_ID,
-            content: `Check personal ${r.source === 'calendar_personal' ? 'calendar' : 'email'}: ${title} (${hitDate})`,
+            content: `Check personal ${r.source === 'calendar_personal' ? 'calendar' : 'email'}: ${maskedTitle} (${hitDate})`,
             description: `Saved-search alert (${r.source}, matched "${query}", ${hitDate}). Title only; open in its own app.`,
             due_date: date,
             priority: 3,
@@ -241,20 +247,20 @@ export async function checkpointAlerts(statePath, original, res, client) {
   const todoistList = Array.isArray(res.todoistCreates) ? res.todoistCreates : [];
 
   let todoistStatus = 'none';
+  let reservedTodoist = false;
   if (todoistList.length && typeof client.createTodoistTask === 'function') {
     const todoistHash = createHash('sha256').update(JSON.stringify(todoistList)).digest('hex');
-    let reservedTodoist = false;
     try {
       writeFileSync(todoistPending, JSON.stringify({ requestHash: todoistHash, count: todoistList.length }),
         { flag: 'wx', mode: 0o600, flush: true });
       reservedTodoist = true;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+    } catch {
+      // Any Todoist reservation failure (EEXIST or I/O) keeps Todoist skipped without blocking Paperclip alerts.
       todoistStatus = 'pending';
     }
     if (reservedTodoist) {
       if (readCheckpoint(statePath) !== original) {
-        unlinkSync(todoistPending);
+        try { unlinkSync(todoistPending); } catch {}
         return 'superseded';
       }
       todoistStatus = 'confirmed';
@@ -262,7 +268,7 @@ export async function checkpointAlerts(statePath, original, res, client) {
         try { await client.createTodoistTask(task); }
         catch { todoistStatus = 'pending'; break; }
       }
-      if (todoistStatus === 'confirmed') unlinkSync(todoistPending);
+      // Keep todoistPending on disk until after renameSync(staged, statePath) commits durably.
     }
   }
 
@@ -276,7 +282,7 @@ export async function checkpointAlerts(statePath, original, res, client) {
     throw err;
   }
   if (readCheckpoint(statePath) !== original) {
-    unlinkSync(pending);
+    try { unlinkSync(pending); } catch {}
     return 'superseded';
   }
   let receivedId = false;
@@ -290,12 +296,15 @@ export async function checkpointAlerts(statePath, original, res, client) {
     receivedId = next !== beforeReceipt;
   }
   if (!res.create && todoistStatus === 'pending') {
-    unlinkSync(pending);
+    try { unlinkSync(pending); } catch {}
     return 'pending';
   }
   writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, statePath);
-  unlinkSync(pending);
+  try { unlinkSync(pending); } catch {}
+  if (reservedTodoist && todoistStatus === 'confirmed') {
+    try { unlinkSync(todoistPending); } catch {}
+  }
   if (!res.create && todoistStatus === 'confirmed') return 'todoist_confirmed';
   return res.create ? (receivedId ? 'confirmed' : 'accepted_without_id') : 'no_task';
 }

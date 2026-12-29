@@ -167,7 +167,7 @@ test('a structured creation ID wins over empty text payloads', async () => {
   }
 });
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -269,6 +269,88 @@ test('Todoist failure stays isolated from Paperclip technical alerts (Codex revi
   assert.equal(await checkpointAlerts(file, readFileSync(file, 'utf8'), nextRes, client), 'confirmed');
   assert.equal(todoistCalls, 1, 'ambiguous Todoist write is not retried while .todoist.pending exists');
   assert.equal(paperclipCalls, 2, 'Paperclip technical alert is still delivered');
+});
+
+test('non-EEXIST Todoist reservation failure never blocks Paperclip technical alerts (Codex review)', async t => {
+  const { file, original } = checkpointFixture(t);
+  mkdirSync(file + '.todoist.pending');
+  const res = await runAlerts({
+    client: fakeClient([
+      { q: 'invoice', source: 'mail_personal', title: 'Renewal invoice', date: '2026-12-28T01:00:00Z' },
+      { q: 'sk-ant-', source: 'pc_files', title: 'key.txt', path: 'C:\\demo\\key.txt' },
+    ]),
+    state: JSON.parse(original),
+    now: new Date('2026-12-28T23:30:00Z'),
+  });
+  let todoistCalls = 0;
+  let paperclipCalls = 0;
+  const client = {
+    async createTodoistTask() { todoistCalls++; },
+    async createTask() { paperclipCalls++; return { id: 'aaaaaaaa-0000-4000-8000-000000000010' }; },
+  };
+  assert.equal(await checkpointAlerts(file, original, res, client), 'confirmed');
+  assert.equal(todoistCalls, 0);
+  assert.equal(paperclipCalls, 1);
+  assert.equal(existsSync(file + '.pending'), false);
+});
+
+test('todoistPending stays on disk until after durable checkpoint commit (Codex review)', async t => {
+  const { file, original } = checkpointFixture(t);
+  const res = await runAlerts({
+    client: fakeClient([
+      { q: 'invoice', source: 'mail_personal', title: 'Renewal invoice', date: '2026-12-28T01:00:00Z' },
+      { q: 'sk-ant-', source: 'pc_files', title: 'key.txt', path: 'C:\\demo\\key.txt' },
+    ]),
+    state: JSON.parse(original),
+    now: new Date('2026-12-28T23:30:00Z'),
+  });
+  let pendingDuringPaperclip = false;
+  const client = {
+    async createTodoistTask() {},
+    async createTask() {
+      pendingDuringPaperclip = existsSync(file + '.todoist.pending');
+      return { id: 'aaaaaaaa-0000-4000-8000-000000000011' };
+    },
+  };
+  assert.equal(await checkpointAlerts(file, original, res, client), 'confirmed');
+  assert.equal(pendingDuringPaperclip, true, '.todoist.pending must stay reserved until statePath commits');
+  assert.equal(existsSync(file + '.todoist.pending'), false, '.todoist.pending cleared after durable commit');
+
+  // If Paperclip dispatch fails, .todoist.pending must remain on disk to prevent duplicate Todoist tasks on restart.
+  const f2 = checkpointFixture(t);
+  const res2 = await runAlerts({
+    client: fakeClient([
+      { q: 'invoice', source: 'mail_personal', title: 'Renewal invoice 2', date: '2026-12-28T01:00:00Z' },
+      { q: 'sk-ant-', source: 'pc_files', title: 'key2.txt', path: 'C:\\demo\\key2.txt' },
+    ]),
+    state: JSON.parse(f2.original),
+    now: new Date('2026-12-28T23:30:00Z'),
+  });
+  const failClient = {
+    async createTodoistTask() {},
+    async createTask() { throw new Error('paperclip down'); },
+  };
+  assert.equal(await checkpointAlerts(f2.file, f2.original, res2, failClient), 'pending');
+  assert.equal(existsSync(f2.file + '.todoist.pending'), true);
+});
+
+test('renewals sent to Todoist redact secrets and sensitive identifiers (Codex review)', async () => {
+  const rows = [
+    { q: 'invoice', source: 'mail_personal', title: 'Invoice sk-ant-api03-1234567890abcdefghijklmnop due', date: '2026-12-28T01:00:00Z' },
+    { q: 'renewal', source: 'mail_personal', title: 'John Smith UMRN 12345678 invoice', date: '2026-12-28T01:00:00Z' },
+  ];
+  const res = await runAlerts({
+    client: fakeClient(rows),
+    state: { lastRun: '2026-12-27T23:30:00Z', seen: [] },
+    now: new Date('2026-12-28T23:30:00Z'),
+  });
+  assert.ok(res.todoistCreates.every(t => !t.content.includes('sk-ant-api03-1234567890abcdefghijklmnop')));
+  assert.ok(res.todoistCreates.every(t => !t.content.includes('12345678')));
+  assert.ok(
+    res.todoistCreates.some(t => t.content.includes('[secret removed]')) ||
+    res.problems.includes('renewals: skipped sensitive title'),
+    'sensitive renewal title must be redacted or dropped',
+  );
 });
 
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
