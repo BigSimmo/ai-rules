@@ -141,6 +141,7 @@ function defaultCreateTodoistTask(payload) {
 }
 
 const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+const CLINICAL_OR_PATIENT_RE = /\b(patient|umrn|mrn|appointment|clinic|oncology|psychiat\w*|referral|discharge|medicare|dob|prescription|pathology|radiology)\b/i;
 
 export async function runAlerts({ client, state, now = new Date(), searches = SAVED_SEARCHES }) {
   const seen = new Set(state.seen || []);
@@ -182,17 +183,24 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         const title = oneLine(r.title);
         // Personal mail/calendar renewal hits belong in Todoist Renewals & bills, never Paperclip (Josh, 29 Dec 2026).
         if (s.key === 'renewals') {
-          const maskedTitle = redactPatientData(redactSecrets(title), { tier: 'store_send', replacement: PATIENT_MASK }).text;
-          if (checkPatientData(maskedTitle, { tier: 'store_send' }).blocked) {
-            problems.push('renewals: skipped sensitive title');
-            continue;
-          }
-          todoistKeys.push(k);
+          const rawTitle = String(r.title || '').replace(/\s+/g, ' ').trim();
+          const secretCleaned = redactSecrets(rawTitle);
+          const patientRedacted = redactPatientData(secretCleaned, { tier: 'store_send', replacement: PATIENT_MASK });
+          const sensitive =
+            patientRedacted.redacted ||
+            checkPatientData(rawTitle, { tier: 'store_send' }).blocked ||
+            checkPatientData(patientRedacted.text, { tier: 'store_send' }).blocked ||
+            CLINICAL_OR_PATIENT_RE.test(rawTitle);
+          const sourceLabel = r.source === 'calendar_personal' ? 'calendar' : 'email';
           const hitDate = r.date ? r.date.slice(0, 10) : date;
+          const content = sensitive
+            ? `Check personal ${sourceLabel} renewal alert (${hitDate})`
+            : `Check personal ${sourceLabel}: ${oneLine(secretCleaned)} (${hitDate})`;
+          todoistKeys.push(k);
           todoistCreates.push({
             project_id: TODOIST_RENEWALS_PROJECT_ID,
             section_id: TODOIST_ACTION_SECTION_ID,
-            content: `Check personal ${r.source === 'calendar_personal' ? 'calendar' : 'email'}: ${maskedTitle} (${hitDate})`,
+            content,
             description: `Saved-search alert (${r.source}, matched "${query}", ${hitDate}). Title only; open in its own app.`,
             due_date: date,
             priority: 3,
@@ -273,7 +281,18 @@ export async function checkpointAlerts(statePath, original, res, client) {
   }
 
   let next = todoistStatus === 'pending' ? withoutTodoistProgress(res.nextState, res) : res.nextState;
-  const requestHash = res.create ? createHash('sha256').update(JSON.stringify(res.create)).digest('hex') : null;
+  // Todoist-only runs never touch the shared Paperclip .pending lock file.
+  if (!res.create) {
+    if (todoistStatus === 'pending') return 'pending';
+    if (readCheckpoint(statePath) !== original) return 'superseded';
+    writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
+    renameSync(staged, statePath);
+    if (reservedTodoist && todoistStatus === 'confirmed') {
+      try { unlinkSync(todoistPending); } catch {}
+    }
+    return todoistStatus === 'confirmed' ? 'todoist_confirmed' : 'no_task';
+  }
+  const requestHash = createHash('sha256').update(JSON.stringify(res.create)).digest('hex');
   try {
     writeFileSync(pending, JSON.stringify({ requestHash, nextState: next }),
       { flag: 'wx', mode: 0o600, flush: true });
@@ -285,28 +304,20 @@ export async function checkpointAlerts(statePath, original, res, client) {
     try { unlinkSync(pending); } catch {}
     return 'superseded';
   }
-  let receivedId = false;
-  if (res.create) {
-    let created;
-    try { created = await client.createTask(res.create); }
-    catch { return 'pending'; }
-    if (created === UNCONFIRMED_CREATE) return 'pending';
-    const beforeReceipt = next;
-    next = recordAlertReceipt(next, created);
-    receivedId = next !== beforeReceipt;
-  }
-  if (!res.create && todoistStatus === 'pending') {
-    try { unlinkSync(pending); } catch {}
-    return 'pending';
-  }
+  let created;
+  try { created = await client.createTask(res.create); }
+  catch { return 'pending'; }
+  if (created === UNCONFIRMED_CREATE) return 'pending';
+  const beforeReceipt = next;
+  next = recordAlertReceipt(next, created);
+  const receivedId = next !== beforeReceipt;
   writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, statePath);
   try { unlinkSync(pending); } catch {}
   if (reservedTodoist && todoistStatus === 'confirmed') {
     try { unlinkSync(todoistPending); } catch {}
   }
-  if (!res.create && todoistStatus === 'confirmed') return 'todoist_confirmed';
-  return res.create ? (receivedId ? 'confirmed' : 'accepted_without_id') : 'no_task';
+  return receivedId ? 'confirmed' : 'accepted_without_id';
 }
 
 async function main() {

@@ -334,23 +334,45 @@ test('todoistPending stays on disk until after durable checkpoint commit (Codex 
   assert.equal(existsSync(f2.file + '.todoist.pending'), true);
 });
 
-test('renewals sent to Todoist redact secrets and sensitive identifiers (Codex review)', async () => {
+test('renewals sent to Todoist redact secrets and sensitive identifiers (Codex review)', async t => {
   const rows = [
     { q: 'invoice', source: 'mail_personal', title: 'Invoice sk-ant-api03-1234567890abcdefghijklmnop due', date: '2026-12-28T01:00:00Z' },
+    { q: 'invoice', source: 'mail_personal', title: 'Failed Libro.fm membership payment', date: '2026-12-28T02:00:00Z' },
     { q: 'renewal', source: 'mail_personal', title: 'John Smith UMRN 12345678 invoice', date: '2026-12-28T01:00:00Z' },
+    { q: 'due', source: 'mail_personal', title: 'Invoice for patient John Smith, oncology appointment', date: '2026-12-28T01:00:00Z' },
+    { q: 'expiry', source: 'mail_personal', title: `Invoice ${'x'.repeat(139)} John Smith UMRN 12345678`, date: '2026-12-28T01:00:00Z' },
   ];
   const res = await runAlerts({
     client: fakeClient(rows),
     state: { lastRun: '2026-12-27T23:30:00Z', seen: [] },
     now: new Date('2026-12-28T23:30:00Z'),
   });
-  assert.ok(res.todoistCreates.every(t => !t.content.includes('sk-ant-api03-1234567890abcdefghijklmnop')));
-  assert.ok(res.todoistCreates.every(t => !t.content.includes('12345678')));
-  assert.ok(
-    res.todoistCreates.some(t => t.content.includes('[secret removed]')) ||
-    res.problems.includes('renewals: skipped sensitive title'),
-    'sensitive renewal title must be redacted or dropped',
+  assert.equal(res.todoistCreates.length, 5);
+  for (const item of res.todoistCreates) {
+    assert.ok(!item.content.includes('sk-ant-api03-1234567890abcdefghijklmnop'));
+    assert.ok(!item.content.includes('12345678'));
+    assert.ok(!item.content.includes('John Smith'));
+    assert.ok(!item.content.includes('oncology'));
+  }
+  assert.equal(
+    res.todoistCreates.filter(item => item.content === 'Check personal email renewal alert (2026-12-28)').length,
+    4,
   );
+  assert.ok(
+    res.todoistCreates.some(item => item.content === 'Check personal email: Failed Libro.fm membership payment (2026-12-28)'),
+  );
+
+  // A Todoist-only failure must never create the shared Paperclip .pending file.
+  const { file, original } = checkpointFixture(t);
+  const onlyRenewal = await runAlerts({
+    client: fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Normal renewal', date: '2026-12-28T01:00:00Z' }]),
+    state: JSON.parse(original),
+    now: new Date('2026-12-28T23:30:00Z'),
+  });
+  assert.equal(onlyRenewal.create, null);
+  assert.equal(await checkpointAlerts(file, original, onlyRenewal, { async createTodoistTask() { throw new Error('down'); } }), 'pending');
+  assert.equal(existsSync(file + '.pending'), false, 'Todoist-only failure must not create Paperclip .pending');
+  assert.equal(existsSync(file + '.todoist.pending'), true);
 });
 
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
