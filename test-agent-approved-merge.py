@@ -965,6 +965,11 @@ class TwoRounds(unittest.TestCase):
         self.assertEqual(state([dict(early, created_at="not-a-timestamp"), hold_later]), "changes")
         self.assertEqual(state([dict(early, body=f"REVIEW: CHANGES {SHA}", updated_at="not-a-timestamp"), late]), "changes")
         self.assertEqual(state([hold_later], formal("APPROVED", f"REVIEW: APPROVE {SHA}", at="not-a-timestamp")), "changes")
+        # A hold whose edit time is earlier than its post time keeps its place after an approval posted in between.
+        back_hold = dict(OKC[0], body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T03:00:00Z", updated_at="2026-12-24T01:00:00Z")
+        mid_ok = dict(OKC[0], created_at="2026-12-24T02:00:00Z", updated_at="2026-12-24T02:00:00Z")
+        self.assertEqual(state([back_hold, mid_ok]), "changes", "a backward edit time must not move a hold before an approval")
+        self.assertEqual(state([dict(back_hold, created_at="not-a-timestamp"), mid_ok]), "changes", "unreadable post time keeps the hold last")
 
     def test_codex_state_timestamps_compare_utc_and_fail_closed(self):
         import json as _j

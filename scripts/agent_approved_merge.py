@@ -1271,7 +1271,9 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
         if _edited(c):
             c = {ROUND_BODY: c.get("body") or "", **c, "body": _drop_approvals(c.get("body") or "")}
             hold = is_any_hold(c["body"])
-            when = c.get("updated_at") if hold else c.get("created_at")
+            when = c.get("created_at")
+            if hold:  # the later of the two times: an edit time earlier than the post must not move a hold back
+                when = max(when, c.get("updated_at"), key=lambda t: _time_sort_key(t, fail_late=True))
         else:
             hold = is_any_hold(c.get("body") or "")
             when = c.get("created_at")
