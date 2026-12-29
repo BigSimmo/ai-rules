@@ -331,6 +331,18 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), before)
         self.assertEqual(self.receipt()["outcome"], "timeout")
 
+    def test_scheduled_late_stop_is_still_copied(self):
+        for body in (STOPPED, {"stopped": None, "corrupt": True, "server_time": None}):
+            self.poll(CLEAR)
+            self.assertFalse(self.blocked())
+            ticks = iter([0])
+            clock = lambda: next(ticks, mirror.ATTEMPT_DEADLINE_S + 1)
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: body,
+                                                utcnow=lambda: NOW, clock=clock), 0)
+            self.assertTrue(self.blocked())
+            self.assertEqual(self.receipt()["outcome"], "success")
+            self.target.unlink()
+
     def test_attempt_fence_and_exact_committed_digest(self):
         self.poll(STOPPED)
         before = self.target.read_bytes()

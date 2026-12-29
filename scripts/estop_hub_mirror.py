@@ -35,7 +35,7 @@ import hardstops  # noqa: E402
 
 TIMEOUT_S = 10  # per socket operation; not an absolute deadline
 FETCH_DEADLINE_S = 15  # DNS, startup, connected slow-drip body and decoding together
-ATTEMPT_DEADLINE_S = 30  # check before committing a new cache; scheduler backstop is longer
+ATTEMPT_DEADLINE_S = 30  # check before committing a clear; a stop is never dropped for being late; scheduler backstop is longer
 MAX_BYTES = 64 * 1024
 MAX_SKEW_MS = 120_000  # same window as the server relay
 CLEAR_AFTER_STOP_MS = 90_000  # the hub's own store can give an old answer for about a minute after a change
@@ -186,11 +186,14 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                     "error_kind": None, "cache_sha256": None})
             except Exception:
                 return 1
+            stop_answer = False
             def check_deadline() -> None:
-                if clock() - start >= ATTEMPT_DEADLINE_S:
+                # Only a clear can be too late. A stop in hand is always copied, however slow this run was.
+                if not stop_answer and clock() - start >= ATTEMPT_DEADLINE_S:
                     raise TimeoutError("attempt deadline elapsed")
             try:
                 body = fetcher(url)
+                stop_answer = isinstance(body, dict) and (body.get("stopped") is True or body.get("corrupt") is True)
                 now = utcnow()
                 stage = "validate"
                 check_deadline()
