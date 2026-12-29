@@ -306,6 +306,38 @@ test('line-continuation forced worktree removals stay blocked in strict and auto
   assert.equal(decideTool({ tool_name: 'Bash', tool_input: { command: `git -C "${dir}" worktree remove \\\n"${worktree}"` }, cwd: dir }), null);
 });
 
+test('a redirection or comment does not hide the worktree being removed (PR 918 review, 29 Dec 2026)', () => {
+  const dir = fresh('remove-redirect');
+  const ignored = `${root}/redirect-ignored`, detached = `${root}/redirect-detached`, clean = `${root}/redirect-clean`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'redirect-ignored', ignored);
+  writeFileSync(`${ignored}/.gitignore`, '.env\n'); git(ignored, 'add', '.gitignore'); git(ignored, 'commit', '-qm', 'ignore env');
+  writeFileSync(`${ignored}/.env`, 'LOCAL_ONLY=1\n');
+  git(dir, 'worktree', 'add', '-q', '--detach', detached);
+  writeFileSync(`${detached}/u.txt`, 'u'); git(detached, 'add', 'u.txt'); git(detached, 'commit', '-qm', 'unique detached');
+  git(dir, 'worktree', 'add', '-q', '-b', 'redirect-clean', clean);
+  const tails = [' 2>/dev/null', ' 2>&1', ' > /dev/null 2>&1', ' >/dev/null', '>/dev/null', ' 2> /dev/null', ' 2>&1 | tail -3', ' # tidy up'];
+  const run = (tool_name, command) => decideTool({ tool_name, tool_input: { command }, cwd: dir });
+  for (const tail of tails) {
+    assert.match(String(run('Bash', `git worktree remove "${ignored}"${tail}`)), /ignored/, tail);
+    assert.match(String(run('Bash', `git worktree remove "${detached}"${tail}`)), /SAVE FIRST/, tail);
+    assert.equal(run('Bash', `git worktree remove "${clean}"${tail}`), null, tail);
+    assert.match(String(run('Bash', `git worktree remove --force "${clean}"${tail}`)), /SAVE FIRST/, tail);
+  }
+  assert.match(String(run('PowerShell', `git worktree remove "${ignored}" 2>$null`)), /ignored/);
+  assert.match(String(run('PowerShell', `git worktree remove "${ignored}" *> $null`)), /ignored/);
+  assert.equal(saveCheckout(clean).ok, true);
+  assert.equal(run('Bash', `git worktree remove --force "${clean}" 2>&1`), null, 'a saved worktree passes with a redirection too');
+});
+
+test('git.exe worktree prune stays allowed and a long flag is read quickly (PR 918 review, 29 Dec 2026)', () => {
+  for (const git_ of ['git', 'git.exe']) {
+    assert.equal(decideTool({ tool_name: 'exec_command', tool_input: { cmd: `${git_} worktree prune`, workdir: 'D:/Ward-Flow' } }), null, git_);
+  }
+  const started = performance.now();
+  decideTool({ tool_name: 'Bash', tool_input: { command: `git worktree remove -${'f'.repeat(50_000)}!` }, cwd: root });
+  assert.ok(performance.now() - started < 3000, 'long flag took too long');
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {

@@ -93,7 +93,8 @@ const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.
 const WORKTREE_GIT_MOVE = /git(?:\.exe)?\s+worktree\s+move/i;
 // A forcing flag on `git worktree remove`: --force and git's accepted abbreviations (--f, --fo, --for, --forc),
 // or a short-flag cluster holding f (-f, -ff, -qf). It must start a word, so a path such as D:/wf-wt/pr-5 is not one.
-const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)?|-[A-Za-z]*f[A-Za-z]*)(?=$|[\s"'\\;&|)])`;
+// The letters before the first f exclude f, so a very long run of f is read once, not once per letter.
+const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)?|-[A-EG-Za-eg-z]*f[A-Za-z]*)(?=$|[\s"'\\;&|)])`;
 // Strict mode (HARDSTOPS_STRICT=1 / HARDSTOPS_NO_AUTOSAVE=1) blocks a worktree move and a forced removal from the plain
 // text, wherever it sits (xargs, find -exec, eval, a non-shell tool's arguments), because the command parser that
 // decides forced removals in autosave mode does not see through every wrapper (independent review of PR 918).
@@ -134,7 +135,7 @@ function stripProse(text, shell) {
   return text;
 }
 // Reversible, version-controlled changes that read like deletions.
-const REVERSIBLE = [[/git\s+worktree\s+prune(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
+const REVERSIBLE = [[/git(?:\.exe)?\s+worktree\s+prune(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
 // syntax error there, which made the advertised override unusable from the PowerShell tool.
 const OVERRIDE = /^\s*(CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/;
@@ -2577,6 +2578,21 @@ function resolveWorktreeTarget(spec, dir, gitArgs = []) {
   return matches.length === 1 ? matches[0] : candidate;
 }
 
+// The words git itself receives. A redirection (`2>/dev/null`, `> out.txt`, `2>$null`, `path>file`) or a trailing comment
+// is not an operand; counting one as a second path left the real worktree unchecked.
+function withoutRedirections(args) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    if (args[k].startsWith('#')) break;
+    const at = args[k].search(/[<>]/);
+    if (at < 0) { out.push(args[k]); continue; }
+    const before = args[k].slice(0, at);
+    if (before && !/^(?:\d+|\*)$/.test(before)) out.push(before);
+    if (/^[<>]+$/.test(args[k].slice(at))) k++; // the file name is the next word
+  }
+  return out;
+}
+
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
@@ -2595,11 +2611,12 @@ function gitDecision(args, cwd, envRepo = false) {
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    if (rest[0] === 'move') return WORKTREE_REASON;
-    if (rest[0] !== 'remove') return null;
-    const endOfOptions = rest.indexOf('--');
-    const options = endOfOptions < 0 ? rest.slice(1) : rest.slice(1, endOfOptions);
-    const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : rest.slice(endOfOptions + 1));
+    const words = withoutRedirections(rest);
+    if (words[0] === 'move') return WORKTREE_REASON;
+    if (words[0] !== 'remove') return null;
+    const endOfOptions = words.indexOf('--');
+    const options = endOfOptions < 0 ? words.slice(1) : words.slice(1, endOfOptions);
+    const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : words.slice(endOfOptions + 1));
     const gitDirArgs = gitDirRaw ? ['--git-dir', absolutePath(gitDirRaw, dir) ?? gitDirRaw] : [];
     const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir, gitDirArgs) : null;
     const forced = options.some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
