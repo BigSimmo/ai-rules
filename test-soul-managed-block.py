@@ -97,8 +97,11 @@ class SoulTests(unittest.TestCase):
         r = self.run_py('--soul', str(self.soul), '--source', str(self.tmp / 'missing.md')); self.assertEqual(r.returncode, 1)
 
     def test_file_mode_is_kept_and_a_symlinked_soul_is_refused(self):
-        self.soul.chmod(0o640); self.apply(); self.assertEqual(self.soul.stat().st_mode & 0o777, 0o640)
-        self.assertEqual(self.backups()[0].stat().st_mode & 0o777, 0o640)
+        if os.name != 'nt':
+            self.soul.chmod(0o640); self.apply(); self.assertEqual(self.soul.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(self.backups()[0].stat().st_mode & 0o777, 0o640)
+        else:
+            self.apply(); self.assertEqual(len(self.backups()), 1)
         real = self.tmp / 'real.md'; real.write_text(f'{BEGIN}\nold\n{END}\n'); before = real.read_bytes()
         link = self.tmp / 'link.md'; link.symlink_to(real)
         r = self.run_py('--soul', str(link), '--source', str(self.src)); self.assertEqual(r.returncode, 1, r.stderr)
@@ -145,6 +148,7 @@ class SoulTests(unittest.TestCase):
         for p in [self.soul, *self.tmp.glob('SOUL.md.ai-rules-pre-undo.*')]:
             st = p.stat(); self.assertEqual((st.st_uid, st.st_gid), (65534, 65534), p.name)
 
+    @unittest.skipUnless(hasattr(os, 'geteuid') and hasattr(os, 'getegid') and hasattr(os, 'fchown'), 'POSIX uid/gid only')
     def test_owner_change_is_attempted_and_a_refusal_is_silent(self):
         # in-process, so it runs without root: fchown raising PermissionError must not stop the write
         import importlib.util

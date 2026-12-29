@@ -137,8 +137,9 @@ if ($rawAll -notmatch $hermesLineRe) {
 $hermes = ($rawAll -match $hermesLineRe) -and ($rawAll -cnotmatch '(?m)^MULTIPLE_BLOCKS\s*$')
 $stagedPlan = if ($rawAll -cmatch '(?m)^STAGED_PLAN=(PLAN-[A-Za-z0-9._-]+)\s*$') { $Matches[1] } else { $null }
 $stagedSha = if ($rawAll -match '(?im)^STAGED_SHA256=([0-9a-f]{64})\s*$') { $Matches[1].ToLowerInvariant() } else { $null }
-$openclawLineRe = '(?im)^OPENCLAW_SHA256=' + [regex]::Escape($sha) + '\s*$'
-$openclawDelivered = $hermes -and ($rawAll -match $openclawLineRe)
 if ($hermes -and -not ($stagedPlan -and $stagedSha)) { $hermes = $false }
-[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $null; staged = $hermes; staged_plan = $stagedPlan; staged_bundle_sha256 = $stagedSha; staged_at = (Get-Date).ToString('s'); openclaw_delivered = $openclawDelivered; note = 'written by -Send; read the cloud report in hermes-cloud-inbox done' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+$openclawLineRe = '(?im)^OPENCLAW_SHA256=' + [regex]::Escape($sha) + '\s*$'
+$openclawStaged = $hermes -and ($rawAll -match $openclawLineRe)
+$openclawDelivered = $false
+[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $null; staged = $hermes; staged_plan = $stagedPlan; staged_bundle_sha256 = $stagedSha; staged_at = (Get-Date).ToString('s'); openclaw_staged = $openclawStaged; openclaw_delivered = $openclawDelivered; note = 'written by -Send (staging only); live delivery is verified only by -Check' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 if ($hermes) { "STAGED $stagedPlan $stagedSha (not live yet): activate the staged routine non-guard candidate in the follow-up step with backup, one-step undo, and SHA-256 read-back; guard/ESTOP/patient-filter changes require Josh's exact words in the originating chat. Verify with -Check."; exit 0 } else { 'cloud did NOT stage the expected fingerprint with a plan id and sha'; exit 1 }

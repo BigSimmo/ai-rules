@@ -114,12 +114,14 @@ def write_atomic(real, data, st):
             with os.fdopen(fd, 'wb') as f:
                 f.write(data)
                 f.flush()
-                if (st.st_uid, st.st_gid) != (os.geteuid(), os.getegid()):
-                    try:
-                        os.fchown(f.fileno(), st.st_uid, st.st_gid)
-                    except (PermissionError, AttributeError):
-                        pass  # not permitted (not root): the file stays the runner's
-                os.fchmod(f.fileno(), st.st_mode & 0o7777)
+                if hasattr(os, 'geteuid') and hasattr(os, 'getegid') and hasattr(os, 'fchown'):
+                    if (st.st_uid, st.st_gid) != (os.geteuid(), os.getegid()):
+                        try:
+                            os.fchown(f.fileno(), st.st_uid, st.st_gid)
+                        except (PermissionError, AttributeError):
+                            pass  # not permitted (not root): the file stays the runner's
+                if hasattr(os, 'fchmod'):
+                    os.fchmod(f.fileno(), st.st_mode & 0o7777)
                 os.fsync(f.fileno())
             os.replace(tmp, real)
         except OSError as e:
