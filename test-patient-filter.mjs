@@ -1220,4 +1220,16 @@ check('colabPatientNamed stays fast on a line with many labelled numbers and sti
   assert.equal(colabPatientNamed(`Form example template:\n${manyIds}\nJane Testcase`), null);
 });
 
+check('deeply nested objects (>64) fail closed with nesting_depth_exceeded in checkObjectPatientData and redactObjectPatientData', () => {
+  let deep = { leaf: 'safe' };
+  for (let i = 0; i < 66; i += 1) deep = { nested: deep };
+  const checked = checkObjectPatientData(deep, { tier: 'store_send' });
+  assert.equal(checked.blocked, true);
+  assert.ok(checked.reasons.includes('nesting_depth_exceeded'), JSON.stringify(checked.reasons));
+  const redacted = redactObjectPatientData(deep, { tier: 'store_send' });
+  assert.equal(redacted.blocked, true);
+  assert.equal(redacted.changed, false);
+  assert.ok(redacted.reasons.includes('nesting_depth_exceeded'), JSON.stringify(redacted.reasons));
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
