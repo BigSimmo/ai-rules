@@ -155,7 +155,12 @@ def skills(runner, fix, now):
         if code2 == 0:
             return area('skills', 'green', 'skill drift regenerated from the repository', 'sync_delivery.py --scope skills', now)
         return area('skills', 'red', 'skills still differ after delivery', 'sync_delivery.py --scope skills', now)
-    n = sum(1 for l in out.splitlines() if l.startswith('SKILL DIFFERS'))
+    if any(l.startswith('WARNING ') and 'on hold' in l for l in out.splitlines()):
+        held = next(l for l in out.splitlines() if l.startswith('WARNING ') and 'on hold' in l)
+        return area('skills', 'amber', held.removeprefix('WARNING').strip(), 'sync_delivery.py --scope skills --check', now)
+    n = sum(1 for l in out.splitlines() if l.startswith(('SKILL DIFFERS', 'SKILL MISSING')))
+    if not n:
+        return area('skills', 'red', f'skills check failed (exit {code}); copies unverified', 'sync_delivery.py --scope skills --check', now)
     return area('skills', 'amber', f'{n} skill copies are behind the repository (the sync delivers them)', 'sync_delivery.py --scope skills', now)
 
 

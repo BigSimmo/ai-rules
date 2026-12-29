@@ -1,6 +1,6 @@
 ---
 name: paperclip-handoff
-description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
+description: Edit, resolve or close Paperclip tasks, diagnose missing run context (403), and coordinate multi-agent handoffs and checkouts.
 metadata:
   owner: ai-rules
   version: "1.1.1"
@@ -51,14 +51,34 @@ Use one task record and one execution route. Bind each request to its origin, ta
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
 - **Hard exclusions:** never put secrets in Paperclip, and never a UMRN/MRN together with a patient name. A UMRN or MRN on its own may be written to Paperclip. Other WA Health and work-mail content is allowed (Josh, 10 Dec 2026); Josh approves hard lines.
 
+## Editing an existing task
+
+Read the current issue, company, owner, checkout, and review state. Keep the existing task. Choose the route by session before writing.
+
+- **Comments and progress notes** — Apply this check even when reporting work that started outside Paperclip. Read existing comments first. Use the acting agent’s own run-scoped client or return evidence to its managing adapter. Never post a comment, approval or closure through Josh’s personal account. Without a suitable run, follow the authorised handoff below or report the missing route. After errors, inspect the response body even when the transport reports success. Verify the saved comment, author and task before considering any retry.
+- **Paperclip run** — Use its run-scoped MCP or native client and the current agent identity. The client forwards its own PAPERCLIP_RUN_ID as X-Paperclip-Run-Id. A shared interactive hub may lack that context. Never supply a different run ID or copy credentials. Honour any active checkout.
+- **Adapter-managed work** — When the adapter owns the update (including remote Hermes Cloud assignments), return the result and evidence to it. It records comments and status. Do not ask the remote session to patch metadata directly.
+- **Interactive chat** — For routine user-directed field edits only, excluding comments, approvals and closures, use an already authorised interactive Paperclip connection. First verify the account and company with paperclip_connection. Find the exact identifier via paperclip_search_tasks. Use paperclip_update_task with that UUID, a fresh requestId and only the requested fields. Re-read and disclose that Paperclip recorded the connected person. This does not establish an agent-authored proof or decision. Without that connection, use an authorised Paperclip assignment for the actual worker or report the missing route.
+- **403 missing run context** — Read back first. Check the current run and client. Only retry a confirmed unapplied change through the correct authorised route, retaining the same requestId for an identical retry. Never change identity to override a refusal. Preserve all other denials, protected work, approvals, proof and review requirements. Verify the final fields and attribution before reporting success.
+
+### One request from chat
+
+For a routine edit, take the issue reference and requested change from Josh's message. Resolve identifiers, select the authorised route and verify the saved result yourself. Never ask Josh to copy IDs between clients. If a request is ambiguous, clarify only the missing detail. An edit is complete when a fresh read shows the intended value. For closure, check the actual terminal status.
+
+- **Dot** — Check the paired account with paperclip_dot_capabilities. Use the matching offered assignment. If idle, use paperclip_dot_request_work for an eligible task already assigned to Dot, or paperclip_dot_request_turn for a new request in Dot. Drain the inbox, read the assignment and confirm its task before accepting. Use only its catalog. For example, set_task_title edits the active task, and get_task_context verifies it. Resolve pending operations with paperclip_dot_operation_status using the same requestId. For completed work, submit evidence and the current completion contract via paperclip_finish. After acceptance, send the identical structured result via paperclip_dot_finish. Check the saved status separately.
+- **Grok or Claude without a live run** — For eligible field edits only, prefer the authorised interactive connection above when available. If only an agent client is available and a genuine run is required, use normal delegation when authorised. Check the active owner and existing assignments first. Reuse an existing handoff. Otherwise create one scoped assignment via paperclipCreateIssue for an available worker outside the parent owner chain. Use the same project, parentId and a stable idempotencyKey. Include the exact target identifier, expected current value, requested change and readback. The worker must use its own run, respect permissions and stop if the target changed. Do not take over active work, wake paused seats or create a second copy of the target. On delegation_cycle, reconcile before choosing an eligible worker. Never route around an access denial, approval, review or proof requirement.
+- **Verify both tasks** — A handoff receipt only confirms delivery. Read the target again before reporting success. If the worker cannot proceed, retain the original task and report the exact blocker. Claude Desktop is interactive only. Claude Duet polls on its own schedule. Do not report a queued check as a completed edit.
+
 ## 1. Create, Checkout, and Comment
 
-1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
+The comment and attribution checks above apply throughout this guide, including handoff helpers, acknowledgements and progress reports. If an adapter owns the write, return the evidence to it instead of making the call.
+
+1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead. Connectivity alone does not authorise comments. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
    - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the main chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
-5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
+5. **Post concrete evidence:** Return evidence to the managing adapter or use `paperclipAddComment` from your own run-scoped client. Include safe paths, commands, results and outstanding work. An agent name in the text does not establish authorship.
 
 ### Close verified work from its assigned run
 
@@ -73,7 +93,7 @@ Use one task record and one execution route. Bind each request to its origin, ta
   ```
 
 - The guard requires `command=` with a value plus either `exit_code=0` or `verified_at=` with a value on the `[PROOF]` line. An ACK, a bare `[PROOF]` marker, or `scope=issue-wide` alone does not satisfy it. Supply the actual result, and never claim a successful exit for a failed check. Omit `expectedStatusVersion` for closure because it is reserved for status-only `backlog` to `todo` promotion. Optional comment request IDs must be UUIDs. Read back the status before retrying a write with an uncertain result.
-- If the `done` request is explicitly refused and the work is independently verified, re-read the issue and move it to `in_review` with the proof and exact refusal in the update comment. Use the same recovery step when reconciling a previously finished task, after verifying the source run, current owner, and evidence on the issue. Paperclip requires an actionable review path, such as an existing pending review interaction or the designated human reviewer set with `assigneeUserId`. Keep the original agent recorded in the evidence when routing to a human. Avoid separate fallback comments that can wake another run. If a newer run owns the checkout, leave the transition to that run. Missing evidence or unfinished work still requires an explicit next action.
+- For missing run context, follow the 403 guidance above and leave status unchanged. For other cases, if the `done` request is explicitly refused and the work is independently verified, re-read the issue and move it to `in_review` with the proof and exact refusal in the update comment. Use the same recovery step when reconciling a previously finished task, after verifying the source run, current owner, and evidence on the issue. Paperclip requires an actionable review path, such as an existing pending review interaction or the designated human reviewer set with `assigneeUserId`. Keep the original agent recorded in the evidence when routing to a human. Avoid separate fallback comments that can wake another run. If a newer run owns the checkout, leave the transition to that run. Missing evidence or unfinished work still requires an explicit next action.
 
 ## 2. ALWAYS Release Before Reassigning (`409 Conflict` Rule)
 
@@ -85,7 +105,7 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
   node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
   ```
 
-- For direct MCP handoffs, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
+- For direct MCP handoffs from your own run-scoped client, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
 - Paperclip schedules a wake for eligible assignments. Verify a recipient run or acknowledgement when delivery matters. If any step returns an uncertain result, reconcile the existing task before retrying.
 
 ## 3. Peer notifications

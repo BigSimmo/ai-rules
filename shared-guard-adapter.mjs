@@ -168,6 +168,34 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   return ['manual', 'smart'].includes(hermesApprovalsMode(env, home));
 }
 
+// Antigravity App/IDE GUI sessions inherit Windows User env HERMES_HEADLESS_NO_ASK=1 on Josh's PC.
+// Always return false when an explicit unattended/cloud/Hermes headless marker is set (even if
+// HERMES_HEADLESS_NO_ASK is not '1'). Otherwise preserve existing behavior when HERMES_HEADLESS_NO_ASK !== '1'.
+// When HERMES_HEADLESS_NO_ASK === '1', allow interactive PreToolUse "ask" prompts only when the payload
+// positively attests a top-level Antigravity App or IDE GUI conversation (explicitly requiring
+// rootConversationId === conversationId and excluding antigravity-cli used by headless `agy -p`).
+export function antigravityMayAsk(payload, env = process.env) {
+  if (envOn(env.AGY_UNATTENDED) || envOn(env.ANTIGRAVITY_HEADLESS_NO_ASK)) return false;
+  if (['PC_TASK_ORIGIN', 'HERMES_TASK_ORIGIN', 'HERMES_SESSION_PLATFORM', 'HERMES_BRIDGE_DEPTH'].some(name => String(env[name] ?? '').trim() !== '')) return false;
+  if (HERMES_HEADLESS_MARKERS.some(name => name !== 'HERMES_HEADLESS_NO_ASK'
+    && String(env[name] ?? '').trim() !== ''
+    && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
+  if (String(env.HERMES_HEADLESS_NO_ASK ?? '').trim() !== '1') return true;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (payload.hookEventName !== 'PreToolUse') return false;
+  const convId = typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
+  if (!/^[A-Za-z0-9._-]{8,128}$/.test(convId) || !/[A-Za-z0-9]/.test(convId)) return false;
+  if (typeof payload.rootConversationId !== 'string' || payload.rootConversationId.trim() !== convId) return false;
+  const escapedConv = convId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const guiBrainRe = new RegExp(`(?:^|\\/)\\.gemini\\/antigravity(?:-ide)?\\/brain\\/${escapedConv}(?:\\/|$)`, 'i');
+  const cliBrainRe = /(?:^|\/)\.gemini\/antigravity-cli(?:\/|$)/i;
+  const paths = [payload.transcriptPath, payload.artifactDirectoryPath].filter(v => typeof v === 'string' && v.trim() !== '');
+  if (!paths.length) return false;
+  const normalized = paths.map(p => p.trim().replaceAll('\\', '/'));
+  if (normalized.some(p => /(?:^|\/)\.\.(?:\/|$)/.test(p) || cliBrainRe.test(p))) return false;
+  return normalized.some(p => guiBrainRe.test(p));
+}
+
 // Tool-hook interactive asks come only from Josh's Claude chat (or a terminal Hermes session); verified Telegram
 // owner approvals go through channel_approval.py (numeric ID allowlist; Josh, 19 Dec 2026 18:09 AWST, JOSA-993).
 
@@ -658,14 +686,162 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
   const isTempPrompt = SM_SESSION_PRIVATE_RE.test(smStripQuoted(String(payload.lastUserInput ?? '')));
   let isTempState = false;
+  let stateDamaged = false;
+  const isTransientFsErr = err => ['EBUSY', 'EAGAIN', 'EPERM', 'EACCES'].includes(err?.code);
+  const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
   try {
-    const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
-    const stateFile = path.join(os.homedir(), '.gemini', 'config', 'supermemory', 'state', `${conv}.json`);
-    const st = JSON.parse(readFileSync(stateFile, 'utf8'));
-    if (st && st.privacyBlocked === true) isTempState = true;
-  } catch {}
+    // Match supermemory_hook.py:_event_ids(): check every distinct non-empty session/conversation ID
+    // (trimmed, skipping empty/'default'), falling back to ['default'] when none is provided.
+    const rawIds = [payload.conversationId, payload.conversation_id, payload.session_id, payload.sessionId]
+      .filter(v => typeof v === 'string')
+      .map(v => v.trim())
+      .filter(v => v && v !== 'default');
+    const convIds = rawIds.length
+      ? [...new Set(rawIds.map(id => id.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96)))]
+      : ['default'];
+    const stateSegments = ['.gemini', 'config', 'supermemory', 'state'];
+    const stateDir = path.join(os.homedir(), ...stateSegments);
+    // Validate stateDir and its ancestors top-down so a regular file or dangling symlink replacing any
+    // segment fails closed even on Windows (where libuv maps ERROR_PATH_NOT_FOUND on child paths to ENOENT).
+    let stateDirExists = true;
+    let curDir = os.homedir();
+    for (const seg of stateSegments) {
+      curDir = path.join(curDir, seg);
+      let dirStat = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          dirStat = lstatSync(curDir);
+          break;
+        } catch (dirErr) {
+          if (dirErr?.code === 'ENOENT') {
+            stateDirExists = false;
+            break;
+          }
+          if (isTransientFsErr(dirErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (!stateDirExists || stateDamaged) break;
+      if (dirStat.isSymbolicLink()) {
+        let targetStat = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            targetStat = statSync(curDir);
+            break;
+          } catch (targetErr) {
+            if (isTransientFsErr(targetErr) && attempt < 2) {
+              await sleepMs(20 * (attempt + 1));
+              continue;
+            }
+            stateDamaged = true;
+            break;
+          }
+        }
+        if (stateDamaged || !targetStat?.isDirectory()) {
+          stateDamaged = true;
+          break;
+        }
+      } else if (!dirStat.isDirectory()) {
+        stateDamaged = true;
+        break;
+      }
+    }
+    // Match supermemory_hook.py:_privacy_marker_paths(): either marker file independently blocks.
+    // Retry briefly on transient Windows atomic-replace races (EBUSY/EAGAIN/EPERM/EACCES), then fail closed
+    // on any marker check error other than ENOENT (including dangling symlinks via lstatSync).
+    for (const conv of (stateDirExists && !stateDamaged ? convIds : [])) {
+      const markerFiles = [
+        path.join(stateDir, `${conv}.privacy_blocked.txt`),
+        path.join(stateDir, `${conv}.privacy_blocked.flag`),
+      ];
+      for (const markerFile of markerFiles) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            lstatSync(markerFile);
+            isTempState = true;
+            break;
+          } catch (markerErr) {
+            if (markerErr?.code === 'ENOENT') break;
+            if (isTransientFsErr(markerErr) && attempt < 2) {
+              await sleepMs(20 * (attempt + 1));
+              continue;
+            }
+            stateDamaged = true;
+            break;
+          }
+        }
+        if (isTempState || stateDamaged) break;
+      }
+      if (isTempState || stateDamaged) break;
+      const stateFile = path.join(stateDir, `${conv}.json`);
+      let stateFileStat = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          stateFileStat = lstatSync(stateFile);
+          break;
+        } catch (lstatErr) {
+          if (lstatErr?.code === 'ENOENT') break;
+          if (isTransientFsErr(lstatErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (stateDamaged) break;
+      if (!stateFileStat) continue;
+      if (stateFileStat.isDirectory()) {
+        stateDamaged = true;
+        break;
+      }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const rawState = readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '');
+          const st = JSON.parse(rawState);
+          if (!st || typeof st !== 'object' || Array.isArray(st)) {
+            stateDamaged = true;
+          } else if (st.privacyBlocked === true) {
+            isTempState = true;
+          }
+          break;
+        } catch (stateErr) {
+          // ONLY a genuinely missing state file counts as "not private"; a dangling symlink fails closed.
+          if (stateErr?.code === 'ENOENT') {
+            if (stateFileStat.isSymbolicLink()) {
+              stateDamaged = true;
+            } else {
+              try {
+                lstatSync(stateFile);
+                stateDamaged = true;
+              } catch (recheckErr) {
+                if (recheckErr?.code !== 'ENOENT') stateDamaged = true;
+              }
+            }
+            break;
+          }
+          if (isTransientFsErr(stateErr) && attempt < 2) {
+            await sleepMs(20 * (attempt + 1));
+            continue;
+          }
+          stateDamaged = true;
+          break;
+        }
+      }
+      if (isTempState || stateDamaged) break;
+    }
+  } catch {
+    stateDamaged = true;
+  }
   if (isTempEnv || isTempFlag || isTempPrompt || isTempState) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
+  }
+  if (stateDamaged) {
+    return 'BLOCKED: Supermemory session state file is damaged or unreadable (fail-closed); verify or remove the broken state file to re-enable Supermemory for this chat.';
   }
 
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
@@ -3662,6 +3838,7 @@ if (isDirect) {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
       // A kanban worker run is never an interactive session, whatever the environment claims.
       if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
+      if (HOST === 'antigravity') CAN_ASK = antigravityMayAsk(payload);
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');

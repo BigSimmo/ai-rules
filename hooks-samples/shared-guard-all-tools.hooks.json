@@ -53,9 +53,15 @@
     "_file": "C:/Users/joshs/AppData/Local/hermes/config.yaml and profiles/joshmail/config.yaml, hooks.pre_tool_call (YAML, shown here as JSON). Applied by hand on Josh's yes.",
     "pre_tool_call": [
       {
-        "matcher": "^(?:terminal|execute_code|process|write_file|patch|delegate_task)$",
+        "matcher": "^(?:terminal|execute_code|process|process_manage|cronjob_manage|write_file|patch|delegate_task|browser_vault_unlock|browser_vault_fill)$",
         "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs\" hermes",
         "timeout": 30,
+        "fail_closed": true
+      },
+      {
+        "matcher": "^mcp__(?:cloudflare|railway|notion)__(?!(?:(?:list|get|read|search|find|fetch|describe|show|view|status|docs|check|retrieve|query)(?:[_-]|$)|(?:notion|API)[_-](?:search|fetch|get|list|query|retrieve|read|describe|show|view|post[_-]search)(?:[_-]|$)|[a-z0-9]+(?:[_-][a-z0-9]+)*[_-](?:list|get|read|describe|show|view|status|docs|info|get_worker|get_worker_code)$)).+$",
+        "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs\" hermes",
+        "timeout": 15,
         "fail_closed": true
       }
     ]

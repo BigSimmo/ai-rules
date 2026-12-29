@@ -4,6 +4,47 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildRoutingDirective, evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
 
+for (const request of ['Please edit JOSA-2139', 'Update a Paperclip task', 'Please update the status of JOSA-2139', 'Review the evidence and close JOSA-2139', 'Resolve this Paperclip job', 'Can you update the Paperclip task?']) {
+  const route = evaluateRouting(request);
+  assert.equal(route.reason, 'trigger:task_edit');
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /paperclip_update_task/);
+  assert.match(hint, /adapter owns updates/);
+  assert.match(hint, /Never post agent comments/);
+  assert.doesNotMatch(hint, /JOSA-2139|handoff --from/);
+}
+for (const request of ['Close JOSA-2139-updater.exe', 'Do not edit JOSA-2139', 'Edit my notes about JOSA-2139', 'Explain how to close JOSA-2139']) {
+  assert.notEqual(evaluateRouting(request).reason, 'trigger:task_edit');
+}
+
+for (const request of [
+  'Add a comment to JOSA-2081', 'Please post a progress note on JOSA-2081',
+  'Can you comment on the Paperclip task?', 'Leave an update for JOSA-2081',
+  'Paperclip rejected a comment with 403', 'Paperclip returned 403',
+  'Ok.., please can you find why Paperclip rejected it',
+  'Cross-issue writes need a run to attribute them to',
+]) {
+  const route = evaluateRouting(request);
+  assert.equal(route.reason, 'trigger:task_comment', request);
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /own run-scoped client/);
+  assert.match(hint, /read back before any retry/);
+  assert.doesNotMatch(hint, /paperclip_update_task|paperclip_add_comment|JOSA-2081/);
+}
+for (const request of [
+  'Do not comment on JOSA-2081', 'Comment on JOSA-2081-file.txt',
+  'Explain how to comment on JOSA-2081', '"Paperclip returned 403"',
+  'Skip Paperclip. Add a comment to JOSA-2081', 'Add a comment to my draft about JOSA-2081',
+]) assert.equal(evaluateRouting(request).trigger, false, request);
+
+for (const request of ['Post a comment in Paperclip on JOSA-2081', 'Use Paperclip to post a comment on JOSA-2081', '/paperclip comment on JOSA-2081']) {
+  const route = evaluateRouting(request);
+  assert.equal(route.trigger, true, request);
+  const hint = buildRoutingDirective(route.reason);
+  assert.match(hint, /own run-scoped client or managing adapter/);
+  assert.match(hint, /Never post comments, approvals or closures as Josh/);
+}
+
 // 1. Positive triggers
 for (const text of [
   'Please ask Codex to review this diff when done',
