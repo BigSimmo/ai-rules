@@ -29,6 +29,7 @@ Exit: 0 ok / unchanged / dry run, 1 refused or failed, 3 markers missing, 64 usa
 import argparse
 import contextlib
 import errno
+import hashlib
 import os
 import re
 import stat
@@ -75,9 +76,15 @@ def die(msg, code=1):
 def backup_tags(block_name=DEFAULT_BLOCK_NAME, legacy=False):
     # Every block has its own tag. Plain ai-rules-bak-* files were only ever written by the older script, which knew
     # only the legacy markers, so nothing but the --legacy-markers fallback reads them.
+    # Include a short SHA-256 suffix whenever the name contains uppercase ASCII letters so mixed-case names
+    # (e.g. `Core` vs `core`) never collide on case-insensitive filesystems such as Windows NTFS.
     if legacy:
         return 'ai-rules-legacy-bak', 'ai-rules-legacy-pre-undo'
-    return f'ai-rules-bak.{block_name}', f'ai-rules-pre-undo.{block_name}'
+    if any('A' <= c <= 'Z' for c in block_name):
+        bid = f'{block_name}~{hashlib.sha256(block_name.encode("ascii")).hexdigest()[:12]}'
+    else:
+        bid = block_name
+    return f'ai-rules-bak.{bid}', f'ai-rules-pre-undo.{bid}'
 
 
 def numbered(real, tag):

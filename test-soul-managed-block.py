@@ -836,6 +836,37 @@ class SoulTests(unittest.TestCase):
                 pass
         self.assertEqual(calls, [(2, 1), (2, 1), (0, 1)])
 
+    def test_case_variant_block_names_keep_independent_backup_and_undo_histories(self):
+        # Mixed-case vs lowercase block names (e.g. Core vs core) must not overwrite each other on Windows NTFS.
+        self.soul.write_text(
+            '<!-- BEGIN:Core -->\nupper v0\n<!-- END:Core -->\n'
+            '<!-- BEGIN:core -->\nlower v0\n<!-- END:core -->\n'
+        )
+        src_upper = self.tmp / 'upper.md'
+        src_lower = self.tmp / 'lower.md'
+        src_upper.write_text('upper v1\n')
+        src_lower.write_text('lower v1\n')
+
+        r1 = self.run_py('--soul', str(self.soul), '--source', str(src_upper), '--block-name', 'Core')
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        r2 = self.run_py('--soul', str(self.soul), '--source', str(src_lower), '--block-name', 'core')
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+
+        # Updating Core keeps core v1 intact and creates separate backups; undoing both restores both v0 blocks.
+        r3 = self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'Core')
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        text_after_upper_undo = self.soul.read_text()
+        self.assertIn('upper v0', text_after_upper_undo)
+        self.assertIn('lower v1', text_after_upper_undo)
+
+        r4 = self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core')
+        self.assertEqual(r4.returncode, 0, r4.stderr)
+        text_after_both_undo = self.soul.read_text()
+        self.assertIn('upper v0', text_after_both_undo)
+        self.assertIn('lower v0', text_after_both_undo)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'Core').returncode, 66)
+        self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core').returncode, 66)
+
 
 if __name__ == '__main__':
     unittest.main()
