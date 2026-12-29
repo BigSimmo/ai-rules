@@ -218,6 +218,18 @@ test('two sends with the same checkpoint cannot both dispatch', async t => {
   }
 });
 
+test('personal renewal mail/calendar hits route to Todoist only, never Paperclip (29 Dec 2026)', async () => {
+  const rows = [
+    { q: 'invoice', source: 'mail_personal', title: 'Failed Libro.fm membership payment', snippet: 'SECRET BODY', date: '2026-12-28T01:00:00Z' },
+  ];
+  const res = await runAlerts({ client: fakeClient(rows), state: { lastRun: '2026-12-27T23:30:00Z', seen: [] }, now: new Date('2026-12-28T23:30:00Z') });
+  assert.equal(res.create, null);
+  assert.equal(res.todoistCreates.length, 1);
+  assert.equal(res.todoistCreates[0].due_date, '2026-12-29');
+  assert.ok(!res.todoistCreates[0].content.includes('SECRET BODY'));
+  assert.ok(res.todoistCreates[0].content.includes('Failed Libro.fm membership payment'));
+});
+
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {
   const hit = (commit, blob, q = 'ghp_') => ({ q, source: 'github', title: 'BigSimmo/demo: src/a.py', link: `https://github.com/BigSimmo/demo/blob/${commit.repeat(40)}/src/a.py`, ...(blob && { blobSha: blob.repeat(40) }) });
   const run = (rows, state) => runAlerts({ client: fakeClient(rows), state, now: new Date('2026-12-14T23:30:00Z') });

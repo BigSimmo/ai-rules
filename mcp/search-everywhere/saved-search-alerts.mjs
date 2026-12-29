@@ -14,6 +14,7 @@
  * Run: node saved-search-alerts.mjs [--dry-run]   (--dry-run prints counts only and writes nothing)
  */
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +23,8 @@ import { paperclipIssueKey } from './core.mjs';
 
 export const PAPERCLIP_COMPANY_ID = '9ce3e1b6-321c-44a2-9d62-f9a2956dbf01';
 export const AGENT_OPS_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea';
+export const TODOIST_RENEWALS_PROJECT_ID = '6j9HPRfRMHRWMJVC';
+export const TODOIST_ACTION_SECTION_ID = '6jH29fPf9WHh82Gj'; // Action / Failed Payments
 export const HUB = 'http://127.0.0.1:8746';
 export const MAX_LINES_PER_ALERT = 40;
 export const UNCONFIRMED_CREATE = Symbol('unconfirmed alert creation');
@@ -116,11 +119,24 @@ async function rpc(url, method, params, { fetchImpl = fetch, timeoutMs = 90_000,
   return result;
 }
 
-export function makeHubClient({ hub = HUB, fetchImpl = fetch } = {}) {
+export function makeHubClient({ hub = HUB, fetchImpl = fetch, createTodoistTask = defaultCreateTodoistTask } = {}) {
   return {
     search: args => rpc(`${hub}/search?client=saved-search-alerts`, 'tools/call', { name: 'search_everywhere', arguments: args }, { fetchImpl }),
     createTask: args => rpc(`${hub}/paperclip/codex`, 'tools/call', { name: 'paperclipCreateIssue', arguments: args }, { fetchImpl, missingReceiptOk: true }),
+    createTodoistTask,
   };
+}
+
+function defaultCreateTodoistTask(payload) {
+  const out = execFileSync('composio', ['execute', 'TODOIST_CREATE_TASK', '-d', '-'], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    timeout: 45_000,
+    windowsHide: true,
+  });
+  const parsed = JSON.parse(out);
+  if (parsed?.successful === false) throw new Error(`TODOIST_CREATE_TASK: ${parsed.error || 'failed'}`);
+  return parsed?.data ?? parsed;
 }
 
 const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -133,8 +149,10 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   // outage is searched again next run instead of skipped (Codex review, ai-rules 400). Seen hashes stop repeats.
   const watermarks = { ...(state.watermarks || {}) };
   const sections = [];
+  const todoistCreates = [];
   const problems = [];
   const newKeys = [];
+  const date = awstDate(now);
   for (const s of searches) {
     const lines = [];
     const mark = watermarks[s.key] || state.lastRun;
@@ -158,19 +176,34 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         if (seen.has(k)) continue;
         seen.add(k);
         newKeys.push(k);
+        const title = oneLine(r.title);
+        // Personal mail/calendar renewal hits belong in Todoist Renewals & bills, never Paperclip (Josh, 29 Dec 2026).
+        if (s.key === 'renewals') {
+          const hitDate = r.date ? r.date.slice(0, 10) : date;
+          todoistCreates.push({
+            project_id: TODOIST_RENEWALS_PROJECT_ID,
+            section_id: TODOIST_ACTION_SECTION_ID,
+            content: `Check personal ${r.source === 'calendar_personal' ? 'calendar' : 'email'}: ${title} (${hitDate})`,
+            description: `Saved-search alert (${r.source}, matched "${query}", ${hitDate}). Title only; open in its own app.`,
+            due_date: date,
+            priority: 3,
+          });
+          continue;
+        }
         const where = r.path || r.link || '';
         const tail = s.showQuery ? ` (matched "${query}"${where ? `; ${oneLine(where)}` : ''})` : (r.date ? ` (${r.date.slice(0, 10)})` : '');
         const label = r.source === 'github' || r.contentTrust === 'untrusted' ? 'Untrusted source text: ' : '';
-        lines.push(`- [${r.source}] ${label}${oneLine(r.title)}${tail}`);
+        lines.push(`- [${r.source}] ${label}${title}${tail}`);
       }
     }
     watermarks[s.key] = complete || !mark ? now.toISOString() : mark;
     if (lines.length) sections.push({ label: s.label, lines });
   }
-  const total = sections.reduce((n, x) => n + x.lines.length, 0);
+  const paperclipTotal = sections.reduce((n, x) => n + x.lines.length, 0);
+  const total = paperclipTotal + todoistCreates.length;
   const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000), ownAlertKeys: [...ownAlertKeys] };
-  if (first || !total) return { create: null, total, first, problems: [...new Set(problems)], nextState };
-  const date = awstDate(now);
+  if (first || !total) return { create: null, todoistCreates: [], total, first, problems: [...new Set(problems)], nextState };
+  if (!paperclipTotal) return { create: null, todoistCreates, total, first, problems: [...new Set(problems)], nextState };
   const body = [
     `New results from Josh's saved searches since ${state.lastRun.slice(0, 16).replace('T', ' ')} UTC. Titles only; open each in its own tool.`,
     '',
@@ -179,7 +212,7 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   ].join('\n');
   return {
     create: { companyId: PAPERCLIP_COMPANY_ID, projectId: AGENT_OPS_PROJECT_ID, title: `Saved-search alerts, ${date}`, description: body },
-    total, first, problems: [...new Set(problems)], nextState,
+    todoistCreates, total, first, problems: [...new Set(problems)], nextState,
   };
 }
 
@@ -204,6 +237,13 @@ export async function checkpointAlerts(statePath, original, res, client) {
     return 'superseded';
   }
   let next = res.nextState;
+  const todoistList = Array.isArray(res.todoistCreates) ? res.todoistCreates : [];
+  if (todoistList.length && typeof client.createTodoistTask === 'function') {
+    for (const task of todoistList) {
+      try { await client.createTodoistTask(task); }
+      catch { return 'pending'; }
+    }
+  }
   if (res.create) {
     let created;
     try { created = await client.createTask(res.create); }
@@ -214,6 +254,7 @@ export async function checkpointAlerts(statePath, original, res, client) {
   writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, statePath);
   unlinkSync(pending);
+  if (!res.create && todoistList.length) return 'todoist_confirmed';
   return res.create ? (next === res.nextState ? 'accepted_without_id' : 'confirmed') : 'no_task';
 }
 
