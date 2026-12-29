@@ -133,8 +133,9 @@ export function makeHubClient({ hub = HUB, fetchImpl = fetch, createTodoistTask 
   };
 }
 
+const isNonEmptyId = (v) => typeof v === 'string' && v.trim().length > 0;
 const hasTodoistTaskId = (r) => Boolean(
-  r && typeof r === 'object' && (r.id || r.task?.id || r.data?.id || r.data?.task?.id),
+  r && typeof r === 'object' && [r.id, r.task?.id, r.data?.id, r.data?.task?.id].some(isNonEmptyId),
 );
 
 function defaultCreateTodoistTask(payload) {

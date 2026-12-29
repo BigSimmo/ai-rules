@@ -311,14 +311,16 @@ test('Todoist and Paperclip checkpoints stay completely isolated and race-free (
     await checkpointTodoistAlerts(f2.todoistFile, null, todoistRes, { async createTodoistTask() { return { id: 'todoist-2' }; } }),
     'todoist_confirmed',
   );
-  // Empty / missing task ID receipt leaves Todoist .pending reserved instead of advancing state.
-  const fEmpty = checkpointFixture(t);
-  assert.equal(
-    await checkpointTodoistAlerts(fEmpty.todoistFile, null, todoistRes, { async createTodoistTask() { return {}; } }),
-    'pending',
-  );
-  assert.equal(existsSync(fEmpty.todoistFile + '.pending'), true);
-  assert.equal(existsSync(fEmpty.todoistFile), false);
+  // Malformed / missing / non-string / blank task ID receipts leave Todoist .pending reserved instead of advancing state.
+  for (const badReceipt of [{}, { id: true }, { id: '   ' }, { id: '' }, { id: 123 }, null, undefined]) {
+    const fBad = checkpointFixture(t);
+    assert.equal(
+      await checkpointTodoistAlerts(fBad.todoistFile, null, todoistRes, { async createTodoistTask() { return badReceipt; } }),
+      'pending',
+    );
+    assert.equal(existsSync(fBad.todoistFile + '.pending'), true);
+    assert.equal(existsSync(fBad.todoistFile), false);
+  }
   const f3 = checkpointFixture(t);
   mkdirSync(f3.todoistFile + '.pending');
   assert.equal(
