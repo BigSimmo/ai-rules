@@ -16,11 +16,11 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 ## Operations & memory
 - **Restarts (R87):** Restart (gracefully) or stop OpenClaw/Hermes if needed; tell Josh (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
-- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders only. No sign-ins/keys/clinical. **3-home task split (29 Dec):** Todoist = personal/bills/domains/medical (`Renewals & bills`), Google Calendar `Subscriptions` = quiet all-day renewal dates, Paperclip = AI/code/infra (`Money` retired; spend-cap alerts in `Agent Ops`; `Deferred`, `Lessons`, `Decisions`). Check Deferred before work/asks. “Add to deferred list” holds same ID until Josh resumes (§7). Codex closes with proof, verifies or flags blocker. Crosswalk retired. Supermemory notes, 1Password secrets, Drive files, Notion docs only. Prefix ☁️/💼/💻.
-- **Memory & rules:** Skip Supermemory in private chats and WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in the main chat. Rules: `global-rules.md`, sync + `--check`.
-- Vault saves/updates: `vault-rule` (§5). Relay only non-secret metadata.
-- **Drive & saving:** “Save this” = right Drive folder, then send the link; nothing private or WA Health mail in `AI-Agent-Storage` (§7, Agent contract).
-- **Estate ledger:** Log live edits no PR records: `ai-rules/ledger/estate_ledger.py`.
+- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders; no sign-ins/keys/clinical. **3-home tasks (29 Dec):** Todoist=personal/bills/medical, Cal `Subscriptions`=renewal dates, Paperclip=AI/code/infra (`Money` retired). Check Deferred first (§7). Codex closes w/ proof. Crosswalk retired. Supermemory=notes, 1P=secrets, Drive=files, Notion=docs. Prefix ☁️/💼/💻.
+- **Memory & rules:** Skip Supermemory in private/WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`. Rules: `global-rules.md`, sync+`--check`.
+- Vault: `vault-rule` (§5). Metadata only.
+- **Drive:** “Save this”=right folder+link; no private/WA Health mail in `AI-Agent-Storage` (§7).
+- **Ledger:** Live edits without PR: `ai-rules/ledger/estate_ledger.py`.
 <!-- CANARY:core-end-32k-intact -->
 <!-- END:global-rules-core -->
 
