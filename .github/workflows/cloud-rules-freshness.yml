@@ -35,10 +35,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Agent-approved merge runs on PR comments and schedules even when no PR merges;
-          # skip duplicate checks when this main SHA already carries a cloud-rules/manifest status.
-          existing="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}?per_page=100" \
-            --jq 'add | map(select(.context == "cloud-rules/manifest" and .creator.login == "github-actions[bot]")) | .[0].state // ""' 2>/dev/null || echo "")"
-          if [ -n "$existing" ]; then
+          # skip duplicate checks when this main SHA already carries a successful cloud-rules/manifest status.
+          # gh refuses --slurp together with --jq, so jq runs on its own. Any error, or a failed status, runs the checks.
+          existing="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}?per_page=100" 2>/dev/null \
+            | jq -r 'add | map(select(.context == "cloud-rules/manifest" and .creator.login == "github-actions[bot]")) | .[0].state // ""' 2>/dev/null || echo "")"
+          if [ "$existing" = success ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Skipping workflow_run: ${GITHUB_SHA} already has cloud-rules/manifest=${existing}."
           else

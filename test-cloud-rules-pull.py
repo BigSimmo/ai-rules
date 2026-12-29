@@ -983,5 +983,29 @@ class PullTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.tmp / 'c.out').read_text().strip(), '[]')
 
+    @unittest.skipUnless(shutil.which('bash') and shutil.which('jq'), 'needs bash and jq')
+    def test_freshness_workflow_gate_skips_only_an_already_verified_main(self):
+        text = (ROOT / '.github' / 'workflows' / 'cloud-rules-freshness.yml').read_text(encoding='utf-8')
+        body = re.search(r'id: gate\n.*?run: \|\n(.*?)\n      - uses:', text, re.S).group(1)
+        script = '\n'.join(line[10:] for line in body.split('\n'))
+        bindir = self.tmp / 'bin'; bindir.mkdir()
+        # Like the real gh: --slurp is refused together with --jq.
+        (bindir / 'gh').write_text('#!/bin/bash\ncase " $* " in *" --slurp "*" --jq "*) echo refused >&2; exit 1 ;; esac\n'
+                                   '[ -n "$GH_FAIL" ] && exit 1\ncat "$GH_BODY"\n')
+        (bindir / 'gh').chmod(0o755)
+        ours = {'context': 'cloud-rules/manifest', 'creator': {'login': 'github-actions[bot]'}}
+        other = {'context': 'cloud-rules/manifest', 'creator': {'login': 'someone'}, 'state': 'success'}
+        cases = [([[dict(ours, state='success')]], '', 'true'), ([[dict(ours, state='failure')]], '', 'false'),
+                 ([[dict(ours, state='failure'), dict(ours, state='success')]], '', 'false'),
+                 ([[other]], '', 'false'), ([[]], '', 'false'), ([[dict(ours, state='success')]], '1', 'false')]
+        for i, (pages, fail, want) in enumerate(cases):
+            data, out = self.tmp / f'st{i}.json', self.tmp / f'out{i}'
+            data.write_text(json.dumps(pages))
+            env = dict(os.environ, PATH=f'{bindir}:{os.environ["PATH"]}', GH_BODY=str(data), GH_FAIL=fail,
+                       GITHUB_OUTPUT=str(out), GITHUB_REPOSITORY=REPO, GITHUB_SHA='a' * 40)
+            r = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(out.read_text().strip(), f'skip={want}', (i, r.stdout))
+
 if __name__ == '__main__':
     unittest.main()

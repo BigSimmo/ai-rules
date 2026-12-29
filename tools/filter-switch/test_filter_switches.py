@@ -281,13 +281,18 @@ class FilterSwitchCliTests(unittest.TestCase):
         self.assertTrue(parser.parse_args(rb_none_local.split()[1:]).local_only)
 
         rb_noop_local = filter_switch._build_rollback_cmd(prev, prev, local_only=True)
-        self.assertEqual(rb_noop_local, 'filters preset josh-default --local-only')
+        self.assertEqual(rb_noop_local, 'filters status --local-only')
+        self.assertTrue(parser.parse_args(rb_noop_local.split()[1:]).local_only)
 
         # local_only=False omits --local-only across all forms.
         rb_remote = filter_switch._build_rollback_cmd(prev, upd, local_only=False)
         self.assertNotIn('--local-only', rb_remote)
         self.assertEqual(filter_switch._build_rollback_cmd(None, upd, local_only=False), 'filters preset josh-default')
-        self.assertEqual(filter_switch._build_rollback_cmd(prev, prev, local_only=False), 'filters preset josh-default')
+        self.assertEqual(filter_switch._build_rollback_cmd(prev, prev, local_only=False), 'filters status')
+
+        # An optional protection that is already ON must survive the rollback of a change that did nothing.
+        extra_on = {**SPEC_DEFAULTS, 'documents_colab_filter': True}
+        self.assertNotIn('preset', filter_switch._build_rollback_cmd(extra_on, dict(extra_on)))
 
         # End-to-end: _apply_changes threads local_only into _build_rollback_cmd for toggles and presets.
         self.path.write_text(json.dumps(SPEC_DEFAULTS), encoding='utf-8')

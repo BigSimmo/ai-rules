@@ -35,7 +35,7 @@ class SoulTests(unittest.TestCase):
         return self.run_py('--soul', str(self.soul), '--source', str(self.src), *extra)
 
     def backups(self):
-        return sorted(self.tmp.glob('SOUL.md.ai-rules-bak-*'))
+        return sorted(self.tmp.glob('SOUL.md.ai-rules-bak.josh-hermes-shared-core-*'))
 
     def test_only_the_block_changes_and_the_rest_is_byte_identical(self):
         r = self.apply(); self.assertEqual(r.returncode, 0, r.stderr)
@@ -104,7 +104,7 @@ class SoulTests(unittest.TestCase):
         r = self.run_py('--soul', str(link), '--source', str(self.src)); self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn('symlink', r.stderr)
         self.assertTrue(link.is_symlink()); self.assertEqual(real.read_bytes(), before)
-        self.assertEqual(list(self.tmp.glob('real.md.ai-rules-bak-*')), [])
+        self.assertEqual(list(self.tmp.glob('real.md.ai-rules-*')), [])
         r = self.run_py('--soul', str(link), '--undo'); self.assertEqual(r.returncode, 1, r.stderr)
 
     # ---------------------------------------------------------------- PR 706 review follow-ups
@@ -116,7 +116,7 @@ class SoulTests(unittest.TestCase):
         text = self.soul.read_text()
         self.assertIn('edited later', text); self.assertIn('line added after update', text)
         self.assertIn(f'{BEGIN}\nold block text\n{END}', text); self.assertNotIn('synthetic rule', text)
-        keeps = sorted(self.tmp.glob('SOUL.md.ai-rules-pre-undo-*'))
+        keeps = sorted(self.tmp.glob('SOUL.md.ai-rules-pre-undo.josh-hermes-shared-core-*'))
         self.assertEqual(len(keeps), 1); self.assertEqual(keeps[0].read_text(), edited)
         self.assertEqual(self.backups(), [])
 
@@ -142,7 +142,7 @@ class SoulTests(unittest.TestCase):
         for p in (self.soul, self.backups()[0]):
             st = p.stat(); self.assertEqual((st.st_uid, st.st_gid, st.st_mode & 0o777), (65534, 65534, 0o644), p.name)
         r = self.run_py('--soul', str(self.soul), '--undo'); self.assertEqual(r.returncode, 0, r.stderr)
-        for p in [self.soul, *self.tmp.glob('SOUL.md.ai-rules-pre-undo-*')]:
+        for p in [self.soul, *self.tmp.glob('SOUL.md.ai-rules-pre-undo.*')]:
             st = p.stat(); self.assertEqual((st.st_uid, st.st_gid), (65534, 65534), p.name)
 
     def test_owner_change_is_attempted_and_a_refusal_is_silent(self):
@@ -486,7 +486,7 @@ class SoulTests(unittest.TestCase):
         self.assertEqual(self.apply('--block-name', 'legacy').returncode, 0)
         self.src.write_text('orig v2\n')
         self.assertEqual(self.apply('--legacy-markers').returncode, 0)
-        self.assertEqual(len(self.backups()), 1)
+        self.assertTrue(pre_upgrade.exists())
         self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-bak.legacy-*'))), 1)
         self.assertEqual(len(list(self.tmp.glob('SOUL.md.ai-rules-legacy-bak-*'))), 1)
 
@@ -595,6 +595,20 @@ class SoulTests(unittest.TestCase):
         self.assertIn(f'{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}', text)
         self.assertFalse(pre_leg.exists())
 
+    def test_default_append_can_be_undone_after_the_legacy_block_changes(self):
+        self.soul.write_text(f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+        self.src.write_text('core v1\n')
+        self.assertEqual(self.apply('--append-if-missing').returncode, 0)
+        self.src.write_text('legacy v1\n')
+        self.assertEqual(self.apply('--legacy-markers').returncode, 0)
+
+        r = self.run_py('--soul', str(self.soul), '--undo')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), f'# Soul\n{LEGACY_BEGIN}\nlegacy v1\n{LEGACY_END}\n')
+        r = self.run_py('--soul', str(self.soul), '--legacy-markers', '--undo')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.soul.read_text(), f'# Soul\n{LEGACY_BEGIN}\nlegacy v0\n{LEGACY_END}\n')
+
     def test_direct_undo_skips_symlink_and_non_regular_backups_across_all_namespaces(self):
         # 1C2 / 1C3: planted symlinks in default, --legacy-markers, and --block-name backups must never be followed.
         secret = self.tmp / 'secret_target.md'
@@ -609,13 +623,13 @@ class SoulTests(unittest.TestCase):
         )
         before = self.soul.read_bytes()
 
-        sym_def = self.tmp / 'SOUL.md.ai-rules-bak-0000000001'
+        sym_def = self.tmp / 'SOUL.md.ai-rules-bak.josh-hermes-shared-core-0000000001'
         sym_leg = self.tmp / 'SOUL.md.ai-rules-legacy-bak-0000000001'
         sym_named = self.tmp / 'SOUL.md.ai-rules-bak.custom-0000000001'
         sym_def.symlink_to(secret)
         sym_leg.symlink_to(secret)
         sym_named.symlink_to(secret)
-        dir_bak = self.tmp / 'SOUL.md.ai-rules-bak-0000000002'
+        dir_bak = self.tmp / 'SOUL.md.ai-rules-bak.josh-hermes-shared-core-0000000002'
         dir_bak.mkdir()
 
         for args in (['--undo'], ['--legacy-markers', '--undo'], ['--block-name', 'custom', '--undo']):

@@ -304,7 +304,8 @@ def _build_rollback_cmd(
         for k, new_val in updated.items()
         if k not in HARDLINE_SWITCHES and bool(previous.get(k, DEFAULT_SWITCHES[k])) != bool(new_val)
     ]
-    return ' && '.join(restore) if restore else f'filters preset josh-default{suffix}'
+    # Nothing changed: the rollback must change nothing either (a preset would reset switches Josh had set himself).
+    return ' && '.join(restore) if restore else f'filters status{suffix}'
 
 
 def log_to_estate_ledger(

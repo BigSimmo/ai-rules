@@ -13,12 +13,12 @@ A marker counts only on a line of its own (spaces or tabs around it are allowed)
 text is ordinary text. Each marker line must appear exactly once, BEGIN before END. Everything outside is kept
 byte for byte. A missing marker pair is refused (exit 3) unless --append-if-missing is given, which appends a new
 block at the end of the file (and only when neither marker line is present). A changed file is first copied to
-<FILE>.ai-rules-bak-<10-digit sequence> for the default block, <FILE>.ai-rules-bak.<name>-<10-digit sequence> for
---block-name <name>, or <FILE>.ai-rules-legacy-bak-<10-digit sequence> for --legacy-markers; the newest 10 per block
-are kept. --undo puts the managed block back to what it held in the newest backup and removes that backup, so repeating
+<FILE>.ai-rules-bak.<block name>-<10-digit sequence> (default block included), or
+<FILE>.ai-rules-legacy-bak-<10-digit sequence> for --legacy-markers; the newest 10 per block are kept. Older
+<FILE>.ai-rules-bak-<10-digit sequence> files are read only by --legacy-markers --undo. --undo puts the managed block back to what it held in the newest backup and removes that backup, so repeating
 it steps further back; text outside the block is kept as it is now (edits made after the update survive). Before it
-writes, the current file is copied to <FILE>.ai-rules-pre-undo-<10-digit sequence> (or .ai-rules-pre-undo.<name>- /
-.ai-rules-legacy-pre-undo- for named / legacy blocks; newest 10 kept). When the newest backup had no block (the run
+writes, the current file is copied to <FILE>.ai-rules-pre-undo.<block name>-<10-digit sequence> (or
+.ai-rules-legacy-pre-undo- for the legacy block; newest 10 kept). When the newest backup had no block (the run
 that appended it), --undo removes the appended block. No backup exits 66.
 A no-change run writes nothing. The file is replaced atomically through a new temp file in the same directory,
 keeping its mode, owner and group (the owner and group are set back when the runner may; otherwise they are left
@@ -67,10 +67,10 @@ def die(msg, code=1):
 
 
 def backup_tags(block_name=DEFAULT_BLOCK_NAME, legacy=False):
+    # Every block has its own tag. Plain ai-rules-bak-* files were only ever written by the older script, which knew
+    # only the legacy markers, so nothing but the --legacy-markers fallback reads them.
     if legacy:
         return 'ai-rules-legacy-bak', 'ai-rules-legacy-pre-undo'
-    if block_name == DEFAULT_BLOCK_NAME:
-        return 'ai-rules-bak', 'ai-rules-pre-undo'
     return f'ai-rules-bak.{block_name}', f'ai-rules-pre-undo.{block_name}'
 
 
@@ -198,8 +198,6 @@ def select_undo_backup(real, bak_tag, legacy, current):
             continue
         with open(cand, 'rb') as f:
             previous = f.read()
-        if not legacy and bak_tag == 'ai-rules-bak' and is_legacy_fallback_backup(previous, current):
-            continue
         return cand, previous
     if not legacy:
         return None

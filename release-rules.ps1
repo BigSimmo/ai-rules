@@ -18,9 +18,8 @@ param(
     [string]$ExpectedRevision = '',
     [string]$Rollback = '',
     [switch]$IncludeCloud,
-    # Fail-closed gate for -Apply -IncludeCloud: kept on until sync_cloud_fast.py proves
-    # guard/hook/ESTOP/patient-filter payloads are rejected from routine rules sync.
-    # Routine non-guard rules/skills text can be synced with backup, one-step undo, and read-back.
+    # Cloud delivery needs a separate explicit owner OK; a merge does not authorise it.
+    # Only Josh himself passes -OwnerApprovedCloud; agents must never add it on their own.
     [switch]$OwnerApprovedCloud,
     [string]$UpdateNotion = '',
     [string]$LedgerNotionPage = '',
@@ -137,7 +136,7 @@ if ($modeCount -gt 1) {
 }
 $mode = if ($Apply) { 'apply' } elseif (-not [string]::IsNullOrWhiteSpace($Rollback)) { 'rollback' } else { 'dry-run' }
 if ($Apply -and $IncludeCloud -and -not $OwnerApprovedCloud) {
-    [Console]::Error.WriteLine('-Apply -IncludeCloud refused: kept fail-closed via -OwnerApprovedCloud until guard/ESTOP/patient-filter payload isolation is proven. Pass -OwnerApprovedCloud for approved releases, or sync routine non-guard rules/skills text directly with backup, undo, and read-back.')
+    [Console]::Error.WriteLine('-Apply -IncludeCloud refused: live Cloud delivery needs a separate explicit owner OK (a merge does not authorise it). Josh must pass -OwnerApprovedCloud himself, or run local release without -IncludeCloud.')
     exit 2
 }
 if ($Apply -and $ExpectedRevision -notmatch '\A[0-9a-f]{40}\z') {
