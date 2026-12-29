@@ -867,6 +867,19 @@ class SoulTests(unittest.TestCase):
         self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'Core').returncode, 66)
         self.assertEqual(self.run_py('--soul', str(self.soul), '--undo', '--block-name', 'core').returncode, 66)
 
+        # Updating Core with source containing another block's marker pair (e.g. core or legacy) is refused cleanly.
+        before = self.soul.read_bytes()
+        for bad_label, bad_src in (
+            ('other_block', 'upper v2\n<!-- BEGIN:core -->\nhijack\n<!-- END:core -->\n'),
+            ('legacy_block', f'upper v2\n{LEGACY_BEGIN}\nhijack\n{LEGACY_END}\n'),
+        ):
+            with self.subTest(conflicting_marker=bad_label):
+                src_upper.write_text(bad_src)
+                res = self.run_py('--soul', str(self.soul), '--source', str(src_upper), '--block-name', 'Core')
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn('managed block marker', res.stderr)
+                self.assertEqual(self.soul.read_bytes(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

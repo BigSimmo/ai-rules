@@ -66,6 +66,8 @@ def make_markers(block_name=DEFAULT_BLOCK_NAME, legacy=False):
 BEGIN, END, BEGIN_RE, END_RE = make_markers()
 _, _, DEFAULT_BEGIN_RE, DEFAULT_END_RE = make_markers(DEFAULT_BLOCK_NAME, legacy=False)
 _, _, LEGACY_BEGIN_RE, LEGACY_END_RE = make_markers(legacy=True)
+ANY_BEGIN_RE = re.compile(rb'^[ \t]*<!-- BEGIN:[A-Za-z0-9._-]+(?:[ \t]+[^>\n\r]+)?[ \t]*-->[ \t]*(\r?)$', re.M)
+ANY_END_RE = re.compile(rb'^[ \t]*<!-- END:[A-Za-z0-9._-]+ -->[ \t]*(\r?)$', re.M)
 
 
 def die(msg, code=1):
@@ -420,7 +422,11 @@ def main():
     body = body.strip(b'\n')
     if not body.strip():
         die('source is empty; refusing to write an empty block')
-    if BEGIN_RE.search(body) or END_RE.search(body) or BEGIN in body or END in body:
+    if (
+        BEGIN_RE.search(body) or END_RE.search(body) or BEGIN in body or END in body
+        or ANY_BEGIN_RE.search(body) or ANY_END_RE.search(body)
+        or LEGACY_BEGIN_RE.search(body) or LEGACY_END_RE.search(body)
+    ):
         die('source contains a managed block marker; refusing')
 
     def _do_update(cur_real, cur_st):
