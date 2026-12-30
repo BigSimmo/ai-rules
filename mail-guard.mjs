@@ -390,7 +390,9 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
   }
 
   // Generic approval cannot bind an opaque provider call to the saved draft.
-  if (reasons.some(r => / sends mail$|contains a mail send/.test(r)) &&
+  const calendarForward = !isComposioTool(toolName) &&
+    /^(?:forward_?(?:event|invite|invitation|meeting))$/i.test(toolName.split('__').at(-1));
+  if (!calendarForward && reasons.some(r => / sends mail$|contains a mail send/.test(r)) &&
       !(OUTLOOK_LOCAL_DIRECT_SEND.test(toolName) && input?.dry_run === true)) {
     return { reasons, hard: true, message: 'Mail guardrail: save it as a draft. This route cannot verify one-use permission.' };
   }

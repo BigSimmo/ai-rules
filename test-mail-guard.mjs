@@ -133,7 +133,11 @@ test('calendar RSVP passes; forward invite and Teams message ask; WA Health RSVP
   assert.equal(decide(cal + 'respond_to_event', { event_id: 'e1', response: 'accept' }), null);
   assert.equal(decide('mcp__calendar__rsvp', { id: 'e1' }), null);
   assert.equal(decide('mcp__calendar__decline_event', { id: 'e1' }), null);
-  assert.ok(decide('mcp__calendar__forward_event', { id: 'e1', to: ['a@example.test'] }));
+  const invitation = decide('mcp__calendar__forward_event', { id: 'e1', to: ['a@example.test'] });
+  assert.ok(invitation);
+  assert.notEqual(invitation.hard, true);
+  assert.match(invitation.message, /Josh confirms/);
+  assert.equal(decide('mcp__gmail__forward_email', { id: 'e1', to: ['a@example.test'] }).hard, true);
   assert.ok(decide('mcp__calendar__create_event', { attendees: ['a@example.test'] }));
   const teams = decide('mcp__microsoft-teams__send_message', { text: 'hi' });
   assert.ok(teams);
