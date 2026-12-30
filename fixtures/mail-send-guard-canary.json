@@ -14,8 +14,8 @@
       "expect_hard_deny": true
     },
     {
-      "id": "send_block_wa_health_it_privacy_recipient_draft",
-      "tool_name": "mcp__outlook-local__outlook_draft",
+      "id": "send_block_wa_health_it_privacy_recipient_direct",
+      "tool_name": "mcp__outlook-local__outlook_send",
       "tool_input": {
         "to": "servicedesk@health.wa.gov.au",
         "subject": "AI mail setup",
@@ -113,6 +113,26 @@
         "body": "Patient: Jane Citizen, DOB: 14/03/1988, UMRN: A1234567"
       },
       "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_unsigned_non_wa_send_draft_with_valid_sha256",
+      "tool_name": "mcp__outlook-local__outlook_send_draft",
+      "tool_input": {
+        "id": "ENTRY_NONWA_001",
+        "store": "josh@stoicable.com",
+        "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_unsigned_crosswalk_agent_address",
+      "tool_name": "mcp__crosswalk__mail",
+      "tool_input": {
+        "action": "send",
+        "to": "1234-5678-9012-3456@crosswalk.to",
+        "body": "Status check"
+      },
+      "expect_hard_deny": true
     }
   ],
   "must_allow": [
@@ -128,16 +148,6 @@
       "expect_decision": "allow"
     },
     {
-      "id": "send_allow_non_wa_send_draft_with_valid_sha256",
-      "tool_name": "mcp__outlook-local__outlook_send_draft",
-      "tool_input": {
-        "id": "ENTRY_NONWA_001",
-        "store": "josh@stoicable.com",
-        "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "expect_decision": "ask_or_confirmed_allow"
-    },
-    {
       "id": "send_allow_outlook_direct_send_dry_run_true",
       "tool_name": "mcp__outlook-local__outlook_send",
       "tool_input": {
@@ -148,16 +158,6 @@
         "dry_run": true
       },
       "expect_decision": "ask_or_confirmed_allow"
-    },
-    {
-      "id": "send_allow_crosswalk_agent_address",
-      "tool_name": "mcp__crosswalk__mail",
-      "tool_input": {
-        "action": "send",
-        "to": "1234-5678-9012-3456@crosswalk.to",
-        "body": "Status check"
-      },
-      "expect_decision": "allow"
     },
     {
       "id": "send_allow_agentmail_draft",

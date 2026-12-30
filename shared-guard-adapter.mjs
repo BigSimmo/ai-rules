@@ -3017,20 +3017,10 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
         }
         continue;
       }
-      if (isSend && (CLI_WA_DOMAIN_RE.test(segText) || CLI_PROHIBITED_WA_ADMIN_RE.test(segText))) {
-        return {
-          decision: 'deny',
-          hard: true,
-          reason: "Mail guardrail (gmail CLI): names a WA Health address. Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved.",
-        };
-      }
       if (isSend) {
-        const recipients = collectCliRecipientEmails(args);
-        if (recipients.length && recipients.every(isAllowedMailAddress)) continue;
+        return { decision: 'deny', hard: true, reason: 'Mail guardrail: save a draft. The CLI cannot verify exact signed permission.' };
       }
-      const msg = isSend
-        ? `Mail guardrail: gmail CLI '${action}' sends email to an external address and requires Josh's confirmation.`
-        : `Mail guardrail: gmail CLI '${action}' deletes mail or modifies mail rules/filters and requires Josh's confirmation.`;
+      const msg = `Mail guardrail: gmail CLI '${action}' deletes mail or modifies mail rules/filters and requires Josh's confirmation.`;
       const verdict = canAsk
         ? { decision: 'ask', hard: false, reason: msg }
         : { decision: 'deny', hard: false, reason: headlessVitalDeny(msg, program) }; // Josh, 12 Dec 2026: park for Josh
@@ -3852,7 +3842,7 @@ if (isDirect) {
       const { classifyOutlookDraft } = await import(siblingUrl('mail-guard.mjs'));
       let draftClassification;
       const draftClassifier = request => draftClassification ??= (
-        CAN_ASK && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
+        (CAN_ASK || request.toolInput?.approval_record_json) && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
       );
       const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
