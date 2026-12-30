@@ -54,10 +54,10 @@ Use the first rung that can finish the task. Step down only when the rung above 
 6. **Stop and put it on Josh's list:** If blocked by policy, an active spend hold or guard stop, missing sign-in, or unsupported auth.
 
 ## Hard lines & hook scope
-- Never attach to Josh's personal Chrome (`Google\Chrome\User Data`) or Edge (`Microsoft\Edge\User Data`) profiles or port `9222`, never copy their cookies, and keep `claudeInChromeDefaultEnabled` off. **Single standing exception (Josh, 22 Nov 2026):** Codex's bundled `chrome@openai-bundled` plugin stays on.
+- Any agent may offer personal Chrome or Edge. Default to isolated browsing. Before inspecting or opening a personal tab, require Josh's explicit permission once in the acting chat for that browser and task. Use only an approved integration for the agreed site and actions. Stop on withdrawal or task end. Permission never transfers to another agent or task. Without a supported route, offer a PC handoff for separate consent. Keep all sensitive-site, vault, takeover and action restrictions. Never bypass guards, attach directly to profile data or `:9222`, or copy cookies. Keep `claudeInChromeDefaultEnabled` off. Enabling Codex's bundled Chrome plugin grants no standing permission. Leave it enabled.
 - Never open `sensitive_origins` (WA Health `health.wa.gov.au`, webmail, AU banks, `1password.com`; government portals were opened 19 Dec 2026) in agent browser automation.
 - Two agents never drive the desktop at once.
-- **Honest hook scope:** Shared `PreToolUse` / `BeforeTool` guards enforce `:9222`, personal `User Data`, `op` secret commands, `sensitive_origins`, and `1password` MCP across all 6 local CLIs/adapters (Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes). Antigravity's built-in `browser_subagent` and Codex's standing Chrome exception sit outside CLI matchers and rely on policy/prompt discipline.
+- **Honest hook scope:** Shared `PreToolUse` / `BeforeTool` guards enforce `:9222`, personal `User Data`, `op` secret commands, `sensitive_origins`, and `1password` MCP across all 6 local CLIs/adapters (Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes). Antigravity's built-in `browser_subagent` and Codex's bundled Chrome plugin sit outside CLI matchers and rely on policy/prompt discipline.
 
 ## Browser Use Cloud allowance
 - Standing allowance with **no weekly cap and no per-task approval** (Josh, 6 Dec 2026). Use it for otherwise permitted tasks without asking.
