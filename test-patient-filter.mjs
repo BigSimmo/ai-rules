@@ -1240,6 +1240,17 @@ check('colabPatientNamed stays fast on a line with many labelled numbers and sti
   assert.equal(colabPatientNamed(`Form example template:\n${manyIds}\nJane Testcase`), null);
 });
 
+check('maskNotices: only a route that asks for it hides Josh\'s own numbers; nothing is blocked (30 Dec 2026)', () => {
+  const v = { body: 'Medicare 2345 67890 1 300 mg nocte' };
+  assert.deepEqual(redactObjectPatientData(v, { maskCore: true }), { value: v, changed: false, blocked: false, reasons: [] });
+  const hidden = redactObjectPatientData(v, { maskCore: true, maskNotices: true });
+  assert.equal(hidden.blocked, false);
+  assert.equal(hidden.changed, true);
+  assert.ok(!hidden.value.body.includes('67890') && hidden.value.body.includes('300 mg nocte'), hidden.value.body);
+  assert.equal(redactPatientData('Card 4111 1111 1111 1111', { tier: 'store_send' }).redacted, false);
+  assert.equal(redactPatientData('Card 4111 1111 1111 1111', { tier: 'store_send', maskNotices: true }).redacted, true);
+});
+
 check('deeply nested objects (>64) are scanned in full, not refused (30 Dec 2026)', () => {
   let deep = { leaf: 'safe' };
   for (let i = 0; i < 66; i += 1) deep = { nested: deep };
