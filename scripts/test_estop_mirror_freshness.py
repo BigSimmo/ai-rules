@@ -191,6 +191,41 @@ class CandidateTests(unittest.TestCase):
                 os.mkfifo(c);c.with_name(c.name+".attempt.json").write_bytes(valid_receipt)
                 self.assertEqual(check_all(d/"ESTOP"),[True]*4)
 
+    def test_five_minute_edge_strict_delete_parity(self):
+        strict_env={**os.environ,"HARDSTOPS_STRICT":"1","ESTOP_EDGE_REQUIRED":"0"}
+        script=(
+            "const [root, stop, now] = process.argv.slice(1);"
+            "const { pathToFileURL } = await import('node:url');"
+            "const path = (await import('node:path')).default;"
+            "const hook = await import(pathToFileURL(root + '/protect-ward-flow.mjs').href);"
+            "const opts = { estopPath: stop, now: Number(now), agentPauseDir: path.join(path.dirname(stop), 'pauses'),"
+            " estopAlertPath: path.join(path.dirname(stop), 'alert.log'), env: {}, requireFreshMirroredEstop: true, actionClass: 'delete' };"
+            "const warnings = [];"
+            "const reason = hook.estopDecision({ tool_name: 'Bash', tool_input: { command: 'rm a.txt' } }, { ...opts, warn: m => warnings.push(m) });"
+            "console.log(JSON.stringify({ reason, warnings }));"
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            base=pathlib.Path(scratch)
+            edge_stop=write_fixture(
+                base/"edge",
+                {"last_success_at":stamp(-300000),"estop":None},
+                {"started_at":stamp(-301000),"completed_at":stamp(-299999)},
+            )
+            stale_stop=write_fixture(
+                base/"stale",
+                {"last_success_at":stamp(-300001),"estop":None},
+                {"started_at":stamp(-301000),"completed_at":stamp(-300000)},
+            )
+            edge_out=json.loads(subprocess.run(
+                ["node","--input-type=module","-e",script,str(ROOT),str(edge_stop),str(MS)],
+                capture_output=True,text=True,check=True,timeout=5,env=strict_env).stdout)
+            stale_out=json.loads(subprocess.run(
+                ["node","--input-type=module","-e",script,str(ROOT),str(stale_stop),str(MS)],
+                capture_output=True,text=True,check=True,timeout=5,env=strict_env).stdout)
+            self.assertIsNone(edge_out["reason"])
+            self.assertEqual(edge_out["warnings"],[])
+            self.assertIsNotNone(stale_out["reason"])
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

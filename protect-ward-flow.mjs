@@ -918,6 +918,7 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
     return `BLOCKED: Edge Hub ESTOP cache has invalid last_success_at (fail-closed, invalid_schema).`;
   }
   if (requireFreshMirroredEstop === true && (cache.estop !== null || evidence.strictClearValid !== true || !freshMirrorClear(edgeCachePath, cache, evidence.cache_sha256, now))) return ESTOP_FRESHNESS_REASON;
+  if (requireFreshMirroredEstop === true) return null;
   const staleMs = now - lastOkMs;
   if (staleMs >= ESTOP_OFFLINE_PAUSE_MS) {
     const mins = Math.max(5, Math.floor(staleMs / 60_000));
