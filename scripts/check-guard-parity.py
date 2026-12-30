@@ -46,6 +46,25 @@ GUARDS = [
     "hooks-samples/shared-guard-all-tools.hooks.json",
 ]
 
+# In-repo plugin mirror copies: (label, plugin path, canonical repo file it must equal).
+PLUGIN_MIRRORS = [
+    ("openclaw estop-guard cloud-intake", "openclaw/estop-guard-plugin/cloud-intake.mjs", "cloud-intake.mjs"),
+    ("openclaw estop-guard hardstops", "openclaw/estop-guard-plugin/hardstops.mjs", "hardstops.mjs"),
+    ("openclaw estop-guard patient-filter", "openclaw/estop-guard-plugin/patient-filter.mjs", "patient-filter.mjs"),
+]
+# Cross-repo vendored copies checked when sibling repos exist under --repos-root (default: REPO.parent).
+VENDORED_SIBLINGS = [
+    ("agent-estate", "pc/worker/vendor/patient-filter.mjs", "patient-filter.mjs"),
+    ("agent-estate", "pc/worker/vendor/sensitive-patterns.json", "sensitive-patterns.json"),
+    ("edge-platform", "src/vendor/patient-filter.mjs", "patient-filter.mjs"),
+    ("edge-platform", "src/vendor/sensitive-patterns.json", "sensitive-patterns.json"),
+    ("hermes-agent", "agent/vendor/ai_rules/patient_filter.py", "patient_filter.py"),
+    ("hermes-agent", "agent/vendor/ai_rules/sensitive-patterns.json", "sensitive-patterns.json"),
+    ("josh-mcp-gateway", "src/vendor/patient-filter.mjs", "patient-filter.mjs"),
+    ("josh-mcp-gateway", "src/vendor/sensitive-patterns.json", "sensitive-patterns.json"),
+    ("mcp-servers", "servers/switchboard/vendor/patient-filter.mjs", "patient-filter.mjs"),
+    ("mcp-servers", "servers/switchboard/vendor/sensitive-patterns.json", "sensitive-patterns.json"),
+]
 HOME = Path(os.path.expanduser("~"))
 # Installed copies: (label, path, repo file it should equal).
 INSTALLED = [
@@ -83,6 +102,7 @@ def file_hash(path: Path) -> str | None:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ref", default="origin/main")
+    ap.add_argument("--repos-root", type=Path, default=REPO.parent, help="Directory holding sibling repo checkouts")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -99,6 +119,21 @@ def main(argv: list[str]) -> int:
         have = file_hash(REPO / rel)
         status = "missing-on-ref" if want is None else ("missing" if have is None else ("ok" if have == want else "DIFFERENT"))
         rows.append({"where": "checkout", "file": rel, "status": status, "hash": (have or "")[:12]})
+
+    for label, mirror_rel, canon_rel in PLUGIN_MIRRORS:
+        want = ref_hash(args.ref, canon_rel)
+        have = file_hash(REPO / mirror_rel)
+        status = "missing-on-ref" if want is None else ("missing" if have is None else ("ok" if have == want else "DIFFERENT"))
+        rows.append({"where": label, "file": mirror_rel, "status": status, "hash": (have or "")[:12]})
+
+    for repo_name, sib_rel, canon_rel in VENDORED_SIBLINGS:
+        sib_path = args.repos_root / repo_name / sib_rel
+        have = file_hash(sib_path)
+        if have is None:
+            continue  # sibling checkout not present on this machine
+        want = ref_hash(args.ref, canon_rel)
+        status = "missing-on-ref" if want is None else ("ok" if have == want else "DIFFERENT")
+        rows.append({"where": f"vendored:{repo_name}", "file": str(sib_path), "status": status, "hash": have[:12]})
 
     for label, path, rel in INSTALLED:
         have = file_hash(path)

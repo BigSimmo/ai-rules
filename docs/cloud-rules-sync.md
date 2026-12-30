@@ -7,6 +7,7 @@ Added 19 Dec 2026 (josh: "ensure the system is working and setup correctly that 
 | Job | Where | What it proves |
 |---|---|---|
 | `.github/workflows/cloud-rules-freshness.yml` | GitHub Actions: every push to `main`, daily 03:17 UTC, manual | Generated mirrors equal `global-rules.md`; ledgers and indexes are current; publishes the `cloud-rules/manifest` commit status |
+| `.github/workflows/cloud-rules-pr.yml` | GitHub Actions: every pull request to `main` | Same mirror, hash and ledger checks, so a source change cannot merge while generated files lag |
 | `scripts/cloud-rules-pull.sh` | Each Linux cloud host, on a timer | The host holds the verified tip of `main`, with a receipt |
 | `daily-rules-check.ps1` | PC (unchanged) | PC-installed copies match |
 
@@ -23,7 +24,7 @@ Then `test-cloud-rules-pull.py`, `test-public-rules.py` and `test-freshness-path
 
 ### Fixing a red run
 
-A mirror differs: do not hand-edit it. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo.
+A mirror differs: do not hand-edit it. In the same pull request, run `python scripts/regenerate-rule-mirrors.py`. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo. The pull-request check fails until those generated files and recorded hashes match.
 
 Why this was red on the PC from 11 Dec: the generator refuses to run when a reviewed core/detail/public hash in `adapter-manifest.json` is stale, and nothing but the PC's daily check noticed. Many rule PRs merged without the refresh, so the check reported `matches_source_section` false for the public mirror and the repo copies derived from it every day.
 
@@ -175,17 +176,19 @@ A timer or cron job is not an agent session, so a report sent from one would be 
 Hermes Cloud and OpenClaw Cloud agents load rules from `SOUL.md`, which the pull never touches. The script writes the installed `core.md` between two marker lines in `SOUL.md` and changes nothing else:
 
 ```
-<!-- BEGIN ai-rules managed block -->
-<!-- END ai-rules managed block -->
+<!-- BEGIN:josh-hermes-shared-core -->
+<!-- END:josh-hermes-shared-core -->
 ```
 
 ```
 soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md --dry-run   # show, write nothing
-soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md             # write; backup SOUL.md.ai-rules-bak-<n>
+soul-managed-block.py --soul SOUL.md --source /opt/ai-rules/core.md             # write; backup SOUL.md.ai-rules-bak.<block>-<n>
 soul-managed-block.py --soul SOUL.md --undo                                     # put the block back from the newest backup (repeat to go further back)
 ```
 
-A marker counts only on a line of its own (spaces or tabs around it are allowed), so a marker quoted in prose or a code span is ordinary text. Each marker line must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically through a new temp file in the same directory, keeping its mode, owner and group (owner and group are set back when the runner may, which root always may). A symlinked `SOUL.md` is refused: point `--soul` at the real file. SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. `--undo` puts only the managed block back to what the newest backup held and keeps the text outside the block as it is now, so edits made after the update survive; it first copies the current file to `SOUL.md.ai-rules-pre-undo-<n>` (newest 10 kept). When the newest backup had no block (the `--append-if-missing` run), `--undo` removes the appended block. This is optional and off until a host runs it, and it is not part of the pull's own roll-back.
+Annotated BEGIN lines such as `<!-- BEGIN:josh-hermes-shared-core source=core.md -->` match `josh-hermes-shared-core` (matching `sync_cloud_fast.py`, `sync-cloud-rules.ps1`, and `openclaw/hosted_health.mjs`); pass `--block-name <name>` (or `--legacy-markers` for the old `ai-rules managed block` pair) if a host uses another marker. Companion files (`core-facts.md`, `curated-supermemory-saving.md`, `clinical-rag-agent-keys.md`) are already delivered standalone by `INSTALL_SET` and can be written with `--block-name` if desired.
+
+A marker counts only on a line of its own (spaces or tabs around it are allowed), so a marker quoted in prose or a code span is ordinary text. Each marker line must appear once, BEGIN first, or nothing is written. Missing markers exit 3 unless `--append-if-missing` is given (the first run on a new file). The file is replaced atomically through a new temp file in the same directory, keeping its mode, owner and group (owner and group are set back when the runner may, which root always may). A symlinked `SOUL.md` is refused: point `--soul` at the real file. SOUL.md must already exist, the newest 10 backups are kept, and a run that changes nothing writes nothing. `--undo` puts only the managed block back to what the newest backup held and keeps the text outside the block as it is now, so edits made after the update survive; it first copies the current file to `SOUL.md.ai-rules-pre-undo.<block>-<n>` (newest 10 kept). When the newest backup had no block (the `--append-if-missing` run), `--undo` removes the appended block. This is optional and off until a host runs it, and it is not part of the pull's own roll-back.
 
 Do not add it to the pull unit as `ExecStartPost=`: that unit runs as `ai-rules` with `ProtectHome=true`, `ProtectSystem=strict` and write access only to `/opt/ai-rules` and `/var/lib/ai-rules-cloud`, so it cannot write a `SOUL.md` in the agent's home. Give it a separate oneshot unit and timer that runs as the user who owns `SOUL.md` (or as root, which keeps the file's owner and group). It needs to read `/opt/ai-rules/core.md` and the script, and to write the directory that holds `SOUL.md`, because the temp file, backups and pre-undo copies are made next to it. For example, after `install -m 0755 scripts/soul-managed-block.py /usr/local/bin/soul-managed-block`:
 
@@ -227,3 +230,4 @@ All three token files (`GITHUB_TOKEN_FILE`, `CLOUD_RULES_CANARY_TOKEN_FILE`, `RU
 - It delivers whole files, not managed blocks inside files other tools own, and not guards, hooks or skills.
 - It does not update downstream project repositories' copies; those need their own PRs.
 - The PC checks keep running; nothing here reads the PC's installed copies.
+- `RULES-HOLD.txt` only holds PC-side `sync_source.py` routes (`post-merge-cloud-sync.ps1`, `sync-cloud-rules.ps1`, and `cloud-rules-pull.sh` ignore it). During a freeze, hold cloud pulls on each host with `cloud-rules-pull --undo` (or pause `ai-rules-cloud-pull.timer`), and release with `cloud-rules-pull --resume` afterwards.

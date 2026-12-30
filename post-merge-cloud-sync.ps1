@@ -10,8 +10,9 @@ confirmation is pending. Use the emitted recheck command with the same time cuto
 a plain -Check is only a general health check. Do not repeat -Apply just to refresh
 evidence. Further fast-child verification errors are reported separately.
 A staged SOUL.md change (STAGED <plan> <sha> from sync-cloud-rules.ps1 -Send) reports
-approval-pending with staged_plan and staged_sha256: it waits on Josh's original-chat approval and
-is never checked as a delivery.
+approval-pending with staged_plan and staged_sha256 and is never checked as a delivery;
+routine non-guard rules/skills text needs no Josh step once backed up with one-step undo,
+while guard/ESTOP/patient-filter changes require Josh's exact words in the originating chat.
 
   post-merge-cloud-sync.ps1                  Dry-run preview + live Cloud hash check
   post-merge-cloud-sync.ps1 -Check         Read-only Cloud sync check
@@ -140,7 +141,7 @@ if (-not $Apply) {
     } | ConvertTo-Json -Depth 8
   } else {
     if ($dryRes.output) { Write-Output $dryRes.output }
-    Write-Output "Dry-run only (zero Cloud mutations). Run with -Apply only when separately authorised for the merged revision and target."
+    Write-Output "Dry-run only (zero Cloud mutations). Run with -Apply for routine non-guard rules text (with backup, one-step undo, and read-back); guard/ESTOP/patient-filter changes require Josh's exact words."
   }
   exit $dryRes.returncode
 }
@@ -155,8 +156,9 @@ $applyRes = if ($UseInbox) {
 $deliveryStatus = 'unverified'
 $approvalStatus = $null
 $applyOutput = $applyRes.output
-# sync-cloud-rules.ps1 -Send stages SOUL.md on Hermes Cloud (PR 458): the live copy changes only after Josh's
-# scoped approval and signed activation, so a staged result waits on approval and is not checked as a delivery.
+# sync-cloud-rules.ps1 -Send stages SOUL.md on Hermes Cloud (PR 458): report staged results as
+# approval-pending with plan id and SHA; routine non-guard text needs no Josh tap once backed up with undo,
+# while guard/ESTOP/patient-filter activations require Josh's exact words in the originating chat.
 $stagedPattern = '\A(PLAN-[A-Za-z0-9._-]+)\z'
 $stagedPlan = $null
 $stagedSha = $null
@@ -193,7 +195,7 @@ if ($UseInbox) {
   }
   # Keep raw dispatch payloads out of the wrapper report; this is evidence, not an approval relay.
   $applyOutput = "Fast child exit $($applyRes.returncode); delivery evidence: $deliveryStatus."
-  if ($stagedPlan) { $applyOutput += " STAGED $stagedPlan $stagedSha (not live yet): show the plan ID and full SHA in the original chat for one scoped decision. Verify signed activation with -Check." }
+  if ($stagedPlan) { $applyOutput += " STAGED $stagedPlan $stagedSha (not live yet): routine non-guard rules apply with backup, one-step undo, and read-back; guard/ESTOP/patient-filter changes require Josh's exact words in the originating chat. Verify with -Check." }
 }
 $fastCheckFailed = (-not $UseInbox -and $applyRes.returncode -ne 0 -and $deliveryStatus -in @('reported', 'dispatch-accepted'))
 

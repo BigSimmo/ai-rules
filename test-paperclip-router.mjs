@@ -8,7 +8,9 @@ for (const request of ['Please edit JOSA-2139', 'Update a Paperclip task', 'Plea
   const route = evaluateRouting(request);
   assert.equal(route.reason, 'trigger:task_edit');
   const hint = buildRoutingDirective(route.reason);
-  assert.match(hint, /paperclip_update_task/);
+  assert.match(hint, /paperclipMe.*paperclipUpdateIssue.*proof-backed closure/);
+  assert.match(hint, /field edits alone.*paperclip_update_task/);
+  assert.match(hint, /switch identities to overcome a denial/);
   assert.match(hint, /adapter owns updates/);
   assert.match(hint, /Never post agent comments/);
   assert.doesNotMatch(hint, /JOSA-2139|handoff --from/);
@@ -28,6 +30,7 @@ for (const request of [
   assert.equal(route.reason, 'trigger:task_comment', request);
   const hint = buildRoutingDirective(route.reason);
   assert.match(hint, /own run-scoped client/);
+  assert.match(hint, /paperclipMe.*unlocked tasks/);
   assert.match(hint, /read back before any retry/);
   assert.doesNotMatch(hint, /paperclip_update_task|paperclip_add_comment|JOSA-2081/);
 }

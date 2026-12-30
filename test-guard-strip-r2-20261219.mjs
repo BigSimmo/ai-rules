@@ -55,11 +55,11 @@ test('core 3: every patient lookup tool asks, and is refused with the reason whe
 
 test('core 4: Josh Personal MCP mail tools: send_draft asks (WA Health refused); mail_action and mail_control never send', () => {
   assert.ok(mail('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }), 'send_draft is a send');
-  assert.ok(!mail('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }).hard, 'a non-WA send asks');
+  assert.ok(mail('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }).hard, 'unsigned sends are held');
   for (const args of [{ id: 'd1', to: 'someone@health.wa.gov.au' }, { id: 'd1', store: 'WA Health' }, { id: 'd1', store: 'Joshua.Example@health.wa.gov.au' }]) {
     assert.equal(mail('mcp__Josh_Personal_MCP__mail_outlook_send_draft', args)?.hard, true, JSON.stringify(args));
   }
-  assert.equal(adapter('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }).decision, 'ask');
+  assert.equal(adapter('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }).decision, 'deny');
   assert.equal(adapter('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1' }, { headless: true }).decision, 'deny');
   assert.equal(adapter('mcp__Josh_Personal_MCP__mail_outlook_send_draft', { id: 'd1', store: 'WA Health' }).decision, 'deny');
   // mail_action only tags, reminds or drafts (its server never sends); mail_control pauses or resumes the mail automation.
@@ -86,11 +86,11 @@ test('core 4: outlook-local, Crosswalk, agentmail, Gmail CLI and calendar invite
   // outlook-local send_draft needs a verified non-WA draft, so with no verification it is refused (WA Health is draft-only).
   assert.equal(mail('mcp__outlook-local__outlook_send_draft', { id: 'd1', expected_sha256: 'a'.repeat(64) })?.hard, true);
   assert.equal(mail('mcp__outlook-local__outlook_send', { to: 'a@example.com', body: 'x' })?.hard, true, 'no store defaults to WA Health');
-  assert.equal(adapter('mcp__crosswalk__mail', { action: 'send', to: 'a@example.com', body: 'hi' }).decision, 'ask');
+  assert.equal(adapter('mcp__crosswalk__mail', { action: 'send', to: 'a@example.com', body: 'hi' }).decision, 'deny');
   assert.equal(adapter('mcp__crosswalk__mail', { action: 'send', to: 'a@health.wa.gov.au', body: 'hi' }).decision, 'deny');
-  assert.equal(adapter('mcp__agentmail__send_message', { to: 'a@example.com', text: 'hi' }).decision, 'ask');
+  assert.equal(adapter('mcp__agentmail__send_message', { to: 'a@example.com', text: 'hi' }).decision, 'deny');
   assert.equal(adapter('mcp__agentmail__send_message', { to: 'a@example.com', text: 'hi' }, { headless: true }).decision, 'deny');
-  assert.equal(adapter('Bash', { command: 'gmail send --to a@example.com --subject hi' }).decision, 'ask');
+  assert.equal(adapter('Bash', { command: 'gmail send --to a@example.com --subject hi' }).decision, 'deny');
   assert.equal(adapter('Bash', { command: 'gmail send --to a@health.wa.gov.au --subject hi' }).decision, 'deny');
   assert.equal(adapter('mcp__google_calendar__create_event', { summary: 'x', attendees: ['a@example.com'] }).decision, 'ask');
   assert.equal(mcp('mcp__notion__notion-calendar-create-events', { attendees: ['a@example.com'] }).decision, 'ask');

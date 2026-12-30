@@ -132,8 +132,10 @@ print(d)' "$1"; }
 # the state dir itself stays traversable so agent sessions can read receipt.json; its contents are 077
 (umask 022; mkdir -p "$STATE") || { log "cannot create $STATE"; exit 70; }
 
-# ---------------------------------------------------------------- status / resume (no lock, no network needed)
+# ---------------------------------------------------------------- status (no lock, no network needed)
 if [ "$MODE" = status ]; then
+  py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$MAX_AGE_H" 2>/dev/null \
+    || { log "CONFIG ERROR: CLOUD_RULES_MAX_AGE_HOURS must be a positive number of hours"; exit 78; }
   [ -f "$RECEIPT" ] || { echo "STALE: no receipt at $RECEIPT (never installed)"; exit 2; }
   py - "$RECEIPT" "$MAX_AGE_H" <<'PY'
 import json, sys, datetime
@@ -149,20 +151,22 @@ try:
 except Exception:
     print(f"STALE: receipt at {sys.argv[1]} is unreadable or incomplete"); sys.exit(1)
 hold = r.get('hold', False)
-stale = chk > limit or r.get('status') not in ('installed', 'unchanged') or hold
+skew = chk < -0.2
+stale = chk > limit or skew or r.get('status') not in ('installed', 'unchanged') or hold
+note = ' CLOCK-SKEW(future)' if skew else ''
 print(f"{'STALE' if stale else 'FRESH'}: host={r['host']} commit={r['commit'][:12]} status={r.get('status')}"
-      f"{' HOLD(undo)' if hold else ''} last_check_age_h={chk:.1f} installed_age_h={ins:.1f} limit_h={limit:g} manifest={r['manifest_sha256'][:12]}")
+      f"{' HOLD(undo)' if hold else ''}{note} last_check_age_h={chk:.1f} installed_age_h={ins:.1f} limit_h={limit:g} manifest={r['manifest_sha256'][:12]}")
 sys.exit(1 if stale else 0)
 PY
   exit $?
 fi
-if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD" "$STATE/bad-manifests"; log "hold removed; next run installs main"; exit 0; fi
 
 # One run at a time. There is no environment override: roll-back runs in this process, not in a child.
 exec 9>"$STATE/lock"
 if command -v flock >/dev/null; then
   flock -n 9 || { log "another run is active"; exit 75; }
 fi
+if [ "$MODE" = resume ]; then rm -f "$STATE/HOLD" "$STATE/bad-manifests"; log "hold removed; next run installs main"; exit 0; fi
 
 write_receipt() { # status commit manifest [files-json-file] [extra-json]; --check writes nothing
   [ "$MODE" = check ] && return 0
@@ -325,6 +329,10 @@ HEALTH_TIMEOUT=$((10#$HEALTH_TIMEOUT)); GIT_TIMEOUT=$((10#$GIT_TIMEOUT)); UNIT_B
   || config_error "CLOUD_RULES_HEALTH_TIMEOUT ($HEALTH_TIMEOUT) + 3 * CLOUD_RULES_GIT_TIMEOUT ($GIT_TIMEOUT) must be at most CLOUD_RULES_UNIT_BUDGET ($UNIT_BUDGET) minus 60, or the supervisor can kill a run mid-install"
 py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$CANARY_MAX_WAIT_H" 2>/dev/null \
   || config_error "CLOUD_RULES_CANARY_MAX_WAIT_H must be a positive number of hours"
+py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>0 else 1)' "$MAX_AGE_H" 2>/dev/null \
+  || config_error "CLOUD_RULES_MAX_AGE_HOURS must be a positive number of hours"
+py -c 'import math,sys; v=float(sys.argv[1]); sys.exit(0 if math.isfinite(v) and v>=0 else 1)' "$SOAK_MIN" 2>/dev/null \
+  || config_error "CLOUD_RULES_SOAK_MINUTES must be a non-negative number of minutes"
 case "${GITHUB_TOKEN:-}" in *\"*|*\\*|*$'\n'*|*$'\r'*) config_error "GITHUB_TOKEN contains a quote, backslash or newline" ;; esac
 [ "$RING" != canary ] || [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ] || config_error "CLOUD_RULES_RING=canary needs CLOUD_RULES_HEALTH_CMD, or nothing can prove a broken change"
 if [ "$RING" = main ]; then
@@ -497,13 +505,23 @@ PY
     CURL_CFG=(-K -)
   fi
   # the token goes to curl on stdin as a config line, so it never appears in argv or logs
-  { [ -n "${_CANARY_TOK:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$_CANARY_TOK" || :; } \
-    | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null \
-    || { crc=$?; unset _CANARY_TOK; hint=""
-         [ "$crc" = 22 ] && [ -z "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ] \
-           && hint=" (the URL answered with an HTTP error; if it needs a login, set CLOUD_RULES_CANARY_TOKEN_FILE)"
-         canary_wait "canary status URL unreachable or failed$hint"; }
+  local canary_http='' crc=0
+  canary_http="$({ [ -n "${_CANARY_TOK:-}" ] && printf 'header = "Authorization: Bearer %s"\n' "$_CANARY_TOK" || :; } \
+    | curl ${CURL_CFG[@]+"${CURL_CFG[@]}"} --proto "$PROTO" --max-filesize 65536 -fsS --max-time 30 -w '%{http_code}' -o "$STAGE/canary.json" -- "$CANARY_URL" 2>/dev/null)" \
+    || crc=$?
   unset _CANARY_TOK
+  if [ "$crc" -ne 0 ]; then
+    local hint="" code_note=""
+    case "$canary_http" in [1-5][0-9][0-9]) code_note=" (HTTP $canary_http)" ;; esac
+    if [ "$crc" = 22 ] || [ "$canary_http" = 401 ] || [ "$canary_http" = 403 ]; then
+      if [ -z "${CLOUD_RULES_CANARY_TOKEN_FILE:-}" ]; then
+        hint=" (the URL answered with an HTTP error; if it needs a login, set CLOUD_RULES_CANARY_TOKEN_FILE)"
+      elif [ "$canary_http" = 401 ] || [ "$canary_http" = 403 ]; then
+        hint=" (auth rejected; check CLOUD_RULES_CANARY_TOKEN_FILE)"
+      fi
+    fi
+    canary_wait "canary status URL unreachable or failed${code_note}${hint}"
+  fi
   CANARY_ERR="$(py - "$STAGE/canary.json" "$LOCAL_MANIFEST" "$SOAK_MIN" "$MAX_AGE_H" <<'PY'
 import datetime, json, math, sys
 path, want, soak_raw, max_age_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -592,7 +610,12 @@ if [ -f "$STATE/install-unreceipted" ]; then
 import json, sys
 print(json.dumps([{'path': r[0], 'dest': r[1], 'sha256': r[2]} for r in (l.rstrip('\n').split('\t') for l in open(sys.argv[1]))]))
 PY
-    write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$PBK\",\"verification\":$VERIFICATION}" \
+    local_extra="$(py - "$PBK" "$VERIFICATION" <<'PY'
+import json, sys
+print(json.dumps({'backup': sys.argv[1], 'verification': json.loads(sys.argv[2])}))
+PY
+)"
+    write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "$local_extra" \
       || { log "the install of manifest ${LOCAL_MANIFEST:0:12} is still unrecorded: the receipt could not be written"; exit 1; }
     rm -f "$STATE/install-unreceipted" "$STATE/waiting-since"
     log "recorded the earlier install of manifest ${LOCAL_MANIFEST:0:12} (its receipt was not written then); undo: $0 --undo restores $PBK"
@@ -638,7 +661,7 @@ done < "$PLAN"
 # canary health check: a failing change rolls itself back. GITHUB_TOKEN is not passed to it, and tokens in its
 # output are redacted before they reach the log or the receipt.
 if [ -n "${CLOUD_RULES_HEALTH_CMD:-}" ]; then
-  if ! env -u GITHUB_TOKEN -u GITHUB_TOKEN_FILE CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
+  if ! env -u GITHUB_TOKEN -u GITHUB_TOKEN_FILE -u CLOUD_RULES_CANARY_TOKEN_FILE CLOUD_RULES_TARGET_DIR="$TARGET_DIR" CLOUD_RULES_COMMIT="$SHA" CLOUD_RULES_MANIFEST="$LOCAL_MANIFEST" \
        timeout -k 10 "$HEALTH_TIMEOUT" bash -c "$CLOUD_RULES_HEALTH_CMD" >"$STAGE/health.log" 2>&1; then
     why="health check failed for $SHA (manifest ${LOCAL_MANIFEST:0:12}): $(sed -E 's/(bearer)[[:space:]]+[^[:space:]]+/\1 [redacted]/gI; s/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/[redacted]/g' "$STAGE/health.log" | tail -c 300 | tr '\n"\\' '   ')"
     rollback_or_die "$BK" "$why"
@@ -662,7 +685,12 @@ printf '%s\t%s\t%s\n' "$BK" "$LOCAL_MANIFEST" "$SHA" > "$STATE/install-unreceipt
   && mv -f "$STATE/install-unreceipted.tmp" "$STATE/install-unreceipted" \
   || { rm -f "$STATE/install-unreceipted.tmp"; log "could not record the install transaction; a failed receipt write would not be reconciled"; }
 rm -f "$STATE/install-in-progress" "$STATE/waiting-since"
-write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "{\"backup\":\"$BK\",\"verification\":$VERIFICATION}" \
+bk_extra="$(py - "$BK" "$VERIFICATION" <<'PY'
+import json, sys
+print(json.dumps({'backup': sys.argv[1], 'verification': json.loads(sys.argv[2])}))
+PY
+)"
+write_receipt installed "$SHA" "$LOCAL_MANIFEST" "$STAGE/files.json" "$bk_extra" \
   || { log "installed $SHA but the receipt could not be written; the next run records it against $BK"; exit 1; }
 rm -f "$STATE/install-unreceipted"
 log "installed $SHA (manifest ${LOCAL_MANIFEST:0:12}); undo: $0 --undo"

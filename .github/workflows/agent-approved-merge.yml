@@ -1,8 +1,8 @@
 name: Agent-approved merge
-# Risk-based review (Josh, 21 Dec 2026): high-risk PRs need a separate reviewer agent's `REVIEW: APPROVE <sha>`;
-# low-risk PRs need only the author's `SELF-REVIEW: PASS <full sha>`; both need green checks. Two levels (21 Dec
-# 18:02): non-top high-risk PRs may pass on a clean automatic Codex review of the head plus the self-review. Runs the script from
-# the default branch only; PR code is never checked out or executed.
+# Review & merge gate (current: 24 Dec 2026 Rule 1 — every ai-rules PR merged without Josh naming it
+# needs an independent non-author REVIEW: APPROVE <sha>, at most two rounds; MUST-FIX-CLOSED:, OWNER-OVERRIDE:
+# (with human OWNER JOSH-WORDS: on hard-safety paths), and FOLLOW-UP: are handled by scripts/agent_approved_merge.py
+# decide()). Runs the script from the default branch only; PR code is never checked out or executed.
 on:
   issue_comment:
     types: [created, edited]   # edited: the automatic Codex review updates its state comment in place
@@ -26,6 +26,9 @@ jobs:
         && (contains(github.event.comment.body, 'REVIEW: APPROVE')
           || contains(github.event.comment.body, 'REVIEWER: APPROVE')
           || contains(github.event.comment.body, 'SELF-REVIEW: PASS')
+          || contains(github.event.comment.body, 'MUST-FIX-CLOSED:')
+          || contains(github.event.comment.body, 'OWNER-OVERRIDE:')
+          || contains(github.event.comment.body, 'FOLLOW-UP:')
           || (github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
             && contains(github.event.comment.body, 'codex-review-state'))))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'

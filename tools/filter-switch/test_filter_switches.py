@@ -221,6 +221,118 @@ class FilterSwitchCliTests(unittest.TestCase):
         ])
         self.assertEqual(drifted, ['paperclip_privacy_filter'])
 
+    def test_invalid_local_file_refused_unless_reset(self) -> None:
+        self.path.write_text('{broken json', encoding='utf-8')
+        rc, _, err = self._run(['on', 'paperclip', '--local-only'])
+        self.assertEqual(rc, 1)
+        self.assertIn('--reset', err)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), '{broken json')
+
+        rc_preset, _, err_preset = self._run(['preset', 'josh-default', '--local-only'])
+        self.assertEqual(rc_preset, 1)
+        self.assertIn('--reset', err_preset)
+
+        rc_ok, _, _ = self._run(['preset', 'josh-default', '--local-only', '--reset'])
+        self.assertEqual(rc_ok, 0)
+        self.assertEqual(json.loads(self.path.read_text(encoding='utf-8')), SPEC_DEFAULTS)
+
+    def test_corrupt_hosts_json_warns_and_rollback_cmd_uses_prior_state(self) -> None:
+        hosts_file = pathlib.Path(self.tmp.name) / 'hosts.json'
+        hosts_file.write_text('{not json', encoding='utf-8')
+        old_hosts = os.environ.get('JOSH_FILTERS_HOSTS_PATH')
+        os.environ['JOSH_FILTERS_HOSTS_PATH'] = str(hosts_file)
+        try:
+            err = io.StringIO()
+            with redirect_stderr(err):
+                filter_switch.load_remote_hosts()
+            self.assertIn('WARNING:', err.getvalue())
+        finally:
+            if old_hosts is None:
+                os.environ.pop('JOSH_FILTERS_HOSTS_PATH', None)
+            else:
+                os.environ['JOSH_FILTERS_HOSTS_PATH'] = old_hosts
+
+        rb = filter_switch._build_rollback_cmd(
+            {**SPEC_DEFAULTS, 'memory_patient_filter': True, 'paperclip_privacy_filter': False},
+            {**SPEC_DEFAULTS, 'memory_patient_filter': False, 'paperclip_privacy_filter': True},
+        )
+        self.assertIn('filters off paperclip', rb)
+        self.assertIn('filters on memory-filter', rb)
+        self.assertNotIn('--local-only', rb)
+
+    def test_rollback_cmd_preserves_local_only_flag_and_omits_when_remote(self) -> None:
+        from unittest import mock
+        parser = filter_switch.build_parser()
+        prev = {**SPEC_DEFAULTS, 'memory_patient_filter': True, 'paperclip_privacy_filter': False}
+        upd = {**SPEC_DEFAULTS, 'memory_patient_filter': False, 'paperclip_privacy_filter': True}
+
+        # local_only=True appends --local-only to every generated restore command and fallback preset.
+        rb_local = filter_switch._build_rollback_cmd(prev, upd, local_only=True)
+        parts = [p.strip() for p in rb_local.split('&&')]
+        self.assertEqual(len(parts), 2)
+        self.assertIn('filters off paperclip --local-only', parts)
+        self.assertIn('filters on memory-filter --local-only', parts)
+        for part in parts:
+            argv = part.split()[1:]
+            self.assertTrue(parser.parse_args(argv).local_only, part)
+
+        rb_none_local = filter_switch._build_rollback_cmd(None, upd, local_only=True)
+        self.assertEqual(rb_none_local, 'filters preset josh-default --local-only')
+        self.assertTrue(parser.parse_args(rb_none_local.split()[1:]).local_only)
+
+        rb_noop_local = filter_switch._build_rollback_cmd(prev, prev, local_only=True)
+        self.assertEqual(rb_noop_local, 'filters status --local-only')
+        self.assertTrue(parser.parse_args(rb_noop_local.split()[1:]).local_only)
+
+        # local_only=False omits --local-only across all forms.
+        rb_remote = filter_switch._build_rollback_cmd(prev, upd, local_only=False)
+        self.assertNotIn('--local-only', rb_remote)
+        self.assertEqual(filter_switch._build_rollback_cmd(None, upd, local_only=False), 'filters preset josh-default')
+        self.assertEqual(filter_switch._build_rollback_cmd(prev, prev, local_only=False), 'filters status')
+
+        # An optional protection that is already ON must survive the rollback of a change that did nothing.
+        extra_on = {**SPEC_DEFAULTS, 'documents_colab_filter': True}
+        self.assertNotIn('preset', filter_switch._build_rollback_cmd(extra_on, dict(extra_on)))
+
+        # End-to-end: _apply_changes threads local_only into _build_rollback_cmd for toggles and presets.
+        self.path.write_text(json.dumps(SPEC_DEFAULTS), encoding='utf-8')
+        seen: list[tuple[bool, str]] = []
+        orig_builder = filter_switch._build_rollback_cmd
+
+        def spy_builder(p, u, local_only=False):
+            cmd = orig_builder(p, u, local_only=local_only)
+            seen.append((local_only, cmd))
+            return cmd
+
+        with mock.patch.object(filter_switch, '_build_rollback_cmd', side_effect=spy_builder):
+            rc1, _, _ = self._run(['on', 'paperclip', '--local-only'])
+            self.assertEqual(rc1, 0)
+            rc2, _, _ = self._run(['preset', 'josh-default', '--local-only'])
+            self.assertEqual(rc2, 0)
+        self.assertEqual(seen, [
+            (True, 'filters off paperclip --local-only'),
+            (True, 'filters on paperclip --local-only'),
+        ])
+
+    def test_actor_flag_and_remote_mktemp(self) -> None:
+        parser = filter_switch.build_parser()
+        self.assertEqual(parser.parse_args(['--actor', 'codex', 'off', 'paperclip']).actor, 'codex')
+        self.assertEqual(parser.parse_args(['off', 'paperclip', '--actor', 'hermes']).actor, 'hermes')
+        self.assertTrue(filter_switch._default_ledger_script().name == 'estate_ledger.py')
+        from unittest import mock
+        captured = {}
+        def fake_run(cmd, **_kw):
+            captured['cmd'] = cmd[-1]
+            return mock.Mock(returncode=0, stdout=json.dumps(SPEC_DEFAULTS), stderr='')
+        with mock.patch.object(filter_switch.subprocess, 'run', fake_run):
+            st, msg = filter_switch.sync_remote_state(
+                {'host': 'vm', 'path': '/etc/paperclip/filter-switches.json'},
+                SPEC_DEFAULTS,
+            )
+        self.assertEqual((st, msg), ('SYNCED', 'verified'))
+        self.assertIn('mktemp ', captured['cmd'])
+        self.assertNotIn('.tmp-filter-switch', captured['cmd'])
+
 
 class PatientFilterSwitchTests(unittest.TestCase):
     """The shared Python filter: the switch file can turn the name and number check off, never the secret check."""

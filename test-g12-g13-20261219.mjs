@@ -18,23 +18,23 @@ const known = new Set(['sam@example.test', 'pat@example.test']);
 const decide = (tool, input, opts = {}) => mailDecision({ tool_name: tool, tool_input: input }, { knownContacts: known, ...opts });
 const REPLY = 'mcp__Gmail__reply';
 
-test('G12: a reply naming only known people passes; a reply naming nobody cannot be checked and asks', () => {
+test('G12: all replies require exact permission, even for known people', () => {
   assert.ok(decide(REPLY, { thread_id: 't1', body: 'Thanks' }), 'no named recipients: thread may include someone new');
   assert.ok(decide('mcp__Gmail__reply_all', { thread_id: 't1', body: 'Thanks' }), 'reply-all with no named recipients asks');
-  assert.equal(decide(REPLY, { thread_id: 't1', to: ['Sam@Example.test'], cc: ['pat@example.test'], body: 'ok' }), null);
+  assert.ok(decide(REPLY, { thread_id: 't1', to: ['Sam@Example.test'], cc: ['pat@example.test'], body: 'ok' }));
   assert.equal(decide('mcp__Microsoft_365__outlook_create_reply_draft', { id: 'm1', body: 'x' }), null); // drafts always passed
 });
 
 test('G12: a reply that adds a new person asks, and the relayed yes is recorded once per address', () => {
   const ask = decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' });
-  assert.ok(ask && !ask.hard);
-  assert.match(ask.message, /confirms the exact message/);
+  assert.ok(ask && ask.hard);
+  assert.match(ask.message, /one-use permission/);
   assert.ok(decide(REPLY, { thread_id: 't1', to: ['A Name'], body: 'ok' }), 'a name with no address cannot be checked');
   const file = path.join(tmp, 'known-contacts.json');
   recordKnownContact(['New.Person@example.test', 'new.person@example.test'], { file });
   const set = loadKnownContacts(file);
   assert.deepEqual([...set], ['new.person@example.test']);
-  assert.equal(decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' }, { knownContacts: set }), null);
+  assert.ok(decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' }, { knownContacts: set }));
   assert.deepEqual([...loadKnownContacts(path.join(tmp, 'missing.json'))], []);
   writeFileSync(path.join(tmp, 'bad.json'), '{nope'); assert.equal(loadKnownContacts(path.join(tmp, 'bad.json')).size, 0);
 });
@@ -57,11 +57,11 @@ test('G12: forwarding setup, plain sends, forwards and unknown tools still ask; 
   assert.equal(waBody.hard, true);
 });
 
-test('G12: away (host cannot ask) – an unknown reply is refused with a save-a-draft message; known passes', () => {
+test('G12: away hosts hold both known and unknown replies', () => {
   const r = decide(REPLY, { cc: ['new.person@example.test'], body: 'x' }, { refused: true });
   assert.match(r.message, /save it as a draft/);
   assert.match(decide(REPLY, { body: 'x' }, { refused: true }).message, /save it as a draft/);
-  assert.equal(decide(REPLY, { to: ['sam@example.test'], body: 'x' }, { refused: true }), null);
+  assert.match(decide(REPLY, { to: ['sam@example.test'], body: 'x' }, { refused: true }).message, /save it as a draft/);
 });
 
 test('G12 off-switch: HARDSTOPS_STRICT=1 asks on every reply and invite again', () => {

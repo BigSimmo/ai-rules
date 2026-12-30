@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 /**
- * Saved-search alerts (Josh, 14 Dec 2026). Once a day (7:30 AM AWST, scheduled task "SearchEverywhere_SavedAlerts")
- * this runs Josh's three saved searches through the LOCAL search_everywhere door on the Codex hub and, when anything is
- * new since the last run, creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>".
+ * Saved-search alerts (Josh, 14 Dec 2026; 3-home split, 29 Dec 2026). Once a day (7:30 AM AWST, scheduled task
+ * "SearchEverywhere_SavedAlerts") this runs Josh's three saved searches through the LOCAL search_everywhere door on the
+ * Codex hub:
+ *   - Technical searches (key_leaks, agent_errors) create ONE unassigned Paperclip task in Agent Ops titled
+ *     "Saved-search alerts, <date>".
+ *   - Personal renewals (mail_personal, calendar_personal) route ONLY to Todoist "Renewals & bills" ->
+ *     "Action / Failed Payments" as metadata-only alerts (subject text omitted for privacy; open in its own app).
  *
- * - Read-only searches; the only write is that one Paperclip task. Never Crosswalk.
- * - Titles only: never snippets or bodies. The key-leak search names the pattern and the file or repo path, never a
- *   value. core.mjs has already masked patient details and dropped excluded paths before results reach this script.
- * - Renewals search personal mail and the personal calendar only, never WA Health.
- * - "New" means not seen in an earlier run (a hash of source, title and link or path is kept in the state file).
- *   The first run only records what is there, so the first task is not a backlog dump.
+ * Paperclip and Todoist keep completely separate state files and .pending lock files so a failure or unconfirmed write
+ * in one lane never blocks, delays, or overwrites checkpoints in the other. Never Crosswalk.
  *
  * Run: node saved-search-alerts.mjs [--dry-run]   (--dry-run prints counts only and writes nothing)
  */
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +23,8 @@ import { paperclipIssueKey } from './core.mjs';
 
 export const PAPERCLIP_COMPANY_ID = '9ce3e1b6-321c-44a2-9d62-f9a2956dbf01';
 export const AGENT_OPS_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea';
+export const TODOIST_RENEWALS_PROJECT_ID = '6j9HPRfRMHRWMJVC';
+export const TODOIST_ACTION_SECTION_ID = '6jH29fPf9WHh82Gj'; // Action / Failed Payments
 export const HUB = 'http://127.0.0.1:8746';
 export const MAX_LINES_PER_ALERT = 40;
 export const UNCONFIRMED_CREATE = Symbol('unconfirmed alert creation');
@@ -51,8 +54,26 @@ export const SAVED_SEARCHES = Object.freeze([
   },
 ]);
 
+export const PAPERCLIP_SEARCHES = Object.freeze(SAVED_SEARCHES.filter(s => s.key !== 'renewals'));
+export const TODOIST_SEARCHES = Object.freeze(SAVED_SEARCHES.filter(s => s.key === 'renewals'));
+
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 export const DEFAULT_STATE = path.join(LOCAL, 'search-everywhere', 'saved-alerts-state.json');
+
+export const todoistStatePathFor = (statePath) =>
+  statePath.endsWith('.json') ? statePath.slice(0, -5) + '.todoist.json' : statePath + '.todoist.json';
+
+// On upgrade from the single-state layout, seed the new Todoist lane from the legacy renewal cursor and seen hashes
+// so a fresh renewal arriving right after upgrade is alerted immediately instead of silently baselined.
+export function seedTodoistState(legacyState) {
+  if (!legacyState || typeof legacyState !== 'object' || !legacyState.lastRun) return {};
+  const renewalsMark = legacyState.watermarks?.renewals || legacyState.lastRun;
+  return {
+    lastRun: renewalsMark,
+    watermarks: { renewals: renewalsMark },
+    seen: Array.isArray(legacyState.seen) ? legacyState.seen : [],
+  };
+}
 
 // Mail and calendar results carry no link, path or id, so their date tells repeat messages and occurrences with the
 // same subject apart (Codex review, ai-rules 400).
@@ -116,11 +137,31 @@ async function rpc(url, method, params, { fetchImpl = fetch, timeoutMs = 90_000,
   return result;
 }
 
-export function makeHubClient({ hub = HUB, fetchImpl = fetch } = {}) {
+export function makeHubClient({ hub = HUB, fetchImpl = fetch, createTodoistTask = defaultCreateTodoistTask } = {}) {
   return {
     search: args => rpc(`${hub}/search?client=saved-search-alerts`, 'tools/call', { name: 'search_everywhere', arguments: args }, { fetchImpl }),
     createTask: args => rpc(`${hub}/paperclip/codex`, 'tools/call', { name: 'paperclipCreateIssue', arguments: args }, { fetchImpl, missingReceiptOk: true }),
+    createTodoistTask,
   };
+}
+
+const isNonEmptyId = (v) => typeof v === 'string' && v.trim().length > 0;
+const hasTodoistTaskId = (r) => Boolean(
+  r && typeof r === 'object' && [r.id, r.task?.id, r.data?.id, r.data?.task?.id].some(isNonEmptyId),
+);
+
+function defaultCreateTodoistTask(payload) {
+  const out = execFileSync('composio', ['execute', 'TODOIST_CREATE_TASK', '-d', '-'], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    timeout: 45_000,
+    windowsHide: true,
+  });
+  const parsed = JSON.parse(out);
+  if (parsed?.successful === false) throw new Error(`TODOIST_CREATE_TASK: ${parsed.error || 'failed'}`);
+  const receipt = parsed?.data ?? parsed;
+  if (!hasTodoistTaskId(receipt)) throw new Error('TODOIST_CREATE_TASK: missing task id receipt');
+  return receipt;
 }
 
 const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -133,8 +174,11 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   // outage is searched again next run instead of skipped (Codex review, ai-rules 400). Seen hashes stop repeats.
   const watermarks = { ...(state.watermarks || {}) };
   const sections = [];
+  const todoistCreates = [];
+  const todoistBuckets = new Set();
+  let todoistHitCount = 0;
   const problems = [];
-  const newKeys = [];
+  const date = awstDate(now);
   for (const s of searches) {
     const lines = [];
     const mark = watermarks[s.key] || state.lastRun;
@@ -157,20 +201,41 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         const k = resultKey(s.key, r, query);
         if (seen.has(k)) continue;
         seen.add(k);
-        newKeys.push(k);
+        // Personal mail/calendar renewal hits belong in Todoist Renewals & bills, never Paperclip (Josh, 29 Dec 2026).
+        // Subject text is omitted by construction so secrets or patient details can never leave the local door.
+        if (s.key === 'renewals') {
+          todoistHitCount += 1;
+          const sourceLabel = r.source === 'calendar_personal' ? 'calendar' : 'email';
+          const hitDate = r.date ? r.date.slice(0, 10) : date;
+          const bucket = `${sourceLabel}:${hitDate}`;
+          if (!todoistBuckets.has(bucket)) {
+            todoistBuckets.add(bucket);
+            todoistCreates.push({
+              project_id: TODOIST_RENEWALS_PROJECT_ID,
+              section_id: TODOIST_ACTION_SECTION_ID,
+              content: `Check personal ${sourceLabel} renewal alert (${hitDate})`,
+              description: `Saved-search alert (${r.source}, matched "${query}", ${hitDate}). Subject omitted for privacy; open in its own app.`,
+              due_date: date,
+              priority: 3,
+            });
+          }
+          continue;
+        }
+        const title = oneLine(r.title);
         const where = r.path || r.link || '';
         const tail = s.showQuery ? ` (matched "${query}"${where ? `; ${oneLine(where)}` : ''})` : (r.date ? ` (${r.date.slice(0, 10)})` : '');
         const label = r.source === 'github' || r.contentTrust === 'untrusted' ? 'Untrusted source text: ' : '';
-        lines.push(`- [${r.source}] ${label}${oneLine(r.title)}${tail}`);
+        lines.push(`- [${r.source}] ${label}${title}${tail}`);
       }
     }
     watermarks[s.key] = complete || !mark ? now.toISOString() : mark;
     if (lines.length) sections.push({ label: s.label, lines });
   }
-  const total = sections.reduce((n, x) => n + x.lines.length, 0);
+  const paperclipTotal = sections.reduce((n, x) => n + x.lines.length, 0);
+  const total = paperclipTotal + todoistHitCount;
   const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000), ownAlertKeys: [...ownAlertKeys] };
-  if (first || !total) return { create: null, total, first, problems: [...new Set(problems)], nextState };
-  const date = awstDate(now);
+  if (first || !total) return { create: null, todoistCreates: [], total, first, problems: [...new Set(problems)], nextState };
+  if (!paperclipTotal) return { create: null, todoistCreates, total, first, problems: [...new Set(problems)], nextState };
   const body = [
     `New results from Josh's saved searches since ${state.lastRun.slice(0, 16).replace('T', ' ')} UTC. Titles only; open each in its own tool.`,
     '',
@@ -179,14 +244,13 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
   ].join('\n');
   return {
     create: { companyId: PAPERCLIP_COMPANY_ID, projectId: AGENT_OPS_PROJECT_ID, title: `Saved-search alerts, ${date}`, description: body },
-    total, first, problems: [...new Set(problems)], nextState,
+    todoistCreates, total, first, problems: [...new Set(problems)], nextState,
   };
 }
 
 const readCheckpoint = file => existsSync(file) ? readFileSync(file, 'utf8') : null;
 
-// Reserve before sending. An interrupted or ambiguous write must be reconciled
-// against the board before the next send. Store only hashes and checkpoint data.
+// Paperclip checkpoint: reserves statePath + '.pending' before sending and commits statePath durably before clearing.
 export async function checkpointAlerts(statePath, original, res, client) {
   const pending = statePath + '.pending';
   const staged = statePath + '.staged';
@@ -200,40 +264,145 @@ export async function checkpointAlerts(statePath, original, res, client) {
     throw err;
   }
   if (readCheckpoint(statePath) !== original) {
-    unlinkSync(pending);
+    try { unlinkSync(pending); } catch {}
     return 'superseded';
   }
   let next = res.nextState;
+  let receivedId = false;
   if (res.create) {
     let created;
     try { created = await client.createTask(res.create); }
     catch { return 'pending'; }
     if (created === UNCONFIRMED_CREATE) return 'pending';
+    const beforeReceipt = next;
     next = recordAlertReceipt(next, created);
+    receivedId = next !== beforeReceipt;
   }
   writeFileSync(staged, JSON.stringify(next), { flag: 'wx', mode: 0o600, flush: true });
   renameSync(staged, statePath);
-  unlinkSync(pending);
-  return res.create ? (next === res.nextState ? 'accepted_without_id' : 'confirmed') : 'no_task';
+  try { unlinkSync(pending); } catch {}
+  return res.create ? (receivedId ? 'confirmed' : 'accepted_without_id') : 'no_task';
+}
+
+// Todoist checkpoint: fully isolated state file and .pending lock so Todoist never blocks or races Paperclip.
+export async function checkpointTodoistAlerts(todoistStatePath, original, res, client) {
+  const pending = todoistStatePath + '.pending';
+  const staged = todoistStatePath + '.staged';
+  mkdirSync(path.dirname(todoistStatePath), { recursive: true });
+  const todoistList = Array.isArray(res.todoistCreates) ? res.todoistCreates : [];
+  const requestHash = todoistList.length ? createHash('sha256').update(JSON.stringify(todoistList)).digest('hex') : null;
+  try {
+    writeFileSync(pending, JSON.stringify({ requestHash, count: todoistList.length }),
+      { flag: 'wx', mode: 0o600, flush: true });
+  } catch (err) {
+    if (err.code === 'EEXIST') return 'pending';
+    return 'pending';
+  }
+  if (readCheckpoint(todoistStatePath) !== original) {
+    try { unlinkSync(pending); } catch {}
+    return 'superseded';
+  }
+  for (const task of todoistList) {
+    let receipt;
+    try { receipt = await client.createTodoistTask(task); }
+    catch { return 'pending'; }
+    if (!hasTodoistTaskId(receipt)) return 'pending';
+  }
+  writeFileSync(staged, JSON.stringify(res.nextState), { flag: 'wx', mode: 0o600, flush: true });
+  renameSync(staged, todoistStatePath);
+  try { unlinkSync(pending); } catch {}
+  return todoistList.length ? 'todoist_confirmed' : 'no_task';
+}
+
+export async function runMain({
+  dry = process.argv.includes('--dry-run'),
+  statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE,
+  todoistStatePath = process.env.SE_ALERTS_TODOIST_STATE || todoistStatePathFor(statePath),
+  client = makeHubClient(),
+  now = new Date(),
+} = {}) {
+  // Capture the pre-run legacy state BEFORE either lane writes so:
+  // (a) fresh installs stay empty/baseline-only in Todoist instead of inheriting Paperclip's new lastRun;
+  // (b) upgrades lacking watermarks.renewals keep the old lastRun cursor instead of skipping fresh renewals.
+  let preRunLegacyState = null;
+  try {
+    const rawLegacy = readCheckpoint(statePath);
+    if (rawLegacy !== null) preRunLegacyState = JSON.parse(rawLegacy);
+  } catch {
+    preRunLegacyState = null;
+  }
+
+  let alertStatus = 'no_task';
+  let paperclipFirst = false;
+  let paperclipResults = 0;
+  let paperclipTask = false;
+  let paperclipProblems = 0;
+
+  try {
+    const original = readCheckpoint(statePath);
+    const state = original === null ? {} : JSON.parse(original);
+    if (state.pendingAlert || existsSync(statePath + '.pending')) {
+      alertStatus = 'creation_unconfirmed';
+      process.exitCode = 1;
+    } else {
+      const res = await runAlerts({ client, state, now, searches: PAPERCLIP_SEARCHES });
+      paperclipFirst = res.first;
+      paperclipResults = res.total;
+      paperclipTask = Boolean(res.create);
+      paperclipProblems = res.problems.length;
+      if (!dry) {
+        const st = await checkpointAlerts(statePath, original, res, client);
+        alertStatus = st === 'pending' ? 'creation_unconfirmed' : st;
+        if (st === 'pending') process.exitCode = 1;
+      }
+    }
+  } catch {
+    alertStatus = 'error';
+    process.exitCode = 1;
+  }
+
+  let todoistStatus = 'no_task';
+  let todoistResults = 0;
+  let todoistTasks = 0;
+  let todoistProblems = 0;
+
+  try {
+    const todoistOriginal = readCheckpoint(todoistStatePath);
+    const todoistState = todoistOriginal === null ? seedTodoistState(preRunLegacyState) : JSON.parse(todoistOriginal);
+    if (existsSync(todoistStatePath + '.pending')) {
+      todoistStatus = 'creation_unconfirmed';
+      process.exitCode = 1;
+    } else {
+      const res = await runAlerts({ client, state: todoistState, now, searches: TODOIST_SEARCHES });
+      todoistResults = res.total;
+      todoistTasks = res.todoistCreates.length;
+      todoistProblems = res.problems.length;
+      if (!dry) {
+        const st = await checkpointTodoistAlerts(todoistStatePath, todoistOriginal, res, client);
+        todoistStatus = st === 'pending' ? 'creation_unconfirmed' : st;
+        if (st === 'pending') process.exitCode = 1;
+      }
+    }
+  } catch {
+    todoistStatus = 'error';
+    process.exitCode = 1;
+  }
+
+  return {
+    ...(dry && { dry_run: true }),
+    first_run: paperclipFirst,
+    new_results: paperclipResults + todoistResults,
+    task: paperclipTask,
+    todoist_tasks: todoistTasks,
+    problems: paperclipProblems + todoistProblems,
+    alert_status: alertStatus,
+    todoist_status: todoistStatus,
+  };
 }
 
 async function main() {
-  const dry = process.argv.includes('--dry-run');
-  const statePath = process.env.SE_ALERTS_STATE || DEFAULT_STATE;
-  const original = readCheckpoint(statePath);
-  const state = original === null ? {} : JSON.parse(original);
-  if (state.pendingAlert || existsSync(statePath + '.pending')) {
-    console.log(JSON.stringify({ alert_status: 'creation_unconfirmed', ...(dry && { dry_run: true }) }));
-    process.exitCode = 1;
-    return;
-  }
-  const client = makeHubClient();
-  const res = await runAlerts({ client, state });
-  const summary = { first_run: res.first, new_results: res.total, task: Boolean(res.create), problems: res.problems.length };
-  if (dry) { console.log(JSON.stringify({ dry_run: true, ...summary })); return; }
-  const status = await checkpointAlerts(statePath, original, res, client);
-  if (status === 'pending') process.exitCode = 1;
-  console.log(JSON.stringify({ ...summary, alert_status: status === 'pending' ? 'creation_unconfirmed' : status }));
+  const summary = await runMain();
+  console.log(JSON.stringify(summary));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

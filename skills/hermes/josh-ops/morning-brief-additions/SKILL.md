@@ -10,7 +10,7 @@ metadata:
 
 # Morning brief: calendar and inbox
 
-Two short, read-only sections added to the existing morning brief. Do not make a second morning job. Do not turn on or edit the brief job from here; that is a separate change Josh approves.
+Two short, read-only sections added to the existing morning brief. Do not make a second morning job. Reversible updates to the brief job follow the Agent contract (backup, one-step undo, and verification); keep hard lines, credentials, and new spend gated.
 
 ## Before use
 Josh signs in to the calendar and to both mailboxes (Outlook and Gmail). Until each is signed in, name it as unavailable in the brief. Other sections still appear. A feature whose sign-in is not done is switched off and listed.

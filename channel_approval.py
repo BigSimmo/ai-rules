@@ -36,6 +36,8 @@ AWST = dt.timezone(dt.timedelta(hours=8))
 LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
+MAIL_QUESTION = "Send this exact email?"
+ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
 
 # What counts as a yes. An allow-list. First, any negation ("don't", "other than", "only") refuses it. Then the ask's step and
 # target are taken out, never its free text (the agent wrote that), and EVERY word left must be on these lists.
@@ -635,8 +637,23 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+def _exact_mail_preview(pending: Pending) -> bool:
+    return (
+        pending.step == "send-email"
+        and pending.hard_line == "wa-health-send"
+        and bool(re.fullmatch(r"mail-[0-9a-f]{64}", pending.target))
+        and (
+            (pending.question == MAIL_QUESTION and pending.action_digest == pending.target[5:])
+            or (pending.question == ROUTINE_WA_MAIL_QUESTION
+                and pending.action_digest == "routine-wa-" + pending.target[5:])
+        )
+    )
+
+
 def hard_line_words(pending: Pending) -> str:
     """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
+    if pending.step == "send-email":
+        return "Send that" if _exact_mail_preview(pending) else ""
     if _is_admin_run(pending):
         return disk_words(_command_of(pending.question))[0] if pending.hard_line == "unrecoverable-delete" else "yes, run the admin command"
     if COMMAND_STEP_RE.fullmatch(pending.step):
@@ -702,6 +719,22 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     no = says_no(ev.text, pending.target, pending.step)
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
+    # Telegram exposes direct reply IDs. Other chats bind a reply to the only ask waiting.
+    linked = direct or (ev.channel != "telegram" and pending_count == 1)
+    if pending.step == "send-email":
+        from mail_approval import is_send_permission
+
+        if not _exact_mail_preview(pending):
+            raise Declined("invalid-mail-preview")
+        if ev.is_tap:
+            raise Declined("hard-line-needs-typed-words")
+        if no or not is_send_permission(ev.text):
+            raise Declined("not-affirmative")
+        if pending_count != 1:
+            raise Declined("ambiguous-pending")
+        if not linked:
+            raise Declined("not-linked-to-request")
+        return "hard_line"
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
@@ -713,8 +746,6 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
         if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
             raise Declined("not-affirmative", "the button's label must be a plain yes")
-    # Telegram shows what he replied to. The other chats don't, so there the only ask waiting is the one he answers.
-    linked = direct or (ev.channel != "telegram" and pending_count == 1)
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
@@ -772,6 +803,14 @@ class DeliveryFailed(Exception):
 _DEFAULT_DECISION_LOG: Optional[ar.DecisionLog] = None
 
 
+def _logged_action(target, step):
+    # A hexadecimal fingerprint can contain long runs of digits. Use a reversible
+    # letters-only encoding for mail audit rows without changing signed scope.
+    if step == "send-email" and re.fullmatch(r"mail-[0-9a-f]{64}", target):
+        target = "mail-" + target[5:].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    return f"{target}:{step}"
+
+
 def _get_default_decision_log() -> Optional[ar.DecisionLog]:
     global _DEFAULT_DECISION_LOG
     try:
@@ -799,7 +838,7 @@ def _stored_approvals(store: RecordStore, signer) -> "list[tuple[dict[str, Any],
         return _genuine(rec, signer)
 
     return [({"request_id": rec.get("request_id"),
-              "action": f"{rec['scope']['targets'][0]}:{rec['scope']['steps'][0]}",
+              "action": _logged_action(rec['scope']['targets'][0], rec['scope']['steps'][0]),
               "decision": "yes", "decider": "josh", "channel": rec.get("channel"), "recorded_by": rec.get("taken_by"),
               "at": ar._t(rec["issued_at"], "issued_at")}, lambda rec=rec: genuine(rec)) for rec in store._all()]
 
@@ -866,7 +905,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="no",
             decider="josh" if owner_said_no else "system",
             channel=ev.channel if ev.channel in CHANNELS else "unknown",
@@ -886,7 +925,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             # Keep the original signed scope and provenance when logging redelivery.
             try:
                 fields = dict(request_id=existing.get("request_id") or "",
-                              action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
+                              action=_logged_action(existing['scope']['targets'][0], existing['scope']['steps'][0]),
                               channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
             except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
                 ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
@@ -916,7 +955,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="yes",
             decider="josh",
             channel=ev.channel,

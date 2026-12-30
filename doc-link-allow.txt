@@ -56,3 +56,5 @@ AGENT-HANDBOOK.md::vm/services/paperclip-phi.mjs
 SEARCH-EVERYWHERE.md::scripts/local-mcp-hub.mjs
 # Valid estate ledger script cited with the ai-rules/ repo prefix across core.md, global-rules.md and synced rules.
 ai-rules/ledger/estate_ledger.py
+# Hosted OpenClaw Cloud status contract read by hosted_health.mjs (not a file in this repository).
+README.md::state/estate-status.json

@@ -30,4 +30,4 @@ One time-sorted view of what changed in Hermes: when (Perth time), source, and w
 - Secret files (auth.json, .env, mcp-tokens, vault, keys) are skipped by name and never read.
 
 ## Undo
-This skill never undoes anything. To undo, use the existing Hermes `/rollback` (checkpoints) or the "Backup / undo step" column in the ledger. Show the journal row first, then ask Josh.
+This skill is read-only and never undoes anything itself. For a reversible undo, use the existing Hermes `/rollback` (checkpoints) or the "Backup / undo step" column in the ledger, report the journal row, and verify afterwards. Ask Josh first if the undo would discard unpushed work, delete data permanently, or alter a guard, ESTOP, or patient-filter file.

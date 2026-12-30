@@ -16,7 +16,8 @@ class DirectApprovalDocs(unittest.TestCase):
     def test_staging_is_not_approval(self):
         text = Path("sync-cloud-rules.ps1").read_text(encoding="utf-8")
         prompt = text.split('$task = @"', 1)[1].split('\n"@', 1)[0]
-        self.assertIn("Stage only.", prompt)
+        self.assertIn("Stage only in this job.", prompt)
+        self.assertIn("Do not arm a guard or write a live file in this job.", prompt)
         self.assertIn("originating chat", prompt)
         self.assertIn("STAGED_SHA256", prompt)
         self.assertIn("Do not arm a guard", prompt)

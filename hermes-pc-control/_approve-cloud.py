@@ -280,7 +280,7 @@ def verify_proof_local(proof_obj: dict, pub_pem_bytes: bytes) -> bool:
 
 
 _REMOTE_PENDING_PY = r"""
-import json, pathlib, sqlite3, subprocess, sys, urllib.request, urllib.error
+import contextlib, json, pathlib, sqlite3, subprocess, sys, urllib.request, urllib.error
 
 API_BASE = "http://127.0.0.1:8642"
 KEY_FILE = pathlib.Path("/opt/data/secrets/api-server.key")
@@ -297,12 +297,12 @@ def http_get(path, key):
 
 api_runs = []
 key = KEY_FILE.read_text("utf-8").strip() if KEY_FILE.is_file() else ""
-c = sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True)
-c.row_factory = sqlite3.Row
-rows = c.execute(
-    "SELECT request_id, target_session_id, generation FROM session_admissions "
-    "WHERE principal_id='api' AND status='started' ORDER BY rowid DESC LIMIT 20"
-).fetchall()
+with contextlib.closing(sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True, timeout=5)) as c:
+    c.row_factory = sqlite3.Row
+    rows = c.execute(
+        "SELECT request_id, target_session_id, generation FROM session_admissions "
+        "WHERE principal_id='api' AND status='started' ORDER BY rowid DESC LIMIT 20"
+    ).fetchall()
 for r in rows:
     rid = r["request_id"]
     if key:
@@ -841,9 +841,9 @@ def main() -> int:
     if (args.canonical_words or args.apply_and_confirm) and not reviewed_action:
         words = canonical_operator_words(signed_action, task_id, sha)
     approval_ref = args.approval_ref.strip()
-    if args.canonical_words or args.apply_and_confirm or approval_ref:
+    if args.canonical_words or args.apply_and_confirm or signed_action == "apply-bundle" or approval_ref:
         if not 3 <= len(approval_ref) <= 200:
-            print(json.dumps({"ok": False, "error": "--approval-ref (3-200 chars: where and when Josh approved) is required with --canonical-words / --apply-and-confirm"}))
+            print(json.dumps({"ok": False, "error": "--approval-ref (3-200 chars: where and when Josh approved) is required with --canonical-words / --apply-and-confirm / --apply-bundle"}))
             return 2
         ref_hit = check_sensitive(approval_ref)
         if ref_hit:
