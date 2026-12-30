@@ -2328,22 +2328,24 @@ function structuralDecision(text, base, shell, depth) {
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
       if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
-      if (SHELLS.has(program)) {
-        const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
+      if (SHELLS.has(program) || ((program === 'invoke-expression' || program === 'iex') && tokens.piped)) {
+        const at = SHELLS.has(program) ? args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase())) : -1;
         if (at >= 0) {
           const deny = structuralDecision(args.slice(at + 1).join(' '), cwd, ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash', depth + 1);
           if (deny) return deny;
           continue;
         }
         // 26 Nov 2026 (Josh's yes, lane C1): text piped into a shell with no -c is executed by it, so earlier
-        // multi-word pipeline text (`echo "rm -rf X" | bash`) is inspected as a command.
+        // multi-word pipeline text (`echo "rm -rf X" | bash` or `... | Invoke-Expression` / `iex`) is inspected as a command.
         if (tokens.piped) {
+          const pipeShell = (program === 'invoke-expression' || program === 'iex' || ['powershell', 'pwsh'].includes(program)) ? 'powershell' : shell;
           for (const innerText of upstream) {
             if (!/\s/.test(innerText)) continue;
-            const deny = structuralDecision(innerText, cwd, shell, depth + 1);
+            const deny = structuralDecision(innerText, cwd, pipeShell, depth + 1);
             if (deny) return deny;
           }
-          continue;
+          // iex can also carry its own command text (`ls D:/secrets | iex 'rm $_'`), so it still gets the checks below.
+          if (SHELLS.has(program)) continue;
         }
       }
       if (INLINE_CODE_RUNNERS.has(program)) {
