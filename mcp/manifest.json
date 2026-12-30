@@ -85,6 +85,11 @@
       "local_endpoint": "launch-paperclip-mcp.mjs; http://127.0.0.1:8746/paperclip/<agent> (/codex, /claude, /agy, /grok, /hermes on Codex hub)",
       "patient_data_boundary": "coding/project orchestration only; no PHI",
       "credential_ref": "Env/1Password: Paperclip API key",
+      "canonical_connector": "user-Paperclip-hub",
+      "deprecated_aliases": [
+        "user-Paperclip-xai",
+        "user-Paperclip"
+      ],
       "notes": "Q258 immutable keep list. Cloud Paperclip on GCP VM (https://paperclip-mcp.joshsimpson.me); local clients use per-agent :8746/paperclip/<agent> hub routes or launch-paperclip-mcp.mjs.",
       "cloud_endpoint": "https://paperclip-mcp.joshsimpson.me/mcp/paperclip"
     },

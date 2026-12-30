@@ -231,6 +231,26 @@ CLIENT_LOADERS = {
 }
 
 
+def _collect_deprecated_aliases(tools: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    """Map normalized deprecated alias -> (tool_id, canonical_connector)."""
+    deprecated: dict[str, tuple[str, str]] = {}
+    for tool_id, tool in tools.items():
+        if not isinstance(tool, dict):
+            continue
+        aliases = tool.get("deprecated_aliases")
+        if not isinstance(aliases, list):
+            continue
+        raw_canonical = tool.get("canonical_connector")
+        canonical = raw_canonical if isinstance(raw_canonical, str) and raw_canonical.strip() else str(tool_id)
+        for alias in aliases:
+            if not isinstance(alias, str):
+                continue
+            norm_alias = _norm(alias)
+            if norm_alias:
+                deprecated[norm_alias] = (str(tool_id), canonical)
+    return deprecated
+
+
 def audit_mcp_drift(
     home: Path,
     manifest_path: Path = DEFAULT_MANIFEST,
@@ -239,6 +259,10 @@ def audit_mcp_drift(
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     clients_meta = manifest.get("clients", {})
+    tools = manifest.get("tools", {})
+    if not isinstance(tools, dict):
+        raise ValueError("invalid metadata mapping")
+    deprecated_map = _collect_deprecated_aliases(tools)
     results: list[dict[str, Any]] = []
     drift_count = 0
 
@@ -302,9 +326,8 @@ def audit_mcp_drift(
         common = sorted((set(exp_enabled) | set(exp_disabled)) & actual["metadata"].keys())
         checked = {"endpoint_host": 0, "tool_count": 0}
         diff.update({field: [] for field in checked})
-        tools = manifest.get("tools", {})
         overrides = expected.get("metadata", {})
-        if not isinstance(tools, dict) or not isinstance(overrides, dict):
+        if not isinstance(overrides, dict):
             raise ValueError("invalid metadata mapping")
         for name in common:
             tool = tools.get(name, {})
@@ -321,7 +344,23 @@ def audit_mcp_drift(
                     checked[field] += 1
                     if observed != baseline:
                         diff[field].append(name)
-        has_drift = any(diff.values())
+        deprecated_present: list[dict[str, str]] = []
+        for state, names in (("enabled", act_enabled), ("disabled", act_disabled)):
+            for name in names:
+                dep = deprecated_map.get(_norm(name))
+                if dep is not None:
+                    tool_id, canonical = dep
+                    deprecated_present.append({
+                        "id": _report_id(name),
+                        "state": state,
+                        "tool": _report_id(tool_id),
+                        "canonical_connector": _report_id(canonical),
+                    })
+        serialized_diff: dict[str, Any] = {
+            k: [_report_id(n) for n in names] for k, names in diff.items()
+        }
+        serialized_diff["deprecated_present"] = deprecated_present
+        has_drift = any(serialized_diff.values())
         if has_drift:
             drift_count += 1
         results.append({
@@ -329,7 +368,7 @@ def audit_mcp_drift(
             "status": "DRIFT" if has_drift else "MATCH",
             "expected_counts": {"enabled": len(exp_enabled), "disabled": len(exp_disabled)},
             "actual_counts": {"enabled": len(act_enabled), "disabled": len(act_disabled)},
-            "diff": {k: [_report_id(n) for n in names] for k, names in diff.items()},
+            "diff": serialized_diff,
             "metadata_checked": checked,
             "metadata_total": len(common),
             "previously_used_account_connector_matches": [_report_id(n) for n in account_provided],
@@ -375,8 +414,19 @@ def main(argv: list[str] | None = None) -> int:
                     f"{k}={v}/{total}" for k, v in item["metadata_checked"].items()
                 )
                 if st == "DRIFT":
-                    non_empty = {k: v for k, v in item["diff"].items() if v}
-                    detail += f" | {non_empty}"
+                    non_empty = {
+                        k: v for k, v in item["diff"].items()
+                        if v and k != "deprecated_present"
+                    }
+                    if non_empty:
+                        detail += f" | {non_empty}"
+                    deprecated = item["diff"].get("deprecated_present") or []
+                    if deprecated:
+                        flagged = ", ".join(
+                            f"{d['id']} ({d['state']}, use {d['canonical_connector']})"
+                            for d in deprecated
+                        )
+                        detail += f" | DEPRECATED: {flagged}"
                 if item.get("previously_used_account_connector_matches"):
                     detail += f" | name matches a previously used claude.ai connector (history, not proof it is connected now): {item['previously_used_account_connector_matches']}"
                 if item.get("may_be_provided_by_account_connector_or_plugin"):

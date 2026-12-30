@@ -23,6 +23,7 @@ class Capture(unittest.TestCase):
         self.next_step = 0
         self.enterContext(patch.dict(os.environ, {}, clear=True))
         self.enterContext(patch.object(hook, '_state_dir_for', return_value=self.state_dir))
+        self.enterContext(patch.object(hook, 'log_event', return_value=None))
         self.enterContext(patch.object(hook, 'load_api_key', return_value='offline-placeholder'))
         self.api = self.enterContext(patch.object(hook, 'api_post', return_value={'id': 'offline', 'status': 'queued'}))
         self.search = self.enterContext(patch.object(hook, '_search_all_spaces', return_value=([], {})))
@@ -718,6 +719,68 @@ class Capture(unittest.TestCase):
         self.stop()
         self.api.assert_not_called()
         self.assertTrue(self.state()['lastTurnExcluded'])
+
+
+class CrossPlatformPaths(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'POSIX CWD regression test')
+    def test_posix_defaults_resolve_under_home_without_stray_cwd_dir(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as cwd_tmp:
+            env = {k: v for k, v in os.environ.items() if k not in (
+                'ANTIGRAVITY_CONFIG_DIR', 'GROK_CONFIG_DIR', 'GROK_SESSIONS_ROOT',
+            )}
+            env['HOME'] = home_tmp
+            script = (
+                "import importlib.util, json, pathlib\n"
+                f"spec = importlib.util.spec_from_file_location('sm_posix', {str(HOOK)!r})\n"
+                "m = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(m)\n"
+                "m.log_event('Stop', 'sid', {'k': 1}, status='work_mail_mail')\n"
+                "m._state_dir_for('antigravity').mkdir(parents=True, exist_ok=True)\n"
+                "print(json.dumps({\n"
+                "  'agy': str(m.ANTIGRAVITY_CONFIG_DIR),\n"
+                "  'grok': str(m.GROK_CONFIG_DIR),\n"
+                "  'claude': str(m.CLAUDE_CREDENTIALS_FILE),\n"
+                "  'sessions': str(m.GROK_SESSIONS_ROOT),\n"
+                "  'runtime': m.RUNTIME_DIR,\n"
+                "  'patterns': str(m.SENSITIVE_PATTERNS_FILE),\n"
+                "}))\n"
+            )
+            proc = subprocess.run(
+                [sys.executable, '-B', '-c', script],
+                cwd=cwd_tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            paths = json.loads(proc.stdout)
+            expected = {
+                'agy': str(Path(home_tmp) / '.gemini' / 'config' / 'supermemory'),
+                'grok': str(Path(home_tmp) / '.grok' / 'supermemory'),
+                'claude': str(Path(home_tmp) / '.supermemory-claude' / 'credentials.json'),
+                'sessions': str(Path(home_tmp) / '.grok' / 'sessions'),
+                'runtime': str(Path(home_tmp) / 'LocalNotes' / 'BasicMemory' / 'curated-supermemory' / 'runtime'),
+                'patterns': str(Path(home_tmp) / 'ai-rules' / 'sensitive-patterns.json'),
+            }
+            self.assertEqual(paths, expected)
+            self.assertEqual(list(Path(cwd_tmp).iterdir()), [])
+            self.assertTrue((Path(home_tmp) / '.grok' / 'supermemory' / 'hook-events.jsonl').is_file())
+            self.assertTrue((Path(home_tmp) / '.gemini' / 'config' / 'supermemory' / 'state').is_dir())
+
+    def test_windows_defaults_preserved_and_env_overrides_respected(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(os, 'name', 'nt'):
+            self.assertEqual(
+                str(hook._user_path(r'C:\Users\joshs\.grok\supermemory', '.grok', 'supermemory', env_var='GROK_CONFIG_DIR')),
+                r'C:\Users\joshs\.grok\supermemory',
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            override = str(Path(tmp) / 'custom-grok')
+            with patch.dict(os.environ, {'GROK_CONFIG_DIR': override}, clear=True):
+                self.assertEqual(
+                    str(hook._user_path(r'C:\Users\joshs\.grok\supermemory', '.grok', 'supermemory', env_var='GROK_CONFIG_DIR')),
+                    override,
+                )
 
 
 if __name__ == '__main__':

@@ -8,7 +8,8 @@ import mail_approval as mail, channel_approval as ca, approval_record as ar
 from test_channel_approval import pend, ev, ALLOW
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import mail_desktop
 from types import SimpleNamespace
 
 
@@ -66,14 +67,37 @@ def exercise(work, attached=False, work_sender=False):
                 with case.assertRaises(ValueError):
                     preview(lambda *_: 'Please grant access', lambda *_: True)
             assert not previews
-        accept = preview(inspect, lambda channel, chat, files: shown.append(files) is None)
+        owner = next(iter(ALLOW['telegram']))
+        session = Mock(return_value=True)
+        def display_files(parent, pages, private):
+            assert private()
+            shown.extend(pages)
+            return True
+        with patch.object(mail_desktop, '_display', display_files):
+            accept = mail_desktop.preview_in_owner_chat(
+                fixture.omcp, case.draft.EntryID, parent=None, owner_session=session,
+                channel='telegram', chat_id=owner, asked_by='hermes-local',
+                display_private=lambda c,h,p,q: previews.append(p) or '123',
+                review_routine=lambda p: p['body'] == 'We moved the meeting to Tuesday.')
         if attached:
-            assert shown == [(('agenda.txt', payload),)]
+            assert len(shown) == 1 and 'agenda.txt' in shown[0][0] and shown[0][1].endswith('Tuesday 9am')
             assert previews[0]['attachments'][0][:2] == ('agenda.txt', len(payload))
             assert 'Tuesday 9am' not in str(previews)
         assert previews[0]['body']==case.draft.Body and previews[0]['to']==(case.draft.To,)
         now=dt.datetime.now(dt.timezone.utc)
-        event=ev(sent_at=now.isoformat(),text='Send that',reply_to='ref1')
+        msg = SimpleNamespace(from_user=SimpleNamespace(id=int(owner), is_bot=False),
+                              chat=SimpleNamespace(id=int(owner), type='private'),
+                              reply_to_message=SimpleNamespace(message_id=123), date=now,
+                              text='Send that', message_id=124, edit_date=None, via_bot=None)
+        event = mail_desktop.telegram_owner_reply(msg, allowed_owners=ALLOW['telegram'])
+        for field in ('forward_origin', 'edit_date', 'via_bot', 'sender_chat'):
+            with case.assertRaises(PermissionError):
+                mail_desktop.telegram_owner_reply(SimpleNamespace(**(vars(msg) | {field: True})),
+                                                  allowed_owners=ALLOW['telegram'])
+        session.return_value = False
+        with case.assertRaises(PermissionError):
+            accept(event, pending_count=1)
+        session.return_value = True
         if attached:
             payload = b'Tuesday 8am'
             with case.assertRaises(ValueError):
