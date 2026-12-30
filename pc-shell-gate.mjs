@@ -245,6 +245,10 @@ const POST_FLAG_RE = /^(?:--body|-b|--title|-t)$/i;
 const POST_FLAG_EQ_RE = /^(--body=|--title=)(.*)$/is;
 // A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
 const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
+// Windows PowerShell 5.1 hands an argument to a native program without escaping a " inside it, and a \ before its
+// closing quote escapes that quote, so either could split the text into extra gh flags (--body-file <a key>). Such
+// text keeps every check (independent review, round 4).
+const postTextSafe = lit => LITERAL_RE.test(lit) && !/[\"\u201c-\u201e`]|\\$/.test(lit.slice(1, -1));
 
 export function blankGithubPostText(command) {
   const text = String(command ?? '');
@@ -277,11 +281,19 @@ function blankPostStatement(text, stmt, words, cuts) {
   if (!sub || !sub.test(words[k + 1] ?? '')) return;
   const mine = [];
   for (let j = k + 2; j < words.length; j++) {
-    if (POST_FLAG_RE.test(words[j]) && LITERAL_RE.test(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
+    if (POST_FLAG_RE.test(words[j]) && postTextSafe(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
     const eq = POST_FLAG_EQ_RE.exec(words[j]);
-    if (eq && LITERAL_RE.test(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
+    if (eq && postTextSafe(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
   }
   if (!mine.length) return;
+  // Every argument, not only the post text, must reach gh as one argument under Windows PowerShell 5.1: one bad one
+  // shifts the quoting of the ones after it (independent review, round 4).
+  for (const w of words.slice(k)) {
+    const pure = LITERAL_RE.test(w);
+    if (!pure && /['"\u2018-\u201e]/.test(w)) return;
+    if (/[\\]$/.test(pure ? w.slice(1, -1) : w)) return;
+    if (pure && /["\u201c-\u201e]/.test(w.slice(1, -1))) return;
+  }
   // Only a plain post: what is left of the statement may hold nothing PowerShell would run or expand.
   let rest = '';
   let at = stmt[0].start;
