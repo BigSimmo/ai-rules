@@ -1,15 +1,18 @@
 ---
 name: cloud-coder
-description: "Run on-demand Google Cloud Run Jobs on 'turn cloud on', 'use cloud', or 'Google Cloud max'."
+description: "On-demand Google Cloud Run Jobs — locked off by default; requires Josh's express permission in chat every time before unblocking or starting."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-17 antigravity: reconciled canonical skill and verified via sync_delivery"
+  version: "1.1.0"
+  last-verified: "2026-12-30 antigravity: locked off by default (gcp-cloud-blocked.json); requires Josh's express permission in chat every time before unblocking or starting"
 ---
 
 # Cloud Coder (Google Cloud Run Jobs)
 
-Use `cloud-coder` (on Windows `PATH`) whenever Josh says `"turn cloud on"`, `"use cloud"`, `"run in Google Cloud"`, or `"Google Cloud max"` for coding, builds, or tests (`coding-runner` / `coding-runner-max` in `us-west1`, project `gen-lang-client-0689052844`).
+> [!CAUTION]
+> **LOCKED OFF BY DEFAULT — EXPRESS PERMISSION REQUIRED (Josh, 30 Dec 2026 19:54 & 22:31 AWST):** `cloud-coder` is fail-closed blocked by `C:\Users\joshs\AppData\Local\hermes\gcp-cloud-blocked.json` (`blocked: true`). Never unblock or launch `cloud-coder` without Josh's express permission in his current chat for that run (even if GCP credit remains). Re-lock after any approved run finishes.
+
+Use `cloud-coder` (on Windows `PATH`) **only when** Josh expressly authorises turning it on in his current chat (`"turn cloud on"`, `"use cloud"`, `"run in Google Cloud"`, or `"Google Cloud max"` with explicit confirmation to lift the block for that run) for coding, builds, or tests (`coding-runner` / `coding-runner-max` in `us-west1`, project `gen-lang-client-0689052844`).
 
 ## Hard Rules
 - **Never create or start a paid Compute Engine VM.** Always use these on-demand \$0-idle Cloud Run Jobs instead (they wake in ~8s and shut off automatically to \$0).

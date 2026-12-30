@@ -3,8 +3,8 @@ name: colab-offload
 description: "Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up."
 metadata:
   owner: ai-rules
-  version: "1.1.0"
-  last-verified: "2026-12-28 antigravity: largest-to-smallest H100->G4->A100->L4->T4 cascade (supersedes PR #962)"
+  version: "1.2.0"
+  last-verified: "2026-12-30 antigravity: paid Cloud GPUs locked off by default; require Josh's express permission in chat every time before activating (no auto-overflow)"
 ---
 
 # Skill: Colab offload quick start
@@ -62,7 +62,7 @@ Run it on the PC (machine-targeted shell for cloud agents).
   (the endpoint is the `gpu-...` id shown by `colab.cmd sessions`).
 - While another agent's GPU batch is live, a second run can be refused on every tier ("Allocation refused" then 503s). That is
   capacity, not a bug: wait for the other job to finish, then retry. Check `colab.cmd usage` first.
-- When Josh says `"start Cloud GPU"` (or `"turn cloud GPU on"` / `"use cloud GPU"`), queue the first GPU job on usual consumer Colab Pro+ first, then send any additional concurrent jobs (2nd+) or capacity-refused/503 overflow to the guaranteed Cloud GPU lane (`cloud-gpu` skill). When Colab has no GPU, or will not give any more, use that lane without a trigger phrase once you have confirmed that Google Cloud credit covers the run. No credit left or none confirmed, or a job that would use lots and lots: bring Josh the price and wait for his yes, trigger phrase or not (Josh, 24 Dec 2026).
+- **Paid Cloud GPUs (`cloud-gpu` skill) are deactivated and locked off by default (`gcp-cloud-blocked.json`, Josh 30 Dec 2026 22:31 AWST):** never auto-overflow from consumer Colab Pro+ to Cloud Run GPUs or Colab Enterprise even when Colab has no GPU or GCP credit remains. Ask Josh with the estimated cost and wait for his express permission in the current chat every time before activating or unblocking any paid Cloud GPU or expensive cloud environment.
 - Colab can take up to about a minute to show a stopped session as released. If `sessions` still lists
   one right after `Session terminated.`, wait 60 s and recheck before calling it a leak. A new run in that
   window may be refused ("Allocation refused (precondition failed)"); wait and retry.
