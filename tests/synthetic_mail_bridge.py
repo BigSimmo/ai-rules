@@ -41,20 +41,31 @@ def exercise(work, attached=False, work_sender=False):
         now=dt.datetime.now(dt.timezone.utc)
         from mail_preview import request_permission
         previews=[]
-        def preview(reviewer=None):
+        shown = []
+        def preview(inspector=None, viewer=None):
             return request_permission(
                 fixture.omcp, case.draft.EntryID, channel='telegram',
                 chat_id=next(iter(ALLOW['telegram'])), asked_by='hermes-local',
                 review_routine=lambda p: p['body'] == 'We moved the meeting to Tuesday.',
-                review_file=reviewer, display_private=lambda c,h,p,q: previews.append(p) or 'ref1')
-        if work and attached:
-            for review in (None, lambda *_: False):
-                with case.assertRaises(ValueError):
-                    preview(review)
-            assert not previews
-        accept = preview(lambda name, data, _: name == 'agenda.txt' and data == b'Tuesday 9am')
+                inspect_file=inspector, show_files_private=viewer,
+                display_private=lambda c,h,p,q: previews.append(p) or 'ref1')
+        def inspect(name, data):
+            return data.decode('utf8')
         if attached:
-            assert previews[0]['attachments'] == (('agenda.txt', len(payload)),)
+            for review in (None, lambda *_: False, lambda *_: '', lambda *_: 'Jane Citizen UMRN: A1234567'):
+                with case.assertRaises(ValueError):
+                    preview(review, lambda *_: True)
+            for viewer in (None, lambda *_: False):
+                with case.assertRaises(ValueError):
+                    preview(inspect, viewer)
+            if work:
+                with case.assertRaises(ValueError):
+                    preview(lambda *_: 'Please grant access', lambda *_: True)
+            assert not previews
+        accept = preview(inspect, lambda channel, chat, files: shown.append(files) is None)
+        if attached:
+            assert shown == [(('agenda.txt', payload),)]
+            assert previews[0]['attachments'][0][:2] == ('agenda.txt', len(payload))
             assert 'Tuesday 9am' not in str(previews)
         assert previews[0]['body']==case.draft.Body and previews[0]['to']==(case.draft.To,)
         now=dt.datetime.now(dt.timezone.utc)
