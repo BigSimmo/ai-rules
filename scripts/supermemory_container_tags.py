@@ -61,8 +61,12 @@ EPHEMERAL_PREFIXES = (
 )
 
 GENERATED_REPO = re.compile(r"^repo_(?P<name>.+)__(?P<hash>[0-9a-f]{16})$", re.I)
+UUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+    re.I,
+)
 WORKTREE_HASH = re.compile(
-    r"(?:^|_)(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{7,40})(?:_|$)",
+    r"(?:^|_)(?:[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12}|[0-9a-f]{7,40})(?:_|$)",
     re.I,
 )
 
@@ -74,11 +78,22 @@ def _slug(value: str) -> str:
 
 def strip_worktree_noise(name: str) -> str:
     """Drop worktree UUIDs, JOSA ids and trailing hashes from a generated repo slug."""
-    slug = _slug(name)
+    without_uuid = UUID_RE.sub("_", name)
+    slug = _slug(without_uuid)
     slug = re.sub(r"^josa_?\d+_?", "", slug)
     slug = WORKTREE_HASH.sub("_", slug)
     slug = re.sub(r"_+", "_", slug).strip("_")
     return slug or "unknown"
+
+
+def isolated_canonical(name: str) -> str | None:
+    if name in ISOLATED:
+        return ISOLATED[name]
+    padded = f"_{name}_"
+    for key, canonical in ISOLATED.items():
+        if f"_{key}_" in padded:
+            return canonical
+    return None
 
 
 def classify(tag: str) -> dict[str, str]:
@@ -93,23 +108,16 @@ def classify(tag: str) -> dict[str, str]:
             "caring_contacts_engineering",
         } else "canonical"
         return {"tag": raw, "kind": "keep", "canonical": raw, "domain": domain}
-    if any(lowered == prefix or lowered.startswith(prefix) for prefix in EPHEMERAL_PREFIXES):
-        return {
-            "tag": raw,
-            "kind": "ephemeral",
-            "canonical": CANONICAL_SPACES["estate_ops"],
-            "domain": "estate_ops",
-        }
     match = GENERATED_REPO.match(raw)
     if match:
         name = strip_worktree_noise(match.group("name"))
-        if name in ISOLATED:
-            canonical = ISOLATED[name]
+        isolated = isolated_canonical(name)
+        if isolated:
             return {
                 "tag": raw,
                 "kind": "generated_isolated",
-                "canonical": canonical,
-                "domain": name,
+                "canonical": isolated,
+                "domain": isolated,
             }
         if name in {"ai_rules", "airules"}:
             return {
@@ -118,7 +126,11 @@ def classify(tag: str) -> dict[str, str]:
                 "canonical": CANONICAL_SPACES["per_repo_ai_rules"],
                 "domain": "per_repo",
             }
-        if name.startswith("josa") or name in {"scratch", "approval_probe", "tmp", "temp"}:
+        if (
+            any(lowered == prefix or lowered.startswith(prefix) for prefix in EPHEMERAL_PREFIXES)
+            or name.startswith("josa")
+            or name in {"scratch", "approval_probe", "tmp", "temp", "unknown"}
+        ):
             return {
                 "tag": raw,
                 "kind": "ephemeral",
@@ -131,14 +143,30 @@ def classify(tag: str) -> dict[str, str]:
             "canonical": f"repo_{name}",
             "domain": "per_repo",
         }
-    if lowered.startswith("repo_"):
-        name = strip_worktree_noise(lowered[5:])
-        if name in ISOLATED:
+    if any(lowered == prefix or lowered.startswith(prefix) for prefix in EPHEMERAL_PREFIXES):
+        isolated = isolated_canonical(strip_worktree_noise(lowered[5:] if lowered.startswith("repo_") else lowered))
+        if isolated:
             return {
                 "tag": raw,
                 "kind": "generated_isolated",
-                "canonical": ISOLATED[name],
-                "domain": name,
+                "canonical": isolated,
+                "domain": isolated,
+            }
+        return {
+            "tag": raw,
+            "kind": "ephemeral",
+            "canonical": CANONICAL_SPACES["estate_ops"],
+            "domain": "estate_ops",
+        }
+    if lowered.startswith("repo_"):
+        name = strip_worktree_noise(lowered[5:])
+        isolated = isolated_canonical(name)
+        if isolated:
+            return {
+                "tag": raw,
+                "kind": "generated_isolated",
+                "canonical": isolated,
+                "domain": isolated,
             }
         return {
             "tag": raw,

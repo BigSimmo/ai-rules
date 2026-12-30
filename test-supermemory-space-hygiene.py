@@ -15,9 +15,13 @@ SCRIPT = ROOT / "scripts" / "supermemory_space_hygiene.py"
 
 class TagMappingTests(unittest.TestCase):
     def test_worktree_josa_space_maps_to_estate_ops(self):
-        info = classify("repo_josa_722_ai_rules__0123456789abcdef")
+        info = classify("repo_josa_722_tmp__0123456789abcdef")
         self.assertEqual(info["kind"], "ephemeral")
         self.assertEqual(info["canonical"], "codex_continuity")
+        self.assertEqual(
+            classify("repo_josa_722_ai_rules__0123456789abcdef")["canonical"],
+            "repo_ai_rules",
+        )
 
     def test_scratch_and_probe_and_canary_are_ephemeral(self):
         for tag in (
@@ -46,6 +50,28 @@ class TagMappingTests(unittest.TestCase):
 
     def test_ai_rules_generated_tag_drops_hash(self):
         self.assertEqual(canonical_tag("repo_ai_rules__ffffffffffffffff"), "repo_ai_rules")
+
+    def test_josa_worktree_of_isolated_project_stays_isolated(self):
+        self.assertEqual(
+            classify("repo_josa_722_psychsift__0123456789abcdef")["canonical"],
+            "psychsift_engineering",
+        )
+        self.assertEqual(
+            classify("repo_josa_722_ward_flow__0123456789abcdef")["canonical"],
+            "wardflow_design",
+        )
+        self.assertEqual(
+            classify("repo_josa_722_caring_contacts__0123456789abcdef")["canonical"],
+            "caring_contacts_engineering",
+        )
+
+    def test_uuid_worktree_keeps_isolated_project(self):
+        self.assertEqual(
+            classify("repo_psychsift_12345678-1234-1234-1234-123456789abc__0123456789abcdef")[
+                "canonical"
+            ],
+            "psychsift_engineering",
+        )
 
 
 class DryRunTests(unittest.TestCase):
