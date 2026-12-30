@@ -1733,8 +1733,7 @@ function asLeafText(value) {
   return null;
 }
 
-// Everything under a too-deep value as plain text, walked with an explicit stack (no recursion), capped at 1 MB.
-// Every leaf is read, however much text there is: a shallow object has no size cap either, so a deep one gets none.
+// Everything under a too-deep value as plain text, walked with an explicit stack (no recursion). Every leaf is read.
 function deepLeafText(value, info = {}) {
   const parts = [];
   let size = 0;
