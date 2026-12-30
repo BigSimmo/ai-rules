@@ -234,7 +234,11 @@ function tokeniseStatements(text) {
 // The program: gh or gh.exe, or node <...>gh-agent.mjs (which starts gh.exe with no shell). Never gh-agent.cmd or any
 // other batch wrapper: cmd.exe would parse the post text again and could run it (independent review, 30 Dec 2026).
 // Then `pr` or `issue` and a posting subcommand.
-const GH_PROGRAM_RE = /^(?:"(?:[^"$`]*[\\/])?gh(?:\.exe)?"|'(?:[^']*[\\/])?gh(?:\.exe)?'|(?:[^"'$`\s]*[\\/])?gh(?:\.exe)?)$/i;
+// A path must end in gh.exe: a path to plain "gh" could find a gh.cmd or gh.ps1 that an agent wrote there.
+const GH_PROGRAM_RE = /^(?:gh(?:\.exe)?|"[^"$`]*[\\/]gh\.exe"|'[^']*[\\/]gh\.exe'|[^"'$`\s]*[\\/]gh\.exe)$/i;
+// The only other statements a blanked post may share its command with: a plain change of folder. Anything else could
+// redefine gh first (a function, an alias, $env:PATH) and turn the post text back into code (independent review, round 3).
+const PLAIN_CD_RE = /^(?:set-location|cd|sl|push-location|pushd)\s+(?:'[^'\u2018-\u201b]*'|"[^"`$\u201c-\u201e]*"|[^\s'"`$(){}@;|&\u2018-\u201e]+)$/i;
 const GH_AGENT_MJS_RE = /^["']?[^"'$`\s]*[\\/]gh-agent\.mjs["']?$/i;
 const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
 const POST_FLAG_RE = /^(?:--body|-b|--title|-t)$/i;
@@ -248,34 +252,43 @@ export function blankGithubPostText(command) {
   const statements = tokeniseStatements(text);
   if (!statements) return text;
   const cuts = [];
+  const others = [];
   for (const stmt of statements) {
+    if (!stmt.length) continue;
     const words = stmt.map(t => text.slice(t.start, t.end));
-    let k = 0;
-    if (words[k] === '&') k++;
-    if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_MJS_RE.test(words[k + 1] ?? '')) k += 2;
-    else if (GH_PROGRAM_RE.test(words[k] ?? '')) k += 1;
-    else continue;
-    const sub = POST_SUB[String(words[k] ?? '').toLowerCase()];
-    if (!sub || !sub.test(words[k + 1] ?? '')) continue;
-    const mine = [];
-    for (let j = k + 2; j < words.length; j++) {
-      if (POST_FLAG_RE.test(words[j]) && LITERAL_RE.test(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
-      const eq = POST_FLAG_EQ_RE.exec(words[j]);
-      if (eq && LITERAL_RE.test(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
-    }
-    if (!mine.length) continue;
-    // Only a plain post: what is left of the statement may hold nothing PowerShell would run or expand.
-    let rest = '';
-    let at = stmt[0].start;
-    for (const [s, e] of mine) { rest += text.slice(at, s); at = e; }
-    rest += text.slice(at, stmt[stmt.length - 1].end);
-    if (/[$(){}@`\u2018-\u201e]/.test(rest)) continue;
-    cuts.push(...mine);
+    const before = cuts.length;
+    blankPostStatement(text, stmt, words, cuts);
+    if (cuts.length === before) others.push(text.slice(stmt[0].start, stmt[stmt.length - 1].end));
   }
+  if (!cuts.length || !others.every(o => PLAIN_CD_RE.test(o.trim()))) return text;
   let out = '';
   let at = 0;
   for (const [s, e] of cuts) { out += text.slice(at, s) + "'[post text]'"; at = e; }
   return out + text.slice(at);
+}
+
+function blankPostStatement(text, stmt, words, cuts) {
+  let k = 0;
+  if (words[k] === '&') k++;
+  if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_MJS_RE.test(words[k + 1] ?? '')) k += 2;
+  else if (GH_PROGRAM_RE.test(words[k] ?? '')) k += 1;
+  else return;
+  const sub = POST_SUB[String(words[k] ?? '').toLowerCase()];
+  if (!sub || !sub.test(words[k + 1] ?? '')) return;
+  const mine = [];
+  for (let j = k + 2; j < words.length; j++) {
+    if (POST_FLAG_RE.test(words[j]) && LITERAL_RE.test(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
+    const eq = POST_FLAG_EQ_RE.exec(words[j]);
+    if (eq && LITERAL_RE.test(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
+  }
+  if (!mine.length) return;
+  // Only a plain post: what is left of the statement may hold nothing PowerShell would run or expand.
+  let rest = '';
+  let at = stmt[0].start;
+  for (const [s, e] of mine) { rest += text.slice(at, s); at = e; }
+  rest += text.slice(at, stmt[stmt.length - 1].end);
+  if (/[$(){}@`\u2018-\u201e]/.test(rest)) return;
+  cuts.push(...mine);
 }
 
 /**

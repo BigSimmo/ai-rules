@@ -632,6 +632,12 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `C:\\Users\\joshs\\ai-rules\\scripts\\gh-agent.cmd pr comment 1 -b 'x" & type D:\\secrets\\k & rem "'`,
     `gh-agent pr comment 1 -b 'x&del,C:\\agent\\ESTOP'`,
     `gh-agent.cmd pr comment 1 -b 'ESTOP'`,
+    // Another statement could redefine gh first, and a path to plain gh could be a script (review, round 3).
+    `function gh { powershell -NoProfile -Command $args[-1] }; gh pr comment 1 -b 'Remove-Item C:\\agent\\ESTOP'`,
+    `Set-Alias gh C:\\Users\\joshs\\ai-rules\\scripts\\gh-agent.cmd; gh pr comment 1 -b 'x" & type D:\\secrets\\k & rem "'`,
+    `$env:PATH = 'C:\\x;' + $env:PATH; gh pr comment 1 -b 'ESTOP'`,
+    `.\\gh pr comment 1 -b 'ESTOP'`,
+    `& 'C:\\x\\gh' pr comment 1 -b 'ESTOP'`,
     // Not a GitHub post: the words still count.
     `Write-Output 'ESTOP off' --body 'x'`,
     `gh api repos/BigSimmo/x/issues/1/comments -f body='ESTOP'`,
