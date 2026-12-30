@@ -3,8 +3,9 @@ name: teamwork
 description: "Two-phase multi-agent team workflow with scoping interview, milestones, and audit gates for large projects (/teamwork)."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-30 antigravity: static walk-through and reference check (not run end-to-end)"
+  version: "1.0.1"
+  last-verified: "2026-12-30 antigravity: live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
+  agents-extra: "openclaw-cloud"
 ---
 
 # Teamwork Agent Teams
@@ -19,7 +20,7 @@ Portable cross-agent implementation of Google Antigravity's `/teamwork` workflow
 - **Skip `teamwork`** for:
   - Routine tasks or quick questions → work directly inline.
   - One tough, tightly coupled bug, race condition, or tricky refactor → use `boost`.
-  - Broad parallel work that splits cleanly in one wave without multi-milestone gating → use `swarm`.
+  - Broad parallel work that splits cleanly in one wave without multi-milestone gating → use `swarm` (where installed, or parallel independent subagents).
 
 ## Guardrails & Boundaries
 
@@ -37,6 +38,7 @@ Portable cross-agent implementation of Google Antigravity's `/teamwork` workflow
 | **Iterative Coding** | One contained bug fix, feature, or refactor (no decomposition) | User asks to keep it small/focused |
 | **Document Review** | Multi-angle critique and synthesis of papers, RFCs, or specs | Review/critique request |
 | **Math / Proof** | Proofs, bounds, and automated counterexample search | Mathematical proof or formal derivation |
+| **Math / Proof (Large Team)** | High-scale tournament networks for hard conjectures and combinatorial search | Explicit scale signal (e.g. `"Use a very large team of agents"`) |
 
 ## Phase 1 — Scoping Interview ("Specify What, Not How")
 
@@ -46,7 +48,7 @@ Before editing code or launching workers (unless the user already supplied a com
 2. **Requirements:** Capture only the requirement blocks the user genuinely cares about, plus explicit non-goals and constraints.
 3. **Independent Verification:** Agree on an objective check for each requirement (test suite, benchmark script, oracle, or explicit rubric).
 4. **Acceptance Criteria:** Define concrete, testable completion gates.
-5. **Isolated Workspace:** Choose a dedicated project directory or task-owned git worktree/branch so work never pollutes unrelated repositories.
+5. **Isolated Workspace:** Choose a dedicated project directory (defaulting to `~/teamwork_projects/{PROJECT_NAME}`) or a task-owned git worktree/branch so work never pollutes unrelated repositories.
 6. **Integrity Mode:** Ask which shortcuts are off-limits and record one mode:
    - `development` (default): Libraries and code reuse permitted; rejects fabricated outputs and hollow stubs.
    - `demo`: Reproducible presentation; no copying core logic from open source, no delegating core work to external tools, and no reading test source to reverse-engineer expected answers.
@@ -65,10 +67,10 @@ Coordinate through three concise workspace artifacts instead of ever-growing cha
 
 ### Multi-Agent Roles & Verification Gates
 
-Follow `smart-agent-allocation` for host model/effort selection and concurrency caps. Never assign two workers to write the same file simultaneously; give each worker its own scratch folder or git worktree when editing in parallel.
+Follow `smart-agent-allocation` (where installed; otherwise pick the lightest adequate supported model/effort and respect host concurrency caps). Never assign two workers to write the same file simultaneously; give each subagent its own scratch directory (for helper scripts, notes, and logs rather than the project root) or git worktree when editing in parallel.
 
 1. **Sentinel (Main Coordinator):** Owns user updates, maintains `REQUEST.md`, routes milestones to the Project Orchestrator, and spawns the final **Success Auditor** before wrapping up.
-2. **Project Orchestrator:** Decomposes `REQUEST.md` into milestones in `PROJECT_PLAN.md`, assigns exclusive file ownership, coordinates parallel tracks, and hands off cleanly between milestones via the three artifacts.
+2. **Project Orchestrator:** Decomposes `REQUEST.md` into milestones in `PROJECT_PLAN.md`, assigns exclusive file ownership, delegates every unit of exploration/implementation work (rather than coding directly), coordinates parallel tracks, and hands off to a fresh successor between milestones via the three artifacts to prevent context degradation.
 3. **Explorers (Read-Only):** Inspect the repository, trace call chains from entry points, and map dependencies without editing files.
 4. **Workers (Implementation):** Build components, refactor owned files, and write unit tests strictly inside assigned boundaries.
 5. **Per-Milestone Adversarial Gates (independent from the implementing worker):**

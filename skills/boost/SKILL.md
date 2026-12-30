@@ -3,8 +3,9 @@ name: boost
 description: "Multi-agent deep reasoning loop for hard bugs, race conditions, algorithms, and tricky refactors (/boost)."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-30 antigravity: static walk-through and reference check (not run end-to-end)"
+  version: "1.0.1"
+  last-verified: "2026-12-30 antigravity: live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
+  agents-extra: "openclaw-cloud"
 ---
 
 # Boost Deep Reasoning
@@ -18,7 +19,7 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
 - **Use `boost`** when the problem is *hard rather than broad*: concurrency bugs, race conditions, subtle regressions, algorithmic optimisation, tightly coupled refactors, or deep root-cause debugging where an initial pass should be challenged, repaired, and re-verified.
 - **Skip `boost`** for:
   - Routine single-step edits or quick questions → work directly inline.
-  - Broad work splitting cleanly across independent files or tracks → use `swarm`.
+  - Broad work splitting cleanly across independent files or tracks → use `swarm` (where installed, or parallel independent subagents).
   - Long-horizon, multi-milestone projects needing a scoping interview and audit gates → use `teamwork`.
 
 ## Guardrails & Boundaries
@@ -37,7 +38,7 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
 2. **Classify the mode:**
    - **Implementation (`DeepCoder`):** Reproduce or specify the bug/requirement, implement a general fix/feature, and prove it with tests.
    - **Investigation (`DeepInvestigator`):** Read-only root-cause trace across code paths, logs, and state without modifying repository files.
-3. **Inspect native delegation capacity:** Follow `smart-agent-allocation` to pick the lightest adequate supported model and reasoning effort from the host's live tool schema. Run workers in fresh isolated contexts so exploratory dead-ends do not pollute the main thread. If the current host cannot spawn subagents (e.g. single-session web chat), run Phases 2a, 2b, and 3 as distinct sequential passes and label the single-agent fallback plainly.
+3. **Inspect native delegation capacity:** Follow `smart-agent-allocation` (where installed) to pick the lightest adequate supported model and reasoning effort from the host's live tool schema. Run workers in fresh isolated contexts so exploratory dead-ends do not pollute the main thread. If the current host cannot spawn subagents (e.g. single-session web chat), run Phases 2a, 2b, and 3 as distinct sequential passes and label the single-agent fallback plainly.
 
 ### Phase 2 — Iterative Execution & Adversarial Challenge Rounds
 
@@ -49,6 +50,7 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
    - Return a structured report: files changed, rationale, exact commands and outputs run (distinguishing real test runs from eyeballed checks), known issues, and untested edge cases.
 2. **Pass 2 — Adversarial Improvement Worker (fresh context, max 2 challenge rounds):**
    - Provide the **verbatim original task**, the exact diff/artifacts, and Pass 1's verification record — omit persuasive justification prose to avoid confirmation bias.
+   - Require the improvement worker to **form its own independent understanding of the verbatim requirements first** before reading Pass 1's diff/report, so it does not inherit Pass 1's misinterpretation.
    - Task the improvement worker to **break** Pass 1's output: check requirement fit, hunt counterexamples, race conditions, partial-failure states, platform/path/encoding bugs, weakened tests, and regressions.
    - Fix every confirmed defect cleanly within scope, add or strengthen regression tests for each catch, and re-run the affected suite.
    - Stop after Pass 2 if no confirmed defects remain. Never exceed 2 challenge rounds; if a structural flaw persists, stop patching symptoms and escalate the root blocker plainly.
@@ -59,8 +61,9 @@ Never treat a worker's summary as proof of completion. Before answering the user
 
 1. Spot-check the final diff or investigation evidence directly against every requirement in the verbatim prompt.
 2. Confirm decisive test commands actually ran and passed on the final revision (re-run any check that was stale, partial, or unverified).
-3. Confirm no stray temporary files, uncleaned locks, or unintended edits outside scope remain.
-4. Deliver a concise summary of what changed, what was verified (with real checks), and any residual risk or unverified gap.
+3. If any edge case, limitation, or test failure remains, dispatch a focused follow-up round with updated progress context (staying within the 2-round challenge cap) before delivering.
+4. Confirm no stray temporary files, uncleaned locks, or unintended edits outside scope remain.
+5. Deliver a concise summary of what changed, what was verified (with real checks), and any residual risk or unverified gap.
 
 ## Host Mapping (Use Live Tool Schema)
 

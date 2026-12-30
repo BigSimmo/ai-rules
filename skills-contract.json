@@ -778,7 +778,9 @@
         ".openclaw-windows-browser/skills/boost/SKILL.md",
         "hermes-cloud-mirror/skills/boost/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "d329adc7c2b8c3990249dc0e020f49e340865c328c4d9de5871d130520181f42"
+      ]
     },
     {
       "name": "teamwork",
@@ -791,7 +793,9 @@
         ".openclaw-windows-browser/skills/teamwork/SKILL.md",
         "hermes-cloud-mirror/skills/teamwork/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "199718608d7723d4e15856f811d5bcb9f3084621458b8d61a9ada806a11c6be5"
+      ]
     }
   ]
 }
