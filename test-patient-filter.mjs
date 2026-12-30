@@ -1267,4 +1267,23 @@ check('deeply nested objects (>64) are scanned in full, not refused (30 Dec 2026
   assert.ok(!JSON.stringify(masked.value).includes('A1234567'));
 });
 
+check('maskNotices masks a field that is a number only by its label, string or number (30 Dec 2026 review)', () => {
+  const out = redactObjectPatientData({ medicareNumber: 2123456781, tfn: '123 456 782', other: 'ward round at nine' }, { maskNotices: true });
+  assert.equal(out.blocked, false);
+  assert.equal(out.value.medicareNumber, '[patient details removed]');
+  assert.equal(out.value.tfn, '[patient details removed]');
+  assert.equal(out.value.other, 'ward round at nine');
+});
+
+check('a large deep part is scanned to the last leaf and never cut short (30 Dec 2026 review)', () => {
+  const big = 'x'.repeat(600_000);
+  let deep = { a: big, b: big, c: 'Jane Citizen UMRN A1234567' };
+  for (let i = 0; i < 66; i += 1) deep = { nested: deep };
+  const out = redactObjectPatientData(deep, { tier: 'store_send' });
+  const text = JSON.stringify(out.value);
+  assert.ok(!text.includes('A1234567'));
+  assert.equal(out.changed, true);
+  assert.ok(text.split(big).length - 1 >= 2, 'both large leaves are still there: nothing was cut short');
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
