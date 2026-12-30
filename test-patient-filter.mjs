@@ -1286,4 +1286,13 @@ check('a large deep part is scanned to the last leaf and never cut short (30 Dec
   assert.ok(text.split(big).length - 1 >= 2, 'both large leaves are still there: nothing was cut short');
 });
 
+check('a Medicare number in its own field is masked with the name it belongs to (30 Dec 2026 review)', () => {
+  for (const v of [{ name: 'Zorblat Quenneth', medicare: '2123 45670 1' }, { name: 'Zorblat Quenneth', medicareNumber: 2123456701 }]) {
+    const out = redactObjectPatientData(v);
+    assert.equal(out.blocked, false);
+    assert.ok(!JSON.stringify(out.value).includes('2123') && !JSON.stringify(out.value).includes('Quenneth'), JSON.stringify(out.value));
+  }
+  assert.equal(redactObjectPatientData({ note: 'Medicare 2123 45670 1 only' }).changed, false);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
