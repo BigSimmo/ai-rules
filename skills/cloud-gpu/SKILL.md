@@ -54,7 +54,7 @@ Use `cloud-gpu` (on Windows `PATH`) **only after** Josh expressly authorises act
   # Stop any running Colab Enterprise runtimes (keeps templates intact)
   cloud-gpu -Mode colab-stop
   ```
-- While `GPUS_ALL_REGIONS` is `0`, `cloud-gpu -Mode colab-start` exits without creating a VM or spending credits — fall back immediately to Primary Lane Cloud Run (`cloud-gpu -Gpu g4 -Mode py|shell` for maximal-GPU jobs when confirmed credit covers it, or `cloud-gpu -Mode py|shell` for `L4`).
+- If Colab Enterprise quota is unavailable, `cloud-gpu -Mode colab-start` exits without creating a VM or spending credits. Ask Josh with the estimated cost and wait for his express permission in the current chat for the specific Cloud Run fallback (`cloud-gpu -Gpu g4 -Mode py|shell` for maximal-GPU jobs, or `cloud-gpu -Mode py|shell` for `L4`).
 
 ## Cloud Agents (Hermes Cloud / OpenClaw Cloud)
 `cloud-gpu` runs on Josh's Windows PC (`cloud-gpu.cmd`), not on the cloud host itself. When the PC is awake/online, invoke it over the PC SSH bridge (same `pc` helper as `colab-operator`; `/opt/data/bin/pc` if not on `PATH`):
@@ -62,7 +62,7 @@ Use `cloud-gpu` (on Windows `PATH`) **only after** Josh expressly authorises act
 # Check status ($0; allow ~2 min for Colab + gcloud checks)
 pc 'cloud-gpu -Mode status'
 
-# Run a PC-local script on Cloud Run L4 or G4 (credit confirmed first, or Josh's yes to the price)
+# Run a PC-local script on Cloud Run L4 or G4 only after stating the estimated cost and receiving Josh's express permission in the current chat for that run
 pc 'cloud-gpu -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
 pc 'cloud-gpu -Gpu g4 -Mode py -ScriptPath "<pc-path>" -Tasks 1 -ReadLogs'
 ```
