@@ -611,6 +611,9 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `& 'C:\\Program Files\\GitHub CLI\\gh.exe' pr comment 263 --repo BigSimmo/edge-platform --body 'ESTOP rechecked'`,
     `Set-Location C:\\Users\\joshs\\agent-estate; ${G} pr comment 599 --repo BigSimmo/agent-estate --body 'MUST-FIX-CLOSED: ${sha}\r\nTEST: ESTOP suite 12/12'`,
     `gh pr create --repo BigSimmo/edge-platform --title 'Recheck ESTOP before the digest send' --body 'It''s the ESTOP fix.'`,
+    // Hermes's usual opening line (seen live on the PC, 31 Dec 2026).
+    `$ProgressPreference = 'SilentlyContinue'; node C:\\Users\\joshs\\ai-rules\\scripts\\gh-agent.mjs pr comment 998 --repo BigSimmo/ai-rules --body 'Test from Hermes Cloud: the PC shell gate now lets a review comment name ESTOP.'`,
+    `$ProgressPreference='SilentlyContinue';$ErrorActionPreference = 'Stop'; gh pr comment 263 --repo BigSimmo/edge-platform --body 'ESTOP rechecked'`,
   ];
   for (const c of allowed) assert.equal(pre(c).refused, null, c);
   const refused = [
@@ -653,6 +656,11 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `node C:\\Users\\joshs\\AppData\\Local\\Temp\\h\\gh-agent.mjs pr comment 1 -b 'Set-Content C:\\agent\\ESTOP x'`,
     `cd C:\\x; .\\gh.exe pr comment 1 -b 'ESTOP'`,
     `C:\\x\\gh.exe pr comment 1 -b 'ESTOP'`,
+    // Only a fixed output preference word, never a value that runs or names something else.
+    `$ProgressPreference = $(Remove-Item C:\\agent\\ESTOP); gh pr comment 1 -b 'x'`,
+    `$ProgressPreference = 'SilentlyContinue'; $env:PATH = 'C:\\x'; gh pr comment 1 -b 'ESTOP'`,
+    `$ProgressPreference = "SilentlyContinue"; gh pr comment 1 -b 'ESTOP' ; Get-Content C:\\agent\\ESTOP`,
+    `$gh = 'SilentlyContinue'; gh pr comment 1 -b 'ESTOP'`,
     // Not a GitHub post: the words still count.
     `Write-Output 'ESTOP off' --body 'x'`,
     `gh api repos/BigSimmo/x/issues/1/comments -f body='ESTOP'`,

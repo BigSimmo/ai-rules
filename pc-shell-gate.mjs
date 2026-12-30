@@ -241,6 +241,10 @@ const GH_AGENT_OK = w => /^c:\\users\\joshs\\ai-rules\\scripts\\gh-agent\.mjs$/i
 // The only other statements a blanked post may share its command with: a plain change of folder. Anything else could
 // redefine gh first (a function, an alias, $env:PATH) and turn the post text back into code (independent review, round 3).
 const PLAIN_CD_RE = /^(?:set-location|cd|sl|push-location|pushd)\s+(?:'[^'\u2018-\u201b]*'|"[^"`$\u201c-\u201e]*"|[^\s'"`$(){}@;|&\u2018-\u201e]+)$/i;
+// Hermes Cloud opens almost every command with `$ProgressPreference = 'SilentlyContinue';` (997 of the last 1,000 on
+// the PC, 31 Dec 2026). Setting one of PowerShell's own output preferences to a fixed word changes how much is printed,
+// never which program gh is, so it may sit beside a blanked post too.
+const PREFERENCE_RE = /^\$(?:progress|erroraction|warning|information|verbose|debug)preference\s*=\s*'(?:silentlycontinue|continue|stop|ignore)'$/i;
 const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
 // A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
 const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
@@ -259,7 +263,7 @@ export function blankGithubPostText(command) {
     blankPostStatement(text, stmt, words, cuts);
     if (cuts.length === before) others.push(text.slice(stmt[0].start, stmt[stmt.length - 1].end));
   }
-  if (!cuts.length || !others.every(o => PLAIN_CD_RE.test(o.trim()))) return text;
+  if (!cuts.length || !others.every(o => PLAIN_CD_RE.test(o.trim()) || PREFERENCE_RE.test(o.trim()))) return text;
   let out = '';
   let at = 0;
   for (const [s, e] of cuts) { out += text.slice(at, s) + "'[post text]'"; at = e; }
