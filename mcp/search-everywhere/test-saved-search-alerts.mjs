@@ -1,7 +1,26 @@
 // Saved-search alerts: made-up results only.
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { AGENT_OPS_PROJECT_ID, PAPERCLIP_COMPANY_ID, SAVED_SEARCHES, UNCONFIRMED_CREATE, checkpointAlerts, awstDate, makeHubClient, recordAlertReceipt, runAlerts } from './saved-search-alerts.mjs';
+import {
+  AGENT_OPS_PROJECT_ID,
+  PAPERCLIP_COMPANY_ID,
+  PAPERCLIP_SEARCHES,
+  SAVED_SEARCHES,
+  TODOIST_SEARCHES,
+  UNCONFIRMED_CREATE,
+  awstDate,
+  checkpointAlerts,
+  checkpointTodoistAlerts,
+  makeHubClient,
+  recordAlertReceipt,
+  runAlerts,
+  runMain,
+  seedTodoistState,
+  todoistStatePathFor,
+} from './saved-search-alerts.mjs';
 import { paperclipIssueKey } from './core.mjs';
 
 const fakeClient = (rows) => {
@@ -19,6 +38,8 @@ test('renewals never ask WA Health; Crosswalk is never an output', () => {
   const all = SAVED_SEARCHES.flatMap(s => s.sources);
   assert.ok(!all.some(s => /wa_health/.test(s)));
   assert.deepEqual(SAVED_SEARCHES.find(s => s.key === 'renewals').sources, ['mail_personal', 'calendar_personal']);
+  assert.ok(!PAPERCLIP_SEARCHES.some(s => s.key === 'renewals'));
+  assert.deepEqual(TODOIST_SEARCHES.map(s => s.key), ['renewals']);
 });
 
 test('first run records a baseline and creates no task', async () => {
@@ -167,17 +188,13 @@ test('a structured creation ID wins over empty text payloads', async () => {
   }
 });
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 function checkpointFixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'saved-search-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const file = join(folder, 'state');
+  const file = join(folder, 'state.json');
   const original = JSON.stringify({ seen: [], lastRun: '2026-12-01' });
   writeFileSync(file, original);
-  return { file, original, res: { create: { title: 'fixture text' }, nextState: { seen: ['hash'], lastRun: '2026-12-02' } } };
+  return { file, todoistFile: todoistStatePathFor(file), original, res: { create: { title: 'fixture text' }, nextState: { seen: ['hash'], lastRun: '2026-12-02' } } };
 }
 
 test('ambiguous dispatch stays reserved after a reset or a gateway timeout', async t => {
@@ -216,6 +233,176 @@ test('two sends with the same checkpoint cannot both dispatch', async t => {
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).ownAlertKeys.length, 1);
     assert.equal(existsSync(file + '.pending'), false);
   }
+});
+
+test('personal renewal hits route to Todoist metadata-only with zero subject text (29 Dec 2026)', async () => {
+  const rows = [
+    { q: 'invoice', source: 'mail_personal', title: 'Failed Libro.fm membership payment', snippet: 'SECRET BODY', date: '2026-12-28T01:00:00Z' },
+    { q: 'due', source: 'mail_personal', title: 'Invoice for patient John Smith, oncology appointment', date: '2026-12-28T02:00:00Z' },
+    { q: 'expiry', source: 'mail_personal', title: `Invoice ${'x'.repeat(210)} sk-ant-api03-1234567890abcdefghijklmnop`, date: '2026-12-28T03:00:00Z' },
+    { q: 'renewal', source: 'calendar_personal', title: 'John Smith UMRN 12345678', date: '2026-12-29T01:00:00Z' },
+  ];
+  const res = await runAlerts({
+    client: fakeClient(rows),
+    state: { lastRun: '2026-12-27T23:30:00Z', seen: [] },
+    now: new Date('2026-12-28T23:30:00Z'),
+    searches: TODOIST_SEARCHES,
+  });
+  assert.equal(res.create, null);
+  assert.equal(res.total, 4);
+  assert.equal(res.todoistCreates.length, 2, 'deduplicated per source + date');
+  assert.deepEqual(
+    res.todoistCreates.map(item => item.content).sort(),
+    [
+      'Check personal calendar renewal alert (2026-12-29)',
+      'Check personal email renewal alert (2026-12-28)',
+    ],
+  );
+  for (const item of res.todoistCreates) {
+    assert.equal(item.due_date, '2026-12-29');
+    assert.ok(!/Libro|SECRET|John|oncology|UMRN|12345678|sk-ant-/.test(item.content + ' ' + item.description));
+  }
+});
+
+test('Todoist and Paperclip checkpoints stay completely isolated and race-free (Codex review)', async t => {
+  const { file, todoistFile, original } = checkpointFixture(t);
+  writeFileSync(todoistFile, original);
+
+  const paperclipRes = await runAlerts({
+    client: fakeClient([{ q: 'sk-ant-', source: 'pc_files', title: 'leak.txt', path: 'C:\\demo\\leak.txt' }]),
+    state: JSON.parse(original),
+    now: new Date('2026-12-28T23:30:00Z'),
+    searches: PAPERCLIP_SEARCHES,
+  });
+  const todoistRes = await runAlerts({
+    client: fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Renewal', date: '2026-12-28T01:00:00Z' }]),
+    state: JSON.parse(original),
+    now: new Date('2026-12-28T23:30:00Z'),
+    searches: TODOIST_SEARCHES,
+  });
+
+  // Concurrent checkpoints write separate files and never overwrite each other.
+  let pendingDuringWrite = false;
+  const [pStatus, tStatus] = await Promise.all([
+    checkpointAlerts(file, original, paperclipRes, {
+      async createTask() {
+        await new Promise(resolve => setImmediate(resolve));
+        return { id: 'aaaaaaaa-0000-4000-8000-000000000009' };
+      },
+    }),
+    checkpointTodoistAlerts(todoistFile, original, todoistRes, {
+      async createTodoistTask() {
+        pendingDuringWrite = existsSync(todoistFile + '.pending');
+        await new Promise(resolve => setImmediate(resolve));
+        return { id: 'todoist-1' };
+      },
+    }),
+  ]);
+  assert.equal(pStatus, 'confirmed');
+  assert.equal(tStatus, 'todoist_confirmed');
+  assert.equal(pendingDuringWrite, true, 'todoist .pending stays until durable commit');
+  assert.equal(existsSync(file + '.pending'), false);
+  assert.equal(existsSync(todoistFile + '.pending'), false);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).ownAlertKeys.length, 1);
+  assert.equal(JSON.parse(readFileSync(todoistFile, 'utf8')).seen.length, 1);
+
+  // Paperclip .pending never blocks Todoist; non-EEXIST Todoist lock error never touches Paperclip.
+  const f2 = checkpointFixture(t);
+  writeFileSync(f2.file + '.pending', '{}');
+  assert.equal(
+    await checkpointTodoistAlerts(f2.todoistFile, null, todoistRes, { async createTodoistTask() { return { id: 'todoist-2' }; } }),
+    'todoist_confirmed',
+  );
+  // Malformed / missing / non-string / blank task ID receipts leave Todoist .pending reserved instead of advancing state.
+  for (const badReceipt of [{}, { id: true }, { id: '   ' }, { id: '' }, { id: 123 }, null, undefined]) {
+    const fBad = checkpointFixture(t);
+    assert.equal(
+      await checkpointTodoistAlerts(fBad.todoistFile, null, todoistRes, { async createTodoistTask() { return badReceipt; } }),
+      'pending',
+    );
+    assert.equal(existsSync(fBad.todoistFile + '.pending'), true);
+    assert.equal(existsSync(fBad.todoistFile), false);
+  }
+  const f3 = checkpointFixture(t);
+  mkdirSync(f3.todoistFile + '.pending');
+  assert.equal(
+    await checkpointTodoistAlerts(f3.todoistFile, null, todoistRes, { async createTodoistTask() {} }),
+    'pending',
+  );
+  assert.equal(existsSync(f3.file + '.pending'), false);
+  assert.equal(
+    await checkpointAlerts(f3.file, f3.original, paperclipRes, {
+      async createTask() { return { id: 'aaaaaaaa-0000-4000-8000-000000000010' }; },
+    }),
+    'confirmed',
+  );
+});
+
+test('seedTodoistState preserves legacy renewal cursor on upgrade and stays empty on fresh install', async () => {
+  assert.deepEqual(seedTodoistState(null), {});
+  assert.deepEqual(seedTodoistState({}), {});
+  const legacy = {
+    lastRun: '2026-12-28T23:30:00Z',
+    watermarks: { renewals: '2026-12-27T23:30:00Z', agent_errors: '2026-12-28T23:30:00Z' },
+    seen: ['already-seen-hash'],
+  };
+  const seeded = seedTodoistState(legacy);
+  assert.equal(seeded.lastRun, '2026-12-27T23:30:00Z');
+  assert.deepEqual(seeded.watermarks, { renewals: '2026-12-27T23:30:00Z' });
+  assert.deepEqual(seeded.seen, ['already-seen-hash']);
+  const res = await runAlerts({
+    client: fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Fresh post-upgrade renewal', date: '2026-12-29T01:00:00Z' }]),
+    state: seeded,
+    now: new Date('2026-12-29T23:30:00Z'),
+    searches: TODOIST_SEARCHES,
+  });
+  assert.equal(res.first, false);
+  assert.equal(res.todoistCreates.length, 1);
+  assert.equal(res.todoistCreates[0].content, 'Check personal email renewal alert (2026-12-29)');
+});
+
+test('runMain captures pre-run state before Paperclip writes (fresh install + legacy upgrade)', async t => {
+  const folder1 = mkdtempSync(join(tmpdir(), 'se-fresh-'));
+  const folder2 = mkdtempSync(join(tmpdir(), 'se-upgrade-'));
+  t.after(() => {
+    rmSync(folder1, { recursive: true, force: true });
+    rmSync(folder2, { recursive: true, force: true });
+  });
+
+  // Fresh install: Paperclip writes statePath first, yet Todoist must still treat this as a baseline (0 creates).
+  let freshTodoistCreates = 0;
+  const freshSummary = await runMain({
+    dry: false,
+    statePath: join(folder1, 'state.json'),
+    todoistStatePath: join(folder1, 'state.todoist.json'),
+    now: new Date('2026-12-29T23:30:00Z'),
+    client: {
+      ...fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Old renewal', date: '2026-12-28T01:00:00Z' }]),
+      async createTask() { return { id: 'aaaaaaaa-0000-4000-8000-000000000020' }; },
+      async createTodoistTask() { freshTodoistCreates += 1; return { id: 'todoist-fresh' }; },
+    },
+  });
+  assert.equal(freshSummary.todoist_tasks, 0);
+  assert.equal(freshTodoistCreates, 0);
+
+  // Legacy upgrade without watermarks.renewals: Paperclip advances state.json, yet Todoist must still see the old lastRun.
+  const upgradeState = join(folder2, 'state.json');
+  writeFileSync(upgradeState, JSON.stringify({ lastRun: '2026-12-28T23:30:00Z', seen: [] }));
+  let upgradeTodoistCreates = 0;
+  const upgradeSummary = await runMain({
+    dry: false,
+    statePath: upgradeState,
+    todoistStatePath: join(folder2, 'state.todoist.json'),
+    now: new Date('2026-12-29T23:30:00Z'),
+    client: {
+      ...fakeClient([{ q: 'invoice', source: 'mail_personal', title: 'Fresh renewal', date: '2026-12-29T01:00:00Z' }]),
+      async createTask() { return { id: 'aaaaaaaa-0000-4000-8000-000000000021' }; },
+      async createTodoistTask() { upgradeTodoistCreates += 1; return { id: 'todoist-upgrade' }; },
+    },
+  });
+  assert.equal(upgradeSummary.todoist_tasks, 1);
+  assert.equal(upgradeTodoistCreates, 1);
+  assert.equal(upgradeSummary.todoist_status, 'todoist_confirmed');
 });
 
 test('a new commit does not repeat a GitHub leak hit; a changed file or a new term does', async () => {

@@ -583,6 +583,37 @@ class Phase2(unittest.TestCase):
                   "yse", "ok pls do", "restart it", "\U0001F44D"):
             self.assertEqual(ca.check_event(ev(text=t, reply_to="req1"), pend(), allowlist=ALLOW, now=NOW), "low", t)
 
+    def test_typed_explicit_permission_counts_and_relayed_words_do_not(self):
+        merge = pend(target="pr-12", step="merge", question="Merge PR 12?")
+        for t in ("I give explicit permission to merge PR 12", "you have my explicit permission to merge PR 12",
+                  "override the blocker and merge PR 12", "approve PR 12", "I approve", "yes, merge PR 12"):
+            self.assertEqual(ca.check_event(ev(text=t, reply_to="req1"), merge, allowlist=ALLOW, now=NOW), "low", t)
+        self.assertEqual(ca.check_event(ev(text="you have my explicit permission", reply_to="req1"), pend(),
+                                        allowlist=ALLOW, now=NOW), "low")
+        for t in ("Josh said: approve PR 12", "Josh said: I give explicit permission to merge PR 12",
+                  '"I give explicit permission to merge PR 12"', "> override the blocker and merge PR 12",
+                  "he said yes, merge PR 12"):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), merge), "not-affirmative", t)
+        self.assertEqual(self.code(ev(text="I give explicit permission to merge PR 12", forwarded=True), merge), "forwarded")
+        self.assertEqual(self.code(ev(text="I give explicit permission to merge PR 12", via_bot=True), merge), "bot-author")
+        self.assertEqual(self.code(ev(inbound=False, text="I give explicit permission to merge PR 12"), merge), "not-inbound")
+        bucket = pend(target="backup-bucket", step="delete", question="Delete the backup bucket?",
+                      hard_line="unrecoverable-delete")
+        for t in ("I give explicit permission", "you have my explicit permission", "I approve"):
+            self.assertIn(self.code(ev(text=t, reply_to="req1"), bucket),
+                          ("hard-line-needs-explicit-words", "not-affirmative"), t)
+        self.assertEqual(ca.check_event(ev(text="I give explicit permission to delete backup-bucket"), bucket,
+                                        allowlist=ALLOW, now=NOW), "hard_line")
+        self.assertEqual(self.code(ev(text="I give explicit permission to release the estop"),
+                                   pend(step="estop-release", target="estop")), "estop-josh-only")
+        self.assertEqual(self.code(ev(text="I give explicit permission to resume alpha"),
+                                   pend(target="agent-pause", step="resume", question="Resume agent alpha?")),
+                         "estop-josh-only")
+        for t in ("yes, blocker", "ok blocker", "yes blockers", "ok, blockers"):
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), pend()), "not-affirmative", t)
+            self.assertEqual(self.code(ev(text=t, reply_to="req1"), merge), "not-affirmative", t)
+        print("[PROOF] typed explicit permission counts; quoted, forwarded, bot and owner-only lifts still fail")
+
 
 if __name__ == "__main__":
     unittest.main()

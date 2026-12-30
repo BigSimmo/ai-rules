@@ -30,7 +30,9 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 py_dir="$dir"
 if command -v cygpath >/dev/null 2>&1; then
   py_dir="$(cygpath -m "$dir")"
-  if [[ "${OSTYPE:-}" == msys* && "${HOME:-}" == /* ]]; then
+  # Git for Windows can report cygwin. Check the MSYS runtime so native
+  # Cygwin installations keep their POSIX HOME.
+  if [[ "${HOME:-}" == /* && ( "${OSTYPE:-}" == msys* || -f /usr/bin/msys-2.0.dll ) ]]; then
     native_home="$(cygpath -m "$HOME")" || exit 1
     export HOME="$native_home"
   fi

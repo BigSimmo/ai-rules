@@ -10,10 +10,11 @@ Accepted only when ALL hold:
   2. the message is inbound, written by him, not forwarded, not from a bot, in his private chat;
   3. it answers a request the agent asked in that same chat, sent after the request was asked;
   4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
-     it replies to the ask or names it. A hard line needs typed words that name the step and the target, for example
-     "yes, delete backup-bucket" (a disk command: "yes, wipe the disk", or the words that fit it); a tap, a bare "yes" or
-     a thumbs-up never counts there. A tap counts only if its option is an affirmative;
-     ESTOP release and resuming a paused agent are never relayable (any field, any wording).
+     it replies to the ask or names it. His own typed permission counts even when he does not say "approve" or "override",
+     for example "I give explicit permission to merge PR 12" or "you have my explicit permission". A hard line needs typed
+     words that name the step and the target, for example "yes, delete backup-bucket" (a disk command: "yes, wipe the disk",
+     or the words that fit it); a tap, a bare "yes" or a thumbs-up never counts there. A tap counts only if its option is an
+     affirmative; ESTOP release and resuming a paused agent are never relayable (any field, any wording).
 An agent can never approve its own request: it has no way to supply words, only an inbound `ChannelEvent`.
 """
 from __future__ import annotations
@@ -49,7 +50,10 @@ do it, lets do it, let s go, lets go, proceed, approve, approves, approved, i ap
 confirmed, i agree, agreed, sounds good, sounds great, sounds fine, sounds good to me, looks good to me, lgtm, that s
 fine, thats fine, that is fine, fine by me, fine with me, ok with me, ok by me, happy with that, i m happy with that, im
 happy with that, i am happy with that, happy for you to, i m happy for you to, im happy for you to, good to go, yes to
-that, yes to this, yes to it, you can, you may, thumbs up, that s ok, that s okay, that is ok, that is okay""".replace("\n", " ").split(", "))
+that, yes to this, yes to it, you can, you may, thumbs up, that s ok, that s okay, that is ok, that is okay,
+override, i override, override the blocker, override the blockers, i give explicit permission, i give you explicit permission, i give permission,
+i give you permission, you have my explicit permission, you have my permission, explicit permission, permission granted,
+i grant permission, i grant you permission, i grant explicit permission""".replace("\n", " ").split(", "))
 FILLER_PHRASES = tuple("""thank you, thank you very much, thanks very much, thanks a lot, thanks so much, no worries, no
 problem, no rush, no need to ask again, no need to ask me again, don t need to ask again, don t need to ask me again, don
 t ask again, don t ask me again, dont ask again, dont ask me again, right now, right away, straight away, nice one, good

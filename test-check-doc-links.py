@@ -398,6 +398,139 @@ class T(unittest.TestCase):
         al.write_text('skill::tidy::warn-skill-ships-installer\n')
         self.assertEqual(__import__('json').loads(run(['--skills', str(r), '--allow', str(al), '--json'])[1]), [])
 
+    def test_permission_error_path_is_explicit_warning_not_crash_or_dead(self):
+        restricted = '~/restricted-door/app'
+        d = self.doc(f"Service root: `{restricted}`.\n")
+        orig_exists = Path.exists
+
+        def fake_exists(path_obj, *args, **kwargs):
+            if 'restricted-door' in str(path_obj):
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_exists(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'exists', autospec=True, side_effect=fake_exists):
+            code, out = run([d, '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['ref']) for r in res], [('warn-unreadable-path', restricted)])
+
+    def test_scan_skills_permission_error_is_explicit_warning_not_crash(self):
+        restricted = Path(self.tmp.name) / 'restricted-skills'
+        orig_is_dir = Path.is_dir
+
+        def fake_is_dir(path_obj, *args, **kwargs):
+            if path_obj == restricted:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_is_dir(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'is_dir', autospec=True, side_effect=fake_is_dir):
+            code, out = run(['--skills', str(restricted), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc']) for r in res], [('warn-unreadable-path', str(restricted))])
+
+    def test_directory_scan_preserves_unreadable_markdown_for_warning(self):
+        scan_dir = self.root / 'scan-dir'
+        scan_dir.mkdir()
+        (scan_dir / 'ok.md').write_text('Fine.\n', encoding='utf-8')
+        (scan_dir / 'folder.md').mkdir()
+        locked = scan_dir / 'locked.md'
+        locked.write_text('Secret.\n', encoding='utf-8')
+        orig_is_file = Path.is_file
+
+        def fake_is_file(path_obj, *args, **kwargs):
+            if path_obj == locked:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_is_file(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'is_file', autospec=True, side_effect=fake_is_file):
+            code, out = run([str(scan_dir), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked), str(locked))])
+
+    def test_unreadable_file_permission_error_warns_while_missing_file_fails(self):
+        missing = self.root / 'does-not-exist.md'
+        code, out = run([str(missing), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(r['kind'], r['doc']) for r in res], [('unreadable', str(missing))])
+
+        locked = self.root / 'locked-read.md'
+        locked.write_text('Hidden.\n', encoding='utf-8')
+        orig_read_text = Path.read_text
+
+        def fake_read_text(path_obj, *args, **kwargs):
+            if path_obj == locked:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_read_text(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', autospec=True, side_effect=fake_read_text):
+            code, out = run([str(locked), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked), str(locked))])
+
+    def test_checkout_links_target_resolve_permission_error_warns(self):
+        locked = self.root / 'locked-target.md'
+        locked.write_text('Hidden.\n', encoding='utf-8')
+        orig_resolve = Path.resolve
+
+        def fake_resolve(path_obj, *args, **kwargs):
+            if path_obj.name == 'locked-target.md':
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_resolve(path_obj, *args, **kwargs)
+
+        with patch.object(cdl, 'RULES_CHECKOUT', str(self.root)), \
+             patch.object(Path, 'resolve', autospec=True, side_effect=fake_resolve):
+            code, out = run(['--checkout-links', str(locked), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked), str(locked))])
+
+    def test_directory_scan_reports_unreadable_subdirectory(self):
+        import os
+        scan_dir = self.root / 'scan-walk'
+        scan_dir.mkdir()
+        (scan_dir / 'ok.md').write_text('Fine.\n', encoding='utf-8')
+        locked_sub = scan_dir / 'locked-sub'
+        locked_sub.mkdir()
+        orig_scandir = os.scandir
+
+        def fake_scandir(path='.'):
+            if Path(path) == locked_sub:
+                raise PermissionError(13, 'Access is denied', str(path))
+            return orig_scandir(path)
+
+        with patch('os.scandir', side_effect=fake_scandir):
+            code, out = run([str(scan_dir), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc'], r['ref']) for r in res],
+                         [('warn-unreadable-path', str(locked_sub), str(locked_sub))])
+
+    def test_scan_skills_unreadable_skill_md_warns(self):
+        r = self.root / 'skills-locked'
+        (r / 'my-skill').mkdir(parents=True)
+        sk = r / 'my-skill' / 'SKILL.md'
+        sk.write_text('---\nname: my-skill\ndescription: hi\n---\n', encoding='utf-8')
+        orig_read_bytes = Path.read_bytes
+
+        def fake_read_bytes(path_obj, *args, **kwargs):
+            if path_obj == sk:
+                raise PermissionError(13, 'Access is denied', str(path_obj))
+            return orig_read_bytes(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'read_bytes', autospec=True, side_effect=fake_read_bytes):
+            code, out = run(['--skills', str(r), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(r['kind'], r['doc']) for r in res],
+                         [('warn-unreadable-path', str(sk))])
+
 
 if __name__ == '__main__':
     unittest.main()

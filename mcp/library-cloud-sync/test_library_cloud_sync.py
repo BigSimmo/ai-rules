@@ -446,12 +446,22 @@ class SyncTests(unittest.TestCase):
     def test_failed_upload_is_retried_next_run(self):
         p = self.write("a.md", CLEAN)
         state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_sha = state["items"][old_key]["md_sha"]
+        tokens_before = lcs.month_tokens_used(state)
         p.write_text(CLEAN + " changed", encoding="utf-8")
-        state, r = self.run_sync(state, apply=True, client=FakeClient(fail_uploads=1))
+        fail_client = FakeClient(fail_uploads=1)
+        state, r = self.run_sync(state, apply=True, client=fail_client)
         self.assertEqual(r.upload_errors, 1)
-        self.assertEqual(state["items"], {})
+        # SYNC-DOC-09: old live copy stays intact on Cloudflare and in state on upload failure.
+        self.assertEqual(fail_client.deletes, [])
+        self.assertIn(old_key, state["items"])
+        self.assertEqual(state["items"][old_key]["md_sha"], old_sha)
+        # Tentative spend was reserved before calling client.upload.
+        self.assertGreater(lcs.month_tokens_used(state), tokens_before)
         state, r = self.run_sync(state, apply=True)
         self.assertEqual(r.uploaded, 1)
+        self.assertNotEqual(state["items"][old_key]["md_sha"], old_sha)
 
     def test_public_endpoint_not_confirmed_off_sends_nothing(self):
         self.write("a.md", CLEAN)
@@ -1258,7 +1268,9 @@ class SyncTests(unittest.TestCase):
             self.assertLess(max(gaps), 2600)
             self.assertEqual([x for x in out.split("\n") if x.startswith(f"{mark}drug")], listed.split("\n"))
         rows = "\n".join(f"| drug {i} | 5 mg |" for i in range(400))
-        self.assertEqual(lcs.with_heading("Guide > DO NOT use:", rows, "Guide"), f"## [Section: DO NOT use:]\n\n{rows}")
+        table_out = lcs.with_heading("Guide > DO NOT use:", rows, "Guide")
+        self.assertIn("## [Section: DO NOT use: (continued)]", table_out)
+        self.assertEqual([x for x in table_out.split("\n") if x.startswith("| drug ")], rows.split("\n"))
         self.assertEqual(lcs.with_heading("Guide > Contraindications > Absolute", "drug A", "Guide"), "## [Section: Contraindications > Absolute]\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Treatment > First line", "drug A", "Guide"), "## [Section: First line]\n\ndrug A")
         self.assertEqual(lcs.with_heading("Guide > Avoid [see note]", "drug A", "Guide"), "## [Section: Avoid (see note)]\n\ndrug A")
@@ -1321,7 +1333,7 @@ class SyncTests(unittest.TestCase):
             client = FakeClient(**more)
             listed.write_text(ids, encoding="utf-8")
             with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
-                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", *proof])
+                code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base), "--only-doc-ids", str(listed), "--apply", "--release-write-hold", *proof])
             return code, client, lcs.load_state(self.base / "state-josh-private-library.json")
 
         proven = self.base / "proven.json"
@@ -1350,7 +1362,7 @@ class SyncTests(unittest.TestCase):
             lcs.save_state(state_dir / "state-josh-private-library.json", before)
             client = FakeClient()
             with mock.patch.object(lcs, "CfClient", return_value=client), redirect_stdout(io.StringIO()):
-                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", *proof]), 0)
+                self.assertEqual(lcs.main(["--config", str(cfg), "--state-dir", str(state_dir), *part, "--apply", "--release-write-hold", *proof]), 0)
             self.assertTrue({"old-title-id", "old-part-id"} <= set(client.deletes))
             self.assertNotIn("old", client.deletes)
 
@@ -2119,6 +2131,414 @@ class Item1AdmissionAndLabelChangeTests(unittest.TestCase):
         self.assertEqual(r.held_label_change_reasons.get("catalogue_bucket_not_allowed:BUCKET_3"), 1)
         self.assertEqual(client.deletes, [])
         self.assertEqual(sorted(v["origin"] for v in state_after["items"].values()), sorted(["held_clash", *expected_ok]))
+
+
+class ClusterBFixRegressionTests(unittest.TestCase):
+    setUp = SyncTests.setUp
+    tearDown = SyncTests.tearDown
+    write = SyncTests.write
+    run_sync = SyncTests.run_sync
+
+    def test_sync_doc_03_no_filter_screen_uses_canonical_secrets_and_fails_closed(self):
+        import base64
+        def _b64(obj):
+            return base64.urlsafe_b64encode(json.dumps(obj, separators=(",", ":")).encode()).rstrip(b"=").decode()
+        # Build every synthetic secret vector dynamically so secret scanners never flag literals in source.
+        samples = [
+            "".join(["github", "_pat_", "A" * 22, "_", "B" * 59]),
+            "".join(["sb", "_secret_", "A" * 24]),
+            "".join(["gsk", "_", "A" * 44]),
+            ".".join([_b64({"alg": "HS256"}), _b64({"sub": "0000000000"}), "x" * 43]),
+            "".join(["DB_", "PASS", "WORD=", "Synthetic", "Value", "99"]),
+            "".join(["CF-Access-Client-", "Secret", ": ", "01234567" * 4]),
+            "".join(["mcpsk", "_", "A" * 20]),  # covered by SECRET_MARKERS belt-and-braces
+        ]
+        for secret in samples:
+            c = lcs.Candidate(source="clinical_library", origin="doc1", path=Path("doc1"), title="Guide")
+            rep = lcs.Report()
+            self.assertIsNone(lcs.no_filter_screen(c, f"clean header\n{secret}\n", rep), secret[:12])
+            self.assertEqual(rep.skipped.get("secret_marker"), 1)
+        # Degraded / unavailable canonical scanner must fail closed.
+        c = lcs.Candidate(source="clinical_library", origin="doc1", path=Path("doc1"), title="Guide")
+        with mock.patch.object(lcs.patient_filter, "check_patient_data", return_value={"degraded": True, "reasons": []}):
+            with self.assertRaises(lcs.FailClosed):
+                lcs.no_filter_screen(c, CLEAN, lcs.Report())
+        with mock.patch.object(lcs, "patient_filter", None):
+            with self.assertRaises(lcs.FailClosed):
+                lcs.no_filter_screen(c, CLEAN, lcs.Report())
+
+    def test_sync_doc_05_with_heading_keeps_qualifiers_and_repeats_table_headers(self):
+        cases = [
+            ("Weight > 40 kg > Adults", "## [Section: Weight > 40 kg > Adults]"),
+            ("Paediatric > Dosing", "## [Section: Paediatric > Dosing]"),
+            ("Pregnancy > Avoid", "## [Section: Pregnancy > Avoid]"),
+            ("Renal impairment > eGFR < 30 mL/min", "## [Section: Renal impairment > eGFR < 30 mL/min]"),
+            ("Age > 2 months > 10.2 Cessation", "## [Section: Age > 2 months > 10.2 Cessation]"),
+            ("Contraindications > Severe > Hepatic", "## [Section: Contraindications > Severe > Hepatic]"),
+        ]
+        for path, want in cases:
+            out = lcs.with_heading(path, "synthetic text", "Guide")
+            self.assertTrue(out.startswith(want + "\n\n"), f"{path!r} -> {out!r}")
+        table = "| Drug | Reason |\n| --- | --- |\n" + "\n".join(f"| drug-{i} | contraindicated example line {i} |" for i in range(60))
+        out = lcs.with_heading("Guide > Contraindications", table, "Guide")
+        self.assertGreaterEqual(out.count("## [Section: Contraindications (continued)]"), 1)
+        self.assertGreaterEqual(out.count("| Drug | Reason |\n| --- | --- |"), 2)
+
+    def test_sync_doc_06_composite_ids_table_name_and_missing_pages(self):
+        self.assertEqual(sorted(["d__table_p10_1", "d__table_p2_1"], key=lcs.section_order), ["d__table_p2_1", "d__table_p10_1"])
+        self.assertEqual(sorted(["d__table_p10_t2", "d__table_p2_t1"], key=lcs.section_order), ["d__table_p2_t1", "d__table_p10_t2"])
+        self.assertEqual(sorted(["d__fig_p10_f1", "d__fig_p2_f1"], key=lcs.section_order), ["d__fig_p2_f1", "d__fig_p10_f1"])
+        self.assertEqual(sorted(["d__rescue_p10", "d__rescue_p2"], key=lcs.section_order), ["d__rescue_p2", "d__rescue_p10"])
+        self.assertEqual(sorted(["d__table_10_part2", "d__table_2_part1"], key=lcs.section_order), ["d__table_2_part1", "d__table_10_part2"])
+        self.assertEqual(lcs.table_name("Sec > Table: Table 1", 5), "Sec > Table on page 5")
+        self.assertEqual(lcs.table_name("Sec > Table: table-2", 5), "Sec > Table on page 5")
+        missing: list[str] = []
+        ordered = lcs.in_page_order(
+            [("d__parent_001",), ("d__table_p2_1",), ("d__parent_002",), ("d__table_mystery",)],
+            {"d__parent_001": 1, "d__parent_002": 3},
+            missing_pages=missing,
+        )
+        self.assertEqual([x[0] for x in ordered], ["d__parent_001", "d__table_p2_1", "d__parent_002", "d__table_mystery"])
+        self.assertEqual(missing, ["d__table_mystery"])
+
+    def test_sync_doc_07_write_hold_and_delete_only_proven_check(self):
+        import io
+        from contextlib import redirect_stdout
+        cfg = self.base / "cfg-hold.json"
+        cfg.write_text(json.dumps(self.config), encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base / "st-hold"), "--apply"])
+        self.assertEqual(code, 3)
+        self.assertIn("Write-mode hold", json.loads(buf.getvalue())["fail_closed"])
+        # Delete-only clinical_library --apply requires --proven; refused PHI/secret/B3 removals do not.
+        state = {"items": {"k1": {"source": "clinical_library", "origin": "d1", "root_id": "r1"}}}
+        with self.assertRaises(lcs.FailClosed):
+            lcs.check_proven([], None, state=state, deletes=["k1"], refused_keys=set())
+        lcs.check_proven([], None, state=state, deletes=["k1"], refused_keys={"k1"})
+        ps1 = (Path(__file__).parent / "run-sync.ps1").read_text(encoding="utf-8")
+        self.assertIn("-ReleaseWriteHold", ps1)
+        self.assertIn("-Proven", ps1)
+        self.assertIn("Write-mode hold (21 Dec 2026)", ps1)
+        install_ps1 = (Path(__file__).parent / "install-schedule.ps1").read_text(encoding="utf-8")
+        self.assertIn("param([switch]$ReleaseWriteHold)", install_ps1)
+        self.assertIn("Write-mode hold (21 Dec 2026)", install_ps1)
+        self.assertIn("exit 3", install_ps1)
+
+    def test_sync_doc_17_split_headings_fingerprint_and_unique_temp_files(self):
+        doc = "## [Section: Contraindications]\n\n" + "\n\n".join(f"item {i} " + ("word " * 120) for i in range(30))
+        parts = lcs.split_for_upload(doc, limit=2000)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p.encode("utf-8")) <= 2000 for p in parts))
+        self.assertTrue(parts[1].startswith("## [Section: Contraindications (continued)]\n\n"))
+        # screen_fingerprint changes when patient_filter.__file__ changes.
+        fp1 = lcs.screen_fingerprint()
+        pf_copy = self.base / "pf_fake.py"
+        pf_copy.write_bytes(Path(lcs.patient_filter.__file__).read_bytes() + b"\n# changed\n")
+        with mock.patch.object(lcs.patient_filter, "__file__", str(pf_copy)):
+            fp2 = lcs.screen_fingerprint()
+        self.assertNotEqual(fp1, fp2)
+        # save_state leaves no .tmp artifacts behind.
+        st_path = self.base / "state-test.json"
+        lcs.save_state(st_path, {"items": {}, "tokens_by_month": {"2026-12": 42}})
+        self.assertEqual(list(self.base.glob("*.tmp")), [])
+
+    def test_diagnose_refused_uses_in_page_order(self):
+        src = (Path(__file__).parent / "diagnose_refused.py").read_text(encoding="utf-8")
+        self.assertIn("lcs.in_page_order", src)
+        self.assertIn("chunks_meta", src)
+
+    def test_sync_doc_09_failed_old_id_delete_persists_and_retries_next_run(self):
+        class FailDeleteClient(FakeClient):
+            def __init__(self, fail_deletes=0):
+                super().__init__()
+                self.fail_deletes = fail_deletes
+
+            def delete(self, item_id: str) -> None:
+                if self.fail_deletes:
+                    self.fail_deletes -= 1
+                    raise RuntimeError("cf delete failed")
+                super().delete(item_id)
+
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_id = state["items"][old_key]["item_id"]
+        self.assertTrue(old_id)
+
+        # Edit document: replacement uploads cleanly (new id), old_id delete fails -> must persist in pending_deletes.
+        p.write_text(CLEAN + " updated version", encoding="utf-8")
+        c1 = FailDeleteClient(fail_deletes=1)
+        c1.n = 10  # ensure replacement gets a distinct item_id
+        state, r1 = self.run_sync(state, apply=True, client=c1)
+        new_id = state["items"][old_key]["item_id"]
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(r1.uploaded, 1)
+        self.assertEqual(r1.upload_errors, 1)
+        self.assertEqual(c1.deletes, [])
+        self.assertEqual(state.get("pending_deletes"), [old_id])
+
+        # Next run with NO file changes: plan() has 0 uploads / 0 deletes, yet apply() drains pending_deletes.
+        c2 = FailDeleteClient(fail_deletes=0)
+        state, r2 = self.run_sync(state, apply=True, client=c2)
+        self.assertEqual(r2.uploaded, 0)
+        self.assertEqual(r2.upload_errors, 0)
+        self.assertEqual(r2.deleted, 1)
+        self.assertEqual(c2.deletes, [old_id])
+        self.assertNotIn("pending_deletes", state)
+
+        # Guard: if pending_deletes ever contains a currently live item_id, never delete it.
+        state["pending_deletes"] = [new_id]
+        c3 = FailDeleteClient(fail_deletes=0)
+        state, r3 = self.run_sync(state, apply=True, client=c3)
+        self.assertEqual(c3.deletes, [])
+        self.assertEqual(r3.deleted, 0)
+        self.assertNotIn("pending_deletes", state)
+
+    def test_sync_doc_09_unresolved_replacement_id_persists_and_cleans_up_next_run(self):
+        class EmptyIdClient(FakeClient):
+            def __init__(self, found_id="", fail_find=False):
+                super().__init__()
+                self.found_id = found_id
+                self.fail_find = fail_find
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_id(self, key: str) -> str:
+                if self.fail_find:
+                    raise RuntimeError("lookup timeout")
+                return self.found_id
+
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        old_key = next(iter(state["items"]))
+        old_id = state["items"][old_key]["item_id"]
+
+        # Replacement upload returns empty item_id and find_id fails -> pending_old_id persisted + upload_errors == 1.
+        p.write_text(CLEAN + " v2", encoding="utf-8")
+        c1 = EmptyIdClient(fail_find=True)
+        state, r1 = self.run_sync(state, apply=True, client=c1)
+        self.assertEqual(r1.uploaded, 1)
+        self.assertEqual(r1.upload_errors, 1)
+        self.assertEqual(state["items"][old_key]["item_id"], "")
+        self.assertEqual(state["items"][old_key].get("pending_old_id"), old_id)
+        self.assertEqual(c1.deletes, [])
+
+        # Next unchanged run resolves the replacement ID via find_id and deletes old_id.
+        c2 = EmptyIdClient(found_id="id-new-resolved")
+        state, r2 = self.run_sync(state, apply=True, client=c2)
+        self.assertEqual(r2.uploaded, 0)
+        self.assertEqual(r2.upload_errors, 0)
+        self.assertEqual(r2.deleted, 1)
+        self.assertEqual(c2.deletes, [old_id])
+        self.assertEqual(state["items"][old_key]["item_id"], "id-new-resolved")
+        self.assertNotIn("pending_old_id", state["items"][old_key])
+        self.assertNotIn("pending_deletes", state)
+
+        # Refusal path: if an unresolved replacement subsequently fails screening, delete_key must also delete old_id
+        # (or retain it in pending_deletes if deleting old_id fails).
+        p2 = self.write("b.md", CLEAN)
+        st2, _ = self.run_sync(apply=True)
+        b_key = [k for k in st2["items"] if "b.md" in st2["items"][k]["origin"]][0]
+        b_old_id = st2["items"][b_key]["item_id"]
+        p2.write_text(CLEAN + " v2", encoding="utf-8")
+        st2, r_u = self.run_sync(st2, apply=True, client=EmptyIdClient(fail_find=True))
+        self.assertEqual(r_u.upload_errors, 1)
+        self.assertEqual(st2["items"][b_key].get("pending_old_id"), b_old_id)
+        # Now make b.md fail screening (synthetic secret token) -> immediate refused_keys delete must remove BOTH IDs.
+        p2.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "Z" * 24]) + "\n", encoding="utf-8")
+        c_refuse = EmptyIdClient(found_id="id-b-new")
+        st2, r_ref = self.run_sync(st2, apply=True, client=c_refuse)
+        self.assertEqual(r_ref.upload_errors, 0)
+        self.assertNotIn(b_key, st2["items"])
+        self.assertIn("id-b-new", c_refuse.deletes)
+        self.assertIn(b_old_id, c_refuse.deletes)
+        self.assertNotIn("pending_deletes", st2)
+
+        # Consecutive unresolved replacements: v1 (c_old_id) -> v2 (no ID, find_id fails) -> v3 (pre-upload find_id
+        # resolves v2-id, v3 upload also returns no ID & post-upload find_id fails) must preserve BOTH c_old_id & v2-id.
+        class ConsecutiveClient(FakeClient):
+            def __init__(self, find_seq):
+                super().__init__()
+                self.find_seq = list(find_seq)
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_id(self, key: str) -> str:
+                nxt = self.find_seq.pop(0) if self.find_seq else ""
+                if isinstance(nxt, Exception):
+                    raise nxt
+                return nxt
+
+        p3 = self.write("c.md", CLEAN)
+        st3, _ = self.run_sync(apply=True)
+        c_key = [k for k in st3["items"] if "c.md" in st3["items"][k]["origin"]][0]
+        c_old_id = st3["items"][c_key]["item_id"]
+        p3.write_text(CLEAN + " v2", encoding="utf-8")
+        st3, _ = self.run_sync(st3, apply=True, client=ConsecutiveClient([RuntimeError("timeout")]))
+        self.assertEqual(st3["items"][c_key].get("pending_old_id"), c_old_id)
+        # v3 edit: pre-upload find_id returns "id-c-v2", post-upload find_id times out -> c_old_id is deleted/queued
+        # and pending_old_id becomes "id-c-v2".
+        p3.write_text(CLEAN + " version 3 longer", encoding="utf-8")
+        c_v3 = ConsecutiveClient(["id-c-v2", RuntimeError("post timeout")])
+        st3, r_v3 = self.run_sync(st3, apply=True, client=c_v3)
+        self.assertEqual(r_v3.upload_errors, 1)
+        self.assertIn(c_old_id, c_v3.deletes)
+        self.assertEqual(st3["items"][c_key].get("pending_old_id"), "id-c-v2")
+        # Final unchanged run resolves v3 ID and deletes id-c-v2.
+        c_v4 = ConsecutiveClient(["id-c-v3"])
+        st3, r_v4 = self.run_sync(st3, apply=True, client=c_v4)
+        self.assertEqual(r_v4.upload_errors, 0)
+        self.assertEqual(c_v4.deletes, ["id-c-v2"])
+        self.assertEqual(st3["items"][c_key]["item_id"], "id-c-v3")
+        self.assertNotIn("pending_old_id", st3["items"][c_key])
+
+        # Stale lookup returning only old_id (or [old_id, new_id]) must never clear pending_old_id using old_id.
+        class ListIdsClient(FakeClient):
+            def __init__(self, listed_ids):
+                super().__init__()
+                self.listed_ids = list(listed_ids)
+
+            def upload(self, path: Path, metadata: dict) -> str:
+                super().upload(path, metadata)
+                return ""
+
+            def find_ids(self, key: str) -> list[str]:
+                return list(self.listed_ids)
+
+            def find_id(self, key: str) -> str:
+                return self.listed_ids[0] if self.listed_ids else ""
+
+        p4 = self.write("d.md", CLEAN)
+        st4, _ = self.run_sync(apply=True)
+        d_key = [k for k in st4["items"] if "d.md" in st4["items"][k]["origin"]][0]
+        d_old_id = st4["items"][d_key]["item_id"]
+        p4.write_text(CLEAN + " d-version-2", encoding="utf-8")
+        # Upload returns "" and items list only shows d_old_id -> must stay unresolved with upload_errors == 1.
+        c_only_old = ListIdsClient([d_old_id])
+        st4, r_old = self.run_sync(st4, apply=True, client=c_only_old)
+        self.assertEqual(r_old.upload_errors, 1)
+        self.assertEqual(st4["items"][d_key]["item_id"], "")
+        self.assertEqual(st4["items"][d_key].get("pending_old_id"), d_old_id)
+        self.assertEqual(c_only_old.deletes, [])
+        # Next run: items list returns [d_old_id, "id-d-new"] -> picks "id-d-new" and deletes d_old_id.
+        c_both = ListIdsClient([d_old_id, "id-d-new"])
+        st4, r_both = self.run_sync(st4, apply=True, client=c_both)
+        self.assertEqual(r_both.upload_errors, 0)
+        self.assertEqual(st4["items"][d_key]["item_id"], "id-d-new")
+        self.assertEqual(c_both.deletes, [d_old_id])
+        self.assertNotIn("pending_old_id", st4["items"][d_key])
+        self.assertNotIn("pending_deletes", st4)
+
+        # Codex P1 (5067212185): refused unresolved replacement when find_ids lists [old_id, replacement_id]
+        # must delete BOTH copies (not stop at find_id() -> old_id and orphan replacement_id).
+        p5 = self.write("e.md", CLEAN)
+        st5, _ = self.run_sync(apply=True)
+        e_key = [k for k in st5["items"] if "e.md" in st5["items"][k]["origin"]][0]
+        e_old_id = st5["items"][e_key]["item_id"]
+        p5.write_text(CLEAN + " v2", encoding="utf-8")
+        st5, _ = self.run_sync(st5, apply=True, client=ListIdsClient([e_old_id]))
+        self.assertEqual(st5["items"][e_key]["item_id"], "")
+        self.assertEqual(st5["items"][e_key].get("pending_old_id"), e_old_id)
+        # Refuse e.md while lookup lists old_id BEFORE replacement_id.
+        p5.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "Q" * 24]) + "\n", encoding="utf-8")
+        c_ref_both = ListIdsClient([e_old_id, "id-e-replacement"])
+        st5, r_ref_both = self.run_sync(st5, apply=True, client=c_ref_both)
+        self.assertEqual(r_ref_both.upload_errors, 0)
+        self.assertEqual(set(c_ref_both.deletes), {e_old_id, "id-e-replacement"})
+        self.assertNotIn(e_key, st5["items"])
+        self.assertNotIn("pending_deletes", st5)
+
+        # Also when replacement has not surfaced in listing yet during refusal: delete old_id, retain unresolved entry,
+        # and remove replacement once it appears on the next run.
+        p6 = self.write("f.md", CLEAN)
+        st6, _ = self.run_sync(apply=True)
+        f_key = [k for k in st6["items"] if "f.md" in st6["items"][k]["origin"]][0]
+        f_old_id = st6["items"][f_key]["item_id"]
+        p6.write_text(CLEAN + " v2", encoding="utf-8")
+        st6, _ = self.run_sync(st6, apply=True, client=ListIdsClient([f_old_id]))
+        p6.write_text(CLEAN + "\n" + "".join(["mcpsk", "_", "R" * 24]) + "\n", encoding="utf-8")
+        c_only_old_ref = ListIdsClient([f_old_id])
+        st6, r_wait = self.run_sync(st6, apply=True, client=c_only_old_ref)
+        self.assertEqual(c_only_old_ref.deletes, [f_old_id])
+        self.assertEqual(r_wait.upload_errors, 1)
+        self.assertIn(f_key, st6["items"])
+        self.assertTrue(st6["items"][f_key].get("pending_replacement"))
+        # Codex P1 (5067586394): a second stale listing still showing [f_old_id] must NOT mistake f_old_id for the replacement.
+        c_stale_old_again = ListIdsClient([f_old_id])
+        st6, r_wait2 = self.run_sync(st6, apply=True, client=c_stale_old_again)
+        self.assertEqual(r_wait2.upload_errors, 1)
+        self.assertIn(f_key, st6["items"])
+        self.assertIn(f_old_id, st6["items"][f_key].get("superseded_ids", []))
+        c_late_rep = ListIdsClient(["id-f-replacement"])
+        st6, r_done = self.run_sync(st6, apply=True, client=c_late_rep)
+        self.assertEqual(r_done.upload_errors, 0)
+        self.assertEqual(c_late_rep.deletes, ["id-f-replacement"])
+        self.assertNotIn(f_key, st6["items"])
+
+        # Codex P1 (5067586399): after consecutive unresolved replacements where v1 stays in pending_deletes due to a
+        # failed delete, a listing ordered [v1, v2, v3] must exclude v1 and v2 and select v3 as the live replacement.
+        class FailDeleteForClient(ListIdsClient):
+            def __init__(self, listed_ids, fail_ids):
+                super().__init__(listed_ids)
+                self.fail_ids = set(fail_ids)
+
+            def delete(self, item_id: str) -> None:
+                if item_id in self.fail_ids:
+                    raise RuntimeError(f"delete failed for {item_id}")
+                super().delete(item_id)
+
+        p7 = self.write("g.md", CLEAN)
+        st7, _ = self.run_sync(apply=True)
+        g_key = [k for k in st7["items"] if "g.md" in st7["items"][k]["origin"]][0]
+        v1 = st7["items"][g_key]["item_id"]
+        # v2 upload returns "" and listing still only shows [v1] -> pending_old_id = v1.
+        p7.write_text(CLEAN + " v2", encoding="utf-8")
+        st7, _ = self.run_sync(st7, apply=True, client=ListIdsClient([v1]))
+        self.assertEqual(st7["items"][g_key].get("pending_old_id"), v1)
+        # v3 edit: pre-upload sees [v1, "id-g-v2"] (resolves old_id="id-g-v2"), post-upload sees only [v1, "id-g-v2"],
+        # and deleting v1 fails so v1 remains in pending_deletes while pending_old_id becomes "id-g-v2".
+        p7.write_text(CLEAN + " version 3", encoding="utf-8")
+        c_g_v3 = FailDeleteForClient([v1, "id-g-v2"], fail_ids={v1})
+        st7, r_g_v3 = self.run_sync(st7, apply=True, client=c_g_v3)
+        self.assertGreaterEqual(r_g_v3.upload_errors, 1)
+        self.assertIn(v1, st7.get("pending_deletes", []))
+        self.assertEqual(st7["items"][g_key].get("pending_old_id"), "id-g-v2")
+        # Next unchanged run: listing is [v1, "id-g-v2", "id-g-v3"] -> must pick "id-g-v3" and delete BOTH v1 and "id-g-v2".
+        c_g_resolve = ListIdsClient([v1, "id-g-v2", "id-g-v3"])
+        st7, r_g_res = self.run_sync(st7, apply=True, client=c_g_resolve)
+        self.assertEqual(r_g_res.upload_errors, 0)
+        self.assertEqual(st7["items"][g_key]["item_id"], "id-g-v3")
+        self.assertEqual(set(c_g_resolve.deletes), {v1, "id-g-v2"})
+        self.assertNotIn("pending_old_id", st7["items"][g_key])
+        self.assertNotIn("superseded_ids", st7["items"][g_key])
+        self.assertNotIn("pending_deletes", st7)
+
+        # Codex P1 (PRRT_kwDOVOS7887JWrlK): while v2's replacement ID is still unresolved (lookup lists only [v1]),
+        # editing to v3 must defer uploading v3 instead of creating a second unresolved upload sharing pending_old_id.
+        p8 = self.write("h.md", CLEAN)
+        st8, _ = self.run_sync(apply=True)
+        h_key = [k for k in st8["items"] if "h.md" in st8["items"][k]["origin"]][0]
+        hv1 = st8["items"][h_key]["item_id"]
+        p8.write_text(CLEAN + " v2", encoding="utf-8")
+        st8, _ = self.run_sync(st8, apply=True, client=ListIdsClient([hv1]))
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), hv1)
+        p8.write_text(CLEAN + " version 3 deferred", encoding="utf-8")
+        c_defer = ListIdsClient([hv1])
+        st8, r_defer = self.run_sync(st8, apply=True, client=c_defer)
+        self.assertEqual(r_defer.upload_errors, 1)
+        self.assertEqual(c_defer.uploads, [])
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), hv1)
+        # Once v2 surfaces as [hv1, "id-h-v2"], v2 resolves, hv1 deletes, and v3 uploads cleanly.
+        c_resume = ListIdsClient([hv1, "id-h-v2"])
+        st8, r_resume = self.run_sync(st8, apply=True, client=c_resume)
+        self.assertEqual(r_resume.uploaded, 1)
+        self.assertIn(hv1, c_resume.deletes)
+        self.assertEqual(st8["items"][h_key].get("pending_old_id"), "id-h-v2")
 
 
 if __name__ == "__main__":

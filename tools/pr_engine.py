@@ -2282,6 +2282,7 @@ def _cleanup_pr_worktree(
     repos_root: Path | None = None,
     worktree_root: Path | None = None,
     mirror_root: Path | None = None,
+    allow_prune: bool = False,
     runner: Callable[..., ExecResult] = default_subprocess_runner,
 ) -> dict[str, Any]:
     wt_path = pr_worktree_path(repo, pr_number, worktree_root)
@@ -2296,7 +2297,9 @@ def _cleanup_pr_worktree(
     )
     if source_repo is not None:
         rem = runner(["git", "-C", str(source_repo), "worktree", "remove", str(wt_path)], timeout=30)
-        runner(["git", "-C", str(source_repo), "worktree", "prune"], timeout=15)
+        d_mounted = (os.name != "nt") or Path("D:/").exists()
+        if allow_prune and d_mounted:
+            runner(["git", "-C", str(source_repo), "worktree", "prune"], timeout=15)
         if rem.returncode == 0 or not wt_path.exists():
             return {"cleaned": True, "workdir": str(wt_path), "source_repo": str(source_repo)}
         return {"cleaned": False, "workdir": str(wt_path), "source_repo": str(source_repo), "reason": rem.stderr.strip()}

@@ -140,7 +140,10 @@ def load_remote_hosts() -> list[dict[str, str]]:
             loaded = json.loads(hosts_file.read_text(encoding='utf-8-sig'))
             if isinstance(loaded, dict):
                 overrides = loaded
-        except Exception:
+            else:
+                print(f'WARNING: ignoring {hosts_file}: expected JSON object', file=sys.stderr)
+        except Exception as exc:
+            print(f'WARNING: ignoring corrupt hosts file {hosts_file}: {exc}', file=sys.stderr)
             overrides = {}
 
     result: list[dict[str, str]] = []
@@ -236,13 +239,15 @@ def sync_remote_state(host_cfg: dict[str, str], data: dict[str, bool]) -> tuple[
     ordered = _ordered(data)
     payload = json.dumps(ordered, indent=2) + '\n'
     rpath = host_cfg['path']
-    rdir = os.path.dirname(rpath).replace('\\', '/')
-    rtmp = f'{rpath}.tmp-filter-switch'
+    rdir = os.path.dirname(rpath).replace('\\', '/') or '.'
     remote_cmd = (
         f'mkdir -p {shlex.quote(rdir)} '
-        f'&& cat > {shlex.quote(rtmp)} '
-        f'&& chmod 644 {shlex.quote(rtmp)} '
-        f'&& mv -f {shlex.quote(rtmp)} {shlex.quote(rpath)} '
+        f'&& tmp="$(mktemp {shlex.quote(rpath)}.XXXXXX)" '
+        f'&& trap \'rm -f "$tmp"\' EXIT '
+        f'&& cat > "$tmp" '
+        f'&& chmod 644 "$tmp" '
+        f'&& mv -f "$tmp" {shlex.quote(rpath)} '
+        f'&& trap - EXIT '
         f'&& cat {shlex.quote(rpath)}'
     )
     cmd = _ssh_base(host_cfg['host']) + [remote_cmd]
@@ -275,11 +280,43 @@ def sync_remote_state(host_cfg: dict[str, str], data: dict[str, bool]) -> tuple[
     return 'SYNCED', 'verified'
 
 
-def log_to_estate_ledger(summary: str, target_path: pathlib.Path, change_detail: str) -> str | None:
-    ledger_script = pathlib.Path(
-        os.environ.get('JOSH_ESTATE_LEDGER_PATH')
-        or (pathlib.Path.home() / 'ai-rules' / 'ledger' / 'estate_ledger.py')
-    )
+def _default_ledger_script() -> pathlib.Path:
+    env_path = os.environ.get('JOSH_ESTATE_LEDGER_PATH')
+    if env_path:
+        return pathlib.Path(env_path)
+    if len(HERE.parents) > 1:
+        repo_ledger = HERE.parents[1] / 'ledger' / 'estate_ledger.py'
+        if repo_ledger.is_file():
+            return repo_ledger
+    return pathlib.Path.home() / 'ai-rules' / 'ledger' / 'estate_ledger.py'
+
+
+def _build_rollback_cmd(
+    previous: dict[str, bool] | None,
+    updated: dict[str, bool],
+    local_only: bool = False,
+) -> str:
+    suffix = ' --local-only' if local_only else ''
+    if previous is None:
+        return f'filters preset josh-default{suffix}'
+    restore = [
+        f'filters {"on" if previous.get(k, DEFAULT_SWITCHES[k]) else "off"} {PRIMARY_ALIAS[k]}{suffix}'
+        for k, new_val in updated.items()
+        if k not in HARDLINE_SWITCHES and bool(previous.get(k, DEFAULT_SWITCHES[k])) != bool(new_val)
+    ]
+    # Nothing changed: the rollback must change nothing either (a preset would reset switches Josh had set himself).
+    return ' && '.join(restore) if restore else f'filters status{suffix}'
+
+
+def log_to_estate_ledger(
+    summary: str,
+    target_path: pathlib.Path,
+    change_detail: str,
+    *,
+    actor: str = 'unknown',
+    rollback_cmd: str = 'filters preset josh-default',
+) -> str | None:
+    ledger_script = _default_ledger_script()
     if not ledger_script.is_file():
         return None
     cmd = [
@@ -287,7 +324,7 @@ def log_to_estate_ledger(summary: str, target_path: pathlib.Path, change_detail:
         '-B',
         str(ledger_script),
         'add',
-        '--actor', 'antigravity',
+        '--actor', actor or 'unknown',
         '--component-type', 'script',
         '--task-ids', 'filter-switches',
         '--machine', 'pc',
@@ -296,7 +333,7 @@ def log_to_estate_ledger(summary: str, target_path: pathlib.Path, change_detail:
         '--services-affected', 'filter-switches',
         '--approval-ref', 'Josh 2026-12-23 17:48 AWST unified filter switch',
         '--e2e-verified', 'local readback verified',
-        '--rollback-cmd', 'filters preset josh-default',
+        '--rollback-cmd', rollback_cmd,
         '--status', 'verified',
         '--no-render',
     ]
@@ -390,6 +427,8 @@ def _apply_changes(
     local_only: bool,
     no_ledger: bool,
     action_label: str,
+    actor: str = 'unknown',
+    reset: bool = False,
 ) -> int:
     if confirm_hardline:
         print(CONFIRM_HARDLINE_NOTE, file=sys.stderr)
@@ -399,10 +438,21 @@ def _apply_changes(
         return 2
 
     local_path = FS.default_switches_path()
-    _state, current = read_local_state(local_path)
+    state, current = read_local_state(local_path)
+    if state == 'INVALID' and not reset:
+        print(
+            f'REFUSED: local switch file {local_path} is corrupt/invalid; refusing to overwrite without --reset.',
+            file=sys.stderr,
+        )
+        return 1
     next_data = dict(current if current is not None else DEFAULT_SWITCHES)
     next_data.update({k: bool(v) for k, v in updates.items()})
     next_data.update({k: True for k in HARDLINE_SWITCHES})
+    rollback_cmd = _build_rollback_cmd(
+        current if state == 'OK' else None,
+        next_data,
+        local_only=local_only,
+    )
 
     write_json_atomic(local_path, next_data)
     FS.clear_switches_cache()
@@ -414,7 +464,7 @@ def _apply_changes(
     changed_desc = ', '.join(f'{k}={"ON" if v else "OFF"}' for k, v in updates.items())
     print(f'PC: UPDATED ({local_path}) -> {changed_desc}')
 
-    receipts: list[str] = [f'PC=UPDATED']
+    receipts: list[str] = ['PC=UPDATED']
     exit_code = 0
     if not local_only:
         for hcfg in load_remote_hosts():
@@ -429,11 +479,18 @@ def _apply_changes(
             f'Filter switch {action_label}: {changed_desc}',
             local_path,
             '; '.join(receipts),
+            actor=actor,
+            rollback_cmd=rollback_cmd,
         )
         if ledger_out:
             print(f'Ledger: {ledger_out}')
 
     return exit_code
+
+
+def _resolve_actor(args: argparse.Namespace) -> str:
+    val = getattr(args, 'actor', None) or os.environ.get('JOSH_FILTERS_ACTOR') or 'unknown'
+    return str(val).strip() or 'unknown'
 
 
 def cmd_toggle(args: argparse.Namespace, value: bool) -> int:
@@ -449,13 +506,21 @@ def cmd_toggle(args: argparse.Namespace, value: bool) -> int:
         local_only=bool(args.local_only),
         no_ledger=bool(args.no_ledger),
         action_label=f'{"on" if value else "off"} {args.name}',
+        actor=_resolve_actor(args),
+        reset=bool(getattr(args, 'reset', False)),
     )
 
 
 def cmd_preset(args: argparse.Namespace) -> int:
     preset = args.preset.strip().lower()
     local_path = FS.default_switches_path()
-    _state, current = read_local_state(local_path)
+    state, current = read_local_state(local_path)
+    if state == 'INVALID' and not bool(getattr(args, 'reset', False)):
+        print(
+            f'REFUSED: local switch file {local_path} is corrupt/invalid; refusing to overwrite without --reset.',
+            file=sys.stderr,
+        )
+        return 1
     if preset == 'josh-default':
         updates = dict(DEFAULT_SWITCHES)
     elif preset == 'all-on':
@@ -475,6 +540,8 @@ def cmd_preset(args: argparse.Namespace) -> int:
         local_only=bool(args.local_only),
         no_ledger=bool(args.no_ledger),
         action_label=f'preset {preset}',
+        actor=_resolve_actor(args),
+        reset=bool(getattr(args, 'reset', False)),
     )
 
 
@@ -485,9 +552,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--local-only', action='store_true', help='Only read/update local PC switches.json (no SSH or ledger).')
     parser.add_argument('--json', action='store_true', help='Emit machine-readable JSON for status.')
+    parser.add_argument('--actor', default='', help='Actor name for estate ledger logging (default: $JOSH_FILTERS_ACTOR or unknown).')
+    parser.add_argument('--reset', action='store_true', help='Allow overwriting a corrupt/invalid local switches.json.')
     # The same flags after the command use SUPPRESS, so a subparser default never resets one given before the command
     # (`filters --local-only off paperclip` must stay local, not sync to the cloud hosts).
     local_only = {'action': 'store_true', 'default': argparse.SUPPRESS}
+    actor_kw = {'default': argparse.SUPPRESS, 'help': 'Actor name for estate ledger logging.'}
+    reset_kw = {'action': 'store_true', 'default': argparse.SUPPRESS, 'help': 'Allow overwriting an invalid local switches.json.'}
 
     sub = parser.add_subparsers(dest='command')
 
@@ -499,18 +570,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_on.add_argument('name', help='Switch key or alias (e.g. paperclip, memory-filter, docs-cloud).')
     p_on.add_argument('--local-only', **local_only)
     p_on.add_argument('--no-ledger', action='store_true')
+    p_on.add_argument('--actor', **actor_kw)
+    p_on.add_argument('--reset', **reset_kw)
 
     p_off = sub.add_parser('off', help='Turn a filter switch (or alias) OFF.')
     p_off.add_argument('name', help='Switch key or alias.')
     p_off.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
     p_off.add_argument('--local-only', **local_only)
     p_off.add_argument('--no-ledger', action='store_true')
+    p_off.add_argument('--actor', **actor_kw)
+    p_off.add_argument('--reset', **reset_kw)
 
     p_preset = sub.add_parser('preset', help='Apply a named preset (josh-default, all-on, paperclip-off).')
     p_preset.add_argument('preset', choices=('josh-default', 'all-on', 'paperclip-off'))
     p_preset.add_argument('--confirm-hardline', action='store_true', help='Kept for older callers. Unlocks nothing: hard lines stay ON.')
     p_preset.add_argument('--local-only', **local_only)
     p_preset.add_argument('--no-ledger', action='store_true')
+    p_preset.add_argument('--actor', **actor_kw)
+    p_preset.add_argument('--reset', **reset_kw)
 
     return parser
 

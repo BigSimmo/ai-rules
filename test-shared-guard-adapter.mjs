@@ -1135,6 +1135,196 @@ try {
     assert.equal(JSON.parse(r.stdout).decision, 'ask', `supabase get_deleteFile must not allow as read-only: ${r.stdout}`);
   }
 
+  // Private-session state guard fail-closed checks: only ENOENT counts as non-private;
+  // damaged/non-object JSON, unreadable state paths, and .privacy_blocked.{txt,flag} markers across
+  // conversationId/conversation_id/session_id/sessionId all deny cleanly.
+  {
+    const smCases = [
+      ['healthy non-private JSON allows', { conversationId: 'conv-ok' }, d => writeFileSync(join(d, 'conv-ok.json'), JSON.stringify({ privacyBlocked: false })), 0, null],
+      ['healthy UTF-8 BOM JSON allows', { conversationId: 'conv-bom' }, d => writeFileSync(join(d, 'conv-bom.json'), '\uFEFF' + JSON.stringify({ privacyBlocked: false })), 0, null],
+      ['missing state file (ENOENT) allows', { conversationId: 'conv-missing' }, () => {}, 0, null],
+      ['snake_case conversation_id private JSON denies', { conversation_id: 'conv-priv' }, d => writeFileSync(join(d, 'conv-priv.json'), JSON.stringify({ privacyBlocked: true })), 2, /private session/i],
+      ['corrupt JSON fails closed', { conversationId: 'conv-bad' }, d => writeFileSync(join(d, 'conv-bad.json'), '{broken-json'), 2, /damaged or unreadable/i],
+      ['null JSON fails closed', { conversationId: 'conv-null' }, d => writeFileSync(join(d, 'conv-null.json'), 'null'), 2, /damaged or unreadable/i],
+      ['array JSON fails closed', { conversationId: 'conv-arr' }, d => writeFileSync(join(d, 'conv-arr.json'), '[]'), 2, /damaged or unreadable/i],
+      ['directory at state path (EISDIR) fails closed', { conversationId: 'conv-dir' }, d => mkdirSync(join(d, 'conv-dir.json')), 2, /damaged or unreadable/i],
+      ['privacy_blocked.txt marker denies', { conversationId: 'conv-txt' }, d => writeFileSync(join(d, 'conv-txt.privacy_blocked.txt'), '1'), 2, /private session/i],
+      ['privacy_blocked.flag marker denies', { conversationId: 'conv-flag' }, d => writeFileSync(join(d, 'conv-flag.privacy_blocked.flag'), '1'), 2, /private session/i],
+      ['whitespace conversationId falls back to default marker', { conversationId: '   ' }, d => writeFileSync(join(d, 'default.privacy_blocked.txt'), '1'), 2, /private session/i],
+      ['session_id marker denies', { session_id: 'sess-only' }, d => writeFileSync(join(d, 'sess-only.privacy_blocked.flag'), '1'), 2, /private session/i],
+      ['dual IDs with private session_id marker denies', { conversationId: 'conv-open', session_id: 'sess-priv' }, d => {
+        writeFileSync(join(d, 'conv-open.json'), JSON.stringify({ privacyBlocked: false }));
+        writeFileSync(join(d, 'sess-priv.privacy_blocked.txt'), '1');
+      }, 2, /private session/i],
+    ];
+    for (let i = 0; i < smCases.length; i++) {
+      const [label, idFields, setup, wantStatus, wantMsg] = smCases[i];
+      const smHome = join(tmp, `sm-state-${i}`);
+      const stateDir = join(smHome, '.gemini', 'config', 'supermemory', 'state');
+      mkdirSync(stateDir, { recursive: true });
+      setup(stateDir);
+      r = run('antigravity', {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'synthetic non-private note' },
+        ...idFields,
+      }, { HOME: smHome, USERPROFILE: smHome });
+      assert.equal(r.status, wantStatus, `${label}: expected status ${wantStatus}, got ${r.status}: ${r.stdout} ${r.stderr}`);
+      if (wantMsg) assert.match(r.stdout, wantMsg, `${label}: unexpected message: ${r.stdout}`);
+    }
+
+    const runSmState = (label, smHome, convId, wantStatus, wantMsg) => {
+      const res = run('antigravity', {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'synthetic non-private note' },
+        conversationId: convId,
+      }, { HOME: smHome, USERPROFILE: smHome });
+      assert.equal(res.status, wantStatus, `${label}: expected status ${wantStatus}, got ${res.status}: ${res.stdout} ${res.stderr}`);
+      if (wantMsg) assert.match(res.stdout, wantMsg, `${label}: unexpected message: ${res.stdout}`);
+    };
+
+    // 1. Fresh HOME with no .gemini directory allows cleanly.
+    const freshHome = join(tmp, 'sm-fresh-home');
+    mkdirSync(freshHome, { recursive: true });
+    runSmState('fresh HOME without stateDir allows', freshHome, 'conv-fresh', 0, null);
+
+    // 2. Regular file replacing stateDir fails closed.
+    const fileStateHome = join(tmp, 'sm-state-is-file');
+    mkdirSync(join(fileStateHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    writeFileSync(join(fileStateHome, '.gemini', 'config', 'supermemory', 'state'), 'not-a-dir');
+    runSmState('stateDir replaced by regular file fails closed', fileStateHome, 'conv-file-dir', 2, /damaged or unreadable/i);
+
+    // 3. Regular file replacing ancestor directory fails closed.
+    const fileAncestorHome = join(tmp, 'sm-ancestor-is-file');
+    mkdirSync(join(fileAncestorHome, '.gemini', 'config'), { recursive: true });
+    writeFileSync(join(fileAncestorHome, '.gemini', 'config', 'supermemory'), 'not-a-dir');
+    runSmState('stateDir ancestor replaced by regular file fails closed', fileAncestorHome, 'conv-file-anc', 2, /damaged or unreadable/i);
+
+    // 4. Valid symlink/junction at stateDir works for both non-private and private state files.
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    const realStateDir = join(tmp, 'sm-real-state-dir');
+    mkdirSync(realStateDir, { recursive: true });
+    writeFileSync(join(realStateDir, 'conv-link-ok.json'), JSON.stringify({ privacyBlocked: false }));
+    writeFileSync(join(realStateDir, 'conv-link-priv.json'), JSON.stringify({ privacyBlocked: true }));
+    const linkStateHome = join(tmp, 'sm-state-valid-link');
+    mkdirSync(join(linkStateHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    symlinkSync(realStateDir, join(linkStateHome, '.gemini', 'config', 'supermemory', 'state'), linkType);
+    runSmState('valid stateDir link with non-private JSON allows', linkStateHome, 'conv-link-ok', 0, null);
+    runSmState('valid stateDir link with private JSON denies', linkStateHome, 'conv-link-priv', 2, /private session/i);
+
+    // 5. Dangling symlink/junction at stateDir fails closed.
+    const danglingDirHome = join(tmp, 'sm-state-dangling-dir');
+    mkdirSync(join(danglingDirHome, '.gemini', 'config', 'supermemory'), { recursive: true });
+    symlinkSync(join(tmp, 'sm-missing-dir-target'), join(danglingDirHome, '.gemini', 'config', 'supermemory', 'state'), linkType);
+    runSmState('dangling stateDir link fails closed', danglingDirHome, 'conv-dang-dir', 2, /damaged or unreadable/i);
+
+    // 6. Dangling symlink at <conv>.json fails closed.
+    const danglingFileHome = join(tmp, 'sm-state-dangling-file');
+    const danglingStateDir = join(danglingFileHome, '.gemini', 'config', 'supermemory', 'state');
+    mkdirSync(danglingStateDir, { recursive: true });
+    const danglingStateFile = join(danglingStateDir, 'conv-dang.json');
+    const missingStateTarget = join(tmp, 'sm-missing-state-target.json');
+    try {
+      symlinkSync(missingStateTarget, danglingStateFile, 'file');
+    } catch (symErr) {
+      if (process.platform === 'win32' && symErr?.code === 'EPERM') {
+        symlinkSync(missingStateTarget, danglingStateFile, 'junction');
+      } else {
+        throw symErr;
+      }
+    }
+    runSmState('dangling state file symlink fails closed', danglingFileHome, 'conv-dang', 2, /damaged or unreadable/i);
+  }
+
+  // Interactive Antigravity App/IDE GUI sessions may prompt (decision: ask) even when
+  // Windows User env HERMES_HEADLESS_NO_ASK=1 is inherited; CLI, subagents, unattended/cloud/Hermes
+  // headless markers, and WA Health sends stay strictly denied.
+  {
+    const convId = '39d243bf-a7c8-4a3f-b1ff-2c549956f3d6';
+    const guiAppPayload = (cmd = 'gmail mutate send --to outsider@example.com --subject hi --body test', extra = {}) => ({
+      hookEventName: 'PreToolUse',
+      conversationId: convId,
+      rootConversationId: convId,
+      transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+      artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}`,
+      tool_name: 'run_command',
+      toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      ...extra,
+    });
+    const guiBaseEnv = {
+      HERMES_HEADLESS_NO_ASK: '1',
+      AGY_UNATTENDED: '',
+      ANTIGRAVITY_HEADLESS_NO_ASK: '',
+      PC_TASK_ORIGIN: '',
+      HERMES_TASK_ORIGIN: '',
+      HERMES_SESSION_PLATFORM: '',
+      HERMES_BRIDGE_DEPTH: '',
+      HERMES_CRON_SESSION: '',
+      HERMES_SINGLE_QUERY_SESSION: '',
+      HERMES_GATEWAY_SESSION: '',
+      HERMES_EXEC_ASK: '',
+      HERMES_YOLO_MODE: '',
+    };
+
+    // App GUI interactive payload -> ask
+    r = run('antigravity', guiAppPayload(), guiBaseEnv);
+    assert.equal(r.status, 0, `antigravity App GUI ask status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask', `antigravity App GUI should ask: ${r.stdout}`);
+
+    // IDE GUI interactive payload -> ask
+    r = run('antigravity', guiAppPayload(undefined, {
+      transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity-ide\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+      artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity-ide\\brain\\${convId}`,
+    }), guiBaseEnv);
+    assert.equal(r.status, 0, `antigravity IDE GUI ask status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask', `antigravity IDE GUI should ask: ${r.stdout}`);
+
+    // WA Health recipient MUST stay hard-denied even in GUI interactive session
+    r = run('antigravity', guiAppPayload('gmail mutate send --to doc@health.wa.gov.au --subject hi --body test'), guiBaseEnv);
+    assert.equal(r.rawStatus, 0, `antigravity WA Health hard deny rawStatus: ${r.stdout} ${r.stderr}`);
+    assert.equal(r.status, 2, `antigravity WA Health hard deny mapped status: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny', `antigravity WA Health must stay denied: ${r.stdout}`);
+
+    // Deny cases under HERMES_HEADLESS_NO_ASK=1
+    const agyDenyCases = [
+      ['antigravity-cli path', guiAppPayload(undefined, {
+        transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity-cli\\brain\\${convId}\\.system_generated\\logs\\transcript.jsonl`,
+        artifactDirectoryPath: `C:\\Users\\joshs\\.gemini\\antigravity-cli\\brain\\${convId}`,
+      }), guiBaseEnv],
+      ['subagent rootConversationId mismatch', guiAppPayload(undefined, { rootConversationId: 'other-conv-12345678' }), guiBaseEnv],
+      ['missing rootConversationId', guiAppPayload(undefined, { rootConversationId: undefined }), guiBaseEnv],
+      ['null rootConversationId', guiAppPayload(undefined, { rootConversationId: null }), guiBaseEnv],
+      ['empty rootConversationId', guiAppPayload(undefined, { rootConversationId: '' }), guiBaseEnv],
+      ['whitespace rootConversationId', guiAppPayload(undefined, { rootConversationId: '   ' }), guiBaseEnv],
+      ['mismatched brain conversationId path', guiAppPayload(undefined, {
+        transcriptPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\\.system_generated\\logs\\transcript.jsonl',
+        artifactDirectoryPath: 'C:\\Users\\joshs\\.gemini\\antigravity\\brain\\aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      }), guiBaseEnv],
+      ['path traversal in transcriptPath', guiAppPayload(undefined, {
+        transcriptPath: `C:\\Users\\joshs\\.gemini\\antigravity\\brain\\${convId}\\..\\..\\..\\antigravity-cli\\x`,
+        artifactDirectoryPath: '',
+      }), guiBaseEnv],
+      ['plain synthetic payload without GUI attestation', {
+        tool_name: 'run_command',
+        toolCall: { name: 'run_command', args: { CommandLine: 'gmail mutate send --to outsider@example.com --subject hi --body test' } },
+      }, guiBaseEnv],
+      ['AGY_UNATTENDED=1', guiAppPayload(), { ...guiBaseEnv, AGY_UNATTENDED: '1' }],
+      ['ANTIGRAVITY_HEADLESS_NO_ASK=1', guiAppPayload(), { ...guiBaseEnv, ANTIGRAVITY_HEADLESS_NO_ASK: '1' }],
+      ['PC_TASK_ORIGIN=hermes-cloud', guiAppPayload(), { ...guiBaseEnv, PC_TASK_ORIGIN: 'hermes-cloud' }],
+      ['PC_TASK_ORIGIN=hermes-cloud even when HERMES_HEADLESS_NO_ASK unset', guiAppPayload(), { ...guiBaseEnv, HERMES_HEADLESS_NO_ASK: '', PC_TASK_ORIGIN: 'hermes-cloud' }],
+      ['HERMES_TASK_ORIGIN=cloud', guiAppPayload(), { ...guiBaseEnv, HERMES_TASK_ORIGIN: 'cloud' }],
+      ['HERMES_CRON_SESSION=1', guiAppPayload(), { ...guiBaseEnv, HERMES_CRON_SESSION: '1' }],
+      ['HERMES_BRIDGE_DEPTH=1', guiAppPayload(), { ...guiBaseEnv, HERMES_BRIDGE_DEPTH: '1' }],
+    ];
+    for (const [label, payload, env] of agyDenyCases) {
+      r = run('antigravity', payload, env);
+      assert.equal(r.rawStatus, 0, `antigravity deny case (${label}) rawStatus exit 0: ${r.stdout} ${r.stderr}`);
+      assert.equal(r.status, 2, `antigravity deny case (${label}) mapped status 2: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).decision, 'deny', `antigravity deny case (${label}) must deny: ${r.stdout}`);
+    }
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask reason_code=/);
   assert.match(log, /antigravity.*refuse reason_code=/);

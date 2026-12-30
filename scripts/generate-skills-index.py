@@ -92,7 +92,13 @@ def _ledger_by_source() -> dict[str, dict]:
         import skill_ledger  # type: ignore
     finally:
         sys.path.pop(0)
-    return {row["source"]: row for row in skill_ledger.build_ledger(ROOT)}
+    rows = skill_ledger.build_ledger(ROOT)
+    if any(row.get("frontmatter_error") == "PyYAML missing" for row in rows):
+        raise RuntimeError(
+            "PyYAML missing: cannot parse skill frontmatter metadata; "
+            "install requirements-guards.txt (python -m pip install -r requirements-guards.txt)"
+        )
+    return {row["source"]: row for row in rows}
 
 
 def render_index() -> str:
@@ -149,7 +155,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="Exit 1 if skills/INDEX.md is out of date.")
     args = ap.parse_args(argv)
 
-    rendered = render_index()
+    try:
+        rendered = render_index()
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if args.check:
         if not INDEX_PATH.is_file():
             print("MISSING: skills/INDEX.md", file=sys.stderr)

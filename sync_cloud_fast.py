@@ -528,22 +528,25 @@ def build_rules_prompt(core_text: str, core_sha: str, instruction: str = "") -> 
     if instruction.strip():
         return (
             "Update only the josh-hermes-shared-core marker block in /opt/data/SOUL.md using your "
-            "self-heal-begin guard, forward the updated block to OpenClaw Cloud via your existing route, "
-            "and do not touch any guard, rollback, hook, or scheduler files.\n\n"
+            "self-heal-begin guard (with backup, one-step undo, and SHA-256 read-back; do not bypass "
+            "approvals), forward the updated block to OpenClaw Cloud via your existing route, and do not "
+            "touch any guard, ESTOP, patient-filter, rollback, hook, or scheduler files (those require "
+            "Josh's exact words).\n\n"
             f"Requested targeted change:\n{instruction.strip()}\n\n"
-            "Report HERMES_SHA256=<sha256> and OpenClaw Cloud status when done."
+            "Report HERMES_SHA256=<sha256> and OPENCLAW_SHA256=<sha256|not_delivered> when done."
         )
     norm = normalize_text(core_text)
     return (
         "Rules delivery from the PC rules master (ai-rules/core.md).\n"
-        "Apply /opt/data/SOUL.md changes through your self-heal-begin guard and do exactly this:\n"
+        "Apply /opt/data/SOUL.md changes through your self-heal-begin guard (do not bypass approvals; "
+        "keep backup, one-step undo, and SHA-256 read-back) and do exactly this:\n"
         "1. Save a backup copy of /opt/data/SOUL.md via your guard workflow.\n"
         "2. Replace ONLY the text between '<!-- BEGIN:josh-hermes-shared-core' and "
         "'<!-- END:josh-hermes-shared-core -->' in /opt/data/SOUL.md with the RULES TEXT below "
         "(LF line endings, exact content). If multiple blocks exist, make no edit and report line numbers.\n"
         "3. Forward the same RULES TEXT to OpenClaw Cloud via your existing route between the same markers.\n"
-        "4. Do not touch any guard, rollback, hook, usage-limit, or scheduler files.\n"
-        f"5. Report 'HERMES_SHA256=<hash>' (expected {core_sha}) and OpenClaw Cloud status.\n\n"
+        "4. Do not touch any guard, ESTOP, patient-filter, rollback, hook, usage-limit, or scheduler files.\n"
+        f"5. Report 'HERMES_SHA256=<hash>' (expected {core_sha}) and 'OPENCLAW_SHA256=<hash|not_delivered>'.\n\n"
         f"RULES TEXT (SHA-256 {core_sha}, {len(norm)} chars):\n"
         "-----BEGIN RULES-----\n"
         f"{norm}-----END RULES-----"
@@ -554,21 +557,23 @@ def build_skill_prompt(spec: MirrorSkillSpec, content: str | None, instruction: 
     """Build a safe, targeted Cloud skill update prompt."""
     if instruction.strip():
         return (
-            f"Update {spec.cloud_path} on Hermes Cloud through your native /skills staging or "
-            "self-heal-begin guard (do not bypass approvals or touch unrelated guard/skill files).\n"
+            f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud through your native /skills "
+            "staging or self-heal-begin guard with backup, one-step undo, and SHA-256 read-back "
+            "(do not bypass approvals or touch guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
             "Preserve existing frontmatter, version/metadata, and existing safety exclusions unless the "
             "targeted instruction explicitly modifies them.\n\n"
             f"Targeted change for {spec.cloud_path}:\n{instruction.strip()}\n\n"
-            "Report the staged /skills pending ID (or self-heal task_id and bundle_sha256) and live/staged SHA-256."
+            "Report the applied or staged /skills pending ID (or self-heal task_id and bundle_sha256) and live/staged SHA-256."
         )
     assert content is not None
     norm = normalize_text(content)
     digest = sha256_normalized(norm)
     return (
-        f"Update {spec.cloud_path} on Hermes Cloud through your native /skills staging or "
-        "self-heal-begin guard (do not bypass approvals or touch unrelated guard/skill files).\n"
+        f"Update routine non-guard skill {spec.cloud_path} on Hermes Cloud through your native /skills "
+        "staging or self-heal-begin guard with backup, one-step undo, and SHA-256 read-back "
+        "(do not bypass approvals or touch guard, ESTOP, patient-filter, hook, or unrelated skill files).\n"
         f"Replace {spec.cloud_path} with the exact UTF-8 LF content below (expected SHA-256 {digest}), "
-        "then report the staged /skills pending ID (or self-heal task_id and bundle_sha256) and SHA-256.\n\n"
+        "then report the applied or staged /skills pending ID (or self-heal task_id and bundle_sha256) and SHA-256.\n\n"
         "-----BEGIN SKILL-----\n"
         f"{norm}-----END SKILL-----"
     )
@@ -622,8 +627,9 @@ def dispatch_prompt(
     sender: str,
     session: str,
     timeout_sec: int,
+    idempotency_key: str = "",
 ) -> tuple[dict[str, Any], int]:
-    """Dispatch a sanitized prompt via dispatch-cloud.ps1 -Json -NoFallback."""
+    """Dispatch a sanitized prompt via dispatch-cloud.ps1 -Json -NoFallback with deterministic -IdempotencyKey."""
     hit = check_sensitive(prompt_text, cfg.dispatch_api_py)
     if hit:
         return {
@@ -632,6 +638,10 @@ def dispatch_prompt(
             "reason": hit,
             "error": f"Blocked locally by SENSITIVE_PATTERNS ({hit}). Never reword or bypass to get past the dispatch filter.",
         }, 2
+
+    if not idempotency_key.strip():
+        digest = hashlib.sha256(f"{sender}|{session}|{normalize_text(prompt_text)}".encode("utf-8")).hexdigest()[:24]
+        idempotency_key = f"sync-{digest}"
 
     tmp_path: pathlib.Path | None = None
     try:
@@ -649,6 +659,8 @@ def dispatch_prompt(
             sender,
             "-Session",
             session,
+            "-IdempotencyKey",
+            idempotency_key.strip(),
             "-TimeoutSec",
             str(timeout_sec),
             "-File",
@@ -812,8 +824,22 @@ def maybe_execute_approval(
     if not new_actions:
         return False, [], "Refused -ApproveWords: no newly staged guarded write or pending skill found."
 
+    actionable = [a for a in new_actions if a["kind"] in ("apply_guard", "confirm_task", "pending_skill")]
+    if not actionable:
+        return False, [], "Refused -ApproveWords: no actionable guarded write or pending skill found."
+    matching = [a for a in actionable if a.get("expected_words") == words]
+    if len(matching) > 1:
+        return False, [], "Refused -ApproveWords: ambiguous match across multiple pending actions."
+    if not matching:
+        act = actionable[0]
+        expected = act.get("expected_words")
+        return False, [], (
+            f"Refused -ApproveWords on {act['kind']} {act['id']}: "
+            f"must match exact confirmation {expected!r}"
+        )
+
     executed: list[dict[str, Any]] = []
-    for act in new_actions:
+    for act in matching:
         expected = act.get("expected_words")
         if act["kind"] in ("apply_guard", "confirm_task"):
             if words != expected:
@@ -1007,6 +1033,25 @@ def run_rules_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
     if executed:
         verify, verify_rc = run_check(cfg, include_approvals=True)
 
+    probe_errors = verify.get("probe_errors") or []
+    if verify_rc == 2 or probe_errors:
+        return {
+            "ok": False,
+            "status": "error",
+            "mode": "rules-apply",
+            "transport": disp.get("transport", "ssh-api-8642"),
+            "dispatch": disp,
+            "verify": verify,
+            "pending_actions": new_actions,
+            "all_pending_actions": actions,
+            "executed_approvals": executed,
+            "error": (
+                f"Post-dispatch verification probe failed: {'; '.join(probe_errors)}"
+                if probe_errors
+                else f"Post-dispatch verification failed (exit {verify_rc})."
+            ),
+        }, (verify_rc if verify_rc != 0 else 2)
+
     return {
         "ok": verify_rc == 0 or bool(new_actions and not executed),
         "mode": "rules-apply",
@@ -1029,10 +1074,31 @@ def _run_rules_inbox_fallback(cfg: EnvConfig, core_sha: str, *, reason: str) -> 
         str(cfg.sync_cloud_rules_ps1),
         "-Send",
     ]
-    proc = _exec_cmd(cfg, cmd, timeout=1800)
+    try:
+        proc = _exec_cmd(cfg, cmd, timeout=1800)
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "ok": False,
+            "mode": "rules-apply-fallback",
+            "transport": "inbox-fallback",
+            "fallback_reason": reason,
+            "fallback_rc": 124,
+            "timed_out": True,
+            "error": f"sync-cloud-rules.ps1 -Send timed out after {exc.timeout}s",
+        }, 1
+    except Exception as exc:
+        return {
+            "ok": False,
+            "mode": "rules-apply-fallback",
+            "transport": "inbox-fallback",
+            "fallback_reason": reason,
+            "fallback_rc": 1,
+            "error": f"sync-cloud-rules.ps1 -Send failed: {exc}",
+        }, 1
     verify, verify_rc = run_check(cfg, include_approvals=True)
-    # -Send stages SOUL.md and prints "STAGED <plan> <sha>": the live copy changes only after Josh's Apply card
-    # and the signed Confirm, so a staged result is pending approval (like rules-apply's pending_actions).
+    # -Send stages SOUL.md and prints "STAGED <plan> <sha>": report staged results as pending approval;
+    # routine non-guard rules text needs no Josh tap once backed up with undo, while guard/ESTOP/patient-filter
+    # changes still require Josh's exact words in the originating chat.
     staged = _parse_staged_apply(proc.stdout or "") if proc.returncode == 0 else None
     ok = proc.returncode == 0 and (verify_rc == 0 or staged is not None)
     payload: dict[str, Any] = {
@@ -1128,7 +1194,7 @@ def run_skill_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
         return {"ok": False, "error": f"Pre-dispatch approval list failed: {before_approvals.get('error')}"}, 2
 
     dispatch_results: list[dict[str, Any]] = []
-    for spec, prompt_text in dispatches_to_send:
+    for idx, (spec, prompt_text) in enumerate(dispatches_to_send):
         disp, disp_rc = dispatch_prompt(
             cfg,
             prompt_text=prompt_text,
@@ -1138,9 +1204,15 @@ def run_skill_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
         )
         dispatch_results.append({"skill": spec.skill_alias, "cloud_path": spec.cloud_path, "rc": disp_rc, "response": disp})
         if not disp.get("ok"):
+            succeeded = [s.skill_alias for s, _ in dispatches_to_send[:idx]]
+            not_attempted = [s.skill_alias for s, _ in dispatches_to_send[idx + 1:]]
             return {
                 "ok": False,
                 "mode": "skill-apply",
+                "partial": bool(succeeded),
+                "succeeded": succeeded,
+                "failed": spec.skill_alias,
+                "not_attempted": not_attempted,
                 "local_sync": local_msg,
                 "dispatches": dispatch_results,
                 "error": disp.get("error") or f"Dispatch failed for {spec.skill_alias}",

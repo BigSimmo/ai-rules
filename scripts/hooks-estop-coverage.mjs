@@ -3,10 +3,15 @@
 //   node scripts/hooks-estop-coverage.mjs [--home DIR]      exit 0 = covered, 1 = a host has a narrower matcher or no guard
 // Claude Code and Hermes Local use tool-name matchers, so they are checked against REQUIRED_CLAUDE_TOOLS / REQUIRED_HERMES_TOOLS.
 // The adapter checks ESTOP first for every host mode; the gap is only ever the host's own matcher.
+import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const VERIFY_OPENCLAW = path.resolve(SCRIPT_DIR, '../openclaw/estop-guard-plugin/verify-loaded.mjs');
+const CLOUD_HOSTS = ['Nous (Hermes Cloud)', 'Hostinger (OpenClaw Cloud)', 'Paperclip VM'];
 
 // Representative tool names across Antigravity, Grok, OpenClaw and MCP servers.
 export const PROBE_TOOLS = ['run_command', 'write_to_file', 'replace_file_content', 'view_file', 'read_file', 'Bash', 'bash', 'shell', 'exec', 'edit', 'mcp__server__tool', 'mcp_server_tool'];
@@ -51,7 +56,7 @@ export function coverageGaps(label, json) {
 // Claude Code and Hermes Local register the guard on a tool-name matcher (not ".*"), so each tool below must be named.
 // The adapter/hook checks ESTOP before anything else, so a tool the matcher skips is a tool ESTOP does not stop.
 export const REQUIRED_CLAUDE_TOOLS = ['Bash', 'PowerShell', 'ExitWorktree', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'WebFetch', 'WebSearch', 'Skill', 'mcp__server__tool'];
-export const REQUIRED_HERMES_TOOLS = ['terminal', 'execute_code', 'process', 'write_file', 'patch', 'delegate_task'];
+export const REQUIRED_HERMES_TOOLS = ['terminal', 'execute_code', 'process', 'process_manage', 'cronjob_manage', 'write_file', 'patch', 'delegate_task', 'browser_vault_unlock', 'browser_vault_fill', 'mcp__cloudflare__delete', 'mcp__railway__deploy', 'mcp__notion__update_page'];
 
 function requiredGaps(label, regs, required) {
   if (!regs.length) return [`${label}: guard is not registered on PreToolUse`];
@@ -91,22 +96,58 @@ export function preToolCallBlock(yamlText) {
   return out.join('\n');
 }
 
+// Unwrap a single outer YAML scalar quote pair (and ignore any comment after it) without mangling unquoted multi-token commands like `"node" "adapter.mjs" "openclaw"`.
+function unwrapYamlScalar(raw) {
+  const s = String(raw).trim();
+  if (/^'(?:[^']|'')*'(?:\s+#.*)?$/.test(s)) {
+    let i = 1;
+    while (i < s.length) {
+      if (s[i] === "'") {
+        if (s[i + 1] === "'") { i += 2; continue; }
+        return s.slice(1, i).replace(/''/g, "'");
+      }
+      i++;
+    }
+  }
+  if (/^"(?:[^"\\]|\\.)*"(?:\s+#.*)?$/.test(s)) {
+    let i = 1;
+    while (i < s.length) {
+      if (s[i] === '\\') { i += 2; continue; }
+      if (s[i] === '"') return s.slice(1, i).replace(/\\(["\\])/g, '$1');
+      i++;
+    }
+  }
+  return s;
+}
+
+// Match only a direct node invocation of shared-guard-adapter.mjs targeting the hermes host (linear, no nested ambiguous quantifiers).
+const HERMES_ADAPTER_CMD_RE = /^(?:"(?:[^"/\\]*[/\\])*node(?:\.exe)?"|'(?:[^'/\\]*[/\\])*node(?:\.exe)?'|(?:[^\s"'/\\]*[/\\])*node(?:\.exe)?)\s+(?:"(?:[^"/\\]*[/\\])*shared-guard-adapter\.mjs"|'(?:[^'/\\]*[/\\])*shared-guard-adapter\.mjs'|(?:[^\s"'/\\]*[/\\])*shared-guard-adapter\.mjs)\s+(?:--host(?:=|\s+))?(?:"hermes"|'hermes'|hermes)(?:\s+-{1,2}[A-Za-z0-9][A-Za-z0-9_-]*(?:=(?:"[^"]*"|'[^']*'|[^\s#]*))?)*(?:\s+#.*)?$/i;
+
 // Hermes config.yaml: hooks.pre_tool_call list items of `matcher:` + `command:` running shared-guard-adapter.mjs hermes.
 export function hermesGaps(label, yamlText) {
   const regs = [];
   const items = preToolCallBlock(yamlText).split(/^\s*-\s+(?=matcher:)/m).slice(1);
   for (const item of items) {
-    const command = /^\s*command:\s*(.+)$/m.exec(item)?.[1] ?? '';
-    if (!/shared-guard-adapter\.mjs/.test(command) || !/\bhermes\b\s*['"]?\s*$/.test(command)) continue;
+    const command = unwrapYamlScalar(/^\s*command:\s*(.+)$/m.exec(item)?.[1] ?? '');
+    if (!HERMES_ADAPTER_CMD_RE.test(command)) continue;
     const raw = /^\s*matcher:\s*(.+)$/m.exec(item)?.[1]?.trim() ?? '';
     regs.push({ matcher: raw.replace(/^(["'])(.*)\1$/, '$2') });
   }
   return requiredGaps(label, regs, REQUIRED_HERMES_TOOLS);
 }
 
+export function resolveHermesBase(home, env = process.env) {
+  if (env.HERMES_HOME) return env.HERMES_HOME;
+  const winBase = path.join(home, 'AppData/Local/hermes');
+  if (existsSync(winBase)) return winBase;
+  return path.join(home, '.hermes');
+}
+
 export function main(argv = process.argv.slice(2)) {
   const i = argv.indexOf('--home');
   const home = i >= 0 ? argv[i + 1] : os.homedir();
+  const ocIdx = argv.indexOf('--openclaw-config');
+  const openclawConfig = ocIdx >= 0 ? argv[ocIdx + 1] : null;
   const files = [['Antigravity', path.join(home, '.gemini/config/hooks.json')]];
   const grokDir = path.join(home, '.grok/hooks');
   const grok = [path.join(home, '.grok/hooks.json'), ...(existsSync(grokDir) ? readdirSync(grokDir).filter(f => f.endsWith('.json')).map(f => path.join(grokDir, f)) : [])];
@@ -123,13 +164,24 @@ export function main(argv = process.argv.slice(2)) {
   const claudeFile = path.join(home, '.claude/settings.json');
   if (!existsSync(claudeFile)) gaps.push(`Claude Code: ${claudeFile} not found`);
   else try { gaps.push(...claudeGaps(JSON.parse(readFileSync(claudeFile, 'utf8').replace(/^\uFEFF/, '')))); } catch (e) { gaps.push(`Claude Code: cannot read ${claudeFile} (${e.message})`); }
-  const hermesBase = path.join(home, 'AppData/Local/hermes');
+  const hermesBase = resolveHermesBase(home);
   for (const [label, file] of [['Hermes Local', path.join(hermesBase, 'config.yaml')], ['Hermes Local (joshmail)', path.join(hermesBase, 'profiles/joshmail/config.yaml')]]) {
     if (!existsSync(file)) { if (label === 'Hermes Local') gaps.push(`${label}: ${file} not found`); continue; }
     try { gaps.push(...hermesGaps(label, readFileSync(file, 'utf8'))); } catch (e) { gaps.push(`${label}: cannot read ${file} (${e.message})`); }
   }
+  if (openclawConfig) {
+    const res = spawnSync(process.execPath, [VERIFY_OPENCLAW, openclawConfig], { encoding: 'utf8' });
+    if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || `exit ${res.status}`).trim().split(/\r?\n/)[0];
+      gaps.push(`OpenClaw Cloud (${openclawConfig}): ${detail}`);
+    }
+  }
   for (const g of gaps) console.log(`GAP  ${g}`);
-  if (!gaps.length) console.log('OK   Antigravity and Grok CLI run the shared guard on every tool; Claude Code and Hermes Local name every required tool (so the ESTOP check reaches them).');
+  for (const host of CLOUD_HOSTS) {
+    if (openclawConfig && host === 'Hostinger (OpenClaw Cloud)') continue;
+    console.log(`UNVERIFIED  ${host}: not checked from this local host (inspect live config/logs separately)`);
+  }
+  if (!gaps.length) console.log('OK   Checked local hosts run ESTOP guards on every required tool; cloud hosts marked UNVERIFIED above are not proven by this script.');
   return gaps.length ? 1 : 0;
 }
 

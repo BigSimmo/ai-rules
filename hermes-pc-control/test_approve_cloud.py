@@ -297,6 +297,9 @@ class ApplyAndConfirm(Harness):
         self.assertIn("--approval-ref", out["error"])
         rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "781"))
         self.assertEqual(rc, 2)
+        rc, out = self.run_main(*self.apply_args("--words", f"Apply bundle {PLAN} {SHA}"))
+        self.assertEqual(rc, 2)
+        self.assertIn("--approval-ref", out["error"])
 
 
 if __name__ == "__main__":

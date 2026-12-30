@@ -419,5 +419,33 @@ class RealRepoTest(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class GenerateSkillsIndexTests(unittest.TestCase):
+    def test_fails_fast_when_pyyaml_missing_without_writing(self):
+        import importlib.util
+        import io
+
+        spec = importlib.util.spec_from_file_location(
+            "generate_skills_index_under_test", HERE / "generate-skills-index.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        fake_rows = [{"source": "skills/demo/SKILL.md", "frontmatter_error": "PyYAML missing"}]
+        with tempfile.TemporaryDirectory(prefix="skills-index-pyyaml-") as td:
+            sentinel = Path(td) / "INDEX.md"
+            sentinel.write_text("ORIGINAL\n", encoding="utf-8")
+            with mock.patch.object(L, "build_ledger", return_value=fake_rows), \
+                 mock.patch.object(mod, "INDEX_PATH", sentinel):
+                for argv in (["--check"], []):
+                    stderr = io.StringIO()
+                    with mock.patch.object(sys, "stderr", stderr):
+                        rc = mod.main(argv)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("PyYAML missing", stderr.getvalue())
+                    self.assertNotIn("DRIFT:", stderr.getvalue())
+                    self.assertEqual(sentinel.read_text(encoding="utf-8"), "ORIGINAL\n")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,8 @@
 import { memoryDecision, memoryReasons } from './memory-guard.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cases = [
@@ -66,11 +68,19 @@ for (const [t, i, want] of cases) {
 }
 const forget = JSON.stringify({ tool_name: 'mcp__plugin_supermemory_supermemory__forget_memory', tool_input: { id: 'x' }, permission_mode: 'default' });
 const bypass = JSON.stringify({ tool_name: 'mcp__plugin_supermemory_supermemory__forget_memory', tool_input: { id: 'x' }, permission_mode: 'bypassPermissions' });
+const hookScript = path.join(HERE, 'run-ward-shell-hook.mjs');
+const codexHook = path.join(os.homedir(), '.codex', 'hooks', 'ward-boundary.mjs');
+let skipped = 0;
 for (const [name, args, input, want] of [
-  ['claude', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], forget, 'ask'],
-  ['claude bypass', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], bypass, 'deny'],
-  ['codex', ['C:/Users/joshs/.codex/hooks/ward-boundary.mjs'], forget, 'deny'],
+  ['claude', [hookScript, 'guard', 'claude'], forget, 'ask'],
+  ['claude bypass', [hookScript, 'guard', 'claude'], bypass, 'deny'],
+  ['codex', [codexHook], forget, 'deny'],
 ]) {
+  if (name === 'codex' && !existsSync(codexHook)) {
+    skipped++;
+    console.log(`SKIP codex host (${codexHook} not installed)`);
+    continue;
+  }
   const r = spawnSync(process.execPath, args, { input, encoding: 'utf8' });
   let got; try { got = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').hookSpecificOutput?.permissionDecision ?? 'none'; } catch { got = 'unreadable'; }
   if (got !== want) bad++;
@@ -103,5 +113,6 @@ if (namedAdapter.decision !== 'deny') { // Antigravity reports a deny in JSON wi
   console.log(`FAIL adapter nested umrn + name -> status=${namedAdapter.status} decision=${namedAdapter.decision}`);
 } else console.log('PASS adapter nested umrn + name -> deny');
 
-console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 7})`);
+const ran = cases.length + 7 - skipped;
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${ran}${skipped ? `, ${skipped} SKIP` : ''})`);
 process.exit(bad ? 1 : 0);
