@@ -1,0 +1,38 @@
+name: Cloud rules PR check
+# Fail a pull request when generated mirrors or recorded hashes lag global-rules.md.
+# Authors regenerate mirrors in the same PR with: python scripts/regenerate-rule-mirrors.py
+# Hash recording stays a reviewed refresh-manifest.py step. Main still publishes
+# cloud-rules/manifest from cloud-rules-freshness.yml.
+on:
+  pull_request:
+    branches: [main]
+concurrency:
+  group: cloud-rules-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  cloud-rules-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML (pinned as in requirements-guards.txt)
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.3"
+      - name: Generated mirrors match global-rules.md
+        run: python -B scripts/regenerate-rule-mirrors.py --check
+      - name: Freshness and consistency checks
+        run: python -B scripts/cloud-rules-check.py
+      - name: Recorded manifest hashes match the checkout
+        run: python -B refresh-manifest.py --check
+      - name: Public projection and freshness fixtures
+        run: |
+          python -B test-public-rules.py
+          python -B test-freshness-paths.py
+          python -B test-regenerate-rule-mirrors.py
+          python -B test-supermemory-space-hygiene.py
