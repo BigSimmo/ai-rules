@@ -8,6 +8,19 @@ const address = 'fixture@agentmail.to';
 const allowedRecipient = 'recipient@example.test';
 const decide = (tool_name, tool_input, options = {}) => mailDecision({ tool_name, tool_input }, options);
 
+test('only independent saved-draft preflight recognises signed permission', () => {
+  const toolName = 'mcp__outlook_local__outlook_send_draft';
+  const input = { id: 'sample', expected_sha256: 'a'.repeat(64), approval_record_json: 'synthetic' };
+  const verify = request => classifyOutlookDraft(request, { probe: args =>
+    args.approval_record_json === 'synthetic' ? 'approved_draft' : 'unknown' });
+  const opts = { refused: true, draftClassifier: verify };
+  assert.equal(decide(toolName, input, opts), null);
+  for (const change of [{approval_record_json: ''}, {approval_record_json: 'wrong'},
+    {approval_record_json: undefined, confirmed_by_josh: true}, {draft_id: 'different'}]) {
+    assert.equal(decide(toolName, {...input, ...change}, opts).hard, true);
+  }
+});
+
 test('ordinary plain-message mentions remain subject to exact-message approval', () => {
   const hostedInput = { to: [allowedRecipient], store: 'personal', subject: 'Old inbox ' + address, body: 'Historical address: ' + address };
   const hostedApproval = decide(hosted, hostedInput);

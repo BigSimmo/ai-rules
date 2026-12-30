@@ -836,6 +836,11 @@ test('Outlook draft classification is restricted to independently checked draft 
   }
   assert.equal(evaluateHardstops(req, { draftClassifier: () => { throw new Error('probe unavailable'); } }).code, 'WA_HEALTH_SEND_BLOCKED');
   const spoofedClassifier = { draftClassifier: () => 'non_wa_health' };
+  const signed = { draftClassifier: () => 'approved_draft' };
+  const approved = { ...req, toolInput: { ...toolInput, approval_record_json: 'synthetic' } };
+  assert.equal(evaluateHardstops(approved, signed).allowed, true);
+  assert.equal(evaluateHardstops(req, signed).allowed, false);
+  assert.equal(evaluateHardstops(approved, { draftClassifier: () => 'unknown' }).allowed, false);
   for (const input of [
     { ...toolInput, expected_sha256: 'invalid' },
     { ...toolInput, id: '' },

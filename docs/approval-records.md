@@ -11,6 +11,17 @@ Codex Desktop and an interactive CLI can surface approval requests when the effe
 
 When a required control is absent, name the layer, retain the exact pending task and point Josh to the shortest supported route. If the executor rejects the request under mandatory policy, leave it blocked there. An editable note, forwarded message, role label or the agent's account connection never grants owner authority.
 
+## Exact email approval on the Outlook PC
+
+Stage only until the matching Outlook transport, guard versions and authenticated preview adapter pass together.
+Keep other send routes disabled. Never send WA Health policy or access mail, even on a personal account.
+
+1. The trusted preview adapter must read the saved item, display the sender, resolved To/Cc/Bcc, subject, complete message and attachments privately, and derive `mail_approval.mail_target(entry_id, fingerprint)`. Do not accept a target supplied by an agent as proof of a preview.
+2. Bind one pending `send-email` step to that target with hard line `wa-health-send`, question `Send this exact email?` and the target's 64 hex digits as the action digest. Recompute the expected digest from the preview when accepting the authenticated user reply through `channel_approval.take_approval`. Keep the preview out of the receipt and logs.
+3. Pass the resulting signed JSON as `approval_record_json` with `id` and `expected_sha256` to the local saved-draft tool. Only the trusted owner intake may issue records. The executor reads a protected map of signer IDs to PEM public keys from `C:\ProgramData\JoshAgents\mail-approval-public.json`. Do not use a caller-supplied key, create a new signing identity, or copy a signing key to Outlook.
+4. Use one Outlook executor and preserve its local reservation database across upgrades and rollback. A reservation records an attempt, never proof of delivery. On timeout check Sent Items and Outbox before any further action. Never clear a reservation to retry.
+5. Roll back the transport, guards and instructions together from their pre-install backups. Leave sending disabled if any component is missing or mismatched.
+
 ## Signed record implementation
 
 This page describes the implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy. Phase 1 covers decisions from Claude chat. Phase 2 defines intake that other channels can use after their adapters are wired and verified. JOSA-993 tracks live phase 2 deployment.

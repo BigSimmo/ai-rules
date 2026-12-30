@@ -3852,7 +3852,7 @@ if (isDirect) {
       const { classifyOutlookDraft } = await import(siblingUrl('mail-guard.mjs'));
       let draftClassification;
       const draftClassifier = request => draftClassification ??= (
-        CAN_ASK && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
+        (CAN_ASK || request.toolInput?.approval_record_json) && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
       );
       const hsOpts = {
           estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,

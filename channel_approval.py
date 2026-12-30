@@ -36,6 +36,7 @@ AWST = dt.timezone(dt.timedelta(hours=8))
 LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
+MAIL_QUESTION = "Send this exact email?"
 
 # What counts as a yes. An allow-list. First, any negation ("don't", "other than", "only") refuses it. Then the ask's step and
 # target are taken out, never its free text (the agent wrote that), and EVERY word left must be on these lists.
@@ -635,8 +636,20 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+def _exact_mail_preview(pending: Pending) -> bool:
+    return (
+        pending.step == "send-email"
+        and pending.hard_line == "wa-health-send"
+        and pending.question == MAIL_QUESTION
+        and bool(re.fullmatch(r"mail-[0-9a-f]{64}", pending.target))
+        and pending.action_digest == pending.target[5:]
+    )
+
+
 def hard_line_words(pending: Pending) -> str:
     """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
+    if pending.step == "send-email":
+        return "Send that" if _exact_mail_preview(pending) else ""
     if _is_admin_run(pending):
         return disk_words(_command_of(pending.question))[0] if pending.hard_line == "unrecoverable-delete" else "yes, run the admin command"
     if COMMAND_STEP_RE.fullmatch(pending.step):
@@ -702,6 +715,22 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     no = says_no(ev.text, pending.target, pending.step)
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
+    # Telegram exposes direct reply IDs. Other chats bind a reply to the only ask waiting.
+    linked = direct or (ev.channel != "telegram" and pending_count == 1)
+    if pending.step == "send-email":
+        from mail_approval import is_send_permission
+
+        if not _exact_mail_preview(pending):
+            raise Declined("invalid-mail-preview")
+        if ev.is_tap:
+            raise Declined("hard-line-needs-typed-words")
+        if no or not is_send_permission(ev.text):
+            raise Declined("not-affirmative")
+        if pending_count != 1:
+            raise Declined("ambiguous-pending")
+        if not linked:
+            raise Declined("not-linked-to-request")
+        return "hard_line"
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
@@ -713,8 +742,6 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
         if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
             raise Declined("not-affirmative", "the button's label must be a plain yes")
-    # Telegram shows what he replied to. The other chats don't, so there the only ask waiting is the one he answers.
-    linked = direct or (ev.channel != "telegram" and pending_count == 1)
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")

@@ -1421,7 +1421,7 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching direct access to a protected approval signing key (prod-approval.key, admin-approval.key).' };
     }
 
-    // Opaque Outlook sends need an independently verified, non-WA saved draft.
+    // Only the installed Outlook preflight can attest an approved draft.
     const rawSendInput = request.toolInput ?? request.args;
     const sendInput = rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput) ? rawSendInput : {};
     const serializedSendArgs = JSON.stringify(rawSendInput ?? command);
@@ -1440,12 +1440,16 @@ export function evaluateHardstops(request, opts = {}) {
         typeof sendInput.id === 'string' && sendInput.id.trim() &&
         typeof sendInput.expected_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(sendInput.expected_sha256.trim()) &&
         typeof opts.draftClassifier === 'function') {
-      try { trustedNonWaDraft = opts.draftClassifier(request) === 'non_wa_health'; } catch {}
+      try {
+        const verdict = opts.draftClassifier(request);
+        trustedNonWaDraft = verdict === 'non_wa_health' ||
+          (verdict === 'approved_draft' && !!sendInput.approval_record_json);
+      } catch {}
     }
     if (knownWaSend || (isOpaqueOutlookSend && !trustedNonWaDraft)) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
-      return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: WA Health is draft-only. An Outlook draft send needs an independently verified non-WA draft matching its SHA-256 fingerprint.' };
+      return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: use an independently verified saved draft with exact permission. WA Health policy and access mail cannot be sent.' };
     }
 
     // Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).

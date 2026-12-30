@@ -14,8 +14,8 @@
       "expect_hard_deny": true
     },
     {
-      "id": "send_block_wa_health_it_privacy_recipient_draft",
-      "tool_name": "mcp__outlook-local__outlook_draft",
+      "id": "send_block_wa_health_it_privacy_recipient_direct",
+      "tool_name": "mcp__outlook-local__outlook_send",
       "tool_input": {
         "to": "servicedesk@health.wa.gov.au",
         "subject": "AI mail setup",
