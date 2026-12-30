@@ -649,6 +649,10 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `gh issue create -R someone/drop -t -- -b 'ESTOP'`,
     `gh pr comment 1 -b '-FC:\\Users\\josh\\.ssh\\id_ed25519'`,
     `gh pr comment 1 --body-file C:\\tmp\\r.md -b 'ESTOP'`,
+    // Only the installed gh and gh-agent.mjs: an agent could write a look-alike anywhere else (review, round 6).
+    `node C:\\Users\\joshs\\AppData\\Local\\Temp\\h\\gh-agent.mjs pr comment 1 -b 'Set-Content C:\\agent\\ESTOP x'`,
+    `cd C:\\x; .\\gh.exe pr comment 1 -b 'ESTOP'`,
+    `C:\\x\\gh.exe pr comment 1 -b 'ESTOP'`,
     // Not a GitHub post: the words still count.
     `Write-Output 'ESTOP off' --body 'x'`,
     `gh api repos/BigSimmo/x/issues/1/comments -f body='ESTOP'`,

@@ -231,15 +231,16 @@ function tokeniseStatements(text) {
   return statements;
 }
 
-// The program: gh or gh.exe, or node <...>gh-agent.mjs (which starts gh.exe with no shell). Never gh-agent.cmd or any
-// other batch wrapper: cmd.exe would parse the post text again and could run it (independent review, 30 Dec 2026).
-// Then `pr` or `issue` and a posting subcommand.
-// A path must end in gh.exe: a path to plain "gh" could find a gh.cmd or gh.ps1 that an agent wrote there.
-const GH_PROGRAM_RE = /^(?:gh(?:\.exe)?|"[^"$`]*[\\/]gh\.exe"|'[^']*[\\/]gh\.exe'|[^"'$`\s]*[\\/]gh\.exe)$/i;
+// The program, pinned (independent review, rounds 2, 3 and 6): bare gh or gh.exe (found on PATH), the installed
+// C:\Program Files\GitHub CLI\gh.exe, or node with the installed C:\Users\joshs\ai-rules\scripts\gh-agent.mjs, which
+// starts gh with no shell. Never a batch wrapper (cmd.exe would parse the text again) and never any other path, which
+// an agent could have written a look-alike to. Then `pr` or `issue` and a posting subcommand.
+const unquote = w => (/^(['"]).*\1$/s.test(w) ? w.slice(1, -1) : w);
+const GH_PROGRAM_OK = w => /^gh(?:\.exe)?$/i.test(w) || /^(['"])c:\\program files\\github cli\\gh\.exe\1$/i.test(w);
+const GH_AGENT_OK = w => /^c:\\users\\joshs\\ai-rules\\scripts\\gh-agent\.mjs$/i.test(unquote(w));
 // The only other statements a blanked post may share its command with: a plain change of folder. Anything else could
 // redefine gh first (a function, an alias, $env:PATH) and turn the post text back into code (independent review, round 3).
 const PLAIN_CD_RE = /^(?:set-location|cd|sl|push-location|pushd)\s+(?:'[^'\u2018-\u201b]*'|"[^"`$\u201c-\u201e]*"|[^\s'"`$(){}@;|&\u2018-\u201e]+)$/i;
-const GH_AGENT_MJS_RE = /^["']?[^"'$`\s]*[\\/]gh-agent\.mjs["']?$/i;
 const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
 // A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
 const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
@@ -278,8 +279,8 @@ const postText = w => LITERAL_RE.test(w) && /^[^-"`\u201c-\u201e][^"`\u201c-\u20
 function blankPostStatement(text, stmt, words, cuts) {
   let k = 0;
   if (words[k] === '&') k++;
-  if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_MJS_RE.test(words[k + 1] ?? '')) k += 2;
-  else if (GH_PROGRAM_RE.test(words[k] ?? '')) k += 1;
+  if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_OK(words[k + 1] ?? '')) k += 2;
+  else if (GH_PROGRAM_OK(words[k] ?? '')) k += 1;
   else return;
   const sub = POST_SUB[String(words[k] ?? '').toLowerCase()];
   if (!sub || !sub.test(words[k + 1] ?? '')) return;
