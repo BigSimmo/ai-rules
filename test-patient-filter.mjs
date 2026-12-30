@@ -123,19 +123,30 @@ for (const c of fixtures.store_send_tier.must_pass) {
 }
 
 // The core filter (default store_send): only secrets, card/bank numbers, TFN/Medicare/passport and a UMRN next to a name.
-check('core filter: store_send flags core items and lets clinical text, bare UMRN and name+DOB through', () => {
+check('core filter: store_send blocks a patient identity, notes own-detail numbers and lets clinical text through', () => {
+  // Josh, 30 Dec 2026: a card, bank, tax file, passport or Medicare number on its own is a notice, never a block.
   for (const [text, reason] of [
     ['Medicare 2950 12345 1', 'medicare_number'],
     ['TFN 123 456 782', 'tax_file_number'],
     ['Passport number PA1234567', 'passport_number'],
     ['Card 4111 1111 1111 1111', 'card_number'],
     ['BSB 062-000 account no 12345678', 'bank_account'],
+  ]) {
+    const r = checkPatientData(text, { tier: 'store_send' });
+    assert.equal(r.blocked, false, text);
+    assert.ok(r.notices.includes(reason), `${text}: ${r.notices}`);
+  }
+  for (const [text, reason] of [
     ['John Smith UMRN 1234567', 'paperclip_umrn_and_name'],
+    ['Jane Citizen Medicare 2950 12345 1', 'medicare_and_name'],
   ]) {
     const r = checkPatientData(text, { tier: 'store_send' });
     assert.equal(r.blocked, true, text);
     assert.ok(r.reasons.includes(reason), `${text}: ${r.reasons}`);
   }
+  // Josh's own tools and agents are never a person's name.
+  for (const text of ['Claude Code Colab check UMRN: A1234567', 'Colab Pro UMRN: A1234567', 'Hub Daily UMRN A1234567'])
+    assert.equal(checkPatientData(text, { tier: 'store_send' }).blocked, false, text);
   for (const text of [
     'UMRN 1234567',
     'Clozapine titration: start 12.5 mg, check FBC weekly',
@@ -294,9 +305,13 @@ check('core filter: split objects get the core verdict by default', () => {
   }
   for (const t of ['token=[REDACTED] ok', 'token=[REDACTED].']) assert.equal(checkPatientData(t, { tier: 'store_send' }).blocked, false, t);
   // A value under a secret-named key is still scanned raw, so a token, card or ID after a newline is caught.
-  for (const o of [{ authorization: 'line1\nBearer ' + 'abcdefghijklmnopqr' }, { pin: 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123' }, { user_pin: 'card\n4111 1111 1111 1111' }]) {
+  for (const o of [{ authorization: 'line1\nBearer ' + 'abcdefghijklmnopqr' }, { pin: 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123' }]) {
     assert.equal(checkObjectPatientData(o, { tier: 'store_send' }).blocked, true, JSON.stringify(o));
   }
+  // A card number is Josh's own detail: noticed, never blocked (30 Dec 2026).
+  const cardNote = checkObjectPatientData({ user_pin: 'card\n4111 1111 1111 1111' }, { tier: 'store_send' });
+  assert.equal(cardNote.blocked, false);
+  assert.ok(cardNote.notices.includes('card_number'));
   // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
   assert.deepEqual(checkObjectPatientData({ my_app_prod_db_admin_password: 'Hunter2-' + 'Example!' }, { tier: 'store_send' }).reasons, ['secret']);
 });
@@ -658,9 +673,9 @@ check('a 1 MB text full of labelled numbers does not cost more per line than a s
     assert.equal(checkCoreContent(rep('Avery Example A1234567 ')).blocked, true);
     assert.equal(checkCoreContent(`${rep("Ab'")} Example DOB UMRN A1234567`).blocked, true);
     assert.equal(checkCoreContent(`Patient: Avery Example UMRN${' '.repeat(K)}A1234567`).blocked, true);
-    assert.equal(checkCoreContent(`BSB${' '.repeat(K)}062-000`).blocked, true);
-    assert.equal(checkCoreContent(`medicare${'\t'.repeat(K)}2123 45678 1`).blocked, true);
-    assert.equal(checkCoreContent(`passport no${' '.repeat(K)}PA1234567`).blocked, true);
+    assert.equal(checkCoreContent(`BSB${' '.repeat(K)}062-000`).blocked, false); assert.ok(checkCoreContent(`BSB${' '.repeat(K)}062-000`).notices.length > 0); // notice only (30 Dec 2026)
+    assert.equal(checkCoreContent(`medicare${'\t'.repeat(K)}2123 45678 1`).blocked, false); assert.ok(checkCoreContent(`medicare${'\t'.repeat(K)}2123 45678 1`).notices.length > 0); // notice only (30 Dec 2026)
+    assert.equal(checkCoreContent(`passport no${' '.repeat(K)}PA1234567`).blocked, false); assert.ok(checkCoreContent(`passport no${' '.repeat(K)}PA1234567`).notices.length > 0); // notice only (30 Dec 2026)
     assert.equal(strict(() => checkPatientData(`DOB${' '.repeat(K)}01/02/1990 admitted to ward`, { tier: 'store_send' }).blocked), true);
     assert.equal(checkCoreContent(rep('a-b-')).blocked, false);
     assert.equal(checkCoreContent('UMRN' + ' '.repeat(K) + '!').blocked, false);
@@ -912,18 +927,23 @@ check('core filter catches tax file and Medicare numbers held as JSON keys and o
     "{\"medicare_batch\":\"2123456701\"}",
     "{\"clinical\":\"Medicare item 291 needs a GP referral\"}",
   ];
+  // 30 Dec 2026: a tax file or Medicare number on its own is Josh's own detail, so it is noticed and passes. Beside a name it blocks.
   for (const text of mustBlock) {
     for (const tier of ['paperclip_write', 'store_send']) {
-      assert.equal(checkPatientData(text, { tier }).blocked, true, `must block ${text} on ${tier}`);
+      const res = checkPatientData(text, { tier });
+      assert.equal(res.blocked, false, `must pass ${text} on ${tier}`);
+      assert.ok(res.notices.length > 0, `must notice ${text} on ${tier}`);
     }
-    assert.ok(!/\d{6,}/.test(redactPatientData(text, { tier: 'paperclip_write' }).text), `must mask ${text}`);
   }
   for (const text of mustPass) {
     assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, `must pass ${text}`);
   }
   for (const value of [{ tfn: '123456782' }, { tfn: '\u00a0123456782' }, { medicare: ['2123456701'] }, { taxFileNumber: 123456782 }, { medicare: '2123456701' }, { medicareCardNumber: '2123456701' }, { 'medicare-number': '2123456701' }, { 'medicare number': '2123456701' }, { a: [{ medicare_no: '2123 45670 1' }] }]) {
-    assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, true, `must block ${JSON.stringify(value)}`);
+    const res = checkObjectPatientData(value, { tier: 'paperclip_write' });
+    assert.equal(res.blocked, false, `must pass ${JSON.stringify(value)}`);
+    assert.ok(res.notices.length > 0, `must notice ${JSON.stringify(value)}`);
   }
+  assert.equal(checkPatientData('Jane Citizen Medicare 2123 45670 1', { tier: 'paperclip_write' }).blocked, true);
   for (const value of [{ tfn: null }, { tfn: 'redacted' }, { id: 123456782 }, { medicareItem: '80010' }, { 'item.medicare': 2123456701 }, { medicare: true }]) {
     assert.equal(checkObjectPatientData(value, { tier: 'paperclip_write' }).blocked, false, `must pass ${JSON.stringify(value)}`);
   }
@@ -983,8 +1003,8 @@ check('masking a patient keeps the medicine and the dose beside them', () => {
     }
   }
   for (const tier of ['paperclip_write', 'store_send']) {
-    assert.equal(redactPatientData('Medicare 2345 67890 1 5 mg', { tier }).text, '[PATIENT_REDACTED] 5 mg');
-    assert.equal(redactPatientData('Medicare 2345678901/2', { tier }).text, '[PATIENT_REDACTED]');
+    // A Medicare number with no name is noticed, not masked (30 Dec 2026).
+    assert.equal(redactPatientData('Medicare 2345 67890 1 5 mg', { tier }).text, 'Medicare 2345 67890 1 5 mg');
   }
   // No digit of the number shows, and an unclear figure is never cut into a wrong dose.
   for (const [text, want] of [
@@ -1218,6 +1238,52 @@ check('colabPatientNamed stays fast on a line with many labelled numbers and sti
   assert.match(colabPatientNamed(`Jane Testcase\n${manyIds}`) ?? '', /line 2/);
   assert.match(colabPatientNamed(`${manyIds}\nJane Testcase`) ?? '', /line 1/);
   assert.equal(colabPatientNamed(`Form example template:\n${manyIds}\nJane Testcase`), null);
+});
+
+check('maskNotices: only a route that asks for it hides Josh\'s own numbers; nothing is blocked (30 Dec 2026)', () => {
+  const v = { body: 'Medicare 2345 67890 1 300 mg nocte' };
+  assert.deepEqual(redactObjectPatientData(v, { maskCore: true }), { value: v, changed: false, blocked: false, reasons: [] });
+  const hidden = redactObjectPatientData(v, { maskCore: true, maskNotices: true });
+  assert.equal(hidden.blocked, false);
+  assert.equal(hidden.changed, true);
+  assert.ok(!hidden.value.body.includes('67890') && hidden.value.body.includes('300 mg nocte'), hidden.value.body);
+  assert.equal(redactPatientData('Card 4111 1111 1111 1111', { tier: 'store_send' }).redacted, false);
+  assert.equal(redactPatientData('Card 4111 1111 1111 1111', { tier: 'store_send', maskNotices: true }).redacted, true);
+});
+
+check('deeply nested objects (>64) are scanned in full, not refused (30 Dec 2026)', () => {
+  let deep = { leaf: 'safe' };
+  for (let i = 0; i < 66; i += 1) deep = { nested: deep };
+  const checked = checkObjectPatientData(deep, { tier: 'store_send' });
+  assert.equal(checked.blocked, false, JSON.stringify(checked.reasons));
+  const redacted = redactObjectPatientData(deep, { tier: 'store_send' });
+  assert.equal(redacted.blocked, false);
+  assert.equal(redacted.changed, false);
+  let patient = { note: 'Jane Citizen UMRN A1234567' };
+  for (let i = 0; i < 70; i += 1) patient = { nested: patient };
+  assert.equal(checkObjectPatientData(patient, { tier: 'store_send' }).blocked, true);
+  const masked = redactObjectPatientData(patient, { tier: 'store_send' });
+  assert.equal(masked.blocked, false);
+  assert.ok(!JSON.stringify(masked.value).includes('A1234567'));
+});
+
+check('maskNotices masks a field that is a number only by its label, string or number (30 Dec 2026 review)', () => {
+  const out = redactObjectPatientData({ medicareNumber: 2123456781, tfn: '123 456 782', other: 'ward round at nine' }, { maskNotices: true });
+  assert.equal(out.blocked, false);
+  assert.equal(out.value.medicareNumber, '[patient details removed]');
+  assert.equal(out.value.tfn, '[patient details removed]');
+  assert.equal(out.value.other, 'ward round at nine');
+});
+
+check('a large deep part is scanned to the last leaf and never cut short (30 Dec 2026 review)', () => {
+  const big = 'x'.repeat(600_000);
+  let deep = { a: big, b: big, c: 'Jane Citizen UMRN A1234567' };
+  for (let i = 0; i < 66; i += 1) deep = { nested: deep };
+  const out = redactObjectPatientData(deep, { tier: 'store_send' });
+  const text = JSON.stringify(out.value);
+  assert.ok(!text.includes('A1234567'));
+  assert.equal(out.changed, true);
+  assert.ok(text.split(big).length - 1 >= 2, 'both large leaves are still there: nothing was cut short');
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

@@ -124,11 +124,15 @@ test('the switch file never turns off the secret check in the shared patient fil
   try {
     process.env.JOSH_FILTER_SWITCHES_PATH = file;
     writeFileSync(file, JSON.stringify({ outbound_secret_filter: false, memory_patient_filter: false }), 'utf8');
-    const card = 'Card 4111 1111 1111 1111';
-    assert.ok(checkPatientData(card, { switchName: 'memory_patient_filter' }).reasons.includes('card_number'));
-    assert.ok(checkPatientData(card, { switchState: { patient: false, secret: false } }).reasons.includes('card_number'));
-    assert.equal(checkObjectPatientData({ a: card }, { switchState: { patient: true, secret: false } }).blocked, true);
-    assert.equal(redactObjectPatientData({ a: card }, { switchName: 'memory_patient_filter' }).blocked, true);
+    const secret = 'db_password=' + 'Hunter2-Example!';
+    assert.ok(checkPatientData(secret, { switchName: 'memory_patient_filter' }).reasons.includes('secret'));
+    assert.ok(checkPatientData(secret, { switchState: { patient: false, secret: false } }).reasons.includes('secret'));
+    assert.equal(checkObjectPatientData({ a: secret }, { switchState: { patient: true, secret: false } }).blocked, true);
+    assert.equal(redactObjectPatientData({ a: secret }, { switchName: 'memory_patient_filter' }).blocked, true);
+    // A card number is Josh's own detail: noticed, never blocked (30 Dec 2026).
+    const card = checkPatientData('Card 4111 1111 1111 1111', { switchName: 'memory_patient_filter' });
+    assert.equal(card.blocked, false);
+    assert.ok(card.notices.includes('card_number'));
   } finally {
     if (prevEnv === undefined) delete process.env.JOSH_FILTER_SWITCHES_PATH;
     else process.env.JOSH_FILTER_SWITCHES_PATH = prevEnv;
@@ -147,7 +151,7 @@ test('patient-filter.mjs loads on its own, as pc-monitor and vendored copies ins
   try {
     for (const f of ['patient-filter.mjs', 'sensitive-patterns.json']) copyFileSync(path.join(root, f), path.join(dir, f));
     const pf = await import(pathToFileURL(path.join(dir, 'patient-filter.mjs')).href);
-    assert.equal(pf.checkPatientData('Card 4111 1111 1111 1111', { switchName: 'memory_patient_filter' }).blocked, true);
+    assert.equal(pf.checkPatientData('db_password=' + 'Hunter2-Example!', { switchName: 'memory_patient_filter' }).blocked, true);
     assert.equal(pf.isFilterEnabled('outbound_secret_filter'), true);
     assert.deepEqual(pf.DEFAULT_SWITCHES, DEFAULT_SWITCHES);
   } finally {

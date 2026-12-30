@@ -188,17 +188,19 @@ class EstateLedgerTests(TestCase):
             root = Path(tmp)
             jsonl = root / "estate-edits.jsonl"
             md = root / "ESTATE-EDITS-LEDGER.md"
-            # Josh, 19 Dec 2026 13:51 AWST: the shared core filter (secrets, card/bank, TFN/Medicare/passport, a
-            # UMRN/MRN next to a name) rejects; a bare UMRN or a WA Health address is refused only under strict.
+            # Josh, 30 Dec 2026: the shared core filter rejects secrets and a real patient (a UMRN/MRN or Medicare
+            # number next to a name). A lone card, bank, TFN, Medicare or passport number is only a notice now.
+            # A bare UMRN or a WA Health address is refused only under strict.
             bad_cases = [
                 "Added token ghp_1234567890abcdefghij1234567890",
                 "Jane Citizen UMRN A1234567 follow-up note",
-                "Medicare 2123 45670 1 on file",
+                "Jane Citizen Medicare 2123 45670 1 on file",
             ]
             for summary in bad_cases:
                 p = run_cli("add", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(sample_entry(summary=summary)))
                 self.assertEqual(p.returncode, 1, f"Should reject: {summary}")
             strict_only = [
+                "Medicare 2123 45670 1 on file",
                 "Patient UMRN: A1234567 follow-up note",
                 "Sent to clinician@health.wa.gov.au",
             ]

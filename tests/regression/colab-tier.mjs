@@ -40,7 +40,7 @@ const CASES = [
   ['hospital_name', { text: 'Testville Hospital: UMRN format is 7 digits, e.g. 1234567' }, 'pass'],
   ['secret', { code: `key = "${fakeTok}"` }, 'refused'],
   ['pem', { code: '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIE' }, 'refused'],
-  ['card', { code: 'card = "4111 1111 1111 1111"' }, 'refused'],
+  ['card', { code: 'card = "4111 1111 1111 1111"' }, 'pass'], // Josh's own card number: noticed, never refused (30 Dec 2026)
 ];
 
 function hook(host, tool, input, env = {}) {
@@ -129,4 +129,18 @@ test('HARDSTOPS_STRICT=1 keeps the older Colab boundary (a bare UMRN is refused)
   for (const host of ['claude', 'codex']) {
     assert.equal(hook(host, COLAB_TOOL, { code: "print('UMRN: A1234567')" }, { HARDSTOPS_STRICT: '1' }).decision, 'deny', host);
   }
+});
+
+test('colabNames handles padded staff roles, preserves patient-precedes holds, and stays linear on repeated prefixes', async () => {
+  const { colabPatientNamed } = await mod('patient-filter.mjs');
+  const pad = ' '.repeat(100);
+  assert.equal(colabPatientNamed(`Author:${pad}Jane Smith\nUMRN: 1234567`), null);
+  assert.ok(colabPatientNamed(`Patient:${pad}Jane Smith\nUMRN: 1234567`));
+  assert.ok(colabPatientNamed(`Patient: Author:${pad}Jane Smith\nUMRN: 1234567`));
+  const t0 = performance.now();
+  assert.equal(colabPatientNamed(`Author: ${'By '.repeat(5000)}Jane Smith\nUMRN: 1234567`), null);
+  assert.equal(colabPatientNamed(`${'by '.repeat(5000)}Jane Smith\nUMRN: 1234567`), null);
+  assert.ok(colabPatientNamed(`Patient: ${'By '.repeat(5000)}Jane Smith\nUMRN: 1234567`));
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 500, `repeated By prefix took ${elapsedMs.toFixed(1)} ms`);
 });
