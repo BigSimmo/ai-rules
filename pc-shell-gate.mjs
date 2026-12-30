@@ -201,6 +201,8 @@ function tokeniseStatements(text) {
   const endStmt = i => { endTok(i); statements.push(tokens); tokens = []; };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    // A lone & that starts a statement is the call operator (& 'C:\\...\\gh.exe' ...), not a separator.
+    if (ch === '&' && text[i + 1] !== '&' && !tok && !tokens.length) { tokens.push({ start: i, end: i + 1 }); continue; }
     if (ch === ';' || ch === '|' || ch === '&' || ch === '\n' || ch === '\r') { endStmt(i); continue; }
     if (/\s/.test(ch)) { endTok(i); continue; }
     if (ch === '#') return null;
@@ -229,8 +231,10 @@ function tokeniseStatements(text) {
   return statements;
 }
 
-// The program: gh, gh.exe, gh-agent(.cmd|.sh), or node <...>gh-agent.mjs. Then `pr` or `issue` and a posting subcommand.
-const GH_PROGRAM_RE = /^(?:["']?(?:[^"'$`\s]*[\\/])?gh(?:\.exe|-agent(?:\.cmd|\.sh)?)?["']?)$/i;
+// The program: gh or gh.exe, or node <...>gh-agent.mjs (which starts gh.exe with no shell). Never gh-agent.cmd or any
+// other batch wrapper: cmd.exe would parse the post text again and could run it (independent review, 30 Dec 2026).
+// Then `pr` or `issue` and a posting subcommand.
+const GH_PROGRAM_RE = /^(?:"(?:[^"$`]*[\\/])?gh(?:\.exe)?"|'(?:[^']*[\\/])?gh(?:\.exe)?'|(?:[^"'$`\s]*[\\/])?gh(?:\.exe)?)$/i;
 const GH_AGENT_MJS_RE = /^["']?[^"'$`\s]*[\\/]gh-agent\.mjs["']?$/i;
 const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
 const POST_FLAG_RE = /^(?:--body|-b|--title|-t)$/i;

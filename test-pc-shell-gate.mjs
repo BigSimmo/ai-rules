@@ -606,7 +606,8 @@ test('GitHub review and comment text is not read as a command, but the rest of t
   const allowed = [
     `${G} pr comment 263 --repo BigSimmo/edge-platform --body 'REVIEW: APPROVE ${sha}\nREVIEWER: hermes-cloud\n\nThe ESTOP gate is rechecked at the delivery boundary. 1Password, secrets\\ and the .ssh folder are untouched.'`,
     `gh pr review 268 --repo BigSimmo/edge-platform --comment --body "REVIEW: APPROVE ${sha}\`nREVIEWER: hermes-cloud\`nESTOP untouched; no Outlook or MAPI use."`,
-    `C:\\Users\\joshs\\ai-rules\\scripts\\gh-agent.cmd issue comment 12 --repo BigSimmo/agent-estate -b 'ran node -e and grep -E; Invoke-Expression and FromBase64String are not used'`,
+    `gh issue comment 12 --repo BigSimmo/agent-estate -b 'ran node -e and grep -E; Invoke-Expression and FromBase64String are not used'`,
+    `& 'C:\\Program Files\\GitHub CLI\\gh.exe' pr comment 263 --repo BigSimmo/edge-platform --body 'ESTOP rechecked'`,
     `Set-Location C:\\Users\\joshs\\agent-estate; ${G} pr comment 599 --repo BigSimmo/agent-estate --body 'MUST-FIX-CLOSED: ${sha}\r\nTEST: ESTOP suite 12/12'`,
     `gh pr create --repo BigSimmo/edge-platform --title 'Recheck ESTOP before the digest send' --body 'It''s the ESTOP fix.'`,
   ];
@@ -627,6 +628,10 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `gh pr comment 1 --% -b 'ESTOP' & iex x`,
     `gh pr comment 1 -b @'\nESTOP\n'@`,
     `gh pr comment 1 --repo "a$('x')" -b 'ESTOP'`,
+    // A batch wrapper hands the text to cmd.exe, which would parse it again (independent review, round 2).
+    `C:\\Users\\joshs\\ai-rules\\scripts\\gh-agent.cmd pr comment 1 -b 'x" & type D:\\secrets\\k & rem "'`,
+    `gh-agent pr comment 1 -b 'x&del,C:\\agent\\ESTOP'`,
+    `gh-agent.cmd pr comment 1 -b 'ESTOP'`,
     // Not a GitHub post: the words still count.
     `Write-Output 'ESTOP off' --body 'x'`,
     `gh api repos/BigSimmo/x/issues/1/comments -f body='ESTOP'`,
