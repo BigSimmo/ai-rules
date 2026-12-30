@@ -2149,7 +2149,10 @@ def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
     if isinstance(value, str):
         return fn(value, key)
     if _as_leaf_text(value) is not None and (_IDENTIFIER_KEY_RE.match(key or '') or _MEDICARE_FIELD_KEY_RE.fullmatch(key or '')):
-        return fn(_as_leaf_text(value), key)
+        # A number that comes back unchanged keeps its own type.
+        text = _as_leaf_text(value)
+        out = fn(text, key)
+        return value if out == text else out
     if depth > 64:
         # Too deep to rewrite field by field: unchanged when its text holds nothing to mask, otherwise replaced by its
         # masked text so the write still goes through (twin of mapStrings). A scan cut short by the cap is never handed

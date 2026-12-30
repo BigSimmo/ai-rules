@@ -1920,7 +1920,12 @@ const NAME_KEY_RE = /^(?:(?:patient|person|client|full|given|first|last|family|s
 function mapStrings(value, fn, key = '', depth = 0) {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') return fn(value, key);
-  if (asLeafText(value) !== null && (IDENTIFIER_KEY_RE.test(key) || MEDICARE_FIELD_KEY_RE.test(key))) return fn(asLeafText(value), key);
+  if (asLeafText(value) !== null && (IDENTIFIER_KEY_RE.test(key) || MEDICARE_FIELD_KEY_RE.test(key))) {
+    // A number that comes back unchanged keeps its own type.
+    const text = asLeafText(value);
+    const out = fn(text, key);
+    return out === text ? value : out;
+  }
   if (depth > 64) {
     // Too deep to rewrite field by field. Unchanged when its text holds nothing to mask; otherwise the deep part is
     // replaced by its masked text, so the write still goes through. Depth alone never refuses.
