@@ -9,12 +9,24 @@ from test_channel_approval import pend, ev, ALLOW
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 from unittest.mock import Mock
-def exercise(work):
+from types import SimpleNamespace
+
+
+def exercise(work, attached=False, work_sender=False):
     case=fixture.ApprovedDraftTests()
     case.setUp()
+    if work or work_sender:
+        case.enterContext(fixture.mock.patch.object(fixture.omcp, 'ALLOW_APPROVED_WA_SEND', True))
     if work:
         case.set_recipient('team@health.wa.gov.au')
-        case.enterContext(fixture.mock.patch.object(fixture.omcp, 'ALLOW_APPROVED_WA_SEND', True))
+    if work_sender:
+        account = case.draft.SendUsingAccount
+        account.SmtpAddress = account.DeliveryStore.DisplayName = 'sender@health.wa.gov.au'
+    if attached:
+        payload = b'Tuesday 9am'
+        file = SimpleNamespace(FileName='agenda.txt', Size=len(payload), Type=1,
+                               SaveAsFile=lambda path: Path(path).write_bytes(payload))
+        case.draft.Attachments = SimpleNamespace(Count=1, Item=lambda _: file)
     assert isinstance(case.draft.Send,Mock)
     assert isinstance(fixture.omcp._ns,Mock)
     with tempfile.TemporaryDirectory() as tmp:
@@ -29,16 +41,42 @@ def exercise(work):
         now=dt.datetime.now(dt.timezone.utc)
         from mail_preview import request_permission
         previews=[]
-        accept=request_permission(fixture.omcp,case.draft.EntryID,channel='telegram',chat_id=next(iter(ALLOW['telegram'])),asked_by='hermes-local',review_routine=lambda preview: preview['body']=='We moved the meeting to Tuesday.',display_private=lambda c,h,p,q:previews.append(p) or 'ref1')
+        def preview(reviewer=None):
+            return request_permission(
+                fixture.omcp, case.draft.EntryID, channel='telegram',
+                chat_id=next(iter(ALLOW['telegram'])), asked_by='hermes-local',
+                review_routine=lambda p: p['body'] == 'We moved the meeting to Tuesday.',
+                review_file=reviewer, display_private=lambda c,h,p,q: previews.append(p) or 'ref1')
+        if work and attached:
+            for review in (None, lambda *_: False):
+                with case.assertRaises(ValueError):
+                    preview(review)
+            assert not previews
+        accept = preview(lambda name, data, _: name == 'agenda.txt' and data == b'Tuesday 9am')
+        if attached:
+            assert previews[0]['attachments'] == (('agenda.txt', len(payload)),)
+            assert 'Tuesday 9am' not in str(previews)
         assert previews[0]['body']==case.draft.Body and previews[0]['to']==(case.draft.To,)
         now=dt.datetime.now(dt.timezone.utc)
         event=ev(sent_at=now.isoformat(),text='Send that',reply_to='ref1')
+        if attached:
+            payload = b'Tuesday 8am'
+            with case.assertRaises(ValueError):
+                accept(event, pending_count=1)
+            payload = b'Tuesday 9am'
         record=accept(event,pending_count=1,taken_by='hermes-local',allowlist=ALLOW,signer=key,store=ca.RecordStore(str(root/'store')),sinks=[],now=now,decision_log=ar.DecisionLog(str(root/'decisions')))
         ar.wait_for_decision_writes(5)
         assert (root/'decisions').is_file()
         assert 'send-email' in (root/'decisions').read_text()
         def attempt(**opts):return case.submit(approval_record_json=json.dumps(record),**opts)
         assert attempt(dry_run=True).get('approved')
+        if attached:
+            payload = b'Tuesday 7am'
+            assert not attempt()['sent']
+            case.draft.Send.assert_not_called()
+            payload = b'Tuesday 9am'
+            assert 'agenda.txt' not in json.dumps(record)
+            assert 'Tuesday 9am' not in (root/'decisions').read_text()
         assert attempt()['sent']
         assert not attempt()['sent']
         case.draft.Send.assert_called_once_with()
@@ -49,3 +87,7 @@ def exercise(work):
 if __name__ == '__main__':
     exercise(False)
     exercise(True)
+    exercise(False, attached=True)
+    exercise(False, attached=True, work_sender=True)
+    exercise(True, attached=True)
+    exercise(True, attached=True, work_sender=True)
