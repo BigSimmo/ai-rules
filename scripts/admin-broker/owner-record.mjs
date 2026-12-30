@@ -3,7 +3,8 @@
 // codes), copied from the reviewed adapter port pc/adapters/owner-approval.mjs in BigSimmo/agent-estate. Ed25519
 // public keys come only from a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw 32-byte public key});
 // no key is ever stored in this repository. Test vectors: scripts/admin-broker/fixtures/ (made by approval_record.py).
-import { createPublicKey, verify as edVerify } from "node:crypto";
+import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
+import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 
 const V2_VERSION = 1;
@@ -76,7 +77,43 @@ export function canonicalV2(rec) {
   return Buffer.from(sortedJson(body), "utf8");
 }
 
-// Keys: option path, else OWNER_APPROVAL_PUBKEYS_PATH. Missing/unreadable/bad file → empty map (nothing verifies).
+// Only a separately provisioned pin beside the broker's own trust file may
+// verify an admin passkey. A mail passkey cannot be used here.
+const PASSKEY_ID = "passkey-admin-v1";
+function unb64url(value) {
+  const raw = Buffer.from(value, "base64url");
+  if (!raw.length || raw.toString("base64url") !== value) throw new Error("invalid encoding");
+  return raw;
+}
+function passkeyOK(rec, request, { pin, releases }, now) {
+  const said = v2Time(rec.said_at, "said_at"), expires = v2Time(rec.expires_at, "expires_at");
+  if (pin.purpose !== "admin" || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(pin.rp) ||
+      request.hard_line || request.step !== "admin-run" || !/^admin-request:[a-f0-9]{8}:[a-f0-9]{64}$/.test(request.target) ||
+      rec.kind !== "typed" || rec.risk !== "hard_line" || rec.words !== "run" || rec.question !== request.question ||
+      rec.scope.steps.length !== 1 || rec.scope.targets.length !== 1 ||
+      typeof rec.id !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(rec.id) || rec.msg_ref !== "phone:" + rec.id ||
+      !/^[a-f0-9]{64}$/.test(rec.preview_sha256) || !(said <= now && now < expires && expires <= said + 120000) ||
+      typeof rec.sig !== "string" || rec.sig.length > 10924) return false;
+  const envelope = Buffer.from(rec.sig, "base64");
+  if (envelope.toString("base64") !== rec.sig || envelope.length > 8192) return false;
+  // The protected intake releases only the reserved, rechecked decision.
+  const expected = createHash("sha256").update(canonicalV2(rec)).update("\0").update(envelope).digest();
+  if (!readFileSync(join(releases, rec.id)).equals(expected)) return false;
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const proof = JSON.parse(utf8.decode(envelope));
+  const raw = unb64url(proof.client), client = JSON.parse(utf8.decode(raw)), auth = unb64url(proof.auth);
+  const challenge = createHash("sha256").update("pc-passkey-v1\0").update(canonicalV2(rec)).digest("base64url");
+  if (!unb64url(pin.id).length || proof.id !== pin.id || client.type !== "webauthn.get" ||
+      client.challenge !== challenge || client.origin !== "https://" + pin.rp ||
+      (hasOwn(client, "crossOrigin") && client.crossOrigin !== false) || hasOwn(client, "topOrigin") ||
+      auth.length !== 37 || !auth.subarray(0, 32).equals(createHash("sha256").update(pin.rp).digest()) ||
+      ![5, 13, 29].includes(auth[32])) return false;
+  const key = createPublicKey({ format: "der", type: "spki", key: unb64url(pin.spki) });
+  return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails.namedCurve === "prime256v1" &&
+    verifySignature("sha256", Buffer.concat([auth, createHash("sha256").update(raw).digest()]), key, unb64url(proof.signature));
+}
+
+// Missing/unreadable base trust file disables all approvals, including passkeys.
 export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   const keys = new Map();
   const file = keyPath || env.OWNER_APPROVAL_PUBKEYS_PATH;
@@ -84,7 +121,12 @@ export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   let obj;
   try { obj = JSON.parse(readFileSync(file, "utf8")); } catch { return keys; }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return keys;
+  try {
+    const pin = JSON.parse(readFileSync(join(dirname(file), PASSKEY_ID + ".json"), "utf8"));
+    if (pin?.purpose === "admin") keys.set(PASSKEY_ID, { pin, releases: join(dirname(file), "passkey-admin-releases") });
+  } catch { /* No pin means no passkey approvals. */ }
   for (const [id, b64] of Object.entries(obj)) {
+    if (id === PASSKEY_ID) continue;
     try {
       const raw = Buffer.from(String(b64), "base64");
       if (raw.length !== 32) continue;
@@ -137,8 +179,10 @@ export function verifyOwnerApprovalV2(rec, request = {}, { publicKeys, agent, no
     let sigOk = false;
     try {
       const b64 = String(rec.sig);
-      if (/^[A-Za-z0-9+/]*={0,2}$/.test(b64) && b64.length % 4 === 0) {
-        sigOk = edVerify(null, canonicalV2(rec), pub, Buffer.from(b64, "base64"));
+      if (rec.key_id === PASSKEY_ID) {
+        sigOk = passkeyOK(rec, request, pub, now);
+      } else if (/^[A-Za-z0-9+/]*={0,2}$/.test(b64) && b64.length % 4 === 0) {
+        sigOk = verifySignature(null, canonicalV2(rec), pub, Buffer.from(b64, "base64"));
       }
     } catch { sigOk = false; }
     if (!sigOk) throw new V2Refused("bad-signature");

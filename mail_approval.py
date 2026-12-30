@@ -18,6 +18,69 @@ KEYS = Path(r"C:\ProgramData\JoshAgents\mail-approval-public.json")
 LEDGER = Path.home() / "AppData/Local/hermes/mail-approvals.sqlite3"
 
 
+# Only the dedicated Outlook verifier may load this credential. The service
+# registers it separately from general-purpose Ed25519 record issuers.
+_PHONE_ID = "passkey-mail-v1"
+
+
+class _MailPasskey:
+    def __init__(self, rec):
+        from datetime import timedelta, datetime, timezone
+
+        self.record_id = rec["id"]
+        now = datetime.now(timezone.utc)
+        said = _records._t(rec["said_at"], "said_at")
+        expires = _records._t(rec["expires_at"], "expires_at")
+        if (rec["kind"] != "typed" or rec["words"] != "send" or rec["risk"] != "hard_line"
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", rec["id"])
+                or rec["msg_ref"] != "phone:" + rec["id"]
+                or not re.fullmatch(r"[a-f0-9]{64}", rec["preview_sha256"])
+                or not said <= now < expires <= said + timedelta(seconds=120)):
+            raise ValueError("Invalid phone decision")
+
+    def verify(self, signature, data):
+        """Verify a WebAuthn ES256 assertion over this exact canonical record."""
+        import base64
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        def b64(raw):
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        def decode(value):
+            raw = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+            if not raw or b64(raw) != value:
+                raise ValueError("Invalid encoding")
+            return raw
+
+        if len(signature) > 8192:
+            raise ValueError("Invalid assertion")
+        # A passkey gesture alone cannot authorize delivery. The protected
+        # intake must have reserved this exact decision after its final checks.
+        claim = KEYS.parent / "passkey-mail-releases" / self.record_id
+        if claim.read_bytes() != hashlib.sha256(data + b"\0" + signature).digest():
+            raise ValueError("Unreleased decision")
+        pin = json.loads(KEYS.with_name("passkey-mail-v1.json").read_text(encoding="utf-8"))
+        if pin["purpose"] != "mail" or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", pin["rp"]):
+            raise ValueError("Invalid registration")
+        proof = json.loads(signature.decode("utf-8"))
+        raw = decode(proof["client"])
+        client = json.loads(raw.decode("utf-8"))
+        auth = decode(proof["auth"])
+        challenge = b64(hashlib.sha256(b"pc-passkey-v1\0" + data).digest())
+        if (not decode(pin["id"]) or proof["id"] != pin["id"]
+                or client["type"] != "webauthn.get" or client["challenge"] != challenge
+                or client["origin"] != "https://" + pin["rp"]
+                or client.get("crossOrigin", False) is not False or "topOrigin" in client
+                or len(auth) != 37 or auth[:32] != hashlib.sha256(pin["rp"].encode()).digest()
+                or auth[32] not in (5, 13, 29)):
+            raise ValueError("Invalid assertion")
+        key = serialization.load_der_public_key(decode(pin["spki"]))
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+            raise ValueError("Unexpected key type")
+        key.verify(decode(proof["signature"]), auth + hashlib.sha256(raw).digest(), ec.ECDSA(hashes.SHA256()))
+
+
 def mail_target(draft_id, digest):
     if not isinstance(draft_id, str) or not draft_id.strip() or not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
         raise ValueError("invalid draft identity")
@@ -41,9 +104,11 @@ def verify_mail_approval(record, draft_id, digest, *, consume=False, wa_recipien
                     if wa_recipient else "Send this exact email?")
         if not is_send_permission(rec["words"]) or rec.get("question") != question:
             return False
+        keys = _records.load_public_keys(json.loads(KEYS.read_text(encoding="utf-8")))
+        if rec.get("key_id") == _PHONE_ID:
+            keys[_PHONE_ID] = _MailPasskey(rec)
         _records.verify(rec, {"target": target, "step": "send-email", "hard_line": "wa-health-send"},
-                        public_keys=_records.load_public_keys(json.loads(KEYS.read_text(encoding="utf-8"))),
-                        agent="hermes-local")
+                        public_keys=keys, agent="hermes-local")
         receipt = hashlib.sha256(rec["id"].encode()).hexdigest()
         if not consume and not LEDGER.exists():
             return True
