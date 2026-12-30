@@ -26,6 +26,7 @@ import math
 import os
 import pathlib
 import re
+import stat
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -1259,17 +1260,96 @@ def compute_estop_digest(obj: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None) -> dict:
+_ESTOP_FRESHNESS_MS = 5 * 60_000
+_ESTOP_FRESHNESS_HOLD = {
+    "blocked": True,
+    "reason": "BLOCKED: Edge Hub ESTOP freshness unverified (new effects held)",
+    "freshness_hold": True,
+}
+
+
+def _strict_clear_cache_text(text: str) -> bool:
+    """Opt-in clear receipts accept only the exact flat writer schema, no duplicate keys."""
+    try:
+        if "\\" in text:  # the writer's clear primitives never contain escapes
+            return False
+        def unique(pairs):
+            if len({k for k, _ in pairs}) != len(pairs):
+                raise ValueError("duplicate cache key")
+            return dict(pairs)
+        clear = json.loads(text, object_pairs_hook=unique, parse_constant=_reject_constant)
+        if not isinstance(clear, dict) or set(clear) not in (
+            {"last_success_at", "estop"}, {"last_success_at", "estop", "hub_time"}
+        ) or clear["estop"] is not None:
+            return False
+        last = clear["last_success_at"]
+        if not isinstance(last, str) or not _HUB_COPY_TIME_RE.fullmatch(last) or _parse_estop_timestamp_ms(last) is None:
+            return False
+        if "hub_time" in clear:
+            hub = clear["hub_time"]
+            if not isinstance(hub, str) or not hub.endswith("Z") or not _HUB_COPY_TIME_RE.fullmatch(hub) or _parse_estop_timestamp_ms(hub) is None:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _fresh_mirror_clear(mirror: pathlib.Path, cache: dict, cache_sha: str | None, now: int) -> bool:
+    """Opt-in uses a writer-bound receipt; existing #900 draft does not emit it yet."""
+    try:
+        last = _parse_estop_timestamp_ms(cache.get("last_success_at"))
+        if last is None or now - last < 0 or now - last > _ESTOP_FRESHNESS_MS:
+            return False
+        # Bounded, private sidecar; never return raw data. Duplicate keys rejected.
+        receipt_path = mirror.with_name(mirror.name + ".attempt.json")
+        st = os.lstat(receipt_path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 2048:
+            return False
+        with receipt_path.open("rb") as fd:
+            raw = fd.read(2049)
+        if len(raw) > 2048 or b"\\" in raw:
+            return False
+        text = raw.decode("utf-8")
+        if not re.search(r'"duration_ms"\s*:\s*(?:0|[1-9][0-9]*)\s*[,}]', text):
+            return False
+        def unique(pairs):
+            if len({k for k, _ in pairs}) != len(pairs):
+                raise ValueError("duplicate receipt key")
+            return dict(pairs)
+        receipt = json.loads(text, object_pairs_hook=unique, parse_constant=_reject_constant)
+        if not isinstance(receipt, dict) or set(receipt) != {
+            "started_at", "completed_at", "duration_ms", "outcome", "stage", "error_kind", "cache_sha256"
+        }:
+            return False
+        if receipt.get("outcome") != "success" or receipt.get("stage") != "committed" or receipt.get("error_kind") is not None:
+            return False
+        digest = receipt.get("cache_sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not cache_sha or not hmac.compare_digest(digest, cache_sha):
+            return False
+        ts = [receipt.get("started_at"), receipt.get("completed_at")]
+        if not all(isinstance(v, str) and _HUB_COPY_TIME_RE.fullmatch(v) for v in ts):
+            return False
+        begin, completed = map(_parse_estop_timestamp_ms, ts)
+        duration = receipt.get("duration_ms")
+        return (type(duration) is int and 0 <= duration <= 45_000 and begin is not None and completed is not None
+                and begin <= last <= completed <= now and 0 <= completed - begin <= 45_000)
+    except Exception:
+        return False
+
+
+def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None, *, require_fresh_mirrored_estop: bool = False) -> dict:
     now = _now_ms() if now_ms is None else now_ms
     p = pathlib.Path(estop_path) if estop_path is not None else default_estop_path()
+    if require_fresh_mirrored_estop is True and estop_path is not None and not str(estop_path).strip():
+        return dict(_ESTOP_FRESHNESS_HOLD)
     local = _check_estop_file(p, now)
     if local["blocked"]:
         return local
-    mirrored = _check_estop_mirror(p.parent / "scripts" / "state" / "estop-edge-cache.json", now)
+    mirrored = _check_estop_mirror(p.parent / "scripts" / "state" / "estop-edge-cache.json", now, require_fresh_mirrored_estop=require_fresh_mirrored_estop)
     return mirrored if mirrored["blocked"] else local
 
 
-def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
+def _check_estop_mirror(mirror: pathlib.Path, now: int, *, require_fresh_mirrored_estop: bool = False) -> dict:
     """The PC's copy of the hub stop, written by scripts/estop_hub_mirror.py. Mirror of checkEstopMirror in hardstops.mjs.
 
     Missing file, or a complete copy without a stop: no effect here (the local ESTOP still applies). Unreadable or incomplete
@@ -1277,18 +1357,25 @@ def _check_estop_mirror(mirror: pathlib.Path, now: int) -> dict:
     """
     corrupt = {"blocked": True, "reason": "BLOCKED: ESTOP hub copy unreadable or corrupt (fail-closed)"}
     try:
-        cache = _read_hub_copy(mirror)
+        evidence = {}
+        required = require_fresh_mirrored_estop is True
+        cache = _read_hub_copy(mirror, evidence=evidence if required else None)
         if cache is None:
-            return {"blocked": False, "reason": "estop_clear"}
+            return dict(_ESTOP_FRESHNESS_HOLD) if required else {"blocked": False, "reason": "estop_clear"}
         if _parse_estop_timestamp_ms(cache["last_success_at"]) is None:
             return corrupt
         record = cache["estop"]
         if record is None:
+            if required and (evidence.get("strict_clear_valid") is not True or not _fresh_mirror_clear(mirror, cache, evidence.get("cache_sha256"), now)):
+                return dict(_ESTOP_FRESHNESS_HOLD)
             return {"blocked": False, "reason": "estop_clear"}
         version = record.get("schema_version") if isinstance(record, dict) else None
         if isinstance(version, bool) or version != 2:
             return corrupt
-        return _evaluate_estop_text(json.dumps(record), now, expires=False)
+        verdict = _evaluate_estop_text(json.dumps(record), now, expires=False)
+        if required and not verdict["blocked"]:
+            return dict(_ESTOP_FRESHNESS_HOLD)
+        return verdict
     except Exception:
         return corrupt
 
@@ -1300,19 +1387,26 @@ def _reject_constant(name: str):
     raise ValueError(f"{name} is not JSON")
 
 
-def _read_hub_copy(file: pathlib.Path) -> dict | None:
+def _read_hub_copy(file: pathlib.Path, *, evidence: dict | None = None) -> dict | None:
     """Same rules as readHubCopy in hardstops.mjs and protect-ward-flow.mjs: change all three together.
 
     Returns the parsed copy, or None when there is no file. Raises on anything the writer would not produce.
     """
     try:
-        os.lstat(file)  # a dangling link counts as present, and so as unreadable
+        st = os.lstat(file)  # a dangling link counts as present, and so as unreadable
     except FileNotFoundError:
         return None
-    data = file.read_bytes()
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 8192:
+        raise ValueError("hub copy must be a bounded regular file")
+    with file.open("rb") as fd:
+        data = fd.read(8193)
+    if evidence is not None:
+        evidence["cache_sha256"] = hashlib.sha256(data).hexdigest()
     if len(data) > 8192:
         raise ValueError("hub copy too large")
     text = data.decode("utf-8-sig")
+    if evidence is not None:
+        evidence["strict_clear_valid"] = _strict_clear_cache_text(text)
     if "[" in text or text.count("{") > 3 or re.search(r'[0-9]{20}|"\s*:\s*-?[0-9]+[.eE]', text):
         raise ValueError("hub copy has an unexpected shape")
     copy = json.loads(text, parse_constant=_reject_constant)
@@ -1615,13 +1709,17 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "MALFORMED_REQUEST", "reason": "BLOCKED: hardstops received malformed request (fail-closed)."}
         cfg = opts if isinstance(opts, dict) else {}
         now = cfg.get("now_ms", _now_ms())
-        estop_file = cfg.get("estop_path") or default_estop_path(cfg.get("env"))
-        estop = check_estop(estop_file, now_ms=now)
+        raw_estop = cfg.get("estop_path")
+        require_fresh = cfg.get("require_fresh_mirrored_estop") is True
+        estop_file = raw_estop if (raw_estop is not None and (raw_estop or require_fresh)) else default_estop_path(cfg.get("env"))
+        # This opt-in is an adapter-owned configuration, never inferred from request/env.
+        estop = check_estop(estop_file, now_ms=now, require_fresh_mirrored_estop=require_fresh)
         if estop["blocked"]:
             # Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
             estop_corrupt_alert(estop["reason"], cfg.get("estop_alert_path") or pathlib.Path(estop_file).parent / "estop-alerts.log")
-            if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
-                return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
+            read_only = not request.get("action") and estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or ""))
+            if not read_only or (cfg.get("require_fresh_mirrored_estop") is True and cfg.get("authorised_estop_read_only") is not True):
+                return {"allowed": False, "code": "ESTOP_FRESHNESS_UNKNOWN" if estop.get("freshness_hold") else "ESTOP_ACTIVE", "reason": estop["reason"]}
 
         # JOSA-979: this agent's own pause. Same read-only allowance as ESTOP; nobody else is affected.
         pause_dir = cfg.get("agent_pause_dir") or default_agent_pause_dir(cfg.get("env"))

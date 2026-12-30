@@ -555,8 +555,8 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)|emergency_stop_holds(?:\.py)?\b[^;&|\n]*\brelease-hold\b|(?:^|[\s"'/\\])release-hold(?:\.sh|\.ps1)?(?=$|[\s"'])|\/api\/estop\/(?:go|release)\b|\/api\/kill-switch\/(?:restore|enable)\b|(?:wrangler|cf)\s+kv\b[^;&|\n]*(?:estop:global|config:remote_pc_bridge_enabled)|edge-hub(?:\.ps1)?\b[^;&|\n]*(?:estop-go|estop-release|restore)/i;
 // JOSA-979: an agent may pause (any agent can set a stop) but never resume a paused agent or touch the pause files; only Josh clears them.
 const AGENT_PAUSE_TAMPER_RE = /agent-pause[\s\S]*resume|resume[\s\S]*agent-pause|agent-pauses|agent-pause\*/i;
-const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
-const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
+const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:(?:stop-all-agents|timed_resume)\.json|estop-edge-cache\.json(?:\.attempt\.json|\.lock)?))|(?:^|[\s"'/\\])(?:(?:stop-all-agents|timed_resume)\.json|estop-edge-cache\.json(?:\.attempt\.json|\.lock)?)(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
+const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:(?:stop-all-agents|timed_resume)\.json|estop-edge-cache\.json(?:\.attempt\.json|\.lock)?))|(?:(?:stop-all-agents|timed_resume|holds)\.json|estop-edge-cache\.json(?:\.attempt\.json|\.lock)?))/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
 
 // ---- ESTOP lifetime rules (Phase A1 unified estop.v2) ------------------------------------------
@@ -601,7 +601,7 @@ export function isEstopProtectedPath(filePath) {
   if (/(?:^|\/)hermes\/estop$/.test(norm)) return true;
   if (/(?:^|\/)agent-pauses?(?:\/|$)/.test(norm)) return true; // JOSA-979: per-agent pause files
   const base = norm.split('/').pop();
-  if (base === 'stop-all-agents.json' || base === 'timed_resume.json' || base === 'estop-edge-cache.json' || base === 'holds.json') {
+  if (base === 'stop-all-agents.json' || base === 'timed_resume.json' || base === 'estop-edge-cache.json' || base === 'estop-edge-cache.json.attempt.json' || base === 'estop-edge-cache.json.lock' || base === 'holds.json') {
     return true;
   }
   const envHold = String(process.env.EMERGENCY_HOLD_STATE ?? '').trim();
@@ -797,16 +797,72 @@ export function classifyToolRisk(rawOrPayload) {
  * undefined when there is no file. Throws on anything the writer would not produce, so odd content blocks in every reader.
  * The same function is in hardstops.mjs, and hardstops.py has the same rules: change all three together.
  */
-function readHubCopy(file) {
+const ESTOP_FRESHNESS_MS = 5 * 60_000;
+const ESTOP_FRESHNESS_REASON = 'BLOCKED: Edge Hub ESTOP freshness unverified (new effects held)';
+const HUB_RECEIPT_TIME_RE = /^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+function strictClearCacheText(text) {
   try {
-    lstatSync(file); // a dangling link counts as present, and so as unreadable
+    if (text.includes('\\')) return false; // writer clear primitives are unescaped
+    const keys = [...text.matchAll(/"([a-z_]+)"\s*:/g)].map(m => m[1]);
+    const required = ['last_success_at', 'estop'];
+    const permitted = [...required, 'hub_time'];
+    if (keys.length < 2 || keys.length > 3 || new Set(keys).size !== keys.length
+        || required.some(k => !keys.includes(k)) || keys.some(k => !permitted.includes(k))) return false;
+    const clear = JSON.parse(text);
+    if (!clear || typeof clear !== 'object' || Array.isArray(clear) || Object.keys(clear).length !== keys.length
+        || required.some(k => !Object.hasOwn(clear, k)) || Object.keys(clear).some(k => !permitted.includes(k))
+        || clear.estop !== null) return false;
+    if (typeof clear.last_success_at !== 'string' || !HUB_RECEIPT_TIME_RE.test(clear.last_success_at)
+        || parseEstopTime(clear.last_success_at) === null) return false;
+    if (Object.hasOwn(clear, 'hub_time') && (typeof clear.hub_time !== 'string'
+        || !clear.hub_time.endsWith('Z') || !HUB_RECEIPT_TIME_RE.test(clear.hub_time)
+        || parseEstopTime(clear.hub_time) === null)) return false;
+    return true;
+  } catch { return false; }
+}
+
+function freshMirrorClear(mirrorPath, cache, cacheSha, now) {
+  try {
+    const last = parseEstopTime(cache.last_success_at);
+    if (last === null || now - last < 0 || now - last > ESTOP_FRESHNESS_MS) return false;
+    const receiptPath = mirrorPath + '.attempt.json';
+    const stat = lstatSync(receiptPath);
+    if (!stat.isFile() || stat.size > 2048) return false;
+    const bytes = readFileSync(receiptPath);
+    if (bytes.length > 2048) return false;
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (text.includes('\\')) return false; // all legitimate receipt fields are unescaped ASCII
+    // Writer schema is flat and primitive; field inventory/count prevents duplicate/escaped-key ambiguity.
+    const keys = [...text.matchAll(/"([a-z0-9_]+)"\s*:/g)].map(m => m[1]);
+    const required = ['started_at', 'completed_at', 'duration_ms', 'outcome', 'stage', 'error_kind', 'cache_sha256'];
+    if (keys.length !== required.length || new Set(keys).size !== required.length || required.some(k => !keys.includes(k))) return false;
+    if (!/"duration_ms"\s*:\s*(?:0|[1-9]\d*)\s*[,}]/.test(text)) return false;
+    const r = JSON.parse(text);
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).length !== required.length || required.some(k => !Object.hasOwn(r, k))) return false;
+    if (r.outcome !== 'success' || r.stage !== 'committed' || r.error_kind !== null) return false;
+    if (typeof r.cache_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.cache_sha256) || !cacheSha || r.cache_sha256 !== cacheSha) return false;
+    if (![r.started_at, r.completed_at].every(v => typeof v === 'string' && HUB_RECEIPT_TIME_RE.test(v))) return false;
+    const begin = parseEstopTime(r.started_at), completed = parseEstopTime(r.completed_at);
+    return Number.isInteger(r.duration_ms) && r.duration_ms >= 0 && r.duration_ms <= 45_000
+      && begin !== null && completed !== null && begin <= last && last <= completed && completed <= now
+      && completed - begin <= 45_000;
+  } catch { return false; }
+}
+
+function readHubCopy(file, evidence) {
+  let stat;
+  try {
+    stat = lstatSync(file); // a dangling link counts as present, and so as unreadable
   } catch (err) {
     if (err?.code === 'ENOENT') return undefined;
     throw err;
   }
+  if (!stat.isFile() || stat.size > 8192) throw new Error('hub copy must be a bounded regular file');
   const bytes = readFileSync(file);
+  if (evidence) evidence.cache_sha256 = createHash('sha256').update(bytes).digest('hex');
   if (bytes.length > 8192) throw new Error('hub copy too large');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (evidence) evidence.strictClearValid = strictClearCacheText(text);
   if (text.includes('[') || text.split('{').length > 4 || /\d{20}/.test(text) || /"\s*:\s*-?\d+[.eE]/.test(text)) throw new Error('hub copy has an unexpected shape');
   const copy = JSON.parse(text);
   if (!copy || typeof copy !== 'object' || !('estop' in copy)) throw new Error('hub copy is incomplete');
@@ -819,14 +875,16 @@ function readHubCopy(file) {
   return copy;
 }
 
-function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn }) {
+function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn, requireFreshMirroredEstop = false }) {
+  const evidence = {};
   let cache;
   try {
-    cache = readHubCopy(edgeCachePath);
+    cache = readHubCopy(edgeCachePath, requireFreshMirroredEstop === true ? evidence : undefined);
   } catch (err) {
     return `BLOCKED: Edge Hub ESTOP cache (${path.basename(edgeCachePath)}) is unreadable, corrupt or tampered (fail-closed, ${err?.code || err?.message}).`;
   }
   if (cache === undefined) {
+    if (requireFreshMirroredEstop === true) return ESTOP_FRESHNESS_REASON;
     if (process.env.ESTOP_EDGE_REQUIRED === '1') {
       // 19 Dec 2026 guard strip: alert only, unless HARDSTOPS_STRICT=1.
       warn(STRICT()
@@ -859,6 +917,8 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
   if (lastOkMs === null) {
     return `BLOCKED: Edge Hub ESTOP cache has invalid last_success_at (fail-closed, invalid_schema).`;
   }
+  if (requireFreshMirroredEstop === true && (cache.estop !== null || evidence.strictClearValid !== true || !freshMirrorClear(edgeCachePath, cache, evidence.cache_sha256, now))) return ESTOP_FRESHNESS_REASON;
+  if (requireFreshMirroredEstop === true) return null;
   const staleMs = now - lastOkMs;
   if (staleMs >= ESTOP_OFFLINE_PAUSE_MS) {
     const mins = Math.max(5, Math.floor(staleMs / 60_000));
@@ -874,7 +934,13 @@ function evaluateEdgeCache({ edgeCachePath, now, isUnattended, actionClass, warn
   return null;
 }
 
-function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), isUnattended = false, actionClass = 'ordinary', warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), isUnattended = false, actionClass = 'ordinary', requireFreshMirroredEstop = false, warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+  if (requireFreshMirroredEstop === true && (
+    (edgeCachePath == null && estopPath != null && !String(estopPath).trim())
+    || (edgeCachePath != null && !String(edgeCachePath).trim())
+  )) {
+    return ESTOP_FRESHNESS_REASON;
+  }
   const { target, state, edgeCache } = estopStateCandidates({ estopPath, stateDir });
 
   let estopStat = null;
@@ -933,8 +999,9 @@ function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(
 
   // Check synced Edge Hub ESTOP cache (offline 5m policy).
   const cachePath = edgeCachePath ?? edgeCache;
+  if (!cachePath && requireFreshMirroredEstop === true) return ESTOP_FRESHNESS_REASON;
   if (cachePath) {
-    const edgeDeny = evaluateEdgeCache({ edgeCachePath: cachePath, now, isUnattended, actionClass, warn });
+    const edgeDeny = evaluateEdgeCache({ edgeCachePath: cachePath, now, isUnattended, actionClass, warn, requireFreshMirroredEstop });
     if (edgeDeny) return edgeDeny;
   }
   return null;
@@ -1026,7 +1093,9 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const pl = typeof rawOrPayload === 'string' ? JSON.parse(rawOrPayload) : rawOrPayload;
       toolNameForRisk = String(pl?.tool_name ?? pl?.toolName ?? pl?.toolCall?.name ?? '');
     } catch {}
-    if (!estopReadOnlyCall({ toolName: toolNameForRisk, command: commandFromPayload(rawOrPayload).command })) return activeDeny;
+    const readOnly = estopReadOnlyCall({ toolName: toolNameForRisk, command: commandFromPayload(rawOrPayload).command });
+    // Trusted adapter option; a payload read-only assertion does not authorise effects while freshness is unknown.
+    if (!readOnly || (opts.requireFreshMirroredEstop === true && opts.authorisedEstopReadOnly !== true)) return activeDeny;
   }
   const estopTarget = estopFileWriteTarget(rawOrPayload);
   if (estopTarget) {
