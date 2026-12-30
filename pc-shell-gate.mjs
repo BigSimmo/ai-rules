@@ -176,6 +176,59 @@ export function riskWarnings(command) {
   return RISK_RULES.filter(([re]) => re.test(command)).map(([, why]) => why);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// GitHub post text (30 Dec 2026). Hermes Cloud posts its PR reviews and comments through this gate with
+// `gh pr comment|review ... --body '<text>'` (or gh-agent, which runs gh as bigsimmo-agents[bot]). The review text is
+// only sent to GitHub, never run, but the word checks above read it like a command: a review of an ESTOP change says
+// "ESTOP", so the whole post was refused with exit 77 and the review stalled. For a gh pr/issue comment, review,
+// create or edit, a --body/-b/--title/-t value that is a plain literal string is blanked before the hidden-command,
+// always-refused and secret-print checks only. Everything else in the command is still checked, the shared guard still
+// reads the full text (so a key or token pasted into a post is still refused), and a body with $ (which PowerShell
+// would expand and run), a --body-file path, or any quote form the parser below cannot match exactly is left in place.
+// ---------------------------------------------------------------------------------------------------------------
+
+// Top-level statement spans: splits on ; | & and newlines outside quotes. PowerShell treats curly quotes as quotes too.
+function statementSpans(text) {
+  const spans = [];
+  let start = 0;
+  let q = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q === 'sq') { if (/['\u2018-\u201b]/.test(ch)) { if (text[i + 1] === "'") i++; else q = null; } continue; }
+    if (q === 'dq') { if (ch === '`') { i++; continue; } if (/["\u201c-\u201e]/.test(ch)) { if (text[i + 1] === '"') i++; else q = null; } continue; }
+    if (ch === '`') { i++; continue; } // an escaped character outside quotes never starts a string or ends a statement
+    if (/['\u2018-\u201b]/.test(ch)) { q = 'sq'; continue; }
+    if (/["\u201c-\u201e]/.test(ch)) { q = 'dq'; continue; }
+    if (ch === ';' || ch === '|' || ch === '&' || ch === '\n') { spans.push([start, i]); start = i + 1; }
+  }
+  spans.push([start, text.length]);
+  return spans;
+}
+
+// The program, then `pr` or `issue` and a posting subcommand: gh, gh.exe, gh-agent(.cmd|.sh), or node <...>gh-agent.mjs.
+const GH_POST_HEAD_RE = /^\s*(?:&\s*)?(?:node(?:\.exe)?\s+(?:"[^"$`]*|'[^']*|[^\s'"`$]*)[\\/]gh-agent\.mjs['"]?|(?:"[^"$`]*[\\/]|'[^']*[\\/]|[^\s'"`$]*[\\/])?gh(?:\.exe|-agent(?:\.cmd|\.sh)?)?['"]?)\s+(?:pr\s+(?:comment|review|create|edit)|issue\s+(?:comment|create|edit))(?=\s|$)/i;
+// A straight single-quoted literal ('' is a quote inside it) or a double-quoted one with no $ (no expansion).
+const POST_TEXT_ARG_RE = /(\s(?:--body|-b|--title|-t)(?:\s+|=))('(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")(?=\s|$)/gi;
+
+export function blankGithubPostText(command) {
+  const text = String(command ?? '');
+  if (!/\bgh/i.test(text)) return text;
+  let out = '';
+  let last = 0;
+  for (const [s, e] of statementSpans(text)) {
+    const stmt = text.slice(s, e);
+    if (!GH_POST_HEAD_RE.test(stmt)) continue;
+    const blanked = stmt.replace(POST_TEXT_ARG_RE, (m, flag) => `${flag}'[post text]'`);
+    if (blanked === stmt) continue;
+    // Only a plain post: once its post text is out, nothing may be left that PowerShell would run inside the statement
+    // (a $ variable or $(...), a script block, @(...), a backtick escape or a curly quote), or the blanking is undone.
+    if (/[$(){}@`\u2018-\u201e]/.test(blanked.split("'[post text]'").join(''))) continue;
+    out += text.slice(last, s) + blanked;
+    last = e;
+  }
+  return out + text.slice(last);
+}
+
 /**
  * Decides what happens to a command before anyone is asked. Returns { refused: reason } or { refused: null, risks }.
  * The off switch and ESTOP are checked first, so neither sends a card.
@@ -187,11 +240,13 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   if (estop.blocked) return { refused: `ESTOP is active (${estop.reason})`, card: false };
   const text = String(command ?? '');
   if (!text.trim()) return { refused: 'there is no command. This key has no interactive shell', card: false };
-  const hidden = hiddenReason(text);
+  // Review and comment text posted to GitHub is blanked for these three word checks only (see blankGithubPostText).
+  const scan = blankGithubPostText(text);
+  const hidden = hiddenReason(scan);
   if (hidden) return { refused: hidden, card: false };
-  const always = alwaysRefusedReason(text);
+  const always = alwaysRefusedReason(scan);
   if (always) return { refused: always, card: false };
-  if (isSecretPrintCommand(text)) return { refused: 'it would print a secret', card: false };
+  if (isSecretPrintCommand(scan)) return { refused: 'it would print a secret', card: false };
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);
