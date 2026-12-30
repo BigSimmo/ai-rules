@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "6dba4da1ee2447c2bba96769c33ecf8171455ce59b69e0ac0d7c609ec5049621"
+      "sha256": "23227b063914eb54e4ceb454447a041e1ec4adf655b29c57f6a1986428da83f2"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1507,10 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-30T13:42:04Z",
-    "reviewed": "Merge main into PR #942 (docs pointer). HOOKS.md digest only. No delivery or policy change.",
+    "utc": "2026-12-30T13:54:13Z",
+    "reviewed": "PR #942 review fixes: Antigravity ask conditions, browser-tool scope and argument depth stated as the code has them. HOOKS.md digest only.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 6d4237134ff2 -> 6dba4da1ee24"
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 6dba4da1ee24 -> 23227b063914"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
