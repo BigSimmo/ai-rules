@@ -207,8 +207,8 @@ _EXPLICIT_CLINICAL_KEY_RE = re.compile(
 _TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
 # Twin of MEDICARE_FIELD_KEY_RE and friends in patient-filter.mjs (30 Dec 2026 review).
 _MEDICARE_FIELD_KEY_RE = re.compile(r'medicare(?:[ _-]?(?:card|number|num|no|id))*', re.I)
-_MEDICARE_FIELD_NUMBER_RE = re.compile(r'\d(?:[ \t-]?\d){8,10}')
-_MEDICARE_TEXT_NUMBER_RE = re.compile(r'(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t-]?\d){8,10})(?!\d)', re.I)
+_MEDICARE_FIELD_NUMBER_RE = re.compile(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10}')
+_MEDICARE_TEXT_NUMBER_RE = re.compile(r'(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10})(?!\d)', re.I)
 
 
 def _mask_medicare_in_text(s: str, replacement: str) -> str:

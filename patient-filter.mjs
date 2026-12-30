@@ -1911,8 +1911,8 @@ const KEYED_NUMBER_KNOWN_RE = /\d(?:[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2013-]
 // Medicare fields and labelled Medicare numbers in text. When a record is masked across fields because a name and a
 // Medicare number sit apart, the Medicare number is masked too, not only the name (30 Dec 2026 review).
 const MEDICARE_FIELD_KEY_RE = /^medicare(?:[ _-]?(?:card|number|num|no|id))*$/i;
-const MEDICARE_FIELD_NUMBER_RE = /\d(?:[ \t-]?\d){8,10}/;
-const MEDICARE_TEXT_NUMBER_RE = /(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t-]?\d){8,10})(?!\d)/gi;
+const MEDICARE_FIELD_NUMBER_RE = /\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10}/;
+const MEDICARE_TEXT_NUMBER_RE = /(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10})(?!\d)/gi;
 const maskMedicareInText = (s, replacement) => s.replace(MEDICARE_TEXT_NUMBER_RE, (_m, label) => `${label}${replacement}`);
 // Fields that hold a person's name outright (`patient_name`, `name`, `full_name`, `patient`).
 const NAME_KEY_RE = /^(?:(?:patient|person|client|full|given|first|last|family|sur)[-_ ]?name|name|patient|surname)$/i;

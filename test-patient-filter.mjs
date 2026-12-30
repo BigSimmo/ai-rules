@@ -1287,7 +1287,7 @@ check('a large deep part is scanned to the last leaf and never cut short (30 Dec
 });
 
 check('a Medicare number in its own field is masked with the name it belongs to (30 Dec 2026 review)', () => {
-  for (const v of [{ name: 'Zorblat Quenneth', medicare: '2123 45670 1' }, { name: 'Zorblat Quenneth', medicareNumber: 2123456701 }]) {
+  for (const v of [{ name: 'Zorblat Quenneth', medicare: '2123 45670 1' }, { name: 'Zorblat Quenneth', medicareNumber: 2123456701 }, { name: 'Zorblat Quenneth', umrn: 'A7316482', medicare: '2123.45670.1' }, { name: 'Zorblat Quenneth', umrn: 'A7316482', note: 'Medicare 2123\u00a045670\u00a01' }]) {
     const out = redactObjectPatientData(v);
     assert.equal(out.blocked, false);
     assert.ok(!JSON.stringify(out.value).includes('2123') && !JSON.stringify(out.value).includes('Quenneth'), JSON.stringify(out.value));
