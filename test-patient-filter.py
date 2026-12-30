@@ -1275,6 +1275,14 @@ class AdversarialInputTimingTests(unittest.TestCase):
                 self.assertNotIn('madeUpBody', text)
                 self.assertTrue(text.endswith(' after'))
 
+    def test_a_medicare_number_in_its_own_field_is_masked_with_the_name(self):
+        """30 Dec 2026 review: masking across fields hides the Medicare number too, not only the name."""
+        for value in ({'name': 'Zorblat Quenneth', 'medicare': '2123 45670 1'}, {'name': 'Zorblat Quenneth', 'medicareNumber': 2123456701}, {'name': 'Zorblat Quenneth', 'umrn': 'A7316482', 'medicare': '2123.45670.1'}, {'name': 'Zorblat Quenneth', 'umrn': 'A7316482', 'note': 'Medicare 2123\u00a045670\u00a01'}):
+            out = pf.redact_object_patient_data(value)
+            self.assertFalse(out['blocked'])
+            self.assertNotIn('2123', json.dumps(out['value']))
+            self.assertNotIn('Quenneth', json.dumps(out['value']))
+
     def test_a_dose_in_web_text_is_whole_or_hidden(self):
         for text, want in (
             ("MRN 1234567&nbsp;1&nbsp;000 units", "# #&nbsp;1&nbsp;000 units"),
