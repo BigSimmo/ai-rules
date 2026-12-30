@@ -241,14 +241,8 @@ const GH_PROGRAM_RE = /^(?:gh(?:\.exe)?|"[^"$`]*[\\/]gh\.exe"|'[^']*[\\/]gh\.exe
 const PLAIN_CD_RE = /^(?:set-location|cd|sl|push-location|pushd)\s+(?:'[^'\u2018-\u201b]*'|"[^"`$\u201c-\u201e]*"|[^\s'"`$(){}@;|&\u2018-\u201e]+)$/i;
 const GH_AGENT_MJS_RE = /^["']?[^"'$`\s]*[\\/]gh-agent\.mjs["']?$/i;
 const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
-const POST_FLAG_RE = /^(?:--body|-b|--title|-t)$/i;
-const POST_FLAG_EQ_RE = /^(--body=|--title=)(.*)$/is;
 // A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
 const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
-// Windows PowerShell 5.1 hands an argument to a native program without escaping a " inside it, and a \ before its
-// closing quote escapes that quote, so either could split the text into extra gh flags (--body-file <a key>). Such
-// text keeps every check (independent review, round 4).
-const postTextSafe = lit => LITERAL_RE.test(lit) && !/[\"\u201c-\u201e`]|\\$/.test(lit.slice(1, -1));
 
 export function blankGithubPostText(command) {
   const text = String(command ?? '');
@@ -271,6 +265,16 @@ export function blankGithubPostText(command) {
   return out + text.slice(at);
 }
 
+// The whole post must fit this short list, word by word, or nothing is blanked (independent review, rounds 4 and 5:
+// a flag left without a value, an empty argument or a stray -- lets the next text be read as a gh flag such as
+// --body-file <a key>). Post text must be a quoted literal that is not empty, does not start with -, and holds no ",
+// backtick or trailing \ (Windows PowerShell 5.1 would split it).
+const TEXT_FLAGS = new Set(['--body', '-b', '--title', '-t']);
+const SWITCHES = new Set(['--comment', '-c', '--approve', '-a', '--request-changes', '-r', '--draft', '-d']);
+const REPO_FLAGS = new Set(['--repo', '-R']);
+const REF_FLAGS = new Set(['--base', '-B', '--head', '-H']);
+const postText = w => LITERAL_RE.test(w) && /^[^-"`\u201c-\u201e][^"`\u201c-\u201e]*$/s.test(w.slice(1, -1)) && !/\\$/.test(w.slice(1, -1));
+
 function blankPostStatement(text, stmt, words, cuts) {
   let k = 0;
   if (words[k] === '&') k++;
@@ -281,26 +285,15 @@ function blankPostStatement(text, stmt, words, cuts) {
   if (!sub || !sub.test(words[k + 1] ?? '')) return;
   const mine = [];
   for (let j = k + 2; j < words.length; j++) {
-    if (POST_FLAG_RE.test(words[j]) && postTextSafe(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
-    const eq = POST_FLAG_EQ_RE.exec(words[j]);
-    if (eq && postTextSafe(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
+    const w = words[j];
+    const next = words[j + 1] ?? '';
+    if (TEXT_FLAGS.has(w) && postText(next)) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
+    if (REPO_FLAGS.has(w) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(next)) { j++; continue; }
+    if (REF_FLAGS.has(w) && /^[A-Za-z0-9_.\/-]+$/.test(next) && !next.startsWith('-')) { j++; continue; }
+    if (SWITCHES.has(w) || /^\d{1,7}$/.test(w)) continue;
+    return; // anything else: leave the whole command to the usual checks
   }
-  if (!mine.length) return;
-  // Every argument, not only the post text, must reach gh as one argument under Windows PowerShell 5.1: one bad one
-  // shifts the quoting of the ones after it (independent review, round 4).
-  for (const w of words.slice(k)) {
-    const pure = LITERAL_RE.test(w);
-    if (!pure && /['"\u2018-\u201e]/.test(w)) return;
-    if (/[\\]$/.test(pure ? w.slice(1, -1) : w)) return;
-    if (pure && /["\u201c-\u201e]/.test(w.slice(1, -1))) return;
-  }
-  // Only a plain post: what is left of the statement may hold nothing PowerShell would run or expand.
-  let rest = '';
-  let at = stmt[0].start;
-  for (const [s, e] of mine) { rest += text.slice(at, s); at = e; }
-  rest += text.slice(at, stmt[stmt.length - 1].end);
-  if (/[$(){}@`\u2018-\u201e]/.test(rest)) return;
-  cuts.push(...mine);
+  if (mine.length) cuts.push(...mine);
 }
 
 /**
