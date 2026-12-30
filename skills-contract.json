@@ -766,6 +766,32 @@
       "targets": [
         ".gemini/config/skills/prompt-library/SKILL.md"
       ]
+    },
+    {
+      "name": "boost",
+      "source": "skills/boost/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/boost/SKILL.md",
+        ".claude/skills/boost/SKILL.md",
+        ".grok/skills/boost/SKILL.md",
+        ".openclaw-windows-browser/skills/boost/SKILL.md",
+        "hermes-cloud-mirror/skills/boost/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "teamwork",
+      "source": "skills/teamwork/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/teamwork/SKILL.md",
+        ".claude/skills/teamwork/SKILL.md",
+        ".grok/skills/teamwork/SKILL.md",
+        ".openclaw-windows-browser/skills/teamwork/SKILL.md",
+        "hermes-cloud-mirror/skills/teamwork/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }
