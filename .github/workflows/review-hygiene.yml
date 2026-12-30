@@ -1,5 +1,8 @@
 name: Review formatting
 on: pull_request
+concurrency:
+  group: review-hygiene-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
