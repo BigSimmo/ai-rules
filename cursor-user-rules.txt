@@ -21,7 +21,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 ## Operations & memory
 - **Restarts (R87):** Restart (gracefully) or stop OpenClaw/Hermes if needed; tell Josh (§5a).
 - **Spend (L4-09):** Zero per-run caps; A$60/mo Paperclip; A$5/mo service / A$20/mo total; PsychSift ~A$10/wk; Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway US$75/mo 50/75/90% alert-only; MiniMax sole paid fallback (§8).
-- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders; no sign-ins/keys/clinical. **3-home tasks (29 Dec):** Todoist=personal/bills/medical, Cal `Subscriptions`=renewal dates, Paperclip=AI/code/infra (`Money` retired). Check Deferred first (§7). Codex closes w/ proof. Crosswalk retired. Supermemory=notes, 1P=secrets, Drive=files, Notion=docs. Prefix ☁️/💼/💻.
+- Cloud Hermes coordinates (§6). New area? Blueprint §2. Dot: gateway mail, own PC account, everyday folders; no sign-ins/keys/clinical. **3-home tasks (29 Dec):** Todoist=personal/bills/medical, Cal `Subscriptions`=renewal dates, Paperclip=AI/code/infra (`Money` retired). Check Deferred first (§7). All agents close with proof. Verify chat consent once and read back status. Crosswalk retired. Supermemory=notes, 1P=secrets, Drive=files, Notion=docs. Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private/WA Health mail; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`. Rules: `global-rules.md`, sync+`--check`.
 - Vault: `vault-rule` (§5). Metadata only.
 - **Drive:** “Save this”=right folder+link; no private/WA Health mail in `AI-Agent-Storage` (§7).
