@@ -95,7 +95,29 @@ def plan(rows: list[dict]) -> dict:
             "extractedMemories": extracted,
         }
         classified.append(record)
-        if info["kind"] == "ephemeral":
+        isolated = info["kind"] in {"generated_isolated", "keep"} and (
+            info.get("domain") in {
+                "isolated_project",
+                "isolated_unknown",
+                "psychsift_engineering",
+                "wardflow_design",
+                "caring_contacts_engineering",
+                "communication_engineering",
+                "clinical_notes",
+                "healthwa_documents",
+                "wa_health",
+            }
+            or info.get("canonical") in {
+                "psychsift_engineering",
+                "wardflow_design",
+                "caring_contacts_engineering",
+                "communication_engineering",
+                "clinical_notes",
+                "healthwa_documents",
+                "wa_health",
+            }
+        )
+        if info["kind"] == "ephemeral" and not isolated:
             prune_candidates.append(record)
         else:
             keep.append(record)

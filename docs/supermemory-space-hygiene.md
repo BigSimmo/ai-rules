@@ -25,6 +25,9 @@ This repo's Antigravity/Grok hook (`hooks-src/supermemory_hook.py`) already maps
 verified remotes onto `psychsift_engineering`, `wardflow_design`,
 `caring_contacts_engineering` and `communication_engineering`, and otherwise
 uses `codex_continuity` or `grok_bot`. Changing that hook is owner-only.
+The dry-run mapper also keeps clinical, WA Health and Communication worktree
+tags in those isolated spaces. Unknown or sensitive-looking names stay
+isolated rather than collapsing into shared continuity.
 
 ## Target map (about six domains)
 
@@ -35,10 +38,13 @@ uses `codex_continuity` or `grok_bot`. Changing that hook is owner-only.
 | Clinical knowledge | `clinical_notes` (plus existing `healthwa_documents` / `wa_health`) | clinical only |
 | Per-repo | `repo_ai_rules` and other durable `repo_<name>` spaces | one per real repo |
 | Agent episodic | existing client spaces (`hermes`, `grok_bot`, `openclaw_josh`, `repo_antigravity_personal`) | per client |
-| Isolated products | `psychsift_engineering`, `wardflow_design`, `caring_contacts_engineering` | **always separate** |
+| Isolated products | `psychsift_engineering`, `wardflow_design`, `caring_contacts_engineering`, `communication_engineering` | **always separate** |
+| Isolated clinical | `clinical_notes`, `healthwa_documents`, `wa_health` | **always separate** |
 
-Worktree UUIDs and hashes are stripped before mapping. PsychSift, Ward Flow and
-Caring Contacts never collapse into estate ops.
+Worktree UUIDs and hashes are stripped before mapping. PsychSift, Ward Flow,
+Caring Contacts, Communication and clinical spaces never collapse into estate
+ops. Only clearly scratch, probe, canary or temporary names are prune
+candidates.
 
 ## Dry run
 

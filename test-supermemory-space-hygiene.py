@@ -73,6 +73,34 @@ class TagMappingTests(unittest.TestCase):
             "psychsift_engineering",
         )
 
+    def test_clinical_communication_and_wa_health_worktrees_stay_isolated(self):
+        cases = {
+            "repo_josa_722_clinical_notes__ffffffffffffffff": "clinical_notes",
+            "repo_josa_722_wa_health__ffffffffffffffff": "wa_health",
+            "repo_josa_722_communication__ffffffffffffffff": "communication_engineering",
+            "repo_josa_722_healthwa_documents__ffffffffffffffff": "healthwa_documents",
+            "repo_clinical_notes_12345678-1234-1234-1234-123456789abc__0123456789abcdef": "clinical_notes",
+            "repo_communication_12345678-1234-1234-1234-123456789abc__0123456789abcdef": "communication_engineering",
+            "repo_wa_health_12345678-1234-1234-1234-123456789abc__0123456789abcdef": "wa_health",
+        }
+        for tag, canonical in cases.items():
+            info = classify(tag)
+            self.assertEqual(info["canonical"], canonical, tag)
+            self.assertNotEqual(info["kind"], "ephemeral", tag)
+            self.assertNotEqual(info["canonical"], "codex_continuity", tag)
+
+    def test_unknown_and_sensitive_names_stay_isolated(self):
+        unknown = classify("repo_josa_722_mystery_project__0123456789abcdef")
+        self.assertNotEqual(unknown["canonical"], "codex_continuity")
+        self.assertNotEqual(unknown["kind"], "ephemeral")
+        sensitive = classify("repo_josa_722_patient_notes__0123456789abcdef")
+        self.assertEqual(sensitive["kind"], "generated_isolated")
+        self.assertNotEqual(sensitive["canonical"], "codex_continuity")
+        self.assertNotEqual(
+            classify("repo_database_tools__0123456789abcdef")["canonical"],
+            "psychsift_engineering",
+        )
+
 
 class DryRunTests(unittest.TestCase):
     def test_dry_run_lists_candidates_and_refuses_delete(self):
@@ -80,6 +108,9 @@ class DryRunTests(unittest.TestCase):
             {"tag": "josh_preferences", "documentCount": 2, "extractedMemories": 2},
             {"tag": "repo_josa_722_tmp__0123456789abcdef", "documentCount": 1, "extractedMemories": 0},
             {"tag": "psychsift_engineering", "documentCount": 4, "extractedMemories": 3},
+            {"tag": "repo_josa_722_clinical_notes__ffffffffffffffff", "documentCount": 2, "extractedMemories": 1},
+            {"tag": "repo_josa_722_communication__ffffffffffffffff", "documentCount": 1, "extractedMemories": 1},
+            {"tag": "repo_josa_722_wa_health__ffffffffffffffff", "documentCount": 1, "extractedMemories": 1},
         ]
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / "spaces.json"
@@ -95,6 +126,8 @@ class DryRunTests(unittest.TestCase):
             self.assertTrue(payload["dry_run"])
             self.assertFalse(payload["deletes_performed"])
             self.assertEqual(len(payload["prune_candidates_awaiting_josh"]), 1)
+            prune_tags = {row["tag"] for row in payload["prune_candidates_awaiting_josh"]}
+            self.assertEqual(prune_tags, {"repo_josa_722_tmp__0123456789abcdef"})
             self.assertEqual(len(payload["documents_with_zero_extracted_memories"]), 1)
         refused = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), "--inventory", str(SCRIPT), "--delete"],
