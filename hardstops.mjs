@@ -1435,18 +1435,17 @@ export function evaluateHardstops(request, opts = {}) {
         || ((isOutlookLocal || isOpaqueOutlookSend) && EXCHANGE_DN_RE.test(serializedSendArgs))
       )
     );
-    let trustedNonWaDraft = false;
+    let trustedApprovedDraft = false;
     if (!knownWaSend && OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim()) &&
         typeof sendInput.id === 'string' && sendInput.id.trim() &&
         typeof sendInput.expected_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(sendInput.expected_sha256.trim()) &&
         typeof opts.draftClassifier === 'function') {
       try {
         const verdict = opts.draftClassifier(request);
-        trustedNonWaDraft = verdict === 'non_wa_health' ||
-          (verdict === 'approved_draft' && !!sendInput.approval_record_json);
+        trustedApprovedDraft = verdict === 'approved_draft' && !!sendInput.approval_record_json;
       } catch {}
     }
-    if (knownWaSend || (isOpaqueOutlookSend && !trustedNonWaDraft)) {
+    if (knownWaSend || (isOpaqueOutlookSend && !trustedApprovedDraft)) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
       return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: use an independently verified saved draft with exact permission. WA Health policy and access mail cannot be sent.' };

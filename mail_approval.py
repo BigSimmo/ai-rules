@@ -30,14 +30,16 @@ def is_send_permission(words):
         words.strip(), re.I))
 
 
-def verify_mail_approval(record, draft_id, digest, *, consume=False):
+def verify_mail_approval(record, draft_id, digest, *, consume=False, wa_recipient=False):
     """Preflight is read-only. Commit the unique reservation before Outlook is invoked."""
     try:
         rec = json.loads(record)
         target = mail_target(draft_id, digest)
         if rec["scope"] != {"targets": [target], "steps": ["send-email"]}:
             return False
-        if not is_send_permission(rec["words"]) or rec.get("question") != "Send this exact email?":
+        question = ("Send this exact routine email to WA Health? Policy and access requests are excluded."
+                    if wa_recipient else "Send this exact email?")
+        if not is_send_permission(rec["words"]) or rec.get("question") != question:
             return False
         _records.verify(rec, {"target": target, "step": "send-email", "hard_line": "wa-health-send"},
                         public_keys=_records.load_public_keys(json.loads(KEYS.read_text(encoding="utf-8"))),

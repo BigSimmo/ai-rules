@@ -24,9 +24,9 @@ test('only independent saved-draft preflight recognises signed permission', () =
 test('ordinary plain-message mentions remain subject to exact-message approval', () => {
   const hostedInput = { to: [allowedRecipient], store: 'personal', subject: 'Old inbox ' + address, body: 'Historical address: ' + address };
   const hostedApproval = decide(hosted, hostedInput);
-  assert.notEqual(hostedApproval.hard, true);
-  assert.match(hostedApproval.message, /confirms the exact message/);
-  assert.match(decide(hosted, hostedInput, { refused: true }).message, /call is refused/);
+  assert.equal(hostedApproval.hard, true);
+  assert.match(hostedApproval.message, /one-use permission/);
+  assert.match(decide(hosted, hostedInput, { refused: true }).message, /save it as a draft/);
 
   // R52: direct outlook_local outlook_send is hard-blocked unless dry_run: true (draft + SHA-256 send_draft required).
   const localDirect = decide(local, hostedInput);
@@ -37,7 +37,7 @@ test('ordinary plain-message mentions remain subject to exact-message approval',
   const localDryRun = decide(local, localDryRunInput);
   assert.notEqual(localDryRun.hard, true);
   assert.match(localDryRun.message, /confirms the exact message/);
-  assert.match(decide(local, localDryRunInput, { refused: true }).message, /call is refused/);
+  assert.match(decide(local, localDryRunInput, { refused: true }).message, /save it as a draft/);
 });
 
 test('Patient filter hard-blocks external mail sends with a UMRN/MRN next to a patient name (one shared rule)', () => {
@@ -46,20 +46,22 @@ test('Patient filter hard-blocks external mail sends with a UMRN/MRN next to a p
   assert.match(phiSend.message, /patient filter/i);
   // Josh, 11 Dec 2026: a bare number on its own is no longer refused (the send still asks, as every send does).
   const bare = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
-  assert.notEqual(bare?.hard, true);
+  assert.equal(bare?.hard, true);
+  assert.match(bare.message, /one-use permission/);
   // Claude Code masks instead of refusing, so its hook skips this check and runs the masking step itself.
   const skipped = mailDecision({ tool_name: hosted, tool_input: { to: [allowedRecipient], store: 'personal', body: 'Jane Citizen UMRN: A1234567' } }, { skipPatientCheck: true });
-  assert.notEqual(skipped?.hard, true);
+  assert.equal(skipped?.hard, true);
+  assert.match(skipped.message, /one-use permission/);
 });
 
-test('AgentMail destinations are unblocked (ask for sends, allow for drafts) while R52 direct sends remain denied', () => {
+test('AgentMail destinations are unblocked (hold sends, allow for drafts) while R52 direct sends remain denied', () => {
   for (const field of ['to', 'cc', 'bcc', 'from', 'sender', 'reply_to']) {
     const hostedSend = decide(hosted, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
-    assert.ok(hostedSend && hostedSend.hard !== true, `hosted ${field} asks instead of hard-blocking`);
+    assert.ok(hostedSend && hostedSend.hard === true, `hosted ${field} cannot verify permission`);
     const localDirect = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
     assert.equal(localDirect.hard, true, `R52 direct local ${field} stays hard-blocked`);
     const localDryRun = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address, dry_run: true });
-    assert.ok(localDryRun && localDryRun.hard !== true, `local dry_run ${field} asks instead of hard-blocking`);
+    assert.ok(localDryRun && localDryRun.hard !== true, `local dry_run ${field} cannot verify permission`);
   }
   assert.equal(decide('mcp__outlook_local__outlook_draft', { to: address, store: 'personal', subject: 'Hi', body: 'Ordinary text' }), null);
 });
@@ -108,8 +110,8 @@ test('saved Outlook draft verification remains separate from permission to send'
     return 'non_wa_health';
   };
   const verifyDraft = request => classifyOutlookDraft(request, { probe });
-  assert.equal(verifyDraft({ toolName, toolInput: input }), 'non_wa_health');
-  assert.equal(decide(toolName, input, { draftClassifier: verifyDraft }).hard, undefined);
+  assert.equal(verifyDraft({ toolName, toolInput: input }), 'unknown');
+  assert.equal(decide(toolName, input, { draftClassifier: verifyDraft }).hard, true);
   assert.equal(decide(toolName, input, { refused: true, draftClassifier: verifyDraft }).hard, true);
   for (const field of [{ expected_sha256: 'bad' }, { id: '' }, { draft_id: 'different' }]) {
     assert.equal(verifyDraft({ toolName, toolInput: { ...input, ...field } }), 'unknown');

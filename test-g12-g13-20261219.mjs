@@ -27,8 +27,8 @@ test('G12: all replies require exact permission, even for known people', () => {
 
 test('G12: a reply that adds a new person asks, and the relayed yes is recorded once per address', () => {
   const ask = decide(REPLY, { thread_id: 't1', cc: ['new.person@example.test'], body: 'ok' });
-  assert.ok(ask && !ask.hard);
-  assert.match(ask.message, /confirms the exact message/);
+  assert.ok(ask && ask.hard);
+  assert.match(ask.message, /one-use permission/);
   assert.ok(decide(REPLY, { thread_id: 't1', to: ['A Name'], body: 'ok' }), 'a name with no address cannot be checked');
   const file = path.join(tmp, 'known-contacts.json');
   recordKnownContact(['New.Person@example.test', 'new.person@example.test'], { file });

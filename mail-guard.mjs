@@ -63,12 +63,12 @@ const MAIL_DRAFT_TOOL = /^mcp__[^_]+__(?:outlook_(?:draft|draft_update|update_dr
 // Use the installed Outlook server's fingerprint implementation. The probe only reads a saved draft
 // from an already running Outlook instance and returns a classification, never message data.
 const OUTLOOK_DRAFT_PROBE = String.raw`
-import contextlib, json, re, sys
+import contextlib, json, sys
 
 def classify():
     from win32com.client import GetActiveObject
     sys.path.insert(0, sys.argv[1])
-    from outlook_mcp import _is_unsent_draft, compute_draft_fingerprint
+    from outlook_mcp import _is_unsent_draft
 
     request = json.load(sys.stdin)
     session = GetActiveObject('Outlook.Application').GetNamespace('MAPI')
@@ -80,49 +80,7 @@ def classify():
         return 'approved_draft' if approved_draft_preflight(
             draft, request['id'], request['expected_sha256'], request['approval_record_json']
         ) is True else 'unknown'
-    origin = draft.Parent.Store
-    account = draft.SendUsingAccount
-    delivery = account.DeliveryStore
-    origin_labels = [str(origin.DisplayName or ''), str(delivery.DisplayName or ''), str(account.SmtpAddress or '')]
-    addresses = [str(getattr(draft, field) or '') for field in ('To', 'CC', 'BCC', 'SentOnBehalfOfName')]
-    prohibited = re.compile(r'health\.wa\.gov\.au|/o=', re.I)
-    if any(prohibited.search(value) for value in origin_labels + addresses):
-        return 'wa_health'
-    if not origin.StoreID or not delivery.StoreID or not all(origin_labels):
-        return 'unknown'
-    smtp = re.compile(r'[^@\s<>;,]+@[^@\s<>;,]+\.[^@\s<>;,.]+')
-    if not smtp.fullmatch(origin_labels[-1]):
-        return 'unknown'
-    origin_accounts = [str(a.SmtpAddress or '') for a in session.Accounts
-                       if a.DeliveryStore and a.DeliveryStore.StoreID == origin.StoreID]
-    if any(prohibited.search(address) for address in origin_accounts):
-        return 'wa_health'
-    if not origin_accounts or not all(smtp.fullmatch(address) for address in origin_accounts):
-        return 'unknown'
-    recipients = draft.Recipients
-    recipient_count = int(recipients.Count)
-    if recipient_count < 1:
-        return 'unknown'
-    for index in range(1, recipient_count + 1):
-        recipient = recipients.Item(index)
-        address = str(recipient.Address or '')
-        if prohibited.search(address):
-            return 'wa_health'
-        if (not recipient.Resolved or recipient.AddressEntry.Type != 'SMTP'
-                or not smtp.fullmatch(address) or address.lower().endswith('@agentmail.to')):
-            return 'unknown'
-    if addresses[-1] and addresses[-1].lower() != origin_labels[-1].lower():
-        return 'unknown'
-    # The service fingerprint tolerates unreadable attachment metadata on previews.
-    # A send classification requires that Outlook can read that metadata.
-    attachments = draft.Attachments
-    for index in range(1, int(attachments.Count) + 1):
-        attachment = attachments.Item(index)
-        if not attachment.FileName or int(attachment.Size) < 0 or int(attachment.Type) < 0:
-            return 'unknown'
-    if compute_draft_fingerprint(draft) != request['expected_sha256']:
-        return 'unknown'
-    return 'non_wa_health'
+    return 'unknown'
 
 try:
     with contextlib.redirect_stdout(sys.stderr):
@@ -166,8 +124,7 @@ export function classifyOutlookDraft(request, { probe = probeOutlookDraft } = {}
       if (typeof record !== 'string' || !record.trim() || record.length > 16384) return 'unknown';
       return probe({ ...args, approval_record_json: record }) === 'approved_draft' ? 'approved_draft' : 'unknown';
     }
-    const result = probe(args);
-    return result === 'non_wa_health' || result === 'wa_health' ? result : 'unknown';
+    return 'unknown';
   } catch {
     return 'unknown';
   }
@@ -294,10 +251,7 @@ export function mailReasons(toolName, toolInput) {
   }
   if (server === 'crosswalk' || server.includes('crosswalk') || base === 'mail') {
     if (base === 'mail' && ['send', 'reply', 'forward'].includes(String(input.action ?? '').toLowerCase())) {
-      const listed = Array.isArray(input.to) ? input.to : [input.to];
-      const present = listed.filter(r => r !== null && r !== undefined);
-      const allAgents = present.every(r => typeof r === 'string' && AGENT_ADDRESS.test(r.trim()));
-      if (!allAgents || !listed.some(truthy)) reasons.push('Crosswalk mail to a person');
+      reasons.push('Crosswalk sends mail');
     }
     return reasons;
   }
@@ -404,14 +358,11 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
     let classification = 'unknown';
     try { classification = draftClassifier({ toolName, toolInput: input }); } catch {}
     if (classification === 'approved_draft' && input.approval_record_json) return null;
-    if (refused) return { reasons, hard: true, message: mailMessage(reasons, true) };
-    if (classification !== 'non_wa_health') {
-      return {
-        reasons: [...reasons, 'unverified_non_wa_draft'],
-        hard: true,
-        message: 'Mail guardrail: hold this draft until Outlook verifies the exact message, recipients, topic and signed permission.',
-      };
-    }
+    return {
+      reasons: [...reasons, 'unverified_draft'],
+      hard: true,
+      message: 'Mail guardrail: hold this draft until Outlook verifies the exact message, recipients, topic and signed permission.',
+    };
   } else if (OUTLOOK_LOCAL_DIRECT_SEND.test(toolName) && !(input && typeof input === 'object' && input.dry_run === true)) {
     return {
       reasons: [...reasons, 'r52_direct_send_disabled'],
@@ -436,6 +387,12 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
             '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
+  }
+
+  // Generic approval cannot bind an opaque provider call to the saved draft.
+  if (reasons.some(r => / sends mail$|contains a mail send/.test(r)) &&
+      !(OUTLOOK_LOCAL_DIRECT_SEND.test(toolName) && input?.dry_run === true)) {
+    return { reasons, hard: true, message: 'Mail guardrail: save it as a draft. This route cannot verify one-use permission.' };
   }
 
   // G12 remains for calendar invitations only. Replies need exact permission.

@@ -830,7 +830,7 @@ test('Outlook draft classification is restricted to independently checked draft 
     assert.equal(value, req);
     return 'non_wa_health';
   } };
-  assert.equal(evaluateHardstops(req, opts).allowed, true);
+  assert.equal(evaluateHardstops(req, opts).allowed, false);
   for (const result of ['unknown', 'wa_health', undefined]) {
     assert.equal(evaluateHardstops(req, { draftClassifier: () => result }).code, 'WA_HEALTH_SEND_BLOCKED');
   }

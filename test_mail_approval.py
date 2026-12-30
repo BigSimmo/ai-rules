@@ -59,3 +59,11 @@ class TestMailApproval(unittest.TestCase):
             self.assertEqual(sum(pool.map(attempt, range(8))), 1)
         self.assertFalse(mail.verify_mail_approval(valid, "draft", self.digest))
         self.assertFalse(mail.verify_mail_approval(self.record(rec_id="again"), "draft", self.digest, consume=True))
+
+    def test_wa_requires_independent_routine_purpose_binding(self):
+        routine = self.record(extra={"question": "Send this exact routine email to WA Health? Policy and access requests are excluded."})
+        check = mail.verify_mail_approval
+        self.assertFalse(check(self.record(), "draft", self.digest, wa_recipient=True, consume=True))
+        self.assertFalse(check(routine, "draft", self.digest))
+        self.assertTrue(check(routine, "draft", self.digest, wa_recipient=True))
+        self.assertTrue(check(routine, "draft", self.digest, wa_recipient=True, consume=True))

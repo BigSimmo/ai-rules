@@ -37,6 +37,7 @@ LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
+ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
 
 # What counts as a yes. An allow-list. First, any negation ("don't", "other than", "only") refuses it. Then the ask's step and
 # target are taken out, never its free text (the agent wrote that), and EVERY word left must be on these lists.
@@ -640,9 +641,12 @@ def _exact_mail_preview(pending: Pending) -> bool:
     return (
         pending.step == "send-email"
         and pending.hard_line == "wa-health-send"
-        and pending.question == MAIL_QUESTION
         and bool(re.fullmatch(r"mail-[0-9a-f]{64}", pending.target))
-        and pending.action_digest == pending.target[5:]
+        and (
+            (pending.question == MAIL_QUESTION and pending.action_digest == pending.target[5:])
+            or (pending.question == ROUTINE_WA_MAIL_QUESTION
+                and pending.action_digest == "routine-wa-" + pending.target[5:])
+        )
     )
 
 
@@ -799,6 +803,14 @@ class DeliveryFailed(Exception):
 _DEFAULT_DECISION_LOG: Optional[ar.DecisionLog] = None
 
 
+def _logged_action(target, step):
+    # A hexadecimal fingerprint can contain long runs of digits. Use a reversible
+    # letters-only encoding for mail audit rows without changing signed scope.
+    if step == "send-email" and re.fullmatch(r"mail-[0-9a-f]{64}", target):
+        target = "mail-" + target[5:].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    return f"{target}:{step}"
+
+
 def _get_default_decision_log() -> Optional[ar.DecisionLog]:
     global _DEFAULT_DECISION_LOG
     try:
@@ -826,7 +838,7 @@ def _stored_approvals(store: RecordStore, signer) -> "list[tuple[dict[str, Any],
         return _genuine(rec, signer)
 
     return [({"request_id": rec.get("request_id"),
-              "action": f"{rec['scope']['targets'][0]}:{rec['scope']['steps'][0]}",
+              "action": _logged_action(rec['scope']['targets'][0], rec['scope']['steps'][0]),
               "decision": "yes", "decider": "josh", "channel": rec.get("channel"), "recorded_by": rec.get("taken_by"),
               "at": ar._t(rec["issued_at"], "issued_at")}, lambda rec=rec: genuine(rec)) for rec in store._all()]
 
@@ -893,7 +905,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="no",
             decider="josh" if owner_said_no else "system",
             channel=ev.channel if ev.channel in CHANNELS else "unknown",
@@ -913,7 +925,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             # Keep the original signed scope and provenance when logging redelivery.
             try:
                 fields = dict(request_id=existing.get("request_id") or "",
-                              action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
+                              action=_logged_action(existing['scope']['targets'][0], existing['scope']['steps'][0]),
                               channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
             except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
                 ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
@@ -943,7 +955,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="yes",
             decider="josh",
             channel=ev.channel,
