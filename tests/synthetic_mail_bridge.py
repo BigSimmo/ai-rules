@@ -23,8 +23,12 @@ def exercise(work, attached=False, work_sender=False):
         account = case.draft.SendUsingAccount
         account.SmtpAddress = account.DeliveryStore.DisplayName = 'sender@health.wa.gov.au'
     if attached:
+        import pythoncom
+        def missing_property(schema):
+            raise pythoncom.com_error(-2147221233, 'Missing property', None, None)
         payload = b'Tuesday 9am'
         file = SimpleNamespace(FileName='agenda.txt', Size=len(payload), Type=1,
+                               PropertyAccessor=SimpleNamespace(GetProperty=missing_property),
                                SaveAsFile=lambda path: Path(path).write_bytes(payload))
         case.draft.Attachments = SimpleNamespace(Count=1, Item=lambda _: file)
     assert isinstance(case.draft.Send,Mock)
