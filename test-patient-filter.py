@@ -147,15 +147,20 @@ def main() -> int:
     for _t in ('token=[REDACTED] ok', 'token=[REDACTED].'):
         check('core_bracket_placeholder_passes', pf.check_patient_data(_t, tier='store_send')['blocked'] is False, repr(_t))
     # A value under a secret-named key is still scanned raw, so a token, card or ID after a newline is caught.
-    for _o in ({'authorization': 'line1\nBearer ' + 'abcdefghijklmnopqr'}, {'pin': 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123'}, {'user_pin': 'card\n4111 1111 1111 1111'}):
+    for _o in ({'authorization': 'line1\nBearer ' + 'abcdefghijklmnopqr'}, {'pin': 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123'}):
         check('core_secret_key_raw_value_scanned', pf.check_object_patient_data(_o, tier='store_send')['blocked'] is True, repr(_o))
+    # A card number is Josh's own detail: noticed, never blocked (30 Dec 2026).
+    _card = pf.check_object_patient_data({'user_pin': 'card\n4111 1111 1111 1111'}, tier='store_send')
+    check('core_card_under_secret_key_is_a_notice', _card['blocked'] is False and 'card_number' in _card['notices'], repr(_card))
     # Python skips the same Unicode spaces as JS around ':' and '=' (parity).
     for _t in ('password: \u00a0' + 'hunter2xyz9', 'api_key=\u2009' + 'abcdefghij', '--token=\u00a0' + 'hunter2xyz9'):
         check('core_unicode_space_delim_blocks', pf.check_patient_data(_t, tier='store_send')['blocked'] is True, repr(_t))
     check('core_secret_long_key_blocks', pf.check_object_patient_data({'my_app_prod_db_admin_password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
     for _t, _r in (('Medicare 2950 12345 1', 'medicare_number'), ('TFN 123 456 782', 'tax_file_number'), ('Passport number PA1234567', 'passport_number'),
                    ('Card 4111 1111 1111 1111', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):
-        check(f'core_flags_{_r}', _r in pf.check_patient_data(_t, tier='store_send')['reasons'], _t)
+        # 30 Dec 2026: Josh's own numbers are noticed, never blocked.
+        _res = pf.check_patient_data(_t, tier='store_send')
+        check(f'core_notices_{_r}', _r in _res['notices'] and _res['blocked'] is False, _t)
     for _t in ('Clozapine titration: start 12.5 mg, check FBC weekly', 'IHI 8003 6012 3456 7890', 'Patient: Jane Citizen DOB: 14/05/1982 clozapine',
                'Commit d6628497 by Service Store Access App owner', 'patient: jane Garc\u00eda, see notes'):
         check(f'core_passes_{_t[:12]}', pf.check_patient_data(_t, tier='store_send')['blocked'] is False, _t)
@@ -179,7 +184,7 @@ def main() -> int:
     check('colab_allows_name_dob', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is None)
     check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
     check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
-    check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is not None)
+    check('colab_allows_card_notice_only', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is None)
     # Josh, 23 Dec 2026 ("Hold patient-named docs"): Colab holds a call only when it names a patient. All records made up.
     _colab_held = (
         ('colab_holds_patient_line_umrn', {'script': 'print("Patient: Jane Testcase  UMRN 0000000")'}),
@@ -224,10 +229,10 @@ def main() -> int:
         'mcp_notion_write_allows_identifier_alone',
         sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'IHI number: 8003 6012 3456 7890'})['decision'] != 'deny',
     )
-    # Josh, 19 Dec 2026 13:51 AWST: a Medicare number is one of the core filter's government ID numbers.
+    # 30 Dec 2026: a Medicare number with no name is noticed, not refused.
     check(
-        'mcp_notion_write_denies_medicare_number',
-        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] == 'deny',
+        'mcp_notion_write_allows_medicare_number_alone',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] != 'deny',
     )
     check(
         'mcp_github_write_blocks_phi',
@@ -772,10 +777,17 @@ class AdversarialInputTimingTests(unittest.TestCase):
             'tfn after spaces': ('TFN' + pad + '123 456 782', ('store_send',), True),
             'name before dob after a long capital run': (self._repeat("Ab'", 50_000) + ' Jane Citizen DOB 01/02/1980 A1234567', ('paperclip_write',), False),
         }
+        notice_only = {'bsb after spaces', 'bank number after label and spaces', 'tfn after spaces'}
         for label, (text, tiers, core_only) in cases.items():
             for tier in tiers:
                 with self.subTest(case=label, tier=tier):
-                    self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'])
+                    res = pf.check_patient_data(text, tier=tier)
+                    if label in notice_only:
+                        # Josh's own bank and tax numbers are noticed, never blocked (30 Dec 2026).
+                        self.assertFalse(res['blocked'])
+                        self.assertTrue(res['notices'])
+                    else:
+                        self.assertTrue(res['blocked'])
         # A harmless pad stays allowed.
         for tier in ('read', 'store_send', 'paperclip_write'):
             for text in (self._repeat('a-b-', 100_000), self._repeat('Ab Cd ', 100_000), 'UMRN' + ' ' * 100_000, 'DOB' + ' ' * 100_000):
@@ -953,15 +965,19 @@ class AdversarialInputTimingTests(unittest.TestCase):
             '{"medicare_batch":"2123456701"}',
             '{"clinical":"Medicare item 291 needs a GP referral"}',
         ]
+        # 30 Dec 2026: a tax file or Medicare number on its own is Josh's own detail, so it is noticed and passes.
         for text in must_block:
             for tier in ('paperclip_write', 'store_send'):
-                self.assertTrue(pf.check_patient_data(text, tier=tier)['blocked'], (tier, text))
-            self.assertNotRegex(pf.redact_patient_data(text, tier='paperclip_write')[0], r'\d{6,}', text)
+                res = pf.check_patient_data(text, tier=tier)
+                self.assertFalse(res['blocked'], (tier, text))
+                self.assertTrue(res['notices'], (tier, text))
+        self.assertTrue(pf.check_patient_data('Jane Citizen Medicare 2123 45670 1', tier='paperclip_write')['blocked'])
         for text in must_pass:
             self.assertFalse(pf.check_patient_data(text, tier='paperclip_write')['blocked'], text)
         for value in ({'tfn': '123456782'}, {'tfn': '\u00a0123456782'}, {'medicare': ['2123456701']}, {'taxFileNumber': 123456782}, {'medicare': '2123456701'},
                       {'medicareCardNumber': '2123456701'}, {'medicare-number': '2123456701'}, {'medicare number': '2123456701'}, {'a': [{'medicare_no': '2123 45670 1'}]}):
-            self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+            self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
+            self.assertTrue(pf.check_object_patient_data(value, tier='paperclip_write')['notices'], value)
         for value in ({'tfn': None}, {'tfn': 'redacted'}, {'id': 123456782}, {'medicareItem': '80010'}, {'item.medicare': 2123456701}, {'medicare': True}):
             self.assertFalse(pf.check_object_patient_data(value, tier='paperclip_write')['blocked'], value)
 
@@ -1035,8 +1051,8 @@ class AdversarialInputTimingTests(unittest.TestCase):
                     self.assertIn(kept, out)
                     self.assertNotRegex(out.lower(), "citizen|1234567")
         for tier in ("paperclip_write", "store_send"):
-            self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "[PATIENT_REDACTED] 5 mg")
-            self.assertEqual(pf.redact_patient_data("Medicare 2345678901/2", tier=tier)[0], "[PATIENT_REDACTED]")
+            # A Medicare number with no name is noticed, not masked (30 Dec 2026).
+            self.assertEqual(pf.redact_patient_data("Medicare 2345 67890 1 5 mg", tier=tier)[0], "Medicare 2345 67890 1 5 mg")
 
     def test_no_digit_of_the_number_shows_beside_a_dose(self):
         for text, want in [

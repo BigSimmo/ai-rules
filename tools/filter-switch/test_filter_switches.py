@@ -373,8 +373,10 @@ class PatientFilterSwitchTests(unittest.TestCase):
         self.assertTrue(res['blocked'], res)
         res = self.pf.check_object_patient_data({'a': self.SECRET}, tier='store_send', switch_state=(True, False))
         self.assertTrue(res['blocked'], res)
+        # A card number is Josh's own detail: noticed, never blocked (30 Dec 2026).
         res = self.pf.check_patient_data('Card 4111 1111 1111 1111', tier='store_send', switch_state=(False, False))
-        self.assertIn('card_number', res['reasons'])
+        self.assertIn('card_number', res['notices'])
+        self.assertFalse(res['blocked'])
 
 
 if __name__ == '__main__':
