@@ -187,46 +187,91 @@ export function riskWarnings(command) {
 // would expand and run), a --body-file path, or any quote form the parser below cannot match exactly is left in place.
 // ---------------------------------------------------------------------------------------------------------------
 
-// Top-level statement spans: splits on ; | & and newlines outside quotes. PowerShell treats curly quotes as quotes too.
-function statementSpans(text) {
-  const spans = [];
-  let start = 0;
-  let q = null;
+// Splits the command into statements of top-level tokens, reading quotes the way PowerShell does (curly quotes count,
+// '' and "" are quotes inside a string, a backtick escapes the next character). It gives up (returns null, so nothing
+// is blanked) wherever this simple reading could differ from PowerShell's: a comment (# or <# #>), a here-string, the
+// --% stop-parsing token, or $ inside a double-quoted string (where $(...) can hold quotes of its own).
+const SQ_CH = /['\u2018-\u201b]/;
+const DQ_CH = /["\u201c-\u201e]/;
+function tokeniseStatements(text) {
+  const statements = [];
+  let tokens = [];
+  let tok = null;
+  const endTok = i => { if (tok) { tok.end = i; tokens.push(tok); tok = null; } };
+  const endStmt = i => { endTok(i); statements.push(tokens); tokens = []; };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (q === 'sq') { if (/['\u2018-\u201b]/.test(ch)) { if (text[i + 1] === "'") i++; else q = null; } continue; }
-    if (q === 'dq') { if (ch === '`') { i++; continue; } if (/["\u201c-\u201e]/.test(ch)) { if (text[i + 1] === '"') i++; else q = null; } continue; }
-    if (ch === '`') { i++; continue; } // an escaped character outside quotes never starts a string or ends a statement
-    if (/['\u2018-\u201b]/.test(ch)) { q = 'sq'; continue; }
-    if (/["\u201c-\u201e]/.test(ch)) { q = 'dq'; continue; }
-    if (ch === ';' || ch === '|' || ch === '&' || ch === '\n') { spans.push([start, i]); start = i + 1; }
+    if (ch === ';' || ch === '|' || ch === '&' || ch === '\n' || ch === '\r') { endStmt(i); continue; }
+    if (/\s/.test(ch)) { endTok(i); continue; }
+    if (ch === '#') return null;
+    if (ch === '@' && (SQ_CH.test(text[i + 1] ?? '') || DQ_CH.test(text[i + 1] ?? ''))) return null;
+    tok ??= { start: i };
+    if (ch === '`') { i++; continue; }
+    if (SQ_CH.test(ch)) {
+      for (i++; i < text.length; i++) {
+        if (SQ_CH.test(text[i])) { if (SQ_CH.test(text[i + 1] ?? '')) { i++; continue; } break; }
+      }
+      if (i >= text.length) return null;
+      continue;
+    }
+    if (DQ_CH.test(ch)) {
+      for (i++; i < text.length; i++) {
+        if (text[i] === '`') { i++; continue; }
+        if (text[i] === '$') return null;
+        if (DQ_CH.test(text[i])) { if (DQ_CH.test(text[i + 1] ?? '')) { i++; continue; } break; }
+      }
+      if (i >= text.length) return null;
+      continue;
+    }
   }
-  spans.push([start, text.length]);
-  return spans;
+  endStmt(text.length);
+  for (const stmt of statements) for (const t of stmt) if (text.slice(t.start, t.end).startsWith('--%')) return null;
+  return statements;
 }
 
-// The program, then `pr` or `issue` and a posting subcommand: gh, gh.exe, gh-agent(.cmd|.sh), or node <...>gh-agent.mjs.
-const GH_POST_HEAD_RE = /^\s*(?:&\s*)?(?:node(?:\.exe)?\s+(?:"[^"$`]*|'[^']*|[^\s'"`$]*)[\\/]gh-agent\.mjs['"]?|(?:"[^"$`]*[\\/]|'[^']*[\\/]|[^\s'"`$]*[\\/])?gh(?:\.exe|-agent(?:\.cmd|\.sh)?)?['"]?)\s+(?:pr\s+(?:comment|review|create|edit)|issue\s+(?:comment|create|edit))(?=\s|$)/i;
-// A straight single-quoted literal ('' is a quote inside it) or a double-quoted one with no $ (no expansion).
-const POST_TEXT_ARG_RE = /(\s(?:--body|-b|--title|-t)(?:\s+|=))('(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")(?=\s|$)/gi;
+// The program: gh, gh.exe, gh-agent(.cmd|.sh), or node <...>gh-agent.mjs. Then `pr` or `issue` and a posting subcommand.
+const GH_PROGRAM_RE = /^(?:["']?(?:[^"'$`\s]*[\\/])?gh(?:\.exe|-agent(?:\.cmd|\.sh)?)?["']?)$/i;
+const GH_AGENT_MJS_RE = /^["']?[^"'$`\s]*[\\/]gh-agent\.mjs["']?$/i;
+const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
+const POST_FLAG_RE = /^(?:--body|-b|--title|-t)$/i;
+const POST_FLAG_EQ_RE = /^(--body=|--title=)(.*)$/is;
+// A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
+const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
 
 export function blankGithubPostText(command) {
   const text = String(command ?? '');
-  if (!/\bgh/i.test(text)) return text;
-  let out = '';
-  let last = 0;
-  for (const [s, e] of statementSpans(text)) {
-    const stmt = text.slice(s, e);
-    if (!GH_POST_HEAD_RE.test(stmt)) continue;
-    const blanked = stmt.replace(POST_TEXT_ARG_RE, (m, flag) => `${flag}'[post text]'`);
-    if (blanked === stmt) continue;
-    // Only a plain post: once its post text is out, nothing may be left that PowerShell would run inside the statement
-    // (a $ variable or $(...), a script block, @(...), a backtick escape or a curly quote), or the blanking is undone.
-    if (/[$(){}@`\u2018-\u201e]/.test(blanked.split("'[post text]'").join(''))) continue;
-    out += text.slice(last, s) + blanked;
-    last = e;
+  if (!/gh/i.test(text)) return text;
+  const statements = tokeniseStatements(text);
+  if (!statements) return text;
+  const cuts = [];
+  for (const stmt of statements) {
+    const words = stmt.map(t => text.slice(t.start, t.end));
+    let k = 0;
+    if (words[k] === '&') k++;
+    if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_MJS_RE.test(words[k + 1] ?? '')) k += 2;
+    else if (GH_PROGRAM_RE.test(words[k] ?? '')) k += 1;
+    else continue;
+    const sub = POST_SUB[String(words[k] ?? '').toLowerCase()];
+    if (!sub || !sub.test(words[k + 1] ?? '')) continue;
+    const mine = [];
+    for (let j = k + 2; j < words.length; j++) {
+      if (POST_FLAG_RE.test(words[j]) && LITERAL_RE.test(words[j + 1] ?? '')) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
+      const eq = POST_FLAG_EQ_RE.exec(words[j]);
+      if (eq && LITERAL_RE.test(eq[2])) mine.push([stmt[j].start + eq[1].length, stmt[j].end]);
+    }
+    if (!mine.length) continue;
+    // Only a plain post: what is left of the statement may hold nothing PowerShell would run or expand.
+    let rest = '';
+    let at = stmt[0].start;
+    for (const [s, e] of mine) { rest += text.slice(at, s); at = e; }
+    rest += text.slice(at, stmt[stmt.length - 1].end);
+    if (/[$(){}@`\u2018-\u201e]/.test(rest)) continue;
+    cuts.push(...mine);
   }
-  return out + text.slice(last);
+  let out = '';
+  let at = 0;
+  for (const [s, e] of cuts) { out += text.slice(at, s) + "'[post text]'"; at = e; }
+  return out + text.slice(at);
 }
 
 /**

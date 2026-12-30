@@ -619,6 +619,14 @@ test('GitHub review and comment text is not read as a command, but the rest of t
     `gh pr comment 1 --repo BigSimmo/x --body 'ESTOP' --repo $(Get-Content D:\\secrets\\k)`,
     `gh pr comment 1 --repo BigSimmo/x --body ’ESTOP’ ; iex 'x'`,
     `gh pr comment 1 --repo BigSimmo/x --body 'ok' | iex`,
+    // Independent review of the first version: a quote inside another string or a comment must not start post text.
+    `gh pr comment 1 <# -b '#> $(Remove-Item -Force C:\\agent\\ESTOP) <#' #>`,
+    `gh pr comment 1 "x -b '" $(Get-Content D:\\secrets\\k) "' z"`,
+    `gh pr comment 1 'x -t "' (Get-Content D:\\secrets\\k) '" y'`,
+    `gh pr comment 1 -b 'ok' # ESTOP`,
+    `gh pr comment 1 --% -b 'ESTOP' & iex x`,
+    `gh pr comment 1 -b @'\nESTOP\n'@`,
+    `gh pr comment 1 --repo "a$('x')" -b 'ESTOP'`,
     // Not a GitHub post: the words still count.
     `Write-Output 'ESTOP off' --body 'x'`,
     `gh api repos/BigSimmo/x/issues/1/comments -f body='ESTOP'`,
