@@ -1242,7 +1242,7 @@ try {
   // headless markers, and WA Health sends stay strictly denied.
   {
     const convId = '39d243bf-a7c8-4a3f-b1ff-2c549956f3d6';
-    const guiAppPayload = (cmd = 'gmail mutate send --to outsider@example.com --subject hi --body test', extra = {}) => ({
+    const guiAppPayload = (cmd = 'gcalendar mutate create --summary "Review" --attendee friend@example.com', extra = {}) => ({
       hookEventName: 'PreToolUse',
       conversationId: convId,
       rootConversationId: convId,
@@ -1307,7 +1307,7 @@ try {
       }), guiBaseEnv],
       ['plain synthetic payload without GUI attestation', {
         tool_name: 'run_command',
-        toolCall: { name: 'run_command', args: { CommandLine: 'gmail mutate send --to outsider@example.com --subject hi --body test' } },
+        toolCall: { name: 'run_command', args: { CommandLine: 'gcalendar mutate create --summary "Review" --attendee friend@example.com' } },
       }, guiBaseEnv],
       ['AGY_UNATTENDED=1', guiAppPayload(), { ...guiBaseEnv, AGY_UNATTENDED: '1' }],
       ['ANTIGRAVITY_HEADLESS_NO_ASK=1', guiAppPayload(), { ...guiBaseEnv, ANTIGRAVITY_HEADLESS_NO_ASK: '1' }],
