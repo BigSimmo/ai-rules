@@ -164,18 +164,18 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   }
 });
 
-test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rsvp, and asks on external sends/invites', () => {
+test('C5 CLI mail submissions require a guarded draft, preserve RSVP and invite rules', () => {
   const waSend = cliMailCalendarDecision('gmail mutate send --to doc@health.wa.gov.au --subject Hi --body Test', { canAsk: true });
   assert.equal(waSend?.decision, 'deny');
   assert.equal(waSend?.hard, true);
 
-  assert.equal(cliMailCalendarDecision('gmail mutate send-with-attachment --to bot@agentmail.to --file a.pdf', { canAsk: true }), null);
+  assert.equal(cliMailCalendarDecision('gmail mutate send-with-attachment --to bot@agentmail.to --file a.pdf', { canAsk: true })?.decision, 'deny');
   for (const addr of ['josh@stoicable.com', 'examinedlearning@gmail.com', 'joshsimpson@outlook.com.au', 'josh@psychexplained.com']) {
-    assert.equal(cliMailCalendarDecision(`gmail mutate send --to ${addr} --subject Hi --body Test`, { canAsk: true }), null, addr);
+    assert.equal(cliMailCalendarDecision(`gmail mutate send --to ${addr} --subject Hi --body Test`, { canAsk: true })?.decision, 'deny', addr);
   }
 
   const extAsk = cliMailCalendarDecision('gmail mutate send --to friend@example.com --subject Hi --body Test', { canAsk: true });
-  assert.equal(extAsk?.decision, 'ask');
+  assert.equal(extAsk?.decision, 'deny');
 
   // Sending mail to a person is outward and cannot be undone, so with no one to ask it stays denied.
   const extDeny = cliMailCalendarDecision('gmail mutate send --to friend@example.com --subject Hi --body Test', { canAsk: false });
@@ -200,7 +200,7 @@ test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rs
 
   const rAsk = runAdapter('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gmail mutate send --to external@example.com --body hi' } });
   assert.equal(rAsk.status, 0);
-  assert.equal(JSON.parse(rAsk.stdout).decision, 'ask');
+  assert.equal(JSON.parse(rAsk.stdout).decision, 'deny');
 });
 
 test('C3/H14 copilot host mode emits permissionDecision with exit 0 and passes HOST to assessBoundary', () => {
@@ -213,7 +213,7 @@ test('C3/H14 copilot host mode emits permissionDecision with exit 0 and passes H
   const askRes = runAdapter('copilot', { tool_name: 'Bash', tool_input: { command: 'gmail mutate send --to user@example.com --body hi' } });
   assert.equal(askRes.status, 0);
   const askBody = JSON.parse(askRes.stdout);
-  assert.equal(askBody.permissionDecision, 'ask');
+  assert.equal(askBody.permissionDecision, 'deny');
   assert.match(askBody.permissionDecisionReason, /Mail guardrail/i);
 
   const allowRes = runAdapter('copilot', { tool_name: 'Bash', tool_input: { command: 'git status' } });
@@ -538,9 +538,9 @@ test('batch 2 headless: non-vital asks allow with an alert, vital asks deny, com
   const wa = cliMailCalendarDecision('gmail mutate send --to doc@health.wa.gov.au --body hi', { canAsk: false });
   assert.equal(wa?.decision, 'deny');
   assert.equal(wa?.hard, true);
-  // A non-WA gmail CLI send to a person stays denied when nobody can be asked; with an asker it asks.
+  // Unsupported CLI sends are denied even on interactive hosts.
   assert.equal(cliMailCalendarDecision('gmail mutate send --to outsider@example.com --body hi', { canAsk: false })?.decision, 'deny');
-  assert.equal(cliMailCalendarDecision('gmail mutate send --to outsider@example.com --body hi', { canAsk: true })?.decision, 'ask');
+  assert.equal(cliMailCalendarDecision('gmail mutate send --to outsider@example.com --body hi', { canAsk: true })?.decision, 'deny');
   assert.equal(cliMailCalendarDecision('gmail mutate delete --id 1', { canAsk: false })?.decision, 'deny');
 });
 

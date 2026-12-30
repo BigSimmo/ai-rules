@@ -31,7 +31,7 @@
       ],
       "approved_by": "Josh (verbal WA Health permission + Josh standing approval)",
       "approved_date": "2026-12-16",
-      "notes": "Expanded 26 Nov 2026 to full private-chat display without artificial redaction walls; locked in 12 Dec 2026; updated 16 Dec 2026 for full WA Health organising autonomy (folder filing/moving, tags_only=false), unmasked authorised reads across all agents/private chats, universal subagent draft-only access (no sends, no mailbox rule mutations, no non-dry-run mail_inbox_sweep unless explicitly delegated), and automatic Supermemory suppression on mail-tool turns. 5 active mailboxes (Curtin retired 12 Dec 2026). Send stays strictly Draft-Only and hard-blocked."
+      "notes": "Email drafts require Josh to request or accept the specific draft, including for subagents. Background jobs never draft. Expanded 26 Nov 2026 to full private-chat display without artificial redaction walls; locked in 12 Dec 2026; updated 16 Dec 2026 for full WA Health organising autonomy (folder filing/moving, tags_only=false), unmasked authorised reads across all agents/private chats, universal subagent draft-only access (no sends, no mailbox rule mutations, no non-dry-run mail_inbox_sweep unless explicitly delegated), and automatic Supermemory suppression on mail-tool turns. 5 active mailboxes (Curtin retired 12 Dec 2026). Send stays strictly Draft-Only and hard-blocked."
     },
     {
       "id": "mail.wa_health.send",
@@ -69,7 +69,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-12-16",
-      "notes": "No casual Send button on draft cards; the former 2-step SHA-256 Telegram confirmation was retired 9 Dec 2026. Draft-first single in-chat send approval across all main interactive agents (save draft first, show recipient/subject/body once, then outlook_send_draft bound to draft SHA-256 after Josh's explicit confirmation; direct Gmail CLI sends also require interactive confirmation). Subagents are draft-only and cannot send. WA Health stays never-send (mail.wa_health.send); agentmail.to and permanent non-draft email delete are hard-blocked everywhere."
+      "notes": "No casual Send button on draft cards; the former 2-step SHA-256 Telegram confirmation was retired 9 Dec 2026. Draft-first single in-chat send approval across all main interactive agents (only with Josh’s specific drafting request, save draft first, show recipient/subject/body once, then outlook_send_draft bound to draft SHA-256 after Josh's explicit confirmation; direct Gmail CLI sends also require interactive confirmation). Subagents are draft-only and cannot send. WA Health stays never-send (mail.wa_health.send); agentmail.to and permanent non-draft email delete are hard-blocked everywhere."
     },
     {
       "id": "mail.wa_health_it_contact",

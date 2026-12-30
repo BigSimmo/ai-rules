@@ -10,7 +10,7 @@ metadata:
 
 # Browser policy for Hermes Cloud
 
-Always start at the first route that can do the job. Move down only on a failure listed below. No route here needs Josh's PC, except the Agents browser request below. Never use Josh's personal Chrome or Edge.
+Always start at the first route that can do the job. Move down only on a failure listed below. No route here needs Josh's PC, except the Agents browser request below. Cloud has no personal browser connection. Offer a PC handoff when needed. The PC agent needs Josh's explicit permission in its chat for this task and an approved integration (§5). Never transfer sessions or cookies.
 
 | Order | Route | Use it for |
 |---|---|---|

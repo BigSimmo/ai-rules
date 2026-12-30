@@ -73,12 +73,42 @@ _SHA256_HEX_RE = re.compile(r'^[0-9a-f]{64}$', re.IGNORECASE)
 
 BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').rstrip('/')
 
-ANTIGRAVITY_CONFIG_DIR = pathlib.Path(r'C:\Users\joshs\.gemini\config\supermemory')
-GROK_CONFIG_DIR = pathlib.Path(r'C:\Users\joshs\.grok\supermemory')
-CLAUDE_CREDENTIALS_FILE = pathlib.Path(r'C:\Users\joshs\.supermemory-claude\credentials.json')
-GROK_SESSIONS_ROOT = pathlib.Path(r'C:\Users\joshs\.grok\sessions')
-RUNTIME_DIR = r'C:\Users\joshs\LocalNotes\BasicMemory\curated-supermemory\runtime'
-SENSITIVE_PATTERNS_FILE = pathlib.Path(r'C:\Users\joshs\ai-rules\sensitive-patterns.json')
+def _user_path(win_path: str, *posix_parts: str, env_var: str | None = None) -> pathlib.Path:
+    override = os.environ.get(env_var, '').strip() if env_var else ''
+    if override:
+        return pathlib.Path(override)
+    if os.name == 'nt':
+        return pathlib.Path(win_path)
+    return pathlib.Path.home().joinpath(*posix_parts)
+
+
+ANTIGRAVITY_CONFIG_DIR = _user_path(
+    r'C:\Users\joshs\.gemini\config\supermemory',
+    '.gemini', 'config', 'supermemory',
+    env_var='ANTIGRAVITY_CONFIG_DIR',
+)
+GROK_CONFIG_DIR = _user_path(
+    r'C:\Users\joshs\.grok\supermemory',
+    '.grok', 'supermemory',
+    env_var='GROK_CONFIG_DIR',
+)
+CLAUDE_CREDENTIALS_FILE = _user_path(
+    r'C:\Users\joshs\.supermemory-claude\credentials.json',
+    '.supermemory-claude', 'credentials.json',
+)
+GROK_SESSIONS_ROOT = _user_path(
+    r'C:\Users\joshs\.grok\sessions',
+    '.grok', 'sessions',
+    env_var='GROK_SESSIONS_ROOT',
+)
+RUNTIME_DIR = str(_user_path(
+    r'C:\Users\joshs\LocalNotes\BasicMemory\curated-supermemory\runtime',
+    'LocalNotes', 'BasicMemory', 'curated-supermemory', 'runtime',
+))
+SENSITIVE_PATTERNS_FILE = _user_path(
+    r'C:\Users\joshs\ai-rules\sensitive-patterns.json',
+    'ai-rules', 'sensitive-patterns.json',
+)
 
 MIN_PROMPT_CHARS = 12
 MAX_QUERY_CHARS = 500
