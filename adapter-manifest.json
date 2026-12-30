@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "6d4237134ff2447151cb6c1cbc30dd4de0273a5664fddb30055952b1b9a8e2a2"
+      "sha256": "ce3f26f9b73eede7b4479e8ee7915d4f32a554419de93a9d5f538f2c37e6b957"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1507,15 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-30T12:28:44Z",
-    "reviewed": "Agents browser rule (PR 851), merged with main: personal-profile line now defers to main's per-task rule (\u00a75). Josh: Override and merge, 30 Dec 2026 20:27 AWST",
+    "utc": "2026-12-30T14:02:15Z",
+    "reviewed": "PR #942 Codex note: the Python hook still denies under HERMES_HEADLESS_NO_ASK=1. HOOKS.md digest only.",
     "recorded_changes": [
-      "source_master.sha256: 78e83858b66b -> 182907a1745a",
-      "source_master.detail_sha256: d2b282efa6a1 -> 7d7a37d15741",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 78e83858b66b -> 182907a1745a",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: d2b282efa6a1 -> 7d7a37d15741",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 7d23400e1a7c -> 16978219790a",
-      "public_projection.reviewed_private_sections: {'core': 'f5 -> {'core': 'f5"
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 07a6d2b8ca90 -> ce3f26f9b73e"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
