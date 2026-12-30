@@ -15,6 +15,9 @@ on:
       - scripts/check_shared_safety_vendor.test.mjs
       - patient-filter.mjs
       - .github/workflows/shared-safety-tests.yml
+concurrency:
+  group: shared-safety-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

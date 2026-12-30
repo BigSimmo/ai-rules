@@ -1,0 +1,84 @@
+"""Canonical tag mapping and dry-run hygiene never delete spaces."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from supermemory_container_tags import canonical_tag, classify  # noqa: E402
+
+SCRIPT = ROOT / "scripts" / "supermemory_space_hygiene.py"
+
+
+class TagMappingTests(unittest.TestCase):
+    def test_worktree_josa_space_maps_to_estate_ops(self):
+        info = classify("repo_josa_722_ai_rules__0123456789abcdef")
+        self.assertEqual(info["kind"], "ephemeral")
+        self.assertEqual(info["canonical"], "codex_continuity")
+
+    def test_scratch_and_probe_and_canary_are_ephemeral(self):
+        for tag in (
+            "repo_scratch__aaaaaaaaaaaaaaaa",
+            "repo_approval_probe__bbbbbbbbbbbbbbbb",
+            "josa885_canary",
+        ):
+            self.assertEqual(classify(tag)["kind"], "ephemeral", tag)
+
+    def test_isolated_projects_stay_separate(self):
+        self.assertEqual(canonical_tag("psychsift_engineering"), "psychsift_engineering")
+        self.assertEqual(canonical_tag("wardflow_design"), "wardflow_design")
+        self.assertEqual(canonical_tag("caring_contacts_engineering"), "caring_contacts_engineering")
+        self.assertEqual(
+            classify("repo_psychsift__cccccccccccccccc")["canonical"],
+            "psychsift_engineering",
+        )
+        self.assertEqual(
+            classify("repo_ward_flow__dddddddddddddddd")["canonical"],
+            "wardflow_design",
+        )
+        self.assertEqual(
+            classify("repo_caring_contacts__eeeeeeeeeeeeeeee")["canonical"],
+            "caring_contacts_engineering",
+        )
+
+    def test_ai_rules_generated_tag_drops_hash(self):
+        self.assertEqual(canonical_tag("repo_ai_rules__ffffffffffffffff"), "repo_ai_rules")
+
+
+class DryRunTests(unittest.TestCase):
+    def test_dry_run_lists_candidates_and_refuses_delete(self):
+        inventory = [
+            {"tag": "josh_preferences", "documentCount": 2, "extractedMemories": 2},
+            {"tag": "repo_josa_722_tmp__0123456789abcdef", "documentCount": 1, "extractedMemories": 0},
+            {"tag": "psychsift_engineering", "documentCount": 4, "extractedMemories": 3},
+        ]
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "spaces.json"
+            path.write_text(json.dumps(inventory), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT), "--inventory", str(path)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertTrue(payload["dry_run"])
+            self.assertFalse(payload["deletes_performed"])
+            self.assertEqual(len(payload["prune_candidates_awaiting_josh"]), 1)
+            self.assertEqual(len(payload["documents_with_zero_extracted_memories"]), 1)
+        refused = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--inventory", str(SCRIPT), "--delete"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("Refusing to delete", refused.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

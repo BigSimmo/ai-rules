@@ -7,6 +7,7 @@ Added 19 Dec 2026 (josh: "ensure the system is working and setup correctly that 
 | Job | Where | What it proves |
 |---|---|---|
 | `.github/workflows/cloud-rules-freshness.yml` | GitHub Actions: every push to `main`, daily 03:17 UTC, manual | Generated mirrors equal `global-rules.md`; ledgers and indexes are current; publishes the `cloud-rules/manifest` commit status |
+| `.github/workflows/cloud-rules-pr.yml` | GitHub Actions: every pull request to `main` | Same mirror, hash and ledger checks, so a source change cannot merge while generated files lag |
 | `scripts/cloud-rules-pull.sh` | Each Linux cloud host, on a timer | The host holds the verified tip of `main`, with a receipt |
 | `daily-rules-check.ps1` | PC (unchanged) | PC-installed copies match |
 
@@ -23,7 +24,7 @@ Then `test-cloud-rules-pull.py`, `test-public-rules.py` and `test-freshness-path
 
 ### Fixing a red run
 
-A mirror differs: do not hand-edit it. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo.
+A mirror differs: do not hand-edit it. In the same pull request, run `python scripts/regenerate-rule-mirrors.py`. After the wording change is reviewed, run `python refresh-manifest.py --write --private-change-reviewed --public-reviewed --path global-rules.md --path core.md --path working-rules.md --reviewed "<who reviewed what>"`, then `python generate-public-rules.py`, and commit both. Downstream project copies (`AGENTS.md`, `docs/agents/shared-context-and-memory.md` in PsychSift, Ward-Flow, Caring-contacts, Communication) then need `sync.sh --repos` and a PR in each repo. The pull-request check fails until those generated files and recorded hashes match.
 
 Why this was red on the PC from 11 Dec: the generator refuses to run when a reviewed core/detail/public hash in `adapter-manifest.json` is stale, and nothing but the PC's daily check noticed. Many rule PRs merged without the refresh, so the check reported `matches_source_section` false for the public mirror and the repo copies derived from it every day.
 
