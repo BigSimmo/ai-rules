@@ -581,8 +581,10 @@ function holdReason(command) {
   return hit ? hit[1] : irreversibleReason(s);
 }
 // <<< shared hold rules
+// Josh, 31 Dec 2026: "I approve the PC admin helper also holding protected commands when they're written in quotes." The same
+// rules, read again with quotes and escape marks taken out, so "netsh" advfirewall or tail`scale down is held like the plain form.
 export function autoHoldReason(command) {
-  return holdReason(command);
+  return holdReason(command) || holdReason(unquoted(String(command ?? '')));
 }
 function ownerWordsProblem(command) {
   const why = irreversibleReason(command);
