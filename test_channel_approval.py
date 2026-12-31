@@ -687,7 +687,7 @@ class Phase2(unittest.TestCase):
         listed = pend(request_id="t2", target="BigSimmo/ai-rules#12, BigSimmo/ai-rules#13", step="merge", question="Merge it?")
         for i, (p, text, reply, count, code) in enumerate((
                 (both, "yes, just PR 13", "t1", 1, "names-only-part"), (both, "yes, PR 13", "t1", 1, "names-only-part"),
-                (both, "yes, merge PR 13", "", 1, "names-only-part"), (listed, "yes, just PR 13", "", 2, "ambiguous-pending"),
+                (both, "yes, merge PR 13", "", 1, "not-linked-to-request"), (listed, "yes, just PR 13", "", 2, "not-linked-to-request"),
                 (listed, "yes, merge PR 13", "", 2, None), (listed, "merge PR 13 when green", "t2", 1, None),
                 (listed, "yes, just PR 13 once checks pass", "t2", 1, None), (listed, "yes merge PR 13 as soon as it's green", "t2", 1, None))):
             with self.assertRaises(ca.Declined, msg=text) as cx:
@@ -696,7 +696,7 @@ class Phase2(unittest.TestCase):
                 self.assertEqual(cx.exception.code, code, text)
         one = self.take(ev(message_id="tr", text="yes, just agent-estate#13", reply_to="t1"), both)
         self.assertEqual(one["scope"]["targets"], ["BigSimmo/agent-estate#13"])
-        e = ev(message_id="tu", text="yes, just PR 13")   # one ask waiting: no Reply needed
+        e = ev(message_id="tu", text="yes, just PR 13", reply_to="t2")   # a merge needs his Reply on Telegram
         rec = self.take(e, listed)
         self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#13"])
         self.assertEqual(self.take(e, listed, pending_count=2), rec)   # delivered again after another ask arrived
