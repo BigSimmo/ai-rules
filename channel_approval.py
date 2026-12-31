@@ -300,7 +300,7 @@ DAY_COMMAND_RE = re.compile(
     r"Run this admin command on the PC\?\n(?:Asked by [A-Za-z0-9 _.-]{1,60}\n)?"
     r"(?:(?:Start|Restart|Get)-Service(?: -Name)?|(?:sc|net)\.exe start) ([A-Za-z][A-Za-z0-9_-]{0,60}|\"[A-Za-z][A-Za-z0-9_ -]{0,60}\"|'[A-Za-z][A-Za-z0-9_ -]{0,60}')(?: -ErrorAction Stop)?"
     r"\nTo approve: swipe left on this message to reply, then type yes\.")
-GUARD_NAME_RE = re.compile(r"guard|bitlocker|bde|vss|backup|recover|disk|boot|crypt|tpm")
+GUARD_NAME_RE = re.compile(r"guard|bitlocker|bde|vss|backup|recover|disk|boot|crypt|tpm|(?<!s)kill|fence|pii|defen|vds|wbengine|firewall|mpssvc|sense|antivirus|detector")
 
 
 def _admin_step(pending: Pending) -> bool:
@@ -792,10 +792,20 @@ PLAIN_ASK_WORDS = frozenset("shall should can i ok to the this it now please pr 
 # What he keeps for his own words, when the agent didn't mark it.
 KEPT_RE = re.compile(r"\b(?:prun|discard|format|remov|disabl|halt|trash|overwrit|truncat|clear|reset|expir|rent\b|paid\b|pro\b|tier\b|subscri|dos(?:e|es|ing|age)\b|insulin|lithium|medic|drug|prescri|chart\b|snapshot|bitlocker|tpm\b|crypt|disk|partition|boot)")
 
+KEPT_NAMES_RE = re.compile(r"librar|corpus|\brag\b|knowledge ?base|flowchart|guideline|\bocr\b"  # his library, medicines, safety systems
+    r"|haloperidol|valpro|epilim|lamotrigine|sertraline|agomelatine|bupropion|moclobemide|phenelzine|tranylcypromine|naltrexone|naloxone|methadone|buprenorphine|ketamine|methylphenidate|am(?:f|ph)etamine|modafinil|guanfacine|clonidine|benz?a?tropine"
+    r"|zopiclone|zolpidem|melatonin|promethazine|topiramate|gabapentin|pregabalin|acamprosate|disulfiram|thyroxine|donepezil|memantine|galantamine|rivastigmine|amisulpride|prazosin|morphine|codeine|oxycodone|fentanyl|paracetamol|ibuprofen|aspirin|warfarin|metformin"
+    r"|clozaril|clopine|acuphase|abilify|invega|seroquel|(?:apine|epine|epin|idone|prazine|azepam|zolam|oxetine|faxine|oxamine|citalopram|triptyline|ipramine|dosulepin|promazine|penthixol|pentixol|olol|sartan|statin|cillin|mycin|floxacin|prazole|oxaban|[a-z]{2}pril)\b"
+    r"|(?<!s)kill|fence|\bpii|defen[cd]|firewall|antivirus|watchdog|dead ?man|sandbox|notary")
+# On Telegram only these can go without Reply: a list of words to refuse always misses a name, and Josh's rule is "Any approval that
+# names a medicine, my clinical library or a safety system must always need Reply" (1 Jan 2027 01:24 AWST). The phone service holds
+# the same list (edge-platform notary/wrangler.jsonc). Never add a repository with clinical content, guards or shared rules.
+PLAIN_PR_RE = re.compile(r"(?:bigsimmo/)?(?:yarn|system-ledger|openclaw-pc-integrations)#[1-9][0-9]{0,5}", re.I | re.A)
+
 
 def _kept(pending: Pending) -> bool:
     whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
-    return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole))
+    return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole) or KEPT_NAMES_RE.search(whole))
 
 
 def _needs_reply(pending: Pending) -> bool:
@@ -1010,7 +1020,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     # Other chats don't say what he replied to, so there a bare yes reaches only the same few plain asks; for the rest he types
     # what it is ("yes, update it"). Hard lines and commands have their own words. "Yes to all recommendations" says what it is.
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
-    needs = _needs_reply(pending)
+    needs = _needs_reply(pending) or ev.channel == "telegram" and not PLAIN_PR_RE.fullmatch(pending.target)
     linked = direct or (pending_count == 1 and not elsewhere and (not needs or ev.channel != "telegram" and (
         bool(hard) or fixed or pending.step == "send-email" or not _kept(pending) and "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
     if ev.channel == "telegram" and not direct and not hard and needs and not no:

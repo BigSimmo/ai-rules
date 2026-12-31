@@ -29,8 +29,16 @@ def ev(**kw):
     return ca.ChannelEvent(**base)
 
 
+REAL_PLAIN_PR_RE = ca.PLAIN_PR_RE
+# Every made-up target counts as listed here, so the word lists behind the list of targets are still tested.
+ANY_TARGET_RE = ca.re.compile(r"(?s).*")
+
+
 class Phase2(unittest.TestCase):
     def setUp(self):
+        listed = unittest.mock.patch.object(ca, "PLAIN_PR_RE", ANY_TARGET_RE)
+        listed.start()
+        self.addCleanup(listed.stop)
         self.k = Ed25519PrivateKey.generate()
         self.pub = {"k1": self.k.public_key()}
         d = tempfile.mkdtemp()
@@ -777,6 +785,30 @@ class Phase2(unittest.TestCase):
                     dict(plain, target="web-\u0430pi")):
             self.assertEqual(self.everyday("yes", ask, reply_to=None), "no", ask)
             self.assertTrue(ca._needs_reply(pend(**ask)), ask)
+
+    def test_on_telegram_only_listed_pull_requests_go_without_reply(self):
+        """Josh, 1 Jan 2027 01:24 AWST: "Any approval that names a medicine, my clinical library or a safety system must always need Reply." """
+        with unittest.mock.patch.object(ca, "PLAIN_PR_RE", REAL_PLAIN_PR_RE):
+            for target in ("yarn#12", "BigSimmo/Yarn#12", "system-ledger#3", "openclaw-pc-integrations#7"):
+                ask = dict(target=target, step="merge", question=f"Merge {target}?")
+                self.assertEqual(self.everyday("yes", ask, reply_to=""), "low", target)
+            for target in ("test-service-x", "yarn", "yarn#", "yarn#0", "yarn#12 and hub", "yarn#12\n", "my-yarn#12", "other/yarn#12", "yarn#\u0661", "ai-rules#12",
+                           "psychsift#12", "edge-platform#12", "mcp-servers#12", "medications#12", "haloperidol-page", "clinical-library", "kill-switch", "pr-12"):
+                ask = dict(target=target, step="merge", question="Merge it?")
+                self.assertEqual(self.everyday("yes", ask, reply_to=""), "no", target)
+                self.assertEqual(self.everyday(f"yes, merge {target}", ask, reply_to=""), "no", target)
+            self.assertEqual(self.everyday("yes", dict(target="docs-page", step="restart", question="Restart docs-page?")), "low")   # with Reply
+
+    def test_a_bare_yes_never_covers_a_medicine_the_library_or_a_safety_system(self):
+        here = dict(channel="claude-chat", chat_id="c1")
+        host = dict(here, host_verified_owner=True, reply_to="", source_url=LINK)
+        for target in ("haloperidol-page", "clozapine-table", "olanzapine", "risperidone", "diazepam", "valproate", "sertraline", "clinical-library", "corpus-index",
+                       "guideline-pages", "kill-switch", "fence", "firewall", "watchdog"):
+            ask = dict(target=target, step="restart", question=f"Restart {target}?")
+            self.assertEqual(self.everyday("yes", ask, reply_to=""), "no", target)
+            self.assertEqual(self.everyday("yes", dict(ask, **here), **host), "no", target)
+        for target in ("skills-page", "report-page"):
+            self.assertEqual(self.everyday("yes", dict(target=target, step="restart", question=f"Restart {target}?", **here), **host), "low", target)
 
     def test_only_a_few_plain_steps_need_no_reply_and_kept_things_must_be_named(self):
         for target, step, question in (("docling-worker", "restart", "Restart the docling worker on the VM?"),
