@@ -1112,7 +1112,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         try:
             return check_event(ev, p, **rules), p
         except Declined as exc:
-            part = part_he_named(ev, p) if exc.code == "not-affirmative" else None
+            part = part_he_named(ev, p) if exc.code in ("not-affirmative", "names-only-part") else None
             if part is None:
                 raise
             try:
