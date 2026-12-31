@@ -24,7 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, heldApprovalRoute, isAgentEnv, listPending, readAdminKey,
-  flushAudit, readRequestFile, requestState, runApproved } from './admin-core.mjs';
+  flushAudit, readRequestFile, requestState, runApproved, runSummary } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
@@ -103,7 +103,7 @@ switch (cmd) {
     const problem = elevatedStartupProblem();
     if (problem) { print(`REFUSED: ${problem}`); process.exit(2); }
     const results = runApproved({ key: readAdminKey(), exec: psExec });
-    print(results.map(r => ({ id: r.id, ran: r.ran, code: r.code, reason: r.reason })));
+    print(runSummary(results));
     await flushAudit(); // after the commands have run: waits at most ~3 s for the audit post, never fails the run
     break;
   }

@@ -718,12 +718,15 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const result = { id, ran, code: r.code, ...(ran ? {} : { reason: 'the command could not be launched' }), ...(ran && r.outcome ? { outcome: r.outcome } : {}),
       stdout: String(r.stdout ?? '').slice(0, 20_000), stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
-    log(d, { event: ran ? 'run' : 'launch_failed', id, code: r.code, sha256: req.sha256 });
-    audit(d, env, req, approval, !ran ? 'refused' : r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
+    log(d, { event: ran ? 'run' : 'launch_failed', id, code: r.code, ...(ran && r.outcome ? { outcome: r.outcome } : {}), sha256: req.sha256 });
+    audit(d, env, req, approval, !ran ? 'refused' : r.outcome === 'unknown' ? 'ran:unknown' : r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
     out.push(result);
   }
   return out;
 }
+
+/** What the elevated run prints for each command; an outcome nobody saw keeps its marker. */
+export const runSummary = results => results.map(r => ({ id: r.id, ran: r.ran, code: r.code, reason: r.reason, outcome: r.outcome }));
 
 export function readResult(id, env = process.env) {
   if (!ID_RE.test(String(id))) return null;

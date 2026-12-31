@@ -441,7 +441,10 @@ t('status keeps waiting, approved, claimed, ran, not launched and unknown apart,
   m.runApproved({ ...opts, exec: () => ({ code: -1, launched: false, stderr: 'ENOENT' }) });
   assert.equal(state(r).state, 'refused'); assert.match(state(r).result.reason, /could not be launched/);
   r = ready();
-  m.runApproved({ ...opts, exec: () => { throw new Error('lost'); } });
+  const lost = m.runApproved({ ...opts, exec: () => { throw new Error('lost'); } });
+  assert.equal(m.runSummary(lost)[0].outcome, 'unknown', 'the printed summary keeps the marker');
+  const trail = readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'audit', 'admin-audit.jsonl'), 'utf8').trim().split('\n');
+  assert.equal(JSON.parse(trail.at(-1)).outcome, 'ran-unknown', 'the audit record keeps it too');
   assert.match(state(r).state, /^outcome unknown/);
   r = ready();
   let looks = 0; const t0 = Date.now();
