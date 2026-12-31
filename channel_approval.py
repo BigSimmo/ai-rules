@@ -254,7 +254,10 @@ def message_link(ev: ChannelEvent) -> str:
     with the agent whose chat it was. "" when the host gave nothing usable."""
     if ev.channel == "telegram":
         return f"telegram:{ev.message_id}" if re.fullmatch(r"[1-9]\d{0,18}", ev.message_id) else ""
-    return ev.source_url if isinstance(ev.source_url, str) and MESSAGE_LINK_RE.fullmatch(ev.source_url) else ""
+    url = ev.source_url if isinstance(ev.source_url, str) and MESSAGE_LINK_RE.fullmatch(ev.source_url) else ""
+    if url.startswith("https://claude.ai/code/project/") and url.rsplit("#", 1)[1].rsplit("/", 1)[-1] != ev.message_id:
+        return ""   # the link of some other message, or no id to compare it with
+    return url
 
 
 def written_yes(ev: ChannelEvent, pending: Pending) -> bool:
@@ -982,9 +985,10 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.edited
             and exc.code in ("not-affirmative", "wrong-chat")   # a "no" needs no link
             and really_says_no(ev.text, pending.target, pending.step)
-            # A "no" typed in another chat is about this ask only if it names it.
+            # A "no" typed in another chat is about this ask only if it names it and no other ask is waiting. Otherwise the row
+            # says "system": refused, and not claimed as his answer to this one.
             and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id)
-                 or (len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
+                 or (pending_count == 1 and len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
         )
         _log_decision(
             decision_log,

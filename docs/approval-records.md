@@ -54,7 +54,7 @@ returns the same record) to the store and each sink (Paperclip, hub), with `word
 
 **24 hours, any of his chats** (Josh, 31 Dec 2026, 20:23 AWST). A typed yes lasts 24 hours from when he sent it, once it is
 recorded with a link to his message: `ChannelEvent.source_url`, kept as `msg_url`. In a claude.ai project that
-must be the message's own link. Other claude.ai and chatgpt.com chats give a message no address, so there it is the chat's. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
+must be the message's own link, with the same message id as the record. Other claude.ai and chatgpt.com chats give a message no address, so there it is the chat's. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
 agent that took it (`taken_by`). It may come in a different private chat of his from the one the question was asked in, but
 then it must also name the step and the whole target exactly as written: `demo-api` is not `demo_api`; a PR needs its repo,
 and its owner unless that is BigSimmo. If the ask is tied to one exact version (`action_digest`), it must be the only ask
