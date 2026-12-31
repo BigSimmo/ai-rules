@@ -343,16 +343,16 @@ test('plain worktree removal lets tool leftovers go, names what blocks it, and k
   const dir = fresh('remove-leftovers');
   const worktree = `${root}/leftovers-wt`;
   git(dir, 'worktree', 'add', '-q', '-b', 'leftovers-branch', worktree);
-  writeFileSync(`${worktree}/.gitignore`, 'next-env.d.ts\n.eslintcache\n.DS_Store\n*.log\ntest-results/\nplaywright-report/\ncoverage/\n.env*\nnotes.txt\nprivate/\n');
+  writeFileSync(`${worktree}/.gitignore`, 'next-env.d.ts\n.eslintcache\n.DS_Store\n.rules-sync-lock\n*.pyc\n.hypothesis/\n.parcel-cache/\n*.log\ntest-results/\nplaywright-report/\ncoverage/\n.env*\nnotes.txt\nprivate/\n');
   git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore leftovers');
   const put = (rel, body = 'x') => { mkdirSync(path.dirname(`${worktree}/${rel}`), { recursive: true }); writeFileSync(`${worktree}/${rel}`, body); };
   put('apps/web/page.ts'); git(worktree, 'add', 'apps'); git(worktree, 'commit', '-qm', 'app');
   const command = `git -C "${dir}" worktree remove "${worktree}"`;
-  for (const rel of ['next-env.d.ts', '.eslintcache', '.DS_Store', 'dev-server.log', 'apps/web/next-env.d.ts', 'test-results/a/error-context.md', 'playwright-report/data/trace.zip', 'coverage/index.html']) {
+  for (const rel of ['next-env.d.ts', '.eslintcache', '.DS_Store', 'dev-server.log', 'apps/web/next-env.d.ts', 'test-results/a/error-context.md', 'playwright-report/data/trace.zip', 'coverage/index.html', '.rules-sync-lock', 'tool.pyc', 'apps/web/tool.pyc', '.hypothesis/examples/1', '.parcel-cache/data.mdb']) {
     put(rel);
     assert.equal(decide(command, dir), null, rel);
   }
-  for (const rel of ['.env', '.env.local', '.env.log', 'notes.txt', 'private/coverage/a.md', 'test-results/.env', 'coverage/deep/.env.local']) {
+  for (const rel of ['.env', '.env.local', '.env.log', 'notes.txt', 'private/coverage/a.md', 'test-results/.env', 'coverage/deep/.env.local', '.hypothesis/.env', '.env.pyc']) {
     put(rel);
     const reason = String(decide(command, dir));
     assert.match(reason, /ignored/, rel);
@@ -370,7 +370,8 @@ test('plain worktree removal lets tool leftovers go, names what blocks it, and k
   assert.match(String(decide(`rm -rf "${worktree}"`, dir)), /BLOCKED/);
 });
 
-test('a quoted # or > is part of the path and never hides --force (review of 1908e9a4)', () => {
+// Windows does not allow > in a folder name.
+test('a quoted # or > is part of the path and never hides --force (review of 1908e9a4)', { skip: process.platform === 'win32' }, () => {
   const dir = fresh('remove-quoted-marks');
   for (const name of ['#h', 'a>b', '>']) git(dir, 'worktree', 'add', '-q', '-b', `marks-${name === '#h' ? 1 : name === '>' ? 3 : 2}`, `${dir}/${name}`);
   for (const name of ['#h', 'a>b', '>']) {

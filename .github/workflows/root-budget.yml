@@ -150,6 +150,7 @@ jobs:
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-mail-guard.mjs
+          node --test test-memory-guard-slugs.mjs
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
           node scripts/admin-broker/test-owner-record.mjs

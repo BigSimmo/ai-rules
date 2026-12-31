@@ -209,8 +209,8 @@ const ALWAYS_REBUILT = new Set(['node_modules', '.next', '.turbo', '.cache', '__
 const REBUILT_FILE = /^[^/]+\.tsbuildinfo$/;
 // Plain `git worktree remove` only: leftovers a build, lint or test run writes again. A forced or whole-folder removal
 // still needs these cleared, because the save it relies on does not hold them.
-const PLAIN_LEFTOVER_FILE = /^(?:next-env\.d\.ts|\.eslintcache|\.DS_Store|\.coverage|.+\.log)$/;
-const PLAIN_LEFTOVER_FOLDERS = new Set(['test-results', 'playwright-report', 'blob-report', '.playwright-mcp', 'coverage']);
+const PLAIN_LEFTOVER_FILE = /^(?:next-env\.d\.ts|\.(?:eslint|stylelint|prettier)cache|\.DS_Store|Thumbs\.db|desktop\.ini|\.coverage|\.rules-sync-lock|\.rule-ledger\.jsonl\.lock|.+\.(?:log|py[co]))$/;
+const PLAIN_LEFTOVER_FOLDERS = new Set(['test-results', 'playwright-report', 'blob-report', '.playwright-mcp', 'coverage', '.nyc_output', '.parcel-cache', '.vite', '.swc', '.hypothesis', '.nox', '.eggs']);
 const PLAIN_LEFTOVER_PATH = /(?:^|\/)supabase\/\.temp$/;
 // Written again by every verify:ci run. Anything else in .local is hand-made or unknown.
 const CI_STAMP = '.local/verify-ci-stamp.json';
