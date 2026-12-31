@@ -27,7 +27,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -576,8 +576,7 @@ function dropCards(match, env) {
 }
 // Drops every yes to this command, also on a card that another run is holding in memory: the time is kept beside the cards.
 function dropCommand(sha256, { env, now }) {
-  noteNo(sha256, { env, now });
-  dropCards(c => fullHash(c.command) === sha256, env);
+  try { noteNo(sha256, { env, now }); } finally { dropCards(c => fullHash(c.command) === sha256, env); }
 }
 
 // A no, or the shell being switched off, outlives the card: it is kept beside the cards and read right before a command runs,
@@ -585,7 +584,13 @@ function dropCommand(sha256, { env, now }) {
 function noteNo(id, { env, now }) {
   const dir = paths(env).refused;
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, at: now, expires: now + APPROVAL_TIMEOUT_MS }));
+  const file = path.join(dir, `${id}.json`);
+  let at = now;   // the later time wins, so a slow call can't move a note back
+  try { const old = JSON.parse(readFileSync(file, 'utf8')).at; if (Number.isFinite(old) && old > at) at = old; } catch {}
+  // Written whole or not at all: half a note could not be read.
+  const part = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.part`;
+  writeFileSync(part, JSON.stringify({ id, at, expires: at + APPROVAL_TIMEOUT_MS }));
+  renameSync(part, file);
 }
 /** Why a yes to this card can no longer be used, or null. */
 function takenBack(request, { env, now, ignoreNo = false }) {
@@ -676,7 +681,8 @@ export function recordDecision({ id, code, by, words, chat, saidAt }, { env = pr
   if (!Number.isFinite(said) || said < req.created || said > req.expires || said > now) return { ok: false, reason: 'Josh answered outside this card\'s 24 hours' };
   if (!safeEqualHex(code, req.code)) return { ok: false, reason: 'code does not match' };
   ensureDirs(p);
-  if (decision === 'decline') noteNo(id, { env, now });
+  let noteFailed = false;   // the no is still recorded on the card below
+  if (decision === 'decline') { try { noteNo(id, { env, now }); } catch { noteFailed = true; } }
   else if (takenBack(req, { env, now })) return { ok: false, reason: 'this request already has an answer' };
   const record = { id, code, decision, by: relayAgentId(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now, expires: req.expires };
   try {
@@ -685,6 +691,7 @@ export function recordDecision({ id, code, by, words, chat, saidAt }, { env = pr
   } catch {
     return { ok: false, reason: 'this request already has an answer' };
   }
+  if (noteFailed) return { ok: false, reason: 'the no is on the card, but it could not be saved for a command already on its way; switch the PC shell off if it must not run' };
   return { ok: true, reason: decision };
 }
 
@@ -834,7 +841,10 @@ export function sweep({ env = process.env, now = Date.now() } = {}) {
         const j = JSON.parse(readFileSync(f, 'utf8'));
         const t = j.expires ?? j.at ?? 0;
         if (now - t > (dir === p.used ? 86_400_000 : 60_000)) rmSync(f, { force: true });
-      } catch { rmSync(f, { force: true }); }
+      } catch {
+        // An unreadable no still counts as a no, so it stays for a day.
+        try { if (dir !== p.refused || now - statSync(f).mtimeMs > 86_400_000) rmSync(f, { force: true }); } catch {}
+      }
     }
   }
 }

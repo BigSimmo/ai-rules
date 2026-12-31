@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, releaseRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason, setShellOff, APPROVAL_TIMEOUT_MS, HOLD_MS,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, releaseRun, sweep, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason, setShellOff, APPROVAL_TIMEOUT_MS, HOLD_MS,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -682,6 +682,7 @@ function dayLong(f) {
   const s = { t: Date.now() - 48 * HOUR, ran: 0, cards: [] };
   const files = dir => { const d = join(f.env.PC_SHELL_GATE_DIR, dir); return existsSync(d) ? readdirSync(d) : []; };
   s.files = files;
+  s.env = f.env;
   s.send = (command = 'Restart-Service made-up', more = {}) => handleRequest(command, {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 1, holdMs: 0, clock: () => s.t, cwd: 'C:\\made-up',
     notify: async req => { s.cards.push(req); }, run: async () => { s.ran++; return { code: 0, output: 'ok', ms: 1, timedOut: false }; }, ...more });
@@ -901,4 +902,29 @@ test('a yes dropped while its card is put aside behind another command does not 
     assert.equal((await s.send(text)).exit, 0, 'a new yes to a new card works');
     assert.equal(s.ran, 1);
   }
+});
+
+test('a damaged no still counts, and a note that cannot be written still drops the card', async () => {
+  const f = fixture();
+  const s = dayLong(f);
+  s.t = Date.now();
+  await s.send();
+  s.say('no');
+  const refused = join(f.env.PC_SHELL_GATE_DIR, 'refused');
+  const note = join(refused, `${s.cards[0].id}.json`);
+  writeFileSync(note, '{"id"');
+  sweep({ env: f.env, now: s.t });
+  assert.equal(existsSync(note), true, 'an unreadable no is kept');
+  sweep({ env: f.env, now: s.t + 25 * HOUR });
+  assert.equal(existsSync(note), false, 'for a day');
+
+  const g = dayLong(fixture());
+  await g.send();
+  g.say('yes');
+  writeFileSync(join(gateDir(g.env), 'refused'), 'in the way');
+  assert.match(g.say('no').reason, /the no is on the card/);
+  assert.equal(JSON.parse(readFileSync(join(gateDir(g.env), 'decisions', `${g.cards[0].id}.json`), 'utf8')).decision, 'decline');
+  assert.equal((await g.send(undefined, { guard: () => 'made-up refusal' })).exit, EXIT.refused);
+  assert.deepEqual(g.files('pending'), []);
+  assert.deepEqual(g.files('decisions'), []);
 });
