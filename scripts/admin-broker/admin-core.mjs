@@ -319,10 +319,10 @@ const RISKY_WORDS = [
 ];
 export function approvalPhrase(command) {
   if (!autoHoldReason(command) || irreversibleReason(command)) return '';
-  const forms = [String(command), unquoted(String(command))]; // quoted or escaped spellings are named too
+  const forms = [String(command), plainForm(String(command))]; // quoted or escaped spellings are named too
   const why = AUTO_HOLD.filter(([re]) => forms.some(x => re.test(x))).map(([, w]) => w);
-  const what = why.map(w => RISKY_WORDS.find(([k]) => w.includes(k))?.[1]);
-  if (!what.length || what.includes(undefined)) throw new Error('a hold rule has no approval phrase');
+  const what = why.map(w => RISKY_WORDS.find(([k]) => w.includes(k))?.[1] ?? 'protected settings');
+  if (!what.length) what.push('protected settings');
   return `yes, change ${what.join(' and ')} on my PC`;
 }
 // Capitals, extra spaces, the comma and a final full stop do not change what he said; any other difference does.
@@ -584,7 +584,12 @@ function holdReason(command) {
 // Josh, 31 Dec 2026: "I approve the PC admin helper also holding protected commands when they're written in quotes." The same
 // rules, read again with quotes and escape marks taken out, so "netsh" advfirewall or tail`scale down is held like the plain form.
 export function autoHoldReason(command) {
-  return holdReason(command) || holdReason(unquoted(String(command ?? '')));
+  const s = String(command ?? '');
+  return holdReason(s) || (PLAIN_TEXT_RE.test(s) ? '' : holdReason(plainForm(s)));
+}
+// PowerShell also takes curly quotes as quotes, and runs & ("netsh") as & netsh.
+function plainForm(s) {
+  return unquoted(s.replace(/[\u201c-\u201e]/g, '"').replace(/[\u2018-\u201b]/g, "'").replace(/([&.]\s*)\(\s*([^()\n]*?)\s*\)/g, '$1$2'));
 }
 function ownerWordsProblem(command) {
   const why = irreversibleReason(command);

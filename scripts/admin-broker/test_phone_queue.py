@@ -1,4 +1,4 @@
-import json, sys, time, unittest
+import json, sys, tempfile, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -81,6 +81,40 @@ class Queue(unittest.TestCase):
              mock.patch.object(pa, "ask", side_effect=pa.Stop(2, "x")), self.assertRaises(pa.Stop):
             q.one_pass(s, now=lambda: NOON, save=lambda: saved.append(json.dumps(s)))
         self.assertIn('"a"', saved[0])
+
+    def test_a_failed_send_is_tried_three_times_half_an_hour_apart(self):
+        s, tries = {}, []
+        def fail(p):
+            tries.append(p); raise pa.Stop(2, "x")
+        for n in range(400):
+            t = NOON + n * 60
+            with mock.patch.object(q, "waiting", return_value=["a"]), mock.patch.object(pa, "show", return_value={}), mock.patch.object(pa, "plan", return_value="a"), \
+                 mock.patch.object(pa, "standing", return_value=[]), mock.patch.object(pa, "ask", side_effect=fail):
+                try:
+                    q.one_pass(s, now=lambda: t)
+                except pa.Stop:
+                    pass
+        self.assertEqual(len(tries), 3)
+
+    def test_one_broken_request_does_not_stop_the_rest(self):
+        rows = [{"id": "x", "created": "0001-01-01T00:00:00+23:00"}, {"id": "y"}, {"id": "bad", "created": iso(NOON - 9)}, {"id": "a", "created": iso(NOON - 5)}]
+        asked = []
+        def plan(r):
+            if r["id"] == "bad":
+                raise TypeError
+            return r["id"]
+        with mock.patch.object(pa, "broker", return_value=(0, json.dumps(rows))), mock.patch.object(pa, "show", side_effect=lambda i: {"id": i}), \
+             mock.patch.object(pa, "plan", side_effect=plan), mock.patch.object(pa, "ask", side_effect=asked.append):
+            q.one_pass({}, now=lambda: NOON)
+        self.assertEqual(asked, ["a"])
+
+    def test_a_damaged_state_file_and_a_held_lock(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(q, "STATE", Path(d) / "s.json"), mock.patch.object(q, "one_pass", return_value={"asked": 0}):
+            for bad in ("{", "[]", '{"a": 1}'):
+                q.STATE.write_text(bad)
+                self.assertEqual(q.main(), {"asked": 0}); self.assertEqual(q.STATE.read_text(), "{}")
+            q.STATE.with_suffix(".lock").write_text("")
+            self.assertEqual(q.main(), {"busy": True})
 
 
 if __name__ == "__main__":

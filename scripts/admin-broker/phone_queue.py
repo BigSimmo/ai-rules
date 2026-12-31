@@ -34,7 +34,7 @@ def waiting(t):
     for r in json.loads(text):
         try:
             made = datetime.fromisoformat(str(r["created"]).replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
-        except (KeyError, ValueError):
+        except Exception:  # one unreadable request never stops the rest
             continue
         if 0 <= t - made < DAY:
             out.append((made, r["id"]))
@@ -53,11 +53,11 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
         try:
             req = pa.show(rid)
             p = pa.plan(req)
-        except pa.Stop:  # not held, disk or boot, approved by another agent, or not showable on a phone
+        except Exception:  # not held, disk or boot, approved by another agent, or not showable on a phone
             continue
         done["waiting"] += 1
         live.add(rid)
-        if not entry:
+        if not entry or (entry.get("unsent", 0) in (1, 2) and t - entry["at"] >= TURN):  # a failed send is tried 3 times
             fresh.append((rid, p))
             continue
         seen_at = now()
@@ -91,9 +91,11 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
             pick = fresh[0]
         if pick and not quiet(t):
             # Recorded before it is sent: a crash can lose a question, never repeat one every minute.
-            state[pick[0]] = {"at": t, "bare": state.get(pick[0], {}).get("bare", [])}
+            old = state.get(pick[0], {})
+            new = state[pick[0]] = {"at": t, "bare": old.get("bare", []), "unsent": old.get("unsent", 0) + 1}
             save()
             pa.ask(pick[1])
+            new["unsent"] = 0
             done["asked"] = 1
     return done
 
@@ -113,7 +115,12 @@ def main():
     try:
         try:
             state = json.loads(STATE.read_text("utf-8"))
+            if not all(isinstance(v["at"], (int, float)) and isinstance(v["bare"], list) for v in state.values()):
+                raise ValueError
         except FileNotFoundError:
+            state = {}
+        except (ValueError, KeyError, TypeError, AttributeError):  # damaged: kept aside; each open request may be asked once more
+            os.replace(STATE, STATE.with_suffix(".damaged"))
             state = {}
 
         def save():

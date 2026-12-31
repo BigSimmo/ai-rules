@@ -243,7 +243,7 @@ t('a protected command written with quotes or escape marks is held, and ordinary
   const e = tierEnv('quotes');
   for (const c of ['& "C:\\Program Files\\Tailscale\\tailscale.exe" down', '"netsh" advfirewall set allprofiles state off', "& 'net' user bob /add", 'n`et user bob /add',
     'tail`scale down', 'Set-NetFire`wallProfile -All -Enabled False', "& ('Set-NetFirewall'+'Profile') -All -Enabled False", '& "netsh.exe" interface portproxy add v4tov4',
-    '"icacls" "C:\\Windows" /grant x:F']) {
+    '"icacls" "C:\\Windows" /grant x:F', '& ("netsh") advfirewall set allprofiles state off', "& ('net') user bob /add", '& \u201cnetsh\u201d advfirewall set allprofiles state off']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = fileIn(e, c);
     assert.equal(runIn(e, r.id), undefined, c);
@@ -251,7 +251,7 @@ t('a protected command written with quotes or escape marks is held, and ordinary
   }
   for (const c of [ROUTINE, 'Restart-Service -Name "Spooler"', '& "C:\\Program Files\\Git\\bin\\git.exe" status', '& "C:\\Program Files\\Tailscale\\tailscale.exe" status',
     'Get-Service -Name "Tailscale"', 'Get-NetFirewallRule -DisplayName "x"', 'Copy-Item "C:\\a b\\x" "D:\\y"', 'Start-ScheduledTask -TaskName "Paperclip Worker"',
-    'New-NetFirewallRule -DisplayName "x" -Direction "Outbound" -Action Allow']) {
+    'New-NetFirewallRule -DisplayName "x" -Direction "Outbound" -Action Allow', 'Write-Output "format d: /q"', 'git commit -m "Stop rm -rf D:\\ in cleanup"']) {
     assert.equal(m.autoHoldReason(c), '', c);
   }
 });
