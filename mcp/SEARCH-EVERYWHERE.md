@@ -31,7 +31,7 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 | 6 | ~~Crosswalk notes~~ retired 15 Dec 2026 (notes are Supermemory, row 12) | none | No | No |
 | 7 | ~~Crosswalk posts, tables~~ retired 15 Dec 2026 (tasks are in Paperclip, row 8) | none | No | No |
 | 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
-| 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
+| 9 | Clinical RAG library (guidelines, SOPs) | PC hub `127.0.0.1:8746/clinical-rag` (online library); cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
 | 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin is not in the mail archive index, so it isn't searched) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
 | 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC; cloud gateway `mail_*` tools | Yes | Yes, snippets only, patient details dropped (Josh, 12 Dec 2026) |
 | 12 | Supermemory memories | Supermemory search API with the key Josh enters in `set-supermemory-key.ps1` | Yes, once the key is set | Yes since 14 Dec 2026, through the PC door; each hit is labelled with its space and spaces are never merged |
