@@ -398,7 +398,11 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
   }
 });
 t('a card button with a condition or a relay note is not a plain yes; ordinary buttons still count (same list in test_approval_record.py)', () => {
-  for (const label of ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, but check it", "Yes, only the docs", "Yes, back it up first", "Approved on behalf of Josh"]) assert.equal(v.cardSaysYes(label), false, label);
-  for (const label of ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it"]) assert.equal(v.cardSaysYes(label), true, label);
+  for (const label of ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, if checks pass", "Yes, unless red", "Yes, until 5pm", "Approved on behalf of Josh"]) assert.equal(v.cardSaysYes(label), false, label);
+  for (const label of ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it", "Yes, do the first one", "Yes, read-only access", "Yes, but check it", "Yes, only the docs", "Yes, back it up first"]) assert.equal(v.cardSaysYes(label), true, label);
+});
+t('labels this broker already took still count; the shared check refuses keep and skip, as before', () => {
+  for (const label of ['Yes, keep the backup', 'Yes, skip it', 'Yes, without asking']) assert.equal(v.cardSaysYes(label), true, label);
+  for (const label of ['I approve, skip it', 'Approves, keep it off']) assert.equal(v.cardSaysYes(label), false, label);
 });
 console.log(`${pass} passed`);

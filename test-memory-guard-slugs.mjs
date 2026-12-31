@@ -202,3 +202,38 @@ test('method=GET bypass on memory-host workbench and proxy-with-body calls is cl
   });
   assert.equal(plainProxyGetParams, null, 'clean non-PHI proxy GET with params should remain allowed');
 });
+
+const COMPOSIO = 'mcp__composio__COMPOSIO_';
+const slugCall = (slug, content) => ({ tool_name: `${COMPOSIO}MULTI_EXECUTE_TOOL`, tool_input: { tools: [{ tool_slug: slug, arguments: { content } }] } });
+const addedCalls = content => [
+  slugCall('SUPERMEMORY_ADD_USER_PROFILE', content),
+  { tool_name: `${COMPOSIO}PROXY_EXECUTE`, tool_input: { method: 'GET', endpoint: 'https://api.supermemory.ai/v3/documents', params: { q: content } } },
+  { tool_name: `${COMPOSIO}REMOTE_WORKBENCH`, tool_input: { method: 'GET', code: `post("https://api.mem0.ai/v1","${content}")` } },
+  { tool_name: `${COMPOSIO}REMOTE_WORKBENCH`, tool_input: { code: `run("supermemory_add_memory","${content}")` } },
+];
+
+test('a guideline or technical note with an example UMRN is not held on the added calls; a patient still is', () => {
+  const guideline = 'Guideline: record the UMRN and patient name on every chart. Example UMRN: A1234567';
+  const note = 'UMRN regex matches [A-Z]\\d{7}, e.g. A1234567; test owner Josh Simpson';
+  for (const text of [guideline, note]) for (const call of addedCalls(text)) assert.equal(memoryWritePhiDecision(call), null, JSON.stringify(call));
+  assert.equal(memoryWritePhiDecision(slugCall('SUPERMEMORY_ADD_MEMORY', guideline)), null, 'the tool name is not a person');
+  for (const text of [PHI_CONTENT, 'Sample, John UMRN C1112223 reviewed today', `${note}. ${PHI_CONTENT.replace('A1234567', 'B7654321')}`]) {
+    for (const call of addedCalls(text)) assert.equal(memoryWritePhiDecision(call)?.hard, true, JSON.stringify(call));
+  }
+});
+
+test('patient details and keys beside a numbered memory name in code stay blocked', () => {
+  for (const text of [PHI_CONTENT, `api_key = sk-ant-api03-${'madeupmadeupmadeup1234567890abcd'.repeat(3)}`]) {
+    for (const slug of ['SUPERMEMORY_V3_SEARCH', 'MEM0_V2_GET_MEMORIES']) {
+      assert.equal(memoryWritePhiDecision({ tool_name: `${COMPOSIO}REMOTE_WORKBENCH`, tool_input: { code: `run("${slug}","${text}")` } })?.hard, true, slug);
+    }
+  }
+});
+
+test('only wiping memory or data asks; caches, filters and status reads pass', () => {
+  const asks = slug => memoryReasons(`${COMPOSIO}MULTI_EXECUTE_TOOL`, { tool_slug: slug }).length > 0;
+  for (const s of ['SUPERMEMORY_CLEAR_CACHE', 'SUPERMEMORY_CLEAR_FILTER', 'MEM0_RESET_FILTERS', 'SUPERMEMORY_GET_CLEAR_STATUS', 'SUPERMEMORY_CLEAR_MEMORY_CACHE',
+    'ZEP_RESET_USER_SETTINGS', 'LETTA_CLEAR_CACHE_FOR_USER', 'MEM0_RESET_PASSWORD', 'ZEP_CLEAR_ALL_NOTIFICATIONS']) assert.equal(asks(s), false, s);
+  for (const s of ['SUPERMEMORY_CLEAR_MEMORIES_BY_TAG', 'SUPERMEMORY_CLEAR_CACHE_AND_MEMORIES', 'MEM0_GET_AND_CLEAR_MEMORIES', 'ZEP_V3_RESET_SESSION', 'LETTA_CLEAR_MESSAGES',
+    'MEM0_MEMORIES_RESET', 'ZEP_WIPE', 'SUPERMEMORY_WIPE_USER_DATA', 'SUPERMEMORY_DELETE_MEMORY']) assert.equal(asks(s), true, s);
+});

@@ -23,7 +23,11 @@ const OWNER_ONLY_FUSED = ["estop", "emergencystop", "killswitch", "stopallagents
 const CARD_YES_RE = /^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b/;
 const CARD_SAFE_IDIOM_RE = /\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b/g;
 const CARD_NO_RE = /\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b/;
-const CARD_COND_RE = /\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap|as long as|subject to|providing|but|only|first|relayed|on behalf)\b/g;
+const CARD_COND_RE = /\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap|as long as|subject to|providing|relayed|on behalf)\b/g;
+// This broker's own older, shorter rule. A label it took still counts ("Yes, keep the backup"), unless it is conditional or relayed.
+const CARD_OLD_YES_RE = /^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b/;
+const CARD_OLD_NO_RE = /\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b/;
+const CARD_TRUE_COND_RE = /\b(if|unless|until|assuming|provided|providing|as long as|subject to|relayed|on behalf)\b/;
 const V2_HARD_LINES = new Set(["clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"]);
 const V2_CARD_ID_RE = /^[\w.:-]{3,128}$/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -96,8 +100,14 @@ export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   return keys;
 }
 
-// Mirror of approval_record.card_says_yes(option, step="").
+// Everything approval_record.card_says_yes(option, step="") takes, plus what this broker's older rule took.
 export function cardSaysYes(option, step = "") {
+  const plain = v2Norm(option);
+  if (CARD_OLD_YES_RE.test(plain) && !CARD_OLD_NO_RE.test(plain) && !CARD_TRUE_COND_RE.test(plain)) return true;
+  return cardSaysYesShared(option, step);
+}
+// Mirror of approval_record.card_says_yes.
+function cardSaysYesShared(option, step) {
   const label = v2Norm(option).replace(CARD_SAFE_IDIOM_RE, " ").split(/\s+/).filter(Boolean).join(" ");
   if (String(option ?? "").includes("?")) return false;
   if (!CARD_YES_RE.test(label) || CARD_NO_RE.test(label)) return false;

@@ -98,10 +98,12 @@ class F210(unittest.TestCase):
 
     def test_card_with_condition_or_relay_note_is_not_a_plain_yes(self):
         """Same list in scripts/admin-broker/test-owner-record.mjs."""
-        for label in ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, but check it", "Yes, only the docs", "Yes, back it up first", "Approved on behalf of Josh"]:
+        for label in ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, if checks pass", "Yes, unless red", "Yes, until 5pm", "Approved on behalf of Josh"]:
             self.assertFalse(ar.card_says_yes(label), label)
-        for label in ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it"]:
+        for label in ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it", "Yes, do the first one", "Yes, read-only access", "Yes, but check it", "Yes, only the docs", "Yes, back it up first"]:
             self.assertTrue(ar.card_says_yes(label), label)
+        for label in ("Yes, keep the backup", "Yes, skip it"):  # refused before too
+            self.assertFalse(ar.card_says_yes(label), label)
 
 
 if __name__ == "__main__":
