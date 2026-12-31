@@ -33,7 +33,7 @@ A refusal from a guard, hook, sandbox, ESTOP or agent pause, a permission denial
 
 ## Smart defaults
 
-When the owner has not answered a question that is not a hard line, the recommended option applies after the standing 24-hour default in [standing decisions](STANDING-DECISIONS.md). The agent records the choice and its one-step undo on the task and lists it in the next morning brief.
+When the owner has not answered a question that is not a hard line, and the step can be undone, take the recommended option now and don't wait ([standing decisions](STANDING-DECISIONS.md)). A question that changes his goal, cost or privacy still waits for him. The agent records the choice and its one-step undo on the task and lists it in the next morning brief.
 
 Never a default, always the owner's own words:
 

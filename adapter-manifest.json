@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "e317f4b2bea5f3e84c53e60b649912d68375144c13206c4c84361d6fa56d3ac5",
+    "sha256": "e3253c23edd9fe1ffeacb9ac3d65cf17e69a6217512fd37ac1a70b0950fbd867",
     "core_sha256": "15904c18021a1b982f7e8067e9145dbfc51f673e84b4d240350b88f14128e913",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "e01644e481aa33e47acd7058011e3c1e601eaa2bb4431b13a24216aad1e38055",
+    "detail_sha256": "63000b11630efb96e835bc2fd9c0a296af4b115bca8d7b73c1ae7ac4a2097377",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "e317f4b2bea5f3e84c53e60b649912d68375144c13206c4c84361d6fa56d3ac5"
+      "sha256": "e3253c23edd9fe1ffeacb9ac3d65cf17e69a6217512fd37ac1a70b0950fbd867"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "e01644e481aa33e47acd7058011e3c1e601eaa2bb4431b13a24216aad1e38055"
+      "sha256": "63000b11630efb96e835bc2fd9c0a296af4b115bca8d7b73c1ae7ac4a2097377"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -819,7 +819,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/hermes-profile.md",
-      "sha256": "f77f1833369bf9a2e83cfa3e368a8e9d78323f4806e9c121f94a3ea38e640869"
+      "sha256": "319714d7d354efbe3cc7b856f465dd67806e3c43624fcb77e929323dca263225"
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "6141d1cc1d0a7ec18945b3449c021376f8756c4a3e614de9e82e3162e0c85b2f",
-      "detail": "e01644e481aa33e47acd7058011e3c1e601eaa2bb4431b13a24216aad1e38055"
+      "detail": "63000b11630efb96e835bc2fd9c0a296af4b115bca8d7b73c1ae7ac4a2097377"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1507,10 +1507,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-31T14:16:05Z",
-    "reviewed": "Claude: fixes from the outside review of PR 1008",
+    "utc": "2026-12-31T14:51:28Z",
+    "reviewed": "Everyday yeses: part of a two-part step is refused; core rule 2 wording unchanged",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/test-sync-delivery.py: d4b943ae6e12 -> 205584f041f3"
+      "source_master.sha256: 6c266c03c547 -> e3253c23edd9",
+      "source_master.core_sha256: cbc315eab760 -> 15904c18021a",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6c266c03c547 -> e3253c23edd9",
+      "C:\\Users\\joshs\\ai-rules\\core.md: cbc315eab760 -> 15904c18021a",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 9e5fa97461d9 -> 5f838e1a2d38",
+      "public_projection.reviewed_private_sections: {'core': '63 -> {'core': '61"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
