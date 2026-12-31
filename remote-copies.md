@@ -1,10 +1,12 @@
 # Remote copies of the rules
 
-_Last updated: 2026-11-24 by Claude. Last checked: not yet._
+_Last updated: 2027-01-01 by Claude. Last checked: 2027-01-01 by Claude (partly: only one Notion register row opened; Hermes own instructions and old Crosswalk files not read)._
 
 Copies of the shared rules kept outside this repository. The files here stay authoritative (Josh, 16 Nov 2026: "Keep
-current sources"; Notion keeps versioned reference copies). Hermes Cloud's daily remote-copies check reads this one
-file and compares each copy with its section of `core.md` on the PC.
+current sources"; Notion keeps versioned reference copies). This file was written for a daily Hermes Cloud remote-copies
+check against `core.md` on the PC, but no such job was among Hermes Cloud's scheduled jobs on 31 Dec 2026, so nothing is
+known to compare the copy automatically. On 1 Jan 2027 the Notion copy dated from 26 Dec (commit `ab948ba`), behind
+`core.md`.
 
 Formats: a Crosswalk copy is `BOARD/PATH`, UTF-8, LF line endings, exactly one final LF. A Notion copy is a page holding
 exactly one fenced plain-text block whose first line is `RULES-COPY-V1`, followed by the mirrored text.
