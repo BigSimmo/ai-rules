@@ -31,7 +31,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 3. **Chat / MCP-Only Cloud Agents** (Grok Bot, Claude Web/iOS, Dot, Notion AI): use GitHub MCP / Composio directly for PR triage, single-file edits, thread reply+resolve, CI reruns, and merges; dispatch multi-file or conflict repairs 1-hop to Hermes Cloud.
 
 ## Fix Loops & Deduplication
-- **Smart 3-cycle fix loop:** Run at most 3 diagnose -> fix -> push cycles per PR, including automated Codex or Antigravity review-fix loops. Stop immediately and report if the **identical error signature repeats twice**.
+- **Smart 3-cycle fix loop:** Automated Codex or Antigravity review-fix loops stop after 3 rounds. For failed checks, keep going while each attempt tries something new. If the **identical error signature repeats twice**, change the approach; never repeat an unchanged step a third time.
 - **Dependabot batch dedup:** Run `pr-engine dependabot-batch <owner/repo>` to group open Dependabot PRs by shared failing check/error signature; diagnose/fix once and rerun siblings.
 - **No direct checkout in primary clones:** Always work in `pr-engine workspace` (or cloud mirror worktree). Never check out PRs inside primary `Repos` clones.
 

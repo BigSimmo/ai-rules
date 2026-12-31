@@ -4,7 +4,7 @@
 
 Keep one current rule text. Rule files and agent instructions point here for shared policy. Keep technical documentation next to the code it describes and maintain both together. Each agent has one job description under one page. Every host pulls and verifies the rules on its managed schedule, applies them where its runtime loads them and reports the result at its Hub check-in. A fetched revision alone does not prove it loaded.
 
-Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR once its review threads are resolved and any review it needs is in place.
+Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR once its review threads are resolved and any review it needs is in place. Merge your own change as soon as its required checks are green, its threads are resolved and any needed review has passed; don't leave it for a sweep.
 
 **Independent reviews (Josh, 31 Dec 2026, 21:27 AWST, typed).** "Remove the Paperclip window. From now on, easy-to-undo changes need only your own adversarial review. Anything clinical, about patients, stops, guards, deletes, spending or keys, or that sends messages, restarts systems or approves work, still gets an outside review."
 
@@ -94,7 +94,7 @@ Take assignments and record handoffs and proof in Paperclip. Hand off in one ste
 
 During quiet hours (21:00–07:00 AWST), continue working and prepare non-email drafts. Hold alerts until quiet hours end; ESTOP and safety alerts always get through, and replies to the owner's own messages go out straight away.
 
-Hermes Cloud owns cloud mail: it reads and files mail, and drafts only on Josh's specific request. Email sending, including WA Health, requires Josh's explicit approval of the exact email and a verified, enabled one-use guarded draft route. Never email WA Health about policy or access. See section 6a of global-rules.md. Dot is the backup once it passes a live test. Grok Bot and Antigravity are full workers on demand, with the same hard lines as every agent. When they have no credits they are "parked": health checks skip them and show no red. One tap wakes them. Grok Bot also reviews when awake. (Josh, 19 Dec 2026).
+Hermes Cloud owns cloud mail: it reads and files mail, and drafts only on Josh's specific request. WA Health email is draft-only: Josh sends every one himself. Sending from any other mailbox requires Josh's explicit approval of the exact email and a verified, enabled one-use guarded draft route. Never email WA Health about policy or access. See section 6a of global-rules.md. Dot is the backup once it passes a live test. Grok Bot and Antigravity are full workers on demand, with the same hard lines as every agent. When they have no credits they are "parked": health checks skip them and show no red. One tap wakes them. Grok Bot also reviews when awake. (Josh, 19 Dec 2026).
 
 Send each job to where it can run. A job that needs the PC (local files, apps, mail, signed-in sessions) goes to a PC agent. Any other job goes to a cloud-run agent first, whenever and wherever the cloud can do it, so Josh's PC is not overloaded (Josh, 22 Dec 2026). Existing limits on which data may leave the PC still apply. Use a PC agent for other work only when no suitable cloud agent is available and the PC has room. Pick the cloud agent from `docs/WHICH-AGENT.md`. An agent launched by the PC worker counts as a PC agent until it runs off the PC.
 
