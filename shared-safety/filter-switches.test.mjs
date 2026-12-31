@@ -130,7 +130,7 @@ test('the switch file never turns off the secret check in the shared patient fil
     assert.equal(checkObjectPatientData({ a: secret }, { switchState: { patient: true, secret: false } }).blocked, true);
     assert.equal(redactObjectPatientData({ a: secret }, { switchName: 'memory_patient_filter' }).blocked, true);
     // A card number is held whatever the switches say (31 Dec 2026).
-    const card = checkPatientData('Card 4111 1111 1111 1111', { switchName: 'memory_patient_filter' });
+    const card = checkPatientData('Card 4000 0566 5566 5556', { switchName: 'memory_patient_filter' });
     assert.equal(card.blocked, true);
     assert.ok(card.reasons.includes('card_number'));
   } finally {
