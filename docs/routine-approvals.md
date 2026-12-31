@@ -11,8 +11,8 @@ Any agent may do these without asking. Each is reversible and outside the hard l
 | Re-run a failed CI job | If it fails again the same way, find the cause before another run | Cancel the run |
 | Restart a stuck non-production worker | After a backup; if it sticks again, find the cause first | Restore the backup and restart again |
 | Open, update or close your own PR | Close another agent's only through its owner | Reopen or re-close |
-| Merge a PR the Agent contract lets you merge | Green checks, resolved threads, any review the contract asks for; respect `hold` and owner labels; never bypass a gate | Revert PR |
-| Deploy, install, change a setting or do a planned restart | Tests pass, backup taken, stop check done (working rules §5a); not a guard, key, spending or anything else the contract keeps for Josh | The one-step undo you noted first |
+| Merge a PR the Agent contract lets you merge | Green checks, resolved threads, any review the contract asks for; stop check done if the merge deploys (working rules §5a); respect `hold` and owner labels; never bypass a gate | Revert PR |
+| Deploy, install, change a setting or do a planned restart | Tests pass, any review the contract asks for, backup taken, stop check done (working rules §5a); not a guard, key, spending or anything else the contract keeps for Josh | The one-step undo you noted first |
 | Edit, pick up, hand over or close a Paperclip task | No active run on it; proof for `done` | Reopen or reassign |
 | Rotate logs | Keep the newest copy; no deleting anything unrecoverable | Restore the rotated file |
 | Retry a failed delivery | Retry after diagnosing the failure or switching to an authorised alternative (24 Dec `keep-going`); never resend unknown-result writes without reconciling first, and never send WA Health mail (draft only) | Recall or delete the retry where the route allows |
