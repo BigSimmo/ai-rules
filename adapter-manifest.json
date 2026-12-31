@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "6f6870f0c5f6229bebccfc970d49d26eb0ccdd1b438fc02602934901ee9a4953",
+    "sha256": "c529e6dfa2d7325fa0ae631289ec22ad7bf4b6ddf4bda60b8bf385e4fd066e45",
     "core_sha256": "cf900ed0dc73acef362b3580731963f95e16583e7742e0965dfe49cc53356b08",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "26019e90e42ab0df5b153eab377c81f05d07989e9af3ff2e9cc51a2a9890d4d4",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "6f6870f0c5f6229bebccfc970d49d26eb0ccdd1b438fc02602934901ee9a4953"
+      "sha256": "c529e6dfa2d7325fa0ae631289ec22ad7bf4b6ddf4bda60b8bf385e4fd066e45"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "3aa507e307493c180d73212062690d1e23dc6928b48d2f4ee7820ac5c524e55c"
+      "sha256": "42b8f642e87a9968da7534f224c421e92264bc9eedb434ff3eee5c22520ce7ff"
     }
   ],
   "loading_gaps": [
@@ -1495,7 +1495,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-12-30",
+  "last_updated": "2026-12-31",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1507,20 +1507,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-30T16:22:51Z",
-    "reviewed": "JOSA-2288 candidate records rule-source hashes after addressing Codex findings. Independent exact-commit review remains required.",
+    "utc": "2026-12-31T11:14:01Z",
+    "reviewed": "Older or narrower wording gives way to the Agent contract (Josh, 31 Dec 2026 19:02 AWST), corrected after independent review of PR 1003",
     "recorded_changes": [
-      "source_master.sha256: 182907a1745a -> 6f6870f0c5f6",
-      "source_master.core_sha256: a2b9f5d5b1c4 -> cf900ed0dc73",
-      "source_master.detail_sha256: 7d7a37d15741 -> 26019e90e42a",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 182907a1745a -> 6f6870f0c5f6",
-      "C:\\Users\\joshs\\ai-rules\\core.md: a2b9f5d5b1c4 -> cf900ed0dc73",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 7d7a37d15741 -> 26019e90e42a",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: e4bf202bce6b -> f6a57364bc6e",
-      "C:/Users/joshs/ai-rules/chat-preferences.md: 7b3165aa3156 -> 7e0f78ab7699",
-      "C:/Users/joshs/ai-rules/core-facts.md: a9bc8673dfac -> a5afd1fecd5d",
-      "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md: 997a476e1a6b -> 242b627ff007",
-      "public_projection.reviewed_private_sections: {'core': 'f5 -> {'core': '61"
+      "source_master.sha256: b6377728d4a7 -> c529e6dfa2d7",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b6377728d4a7 -> c529e6dfa2d7",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 0432739df7b6 -> 42b8f642e87a"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
