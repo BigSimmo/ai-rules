@@ -785,6 +785,11 @@ PLAIN_ASK_WORDS = frozenset("shall should can i ok to the this it now please pr 
 KEPT_RE = re.compile(r"\b(?:prun|discard|format|remov|disabl|halt|trash|overwrit|truncat|clear|reset|expir|rent\b|paid\b|pro\b|tier\b|subscri|dos(?:e|es|ing|age)\b|insulin|lithium|medic|drug|prescri|chart\b|snapshot|bitlocker|tpm\b|crypt|disk|partition|boot)")
 
 
+def _kept(pending: Pending) -> bool:
+    whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
+    return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole))
+
+
 def _needs_reply(pending: Pending) -> bool:
     """An ask his yes answers on Telegram only by Reply: all but a few everyday steps, asked in words that only say the
     step and what it acts on ("Restart the worker?"), so nothing else can be in it. The word lists still apply to what it names, as the agent may not have marked it."""
@@ -794,8 +799,7 @@ def _needs_reply(pending: Pending) -> bool:
         return True
     return bool(hard_line_of(pending) or _short_rules(pending) or len(_step_words(pending)) > 1
                 or SEVERAL_PARTS_RE.search(f" {_spoken(pending.step)} | {_spoken(pending.target)} ")
-                or NEEDS_REPLY_RE.search(ar._norm(whole)) or KEPT_RE.search(ar._norm(whole))
-                or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
+                or _kept(pending) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
                 or any(ord(c) > 127 and c.isalpha() for c in whole))   # look-alike letters could hide a word
 
 
@@ -993,7 +997,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     needs = _needs_reply(pending)
     linked = direct or (pending_count == 1 and not elsewhere and (not needs or ev.channel != "telegram" and (
-        bool(hard) or fixed or pending.step == "send-email" or "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
+        bool(hard) or fixed or pending.step == "send-email" or not _kept(pending) and "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
     if ev.channel == "telegram" and not direct and not hard and needs and not no:
         raise Declined("not-linked-to-request", "he must press Reply on this one")
     if pending.step == "send-email":

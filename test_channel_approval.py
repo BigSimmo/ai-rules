@@ -709,6 +709,13 @@ class Phase2(unittest.TestCase):
             self.assertEqual(self.everyday("yes", dict(ask, **here), **host), "no", question)   # Claude: a bare yes
             if step != "deploy":
                 self.assertEqual(self.everyday(said, dict(ask, **here), **host), "low", question)
+        here = dict(channel="claude-chat", chat_id="c1")
+        host = dict(here, host_verified_owner=True, reply_to="", source_url=LINK)
+        for target, step, question, want in (
+                ("insulin-table", "update", "Update it?", "no"), ("paid-tier", "apply recommendations", "Apply the recommendations?", "no"),
+                ("old-snapshot-pruning", "run", "Run it?", "no"), ("lithium-table", "fix", "Fix the recommendations?", "no"),
+                ("docs-page", "apply recommendations", "Apply the recommendations?", "low")):
+            self.assertEqual(self.everyday("yes to all recommendations", dict(target=target, step=step, question=question, **here), **host), want, question)
         for ask in (dict(target="worker", step="run", question="Run the worker?"), dict(target="worker", step="update", question="Update the worker?")):
             self.assertTrue(ca._needs_reply(pend(**ask)), ask)
         for said, step, target, part in (
