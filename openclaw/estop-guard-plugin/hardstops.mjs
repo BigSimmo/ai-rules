@@ -756,7 +756,9 @@ export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), no
     }
     if (data.active === false) return { blocked: false, reason: 'agent_pause_inactive' };
     if (data.expires_at != null) {
-      const exp = typeof data.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(data.expires_at) ? Date.parse(data.expires_at) : NaN;
+      // Date.parse rolls 31 Feb into March, which could end a pause; a day the month does not have is unreadable (as in hardstops.py).
+      const ymd = typeof data.expires_at === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(data.expires_at) : null;
+      const exp = ymd && Number(ymd[3]) <= new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]), 0)).getUTCDate() ? Date.parse(data.expires_at) : NaN;
       if (!Number.isFinite(exp)) return { blocked: true, reason: `BLOCKED: agent ${id} pause expiry unreadable (fail-closed for this agent).` };
       if (now >= exp) return { blocked: false, reason: 'agent_pause_expired' };
     }
