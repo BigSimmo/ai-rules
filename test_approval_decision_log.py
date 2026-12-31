@@ -429,7 +429,7 @@ class DecisionLogTests(unittest.TestCase):
         first = ca.Pending(request_id="req-a", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
         other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
-                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+                           target="web", step="restart", question="Restart web?", asked_by="hermes-local")
         ev = ca.ChannelEvent(channel="claude-chat", chat_id=OWNER, chat_type="private", sender_id=OWNER,
                              message_id="93", text="yes", sent_at=SENT, host_verified_owner=True)
         rec = ca.take_approval(ev, first, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
@@ -439,13 +439,13 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(again, rec)
         rows = [json.loads(line) for line in (self.tmp / "cross.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({row["action"] for row in rows}, {"svc:restart"})
-        self.assertNotIn("web:reload", {row["action"] for row in rows})
+        self.assertNotIn("web:restart", {row["action"] for row in rows})
 
     def test_replay_never_borrows_the_current_request_id_or_logs_an_unsigned_scope(self):
         key = Ed25519PrivateKey.generate()
         owner = {"telegram": {OWNER}}
         other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
-                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+                           target="web", step="restart", question="Restart web?", asked_by="hermes-local")
         # 1. A stored record with no request id: the replay logs nothing rather than pair it with req-b.
         store = ca.RecordStore(str(self.tmp / "records-noid.jsonl"))
         noid = ca.Pending(request_id="", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
@@ -480,7 +480,7 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(delivered, [])
         rows = [json.loads(line) for line in forged_log.read_text(encoding="utf-8").splitlines()] if forged_log.exists() else []
         self.assertNotIn("db:drop", {row["action"] for row in rows})
-        self.assertNotIn("web:reload", {row["action"] for row in rows})
+        self.assertNotIn("web:restart", {row["action"] for row in rows})
 
     def test_retry_keeps_signed_scope_when_a_sink_edits_its_payload(self):
         key = Ed25519PrivateKey.generate()
