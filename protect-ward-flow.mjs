@@ -98,6 +98,7 @@ const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)
 // Strict mode (HARDSTOPS_STRICT=1 / HARDSTOPS_NO_AUTOSAVE=1) blocks a worktree move and a forced removal from the plain
 // text, wherever it sits (xargs, find -exec, eval, a non-shell tool's arguments), because the command parser that
 // decides forced removals in autosave mode does not see through every wrapper (independent review of PR 918).
+// So in the default (autosave) mode a removal wrapped in xargs, eval or find -exec is NOT caught.
 const WORKTREE_GIT = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+(?:move|remove(?=[^;&|\n]*${WORKTREE_FORCE_FLAG}))`, 'i');
 // A plain (unforced) removal. Git refuses a dirty worktree, so on its own it is not a protected-root delete: the
 // protected-root checks skip it (as on main) and the parser still checks ignored files, nested repos and a detached HEAD.
@@ -2696,7 +2697,8 @@ function gitDecision(args, cwd, envRepo = false) {
     }
     if (!target || !existsSync(target)) return null;
     // Git refuses dirty working copies but can discard ignored files and a detached HEAD.
-    if (worktreeIgnoredContentAtRisk(target)) return 'BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. Move them out before removing it.';
+    const atRisk = worktreeIgnoredContentAtRisk(target);
+    if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}`;
     if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
     return null;
   }

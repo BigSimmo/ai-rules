@@ -338,6 +338,37 @@ test('git.exe worktree prune stays allowed and a long flag is read quickly (PR 9
   assert.ok(performance.now() - started < 3000, 'long flag took too long');
 });
 
+test('plain worktree removal lets tool leftovers go, names what blocks it, and keeps env and unknown files', () => {
+  const dir = fresh('remove-leftovers');
+  const worktree = `${root}/leftovers-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'leftovers-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, 'next-env.d.ts\n.eslintcache\n.DS_Store\n*.log\ntest-results/\nplaywright-report/\ncoverage/\n.env*\nnotes.txt\nprivate/\n');
+  git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore leftovers');
+  const put = (rel, body = 'x') => { mkdirSync(path.dirname(`${worktree}/${rel}`), { recursive: true }); writeFileSync(`${worktree}/${rel}`, body); };
+  put('apps/web/page.ts'); git(worktree, 'add', 'apps'); git(worktree, 'commit', '-qm', 'app');
+  const command = `git -C "${dir}" worktree remove "${worktree}"`;
+  for (const rel of ['next-env.d.ts', '.eslintcache', '.DS_Store', 'dev-server.log', 'apps/web/next-env.d.ts', 'test-results/a/error-context.md', 'playwright-report/data/trace.zip', 'coverage/index.html']) {
+    put(rel);
+    assert.equal(decide(command, dir), null, rel);
+  }
+  for (const rel of ['.env', '.env.local', '.env.log', 'notes.txt', 'private/coverage/a.md', 'test-results/.env', 'coverage/deep/.env.local']) {
+    put(rel);
+    const reason = String(decide(command, dir));
+    assert.match(reason, /ignored/, rel);
+    assert.ok(reason.includes(rel.startsWith('private/') ? 'private' : rel), `names ${rel}: ${reason}`);
+    assert.ok(!reason.includes('next-env.d.ts'), 'does not name files that are fine to lose');
+    rmSync(`${worktree}/${rel.startsWith('private/') ? 'private' : rel}`, { recursive: true });
+  }
+  assert.equal(decide(command, dir), null, 'allowed again once the named files are gone');
+  mkdirSync(`${worktree}/test-results/clone`); git(`${worktree}/test-results/clone`, 'init', '-q');
+  assert.match(String(decide(command, dir)), /test-results\/clone \(a git repository\)/);
+  rmSync(`${worktree}/test-results/clone`, { recursive: true });
+  // Plain removal only: a forced or whole-folder removal is judged as before, even with a fresh save.
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.match(String(decide(`git -C "${dir}" worktree remove --force "${worktree}"`, dir)), /BLOCKED/);
+  assert.match(String(decide(`rm -rf "${worktree}"`, dir)), /BLOCKED/);
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 test('whole-folder removal stays blocked while ignored files a save cannot hold exist (Codex P1, PR 721)', () => {
