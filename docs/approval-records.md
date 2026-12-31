@@ -1,5 +1,7 @@
 # F210 phase 1: one signed approval record for every agent (JOSA-965)
 
+_Last updated: 2026-12-31 by Claude. Last checked: 2027-01-01 by Claude (partly: the live phone approval service)._
+
 ## Using an owner approval in practice
 
 1. Identify the layer that stopped the action. Check the effective session and host settings, the executing tool's policy, the estate guard result and any downstream service or project gate. A denial from one layer remains in force even when another layer accepts the request.
@@ -14,7 +16,7 @@ When a required control is absent, name the layer, retain the exact pending task
 ## Exact email approval on the Outlook PC
 
 Stage only until the matching Outlook transport, guard versions and authenticated preview adapter pass together.
-Keep other send routes disabled. Never send WA Health policy or access mail, even on a personal account.
+Keep other send routes disabled. Never send from the WA Health mailbox, whatever a record says: it is draft-only and Josh sends it. Never send WA Health policy or access mail, even on a personal account.
 
 1. The trusted preview adapter must read the saved item, display the sender, resolved To/Cc/Bcc, subject, complete message and attachments privately, and derive `mail_approval.mail_target(entry_id, fingerprint)`. Do not accept a target supplied by an agent as proof of a preview.
 2. Bind one pending `send-email` step to that target with hard line `wa-health-send`, question `Send this exact email?` and the target's 64 hex digits as the action digest. Recompute the expected digest from the preview when accepting the authenticated user reply through `channel_approval.take_approval`. Keep the preview out of the receipt and logs.
@@ -76,9 +78,12 @@ and its owner unless that is BigSimmo. If the ask is tied to one exact version (
 waiting. The signed record keeps that digest, so the agent that acts can check the version.
 
 **The earlier limits stay** (answered in the chat where it was asked; 1 hour, or 30 minutes for a hard line) for: a yes with
-no usable link, taps, emoji, emails, admin and other commands, and anything about the emergency stop or the patient filter.
+no usable link, taps, emoji, emails, commands other than the PC admin one below, and anything about the emergency stop or the patient filter.
 An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
 check is only a second line: it can't recognise every name for them.
+
+**A PC admin command** (Josh, 31 Dec 2026, 21:41 AWST): his typed yes, in the chat where he was asked, lasts 24 hours for the exact
+command he was shown. For now that covers starting, restarting or looking at one plainly named service; every other command keeps the earlier limits.
 
 The link is what the host passed in. The intake checks its shape and doesn't open it, so
 it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
@@ -105,7 +110,7 @@ Asks that mention a hard line, money, sign-in, approvals, removing something, th
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 one half of a two-part step ("yes, restart it" for restart-and-clear-cache) or target ("yes, restart web" for web-and-worker), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
-counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). With more waiting, on a hard line, or when
+counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). That covers only merge, land, ship, deploy, release, install and restart, in a question that names nothing but the step and its target. For anything else he presses Reply on Telegram, or types what it is in another chat ("yes, update it"). With more waiting, on a hard line, or when
 the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
 ("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
 shared wording check still knows them: such a request has a hash for a target, so his
@@ -139,7 +144,7 @@ approvals through it:
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
 3. He answers from his own allowlisted Telegram account. With one ask waiting, a typed yes counts without Reply when it comes straight after that ask (the next message
-   number, at least five seconds later, nothing edited since). A two-part step always needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
+   number, at least five seconds later, nothing edited since). Only the few plain steps listed above count that way, and only once the notary's setting is on; anything else needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
    typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
    without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.

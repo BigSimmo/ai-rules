@@ -1,5 +1,7 @@
 # Safety limits (B3): blast radius, dry run, reading-only, clinical lane, audit digest
 
+_Last updated: 2026-12-21 by Claude. Last checked: 2027-01-01 by Claude._
+
 All of this is **warn mode**: it reports and never blocks; enforce is switched on only by a reviewed config change on Josh's yes. It only adds protection; it never loosens a guard, patient filter, ESTOP, the WA Health mail rule or a hard line. Config lives in one file, [safety-limits.json](../safety-limits.json); logic in [safety-limits.mjs](../safety-limits.mjs); wiring in `b3SafetyChecks` in [shared-guard-adapter.mjs](../shared-guard-adapter.mjs) (every host that runs the adapter, local file tools and shell/MCP calls alike).
 
 ## The switch

@@ -1,5 +1,7 @@
 # Shared agent skill ledger
 
+_Last updated: 2026-12-29 by an agent. Last checked: 2027-01-01 by Claude (partly: installed copies)._
+
 One source of truth for skills (reusable how-to procedures) across every agent.
 
 - **Source:** `skills/` in this repository. Nothing else is canonical. A skill

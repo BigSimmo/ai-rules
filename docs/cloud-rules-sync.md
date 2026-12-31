@@ -1,5 +1,7 @@
 # Cloud rules sync
 
+_Last updated: 2026-12-30 by Cursor. Last checked: 2027-01-01 by Claude (partly: timers on each host)._
+
 Added 19 Dec 2026 (josh: "ensure the system is working and setup correctly that updates and aligns documentation and rules and guards across all agents... no staleness"). This is the cloud-native path for rules distribution and freshness. It works while the PC sleeps. The PC scripts (`release-rules.ps1`, `post-merge-cloud-sync.ps1`, `sync-cloud-fast.ps1`, `daily-rules-check.ps1`) are unchanged and still run on the PC.
 
 ## What runs where
