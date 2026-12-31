@@ -1306,7 +1306,7 @@ check('a name and a Medicare number in different fields are both masked, and a d
       [{ name: 'Jane Citizen', medicareNumber: '2950.12345.1' }, { name: M, medicareNumber: M }],
       [{ name: 'Jane Citizen', note: `Medicare ${N}` }, { name: M, note: M }],
       [{ name: 'Jane Citizen', note: 'Medicare 2950.12345.1' }, { name: M, note: M }],
-      ...['mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '5 or 10 mg', '5-10 mg'].map(
+      ...['mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '1\u00bd tablets', '1 \u00bd tablets', '1 1\u20442 tablets', '5 or 10 mg', '5-10 mg'].map(
         (dose) => [{ name: 'Jane Citizen', note: `Medicare ${N} ${dose}` }, { name: M, note: `${M} ${dose}` }]),
     ]) assert.deepEqual(redactObjectPatientData(value, { maskNotices }).value, want, JSON.stringify(value));
   }

@@ -601,7 +601,7 @@ _ID_DOSE = (
     + _ID_WS + r'{0,2}(?:' + _ID_UNIT + r'|%)|\d{1,2}(?:[:.]\d{1,2})?' + _ID_WS + r'{0,2}(?:g|l|am|pm)(?![A-Za-z]))'
 )
 # Twin of MEDICARE_LAST in patient-filter.mjs: a figure that starts a dose is never taken as part of a Medicare number.
-_MEDICARE_NEXT_DOSE = r'(?:' + _ID_DOSE + r'|\d+[.,]\d|(?:\d{1,2}[ ])?\d/\d|\d+[ ]?(?:or|and|to)[ ]?' + _ID_DOSE + r')'
+_MEDICARE_NEXT_DOSE = r'(?:' + _ID_DOSE + r'|\d+[.,]\d|(?:\d{1,2}[ ])?\d[/\u2044]\d|\d+[ ]?[\u00bc-\u00be\u2150-\u215e]|\d+[ ]?(?:or|and|to)[ ]?' + _ID_DOSE + r')'
 _MEDICARE_LAST = r'(?:\d|[ /-](?!' + _MEDICARE_NEXT_DOSE + r')\d)?'
 
 

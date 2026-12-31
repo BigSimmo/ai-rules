@@ -420,7 +420,7 @@ class StructuredPatientFilterTests(unittest.TestCase):
             ({'name': 'Jane Citizen', 'note': 'Medicare 2950.12345.1'}, {'name': mask, 'note': mask}),
         ] + [
             ({'name': 'Jane Citizen', 'note': f'Medicare {number} {dose}'}, {'name': mask, 'note': f'{mask} {dose}'})
-            for dose in ('mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '5 or 10 mg', '5-10 mg')
+            for dose in ('mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '1\u00bd tablets', '1 \u00bd tablets', '1 1\u20442 tablets', '5 or 10 mg', '5-10 mg')
         ]
         for value, want in cases:
             with self.subTest(value=value):
