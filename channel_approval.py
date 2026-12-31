@@ -797,6 +797,8 @@ KEPT_NAMES_RE = re.compile(r"librar|corpus|\brag\b|knowledge ?base|flowchart|gui
     r"|zopiclone|zolpidem|melatonin|promethazine|topiramate|gabapentin|pregabalin|acamprosate|disulfiram|thyroxine|donepezil|memantine|galantamine|rivastigmine|amisulpride|prazosin|morphine|codeine|oxycodone|fentanyl|paracetamol|ibuprofen|aspirin|warfarin|metformin"
     r"|clozaril|clopine|acuphase|abilify|invega|seroquel|(?:apine|epine|epin|idone|prazine|azepam|zolam|oxetine|faxine|oxamine|citalopram|triptyline|ipramine|dosulepin|promazine|penthixol|pentixol|olol|sartan|statin|cillin|mycin|floxacin|prazole|oxaban|[a-z]{2}pril)\b"
     r"|(?<!s)kill|fence|\bpii|defen[cd]|firewall|antivirus|watchdog|dead ?man|sandbox|notary")
+# With the names above, what needs his Reply on Telegram even when he types the words of a hard line (same rule as below).
+ALWAYS_REPLY_RE = re.compile(r"clinic|patient|filter|guard|\bstops?\b|estop|\bhalt|\bphi\b|mask|redact|medic|drug|prescri|insulin|lithium|\bdos(?:e|es|ing|age)\b")
 # On Telegram only these can go without Reply: a list of words to refuse always misses a name, and Josh's rule is "Any approval that
 # names a medicine, my clinical library or a safety system must always need Reply" (1 Jan 2027 01:24 AWST). The phone service holds
 # the same list (edge-platform notary/wrangler.jsonc). Never add a repository with clinical content, guards or shared rules.
@@ -806,6 +808,12 @@ PLAIN_PR_RE = re.compile(r"(?:bigsimmo/)?(?:yarn|system-ledger|openclaw-pc-integ
 def _kept(pending: Pending) -> bool:
     whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
     return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole) or KEPT_NAMES_RE.search(whole))
+
+
+def _always_reply(pending: Pending) -> bool:
+    """It names a medicine, his clinical library or a safety system."""
+    whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
+    return bool(KEPT_NAMES_RE.search(whole) or ALWAYS_REPLY_RE.search(whole))
 
 
 def _needs_reply(pending: Pending) -> bool:
@@ -1023,7 +1031,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     needs = _needs_reply(pending) or ev.channel == "telegram" and not PLAIN_PR_RE.fullmatch(pending.target)
     linked = direct or (pending_count == 1 and not elsewhere and (not needs or ev.channel != "telegram" and (
         bool(hard) or fixed or pending.step == "send-email" or not _kept(pending) and "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
-    if ev.channel == "telegram" and not direct and not hard and needs and not no:
+    if ev.channel == "telegram" and not direct and not no and (needs and not hard or _always_reply(pending)):
         raise Declined("not-linked-to-request", "he must press Reply on this one")
     if pending.step == "send-email":
         from mail_approval import is_send_permission

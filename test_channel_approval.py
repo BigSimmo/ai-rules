@@ -799,6 +799,17 @@ class Phase2(unittest.TestCase):
                 self.assertEqual(self.everyday(f"yes, merge {target}", ask, reply_to=""), "no", target)
             self.assertEqual(self.everyday("yes", dict(target="docs-page", step="restart", question="Restart docs-page?")), "low")   # with Reply
 
+    def test_a_hard_ask_about_a_medicine_the_library_or_a_safety_system_needs_reply_on_telegram(self):
+        for target, step in (("patient-filter", "update"), ("clinical-library", "delete"), ("haloperidol-page", "delete"), ("lithium-table", "delete"),
+                             ("secret-guard", "update"), ("firewall", "delete")):
+            ask = dict(target=target, step=step, question=f"{step.title()} {target}?", hard_line="unrecoverable-delete")
+            said = f"yes, {step} {target}"
+            for waiting in (1, 2):
+                self.assertEqual(self.everyday(said, ask, reply_to="", pending_count=waiting), "no", target)
+            self.assertEqual(self.everyday("yes", ask), "no", target)
+            self.assertEqual(self.everyday(said, ask), "hard_line", target)
+        self.assertEqual(self.everyday("yes, delete old-pages", dict(target="old-pages", step="delete", question="Delete old-pages?"), reply_to=""), "hard_line")
+
     def test_a_bare_yes_never_covers_a_medicine_the_library_or_a_safety_system(self):
         here = dict(channel="claude-chat", chat_id="c1")
         host = dict(here, host_verified_owner=True, reply_to="", source_url=LINK)
