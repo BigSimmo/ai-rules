@@ -8,12 +8,12 @@
 //                                                          the agent Josh is talking to, after his yes in that chat
 //   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json> [--seen-at <epoch ms>]
 //                                                          a signed v2 owner approval record (Ed25519; keys from OWNER_APPROVAL_PUBKEYS_PATH);
-//                                                          the only owner approval for a held (non-routine) command.
+//                                                          the only owner approval for a held command, with the exact phrase shown.
 //                                                          It lasts 15 seconds from --seen-at (when the yes was last seen on the hub;
 //                                                          default now) and is repeated while the yes stands, so one taken back lapses
 //   approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"
 //                                                          a DIFFERENT agent approves a risky (held) command; never your own request,
-//                                                          and never a disk, boot or restore-point command (Josh's typed words only)
+//                                                          and never a disk, boot or restore-point command (Josh runs those himself)
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              not from an agent shell
 // request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records

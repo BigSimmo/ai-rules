@@ -9,9 +9,13 @@ H = "a" * 64
 T = f"admin-request:0123abcd:{H}"
 
 
+REF = f"Approval ref: target={T} step=admin-run"
+SAY = "To approve: swipe left on this message to reply, then type: yes, change the firewall on my PC"
+
+
 def req(**k):
-    return {"id": "0123abcd", "by": "codex", "command": "Set-Thing -A 1", "request_sha256": H,
-            "approval_ref": f"Approval ref: target={T} step=admin-run", **k}
+    r = {"id": "0123abcd", "by": "codex", "command": "Set-Thing -A 1", "request_sha256": H, "approval_ref": REF, **k}
+    return {"approval_question": f"Run this admin command on the PC?\n{r['command']}\n{SAY}\n{REF}", **r}
 
 
 class Clock:
@@ -41,6 +45,12 @@ class PhoneAdmin(unittest.TestCase):
     def test_no_reply_approves_nothing(self):
         r, _, ap = self.go([req()], lambda p: [], [])
         self.assertEqual(r.code, 1); ap.assert_not_called()
+
+    def test_a_yes_without_the_phrase_runs_nothing_and_is_asked_again(self):
+        bare, full = {"id": "r1"}, {"id": "r2"}
+        r, ask, ap = self.go([req(), req(result={"ran": True})], [[bare], [bare], [bare, full]],
+                             [(1, 'Not done: this risky command needs Josh\'s exact words "yes, ..."'), (0, "ok")])
+        self.assertTrue(r["ok"]); ask.assert_called_once(); self.assertEqual([c.args[1] for c in ap.call_args_list], [bare, full])
 
     def test_broker_refusal_is_final_and_tried_once(self):
         r, _, ap = self.go([req()], lambda p: [{"id": "r1"}], [(1, "Not done: expired")])
@@ -87,17 +97,27 @@ class PhoneAdmin(unittest.TestCase):
             pa.plan(req(request_sha256="b" * 64))
 
     def test_whole_command_is_shown_or_refused(self):
-        self.assertIn("Set-Thing -A 1", pa.plan(req())["question"])
-        for bad in ("x" * 1600, "a\u202eb", "a\rb", "a\u200bb", "\u0430b", "a\u00a0b", " a", "a\n", "a\u00a0"):
+        self.assertIn("Set-Thing -A 1", pa.plan(req())["text"])
+        for bad in ("x" * 2000, "a\u202eb", "a\rb", "a\u200bb", "\u0430b", "a\u00a0b", " a", "a\n", "a\u00a0"):
             with self.assertRaises(pa.Stop):
                 pa.plan(req(command=bad))
 
-    def test_disk_command_keeps_its_hard_line(self):
-        p = pa.plan(req(approval_ref=f"Approval ref: target={T} step=admin-run hard=unrecoverable-delete"))
-        self.assertEqual(p["hard"], "unrecoverable-delete")
-        with mock.patch.object(pa, "run", return_value=(0, "")) as run:
-            pa.ask(p)
-        self.assertEqual(run.call_args[0][0][-2:], ["--hard", "unrecoverable-delete"])
+    def test_a_disk_command_is_never_sent(self):
+        r, ask, _ = self.go([req(approval_ref=None, state="held: a disk command cannot be approved from a phone")], [], [])
+        self.assertEqual(r.code, 1); self.assertIn("disk", r.reason); ask.assert_not_called()
+
+    def test_the_broker_wording_is_sent_with_its_phrase_and_nothing_else(self):
+        sent = []
+        class OA:
+            NOTARY, OWNER_DIR = "https://n.example", Path(__file__).parent
+            secret = staticmethod(lambda n: "t")
+            call = staticmethod(lambda url, body: sent.append(body))
+        with mock.patch.object(pa, "asker", return_value=OA), mock.patch.object(Path, "read_text", return_value='{"telegram": ["7"]}'):
+            pa.ask(pa.plan(req()))
+        self.assertEqual(sent[0]["text"], f"Run this admin command on the PC?\nAsked by codex\nSet-Thing -A 1\n{SAY}\n{REF}")
+        for q in ("", f"Run this admin command on the PC?\nOther\n{SAY}\n{REF}"):
+            with self.assertRaises(pa.Stop):
+                pa.plan(req(approval_question=q))
 
     def test_record_is_passed_on_unchanged(self):
         seen = {}
