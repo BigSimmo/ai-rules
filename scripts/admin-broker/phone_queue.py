@@ -3,7 +3,8 @@
 
 Josh, 31 Dec 2026: "i want to be able to approve all admin commmands on my phone", from every agent. Nobody has to start
 phone_admin.py by hand. One pass:
-  1. any request already asked about whose signed yes has arrived goes to the broker, however late the reply came;
+  1. any request already asked about whose signed yes has arrived goes to the broker, however late the reply came, and
+     again each minute if the PC was not ready, for as long as the yes stands (24 hours at most);
   2. otherwise, if no question is waiting (each gets 30 minutes on its own), the oldest unasked one is sent.
 A request is asked about once, or once more after a yes without the phrase. New questions wait during quiet hours (9 pm to
 7 am); a yes is used at any hour. It approves nothing itself: phone_admin.py and the broker make every check.
@@ -25,8 +26,8 @@ def quiet(t):
     return h >= 21 or h < 7
 
 
-def waiting(t):
-    """Requests from the last day, oldest first."""
+def waiting(t, asked=()):
+    """Requests from the last day, oldest first, and any already asked about: he has a day to answer and his yes lasts a day."""
     code, text = pa.broker("list")
     if code:
         raise pa.Stop(2, "the broker list could not be read")
@@ -36,17 +37,17 @@ def waiting(t):
             made = datetime.fromisoformat(str(r["created"]).replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
         except Exception:  # one unreadable request never stops the rest
             continue
-        if 0 <= t - made < DAY:
+        if 0 <= t - made < (3 * DAY if r["id"] in asked else DAY):
             out.append((made, r["id"]))
     return [i for _, i in sorted(out)]
 
 
 def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
     t, done = now(), {"carried": 0, "asked": 0, "waiting": 0}
-    for k in [k for k, v in state.items() if t - v["at"] >= DAY]:
+    for k in [k for k, v in state.items() if t - v["at"] >= 2 * DAY]:
         del state[k]
     fresh, live = [], set()
-    for rid in waiting(t):
+    for rid in waiting(t, state):
         entry = state.get(rid)
         if entry and entry.get("closed"):
             continue
@@ -66,6 +67,8 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
             continue
         try:
             res = pa.carry(req, p, found[-1], seen_at, sleep, now)
+        except pa.NotStarted:  # the PC was not ready: tried again next minute, for as long as his yes stands
+            pass
         except pa.Stop:  # final for this request: never carried or asked again
             entry["closed"] = True
         else:

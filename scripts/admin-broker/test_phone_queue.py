@@ -65,6 +65,14 @@ class Queue(unittest.TestCase):
         self.go(s, ["a"], {"a": [{"id": "r1"}]}, pa.Stop(1, "refused"))
         self.go(s, ["a"], {"a": [{"id": "r1"}]}, {"ran": True}); self.assertEqual((self.carried, self.asked), ([], []))
 
+    def test_a_yes_the_pc_was_not_ready_for_is_tried_again_while_it_stands(self):
+        s, yes = {"a": {"at": NOON - 23 * 3600, "bare": []}}, {"a": [{"id": "r1"}]}
+        for n in (0, 60, 20 * 3600, 24 * 3600):  # up to 47 hours after the question, 48 after filing
+            self.go(s, ["a"], yes, pa.NotStarted(1, "x"), t=NOON + n); self.assertEqual((self.carried, self.asked), ([("a", "r1")], []))
+        self.go(s, ["a"], {}, t=NOON + 24 * 3600 + 60); self.assertEqual((self.carried, self.asked), ([], []))
+        self.go(s, ["a"], yes, {"ran": True}, t=NOON + 24 * 3600 + 120); self.assertTrue(s["a"]["closed"])
+        self.go(s, ["a"], yes, t=NOON + 26 * 3600); self.assertEqual((s, self.carried, self.asked), ({}, [], []))  # forgotten, and too old to ask again
+
     def test_quiet_hours_hold_questions_not_a_yes(self):
         night = NOON + 10 * 3600
         self.go({}, ["a"], t=night); self.assertEqual(self.asked, [])

@@ -33,7 +33,10 @@ import { buildRecord, emitAudit } from './admin-audit.mjs';
 import { loadOwnerPublicKeys, v2Time, verifyOwnerApprovalV2 } from './owner-record.mjs';
 export { flushAudit } from './admin-audit.mjs';
 
-export const APPROVAL_TTL_MS = 15 * 60_000;
+export const APPROVAL_TTL_MS = 15 * 60_000; // automatic checks and other agents' approvals
+// Josh, 31 Dec 2026 21:41 AWST: "My yes to a PC admin command lasts 24 hours instead of 15 minutes, for the exact command I
+// was shown, without disk and boot commands." His signed records carry their own expiry (24 hours at most, owner-record.mjs).
+export const JOSH_TTL_MS = 24 * 60 * 60_000;
 // An approval on a signed record is a short lease, counted from when the yes was last seen standing on the hub. The helper
 // repeats it while the yes stands, so one Josh takes back, or a helper that stops, lapses within this time.
 export const RECORD_LEASE_MS = 15_000;
@@ -363,7 +366,7 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   return { ok: true, request: req, expires };
 }
 
-export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = JOSH_TTL_MS } = {}) {
   const words = String(quote).trim();
   const place = String(where).trim();
   if (words.length < 2) return { ok: false, reason: "give Josh's exact words of approval with --quote" };
@@ -383,7 +386,7 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   const unsigned = unsignedQuoteProblem(req.command);
   if (unsigned) { log(d, { event: 'approve_refused', id: req.id, reason: 'unsigned-quote-non-routine' }); return { ok: false, reason: unsigned }; }
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
-  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const expires = now + Math.min(ttlMs, JOSH_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
     by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
@@ -669,7 +672,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
     const unsigned = unsignedQuoteProblem(req.command);
     if (unsigned) return unsigned;
-    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    if (approval.expires > now + JOSH_TTL_MS) return 'approval lasts too long';
     return '';
   }
   if (approval.kind === 'record') {
