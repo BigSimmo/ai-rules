@@ -238,6 +238,23 @@ t('disk group: a signed yes from the phone is refused too, whatever it says, and
     assert.match(st.state, /Administrator window/); assert.equal(st.approval_ref, undefined);
   }
 });
+// Josh, 31 Dec 2026: "also holding protected commands when they're written in quotes".
+t('a protected command written with quotes or escape marks is held, and ordinary quoted commands stay routine', () => {
+  const e = tierEnv('quotes');
+  for (const c of ['& "C:\\Program Files\\Tailscale\\tailscale.exe" down', '"netsh" advfirewall set allprofiles state off', "& 'net' user bob /add", 'n`et user bob /add',
+    'tail`scale down', 'Set-NetFire`wallProfile -All -Enabled False', "& ('Set-NetFirewall'+'Profile') -All -Enabled False", '& "netsh.exe" interface portproxy add v4tov4',
+    '"icacls" "C:\\Windows" /grant x:F', '& ("netsh") advfirewall set allprofiles state off', "& ('net') user bob /add", '& \u201cnetsh\u201d advfirewall set allprofiles state off']) {
+    assert.ok(m.autoHoldReason(c), c);
+    const r = fileIn(e, c);
+    assert.equal(runIn(e, r.id), undefined, c);
+    assert.match(m.requestState(r.id, e).approval_question, /then type: yes, change /);
+  }
+  for (const c of [ROUTINE, 'Restart-Service -Name "Spooler"', '& "C:\\Program Files\\Git\\bin\\git.exe" status', '& "C:\\Program Files\\Tailscale\\tailscale.exe" status',
+    'Get-Service -Name "Tailscale"', 'Get-NetFirewallRule -DisplayName "x"', 'Copy-Item "C:\\a b\\x" "D:\\y"', 'Start-ScheduledTask -TaskName "Paperclip Worker"',
+    'New-NetFirewallRule -DisplayName "x" -Direction "Outbound" -Action Allow', 'Write-Output "format d: /q"', 'git commit -m "Stop rm -rf D:\\ in cleanup"']) {
+    assert.equal(m.autoHoldReason(c), '', c);
+  }
+});
 // Josh, 31 Dec 2026: "for risky i have to state exactlyw hat i want", "you tell me the phrase to say".
 t('a risky command shows the phrase to type, and only that phrase approves it', () => {
   const e = tierEnv('phrase');

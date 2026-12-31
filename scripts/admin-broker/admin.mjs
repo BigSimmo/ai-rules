@@ -58,7 +58,7 @@ switch (cmd) {
     break;
   }
   case 'list':
-    print(listPending().map(r => ({ id: r.id, by: r.by, reason: r.reason, command: r.command, request_sha256: r.request_sha256 })));
+    print(listPending().map(r => ({ id: r.id, by: r.by, reason: r.reason, command: r.command, created: r.created, request_sha256: r.request_sha256 })));
     break;
   case 'show': {
     // The command and request_sha256 come from one read of the file, so the hash names exactly what is shown.

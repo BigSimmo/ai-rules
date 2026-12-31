@@ -134,7 +134,9 @@ tracked in JOSA-993.
 Any agent files the command with `admin.mjs request ... --by <agent>`. Routine commands run at once. For a held one,
 Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It sends the whole command to Josh's private
 Telegram chat through the notary, with the reply it needs, waits for the signed reply and passes the record to `approve-by-record`. It issues no
-approval itself, and the broker still makes every check. A command too long, or with anything but plain ASCII, is refused.
+approval itself, and the broker still makes every check. `phone_queue.py`, a Hermes Local job that uses no
+model, does this by itself every minute: one question at a time, oldest first, none sent from 9 pm to 7 am, and a late yes is
+still used. A command too long, or with anything but plain ASCII, is refused.
 
 The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
 different question never counts. Every held command is risky, so a plain yes is not enough (Josh, 31 Dec 2026: "for risky
