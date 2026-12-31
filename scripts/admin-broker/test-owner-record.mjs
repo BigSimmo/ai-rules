@@ -31,7 +31,7 @@ const ROUTINE = 'Restart-Service -Name Spooler';
 let n = 0;
 const file = (command, by = 'codex') => { const r = m.createRequest(command, { by, env: { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker') } }); assert.ok(r.ok, r.reason); return r; };
 const sign2 = (rec, key = owner.privateKey) => { const body = { ...rec }; delete body.sig; return { ...body, sig: sign(null, v.canonicalV2(body), key).toString('base64') }; };
-const shown = q => `${m.askIntro(q.command)}\nAsked by codex\n${q.command.trim()}\nTo approve: swipe left on this message to reply, then type yes.`;
+const shown = q => `${m.askIntro(q.command)}\nAsked by codex\n${q.command}\nTo approve: swipe left on this message to reply, then type yes.`;
 const issue = (r, over = {}, key) => {
   const q = m.adminApprovalRequest(r.request, r.requestSha256);
   return sign2({ v: 1, id: `rec-${++n}`, kind: 'typed', claude_msg_id: `msg-${n}`, said_at: iso(NOW - 60_000), issued_at: iso(NOW - 50_000),
@@ -405,13 +405,27 @@ t('a signed yes counts only when the signed question showed this exact command',
     refused(byRecord(r, issue(r, { question })), /does not show exactly this command/);
   }
   assert.ok(byRecord(r, issue(r, { question: `${m.askIntro(HELD)}\n${HELD}` })).ok, 'the broker\'s own ask text counts');
+  for (const c of [` ${HELD}`, `${HELD}\n`, `${HELD}\u00a0`]) assert.match(m.shownProblem(`${m.askIntro(c)}\n${c.trim()}`, { command: c }), /blank space/);
   assert.match(m.shownProblem('x', { command: 'Remove-Item C:\\\u0430' }), /look different on a phone/);
 });
-t('a cancelled request does not run, even with a signed yes on file', () => {
-  const r = file(HELD);
-  assert.ok(byRecord(r, issue(r)).ok);
-  assert.ok(m.deny(r.id, { env }).ok);
-  for (let i = 0; i < 5; i++) m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } });
-  assert.equal(m.requestState(r.id, env).state, 'denied by Josh');
+t('a yes that cannot be undone, or taken with --lease, lapses in seconds unless it is repeated', () => {
+  const e = tierEnv('lease');
+  const go = (r, now) => m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env: e, now, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  for (const [c, o] of [[DISK, {}], [HELD, { ttlMs: m.RECORD_LEASE_MS }]]) {
+    const r = fileIn(e, c), rec = issue(r, c === DISK ? { risk: 'hard_line', words: 'yes, wipe the disk' } : {}), t0 = Date.now();
+    const ok = byRecord(r, rec, { env: e, now: t0, ...o });
+    assert.ok(ok.ok, ok.reason);
+    assert.equal(ok.expires, t0 + m.RECORD_LEASE_MS);
+    assert.match(go(r, t0 + m.RECORD_LEASE_MS + 1).reason, /expired/);
+    assert.ok(byRecord(r, rec, { env: e, now: t0 + 20_000, ...o }).ok, 'the same yes can be renewed');
+    assert.equal(go(r, t0 + 21_000).ran, true);
+    refused(byRecord(r, rec, { env: e, now: t0 + 22_000, ...o }), /already ran/);
+  }
+  // A longer approval written by hand for a command that cannot be undone is refused.
+  const r = fileIn(e, DISK), t0 = Date.now();
+  assert.ok(byRecord(r, issue(r, { risk: 'hard_line', words: 'yes, wipe the disk' }), { env: e, now: t0 }).ok);
+  const f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), expires: t0 + 10 * 60_000 }));
+  assert.match(go(r, t0).reason, /lasts too long/);
 });
 console.log(`${pass} passed`);

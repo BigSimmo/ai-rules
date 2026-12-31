@@ -119,10 +119,16 @@ Telegram chat through the notary, waits for the signed reply and passes the reco
 approval itself, and the broker still makes every check. A command too long, or with anything but plain ASCII, is refused.
 
 The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
-different question never counts. If Josh takes the yes back before the command starts, the helper runs
-`admin.mjs cancel <id>`; the elevated task starts approved commands within about a minute, so after that it is too late.
-Any agent may cancel; no agent may use it to approve. Hermes Local cannot carry its own requests: a different agent must
-review those, and a disk or boot command from Hermes Local has to be filed by another agent.
+different question never counts. A command that starts or ends with blank space is refused, because a phone hides it.
+
+The helper's approval is a 15 second lease (`--lease`; the broker forces it for disk and boot commands). The helper repeats
+it every few seconds, only while the hub still holds the yes. If Josh takes the yes back, or the helper or hub stops,
+it lapses. The limit: a command can still start in the few seconds before the lapse, and one that has started is not
+stopped. The helper then says it started; it never reports a stop it has not seen.
+
+Agent names (`--by`) are declared, not proven, here as in the rest of the broker. The broker refuses an approval carried
+under the requester's own name, so the helper stops before asking about a request filed as Hermes Local. That is a
+convenience, not a safeguard: the safeguard is Josh's signed yes to a question that shows the exact command.
 
 ## Private approval decision log (Item 25)
 

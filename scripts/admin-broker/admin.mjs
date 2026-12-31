@@ -6,16 +6,16 @@
 //   list                                                   anyone: pending requests
 //   approve-in-chat <id> --sha256 <request_sha256> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
 //                                                          the agent Josh is talking to, after his yes in that chat
-//   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json>
+//   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json> [--lease]
 //                                                          a signed v2 owner approval record (Ed25519; keys from OWNER_APPROVAL_PUBKEYS_PATH);
-//                                                          the only owner approval for a held (non-routine) command
+//                                                          the only owner approval for a held (non-routine) command.
+//                                                          --lease: the approval lasts 15 seconds unless repeated (always so for a
+//                                                          disk or boot command), so a yes Josh takes back lapses by itself
 //   approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"
 //                                                          a DIFFERENT agent approves a risky (held) command; never your own request,
 //                                                          and never a disk, boot or restore-point command (Josh's typed words only)
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              not from an agent shell
-//   cancel <id>                                            any agent: stop a request that has not started (Josh took his yes
-//                                                          back); it only ever stops, and the request can never run after it
 // request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records
 // it and the broker refuses to run if the file no longer hashes to it (#381 review: a request moved or hard-linked into
 // requests\ keeps its creator's rights, so the folder's ACL alone cannot stop a swap).
@@ -23,7 +23,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, heldApprovalRoute, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, RECORD_LEASE_MS, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, heldApprovalRoute, isAgentEnv, listPending, readAdminKey,
   flushAudit, readRequestFile, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -78,7 +78,7 @@ switch (cmd) {
     const arg = flag('--record') ?? '';
     let record = null;
     try { record = JSON.parse(arg.trim().startsWith('{') ? arg : (existsSync(arg) ? readFileSync(arg, 'utf8') : '')); } catch { record = null; }
-    const r = approveByRecord(rest[0], { requestSha256: flag('--sha256') ?? '', record, by: flag('--by') ?? '' });
+    const r = approveByRecord(rest[0], { requestSha256: flag('--sha256') ?? '', record, by: flag('--by') ?? '', ...(rest.includes('--lease') ? { ttlMs: RECORD_LEASE_MS } : {}) });
     print(r.ok ? `Approved ${rest[0]} on a signed owner approval record; runs within a minute while Josh is logged on.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
@@ -94,12 +94,6 @@ switch (cmd) {
     if (isAgentEnv()) { print('REFUSED: only the Hermes /admin command can approve or deny.'); process.exit(2); }
     const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY, { requestSha256: flag('--sha256') ?? '', by: flag('--by') ?? '' }) : deny(rest[0]);
     print(r.ok ? `${cmd === 'approve' ? 'Approved' : 'Denied'} ${rest[0]}${cmd === 'approve' ? ' (runs within a minute)' : ''}.` : `Not done: ${r.reason}`);
-    process.exit(r.ok ? 0 : 1);
-    break;
-  }
-  case 'cancel': {
-    const r = deny(rest[0]);
-    print(r.ok ? `Cancelled ${rest[0]}: it will not run unless the broker had already started it.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
   }

@@ -34,6 +34,9 @@ import { loadOwnerPublicKeys, v2Time, verifyOwnerApprovalV2 } from './owner-reco
 export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
+// A signed yes for a command that cannot be undone (and any `approve-by-record --lease`) is a short lease: the helper
+// repeats it while the yes still stands, so one Josh takes back, or a helper that stops, lapses within this time.
+export const RECORD_LEASE_MS = 15_000;
 // Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
 // Josh is asked about (approve-in-chat); auto-approved commands have no length limit.
 export const MAX_COMMAND_CHARS = 1500;
@@ -302,7 +305,8 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
 export const askIntro = command => irreversibleReason(command) ? 'Wipe or change a disk, or boot, encryption or recovery settings, on the PC?' : 'Run this admin command on the PC?';
 const REPLY_LINE_RE = /^\nTo approve: swipe left on this message to reply, then (?:type yes\.|type: yes, [a-z ]{1,60})$/;
 export function shownProblem(question, req) {
-  const command = String(req.command).trim();
+  const command = String(req.command);
+  if (command !== command.trim()) return 'the command starts or ends with blank space that a phone does not show; file it again without that';
   if (!/^[\x20-\x7e\n]+$/.test(command)) return 'the command has characters that can be hidden or look different on a phone';
   const head = `${askIntro(req.command)}\n`, text = String(question ?? '');
   const body = text.startsWith(head) ? text.slice(head.length).replace(/^Asked by [A-Za-z0-9 _.-]{1,60}\n/, '') : '';
@@ -325,7 +329,7 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   if (!check.ok) return { ok: false, reason: check.reason };
   const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
   if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
-  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), v2Time(record.expires_at, 'expires_at'));
+  const expires = Math.min(now + Math.min(ttlMs, irreversibleReason(req.command) ? RECORD_LEASE_MS : APPROVAL_TTL_MS), v2Time(record.expires_at, 'expires_at'));
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
     by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
@@ -642,7 +646,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (approval.kind === 'record') {
     // Re-verified from the stored signed record at run time (signature, expiry, scope, owner-only, self-approval).
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
-    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    if (approval.expires > now + (irreversibleReason(req.command) ? RECORD_LEASE_MS : APPROVAL_TTL_MS)) return 'approval lasts too long';
     return recordProblem(approval.record, req, requestSha256, approval.by, { env, now });
   }
   if (approval.kind === 'agent') {
@@ -726,6 +730,7 @@ export function requestState(id, env = process.env) {
   const result = readResult(id, env);
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
+  if (existsSync(path.join(d.used, id))) return { state: 'started: no result yet' };
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
   const auto = autoApproveEnabled(env);
   const hold = autoHoldReason(req.command);

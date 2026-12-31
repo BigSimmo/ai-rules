@@ -21,11 +21,10 @@ class Clock:
 
 
 class PhoneAdmin(unittest.TestCase):
-    def go(self, shows, recs, approvals, cancel=(0, "")):
+    def go(self, shows, recs, approvals):
         c = Clock()
         with mock.patch.object(pa, "show", side_effect=shows), mock.patch.object(pa, "ask") as ask, \
-             mock.patch.object(pa, "records", side_effect=recs), mock.patch.object(pa, "approve", side_effect=approvals) as ap, \
-             mock.patch.object(pa, "broker", return_value=cancel) as self.broker:
+             mock.patch.object(pa, "records", side_effect=recs), mock.patch.object(pa, "approve", side_effect=approvals) as ap:
             try:
                 return pa.main(["0123abcd", "--wait", "10"], c.sleep, c.now), ask, ap
             except pa.Stop as e:
@@ -47,14 +46,24 @@ class PhoneAdmin(unittest.TestCase):
         r, _, ap = self.go([req()], lambda p: [{"id": "r1"}], [(1, "Not done: expired")])
         self.assertEqual(r.code, 1); self.assertIn("refused", r.reason); ap.assert_called_once()
 
-    def test_a_yes_taken_back_before_it_runs_cancels_the_request(self):
-        r, _, _ = self.go([req(), req(), req()], [[{"id": "r1"}], []], [(0, "ok")])
-        self.assertEqual(r.code, 1); self.assertIn("took the yes back", r.reason)
-        self.broker.assert_called_once_with("cancel", "0123abcd")
+    def test_a_yes_taken_back_is_not_renewed_and_lapses(self):
+        r, _, ap = self.go([req()] * 20, [[{"id": "r1"}], [{"id": "r1"}], []], [(0, "ok")] * 9)
+        self.assertEqual(r.code, 1); self.assertIn("took the yes back", r.reason); self.assertIn("did not start", r.reason)
+        self.assertEqual(ap.call_count, 2)
 
-    def test_a_hub_fault_is_not_a_withdrawal(self):
-        r, _, _ = self.go([req(), req(), req(result={"ran": True})], [[{"id": "r1"}], SystemExit(2)], [(0, "ok")])
-        self.assertTrue(r["ok"]); self.broker.assert_not_called()
+    def test_taken_back_too_late_says_it_started_or_ran(self):
+        r, _, _ = self.go([req(), req(), req(state="started: no result yet")], [[{"id": "r1"}], []], [(0, "ok")])
+        self.assertIn("has started", r.reason)
+        r, _, _ = self.go([req(), req(), req(result={"ran": True})], [[{"id": "r1"}], []], [(0, "ok")])
+        self.assertTrue(r["ok"])
+
+    def test_a_hub_fault_renews_nothing_and_is_not_a_withdrawal(self):
+        r, _, ap = self.go([req(), req(), req(result={"ran": True})], [[{"id": "r1"}], SystemExit(2)], [(0, "ok")])
+        self.assertTrue(r["ok"]); ap.assert_called_once()
+
+    def test_the_lease_is_renewed_past_three_minutes_and_ends(self):
+        r, _, ap = self.go(lambda i: req(), lambda p: [{"id": "r1"}], lambda *a: (0, "ok"))
+        self.assertEqual(r.code, 1); self.assertIn("in time", r.reason); self.assertGreater(ap.call_count, 100)
 
     def test_hermes_cannot_carry_its_own_request(self):
         for by in ("hermes-local", "Hermes Local", "hermes"):
@@ -71,7 +80,7 @@ class PhoneAdmin(unittest.TestCase):
 
     def test_whole_command_is_shown_or_refused(self):
         self.assertIn("Set-Thing -A 1", pa.plan(req())["question"])
-        for bad in ("x" * 1600, "a\u202eb", "a\rb", "a\u200bb", "\u0430b", "a\u00a0b"):
+        for bad in ("x" * 1600, "a\u202eb", "a\rb", "a\u200bb", "\u0430b", "a\u00a0b", " a", "a\n", "a\u00a0"):
             with self.assertRaises(pa.Stop):
                 pa.plan(req(command=bad))
 
@@ -89,6 +98,7 @@ class PhoneAdmin(unittest.TestCase):
             return 0, ""
         with mock.patch.object(pa, "broker", side_effect=fake):
             pa.approve(req(), {"id": "r1", "words": "yes"})
+        self.assertIn("--lease", seen["argv"])
         self.assertEqual(seen["rec"], {"id": "r1", "words": "yes"}); self.assertIn(H, seen["argv"])
 
 

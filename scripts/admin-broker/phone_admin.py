@@ -6,18 +6,20 @@
 Hermes Local runs this for any OTHER agent that filed a request with `admin.mjs request`. It joins two routes that already
 exist and changes neither: owner_approval.py (sends the question through the approval notary) and
 `admin.mjs approve-by-record` (checks the notary's signature, the exact request hash, expiry and single use, then the
-broker runs the command). If Josh takes the yes back before the command starts, it cancels the request. This script decides nothing: it never makes, edits or widens an approval, and with no signed
+broker runs the command). The approval is a 15 second lease, repeated only
+while the hub still holds the yes, so one Josh takes back, or a helper that stops, lapses by itself. This script decides nothing: it never makes, edits or widens an approval, and with no signed
 record from Josh nothing is approved. The question shows the whole command; one too long to show is refused.
 
 Prints one JSON line. Exit 0 = the broker ran it, 1 = not approved or not run, 2 = wrong use or an error.
 """
-import argparse, importlib.util, json, os, re, subprocess, sys, tempfile, time, urllib.parse
+import argparse, contextlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, time, urllib.parse
 from pathlib import Path
 
 ID = re.compile(r"[0-9a-f]{8}")
 REF = re.compile(r"Approval ref: target=(\S+) step=(\S+)(?: hard=(\S+))?")
 APPROVER = "hermes-local"
 MAX_WAIT = 900
+LEASE = 15  # seconds an approval lasts unless repeated (RECORD_LEASE_MS in admin-core.mjs)
 REPO = Path(os.environ.get("AI_RULES_DIR") or Path.home() / "ai-rules")
 BROKER = REPO / "scripts" / "admin-broker" / "admin.mjs"
 ASKER = Path(os.environ.get("LOCALAPPDATA", "")) / "hermes" / "scripts" / "owner_approval.py"
@@ -60,11 +62,15 @@ def plan(req):
     by = req.get("by") or "agent"
     if not re.fullmatch(r"[A-Za-z0-9 _.-]{1,60}", by):
         raise Stop(2, "the requester's name is not plain text")
+    # Names are declared, not proven: this only saves Josh a question the broker would refuse. What protects him is that
+    # the yes is signed, is his, and names a question showing this exact command.
     if re.sub(r"[^a-z]", "", by.lower()) in ("hermes", "hermeslocal"):
         raise Stop(1, "Hermes Local filed this one and cannot also carry its approval; another agent must review it")
     head = "Wipe or change a disk, or boot, encryption or recovery settings, on the PC?" if hard \
         else "Run this admin command on the PC?"
-    question = f"{head}\nAsked by {by}\n{req['command'].strip()}"
+    if req["command"] != req["command"].strip():
+        raise Stop(2, "the command starts or ends with blank space a phone does not show; file it again without that")
+    question = f"{head}\nAsked by {by}\n{req['command']}"
     # A reader must see every character that will run: plain ASCII only, so nothing is hidden or looks like another letter.
     if not re.fullmatch(r"[\x20-\x7e\n]+", question):
         raise Stop(2, "the command has characters that can be hidden or look different on a phone")
@@ -94,24 +100,42 @@ def approve(req, record):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "record.json"
         path.write_text(json.dumps(record, ensure_ascii=False), "utf-8")
-        return broker("approve-by-record", req["id"], "--sha256", req["request_sha256"], "--by", APPROVER, "--record", path)
+        return broker("approve-by-record", req["id"], "--sha256", req["request_sha256"], "--by", APPROVER, "--lease", "--record", path)
 
 
-def outcome(rid, until, sleep=time.sleep, now=time.time, still_yes=lambda: True):
-    cancelled = False
+def standing(p):
+    """The signed yeses the hub holds now, or None when it did not answer (then nothing is renewed)."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return records(p)
+    except (Exception, SystemExit):
+        return None
+
+
+def carry(req, p, rec, sleep, now):
+    """Hand the yes to the broker and keep renewing the lease while it stands. Says only what the broker shows."""
+    code, text = approve(req, rec)
+    if code:  # final: the same question would be refused again
+        raise Stop(1, "the broker refused the record; file the request again: " + text[-200:])
+    until, lapse, why = now() + MAX_WAIT, None, ""
     while True:
-        result = show(rid).get("result")
-        if result:
-            return result
-        if cancelled:
-            raise Stop(1, "Josh took the yes back, so the request was cancelled")
-        if not still_yes():  # look once more after cancelling: the broker may have started it first
-            code, text = broker("cancel", rid)
-            if code:
-                raise Stop(2, "Josh took the yes back but the cancel failed: " + text[-200:])
-            cancelled = True
-        if now() >= until:
-            return None
+        seen = show(req["id"])
+        if seen.get("result"):
+            return seen["result"]
+        started = str(seen.get("state") or "").startswith("started")
+        if started and (lapse or now() >= until):
+            raise Stop(1, "the command has started and has no result yet; check admin.mjs status, do not ask again")
+        if lapse:
+            if now() >= lapse:
+                raise Stop(1, why + "; the command did not start and this approval has lapsed")
+        elif not started:
+            held = standing(p)
+            if held is not None and not any(r.get("id") == rec.get("id") for r in held):
+                lapse, why = now() + LEASE + 5, "Josh took the yes back or it ran out"
+            elif now() >= until:
+                lapse, why = now() + LEASE + 5, "the broker did not start it in time"
+            elif held is not None:
+                approve(req, rec)  # a refusal here means it started or was denied: the next look shows which
         sleep(5)
 
 
@@ -127,22 +151,11 @@ def main(argv=None, sleep=time.sleep, now=time.time):
     asked = False  # a yes already on record is used first, so a late reply never needs a second one
     end = now() + min(max(a.wait, 0), MAX_WAIT)
 
-    def still_yes(rid):
-        try:
-            return any(r.get("id") == rid for r in records(p))
-        except (Exception, SystemExit):
-            return True  # the hub did not answer: that is not a withdrawal
-
     while True:
         found = records(p)
         if found:
             rec = found[-1]
-            code, text = approve(req, rec)
-            if code:  # final: the same question would be refused again
-                raise Stop(1, "the broker refused the record; file the request again: " + text[-200:])
-            res = outcome(a.id, now() + 180, sleep, now, lambda: still_yes(rec.get("id")))
-            if not res:
-                raise Stop(1, "approved, but no result yet; check admin.mjs status, do not ask again")
+            res = carry(req, p, rec, sleep, now)
             return {"ok": bool(res.get("ran")), "id": a.id, "approved": True, "result": res}
         if not asked:
             ask(p)
