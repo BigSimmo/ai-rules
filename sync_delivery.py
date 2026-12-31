@@ -210,16 +210,22 @@ def delivery_state(root):
         print(f'WARNING          {path} could not be read; skills that differ are kept and reported')
         return path,{}
 
+SKIP_SKILLS=frozenset()   # set by --skip-skill: left exactly as installed, and reported
+
 def skills_plan(root,home,read,target,outputs,old=None,install_missing=False):
     """Skills step. Update existing targets; install missing only when install_missing or install_if_missing is set."""
     cpath=root/'skills-contract.json'
     if not cpath.exists(): return []
     spec=json.loads(read(cpath))
     if spec.get('version')!=1: raise ValueError('invalid skills contract version')
+    unknown=SKIP_SKILLS-{sk['name'] for sk in spec['skills']}
+    if unknown: raise ValueError('--skip-skill names no known skill: '+', '.join(sorted(unknown)))
     _,state=delivery_state(root)
     notes=[]
     for sk in spec['skills']:
         src,name=sk['source'],sk['name']
+        if name in SKIP_SKILLS:
+            notes.append(('LEFT',name)); continue
         for rel in [src]+list(sk['targets']):
             if Path(rel).is_absolute() or Path(rel).anchor or rel[:1] in '/\\' or '..' in Path(rel).parts or ':' in rel: raise ValueError('unsafe skills path')
         if len(set(sk['targets']))!=len(sk['targets']): raise ValueError('duplicate skills target')
@@ -463,6 +469,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
             print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
+            elif n[0]=='LEFT': print(f'SKILL LEFT ALONE {n[1]}: not checked or changed (--skip-skill)')
             elif n[0]=='SKIPPED': print(f'SKIPPED          {n[1]} ({n[2]}): skipped: file not found')
             elif n[0]=='RULE CONFLICT': print(f'RULE CONFLICT    {n[1]} ({n[2]}): kept installed block')
             elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; pass --install-missing or set install_if_missing)')
@@ -492,7 +499,8 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
     parser.add_argument('--install-missing',action='store_true',help='create missing skill targets declared in skills-contract.json')
     parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
-    args=parser.parse_args()
+    parser.add_argument('--skip-skill',action='append',default=[],metavar='NAME',help='leave every installed copy of this skill as it is (repeatable)')
+    args=parser.parse_args(); SKIP_SKILLS=frozenset(args.skip_skill)
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
     try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing,source_check=require_current_source))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)
