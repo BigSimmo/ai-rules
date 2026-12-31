@@ -4,7 +4,7 @@
 Josh, 31 Dec 2026: "i want to be able to approve all admin commmands on my phone", from every agent. Nobody has to start
 phone_admin.py by hand. One pass:
   1. any request already asked about whose signed yes has arrived goes to the broker, however late the reply came, and
-     again each minute if the PC was not ready, for as long as the yes stands (24 hours at most);
+     again every half hour if the PC was not ready, for as long as the yes stands (24 hours at most), others in between;
   2. otherwise, if no question is waiting (each gets 30 minutes on its own), the oldest unasked one is sent.
 A request is asked about once, or once more after a yes without the phrase. New questions wait during quiet hours (9 pm to
 7 am); a yes is used at any hour. It approves nothing itself: phone_admin.py and the broker make every check.
@@ -46,7 +46,7 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
     t, done = now(), {"carried": 0, "asked": 0, "waiting": 0}
     for k in [k for k, v in state.items() if t - v["at"] >= 2 * DAY]:
         del state[k]
-    fresh, live = [], set()
+    fresh, live, tried = [], set(), False
     for rid in waiting(t, state):
         entry = state.get(rid)
         if entry and entry.get("closed"):
@@ -61,14 +61,18 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
         if not entry or (entry.get("unsent", 0) in (1, 2) and t - entry["at"] >= TURN):  # a failed send is tried 3 times
             fresh.append((rid, p))
             continue
+        if tried or t - entry.get("tried", 0) < TURN:  # one try a pass, then others get their turn
+            continue
         seen_at = now()
         found = [r for r in pa.standing(p) or [] if r.get("id") not in entry["bare"]]
         if not found:
             continue
         try:
             res = pa.carry(req, p, found[-1], seen_at, sleep, now)
-        except pa.NotStarted:  # the PC was not ready: tried again next minute, for as long as his yes stands
-            pass
+        except pa.NotStarted:  # the PC was not ready: tried again in half an hour, for as long as his yes stands
+            entry["tried"], tried = now(), True
+            save()
+            continue
         except pa.Stop:  # final for this request: never carried or asked again
             entry["closed"] = True
         else:
@@ -82,6 +86,7 @@ def one_pass(state, sleep=time.sleep, now=time.time, save=lambda: None):
         save()
         break  # one command per pass; the next one is looked up afresh in a minute
     else:
+        t = now()  # a try can take 15 minutes
         again = next((k for k, v in state.items() if v.get("again") and not v.get("closed")), None)
         busy = any(k in live and not v.get("again") and t - v["at"] < TURN for k, v in state.items())
         pick = None
