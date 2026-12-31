@@ -110,6 +110,80 @@ class DoorTests(unittest.TestCase):
             proc.poll.return_value = 1
             self.assertNotIn("4243", self.door._t_process_list({}))
 
+    def test_unconfirmed_stop_audits_unconfirmed_and_confirmed_exit_pops_child(self):
+        door = server.Door(None, self.state, mode="owner", estop_path=str(pathlib.Path(self.tmp.name) / "no-estop.json"))
+        proc = mock.Mock(pid=4244)
+        proc.poll.return_value = None
+        door._children[proc.pid] = {"proc": proc, "start": "tok", "since": time.time()}
+        with mock.patch.object(server, "_proc_start_token", return_value="tok"), \
+             mock.patch.object(server, "_kill_tree"), \
+             mock.patch.object(door, "audit") as audit:
+            res = door.handle_rpc(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "process_stop", "arguments": {"pid": proc.pid}}},
+                FULL,
+            )["result"]
+        self.assertTrue(res["isError"])
+        self.assertIn("not confirmed", res["content"][0]["text"])
+        self.assertEqual(audit.call_args.args, ("process_stop", "unconfirmed"))
+        self.assertIn(proc.pid, door._children)
+
+        # Already-finished child is popped immediately on process_stop.
+        proc.poll.return_value = 0
+        with self.assertRaisesRegex(server.ToolError, "already finished"):
+            door._t_process_stop({"pid": proc.pid})
+        self.assertNotIn(proc.pid, door._children)
+
+        # Confirmed exit after _kill_tree() pops immediately too.
+        proc2 = mock.Mock(pid=4245)
+        proc2.poll.return_value = None
+        door._children[proc2.pid] = {"proc": proc2, "start": "tok2", "since": time.time()}
+
+        def finish_proc(target):
+            target.poll.return_value = -9
+
+        with mock.patch.object(server, "_proc_start_token", return_value="tok2"), \
+             mock.patch.object(server, "_kill_tree", side_effect=finish_proc):
+            self.assertEqual(door._t_process_stop({"pid": proc2.pid}), "stopped process 4245")
+        self.assertNotIn(proc2.pid, door._children)
+
+    def test_concurrent_process_stop_calls_only_kill_once(self):
+        proc = mock.Mock(pid=4246)
+        proc.poll.return_value = None
+        self.door._children[proc.pid] = {"proc": proc, "start": "tok", "since": time.time()}
+        entered = threading.Event()
+        release = threading.Event()
+        errors = []
+        results = []
+
+        def slow_kill(target):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            target.poll.return_value = -9
+
+        def first():
+            results.append(self.door._t_process_stop({"pid": proc.pid}))
+
+        def second():
+            try:
+                self.door._t_process_stop({"pid": proc.pid})
+            except server.ToolError as exc:
+                errors.append(str(exc))
+
+        with mock.patch.object(server, "_proc_start_token", return_value="tok"), \
+             mock.patch.object(server, "_kill_tree", side_effect=slow_kill) as kill:
+            t1 = threading.Thread(target=first)
+            t1.start()
+            self.assertTrue(entered.wait(5))
+            second()
+            release.set()
+            t1.join(5)
+        self.assertEqual(kill.call_count, 1)
+        self.assertEqual(results, ["stopped process 4246"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("already in progress", errors[0])
+        self.assertNotIn(proc.pid, self.door._children)
+
     def test_startup_failures_log_categories_without_argument_values(self):
         args = ["--state-dir", str(self.state), "--mode", "owner"]
         log = self.state / "startup-error.log"
@@ -130,6 +204,56 @@ class DoorTests(unittest.TestCase):
         with mock.patch.object(server, "main", return_value=2):
             server._run_logged(["--state-dir", str(other), "--state-dir", str(self.state)])
         self.assertFalse((other / "startup-error.log").exists())
+
+    def test_startup_failure_option_scanning_and_post_parse_system_exit(self):
+        decoy = self.state / "decoy"
+        real = self.state / "real"
+        abbrev = self.state / "abbrev"
+        for argv in (
+            ["--state-dir", str(real), "--", "--state-dir", str(decoy)],
+            ["--state-dir", str(real), "--edge-hub-url", f"--state-dir={decoy}"],
+            ["--state-dir", str(real), "--edge-hub-url", "--state-dir", str(decoy)],
+        ):
+            with self.subTest(argv=argv):
+                server._startup_failure(argv, "test reason")
+                self.assertTrue((real / "startup-error.log").exists())
+                self.assertFalse((decoy / "startup-error.log").exists())
+        server._startup_failure([f"--state={abbrev}"], "abbrev reason")
+        self.assertTrue((abbrev / "startup-error.log").exists())
+
+        post = self.state / "post"
+        post.mkdir()
+        (post / "tokens.json").write_text("[]", encoding="utf-8")
+        base_args = [
+            "--mode", "owner", "--state-dir", str(post),
+            "--edge-hub-url", "https://hub.example", "--owner-profile", str(self.tmp.name),
+            "--port", "0",
+        ]
+        for code, expected in (("secret-exit-text", "startup exited (SystemExit)"), (3, "startup exited (exit 3)")):
+            with self.subTest(code=code), mock.patch.object(server, "ThreadingHTTPServer", side_effect=SystemExit(code)):
+                with self.assertRaises(SystemExit):
+                    server._run_logged(base_args)
+            log_text = (post / "startup-error.log").read_text(encoding="utf-8")
+            self.assertIn(expected, log_text)
+            self.assertNotIn("argument parsing failed", log_text)
+            self.assertNotIn("secret-exit-text", log_text)
+
+    def test_timeout_preserves_first_stdout_on_second_communicate_error(self):
+        for second in (
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad"),
+            OSError("pipe closed"),
+            server.subprocess.TimeoutExpired("synthetic", 2, output=None),
+        ):
+            with self.subTest(second=type(second).__name__):
+                proc = mock.Mock(pid=4247, stdout=None)
+                first = server.subprocess.TimeoutExpired("synthetic", 5, output=b"from-first")
+                proc.communicate.side_effect = [first, second]
+                with mock.patch.object(server.subprocess, "Popen", return_value=proc), \
+                     mock.patch.object(server, "_proc_start_token", return_value=None), \
+                     mock.patch.object(server, "_kill_tree"):
+                    with self.assertRaises(server.CommandTimedOut) as raised:
+                        self.door._run_now("test", None, 5)
+                self.assertIn("from-first", str(raised.exception))
 
     def test_timeout_does_not_wait_forever_for_inherited_pipes(self):
         for held in (False, True):

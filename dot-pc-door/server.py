@@ -580,6 +580,13 @@ class CommandTimedOut(ToolError):
     """The process was started. Its side effects may already have occurred."""
 
 
+class StopUnconfirmed(ToolError):
+    """_kill_tree() ran, but the process had not exited when checked."""
+
+
+_startup_stage = threading.local()
+
+
 def _proc_start_token(pid: int) -> str | None:
     """A value that changes if the pid is reused: the process start time. None when it cannot be read."""
     try:
@@ -1054,6 +1061,9 @@ class Door:
         except CommandTimedOut:
             outcome = "timeout"
             raise
+        except StopUnconfirmed:
+            outcome = "unconfirmed"
+            raise
         finally:
             self._ctx.principal = None
             self.audit(name if name in TOOL_DEFS else "unknown", outcome, agent=agent, profile=profile,
@@ -1121,10 +1131,10 @@ class Door:
         try:
             try:
                 stdout, stderr = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as first_exc:
                 _kill_tree(proc)
                 # An escaped descendant can keep a pipe open after the shell exits.
-                stdout = ""
+                stdout: str | bytes = ""
                 try:
                     stdout, _ = proc.communicate(timeout=2)
                 except subprocess.TimeoutExpired as exc:
@@ -1133,11 +1143,16 @@ class Door:
                     # Its reader appends one complete string. Never read the pipe
                     # concurrently or wait for the other reader here.
                     captured = getattr(proc, "_stdout_buff", None)
-                    stdout = exc.stdout or (captured[0] if isinstance(captured, list) and captured else "")
-                    if isinstance(stdout, bytes):
-                        stdout = stdout.decode(proc.stdout.encoding or "utf-8", errors="replace")
+                    stdout = (
+                        exc.stdout
+                        or (captured[0] if isinstance(captured, list) and captured else "")
+                        or first_exc.stdout
+                    )
                 except (UnicodeError, OSError):
-                    pass
+                    captured = getattr(proc, "_stdout_buff", None)
+                    stdout = first_exc.stdout or (captured[0] if isinstance(captured, list) and captured else "")
+                if isinstance(stdout, bytes):
+                    stdout = stdout.decode(getattr(proc.stdout, "encoding", None) or "utf-8", errors="replace")
                 # The process was started, so report an error and never retry automatically.
                 raise CommandTimedOut(
                     f"timed out after {timeout} s. Check the outcome before retrying.\n{stdout or ''}"
@@ -1287,16 +1302,32 @@ class Door:
             raise ToolError("pid must be a positive integer")
         with self._lock:
             rec = self._children.get(pid)
-        if rec is None or rec["start"] is None:
-            raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
-        proc = rec["proc"]
-        if proc.poll() is not None:
-            raise ToolError("that process has already finished.")
-        if _proc_start_token(pid) != rec["start"]:  # pid reused by another process
-            raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
-        _kill_tree(proc)
-        if proc.poll() is None:
-            raise ToolError("Process termination not confirmed. Check process_list before retrying.")
+            if rec is None or rec["start"] is None:
+                raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
+            proc = rec["proc"]
+            if proc.poll() is not None:
+                self._children.pop(pid, None)
+                raise ToolError("that process has already finished.")
+            if rec.get("stopping"):
+                raise ToolError("a stop is already in progress for that process. Check process_list before retrying.")
+            expected_start = rec["start"]
+            rec["stopping"] = True
+        exited = False
+        try:
+            if _proc_start_token(pid) != expected_start:  # pid reused by another process
+                raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
+            if proc.poll() is not None:
+                exited = True
+                raise ToolError("that process has already finished.")
+            _kill_tree(proc)
+            exited = proc.poll() is not None
+            if not exited:
+                raise StopUnconfirmed("Process termination not confirmed. Check process_list before retrying.")
+        finally:
+            with self._lock:
+                rec["stopping"] = False
+                if exited and self._children.get(pid) is rec:
+                    self._children.pop(pid, None)
         self.audit("process_stop", "stopped")
         return f"stopped process {pid}"
 
@@ -1473,7 +1504,7 @@ def make_handler(door: Door):
     return Handler
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mode", choices=MODES, default=os.environ.get("PC_LOCAL_MODE", "dot"),
                     help="dot: today's Dot door (port 8750). owner: pc-local owner instance (127.0.0.1:8751, tokens.json only).")
@@ -1494,7 +1525,13 @@ def main(argv: list[str] | None = None) -> int:
                     help="File holding the Edge Hub bearer (kept out of the task command line).")
     ap.add_argument("--clinical-root", action="append", default=None,
                     help="A clinical folder (by real path; repeat or use DOT_PC_DOOR_CLINICAL_ROOTS, ';'-separated). It is refused under any name or link.")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _build_parser()
     args = ap.parse_args(argv)
+    _startup_stage.parsed = True
     clinical_roots = args.clinical_root or [r for r in os.environ.get("DOT_PC_DOOR_CLINICAL_ROOTS", "").split(";") if r.strip()]
     edge_token = os.environ.get("EDGE_HUB_TOKEN")
     if args.edge_hub_token_file:
@@ -1528,20 +1565,40 @@ def main(argv: list[str] | None = None) -> int:
 def _startup_failure(argv: list[str] | None, reason: str) -> None:
     # Scheduled tasks can lose stderr. Never record argument values or exception text.
     args = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+    long_opts = {opt for opt in parser._option_string_actions if opt.startswith("--")}
+    value_opts = {opt for opt, act in parser._option_string_actions.items() if opt.startswith("--") and act.nargs != 0}
+    # Match argparse option scanning: stop at --, skip values of value-taking flags,
+    # resolve unique long-option prefixes, and keep the last occurrence.
+    parsed: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            break
+        if arg.startswith("--") and len(arg) > 2:
+            opt, sep, val = arg.partition("=")
+            if len(opt) > 2:
+                resolved = opt if opt in long_opts else None
+                if resolved is None:
+                    matches = [candidate for candidate in long_opts if candidate.startswith(opt)]
+                    if len(matches) == 1:
+                        resolved = matches[0]
+                if resolved in value_opts:
+                    if sep:
+                        parsed[resolved] = val
+                        i += 1
+                        continue
+                    if i + 1 < len(args):
+                        parsed[resolved] = args[i + 1]
+                        i += 2
+                        continue
+                    break
+        i += 1
 
-    def option(name, default):
-        # argparse keeps the last occurrence, so the log goes where main() would have put state.
-        found = default
-        for i, arg in enumerate(args):
-            if arg == name and i + 1 < len(args):
-                found = args[i + 1]
-            elif arg.startswith(name + "="):
-                found = arg.split("=", 1)[1]
-        return found
-
-    mode = option("--mode", os.environ.get("PC_LOCAL_MODE", "dot"))
+    mode = parsed.get("--mode", os.environ.get("PC_LOCAL_MODE", "dot"))
     folder = "pc-local-owner" if mode == "owner" else "dot-pc-door"
-    state = option("--state-dir", os.environ.get("DOT_PC_DOOR_STATE"))
+    state = parsed.get("--state-dir", os.environ.get("DOT_PC_DOOR_STATE"))
     root = pathlib.Path(state) if state else pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / folder
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -1553,15 +1610,23 @@ def _startup_failure(argv: list[str] | None, reason: str) -> None:
 
 def _run_logged(argv: list[str] | None = None) -> int:
     """Keep scheduled startup failures observable without logging private arguments."""
+    _startup_stage.parsed = False
     try:
         code = main(argv)
     except SystemExit as exc:
         if exc.code:
-            _startup_failure(argv, "argument parsing failed")
+            if getattr(_startup_stage, "parsed", False):
+                reason = (f"startup exited (exit {exc.code})" if type(exc.code) is int
+                          else "startup exited (SystemExit)")
+            else:
+                reason = "argument parsing failed"
+            _startup_failure(argv, reason)
         raise
     except Exception as exc:
         _startup_failure(argv, f"startup exception: {type(exc).__name__}")
         raise
+    finally:
+        _startup_stage.parsed = False
     if code:
         _startup_failure(argv, f"configuration rejected (exit {code})")
     return code
