@@ -34,8 +34,8 @@ import { loadOwnerPublicKeys, v2Time, verifyOwnerApprovalV2 } from './owner-reco
 export { flushAudit } from './admin-audit.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
-// A signed yes for a command that cannot be undone (and any `approve-by-record --lease`) is a short lease: the helper
-// repeats it while the yes still stands, so one Josh takes back, or a helper that stops, lapses within this time.
+// An approval on a signed record is a short lease, counted from when the yes was last seen standing on the hub. The helper
+// repeats it while the yes stands, so one Josh takes back, or a helper that stops, lapses within this time.
 export const RECORD_LEASE_MS = 15_000;
 // Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
 // Josh is asked about (approve-in-chat); auto-approved commands have no length limit.
@@ -314,7 +314,8 @@ export function shownProblem(question, req) {
   return '';
 }
 
-export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export const LOOK_AGAIN = 'the yes was last seen too long ago; look it up again';
+export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), seenAt = now } = {}) {
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
   const { req } = file;
@@ -329,7 +330,8 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   if (!check.ok) return { ok: false, reason: check.reason };
   const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
   if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
-  const expires = Math.min(now + Math.min(ttlMs, irreversibleReason(req.command) ? RECORD_LEASE_MS : APPROVAL_TTL_MS), v2Time(record.expires_at, 'expires_at'));
+  if (!Number.isFinite(seenAt) || seenAt > now || seenAt + RECORD_LEASE_MS <= now) return { ok: false, reason: LOOK_AGAIN };
+  const expires = Math.min(seenAt + RECORD_LEASE_MS, v2Time(record.expires_at, 'expires_at'));
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
     by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
@@ -575,7 +577,7 @@ export function approvalAsk(req, requestSha256) {
 export function heldApprovalRoute(req, requestSha256, { auto = true } = {}) {
   const { ask } = approvalAsk(req, requestSha256);
   const hard = irreversibleReason(req.command);
-  const record = `With the signed record: node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json>`;
+  const record = `With the signed record: node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json> (lasts 15 seconds: repeat it while his yes stands, or have Hermes Local run scripts/admin-broker/phone_admin.py ${req.id}, which asks him and does this)`;
   const send = `Send him this, with nothing after the last line:\n\n${ask}\n\n`;
   if (hard) {
     return `Only Josh's own typed words can approve this one; another agent, a card or a chat quote cannot. ${send}He replies to that message with yes and at least two words from it, for example "yes, wipe the disk" or "yes, change boot settings"; a bare yes is declined. ${record}\nIf signed records are not switched on for this PC, Josh runs the command himself in an Administrator window.`;
@@ -646,7 +648,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (approval.kind === 'record') {
     // Re-verified from the stored signed record at run time (signature, expiry, scope, owner-only, self-approval).
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
-    if (approval.expires > now + (irreversibleReason(req.command) ? RECORD_LEASE_MS : APPROVAL_TTL_MS)) return 'approval lasts too long';
+    if (approval.expires > now + RECORD_LEASE_MS) return 'approval lasts too long';
     return recordProblem(approval.record, req, requestSha256, approval.by, { env, now });
   }
   if (approval.kind === 'agent') {
@@ -669,12 +671,12 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
 }
 
 // Runs in the elevated scheduled task. exec(command) -> { code, stdout, stderr }.
-export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
+export function runApproved({ key, exec, env = process.env, now = null, clock = now === null ? Date.now : () => now, hardstopOpts } = {}) {
   const d = dirs(env);
   const out = [];
   const auto = autoApproveEnabled(env);
   if (!key && !chatApprovalsEnabled(env) && !auto) { log(d, { event: 'broker_no_key' }); return out; }
-  if (auto) autoApprovePending(d, env, now, hardstopOpts);
+  if (auto) autoApprovePending(d, env, clock(), hardstopOpts);
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
@@ -689,7 +691,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     // Re-read and re-hash the request now; the command that runs below comes from these same bytes.
     const file = readRequestFile(id, env);
     const req = file?.req ?? null;
-    const bad = verify(approval, req, file?.requestSha256 ?? '', key, now, env);
+    const bad = verify(approval, req, file?.requestSha256 ?? '', key, clock(), env);
     if (bad) {
       log(d, { event: 'refuse', id, reason: bad, approved_sha256: approval?.request_sha256 ?? null, request_sha256: file?.requestSha256 ?? null });
       out.push({ id, ran: false, reason: bad }); continue;
@@ -698,6 +700,8 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     // Single use: claim the id before running; a second broker run cannot claim it again.
     try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
     const recheck = checkCommand(req.command, { hardstopOpts });
+    // Looked at again at the last moment, so a pause since the check above cannot outlive a lapsed yes.
+    if (recheck.ok && approval.expires < clock()) Object.assign(recheck, { ok: false, reason: 'approval lapsed before launch' });
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
@@ -706,12 +710,14 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
       continue;
     }
     let r;
-    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e) }; }
-    const result = { id, ran: true, code: r.code, stdout: String(r.stdout ?? '').slice(0, 20_000),
-      stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
+    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e), outcome: 'unknown' }; }
+    // launched false: Windows never started it. outcome unknown: it started, but the broker did not see it finish.
+    const ran = r.launched !== false;
+    const result = { id, ran, code: r.code, ...(ran ? {} : { reason: 'the command could not be launched' }), ...(ran && r.outcome ? { outcome: r.outcome } : {}),
+      stdout: String(r.stdout ?? '').slice(0, 20_000), stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
-    log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
-    audit(d, env, req, approval, r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
+    log(d, { event: ran ? 'run' : 'launch_failed', id, code: r.code, sha256: req.sha256 });
+    audit(d, env, req, approval, !ran ? 'refused' : r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
     out.push(result);
   }
   return out;
@@ -730,8 +736,11 @@ export function requestState(id, env = process.env) {
   const result = readResult(id, env);
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
-  if (existsSync(path.join(d.used, id))) return { state: 'started: no result yet' };
-  if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
+  if (existsSync(path.join(d.used, id))) return { state: 'claimed: the broker has taken it and it may be running; no result yet' };
+  // An approval that has lapsed approves nothing, so the request reads as waiting again.
+  let live = false;
+  try { live = JSON.parse(readFileSync(path.join(d.approvals, `${id}.json`), 'utf8')).expires >= Date.now(); } catch {}
+  if (live) return { state: 'approved, runs within a minute while Josh is logged on' };
   const auto = autoApproveEnabled(env);
   const hold = autoHoldReason(req.command);
   // The ref is also its own field, so it can be copied without the text around it.

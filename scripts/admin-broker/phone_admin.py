@@ -95,12 +95,13 @@ def records(p):
     return oa.call(url, {"Authorization": "Bearer " + oa.secret("CLOUDFLARE_EDGE_HUB_TOKEN")}).get("records", [])
 
 
-def approve(req, record):
+def approve(req, record, seen):
     """The broker verifies the record itself. A refusal there is final."""
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "record.json"
         path.write_text(json.dumps(record, ensure_ascii=False), "utf-8")
-        return broker("approve-by-record", req["id"], "--sha256", req["request_sha256"], "--by", APPROVER, "--lease", "--record", path)
+        return broker("approve-by-record", req["id"], "--sha256", req["request_sha256"], "--by", APPROVER,
+                      "--seen-at", int(seen * 1000), "--record", path)
 
 
 def standing(p):
@@ -112,30 +113,31 @@ def standing(p):
         return None
 
 
-def carry(req, p, rec, sleep, now):
+def carry(req, p, rec, seen_at, sleep, now):
     """Hand the yes to the broker and keep renewing the lease while it stands. Says only what the broker shows."""
-    code, text = approve(req, rec)
-    if code:  # final: the same question would be refused again
+    code, text = approve(req, rec, seen_at)
+    if code and "look it up again" not in text:  # final: the same question would be refused again
         raise Stop(1, "the broker refused the record; file the request again: " + text[-200:])
     until, lapse, why = now() + MAX_WAIT, None, ""
     while True:
         seen = show(req["id"])
         if seen.get("result"):
             return seen["result"]
-        started = str(seen.get("state") or "").startswith("started")
-        if started and (lapse or now() >= until):
-            raise Stop(1, "the command has started and has no result yet; check admin.mjs status, do not ask again")
+        taken = str(seen.get("state") or "").startswith("claimed")
+        if taken and (lapse or now() >= until):
+            raise Stop(1, "the PC helper had already taken the command, so it may be running; no result yet: check admin.mjs status, do not ask again")
         if lapse:
             if now() >= lapse:
                 raise Stop(1, why + "; the command did not start and this approval has lapsed")
-        elif not started:
+        elif not taken:
+            seen_at = now()  # taken before the look, so a slow answer only shortens the lease
             held = standing(p)
             if held is not None and not any(r.get("id") == rec.get("id") for r in held):
                 lapse, why = now() + LEASE + 5, "Josh took the yes back or it ran out"
             elif now() >= until:
                 lapse, why = now() + LEASE + 5, "the broker did not start it in time"
             elif held is not None:
-                approve(req, rec)  # a refusal here means it started or was denied: the next look shows which
+                approve(req, rec, seen_at)  # refused if the look is stale, or the request was taken or denied: look again
         sleep(5)
 
 
@@ -152,10 +154,11 @@ def main(argv=None, sleep=time.sleep, now=time.time):
     end = now() + min(max(a.wait, 0), MAX_WAIT)
 
     while True:
+        seen_at = now()
         found = records(p)
         if found:
             rec = found[-1]
-            res = carry(req, p, rec, sleep, now)
+            res = carry(req, p, rec, seen_at, sleep, now)
             return {"ok": bool(res.get("ran")), "id": a.id, "approved": True, "result": res}
         if not asked:
             ask(p)

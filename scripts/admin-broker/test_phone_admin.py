@@ -51,9 +51,9 @@ class PhoneAdmin(unittest.TestCase):
         self.assertEqual(r.code, 1); self.assertIn("took the yes back", r.reason); self.assertIn("did not start", r.reason)
         self.assertEqual(ap.call_count, 2)
 
-    def test_taken_back_too_late_says_it_started_or_ran(self):
-        r, _, _ = self.go([req(), req(), req(state="started: no result yet")], [[{"id": "r1"}], []], [(0, "ok")])
-        self.assertIn("has started", r.reason)
+    def test_taken_back_too_late_says_it_was_taken_or_ran(self):
+        r, _, _ = self.go([req(), req(), req(state="claimed: no result yet")], [[{"id": "r1"}], []], [(0, "ok")])
+        self.assertIn("already taken", r.reason)
         r, _, _ = self.go([req(), req(), req(result={"ran": True})], [[{"id": "r1"}], []], [(0, "ok")])
         self.assertTrue(r["ok"])
 
@@ -64,6 +64,10 @@ class PhoneAdmin(unittest.TestCase):
     def test_the_lease_is_renewed_past_three_minutes_and_ends(self):
         r, _, ap = self.go(lambda i: req(), lambda p: [{"id": "r1"}], lambda *a: (0, "ok"))
         self.assertEqual(r.code, 1); self.assertIn("in time", r.reason); self.assertGreater(ap.call_count, 100)
+
+    def test_each_lease_counts_from_before_the_hub_look(self):
+        _, _, ap = self.go([req(), req(), req(), req(result={"ran": True})], lambda p: [{"id": "r1"}], [(1, "Not done: look it up again"), (0, ""), (0, "")])
+        self.assertEqual([c.args[2] for c in ap.call_args_list], [0, 0, 5])
 
     def test_hermes_cannot_carry_its_own_request(self):
         for by in ("hermes-local", "Hermes Local", "hermes"):
@@ -97,8 +101,8 @@ class PhoneAdmin(unittest.TestCase):
             seen["rec"] = json.loads(Path(a[-1]).read_text("utf-8")); seen["argv"] = a
             return 0, ""
         with mock.patch.object(pa, "broker", side_effect=fake):
-            pa.approve(req(), {"id": "r1", "words": "yes"})
-        self.assertIn("--lease", seen["argv"])
+            pa.approve(req(), {"id": "r1", "words": "yes"}, 12.5)
+        self.assertEqual(seen["argv"][seen["argv"].index("--seen-at") + 1], 12500)
         self.assertEqual(seen["rec"], {"id": "r1", "words": "yes"}); self.assertIn(H, seen["argv"])
 
 

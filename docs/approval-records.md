@@ -121,10 +121,20 @@ approval itself, and the broker still makes every check. A command too long, or 
 The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
 different question never counts. A command that starts or ends with blank space is refused, because a phone hides it.
 
-The helper's approval is a 15 second lease (`--lease`; the broker forces it for disk and boot commands). The helper repeats
-it every few seconds, only while the hub still holds the yes. If Josh takes the yes back, or the helper or hub stops,
-it lapses. The limit: a command can still start in the few seconds before the lapse, and one that has started is not
-stopped. The helper then says it started; it never reports a stop it has not seen.
+Every approval on a signed record is a 15 second lease, checked by the elevated runner. It counts from just before the
+yes was last looked up on the hub (`--seen-at`), and the runner looks at the time again just before it launches the
+command. The helper repeats it every few seconds, only while the hub still holds the yes. If Josh takes the yes back, or
+the helper or hub stops, it lapses and the request reads as waiting again. `status` keeps approved, claimed (the runner
+has it; it may be running), ran, not launched and outcome unknown apart.
+
+Known limits:
+
+- A command can still start in the seconds before a lapse, and one that has started is not stopped.
+- The runner trusts the helper's word for when it looked, and this PC's clock. Every agent here runs under Josh's Windows
+  account, so one could misstate that. It still could not run anything Josh did not sign for, and never after the signed
+  yes itself expires. Closing this needs a hub key for the elevated task, which is a new key and Josh's decision.
+- Any program under Josh's account can write a denial, which blocks a request for good and reads as "denied by Josh".
+  That is older than this change; it can only stop a command, and the request can be filed again.
 
 Agent names (`--by`) are declared, not proven, here as in the rest of the broker. The broker refuses an approval carried
 under the requester's own name, so the helper stops before asking about a request filed as Hermes Local. That is a

@@ -151,7 +151,7 @@ t('expires_at with a +08:00 or +0800 offset is stored as the correct instant and
   const local = ms => iso(ms + 8 * 3_600_000).replace('Z', '+08:00');
   for (const fmt of [local, ms => local(ms).replace('+08:00', '+0800')]) {
     const r = file(HELD);
-    const exp = Math.floor((NOW + 5 * 60_000) / 1000) * 1000;
+    const exp = Math.floor((NOW + 5_000) / 1000) * 1000;
     const rec = issue(r, { expires_at: fmt(exp) });
     const res = byRecord(r, rec, { now: NOW });
     assert.ok(res.ok, res.reason);
@@ -408,24 +408,47 @@ t('a signed yes counts only when the signed question showed this exact command',
   for (const c of [` ${HELD}`, `${HELD}\n`, `${HELD}\u00a0`]) assert.match(m.shownProblem(`${m.askIntro(c)}\n${c.trim()}`, { command: c }), /blank space/);
   assert.match(m.shownProblem('x', { command: 'Remove-Item C:\\\u0430' }), /look different on a phone/);
 });
-t('a yes that cannot be undone, or taken with --lease, lapses in seconds unless it is repeated', () => {
+t('a signed yes lapses in seconds, counted from when it was last seen, unless it is repeated', () => {
   const e = tierEnv('lease');
   const go = (r, now) => m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env: e, now, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
-  for (const [c, o] of [[DISK, {}], [HELD, { ttlMs: m.RECORD_LEASE_MS }]]) {
+  for (const c of [DISK, HELD]) {
     const r = fileIn(e, c), rec = issue(r, c === DISK ? { risk: 'hard_line', words: 'yes, wipe the disk' } : {}), t0 = Date.now();
-    const ok = byRecord(r, rec, { env: e, now: t0, ...o });
+    const ok = byRecord(r, rec, { env: e, now: t0, seenAt: t0 - 5_000 });
     assert.ok(ok.ok, ok.reason);
-    assert.equal(ok.expires, t0 + m.RECORD_LEASE_MS);
+    assert.equal(ok.expires, t0 - 5_000 + m.RECORD_LEASE_MS);
+    for (const seenAt of [t0 - m.RECORD_LEASE_MS, t0 + 1, NaN]) refused(byRecord(r, rec, { env: e, now: t0, seenAt }), /look it up again/);
     assert.match(go(r, t0 + m.RECORD_LEASE_MS + 1).reason, /expired/);
-    assert.ok(byRecord(r, rec, { env: e, now: t0 + 20_000, ...o }).ok, 'the same yes can be renewed');
+    assert.ok(byRecord(r, rec, { env: e, now: t0 + 20_000 }).ok, 'the same yes can be renewed');
     assert.equal(go(r, t0 + 21_000).ran, true);
-    refused(byRecord(r, rec, { env: e, now: t0 + 22_000, ...o }), /already ran/);
+    refused(byRecord(r, rec, { env: e, now: t0 + 22_000 }), /already ran/);
   }
-  // A longer approval written by hand for a command that cannot be undone is refused.
-  const r = fileIn(e, DISK), t0 = Date.now();
-  assert.ok(byRecord(r, issue(r, { risk: 'hard_line', words: 'yes, wipe the disk' }), { env: e, now: t0 }).ok);
+  // A longer approval written by hand is refused, for an ordinary held command too.
+  const r = fileIn(e, HELD), t0 = Date.now();
+  assert.ok(byRecord(r, issue(r), { env: e, now: t0 }).ok);
   const f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
   writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), expires: t0 + 10 * 60_000 }));
   assert.match(go(r, t0).reason, /lasts too long/);
+});
+t('status keeps waiting, approved, claimed, ran, not launched and unknown apart, and a pause before launch cannot outlive the yes', () => {
+  const e = tierEnv('states'), opts = { key: null, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } };
+  const ready = () => { const r = fileIn(e, HELD); assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() }).ok); return r; };
+  const state = r => m.requestState(r.id, e);
+  let r = ready();
+  assert.match(state(r).state, /^approved/);
+  m.runApproved({ ...opts, exec: () => { assert.match(state(r).state, /^claimed/); return { code: 0, stdout: '', stderr: '' }; } });
+  assert.equal(state(r).state, 'ran');
+  r = ready();
+  m.runApproved({ ...opts, exec: () => ({ code: -1, launched: false, stderr: 'ENOENT' }) });
+  assert.equal(state(r).state, 'refused'); assert.match(state(r).result.reason, /could not be launched/);
+  r = ready();
+  m.runApproved({ ...opts, exec: () => { throw new Error('lost'); } });
+  assert.equal(state(r).result.outcome, 'unknown');
+  r = ready();
+  let looks = 0; const t0 = Date.now();
+  m.runApproved({ ...opts, clock: () => t0 + (looks++ < 2 ? 0 : 60_000), exec: () => assert.fail('must not run') });
+  assert.match(state(r).result.reason, /lapsed before launch/);
+  r = fileIn(e, HELD);
+  assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() - 60_000 }).ok);
+  assert.match(state(r).state, /^held/); assert.ok(state(r).approval_ref, 'a lapsed yes leaves the request open to ask again');
 });
 console.log(`${pass} passed`);
