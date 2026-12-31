@@ -58,7 +58,7 @@ Read `references/notion-schema-and-format.md` for exact IDs, properties, and syn
    - New card
      `YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
    - Replacement card
-     `Supersedes <previous ISO date> note: YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
+     `YYYY-MM-DD. Supersedes <previous ISO date> note. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
 3. **Return:** Notion page link, Supermemory namespace/status, the ready-to-copy Perfected Prompt, and key refinements made.
 
 ## Notion Page-Shape Recipe (Required Order)
