@@ -718,7 +718,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
       "role": "reviewed_local_control_dependency",
-      "sha256": "f2a1e438dbed1dbde946a4928d738660992c8872f5f2ac0814c4acf837180c30"
+      "sha256": "8748d9b0d422eaa3227efd966041f43652606477cc34a31ea10ea7bfcf331293"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",

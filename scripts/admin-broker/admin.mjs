@@ -6,12 +6,14 @@
 //   list                                                   anyone: pending requests
 //   approve-in-chat <id> --sha256 <request_sha256> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
 //                                                          the agent Josh is talking to, after his yes in that chat
-//   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json>
+//   approve-by-record <id> --sha256 <request_sha256> --by <agent> --record <path|json> [--seen-at <epoch ms>]
 //                                                          a signed v2 owner approval record (Ed25519; keys from OWNER_APPROVAL_PUBKEYS_PATH);
-//                                                          the only owner approval for a held (non-routine) command
+//                                                          the only owner approval for a held command, with the exact phrase shown.
+//                                                          It lasts 15 seconds from --seen-at (when the yes was last seen on the hub;
+//                                                          default now) and is repeated while the yes stands, so one taken back lapses
 //   approve-by-agent <id> --sha256 <request_sha256> --by <agent> --where "<Paperclip task or comment>"
 //                                                          a DIFFERENT agent approves a risky (held) command; never your own request,
-//                                                          and never a disk, boot or restore-point command (Josh's typed words only)
+//                                                          and never a disk, boot or restore-point command (Josh runs those himself)
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              not from an agent shell
 // request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records
@@ -22,7 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, heldApprovalRoute, isAgentEnv, listPending, readAdminKey,
-  flushAudit, readRequestFile, requestState, runApproved } from './admin-core.mjs';
+  flushAudit, readRequestFile, requestState, runApproved, runSummary } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
@@ -34,7 +36,8 @@ const POWERSHELL = path.join(path.parse(INSTALL_ROOT).root, 'Windows', 'System32
 function psExec(command) {
   const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
     { encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true, env: cleanChildEnv() });
-  return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? String(r.error.message) : '') };
+  return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? String(r.error.message) : ''),
+    launched: !(r.error && !r.pid), ...(r.status === null ? { outcome: 'unknown' } : {}) };
 }
 
 switch (cmd) {
@@ -76,8 +79,8 @@ switch (cmd) {
     const arg = flag('--record') ?? '';
     let record = null;
     try { record = JSON.parse(arg.trim().startsWith('{') ? arg : (existsSync(arg) ? readFileSync(arg, 'utf8') : '')); } catch { record = null; }
-    const r = approveByRecord(rest[0], { requestSha256: flag('--sha256') ?? '', record, by: flag('--by') ?? '' });
-    print(r.ok ? `Approved ${rest[0]} on a signed owner approval record; runs within a minute while Josh is logged on.` : `Not done: ${r.reason}`);
+    const r = approveByRecord(rest[0], { requestSha256: flag('--sha256') ?? '', record, by: flag('--by') ?? '', ...(rest.includes('--seen-at') ? { seenAt: Number(flag('--seen-at')) } : {}) });
+    print(r.ok ? `Approved ${rest[0]} on a signed owner approval record for 15 seconds; repeat while the yes stands until it runs.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
   }
@@ -100,7 +103,7 @@ switch (cmd) {
     const problem = elevatedStartupProblem();
     if (problem) { print(`REFUSED: ${problem}`); process.exit(2); }
     const results = runApproved({ key: readAdminKey(), exec: psExec });
-    print(results.map(r => ({ id: r.id, ran: r.ran, code: r.code, reason: r.reason })));
+    print(runSummary(results));
     await flushAudit(); // after the commands have run: waits at most ~3 s for the audit post, never fails the run
     break;
   }
