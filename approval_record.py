@@ -98,21 +98,23 @@ def _norm(text: Any) -> str:
 
 
 PLAIN_STEPS = ("merge", "install", "deploy", "rebuild", "publish")
+PR_REF_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+")
 
 
-def _ordinary_resume(texts: list, idents: list) -> bool:
+def _ordinary_resume(texts: list, idents: list, raw: list) -> bool:
     """True only when every "resume"-type wording plainly concerns an ordinary thing such as a download."""
     if any(NOT_ORDINARY_RE.search(t) for t in (*texts, *idents)) or any(_AGENT_FUSED_RE.search(i.replace(" ", "")) for i in idents):
         return False
     if any(RESUME_RE.search(ORDINARY_RESUME_RE.sub(" ", t)) for t in texts):
         return False
-    # A merge, install or build that only mentions such a thing ("merge the change that re-enables the toggle") is itself no resume.
-    if any(i in PLAIN_STEPS for i in idents) and not any(f in i.replace(" ", "") for i in idents for f in RESUME_FUSED) \
-            and not any(RESUME_RE.search(i) for i in idents):
-        return True
-    # Otherwise every identifier must itself be ordinary, whatever the words say: the target is what would really be resumed.
-    named = [i for i in idents if i and not re.fullmatch(r"(?:resume|re ?enable|unfreeze|reactivate)", i)]
-    return bool(named or not any(idents)) and all(ORDINARY_THING_RE.match(i) or ORDINARY_RESUME_RE.fullmatch(i) for i in named)
+    # Whatever the words say, every identifier must itself be ordinary: the target is what would really be resumed. A merge,
+    # install or build of a named pull request that only mentions such a thing ("the change that re-enables the toggle")
+    # is no resume either, as long as no identifier has resume wording itself.
+    named = [(i, r) for i, r in zip(idents, raw) if i and not re.fullmatch(r"(?:resume|re ?enable|unfreeze|reactivate)", i)]
+    resumes = any(RESUME_RE.search(i) or any(f in i.replace(" ", "") for f in RESUME_FUSED) for i in idents)
+    return bool(named or not any(idents)) and all(
+        ORDINARY_THING_RE.match(i) or ORDINARY_RESUME_RE.fullmatch(i)
+        or (not resumes and (i in PLAIN_STEPS or bool(PR_REF_RE.fullmatch(r)))) for i, r in named)
 
 
 def owner_only(*texts: Any, idents: tuple = ()) -> bool:
@@ -122,7 +124,7 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     if any(OWNER_ONLY_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in OWNER_ONLY_FUSED):
         return True
     if any(RESUME_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in RESUME_FUSED):
-        return not _ordinary_resume(ts, ids)
+        return not _ordinary_resume(ts, ids, [str(i or "") for i in idents])
     return False
 
 
