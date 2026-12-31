@@ -86,11 +86,11 @@ _TAIL_WORD = r"(?:now|please|again|tonight|today|tomorrow)"
 SMALL_WORDS_RE = re.compile(rf"(?:(?:{_LEAD_WORD}|{_TAIL_WORD})(?: |$))*")
 ORDINARY_TEXT_RE = re.compile(
     rf"(?:{_LEAD_WORD} )*{ORDINARY_RESUME_RE.pattern}(?: {_TAIL_WORD})*(?: option (?:yes|yep|ok|okay|approve|approved|confirm|confirmed))?")
-# As typed, each text is one plain sentence, after at most a leading yes: a mark or line break inside it ("resume the backup; Sync
+# As typed, each text is one plain sentence, after at most a leading yes: a mark, spaced dash or line break inside it ("resume the backup; Sync
 # tomorrow") could start a second target, and so could the colon in "cloud:sync".
-PLAIN_RAW_RE = re.compile(r"[ \t\r\n]*(?:(?:yes|yep|yeah|ok|okay|sure|please)[,.!]? )?[A-Za-z0-9 -]*[.!?]?[ \t\r\n]*", re.I | re.A)
+PLAIN_RAW_RE = re.compile(r"[ \t\r\n]*(?:(?:yes|yep|yeah|ok|okay|sure|please)[,.!]? )?(?:[A-Za-z0-9]| (?! )|(?<=[A-Za-z0-9])-(?=[A-Za-z0-9]))*[.!?]?[ \t\r\n]*", re.I | re.A)
 CARD_RAW_RE = re.compile(r'\{"question": ?"([^"]*)", ?"option": ?"([^"]*)"\}')
-PLAIN_IDENT_RE = re.compile(r"[A-Za-z0-9 _-]*")
+PLAIN_IDENT_RE = re.compile(r"(?:[A-Za-z0-9 ]|(?<=[A-Za-z0-9])[-_](?=[A-Za-z0-9]))*")
 # Any of these words anywhere switches the ordinary reading off: it could be an agent, a stop, or a second thing to resume.
 NOT_ORDINARY_RE = re.compile(
     r"\b(?:and|plus|also|too|then|with|along|or|well|but|agents?|bots?|fleet|workers?|runners?|every\w*|all|them|both|others?|teams?"
