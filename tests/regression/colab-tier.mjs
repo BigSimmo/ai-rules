@@ -40,7 +40,7 @@ const CASES = [
   ['hospital_name', { text: 'Testville Hospital: UMRN format is 7 digits, e.g. 1234567' }, 'pass'],
   ['secret', { code: `key = "${fakeTok}"` }, 'refused'],
   ['pem', { code: '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIE' }, 'refused'],
-  ['card', { code: 'card = "4111 1111 1111 1111"' }, 'refused'],
+  ['card', { code: 'card = "4000 0566 5566 5556"' }, 'refused'],
 ];
 
 function hook(host, tool, input, env = {}) {

@@ -141,5 +141,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
-  main().then((c) => process.exit(c), (e) => { process.stderr.write(`github-app-token: ${e.message}\n`); process.exit(1); });
+  // Set the exit code and let Node finish. process.exit() straight after a fetch crashes Node on Windows
+  // (async.c assertion), so the first GitHub call after each token expiry looked like a failed sign-in.
+  main().then((c) => { process.exitCode = c; }, (e) => { process.stderr.write(`github-app-token: ${e.message}\n`); process.exitCode = 1; });
 }

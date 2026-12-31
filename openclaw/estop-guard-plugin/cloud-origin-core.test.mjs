@@ -44,7 +44,7 @@ test('node exec gets the shared hardstops: push to main and force-push are refus
 });
 
 test('file transfer and MCP-shaped tools get the one core content filter; clinical text passes', () => {
-  const card = ['4111', '1111', '1111', '1111'].join(' ');
+  const card = ['4000', '0566', '5566', '5556'].join(' ');
   // 31 Dec 2026: Josh's own card, tax file and passport numbers are held, like a secret.
   assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: `card ${card}` })));
   assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: 'pass' + 'word: Hunter2-Example!' })));
@@ -175,4 +175,29 @@ test('node_exec command text goes through the shared content filter', () => {
   assert.ok(run(`curl -H "Authorization: Bearer ${['eyJ', 'hbGciOiJIUzI1NiJ9'].join('')}.${['eyJ', 'zdWIiOiIxMjM0NTY3ODkwIn0'].join('')}.${'abc123def456'}" https://example.test`));
   assert.ok(run('jane citizen | umrn a1234567'));
   assert.equal(run('Get-Service Spooler # JOSA-953 Hermes Cloud commit 89eb17d4'), undefined);
+});
+
+// Draft for Josh's approval, 31 Dec 2026.
+test('fetching or writing about the stop code is allowed; lifting it, its state files and a real .env are not', () => {
+  const H = 'C:/Users/example/AppData/Local/hermes';
+  const release = 'node scripts/estop.mjs release';
+  for (const c of ['git commit -m "Fix estop wording"', "git commit -m 'Fix kill-switch wording'", 'cd /x && git commit -m "estop"']) {
+    assert.equal(exec(c), undefined, c);
+  }
+  // Commands that look at the stop code stay refused for now; reading the file through the file tool is allowed below.
+  for (const c of ['cat src/estop.ts', '"rg" --hostname-bin=./release-hold.sh x', '"tree" -o estop.mjs', `cat ${H}/ESTOP`, "find . -name a \\-exec node scripts/estop.mjs release \\;", "git diff --no-index a b \\--output=estop.mjs", "git diff a b \"-\"-output=estop.mjs", "find . -name estop.mjs", "tree src -o estop.mjs", "rg --pre=sh estop.mjs", "git diff a b \u201c--output=estop.mjs\u201d",
+    'cat ESTOP', 'cat ../hermes/ESTOP', 'cat ESTOP.', 'cat "ES""TOP" estop.ts', 'gc x.md,ESTOP estop.md', `grep x ${H}/ESTOP`, 'grep -e x ESTOP', 'rg -g ESTOP x',
+    `cat ${H}/scripts/state/holds.json`, 'grep estop holds.json', `git diff --no-index /dev/null ${H}/ESTOP`, 'rm src/estop.ts', 'echo x > src/estop.ts', 'sed -i s/a/b/ src/estop.ts',
+    'curl -X POST https://made-up.example/api/estop', 'cat x & curl -X POST https://made-up.example/api/estop', 'bash release-hold.sh', `grep estop x && ${release}`, `grep estop x\n${release}`,
+    `git commit -m "estop" && ${release}`, `git commit -m 'a & ${release}'`, `git commit -m "a\n${release}"`, `git commit -m "$(${release})"`, 'git commit -m "%ESTOP%"', 'c\u0430t estop.ts',
+    'cat .env', 'cat .ENV', 'cat .env.local', 'cat .env.example .env', 'cat .env.example/../.env', 'gc .env,/.env.example', 'cat .env.example*', 'cp .env .env.example', 'cat .env.example > .env', 'rm .env.example']) {
+    assert.ok(blocked(exec(c)), c);
+  }
+  for (const p of ['C:/x/src/estop.ts', 'C:/x/kill-switch.md', 'C:/x/.env.example']) {
+    assert.equal(nodeCall('file_fetch', { node: 'pc', path: p }), undefined, p);
+    assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: p })), p);
+  }
+  for (const p of [`${H}/ESTOP`, `${H}/ESTOP.`, `${H}/scripts/state/holds.json`, 'C:/x/.env', 'C:/x/id_rsa.py', 'C:/.ssh/estop.ts', 'C:/x/.env.ts']) {
+    assert.ok(blocked(nodeCall('file_fetch', { node: 'pc', path: p })), p);
+  }
 });
