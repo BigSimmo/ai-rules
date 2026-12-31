@@ -69,7 +69,8 @@ Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part
 or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
 ask or name it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
-("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper's disk requests have a hash for a target, so there his
+("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
+shared wording check still knows them: such a request has a hash for a target, so his
 direct reply uses the fixed words for that kind of command: "yes, wipe the disk", or "yes, change boot settings" (or encryption, or recovery)
 when the whole command is that one kind of tool. A Hermes Cloud command has a hash for a step: "yes, run the command for JOSA-12".
 `ask_scope(...)["say"]` gives the words to show him.
@@ -84,9 +85,9 @@ sinks, the Hermes Cloud apply hook, the live allowlist file. Each needs its own 
 
 ## Admin broker (JOSA-1142)
 
-The admin broker no longer takes an unsigned chat quote as owner approval for a command that is not routine (the broker's hold list: Defender, firewall, accounts, disks and boot, remote access, Tailscale, system-folder permissions). Such a command needs a signed v2 record: `node scripts/admin-broker/admin.mjs approve-by-record <id> --sha256 <hash> --by <agent> --record <path|json>`. The record's scope target is `admin-request:<id>:<the full 64-character request hash>`, its step is `admin-run`, and a card must carry the question `Run admin request <id> (hash <12>)?`. A held command needs typed words, not a card. Keys come only from the file named by `OWNER_APPROVAL_PUBKEYS_PATH` (installed copy: admin-only `owner-approval-pubkeys.json` beside the install). The quote path stays for routine commands (see [routine approvals](routine-approvals.md)). Verifier: `scripts/admin-broker/owner-record.mjs`; Python-made test vectors: `scripts/admin-broker/fixtures/`.
+The admin broker no longer takes an unsigned chat quote as owner approval for a command that is not routine (the broker's hold list: Defender, firewall, accounts, disks and boot, remote access, Tailscale, system-folder permissions). Such a command needs a signed v2 record: `node scripts/admin-broker/admin.mjs approve-by-record <id> --sha256 <hash> --by <agent> --record <path|json>`. The record's scope target is `admin-request:<id>:<the full 64-character request hash>`, its step is `admin-run` (with the phrase added for a risky command), and a card must carry the question `Run admin request <id> (hash <12>)?`. A held command needs typed words, not a card. Keys come only from the file named by `OWNER_APPROVAL_PUBKEYS_PATH` (installed copy: admin-only `owner-approval-pubkeys.json` beside the install). The quote path stays for routine commands (see [routine approvals](routine-approvals.md)). Verifier: `scripts/admin-broker/owner-record.mjs`; Python-made test vectors: `scripts/admin-broker/fixtures/`.
 
-Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester, except the disk line (disks, partitions, boot or recovery settings, BitLocker, restore points, shadow copies; Josh, 22 Dec 2026): that one accepts only a typed record signed with `risk: hard_line`, because the broker classes the request as `unrecoverable-delete`. `admin.mjs request` prints the ask to send him; its last line is `Approval ref: target=<target> step=admin-run hard=unrecoverable-delete`, alone on that line (`status` and `show` also give it as `approval_ref`). He replies with yes and at least two words from the ask, such as "yes, wipe the disk"; a bare yes is declined. The disk line also covers deleting everything on a drive (its root, not a folder on it) and raw writes to a disk device. A plain read-only check on its own (`manage-bde -status`, `vssadmin list ...`, `bcdedit /enum`, `reagentc /info`, `wbadmin get ...`) is routine. The same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
+Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester, except the disk line (disks, partitions, boot or recovery settings, BitLocker, restore points, shadow copies; Josh, 22 Dec 2026): those are never approved here, by a phone, a record or another agent (Josh, 31 Dec 2026: "without disk and boot commands"); he runs them himself in an Administrator window. The disk line also covers deleting everything on a drive (its root, not a folder on it) and raw writes to a disk device. A plain read-only check on its own (`manage-bde -status`, `vssadmin list ...`, `bcdedit /enum`, `reagentc /info`, `wbadmin get ...`) is routine. The same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
 
 ## Telegram approvals for every agent: the notary (B4, edge-hub PR 99)
 
@@ -110,6 +111,39 @@ approvals through it:
 Approvals in Claude or Codex chats are not stamped by the notary; they keep the existing route. Button taps are not
 signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
 tracked in JOSA-993.
+
+### From any agent to Josh's phone
+
+Any agent files the command with `admin.mjs request ... --by <agent>`. Routine commands run at once. For a held one,
+Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It sends the whole command to Josh's private
+Telegram chat through the notary, with the reply it needs, waits for the signed reply and passes the record to `approve-by-record`. It issues no
+approval itself, and the broker still makes every check. A command too long, or with anything but plain ASCII, is refused.
+
+The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
+different question never counts. Every held command is risky, so a plain yes is not enough (Josh, 31 Dec 2026: "for risky
+i have to state exactlyw hat i want", "you tell me the phrase to say"): the question shows a phrase naming everything
+protected that the command changes, such as "yes, change the firewall on my PC", and only that phrase approves it. The
+phrase is also in the signed step. A bare yes runs nothing and he is asked again. The phrases cover Microsoft Defender,
+the firewall, Windows accounts, remote access, system folder permissions and Tailscale. A command that starts or ends with blank space is refused, because a phone hides it.
+
+Every approval on a signed record is a 15 second lease, checked by the elevated runner. It counts from just before the
+yes was last looked up on the hub (`--seen-at`), and the runner looks at the time again just before it launches the
+command. The helper repeats it every few seconds, only while the hub still holds the yes. If Josh takes the yes back, or
+the helper or hub stops, it lapses and the request reads as waiting again. `status` keeps approved, claimed (the runner
+has it; it may be running), ran, not launched and outcome unknown apart.
+
+Known limits:
+
+- A command can still start in the seconds before a lapse, and one that has started is not stopped.
+- The runner trusts the helper's word for when it looked, and this PC's clock. Every agent here runs under Josh's Windows
+  account, so a faulty or hostile one could keep a yes alive after Josh takes it back, for the exact command he signed,
+  until the signed yes itself expires. It could not run anything else. Closing this needs a hub key for the elevated task, which is a new key and Josh's decision.
+- Any program under Josh's account can write a denial, which blocks a request for good and reads as "denied by Josh".
+  That is older than this change; it can only stop a command, and the request can be filed again.
+
+Agent names (`--by`) are declared, not proven, here as in the rest of the broker. The broker refuses an approval carried
+under the requester's own name, so the helper stops before asking about a request filed as Hermes Local. That is a
+convenience, not a safeguard: the safeguard is Josh's signed yes to a question that shows the exact command.
 
 ## Private approval decision log (Item 25)
 
