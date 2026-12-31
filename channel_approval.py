@@ -48,8 +48,8 @@ STOP_OR_FILTER_RE = re.compile(r"stop|halt|brake|filter|mask|scrub|phi|patient|m
                                r"|memoryguard|redact|deidentif|anonymi|privacy")
 PROTECTED = ("emergency-stop", "patient-filter")
 # One particular chat, project or message, never a site's front page.
-MESSAGE_LINK_RE = re.compile(r"https://(?:claude\.ai/(?:chat|code|project|share)|chatgpt\.com/(?:c|g|share|codex))/"
-                             r"(?=[^\s()<>]*[\w-]{16})[^\s()<>]{1,400}")
+MESSAGE_LINK_RE = re.compile(r"https://(?:claude\.ai/(?:chat|code|share)|chatgpt\.com/(?:(?:g/[\w-]{1,200}/)?c|share|codex))/"
+                             r"(?:[\w-]{1,99}/){0,3}[\w-]{16,200}(?:[#?][^\s()<>]{0,200})?", re.A)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
 ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
@@ -747,6 +747,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     elif not ev.host_verified_owner:
         raise Declined("sender-not-verified")
     elsewhere = (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id)
+    if elsewhere and not ev.chat_id:
+        raise Declined("not-private-chat", "no chat id")
     if not isinstance(ev.message_id, str) or not ev.message_id.strip():
         raise Declined("no-message-id", "a yes must be traceable to his message")
     if pending.protected and pending.protected not in PROTECTED:
@@ -968,6 +970,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.edited
             and exc.code == "not-affirmative"
             and really_says_no(ev.text, pending.target, pending.step)
+            # A "no" typed in another chat is about this ask only if it names it.
+            and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id) or _names_in_full(ev.text, pending))
         )
         _log_decision(
             decision_log,
@@ -988,6 +992,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if existing:
         if not _genuine(existing, signer):
             raise Declined("invalid-stored-approval", "stored approval signature does not verify")
+        if existing.get("action_digest", "") != pending.action_digest:
+            raise Declined("request-changed", "his yes was for another version of this action")
         try:
             _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         finally:   # logged after delivery, and also when delivery raises

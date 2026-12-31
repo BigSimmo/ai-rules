@@ -219,6 +219,21 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(ca.Declined):
             self.take(said, exact, expected_digest="d2")
         self.assertEqual(self.take(said, exact, expected_digest="d1")["action_digest"], "d1")
+        for again in (replace(exact, action_digest="d2"), replace(exact, action_digest="d2", request_id="ex2")):
+            with self.assertRaises(ca.Declined) as cx:   # the same message never covers a changed version
+                self.take(said, again, expected_digest="d2")
+            self.assertEqual(cx.exception.code, "request-changed")
+        self.assertEqual(self.take(said, exact, expected_digest="d1")["action_digest"], "d1")
+
+    def test_a_no_in_another_chat_is_his_answer_only_if_it_names_the_ask(self):
+        log = ar.DecisionLog(os.path.join(tempfile.mkdtemp(), "log.jsonl"))
+        ask, got = pend(request_id="n1", target="demo-api", step="deploy", question="Deploy it?"), []
+        log.record = lambda **kw: got.append((kw["decision"], kw["decider"]))
+        for i, text in enumerate(("no, don't restart yarn", "no thanks", "no, don't deploy demo-api")):
+            e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id=f"9{i}", text=text)
+            with self.assertRaises(ca.Declined):
+                self.take(e, ask, decision_log=log)
+        self.assertEqual(got, [("no", "system"), ("no", "system"), ("no", "josh")])
 
     def test_without_a_link_or_for_emoji_commands_and_protected_asks_the_earlier_limits_stay(self):
         sent, n = NOW - dt.timedelta(minutes=1), iter(range(500, 600))
@@ -229,7 +244,8 @@ class Phase2(unittest.TestCase):
             return ar._t(rec["expires_at"], "x"), rec
         hour, day = NOW + dt.timedelta(hours=1), sent + dt.timedelta(hours=24)
         self.assertEqual(life(source_url=LINK)[0], day)
-        for bad in ("", "https://claude.ai/new", "https://claude.ai/chat/", "http://claude.ai/chat/0123456789abcdef0", LINK + " x", None):
+        for bad in ("", "https://claude.ai/new", "https://claude.ai/chat/", "http://claude.ai/chat/0123456789abcdef0", LINK + " x", None,
+                    "https://claude.ai/chat/?x=0123456789abcdef0", "https://claude.ai/chat/../../x/0123456789abcdef0", "https://claude.ai/project/0123456789abcdef0"):
             at, rec = life(source_url=bad)
             self.assertEqual((at, "msg_url" in rec), (hour, False), bad)
         self.assertEqual(life(source_url=LINK, p=pend(protected="emergency-stop"))[0], hour)

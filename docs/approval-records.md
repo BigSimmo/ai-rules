@@ -65,7 +65,8 @@ no usable link, taps, emoji, emails, admin and other commands, and anything abou
 An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
 check is only a second line: it can't recognise every name for them.
 
-The link is what the host passed in. The intake checks its shape and doesn't open it. Hermes keeps its own same-chat check
+The link is what the host passed in. The intake checks its shape and doesn't open it. Telegram gives every bot's chat with him the same
+chat number, so the intake can't tell two bots' chats apart; the notary can, because it knows each bot. Hermes keeps its own same-chat check
 in its own repository, so there a yes from another chat still isn't accepted.
 
 The intake verifies the original signature before returning or redelivering a stored approval. A retry keeps the original
