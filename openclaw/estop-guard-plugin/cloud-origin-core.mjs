@@ -27,7 +27,7 @@
 //     name). No extra ask, no free pass.
 // hardstops.mjs and patient-filter.mjs here are byte copies of the repo-root files (the test checks them).
 import os from 'node:os';
-import { estopReadOnlyCall, evaluateHardstops } from './hardstops.mjs';
+import { evaluateHardstops } from './hardstops.mjs';
 import { checkObjectPatientData, describeFilterReasons } from './patient-filter.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -83,53 +83,19 @@ export function coreInCommand(command) {
   return CORE_COMMANDS.filter(([, re]) => re.test(text)).map(([name]) => name);
 }
 
-// Reading, searching or writing about the emergency stop's code is not lifting it, and .env.example holds no secrets (draft for Josh's
-// approval, 31 Dec 2026). The stop's own state (the ESTOP file and its .json files) and every real .env stay refused, read or write.
-const STOP_STATE_RE = /(?:stop-all-agents|timed_resume|estop-edge-cache|(?:^|[^\w])holds)[^\s"'\\/]*\.json/i;
 const lastSegment = token => {
   const { segs, climbed, unclear } = parsePath(token);
   return climbed || unclear ? '' : segs.at(-1) ?? '';
 };
-const isEnvExample = token => /^[\w.:\\/ -]+$/.test(token) && lastSegment(token) === '.env.example';
-
-/** For a command that can only look: which core classes it still touches. Null when it is not positively look-only. */
-function coreInLook(command) {
-  if (!estopReadOnlyCall({ command }) || /[%^*?~\n]/.test(command)) return null;
-  // Plain letters only, and none of the programs whose options can run or write something (find -exec, tree -o, rg --pre).
-  if (/[^\t\x20-\x7e]/.test(command) || /(?:^|[;|&])\s*(?:find|tree|rg)(?:\.exe)?(?=\s|$)/i.test(command)) return null;
-  // A quote inside a word ("ES""TOP") would hide a name from the checks below: only whole quoted words are read.
-  if (/["']/.test(command.replace(/(^|\s|--grep=)(?:"[^"']*"|'[^"']*')(?=[\s;|&]|$)/g, '$1'))) return null;
-  let stop = STOP_STATE_RE.test(command);
-  const kept = [];
-  for (const stmt of command.split(/&&|\|\||[;|&]/)) {
-    const tokens = stmt.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-    const words = tokens.map(t => t.replace(/^(["'])([\s\S]*)\1$/, '$2'));
-    const grep = /^(?:grep|rg)(?:\.exe)?$/i.test(words[0] ?? '');
-    // The word being searched for is not a file. Only flags that take no value may come before it.
-    let pattern = grep ? words.findIndex((w, i) => i > 0 && !w.startsWith('-')) : -1;
-    if (pattern > 0 && !words.slice(1, pattern).every(w => /^-[rRniIwlLcHhsqoFPv]+$/.test(w))) pattern = -1;
-    if (words.some(w => /^--(?:reg|fil)|^-[a-z]*[ef]/i.test(w)) && grep) pattern = -1;
-    words.forEach((word, i) => {
-      if (i === pattern || word.startsWith('--grep=') || words[i - 1] === '--grep') return;
-      if ([word, ...word.split(/[=:,]/)].some(part => /^estop$/i.test(parsePath(part).segs.at(-1) ?? ''))) stop = true;
-      if (/(?:^|[\\/])estop[\\/]/i.test(word)) stop = true;
-    });
-    kept.push(...words.map(w => (isEnvExample(w) ? 'x' : w)));
-  }
-  const rest = kept.join(' ');
-  return CORE_COMMANDS.filter(([name, re]) => (name === 'estop' ? stop : re.test(rest))).map(([name]) => name);
-}
 
 // `git commit` with plain quoted messages: the message is words, so the stop check reads the command without it. Double quotes, or single
 // quotes with nothing a shell could act on, and nothing that expands, so cmd, PowerShell and bash all read the message the same way.
 const COMMIT_WORDS_RE = /^(\s*(?:cd\s+[\w.:\\/-]+\s+&&\s+)?git(?:\s+-C\s+[\w.:\\/-]+)?\s+commit(?:\s+(?:-[asqv]+|--amend|--signoff))*)((?:\s+(?:-[asqv]*m|--message)(?:\s+|=)(?:"[^"\\`$%^!\r\n\u201c-\u201f]*"|'[^'"\\`$%^!;&|<>()\r\n\u2018-\u201b]*'))+)(?=\s|$)/;
 
-/** The core classes of a command that runs on the PC, judged by what it does rather than by the words it holds. */
+/** The core classes of a command that runs on the PC, with the words of a plain commit message left out. */
 function coreInNodeCommand(command) {
   const hits = coreInCommand(command);
   if (!hits.some(name => PATH_CLASSES.has(name))) return hits;
-  const look = coreInLook(command);
-  if (look) return look;
   const wordless = command.replace(COMMIT_WORDS_RE, '$1 -m x');
   return hits.filter(name => name !== 'estop' || coreInCommand(wordless).includes('estop'));
 }
