@@ -30,6 +30,7 @@ import json
 import os
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
 
@@ -188,7 +189,7 @@ ADMIN_TARGET_RE = re.compile(r"admin-request:(?:[0-9a-f]{8}:)?[0-9a-f]{64}")
 # A Hermes Cloud command: the step is a hash of the command, so he says "yes, run the command for JOSA-12".
 # Deletes, spending, keys, clinical and patient matters, guards, stops and messages. Shared with edge-platform notaryRules.ts.
 NEEDS_REPLY_RE = re.compile(
-    r"\b(?:delet|purg|drop|wip(?:e|ing)|eras|destroy|spend|pay(?:s|ment|ing)?\b|buy|purchas|cost|billing|password|secret|"
+    r"\b(?:delet|purg|drop|wip(?:e|ing)|eras|empt(?:y|ie)|undone|destroy|spend|pay(?:s|ment|ing)?\b|buy|purchas|cost|billing|password|secret|"
     r"token|keys?\b|credential|clinical|patient|guards?\b|filter|estop|emergency|send|email|mail|publish|public\b)")
 COMMAND_STEP_RE = re.compile(r"cmd:[0-9a-f]{64}")
 # What a disk-class command does, and the words that name it. Boot, encryption and recovery wording counts only when every part
@@ -747,14 +748,53 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
 SEVERAL_PARTS_RE = re.compile(r" (?:and|then|plus) ")
 
 
-def _names_only_part(text: str, whole: str) -> bool:
+def _spoken(text: str) -> str:
+    return ar._norm(re.sub(r"[,;&+|]", " and ", text))
+
+
+def _step_words(pending: Pending) -> list[str]:
+    """The words of a step that say what is done: "restart-clear-cache" to the worker is restart, clear and cache."""
+    words = [w for w in ar._norm(pending.step).split() if w not in PR_WORDS]
+    if " ".join(words) in EVERYDAY_STEPS:   # "apply recommendations" is one action
+        return words[:1]
+    other = {*ar._norm(pending.target).split(), "it", "the", "then", "and", "plus", "or", "to", "on", "in", "of", "for", "now"}
+    return [w for w in words if w not in other]
+
+
+def _needs_reply(pending: Pending) -> bool:
+    """An ask his yes answers only by Reply: one with several parts, or that touches what he keeps for his own words. Wide on
+    purpose, as the agent may not have marked it: every word list here that means more care counts."""
+    whole = f"{pending.target} {pending.step} {pending.target} {pending.question}"
+    return bool(hard_line_of(pending) or _short_rules(pending) or len(_step_words(pending)) > 1
+                or SEVERAL_PARTS_RE.search(f" {_spoken(pending.step)} | {_spoken(pending.target)} ")
+                or NEEDS_REPLY_RE.search(ar._norm(whole)) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
+                or any(ord(c) > 127 and c.isalpha() for c in whole))   # look-alike letters could hide a word
+
+
+def _names_only_part(text: str, pending: Pending) -> bool:
     """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
     request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
-    said = set(ar._norm(text).split())
-    parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(ar._norm(whole))]
-    # Fails closed: once he names any of it he must name every half, by a word the others don't share.
-    named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
-    return len(parts) > 1 and bool(set().union(*parts) & said) and named < len(parts)
+    said, words = set(ar._norm(text).split()), set(_step_words(pending))
+    if words & said and not words <= said:
+        return True
+    # The step, and what it acts on ("web-and-worker"), alike.
+    for whole in (pending.step, pending.target):
+        parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(_spoken(whole))]
+        every = Counter(w for w in SEVERAL_PARTS_RE.sub(" ", _spoken(whole)).split() if w not in ("it", "the", "then"))
+        if not every - Counter(ar._norm(text).split()):   # said in full, each word as often: "api and api-2"
+            continue
+        # Fails closed: once he names any of it he must name every half, by a word the others don't share.
+        named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
+        if len(parts) > 1 and set().union(*parts) & said and named < len(parts):
+            return True
+    return False
+
+
+def _names_two_repos_at_once(text: str, target: str) -> bool:
+    """ "yes, just PR 13" to an ask that lists PR 13 of two repos could mean either, so it approves neither."""
+    known = {(o or HOME_OWNER, r, n) for o, r, n in _pr_refs(target)[0] if r}
+    return any(sum(num == n and repo in (None, r) and owner in (None, o) for o, r, n in known) > 1
+               for owner, repo, num in _pr_refs(text)[0])
 
 
 def _names_in_full(text: str, pending: Pending) -> bool:
@@ -923,8 +963,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
     # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
     # what he replied to, a hard line, a two-part step, or an ask about what he keeps for his own words, still needs his Reply.
-    linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not (
-        hard or SEVERAL_PARTS_RE.search(f" {ar._norm(pending.step)} | {ar._norm(pending.target)} ") or NEEDS_REPLY_RE.search(ar._norm(f"{pending.target} {pending.step} {pending.question}")))))
+    linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not _needs_reply(pending)))
     if pending.step == "send-email":
         from mail_approval import is_send_permission
 
@@ -939,8 +978,11 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if not linked:
             raise Declined("not-linked-to-request")
         return "hard_line"
-    # The step, and what it acts on ("web-and-worker"), alike.
-    if not no and any(_names_only_part(ev.text, whole) for whole in (pending.step, pending.target)):
+    if not no and _names_two_repos_at_once(ev.text, pending.target):
+        raise Declined("names-only-part", "that PR number is in more than one repo of this ask; he must say which")
+    if not no and _names_only_part(ev.text, pending):
+        if hard:
+            raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
         raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
@@ -1083,6 +1125,33 @@ def _record_id(ev: ChannelEvent) -> str:
     return "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
 
 
+# "yes, just PR 13" to an ask about PRs 12 and 13 approves 13 alone (josh, 31 Dec 2026). Only for these steps, and only when the
+# ask's target is nothing but a list of PRs, so the signed target is one item of that list exactly as it was written.
+PART_STEPS = frozenset({"merge", "deploy", "review", "rebase", "release", "publish", "install"})
+PART_ITEM_RE = re.compile(r"(?:https://github\.com/[\w.-]+/[\w.-]+/pull/|(?:[\w.-]+/)?[\w.-]+#|pr[- #]|#)\d+", re.I | re.A)
+
+
+def part_he_named(ev: ChannelEvent, pending: Pending) -> Optional[tuple[ChannelEvent, Pending]]:
+    """(his reply, the ask cut down to the one PR he named), or None when the ask can't be cut down exactly. check_event still judges both."""
+    if (ev.is_tap or not isinstance(ev.text, str) or not ev.text.isascii() or len(ev.text) > MAX_REPLY
+            or pending.action_digest or pending.step not in PART_STEPS or hard_line_of(pending)):
+        return None
+    items = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|(?<=\d)\s+", pending.target.strip())
+    said, _, unclear = _pr_refs(ev.text)
+    if set(ar._norm(ev.text).split()) & {"green", "checks", "tests", "ci"}:
+        return None   # "merge PR 13 when green": the signed record has nowhere to keep that condition. Any other condition is refused below
+    if len(items) < 2 or len(set(items)) != len(items) or len(said) != 1 or unclear or not all(PART_ITEM_RE.fullmatch(x) for x in items):
+        return None
+    refs = [_pr_refs(x)[0] for x in items]
+    owner, repo, number = said[0]
+    hits = [x for x, r in zip(items, refs) if len(r) == 1 and r[0][2] == number and owner in (None, r[0][0]) and repo in (None, r[0][1])]
+    if len(hits) != 1:
+        return None   # none of them, or the same number in two repos
+    # "only" and "but just" cut the ask down, which has been done. Any other doubt or condition stays and is refused.
+    text = re.sub(r"\b(?:but\s+)?only\b|\bbut\s+just\b", "just", ev.text, count=1, flags=re.I)
+    return replace(ev, text=text), replace(pending, target=hits[0])
+
+
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
@@ -1095,17 +1164,33 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
     now = now or dt.datetime.now(dt.timezone.utc)
+    asked_target = pending.target
+
+    def check(p: Pending, count: int) -> tuple[str, Pending]:
+        """The risk, and the ask as he approved it: all of it, or the one part he named."""
+        rules: dict[str, Any] = dict(allowlist=allowlist, bot_ids=bot_ids, now=now, pending_count=count, expected_digest=expected_digest)
+        try:
+            return check_event(ev, p, **rules), p
+        except Declined as exc:
+            part = part_he_named(ev, p) if exc.code in ("not-affirmative", "names-only-part") else None
+            if part is None:
+                raise
+            if count != 1 and ev.reply_to != p.request_id:
+                raise Declined("ambiguous-pending", "more than one ask is waiting: he must reply to the one he means") from None
+            try:
+                return check_event(*part, **rules), part[1]
+            except Declined:
+                raise exc from None
+
     try:
         try:
-            risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now,
-                               pending_count=pending_count, expected_digest=expected_digest)
+            risk, pending = check(pending, pending_count)
         except Declined as exc:
             # A yes already signed is only being delivered again: time passing, or a newer ask, doesn't undo it.
             signed = store.find(_record_id(ev)) if exc.code in ("request-expired", "ambiguous-pending") else None
             if not signed or signed.get("request_id") != pending.request_id or not _genuine(signed, signer):
                 raise
-            risk = check_event(ev, replace(pending, expires_at=""), allowlist=allowlist, bot_ids=bot_ids, now=now,
-                               pending_count=1, expected_digest=expected_digest)
+            risk, pending = check(replace(pending, expires_at=""), 1)
     except Declined as exc:
         is_owner = (
             (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
@@ -1179,7 +1264,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
                **({"msg_url": ev.source_url} if ev.channel != "telegram" and message_link(ev) else {}),
                **({"action_digest": pending.action_digest} if pending.action_digest else {}),
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
-               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question})
+               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question,
+               **({"asked_target": asked_target} if pending.target != asked_target else {})})
     store.add(rec)
     try:
         _deliver(rec, named, store)

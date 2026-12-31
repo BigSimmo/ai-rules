@@ -1130,6 +1130,32 @@ function estopFileWriteTarget(rawOrPayload) {
   return null;
 }
 
+// What a git statement does, apart from the words it carries (draft for Josh's approval, 31 Dec 2026): a commit message is dropped, and a
+// history or code search (`git log --grep`, `git grep`) is empty. Null for anything else, so the whole statement is checked as before: a
+// redirect, a variable, an escape, a curly quote, a comment or a here-string (each can end a quote early), an unknown shell, an assignment before git, a
+// git option before the verb, or a pager or file the search would run or write.
+const GIT_LOOK_VERBS = new Set(['log', 'show', 'diff', 'grep', 'blame', 'shortlog']);
+function gitStatementWithoutWords(stmt, shell) {
+  if ((shell !== 'bash' && shell !== 'powershell') || /[`$%^\u2018-\u201f]|@['"]|\\["']/.test(stmt)) return null;
+  if (/[<>]/.test(stmt.replace(/"[^"]*"|'[^']*'/g, ''))) return null;
+  // cmd does not read single quotes as quotes, so nothing in such a message may be able to start a new command.
+  if (stmt.includes("'") && /[;&|<>\n]/.test(stmt)) return null;
+  const segs = segments(stmt, shell);
+  if (segs.length !== 1 || segs[0][0] !== 'git' || segs[0].some(t => t.startsWith('#'))) return null;
+  const tokens = segs[0][1] === '-C' && segs[0][2] ? ['git', ...segs[0].slice(3)] : segs[0];
+  const verb = tokens[1];
+  const args = tokens.slice(2);
+  if (GIT_LOOK_VERBS.has(verb)) return args.some(a => /^--?o|^-[A-Za-z]*O|^--(?:ext|textc)/.test(a)) ? null : '';
+  if (verb !== 'commit') return null;
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (/^(?:-[aqsv]*m|--message)$/.test(args[i])) { i++; continue; }
+    if (/^--message=/.test(args[i])) continue;
+    rest.push(args[i]);
+  }
+  return ['git commit', ...rest].join(' ');
+}
+
 /** Fail-closed ESTOP + kill-switch self-release check for all agent hooks (C6 + A1). */
 export function estopDecision(rawOrPayload, opts = {}) {
   const risk = classifyToolRisk(rawOrPayload);
@@ -1159,13 +1185,15 @@ export function estopDecision(rawOrPayload, opts = {}) {
   const norm = deobfuscateShell(command, shell);
   const enc = decodeEncodedCommands(norm, shell);
   const texts = [command, norm, ...enc.decoded];
+  const cmdShell = /"shell"\s*:\s*"[^"]*cmd/i.test(typeof rawOrPayload === 'string' ? rawOrPayload : JSON.stringify(rawOrPayload));
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
   // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
   for (const text of texts) {
     if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text) && !/agent-pause|resume|holds\.json|stop-all-agents|timed_resume/i.test(text.replace(/["'\\]/g, ''))) continue;
     const textStmts = statements(text, shell);
-    for (const stmt of textStmts) {
+    for (const whole of textStmts) {
+      const stmt = (cmdShell ? null : gitStatementWithoutWords(whole, shell)) ?? whole;
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
@@ -1188,14 +1216,24 @@ const ESTOP_RO_MCP_RE = /^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_
 const ESTOP_RO_MCP_UNSAFE_RE = /(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)/i;
 const ESTOP_RO_PROGRAMS = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'pwd', 'wc', 'stat', 'grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'get-content', 'gc', 'type', 'test-path', 'get-item', 'gi', 'tree', 'du', 'which', 'where', 'whoami', 'get-date', 'get-location', 'hostname', 'uname']);
 const ESTOP_RO_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'blame', 'describe', 'shortlog']);
+// Look-only searches of mail, tasks and memory, by exact tool name (draft for Josh's approval, 31 Dec 2026). A name not listed stays refused.
+const ESTOP_RO_SEARCH_TOOLS = new Set([
+  'mcp__josh_mail__mail_search', 'mcp__Josh_Mail_MCP__mail_search', 'mcp__claude_ai_Josh_Mail_MCP__mail_search',
+  'mcp__Josh_Personal_MCP__mail_outlook_search', 'mcp__outlook_local__outlook_search', 'mcp__Microsoft_365__outlook_email_search',
+  'mcp__Paperclip__paperclip_search_tasks', 'mcp__Paperclip__paperclip_read_task', 'mcp__Todoist__find-tasks', 'mcp__Todoist__find-tasks-by-date',
+  'mcp__supermemory__search_memory', 'mcp__Supermemory__search_memory', 'mcp__plugin_supermemory_supermemory__search_memory',
+  'mcp__memory__memory_read', 'mcp__memory__memory_search',
+]);
 export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   const tool = String(toolName ?? '');
   const cmd = typeof command === 'string' ? command : '';
   if (!cmd.trim()) {
-    if (ESTOP_RO_TOOL_RE.test(tool)) return true;
+    if (ESTOP_RO_TOOL_RE.test(tool) || ESTOP_RO_SEARCH_TOOLS.has(tool)) return true;
     return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
   }
   if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
+  // A backslash, a quote or a look-alike dash inside an option ("\--output", "-"-output) would hide it from the checks below.
+  if (/(?:^|\s)(?:\\+-|-[^\s=]*[\\"'])|["']-[^"'\s]*["'][^\s;|&]|[\u2010-\u2015\u2018-\u201f]/.test(cmd)) return false;
   const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
   if (!stmts.length) return false;
   for (const stmt of stmts) {
@@ -1208,6 +1246,17 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
     const low = args.map(a => a.toLowerCase());
     if (ESTOP_RO_PROGRAMS.has(program)) {
       if ((program === 'rg' || program === 'grep') && low.some(a => /^--pre\b|^--pre-glob\b/.test(a))) return false;
+      continue;
+    }
+    if (program === 'cd') {
+      // Moving to one folder changes nothing by itself; what follows is judged on its own.
+      if (args.length !== 1 || /^-./.test(args[0])) return false;
+      continue;
+    }
+    if (program === 'sort') {
+      // Order flags only: no file to read or write (-o, --output, Windows /O) and no helper program (--compress-program).
+      if (!args.every((a, i) => /^-[bdfgiMnRrsuVz]+$/.test(a) || /^-k\d+[\d.,bdfgiMnRrV]*$/.test(a) || a === '-k'
+        || (args[i - 1] === '-k' && /^\d+[\d.,bdfgiMnRrV]*$/.test(a)))) return false;
       continue;
     }
     if (program === 'find') {
