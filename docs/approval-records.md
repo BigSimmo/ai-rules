@@ -33,6 +33,15 @@ Record: `v, id, kind (typed|card), words | card{id,question,option}, claude_msg_
 scope{targets,steps}, risk, key_id, sig`. Agents: hermes-local, hermes-cloud, openclaw-local, openclaw-cloud, codex,
 claude-cli, dot, grok-bot, antigravity.
 
+How his yes is read (josh, 31 Dec 2026), the same in `approval_record.py`, `scripts/admin-broker/owner-record.mjs` and agent-estate
+`owner-approval.mjs` (shared table `fixtures/owner_yes_cases.json`):
+- A tap on an approving button counts whatever its length. "Approve once" covers one use. A tap on a declining button never counts.
+- A yes with a condition is held as `condition-not-met-yet` until the caller passes `condition_met` = `{condition, how, at}`: the exact
+  condition, how it was met and when. This is the caller's recorded statement, so record only what you checked.
+- A yes passed on by an agent needs a signed `relay` = `{message_id, place, account, words, kind}` naming his original message, his exact
+  words and his own account, which the caller lists in `owner_accounts`. Otherwise `relay-not-traced`.
+- A hard line still needs his typed words. A tap, or a relay of a tap, never satisfies one.
+
 Refused: bad or unknown signature, scope or step mismatch, expired (24 h maximum), a card whose question differs, a
 hard line (clinical sign-off, WA Health send, patient data, secrets, new spend, unrecoverable delete) approved by tap
 only, or by a record signed as low risk (the agent's own classifier decides; a record cannot downgrade itself), clearing an emergency stop (Josh-only),

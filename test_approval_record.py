@@ -1,5 +1,5 @@
 """F210 pass/fail test (JOSA-965): four checks on each of the nine agents. Run: python -m unittest test_approval_record"""
-import datetime as dt, tempfile, os, unittest
+import datetime as dt, json, tempfile, os, unittest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import approval_record as ar
 
@@ -96,14 +96,72 @@ class F210(unittest.TestCase):
         self.assertEqual(len(tasks), 1, "one fix task per agent+code")
         print("[PROOF] check=4 grok-bot red, 1 fix task opened, dot green, no duplicate")
 
-    def test_card_with_condition_or_relay_note_is_not_a_plain_yes(self):
-        """Same list in scripts/admin-broker/test-owner-record.mjs."""
-        for label in ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, if checks pass", "Yes, unless red", "Yes, until 5pm", "Approved on behalf of Josh"]:
-            self.assertFalse(ar.card_says_yes(label), label)
-        for label in ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it", "Yes, do the first one", "Yes, read-only access", "Yes, but check it", "Yes, only the docs", "Yes, back it up first"]:
-            self.assertTrue(ar.card_says_yes(label), label)
-        for label in ("Yes, keep the backup", "Yes, skip it"):  # refused before too
-            self.assertFalse(ar.card_says_yes(label), label)
+    def code(self, rec, req=None, **kw):
+        try:
+            return ar.verify(rec, dict(self.REQ, **(req or {})), public_keys=self.pub, agent="codex", now=NOW, **kw)
+        except ar.Refused as e:
+            return e.code
+
+    def option(self, text, **kw):
+        return self.rec(card=dict(CARD, option=text), **kw)
+
+    def test_yes_reading_table(self):
+        """The same table is read by scripts/admin-broker/test-owner-record.mjs and by agent-estate."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "owner_yes_cases.json"), encoding="utf-8") as fh:
+            for text, step, reading, condition in json.load(fh)["cases"]:
+                self.assertEqual(ar.read_yes(text, step), (reading, condition), text)
+
+    def test_a_tap_counts_whatever_its_length_and_a_declining_tap_never_does(self):
+        long = "Yes, restart the test service and then " + "tidy up the logs and " * 12 + "say so"
+        for text in ("Approve once", long, "Yes, keep the backup"):
+            self.assertTrue(self.code(self.option(text))["ok"], text)
+        self.assertEqual(self.code(self.option("Approve once"), acted={("r1", "test-service-x", "restart")}), "already-used")
+        for text in ("No", "Not yet", "Don't", "Keep it off", "Yes, keep it off"):
+            self.assertEqual(self.code(self.option(text), {"condition_met": {"condition": text, "how": "checks are green", "at": iso(NOW)}}),
+                             "card-not-affirmative", text)
+
+    def test_a_conditional_yes_waits_for_evidence(self):
+        met = {"condition": "when green", "how": "all 12 checks on abc123 passed", "at": iso(NOW)}
+        typed = dict(kind="typed", card=None)
+        for rec in (self.option("Yes, restart when green"), self.rec(words="yes, restart it when green", **typed), self.rec(words="Restart it when green", **typed)):
+            self.assertEqual(self.code(rec), "condition-not-met-yet")
+            for bad in (True, "met", {}, dict(met, condition="when red"), dict(met, how=""), dict(met, how="green"), dict(met, how="checks have not finished"),
+                        dict(met, how=True), dict(met, at=""), dict(met, at=iso(NOW - dt.timedelta(hours=2))), dict(met, at=iso(NOW + dt.timedelta(hours=1)))):
+                self.assertEqual(self.code(rec, {"condition_met": bad}), "condition-not-met-yet", bad)
+            self.assertEqual(self.code(rec, {"condition_met": met})["condition_met"], met)
+        later = self.rec(words="yes, but only after review", **typed)
+        self.assertEqual(self.code(later, {"condition_met": met}), "condition-not-met-yet")
+        self.assertTrue(self.code(later, {"condition_met": dict(met, condition="but only after review")})["ok"])
+
+    def test_a_relayed_yes_counts_only_when_traced(self):
+        relay = {"message_id": "cmsg_abc123", "place": "Claude chat", "account": "owner-1", "words": "yes, restart it", "kind": "typed"}
+        mk = lambda r, **kw: self.rec(kind="typed", card=None, words="Josh said yes", extra={"relay": r} if r is not None else None, **kw)
+        own = {"owner_accounts": {"owner-1"}}
+        self.assertTrue(self.code(mk(relay), **own)["ok"])
+        for bad in (None, {}, "yes", dict(relay, message_id=""), dict(relay, place=""), dict(relay, words=""), dict(relay, account="someone-else"),
+                    dict(relay, kind="heard"), dict(relay, words="Josh said yes")):
+            self.assertEqual(self.code(mk(bad), **own), "relay-not-traced", bad)
+        self.assertEqual(self.code(mk(relay)), "relay-not-traced")  # the caller knows no verified account
+        self.assertEqual(self.code(self.option("Approves (relayed by Claude)"), **own), "relay-not-traced")
+        self.assertEqual(self.code(mk(dict(relay, words="no, leave it")), **own), "relay-not-affirmative")
+        self.assertEqual(self.code(mk(dict(relay, words="yes, when green")), **own), "condition-not-met-yet")
+
+    def test_hard_lines_refuse_a_tap_and_a_relayed_tap(self):
+        relay = {"message_id": "cmsg_abc123", "place": "Claude chat", "account": "owner-1", "words": "yes, restart it", "kind": "tap"}
+        own = {"owner_accounts": {"owner-1"}}
+        for line in sorted(ar.HARD_LINES):
+            for rec in (self.option("Yes"), self.option("Yes", risk="hard_line"),
+                        self.rec(kind="typed", card=None, words="yes, restart it", risk="hard_line", extra={"relay": relay}),
+                        self.rec(kind="typed", card=None, words="yes, restart it (tapped)", risk="hard_line")):
+                self.assertEqual(self.code(rec, {"hard_line": line}, **own), "hard-line-needs-typed-words", line)
+            typed = self.rec(kind="typed", card=None, words="Josh said yes", risk="hard_line", extra={"relay": dict(relay, kind="typed")})
+            self.assertTrue(self.code(typed, {"hard_line": line}, **own)["ok"], line)
+        # A tap is refused by the signed step and target too, when the agent named no hard line.
+        for target, step in (("guard-proxy", "install"), ("patient-filter", "loosen"), ("backup-bucket", "delete"), ("api-key", "rotate"), ("claude", "top-up-billing")):
+            rec = self.option("Yes", targets=[target], steps=[step])
+            self.assertEqual(self.code(rec, {"target": target, "step": step}), "hard-line-needs-typed-words", target)
+        rec = self.option("Yes", targets=["estop"], steps=["restart"])
+        self.assertEqual(self.code(rec, {"target": "estop"}), "estop-josh-only")
 
 
 if __name__ == "__main__":

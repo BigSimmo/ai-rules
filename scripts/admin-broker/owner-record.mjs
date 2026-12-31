@@ -20,14 +20,6 @@ const V2_OWNER_ONLY_RE =
   /\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b|\bpaused? agents?\b|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus/;
 const OWNER_ONLY_FUSED = ["estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause", "resume",
   "reenabl", "unfreez", "reactivat", "pausedagent"];
-const CARD_YES_RE = /^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b/;
-const CARD_SAFE_IDIOM_RE = /\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b/g;
-const CARD_NO_RE = /\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b/;
-const CARD_COND_RE = /\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap|as long as|subject to|providing|relayed|on behalf)\b/g;
-// This broker's own older, shorter rule. A label it took still counts ("Yes, keep the backup"), unless it is conditional or relayed.
-const CARD_OLD_YES_RE = /^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b/;
-const CARD_OLD_NO_RE = /\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b/;
-const CARD_TRUE_COND_RE = /\b(if|unless|until|assuming|provided|providing|as long as|subject to|relayed|on behalf)\b/;
 const V2_HARD_LINES = new Set(["clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"]);
 const V2_CARD_ID_RE = /^[\w.:-]{3,128}$/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -100,21 +92,80 @@ export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   return keys;
 }
 
-// Everything approval_record.card_says_yes(option, step="") takes, plus what this broker's older rule took.
-export function cardSaysYes(option, step = "") {
-  const plain = v2Norm(option);
-  if (CARD_OLD_YES_RE.test(plain) && !CARD_OLD_NO_RE.test(plain) && !CARD_TRUE_COND_RE.test(plain)) return true;
-  return cardSaysYesShared(option, step);
+// >>> owner yes rules: identical in ai-rules scripts/admin-broker/owner-record.mjs and agent-estate pc/adapters/owner-approval.mjs,
+// >>> and a port of approval_record.py. Change all three together; owner_yes_cases.json is the shared test table.
+// Josh, 31 Dec 2026 22:04 AWST: "my tap on an approval button counts whatever its length, including "Approve once"; my yes with a
+// condition counts once that condition is met; and my yes passed on by an agent counts once it's traced to my original
+// message. Hard lines still need my typed words."
+const CARD_YES_RE = /^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b/;
+const CARD_SAFE_IDIOM_RE = /\bno longer (?:needed|used|required)\b|\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b/g;
+const CARD_NO_RE = /\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b/;
+const COND_RE = /\b(?:if|when|whenever|unless|assuming|provided|providing|pending|after|until|before|as soon as|as long as|so long as|subject to|on condition|conditional|contingent|depending|depends|in case|given(?! to\b)(?= \w)|tomorrow|tonight|once(?! (?:only|and|now|more|please|for)\b)(?= \w)|except|excluding|minus|apart from|other than|instead|but only|only (?:if|when|then|with|after|once(?= \w))|(?:ask|check|confirm|review|test)\b.* first)\b/;
+const REFUSE_RE = /\b(?:abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|forget|ignore|disregard|scrap)\b/g;
+const KEEP_RE = /\b(?:keep|leave|retain|preserve)\b((?: \w+)*)/g;
+const KEEP_AS_IS_RE = /^(?: (?:the|a|all|of|my|our))*(?:$| (?:it|this|that|them|these|those|things?|everything|as|off|on|out|alone|paused|stopped|disabled)\b|(?: (?:old|current|existing|same))+(?! (?:backup|snapshot|log|copy|copies)))/;
+const RELAY_RE = /\b(?:relayed|forwarded|fwd|on behalf|for josh|(?:josh|he|owner) (?:said|says|wrote|approved|tapped))\b/;
+const TAP_WORDS_RE = /\b(?:tapped|clicked|pressed)\b/;
+const TAP_NEVER_RE = /\bguard|\bhard ?stop|\b(?:patients?|umrn|phi|clinical|wa ?health|secrets?|passwords?|credentials?|api ?keys?|billing|spend(?:ing)?|purchase|purge|truncate|wipe)\b|\b(?:delete|drop)\b(?: \w+){0,6} (?:service|volume|database|bucket|project|repo|repository|backup)s?\b|\b(?:service|volume|database|bucket|project|repo|repository|backup)s?\b(?: \w+){0,6} (?:delete|drop)\b/;
+// { reading: "yes" | "conditional" | "no", condition }. The condition is given even beside a "no". `step` may also name the target.
+export function readYes(text, step = "") {
+  let raw = String(text ?? "");
+  for (const name of String(step ?? "").split(/\s+/)) { // a joined-up name such as restart-after-update is not a condition
+    if (/\w[-_/:.#]\w/.test(name)) raw = raw.replace(new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"), " it ");
+  }
+  const label = v2Norm(raw).replace(CARD_SAFE_IDIOM_RE, " ").split(/\s+/).filter(Boolean).join(" ");
+  const steps = v2Norm(step).split(" ").filter(Boolean);
+  const found = COND_RE.exec(label);
+  const condition = found ? label.slice(found.index) : "";
+  const no = { reading: "no", condition };
+  if (raw.includes("?") || !CARD_YES_RE.test(label) || CARD_NO_RE.test(label)) return no;
+  if ((label.match(REFUSE_RE) || []).some(w => !steps.includes(w))) return no;
+  const stem = w => w.replace(/s+$/, "");
+  for (const [, rest] of label.matchAll(KEEP_RE)) { // "keep it off" is a no; "keep the backup" is a yes unless the step is about the backup
+    if (KEEP_AS_IS_RE.test(rest) || rest.split(" ").some(w => w.length > 3 && steps.map(stem).includes(stem(w)))) return no;
+  }
+  return { reading: condition ? "conditional" : "yes", condition };
 }
+// met = {condition, how, at}: his condition word for word, how it was seen to be met, and when. Anything less is "not yet".
+export function conditionMet(condition, met, saidMs, nowMs) {
+  if (!met || typeof met !== "object" || v2Norm(met.condition) !== condition || typeof met.how !== "string") return false;
+  const how = v2Norm(met.how);
+  if (how.length < 8 || how === condition || /\b(?:not|no|never|pending|unknown|unverified)\b|n t\b/.test(how)) return false;
+  let at;
+  try { at = v2Time(met.at, "condition_met.at"); } catch { return false; }
+  return saidMs <= at && at <= nowMs + V2_SKEW_MS;
+}
+// His exact words from a traced relay, or null when the record is not a relay.
+// `relay` (inside the signature) = {message_id, place, account, words, kind: "typed" | "tap"}.
+function relayWords(rec, ownerAccounts) {
+  const said = rec.kind === "typed" ? rec.words : rec.card?.option;
+  if (!hasOwn(rec, "relay") && !RELAY_RE.test(v2Norm(said))) return null;
+  const r = rec.relay;
+  if (!r || typeof r !== "object" || !["message_id", "place", "account", "words"].every(k => typeof r[k] === "string" && r[k].trim())
+    || !["typed", "tap"].includes(r.kind) || ![...(ownerAccounts ?? [])].includes(r.account)
+    || RELAY_RE.test(v2Norm(r.words)) || r.message_id.trim().length < 4) {
+    throw new V2Refused("relay-not-traced", "needs his message id, its place, his verified account and his exact words");
+  }
+  return r.words;
+}
+// Steps of verify() that read his words. tapGuard runs with the hard-line checks, wordsGuard after the scope check.
+function tapGuard(rec, request, hard) {
+  const tapped = rec.kind === "card" || (rec.relay && typeof rec.relay === "object" && rec.relay.kind !== "typed");
+  if ((tapped && (hard || rec.risk === "hard_line" || TAP_NEVER_RE.test(v2Norm(`${request.target} ${request.step}`))))
+    || (hard && TAP_WORDS_RE.test(v2Norm(rec.words)))) throw new V2Refused("hard-line-needs-typed-words");
+}
+function wordsGuard(rec, request, { said, now, ownerAccounts }) {
+  const original = relayWords(rec, ownerAccounts);
+  const his = original ?? (rec.kind === "typed" ? rec.words : rec.card.option);
+  const { reading, condition } = readYes(his, `${request.step} ${request.target}`);
+  if (reading === "no" && (rec.kind === "card" || original !== null)) throw new V2Refused(rec.kind === "card" ? "card-not-affirmative" : "relay-not-affirmative");
+  if (rec.kind === "card" && request.question !== rec.card.question) throw new V2Refused("card-question-mismatch");
+  if (condition && !conditionMet(condition, request.condition_met, said, now)) throw new V2Refused("condition-not-met-yet", condition);
+  return condition ? { condition_met: { ...request.condition_met } } : {};
+}
+// <<< owner yes rules
 // Mirror of approval_record.card_says_yes.
-function cardSaysYesShared(option, step) {
-  const label = v2Norm(option).replace(CARD_SAFE_IDIOM_RE, " ").split(/\s+/).filter(Boolean).join(" ");
-  if (String(option ?? "").includes("?")) return false;
-  if (!CARD_YES_RE.test(label) || CARD_NO_RE.test(label)) return false;
-  const stepWords = new Set(v2Norm(step).split(" ").filter(Boolean));
-  const conds = label.match(CARD_COND_RE) || [];
-  return conds.every(w => stepWords.has(w));
-}
+export const cardSaysYes = (option, step = "") => readYes(option, step).reading === "yes" && !RELAY_RE.test(v2Norm(option));
 
 export function v2Time(value, what) {
   const s = String(value ?? "").trim().replace(" ", "T");
@@ -158,10 +209,10 @@ function v2Shape(rec) {
   if (rec.risk !== "low" && rec.risk !== "hard_line") throw new V2Refused("bad-risk");
 }
 
-// Mirror of approval_record.verify(). request = {target, step, hard_line?, question?}; the agent's own classifier
+// Mirror of approval_record.verify(). request = {target, step, hard_line?, question?, condition_met?}; the agent's own classifier
 // supplies hard_line. opts: publicKeys (Map from loadOwnerPublicKeys), agent, now (ms), acted (Set of "id|target|step").
 // Returns { ok: true, record, reason: null, code: null } or { ok: false, reason, record: null }.
-export function verifyOwnerApprovalV2(rec, request = {}, { publicKeys, agent, now = Date.now(), acted = null } = {}) {
+export function verifyOwnerApprovalV2(rec, request = {}, { publicKeys, agent, now = Date.now(), acted = null, ownerAccounts = [] } = {}) {
   try {
     if (!V2_AGENTS.has(agent)) throw new V2Refused("unknown-agent", String(agent));
     v2Shape(rec);
@@ -184,14 +235,13 @@ export function verifyOwnerApprovalV2(rec, request = {}, { publicKeys, agent, no
       || ownerOnlyV2([text, request.question, rec.question], [...rec.scope.steps, ...rec.scope.targets, request.target, request.step])) throw new V2Refused("estop-josh-only");
     const hard = request.hard_line ?? null;
     if (hard !== null && !V2_HARD_LINES.has(hard)) throw new V2Refused("unknown-hard-line", String(hard));
-    if ((hard || rec.risk === "hard_line") && rec.kind !== "typed") throw new V2Refused("hard-line-needs-typed-words");
+    tapGuard(rec, request, hard);
     // A record signed as low risk never covers a request the agent classes as a hard line (mirror of approval_record).
     if (hard && rec.risk !== "hard_line") throw new V2Refused("hard-line-needs-hard-line-record");
     if (!rec.scope.targets.includes(request.target) || !rec.scope.steps.includes(request.step)) throw new V2Refused("scope-mismatch");
-    if (rec.kind === "card" && !cardSaysYes(rec.card.option, request.step)) throw new V2Refused("card-not-affirmative");
-    if (rec.kind === "card" && request.question !== rec.card.question) throw new V2Refused("card-question-mismatch");
+    const met = wordsGuard(rec, request, { said, now, ownerAccounts });
     if (acted && acted.has(`${rec.id}|${request.target}|${request.step}`)) throw new V2Refused("already-used");
-    return { ok: true, reason: null, record: rec };
+    return { ok: true, reason: null, record: rec, ...met };
   } catch (e) {
     if (e instanceof V2Refused) return { ok: false, reason: e.code, detail: e.message, record: null };
     throw e;

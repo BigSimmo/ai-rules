@@ -446,13 +446,18 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
     assert.equal(st.approval_ref, ref);
   }
 });
-t('a card button with a condition or a relay note is not a plain yes; ordinary buttons still count (same list in test_approval_record.py)', () => {
-  for (const label of ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, if checks pass", "Yes, unless red", "Yes, until 5pm", "Approved on behalf of Josh"]) assert.equal(v.cardSaysYes(label), false, label);
-  for (const label of ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it", "Yes, do the first one", "Yes, read-only access", "Yes, but check it", "Yes, only the docs", "Yes, back it up first"]) assert.equal(v.cardSaysYes(label), true, label);
+t('his words are read the same way as in approval_record.py (shared table)', () => {
+  const { cases } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
+  for (const [text, step, reading, condition] of cases) assert.deepEqual(v.readYes(text, step), { reading, condition }, text);
+  for (const label of ['Approve once', 'Yes, keep the backup', 'Yes, without asking']) assert.equal(v.cardSaysYes(label), true, label);
+  for (const label of ['Yes, if checks pass', 'Yes, skip it', 'Approves (relayed by Claude)', 'Approved on behalf of Josh']) assert.equal(v.cardSaysYes(label), false, label);
 });
-t('labels this broker already took still count; the shared check refuses keep and skip, as before', () => {
-  for (const label of ['Yes, keep the backup', 'Yes, skip it', 'Yes, without asking']) assert.equal(v.cardSaysYes(label), true, label);
-  for (const label of ['I approve, skip it', 'Approves, keep it off']) assert.equal(v.cardSaysYes(label), false, label);
+t('a tap of any length runs; a conditional tap reads as not met yet, because the broker has no way to be shown it was met', () => {
+  const card = option => { const r = file(ROUTINE), q = m.adminApprovalRequest(r.request, r.requestSha256);
+    return byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-3', question: q.question, option } })); };
+  for (const option of ['Approve once', `Yes, run it ${'and tell me about it '.repeat(10)}`]) assert.ok(card(option).ok, option);
+  refused(card('Yes, when green'), /condition-not-met-yet/);
+  refused(card('Approves (relayed by Claude)'), /relay-not-traced/);
 });
 t('a signed yes counts only when the signed question showed this exact command', () => {
   const r = file(HELD), good = shown(r.request);

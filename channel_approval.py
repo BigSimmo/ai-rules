@@ -737,6 +737,11 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         return "hard_line"
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
+    # "Approve once", or a long button: its label is read by the signed record's own rule, unless it names a part or the opposite.
+    if (not kind and ev.is_tap and not hard and ar.card_says_yes(ev.text, f"{pending.step} {pending.target}")
+            and (not _pr_refs(ev.text)[0] or _all_prs(ev.text, pending.target))
+            and not _part_only(f" {_said(ev.text)} ", "", pending.target, pending.step, _steps(pending.step))):
+        kind = "yes"
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")

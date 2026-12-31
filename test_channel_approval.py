@@ -424,13 +424,20 @@ class Phase2(unittest.TestCase):
         self.assertEqual(cx.exception.code, "request-already-used")
 
     def test_card_tap_phrases_pass_approval_record_verify(self):
-        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it"), start=1):
+        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it", "Approve once",
+                                   "Yes, merge PR 12, and tell me about it in the evening summary with the other finished work"), start=1):
             p = pend(request_id=f"req-card-{idx}", target="pr-12", step="merge", question="Merge PR 12?")
             e = ev(message_id=f"cm-{idx}", is_tap=True, text=opt, reply_to=p.request_id)
             rec = self.take(e, p)
             res = ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
                             public_keys=self.pub, agent="openclaw-cloud", now=NOW)
             self.assertTrue(res["ok"], opt)
+        p = pend(request_id="req-card-no", target="pr-12", step="merge", question="Merge PR 12?")
+        for n, opt in enumerate(("Not yet", "Don't", "Keep it off", "Yes, keep it off", "Yes, merge when green", "Yes, merge PR 13")):
+            self.assertIn(self.code(ev(message_id=f"cn-{n}", is_tap=True, text=opt, reply_to=p.request_id), p), ("not-affirmative", "target-mismatch"), opt)
+        hard = pend(request_id="req-card-hard", target="backup-bucket", step="delete", question="Delete backup-bucket?")
+        self.assertEqual(self.code(ev(message_id="ch-1", is_tap=True, text="Approve once", reply_to=hard.request_id), hard), "not-affirmative")
+        self.assertEqual(self.code(ev(message_id="ch-2", is_tap=True, text="Yes, delete backup-bucket", reply_to=hard.request_id), hard), "hard-line-needs-typed-words")
         # Conditional or negated card options must still fail verify().
         for bad in ("approve if tests pass", "Yes, keep it", "yes, no need to ask again, don't merge", "do you want me to merge?"):
             t = NOW.isoformat()
@@ -440,7 +447,7 @@ class Phase2(unittest.TestCase):
             with self.assertRaises(ar.Refused, msg=bad) as cx:
                 ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
                           public_keys=self.pub, agent="openclaw-cloud", now=NOW)
-            self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
+            self.assertEqual(cx.exception.code, "condition-not-met-yet" if " if " in bad else "card-not-affirmative", bad)
 
     def test_question_pr_mention_never_overrides_authoritative_target(self):
         p = pend(
