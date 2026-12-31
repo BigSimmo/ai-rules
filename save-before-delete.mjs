@@ -205,6 +205,8 @@ export function workingCopySaved(dir, markers = null) {
 // every file in it looks like build output. Anything else ignored (.env, local notes, data) is not in a save, so removing
 // the whole folder stays blocked while it exists.
 const ALWAYS_REBUILT = new Set(['node_modules', '.next', '.turbo', '.cache', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', 'venv', '.tox', '.gradle']);
+// Single ignored files that a build rewrites by name.
+const REBUILT_FILE = /^[^/]+\.tsbuildinfo$/;
 const BUILD_CONFIG = {
   out: /^(?:package\.json|tsconfig[\w.-]*\.json|next\.config\.[cm]?[jt]s)$/,
   dist: /^(?:package\.json|tsconfig[\w.-]*\.json|(?:vite|webpack|rollup)\.config\.[cm]?[jt]s|pyproject\.toml|setup\.py)$/,
@@ -253,6 +255,8 @@ function inspectIgnored(dir) {
   for (const entry of ignored) {
     const parts = entry.split('/');
     const at = parts.findIndex(p => ALWAYS_REBUILT.has(p) || Object.hasOwn(BUILD_CONFIG, p));
+    // TypeScript's incremental-build cache (tsconfig.tsbuildinfo) is rebuilt by the next tsc run, like .next or .turbo.
+    if (at < 0 && REBUILT_FILE.test(parts[parts.length - 1]) && lstatSync(path.join(top, entry)).isFile()) continue;
     if (at < 0) { lost.push(entry); continue; }
     const kind = ALWAYS_REBUILT.has(parts[at]) ? null : parts[at];
     let bad = false, code = false, files = 0;
@@ -282,6 +286,15 @@ function inspectIgnored(dir) {
     if (kind && files && (bad || !code || !config())) lost.push(entry);
   }
   return { lost, repos };
+}
+
+export function worktreeIgnoredContentAtRisk(dir) {
+  try {
+    const scan = withinBudget(() => inspectIgnored(dir));
+    return !scan || scan.lost.length > 0 || scan.repos.length > 0;
+  } catch {
+    return true;
+  }
 }
 
 /** Nested git repositories (populated submodules or embedded repos) inside the checkout, with those found in rebuildable
