@@ -1515,6 +1515,9 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
         return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search(tool)
     if re.search(r"[<>`$(){}\r]", cmd) or len(cmd) > 2000:
         return False
+    # A backslash, a quote or a look-alike dash inside an option would hide it from the checks below.
+    if re.search(r"(?:^|\s)(?:\\+-|-[^\s=]*[\\\"'])|[\"']-[^\"'\s]*[\"'][^\s;|&]|[\u2010-\u2015\u2018-\u201f]", cmd):
+        return False
     stmts = [x.strip() for x in re.split(r"&&|\|\||[;|&\n]", cmd) if x.strip()]
     if not stmts:
         return False

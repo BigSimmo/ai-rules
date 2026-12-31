@@ -1553,7 +1553,7 @@ def _marked_name_spans(text: str) -> list[tuple[int, int]]:
 _ZERO_ID_RE = re.compile(r'[^0-9]*(?<![A-Za-z0-9])0{6,8}', _A)
 _COUNTING_ID_RE = re.compile(r'[^0-9]*(?<![A-Za-z0-9])(?:123456|1234567|12345678)', _A)
 _MADE_UP_BEFORE_RE = re.compile(
-    r'\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|sample|example|test)[ \t]{1,3}\Z', _A)
+    r'\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|example)[ \t]{1,3}\Z', _A)
 _LONG_NUMBER_RE = re.compile(r'[0-9](?:[^0-9A-Za-z\r\n]{0,3}[0-9]){4,}', _A)
 
 

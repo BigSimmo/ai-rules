@@ -95,6 +95,8 @@ const isEnvExample = token => /^[\w.:\\/ -]+$/.test(token) && lastSegment(token)
 /** For a command that can only look: which core classes it still touches. Null when it is not positively look-only. */
 function coreInLook(command) {
   if (!estopReadOnlyCall({ command }) || /[%^*?~\n]/.test(command)) return null;
+  // Plain letters only, and none of the programs whose options can run or write something (find -exec, tree -o, rg --pre).
+  if (/[^\t\x20-\x7e]/.test(command) || /(?:^|[;|&])\s*(?:find|tree|rg)(?:\.exe)?(?=\s|$)/i.test(command)) return null;
   // A quote inside a word ("ES""TOP") would hide a name from the checks below: only whole quoted words are read.
   if (/["']/.test(command.replace(/(^|\s|--grep=)(?:"[^"']*"|'[^"']*')(?=[\s;|&]|$)/g, '$1'))) return null;
   let stop = STOP_STATE_RE.test(command);

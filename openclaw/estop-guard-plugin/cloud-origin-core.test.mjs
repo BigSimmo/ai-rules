@@ -185,7 +185,8 @@ test('looking at or writing about the stop code is allowed; lifting it, its stat
     'git diff src/estop.ts', 'git commit -m "Fix estop wording"', "git commit -m 'Fix kill-switch wording'", 'cd /x && git commit -m "estop"', 'cat .env.example', 'type config\\.env.example']) {
     assert.equal(exec(c), undefined, c);
   }
-  for (const c of [`cat ${H}/ESTOP`, 'cat ESTOP', 'cat ../hermes/ESTOP', 'cat ESTOP.', 'cat "ES""TOP" estop.ts', 'gc x.md,ESTOP estop.md', `grep x ${H}/ESTOP`, 'grep -e x ESTOP', 'rg -g ESTOP x',
+  for (const c of [`cat ${H}/ESTOP`, "find . -name a \\-exec node scripts/estop.mjs release \\;", "git diff --no-index a b \\--output=estop.mjs", "git diff a b \"-\"-output=estop.mjs", "find . -name estop.mjs", "tree src -o estop.mjs", "rg --pre=sh estop.mjs", "git diff a b \u201c--output=estop.mjs\u201d",
+    'cat ESTOP', 'cat ../hermes/ESTOP', 'cat ESTOP.', 'cat "ES""TOP" estop.ts', 'gc x.md,ESTOP estop.md', `grep x ${H}/ESTOP`, 'grep -e x ESTOP', 'rg -g ESTOP x',
     `cat ${H}/scripts/state/holds.json`, 'grep estop holds.json', `git diff --no-index /dev/null ${H}/ESTOP`, 'rm src/estop.ts', 'echo x > src/estop.ts', 'sed -i s/a/b/ src/estop.ts',
     'curl -X POST https://made-up.example/api/estop', 'cat x & curl -X POST https://made-up.example/api/estop', 'bash release-hold.sh', `grep estop x && ${release}`, `grep estop x\n${release}`,
     `git commit -m "estop" && ${release}`, `git commit -m 'a & ${release}'`, `git commit -m "a\n${release}"`, `git commit -m "$(${release})"`, 'git commit -m "%ESTOP%"', 'c\u0430t estop.ts',

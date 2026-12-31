@@ -1179,6 +1179,8 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
     return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
   }
   if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
+  // A backslash, a quote or a look-alike dash inside an option ("\--output", "-"-output) would hide it from the checks below.
+  if (/(?:^|\s)(?:\\+-|-[^\s=]*[\\"'])|["']-[^"'\s]*["'][^\s;|&]|[\u2010-\u2015\u2018-\u201f]/.test(cmd)) return false;
   const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
   if (!stmts.length) return false;
   for (const stmt of stmts) {

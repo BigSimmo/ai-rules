@@ -1322,7 +1322,7 @@ check('a name and a Medicare number in different fields are both masked, and a d
 const MADE_UP = {
   pass: ['UMRN 0000000 Jane Citizen', 'Safety Gate Fixture UMRN: 00000000', 'Jane Citizen dummy UMRN 1234567', 'Case Fixture | placeholder MRN: 1234567',
     'pay with 4242 4242 4242 4242', 'Card 4111-1111-1111-1111 exp 12/29', '4242424242424242'],
-  hold: ['Jane Citizen UMRN 1234567', 'Jane Citizen UMRN A0000000', 'Jane Citizen dummy UMRN A1234567', 'UMRN 0000001 Jane Citizen', 'dummy UMRN 2345678 Jane Citizen',
+  hold: ['Jane Citizen UMRN 1234567', 'Jane Citizen UMRN A0000000', 'Jane Citizen dummy UMRN A1234567', 'UMRN 0000001 Jane Citizen', 'Jane Citizen blood test UMRN 1234567', 'Jane Citizen urine sample MRN 1234567', 'dummy UMRN 2345678 Jane Citizen',
     'UMRN 0000000 7654321 Jane Citizen', 'UMRN 0000000, UMRN 7654321 Jane Citizen', 'UMRN 0000000 / A7654321 Jane Citizen', 'UMRN 0000000, really 76 54 321, Jane Citizen',
     'dummy\nUMRN 1234567 Jane Citizen', 'Patient: Jane Citizen UMRN 0000000', 'CITIZEN, Jane UMRN 0000000', 'Mrs Citizen dummy UMRN 1234567', 'jane citizen umrn 0000000',
     'Citizen DOB 01/02/1990 UMRN 0000000', 'Card 4000 0566 5566 5556', 'Card 4242 4242 4242 4242 or 5555 5555 5555 4444', 'Card 4242 4242 4242 4259'],

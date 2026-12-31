@@ -1451,7 +1451,7 @@ function markedNameSpans(text) {
 // 1234567"). Digits only: one with a letter could be real. Another long number close by means it is not skipped.
 const ZERO_ID_RE = /^[^0-9]*(?<![A-Za-z0-9])0{6,8}$/;
 const COUNTING_ID_RE = /^[^0-9]*(?<![A-Za-z0-9])(?:123456|1234567|12345678)$/;
-const MADE_UP_BEFORE_RE = /\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|sample|example|test)[ \t]{1,3}$/;
+const MADE_UP_BEFORE_RE = /\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|example)[ \t]{1,3}$/;
 const LONG_NUMBER_RE = /\d(?:[^\dA-Za-z\r\n]{0,3}\d){4,}/;
 function isMadeUpId(text, [start, end]) {
   const value = text.slice(start, end);
