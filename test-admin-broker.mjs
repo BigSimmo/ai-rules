@@ -283,7 +283,7 @@ t('chat approval still refuses guard changes, hidden commands and ESTOP', () => 
 t('a chat approval that claims a long life is refused', () => {
   const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
   const r = m.createRequest('Get-Date', { env: e2 });
-  const rec = { id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 86_400_000, kind: 'chat', quote: 'yes', where: 'x' };
+  const rec = { id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 2 * 86_400_000, kind: 'chat', quote: 'yes', where: 'x' };
   writeFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out.ran, false);

@@ -50,7 +50,25 @@ the live run.
 `channel_approval.py` is the one intake for every agent and channel; there are no per-bot paths. An agent calls
 `take_approval(event, pending, ...)` when he replies. It writes ONE signed record (one per channel message; a repeat
 returns the same record) to the store and each sink (Paperclip, hub), with `words`, `said_at` plus `said_at_awst`, `channel`,
-`chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`. Low risk lasts 1 hour, a hard line 30 minutes.
+`chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`.
+
+**24 hours, any of his chats** (Josh, 31 Dec 2026, 20:23 AWST). A typed yes lasts 24 hours from when he sent it, once it is
+recorded with a link to his message: `ChannelEvent.source_url`, kept as `msg_url`. In a claude.ai project that
+must be the message's own link, with the same message id as the record. Other claude.ai and chatgpt.com chats give a message no address, so there it is the chat's. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
+agent that took it (`taken_by`). It may come in a different private chat of his from the one the question was asked in, but
+then it must also name the step and the whole target exactly as written: `demo-api` is not `demo_api`; a PR needs its repo,
+and its owner unless that is BigSimmo. If the ask is tied to one exact version (`action_digest`), it must be the only ask
+waiting. The signed record keeps that digest, so the agent that acts can check the version.
+
+**The earlier limits stay** (answered in the chat where it was asked; 1 hour, or 30 minutes for a hard line) for: a yes with
+no usable link, taps, emoji, emails, admin and other commands, and anything about the emergency stop or the patient filter.
+An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
+check is only a second line: it can't recognise every name for them.
+
+The link is what the host passed in. The intake checks its shape and doesn't open it, so
+it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
+chat number, so the intake can't tell two bots' chats apart; the notary can, because it knows each bot. Hermes keeps its own same-chat check
+in its own repository, so there a yes from another chat still isn't accepted.
 
 The intake verifies the original signature before returning or redelivering a stored approval. A retry keeps the original
 scope and expiry. The action verifier still checks scope, expiry and prior use before applying it.
@@ -61,7 +79,7 @@ A task label, account name, comment or copied chat text is evidence for review. 
 
 Accepted only when: the sender is verified (Telegram: numeric user id on the allowlist file, read at run time and never in
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
-not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
+not edited, in his private chat; it was sent after the request, and answers it in the chat where it was asked or, as above, in another of his private chats; it is a clear yes:
 nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
 the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it", "I give explicit permission to merge PR 12",
 "you have my explicit permission"). So any other word, a condition, a question or a quote is not an approval and he is asked again.
@@ -119,7 +137,7 @@ Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It 
 Telegram chat through the notary, with the reply it needs, waits for the signed reply and passes the record to `approve-by-record`. It issues no
 approval itself, and the broker still makes every check. `phone_queue.py`, a Hermes Local job that uses no
 model, does this by itself every minute: one question at a time, oldest first, none sent from 9 pm to 7 am, and a late yes is
-still used. A command too long, or with anything but plain ASCII, is refused.
+still used. If the PC is not ready, the same yes is tried again until it runs out, 24 hours at most. A command too long, or with anything but plain ASCII, is refused.
 
 The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
 different question never counts. Every held command is risky, so a plain yes is not enough (Josh, 31 Dec 2026: "for risky

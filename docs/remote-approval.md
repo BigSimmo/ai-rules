@@ -1,4 +1,4 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current authority and verified-account approvals.
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only, except step 4 (PC admin commands), which is current. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current authority and verified-account approvals.
 
 # Approving PC terminal steps remotely (Josh, 12 Dec 2026)
 
@@ -61,7 +61,7 @@ unchanged.
    `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
    command that names guards, hooks, agent settings, tripwire, ESTOP, ACL or scheduled-task tools or the helper itself
    (a guard change is a reviewed pull request since 19 Dec 2026, and needs Josh's exact words since 24 Dec 2026; a hard-line step still needs Josh's exact words through the normal route). The real safeguard is that Josh reads
-   the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
+   the exact command before saying yes. Josh's yes lasts 24 hours for the exact command he was shown (Josh, 31 Dec 2026, 21:41 AWST; disk and boot commands left out); an automatic check or another agent's approval lasts 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
    or a single-use marker. **What makes the command Josh was shown the one that runs is the hash binding** (#381
    review, 14 Dec 2026): every approval (chat, signed or auto) records `request_sha256`, and the elevated task re-reads
