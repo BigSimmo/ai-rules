@@ -234,6 +234,10 @@ class Phase2(unittest.TestCase):
             with self.assertRaises(ca.Declined):
                 self.take(e, ask, decision_log=log)
         self.assertEqual(got, [("no", "system"), ("no", "system"), ("no", "josh")])
+        e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id="99", text="no " + "a" * 40000)
+        with unittest.mock.patch.object(ca, "_names_in_full", side_effect=AssertionError("read an over-long reply")):
+            with self.assertRaises(ca.Declined):
+                self.take(e, ask, decision_log=log)
 
     def test_without_a_link_or_for_emoji_commands_and_protected_asks_the_earlier_limits_stay(self):
         sent, n = NOW - dt.timedelta(minutes=1), iter(range(500, 600))

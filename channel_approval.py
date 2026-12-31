@@ -971,7 +971,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and exc.code == "not-affirmative"
             and really_says_no(ev.text, pending.target, pending.step)
             # A "no" typed in another chat is about this ask only if it names it.
-            and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id) or _names_in_full(ev.text, pending))
+            and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id)
+                 or (len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
         )
         _log_decision(
             decision_log,
