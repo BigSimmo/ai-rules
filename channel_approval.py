@@ -739,11 +739,11 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
 SEVERAL_PARTS_RE = re.compile(r" (?:and|then|plus) ")
 
 
-def _names_only_part(text: str, step: str) -> bool:
+def _names_only_part(text: str, whole: str) -> bool:
     """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
     request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
     said = set(ar._norm(text).split())
-    parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(ar._norm(step))]
+    parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(ar._norm(whole))]
     # Fails closed: once he names any of it he must name every half, by a word the others don't share.
     named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
     return len(parts) > 1 and bool(set().union(*parts) & said) and named < len(parts)
@@ -931,7 +931,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if not linked:
             raise Declined("not-linked-to-request")
         return "hard_line"
-    if _names_only_part(ev.text, pending.step) and not no:
+    # The step, and what it acts on ("web-and-worker"), alike.
+    if not no and any(_names_only_part(ev.text, whole) for whole in (pending.step, pending.target)):
         raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
