@@ -15,7 +15,7 @@ Makes letters, emails and summaries read as plain, warm, human Australian Englis
 
 1. **Never add patient identifiers.** Do not invent, infer or copy in a name, date of birth, address, phone number, UMRN or MRN that the source did not already give you for this task. Use "the patient" or the placeholder the user supplied.
 2. **Keep any UMRN or MRN next to a name masked** (for example `UMRN ****1234`). If you cannot tell whether a number is an identifier, mask it.
-3. **Writing requests produce drafts only.** Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and work accounts. Never send email to WA Health about policy or access. Hold uncertain messages as drafts.
+3. **Writing requests produce drafts only.** Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. Hold uncertain messages as drafts.
 
 ## Style rules
 

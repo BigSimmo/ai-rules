@@ -19,5 +19,5 @@ Not listed, because they are not text copies: the Notion "Agent rules register (
 status only (blank page bodies), and the Crosswalk `joshagentshq` files under `docs/agents/` are agent profiles. No
 Crosswalk rules copy exists today.
 
-When `core.md` changes (only through Josh's weekly rules batch), the agent applying the batch refreshes the Notion copy
+When `core.md` changes (a reviewed change that has merged), the agent that made the change refreshes the Notion copy
 in the same step.
