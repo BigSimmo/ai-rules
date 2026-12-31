@@ -26,6 +26,11 @@ const owner = mk(), stranger = mk();
 writeFileSync(keysFile, JSON.stringify({ 'owner-key': owner.raw }));
 const NOW = Date.now();
 const iso = ms => new Date(ms).toISOString();
+t('ordinary uses of resume and re-enable are not owner-only; agents, stops and unknown names still are', () => {
+  const cases = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_only_resume.json'), 'utf8'));
+  for (const c of cases.ordinary) assert.equal(v.ownerOnlyV2(c.texts, c.idents), false, JSON.stringify(c));
+  for (const c of cases.owner_only) assert.equal(v.ownerOnlyV2(c.texts, c.idents), true, JSON.stringify(c));
+});
 const HELD = 'Set-NetFirewallProfile -All -Enabled False';     // on the hold list: not routine
 const ROUTINE = 'Restart-Service -Name Spooler';
 let n = 0;

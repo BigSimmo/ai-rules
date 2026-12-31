@@ -518,7 +518,7 @@ This covers all work, not only PRs, and replaces older text that asks for an out
 - **Automated Codex or Antigravity review-fix loops** on a pull request stop after 3 rounds. Independent reviews stay at two at most.
 - **Bring Josh one card only** if a "must fix" cannot be fixed or the author disagrees with it. Never treat an open "must fix" as approved.
 - **An approval still counts** after a clean update from the main branch, or edits only to documents, comments or tests. Any other change to the reviewed part gets review 2, if it has not been used; if it has, tell Josh what changed.
-- **If a reviewer gives no answer or sign of work within 30 minutes,** stop that job and hand it to the next suitable agent. Silence is never approval. A lost or unstarted review does not count as one of the two.
+- **If a reviewer gives no answer or sign of work within 10 minutes,** stop that job and hand it to the next suitable agent. Silence is never approval. A lost or unstarted review does not count as one of the two.
 - **Unchanged:** clinical library go-live needs Josh's own typed words, the steps he keeps for himself still need his yes, and required GitHub checks are never bypassed.
 
 **Merging, later versions and the Switchboard trial (Josh, 24 Dec 2026 21:25 AWST, his own typed words).** "This replaces my earlier rules where they differ, for all agents:

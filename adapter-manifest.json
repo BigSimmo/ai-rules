@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "7012612574e6f719a88a651af73e77a59dfd082fa265b5ce8d081e8bd537aef2",
+    "sha256": "8bed0e5fd37bd131946e4525c0056edfa02b890ae4a7d43e97a2aa4b678d8650",
     "core_sha256": "15904c18021a1b982f7e8067e9145dbfc51f673e84b4d240350b88f14128e913",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "f592f19166d7c8eb9406bfd3490b0ef8af8f2be73249aef1c4e331a8bdb2bc26",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "7012612574e6f719a88a651af73e77a59dfd082fa265b5ce8d081e8bd537aef2"
+      "sha256": "8bed0e5fd37bd131946e4525c0056edfa02b890ae4a7d43e97a2aa4b678d8650"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "8ed82daac880a7f136064dc73fba62e76ee14102c927b76f43e3b3fe497cefc9"
+      "sha256": "be0bf4f43f9289090a3226b11a1e479478054d7eb0f7458369bc57866cd09957"
     }
   ],
   "loading_gaps": [
@@ -1507,15 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-31T15:29:26Z",
-    "reviewed": "PC agents reach the online clinical library through the tool hub; the old PC copy is for library jobs only",
+    "utc": "2026-12-31T15:31:19Z",
+    "reviewed": "claude: PC agents reach the online clinical library through the tool hub (merged with main 962fe177)",
     "recorded_changes": [
-      "source_master.sha256: e3253c23edd9 -> 7012612574e6",
-      "source_master.detail_sha256: 63000b11630e -> f592f19166d7",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: e3253c23edd9 -> 7012612574e6",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 63000b11630e -> f592f19166d7",
-      "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md: 2f568d3eefd0 -> 8506240a5ca4",
-      "public_projection.reviewed_private_sections: {'core': '61 -> {'core': '61"
+      "C:/Users/joshs/ai-rules/clinical-rag-agent-keys.md: 2f568d3eefd0 -> 8506240a5ca4"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
