@@ -89,8 +89,9 @@ A condition or "your recommendation" counts only when the whole question is plai
 Asks that mention a hard line, money, sign-in, approvals, removing something, the emergency stop or the patient filter, and replies in another chat, keep the stricter wording; the shared cases are in `fixtures/everyday_yes_cases.json`.
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
-tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
-ask or name it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
+tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
+counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). With more waiting, on a hard line, or when
+the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
 ("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
 shared wording check still knows them: such a request has a hash for a target, so his
 direct reply uses the fixed words for that kind of command: "yes, wipe the disk", or "yes, change boot settings" (or encryption, or recovery)
@@ -122,7 +123,8 @@ approvals through it:
 2. Ask in his private chat, in plain text (no spoilers, quotes, previews, text links or pre blocks), with
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
-3. He replies to that message. Only a reply to the ask from his own allowlisted Telegram account counts, within 10 minutes of being sent; a hard line needs
+3. He answers from his own allowlisted Telegram account. With one ask waiting, and nothing else asked by the bot since, a typed yes counts
+   without Reply, and the notary tells him at once which ask it approved and how to take it back. Otherwise only a reply to the ask counts. A hard line needs
    typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
    without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.

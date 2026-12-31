@@ -186,6 +186,10 @@ HOME_OWNER = "bigsimmo"
 PR_WORDS = frozenset({"pr", "pull", "request", "number"})
 ADMIN_TARGET_RE = re.compile(r"admin-request:(?:[0-9a-f]{8}:)?[0-9a-f]{64}")
 # A Hermes Cloud command: the step is a hash of the command, so he says "yes, run the command for JOSA-12".
+# Deletes, spending, keys, clinical and patient matters, guards, stops and messages. Shared with edge-platform notaryRules.ts.
+NEEDS_REPLY_RE = re.compile(
+    r"\b(?:delet|purg|drop|wip(?:e|ing)|eras|destroy|spend|pay(?:s|ment|ing)?\b|buy|purchas|cost|billing|password|secret|"
+    r"token|keys?\b|credential|clinical|patient|guards?\b|filter|estop|emergency|send|email|mail|publish|public\b)")
 COMMAND_STEP_RE = re.compile(r"cmd:[0-9a-f]{64}")
 # What a disk-class command does, and the words that name it. Boot, encryption and recovery wording counts only when every part
 # of the command is that one kind of tool; anything mixed, unknown or odd needs the wipe wording.
@@ -894,8 +898,10 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     no = says_no(ev.text, pending.target, pending.step)
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
-    # Telegram exposes direct reply IDs. Other chats bind a reply to the only ask waiting.
-    linked = direct or (ev.channel != "telegram" and pending_count == 1 and not elsewhere)
+    # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
+    # what he replied to, a hard line, or an ask about what he keeps for his own words, still needs his Reply.
+    linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not (
+        hard or NEEDS_REPLY_RE.search(ar._norm(f"{pending.target} {pending.step} {pending.question}")))))
     if pending.step == "send-email":
         from mail_approval import is_send_permission
 

@@ -681,7 +681,8 @@ class Phase2(unittest.TestCase):
         self.assertEqual(self.everyday(said, here, **host, pending_count=2), "no")
         self.assertEqual(self.everyday(said, ask, **host), "no")   # another chat: he must name the step and the whole target
         self.assertEqual(self.everyday("yes merge BigSimmo/demo-app#12 when green", ask, **host), "no")
-        self.assertEqual(self.everyday(said, ask, reply_to=""), "no")   # Telegram, not a reply to the ask
+        self.assertEqual(self.everyday(said, ask, reply_to=""), "low")   # Telegram without Reply: the only ask waiting
+        self.assertEqual(self.everyday(said, ask, reply_to="", pending_count=2), "no")
         self.assertEqual(self.everyday(said, ask, is_tap=True), "no")
         for protected in ca.PROTECTED:
             self.assertEqual(self.everyday(said, dict(ask, protected=protected)), "no")
@@ -767,7 +768,17 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(ca.Declined) as cx:
             ca.check_event(e, p, allowlist=ALLOW, now=NOW, pending_count=2)
         self.assertEqual(cx.exception.code, "ambiguous-pending")
-        self.assertEqual(self.code(ev(text="yes please"), pend()), "not-linked-to-request")
+        # Telegram shows what he replied to, but he needn't press Reply when only one ask is waiting (Josh, 31 Dec 2026).
+        self.assertEqual(ca.check_event(ev(text="yes please"), pend(), allowlist=ALLOW, now=NOW), "low")
+        with self.assertRaises(ca.Declined) as cx:
+            ca.check_event(ev(text="yes please"), pend(), allowlist=ALLOW, now=NOW, pending_count=2)
+        self.assertEqual(cx.exception.code, "ambiguous-pending")
+        # Not an emoji alone, a hard line, or an ask about what he keeps for his own words.
+        for text, ask in (("\U0001F44D", {}), ("yes", {"target": "prod-db", "step": "delete"}),
+                          ("yes", {"target": "demo", "step": "restart", "question": "Restart the guard?"}),
+                          ("yes", {"target": "storage", "step": "purchase"})):
+            with self.assertRaises(ca.Declined, msg=(text, ask)):
+                ca.check_event(ev(text=text), pend(**ask), allowlist=ALLOW, now=NOW)
 
     def test_the_ask_shows_the_words_that_work(self):
         for p in (pend(target="backup-bucket", step="delete", question="Tidy up?"), pend(target="wa-mail", step="send", hard_line="wa-health-send")):
