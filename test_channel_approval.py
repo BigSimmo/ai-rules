@@ -1,5 +1,5 @@
 """F210 phase 2 pass/fail (JOSA-993). Run: python -m unittest test_channel_approval -v   (ids below are synthetic)"""
-import datetime as dt, json, os, tempfile, unittest
+import datetime as dt, json, os, tempfile, unittest, unittest.mock
 from dataclasses import replace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import approval_record as ar
