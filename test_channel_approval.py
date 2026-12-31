@@ -587,13 +587,34 @@ class Phase2(unittest.TestCase):
         self.assertEqual(cx.exception.code, "request-already-used")
 
     def test_card_tap_phrases_pass_approval_record_verify(self):
-        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it"), start=1):
-            p = pend(request_id=f"req-card-{idx}", target="pr-12", step="merge", question="Merge PR 12?")
+        for idx, opt in enumerate(("I approve", "please merge PR 12", "yes, no need to ask again", "do it", "Approve once",
+                                   "Yes, merge PR 12, and tell me about it in the evening summary with the other finished work"), start=1):
+            p = pend(request_id=f"req-card-{idx}", target="pr-12", step="merge", question="Merge PR 12?",
+                     approve_options=(opt,) if len(opt) > 60 else ())
             e = ev(message_id=f"cm-{idx}", is_tap=True, text=opt, reply_to=p.request_id)
             rec = self.take(e, p)
             res = ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
                             public_keys=self.pub, agent="openclaw-cloud", now=NOW)
             self.assertTrue(res["ok"], opt)
+        p = pend(request_id="req-card-no", target="pr-12", step="merge", question="Merge PR 12?")
+        for n, opt in enumerate(("Not yet", "Don't", "Keep it off", "Yes, keep it off", "Yes, merge when green", "Yes, merge PR 13")):
+            self.assertIn(self.code(ev(message_id=f"cn-{n}", is_tap=True, text=opt, reply_to=p.request_id), p), ("not-affirmative", "target-mismatch"), opt)
+        # What a tap means comes from the ask: a button it doesn't mark is no yes, and one it marks may be worded freely.
+        asks = pend(request_id="req-marked", target="pr-12", step="merge", question="Merge PR 12?", approve_options=("Merge it and tidy up", "Go without it", "Merge on green"))
+        self.assertEqual(self.take(ev(message_id="cx-1", is_tap=True, text="Merge it and tidy up", reply_to="req-marked"), asks)["card"]["approves"], True)
+        for n, opt in enumerate(("Yes", "Go without it", "Merge on green")):
+            self.assertEqual(self.code(ev(message_id=f"cy-{n}", is_tap=True, text=opt, reply_to="req-marked"), asks), "not-affirmative", opt)
+        # Hard lines are read in the button, question, step and target, marked or not.
+        for n, (opt, target, step) in enumerate((("Approve and also wipe the patient database", "pr-12", "merge"), ("Approve and turn off the patient filter", "pr-12", "merge"),
+                                                 ("Approve and buy more credits", "pr-12", "merge"), ("Approve once", "credits", "buy"),
+                                                 ("Approve once", "disk-2", "erase"), ("Approve once", "database-x", "remove"))):
+            for marks in ((), (opt,)):
+                ask = pend(request_id=f"req-h{n}", target=target, step=step, question="Do it?", approve_options=marks)
+                self.assertIn(self.code(ev(message_id=f"ci-{n}", is_tap=True, text=opt, reply_to=ask.request_id), ask),
+                              ("hard-line-needs-typed-words",) if marks or opt == "Approve once" else ("not-affirmative",), opt)
+        hard = pend(request_id="req-card-hard", target="backup-bucket", step="delete", question="Delete backup-bucket?")
+        self.assertEqual(self.code(ev(message_id="ch-1", is_tap=True, text="Approve once", reply_to=hard.request_id), hard), "hard-line-needs-typed-words")
+        self.assertEqual(self.code(ev(message_id="ch-2", is_tap=True, text="Yes, delete backup-bucket", reply_to=hard.request_id), hard), "hard-line-needs-typed-words")
         # Conditional or negated card options must still fail verify().
         for bad in ("approve if tests pass", "Yes, keep it", "yes, no need to ask again, don't merge", "do you want me to merge?"):
             t = NOW.isoformat()
@@ -603,7 +624,7 @@ class Phase2(unittest.TestCase):
             with self.assertRaises(ar.Refused, msg=bad) as cx:
                 ar.verify(rec, {"target": "pr-12", "step": "merge", "question": "Merge PR 12?"},
                           public_keys=self.pub, agent="openclaw-cloud", now=NOW)
-            self.assertEqual(cx.exception.code, "card-not-affirmative", bad)
+            self.assertEqual(cx.exception.code, "condition-not-met-yet" if " if " in bad else "card-not-affirmative", bad)
 
     def test_question_pr_mention_never_overrides_authoritative_target(self):
         p = pend(
@@ -666,7 +687,7 @@ class Phase2(unittest.TestCase):
         listed = pend(request_id="t2", target="BigSimmo/ai-rules#12, BigSimmo/ai-rules#13", step="merge", question="Merge it?")
         for i, (p, text, reply, count, code) in enumerate((
                 (both, "yes, just PR 13", "t1", 1, "names-only-part"), (both, "yes, PR 13", "t1", 1, "names-only-part"),
-                (both, "yes, merge PR 13", "", 1, "names-only-part"), (listed, "yes, just PR 13", "", 2, "ambiguous-pending"),
+                (both, "yes, merge PR 13", "", 1, "not-linked-to-request"), (listed, "yes, just PR 13", "", 2, "not-linked-to-request"),
                 (listed, "yes, merge PR 13", "", 2, None), (listed, "merge PR 13 when green", "t2", 1, None),
                 (listed, "yes, just PR 13 once checks pass", "t2", 1, None), (listed, "yes merge PR 13 as soon as it's green", "t2", 1, None))):
             with self.assertRaises(ca.Declined, msg=text) as cx:
@@ -675,7 +696,7 @@ class Phase2(unittest.TestCase):
                 self.assertEqual(cx.exception.code, code, text)
         one = self.take(ev(message_id="tr", text="yes, just agent-estate#13", reply_to="t1"), both)
         self.assertEqual(one["scope"]["targets"], ["BigSimmo/agent-estate#13"])
-        e = ev(message_id="tu", text="yes, just PR 13")   # one ask waiting: no Reply needed
+        e = ev(message_id="tu", text="yes, just PR 13", reply_to="t2")   # a merge needs his Reply on Telegram
         rec = self.take(e, listed)
         self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#13"])
         self.assertEqual(self.take(e, listed, pending_count=2), rec)   # delivered again after another ask arrived

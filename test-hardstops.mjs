@@ -1009,6 +1009,19 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
   }
 });
 
+test('an impossible date never ends an old-format ESTOP; a real past date still does', () => {
+  const dir = makeTmpDir();
+  try {
+    const estopPath = path.join(dir, 'ESTOP');
+    for (const [expires_at, blocked] of [['2026-02-31T00:00:00Z', true], ['2026-02-29', true], ['2026-02-28T00:00:00Z', false]]) {
+      writeFileSync(estopPath, JSON.stringify({ active: true, reason: 'drill', expires_at }));
+      assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, blocked, expires_at);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Draft for Josh's approval, 31 Dec 2026. test-hardstops.py holds the same lists.
 test('while a stop is on: more look-only calls run, anything that changes something does not', () => {
   const LOOK = ["cd /tmp/x && git status", "cd \"C:/Dev/My App\" && git log", "ls | sort", "ls | sort -rn", "ls | sort -k 2"];

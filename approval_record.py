@@ -5,6 +5,7 @@ record; every agent verifies it with the public key only and acts inside its sco
 
 Record fields: v, id, kind (typed|card), words (typed) or card {id,question,option}, claude_msg_id, said_at,
 issued_at, expires_at, scope {targets[],steps[]}, risk (low|hard_line), key_id, sig.
+A yes with a condition is refused as condition-not-met-yet until the caller records how it was met; a relayed yes needs `relay`.
 Rules: a card covers only its exact question and scope; a hard line needs typed words; ESTOP release is never
 relayable; tampered, expired, out-of-scope or replayed records are refused. Stdlib + `cryptography`.
 """
@@ -144,19 +145,112 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     return False
 
 
-CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do"
-                          r"|please (?:merge|approve|go ahead|proceed))\b")
+# "go" counts alone, or as "go ahead", "go for it", "go now", "go with it"; not "go back".
+CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go(?=$| (?:ahead|for it|now|with (?:it|this|that)|please)\b)|do it|proceed"
+                          r"|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b")
 CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
+MARKED_IDIOM_RE = re.compile(r"\bno longer (?:needed|used|required)\b|\bwithout asking(?: me)?(?: again)?\b")
 CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
-CARD_COND_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor"
-                          r"|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap)\b")
+# Josh, 31 Dec 2026 22:04 AWST: "my tap on an approval button counts whatever its length, including "Approve once"; my yes with a
+# condition counts once that condition is met; and my yes passed on by an agent counts once it's traced to my original
+# message. Hard lines still need my typed words." The same patterns are in scripts/admin-broker/owner-record.mjs and in
+# agent-estate pc/adapters/owner-approval.mjs; fixtures/owner_yes_cases.json is the shared test table.
+# What a tap means comes from the card first: its signed `approves` says whether the button is an approving one. The words can
+# only take that away (a refusal, a condition). A card without the mark is read by its words alone, much more narrowly.
+_DAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+COND_RE = re.compile(r"\b(?:if|when|whenever|unless|assuming|provided|providing|pending|after|until|before|as soon as|as long as|so long as"
+                     r"|subject to|on condition|conditional|contingent|depending|depends|in case|given(?! to\b)(?= \w)|tomorrow|tonight"
+                     r"|this (?:evening|afternoon|weekend)|next (?:week|month|year|time|" + _DAY + r")|(?:on |by )?" + _DAY +
+                     r"|in (?:the (?:morning|afternoon|evening)$|(?:an?|one|two|three|\d+) (?:minute|hour|day|week)s?)"
+                     r"|on (?:green|pass|passing|success|approval)|the (?:moment|minute|second|instant) (?=\w)|at (?:\d{1,2}(?: \d\d)? ?(?:am|pm)|\d{1,2} \d\d|noon|midnight)|following (?:\w+ ){0,3}(?:reviews?|checks?|tests?|approval|ci|merge)"
+                     r"|once(?! (?:only|now|please)$)(?= \w)|except|excluding|minus|apart from|other than|instead|but only"
+                     r"|only (?:if|when|then|with|after|once(?= \w))|(?:ask|check|confirm|review|test)\b.* first)\b")
+ONCE_RE = re.compile(r"^(?:yes )?(?:(?:i )?approve (?:it |this )?)?(?:(?:just|only) )?(?:this )?once(?: only)?$")
+REFUSE_RE = re.compile(r"\b(?:abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|forget|ignore|disregard|scrap|without|postpone|defer|delay"
+                       r"|park|shelve|drop it|go back|(?:other|another|different|alternative) (?:option|one|choice|plan|way))\b")
+KEEP_RE = re.compile(r"\b(?:keep|leave|retain|preserve)\b((?: \w+)*)")
+KEEP_SAFE_RE = re.compile(r"\b(?:keep|retain) (?:the |a |my |our |all )?(?:old )?(?:backup|snapshot|log)s?$")
+# "keep it off", "leave things as they are", "keep the old one": he wants no change.
+KEEP_AS_IS_RE = re.compile(r"^(?: (?:the|a|all|of|my|our))*(?:$| (?:it|this|that|them|these|those|things?|everything)\b"
+                           r"|(?: (?:old|current|existing|same))+(?! (?:backup|snapshot|log|copy|copies)))"
+                           r"| (?:as|off|out|alone|paused|stopped|disabled|unchanged|closed|same)\b")
+RELAY_RE = re.compile(r"\b(?:relayed|forwarded|fwd|on behalf|for josh|(?:josh|he|owner) (?:said|says|wrote|approved|tapped))\b")
+TAP_WORDS_RE = re.compile(r"\b(?:tapped|clicked|pressed)\b")
+# Never by tap: read in the button, the question, the step and the target, besides the agent's own classifier.
+TAP_NEVER_RE = re.compile(r"\bguard|\bhard ?stop|\b(?:stop(?:s|ped|ping)?|estop|emergency|patients?|u?mrn|phi|medicare|clinical(?:ly)?|wa ?health|sign(?:s|ed|ing)? ?off|dos(?:e|es|age|ages)|prescri(?:be|bes|ption|ptions)|medications?"
+                          r"|secrets?|passwords?|credentials?|tokens?|(?:api ?)?keys?|billing|bill|buy(?:s|ing)?|spend(?:s|ing)?|pay(?:s|ing|ments?)?"
+                          r"|purchas(?:e|es|ing)|credits?|subscri(?:be|ption|ptions)|top ?up|purg(?:e|es|ing)|truncat(?:e|es|ing)"
+                          r"|format(?:s|ting)?|reset(?:s|ting)?|wip(?:e|es|ing)|eras(?:e|es|ing)|remov(?:e|es|ing|al)|delet(?:e|es|ing|ion)|drop(?:s|ping)?|destroy(?:s|ing)?)\b")
 
 
-def card_says_yes(option: Any, step: Any = "") -> bool:
-    """A tapped button counts only when its label is itself a plain yes."""
-    label = " ".join(CARD_SAFE_IDIOM_RE.sub(" ", _norm(option)).split())
-    return ("?" not in str(option or "") and bool(CARD_YES_RE.match(label)) and not CARD_NO_RE.search(label)
-            and all(w in _norm(step).split() for w in CARD_COND_RE.findall(label)))
+def tap_never(*texts: Any) -> bool:
+    return any(TAP_NEVER_RE.search(_norm(t)) for t in texts if t)
+
+
+def read_yes(text: Any, step: Any = "", approves: bool = False) -> tuple[str, str]:
+    """(reading, condition): "yes", "conditional" or "no". The condition, in his words, is given even beside a "no", so a caller
+    that doesn't judge the words can still hold for it. `step` may also name the target. `approves`: the card marks this button
+    as an approving one, so it need not open with a yes; a refusal or a condition in it still counts."""
+    raw = str(text or "")
+    for name in str(step or "").split():   # a joined-up name such as restart-after-update is not a condition
+        if re.search(r"\w[-_/:.#]\w", name, re.A):
+            raw = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " it ", raw, flags=re.I | re.A)
+    label = CARD_SAFE_IDIOM_RE.sub(" ", _norm(raw))
+    label = " ".join((MARKED_IDIOM_RE.sub(" ", label) if approves else label).split())
+    steps = _norm(step).split()
+    found = COND_RE.search(label)
+    condition = label[found.start():] if found else ""
+    if "?" in raw or not re.search(r"[a-z]", label) or CARD_NO_RE.search(label) or not (approves or CARD_YES_RE.match(label)):
+        return "no", condition
+    if any(not set(w.split()) <= set(steps) for w in REFUSE_RE.findall(label)):
+        return "no", condition
+    if not approves and not condition and "once" in label.split() and not ONCE_RE.match(label):
+        return "no", condition
+    kept = [r for r in KEEP_RE.findall(label)]
+    if kept and not approves and not (len(kept) == 1 and KEEP_SAFE_RE.search(label)):
+        return "no", condition
+    for rest in kept:   # "keep it off" is a no; "keep the backup" is a yes unless the step is about the backup
+        if KEEP_AS_IS_RE.search(rest) or any(len(w) > 3 and w.rstrip("s") in x for w in rest.split() for x in steps):
+            return "no", condition
+    return ("conditional" if condition else "yes"), condition
+
+
+def card_says_yes(option: Any, step: Any = "", approves: Optional[bool] = None) -> bool:
+    """A tapped button counts by itself, whatever its length, only when it is an approving one with no condition. `approves` is
+    the card's own mark: True, False, or None when the card carries none (then its words must be a plain yes)."""
+    return approves in (None, True) and read_yes(option, step, approves is True)[0] == "yes" and not RELAY_RE.search(_norm(option))
+
+
+# How a condition was seen to be met. A fixed list: free text such as "CI failed" is never read as proof. Details go in `ref`.
+CONDITION_HOW = ("checks-passed", "review-approved", "time-reached", "step-done", "owner-confirmed")
+
+
+def condition_met(condition: str, met: Any, said: dt.datetime, now: dt.datetime) -> bool:
+    """`met` = {condition, met: True, how, at, ref?}: all of his condition word for word, that it is met, how (CONDITION_HOW)
+    and when, after his yes. Anything less is "not yet"."""
+    if (not isinstance(met, dict) or met.get("met") is not True or not isinstance(met.get("condition"), str)
+            or _norm(met["condition"]) != condition or met.get("how") not in CONDITION_HOW):
+        return False
+    try:
+        at = _t(met.get("at"), "condition_met.at")
+    except Refused:
+        return False
+    return said < at <= now + SKEW
+
+
+def check_relay(rec: dict[str, Any], owner_accounts: Iterable[str]) -> bool:
+    """False when the record is not a relay, True when it is traced; raises Refused when it can't be traced. `relay` (inside the
+    signature) = {message_id, place, account, words, kind: typed|tap}. The record's own words must be his exact words, so every
+    other check reads what he said and not what an agent wrote about it."""
+    said = rec.get("words") if rec["kind"] == "typed" else (rec.get("card") or {}).get("option")
+    if "relay" not in rec and not RELAY_RE.search(_norm(said)):
+        return False
+    r = rec.get("relay")
+    if (not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k].strip() for k in ("message_id", "place", "account", "words"))
+            or r.get("kind") != ("typed" if rec["kind"] == "typed" else "tap") or r["account"] not in set(owner_accounts)
+            or r["words"] != said or RELAY_RE.search(_norm(said)) or len(r["message_id"].strip()) < 4):
+        raise Refused("relay-not-traced", "needs his message id, its place, his verified account and his exact words as the record's own words")
+    return True
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -232,8 +326,8 @@ def _shape(rec: dict[str, Any]) -> None:
 
 
 def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[str, Any], agent: str,
-           now: Optional[dt.datetime] = None, acted: Optional[set] = None) -> dict[str, Any]:
-    """Raise Refused unless `rec` validly authorises `request` ({target, step, hard_line?, question?}) for `agent`.
+           now: Optional[dt.datetime] = None, acted: Optional[set] = None, owner_accounts: Iterable[str] = ()) -> dict[str, Any]:
+    """Raise Refused unless `rec` validly authorises `request` ({target, step, hard_line?, question?, condition_met?}) for `agent`.
 
     The agent's own classifier supplies request['hard_line'] (a class name or None); the record's `risk` is
     only a second signal, never the sole one, so a card cannot be downgraded to low risk by the sender."""
@@ -264,7 +358,11 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     hard = request.get("hard_line")
     if hard is not None and hard not in HARD_LINES:
         raise Refused("unknown-hard-line", str(hard))
-    if (hard or rec["risk"] == "hard_line") and rec["kind"] != "typed":
+    tapped = rec["kind"] == "card" or (isinstance(rec.get("relay"), dict) and rec["relay"].get("kind") != "typed")
+    card = rec["card"] if rec["kind"] == "card" else {}
+    if (tapped and (hard or rec["risk"] == "hard_line" or tap_never(card.get("option"), card.get("question"), rec.get("words"), rec.get("question"),
+                                                                    request.get("question"), request.get("target"), request.get("step")))
+            or (hard and TAP_WORDS_RE.search(_norm(rec.get("words"))))):
         raise Refused("hard-line-needs-typed-words")
     if hard and rec["risk"] != "hard_line":
         # A record signed as low risk never covers a request the agent classes as a hard line: the signer checked
@@ -272,14 +370,20 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-hard-line-record")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
-    if rec["kind"] == "card" and not card_says_yes(rec["card"].get("option"), request.get("step")):
-        raise Refused("card-not-affirmative")
+    relayed = check_relay(rec, owner_accounts)
+    reading, condition = read_yes(rec["words"] if rec["kind"] == "typed" else card.get("option"), f"{request.get('step')} {request.get('target')}",
+                                  card.get("approves") is True)
+    if card.get("approves", True) is not True or (reading == "no" and (rec["kind"] == "card" or relayed)):
+        raise Refused("card-not-affirmative" if rec["kind"] == "card" else "relay-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")
+    if condition and not condition_met(condition, request.get("condition_met"), said, now):
+        raise Refused("condition-not-met-yet", condition)
     if acted is not None and (rec["id"], request["target"], request["step"]) in acted:
         raise Refused("already-used")
     return {"ok": True, "agent": agent, "record_id": rec["id"], "kind": rec["kind"],
-            "target": request["target"], "step": request["step"], "claude_msg_id": rec.get("claude_msg_id") or rec.get("msg_ref")}
+            "target": request["target"], "step": request["step"], "claude_msg_id": rec.get("claude_msg_id") or rec.get("msg_ref"),
+            **({"condition_met": dict(request["condition_met"])} if condition else {})}
 
 
 def load_public_keys(obj: dict[str, str]) -> dict[str, Any]:
@@ -746,7 +850,8 @@ def agent_handle(agent: str, rec: dict, request: dict, *, public_keys: dict, led
 # ---- hub: a valid record that an agent refused is a fault ------------------------------------------------
 
 def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callable[[str, str], str],
-             known_faults: Optional[dict] = None, now: Optional[dt.datetime] = None) -> dict[str, str]:
+             known_faults: Optional[dict] = None, now: Optional[dt.datetime] = None,
+             owner_accounts: Iterable[str] = ()) -> dict[str, str]:
     """Re-verify every refusal on the hub. If the hub finds the record VALID for that request, the agent is wrong:
     mark it red and open one Paperclip fix task per (agent, code). Genuinely invalid refusals stay green."""
     status: dict[str, str] = {}
@@ -757,7 +862,7 @@ def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callab
             rec = r.get("record")
             req = dict(r.get("request") or {})
             try:
-                verify(rec, req, public_keys=public_keys, agent=lg.agent,
+                verify(rec, req, public_keys=public_keys, agent=lg.agent, owner_accounts=owner_accounts,
                        now=now or _t(r["at"], "at"))  # judge it as of the refusal, not later
             except Refused:
                 continue  # the hub agrees it is invalid

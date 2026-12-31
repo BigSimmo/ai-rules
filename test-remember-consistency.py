@@ -30,6 +30,11 @@ class RememberConsistency(unittest.TestCase):
             (root / "skills-contract.json").write_text(json.dumps({"version": 1, "skills": [policy]}), encoding="utf-8")
             self.assertEqual(run(root, home, "skills"), 0)
             self.assertIn(b"allow_implicit_invocation: false", target.read_bytes())
+            # A customised existing policy must never be overwritten on upgrade.
+            custom = b"policy:\n    allow_implicit_invocation: true\n# custom\n"
+            target.write_bytes(custom)
+            self.assertEqual(run(root, home, "skills"), 1)
+            self.assertEqual(target.read_bytes(), custom)
 
     def test_exactly_one_remember_source(self):
         text = (ROOT / SOURCE).read_text(encoding="utf-8")
