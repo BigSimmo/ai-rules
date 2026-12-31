@@ -53,8 +53,8 @@ returns the same record) to the store and each sink (Paperclip, hub), with `word
 `chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`.
 
 **24 hours, any of his chats** (Josh, 31 Dec 2026, 20:23 AWST). A typed yes lasts 24 hours from when he sent it, once it is
-recorded with a link to his message: `ChannelEvent.source_url`, a claude.ai or chatgpt.com address of that chat or message,
-kept as `msg_url`. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
+recorded with a link to his message: `ChannelEvent.source_url`, kept as `msg_url`. In a claude.ai project that
+must be the message's own link. Other claude.ai and chatgpt.com chats give a message no address, so there it is the chat's. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
 agent that took it (`taken_by`). It may come in a different private chat of his from the one the question was asked in, but
 then it must also name the step and the whole target exactly as written: `demo-api` is not `demo_api`; a PR needs its repo,
 and its owner unless that is BigSimmo. If the ask is tied to one exact version (`action_digest`), it must be the only ask
@@ -65,7 +65,8 @@ no usable link, taps, emoji, emails, admin and other commands, and anything abou
 An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
 check is only a second line: it can't recognise every name for them.
 
-The link is what the host passed in. The intake checks its shape and doesn't open it. Telegram gives every bot's chat with him the same
+The link is what the host passed in. The intake checks its shape and doesn't open it, so
+it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
 chat number, so the intake can't tell two bots' chats apart; the notary can, because it knows each bot. Hermes keeps its own same-chat check
 in its own repository, so there a yes from another chat still isn't accepted.
 
