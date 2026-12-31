@@ -62,7 +62,7 @@ ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20
 OWNER_ONLY_RE = re.compile(
     r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus|\bpaused? agents?\b")
 RESUME_RE = re.compile(
-    r"\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b"
+    r"\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn (?:\w+ ){0,12}back on\b"
     r"|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus")
 # Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
 OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
@@ -86,6 +86,11 @@ _TAIL_WORD = r"(?:now|please|again|tonight|today|tomorrow)"
 SMALL_WORDS_RE = re.compile(rf"(?:(?:{_LEAD_WORD}|{_TAIL_WORD})(?: |$))*")
 ORDINARY_TEXT_RE = re.compile(
     rf"(?:{_LEAD_WORD} )*{ORDINARY_RESUME_RE.pattern}(?: {_TAIL_WORD})*(?: option (?:yes|yep|ok|okay|approve|approved|confirm|confirmed))?")
+# As typed, each text is one plain sentence, after at most a leading yes: a mark or line break inside it ("resume the backup; Sync
+# tomorrow") could start a second target, and so could the colon in "cloud:sync".
+PLAIN_RAW_RE = re.compile(r"[ \t\r\n]*(?:(?:yes|yep|yeah|ok|okay|sure|please)[,.!]? )?[A-Za-z0-9 -]*[.!?]?[ \t\r\n]*", re.I | re.A)
+CARD_RAW_RE = re.compile(r'\{"question": ?"([^"]*)", ?"option": ?"([^"]*)"\}')
+PLAIN_IDENT_RE = re.compile(r"[A-Za-z0-9 _-]*")
 # Any of these words anywhere switches the ordinary reading off: it could be an agent, a stop, or a second thing to resume.
 NOT_ORDINARY_RE = re.compile(
     r"\b(?:and|plus|also|too|then|with|along|or|well|but|agents?|bots?|fleet|workers?|runners?|every\w*|all|them|both|others?|teams?"
@@ -107,9 +112,13 @@ PLAIN_STEPS = ("merge", "install", "deploy", "rebuild", "publish")
 PR_REF_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+")
 
 
-def _ordinary_resume(texts: list, idents: list, raw: list) -> bool:
+def _ordinary_resume(texts: list, idents: list, raw_texts: list, raw: list) -> bool:
     """True only when every "resume"-type wording plainly concerns an ordinary thing such as a download."""
     if any(NOT_ORDINARY_RE.search(t) for t in (*texts, *idents)) or any(_AGENT_FUSED_RE.search(i.replace(" ", "")) for i in idents):
+        return False
+    cards = [CARD_RAW_RE.fullmatch(t) for t in raw_texts]
+    parts = [p for t, c in zip(raw_texts, cards) for p in (c.groups() if c else (t,))]
+    if not all(PLAIN_RAW_RE.fullmatch(p) for p in parts) or not all(PLAIN_IDENT_RE.fullmatch(r) or PR_REF_RE.fullmatch(r) for r in raw):
         return False
     # Every text must be such a sentence from end to end, or a plain yes in small words.
     if not all(ORDINARY_TEXT_RE.fullmatch(t) or SMALL_WORDS_RE.fullmatch(t) for t in texts):
@@ -131,7 +140,7 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     if any(OWNER_ONLY_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in OWNER_ONLY_FUSED):
         return True
     if any(RESUME_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in RESUME_FUSED):
-        return not _ordinary_resume(ts, ids, [str(i or "") for i in idents])
+        return not _ordinary_resume(ts, ids, [str(t or "") for t in texts], [str(i or "") for i in idents])
     return False
 
 
