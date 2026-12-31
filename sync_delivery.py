@@ -501,6 +501,7 @@ if __name__=='__main__':
     parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     parser.add_argument('--skip-skill',action='append',default=[],metavar='NAME',help='leave every installed copy of this skill as it is (repeatable)')
     args=parser.parse_args(); SKIP_SKILLS=frozenset(args.skip_skill)
+    if SKIP_SKILLS and args.scope not in ('all','skills'): parser.error('--skip-skill needs --scope all or skills')
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
     try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing,source_check=require_current_source))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)

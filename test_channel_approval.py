@@ -245,6 +245,11 @@ class Phase2(unittest.TestCase):
             with self.assertRaises(ca.Declined):
                 self.take(e, ask, decision_log=log)
         self.assertEqual(got, [("no", "system"), ("no", "system"), ("no", "josh")])
+        for text, url, who in (("No, don't deploy demo-api", "", "josh"), ("yes, deploy demo-api", "", "system"), ("no thanks", "", "system")):
+            got.clear()
+            with self.assertRaises(ca.Declined):
+                self.take(ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=url, message_id="98", text=text), ask, decision_log=log)
+            self.assertEqual(got, [("no", who)], text)
         e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id="99", text="no " + "a" * 40000)
         with unittest.mock.patch.object(ca, "_names_in_full", side_effect=AssertionError("read an over-long reply")):
             with self.assertRaises(ca.Declined):
@@ -260,9 +265,16 @@ class Phase2(unittest.TestCase):
         hour, day = NOW + dt.timedelta(hours=1), sent + dt.timedelta(hours=24)
         self.assertEqual(life(source_url=LINK)[0], day)
         for bad in ("", "https://claude.ai/new", "https://claude.ai/chat/", "http://claude.ai/chat/0123456789abcdef0", LINK + " x", None,
-                    "https://claude.ai/chat/?x=0123456789abcdef0", "https://claude.ai/chat/../../x/0123456789abcdef0", "https://claude.ai/project/0123456789abcdef0"):
+                    "https://claude.ai/chat/?x=0123456789abcdef0", "https://claude.ai/chat/../../x/0123456789abcdef0", "https://claude.ai/project/0123456789abcdef0",
+                    "https://claude.ai/code/project/chan_0123456789abcdef", "https://claude.ai/code/project/chan_0123456789abcdef#top"):
             at, rec = life(source_url=bad)
             self.assertEqual((at, "msg_url" in rec), (hour, False), bad)
+        self.assertEqual(life(source_url="https://claude.ai/chat/0123456789abcdef0")[0], day)   # that site has no message links
+        for text, end in (("\U0001F44D thanks", hour), ("thanks \u2705", hour), ("\U0001F44D please", hour), ("\U0001F44D yes", day), ("yes thanks \U0001F44D", day)):
+            i = str(next(n))
+            rec = self.take(ev(channel="claude-chat", chat_id="c1", sender_id="acct", host_verified_owner=True, message_id=i, source_url=LINK, text=text, reply_to=f"n{i}"),
+                            pend(request_id=f"n{i}", channel="claude-chat", chat_id="c1"))
+            self.assertEqual(ar._t(rec["expires_at"], "x"), end, text)
         self.assertEqual(life(source_url=LINK, p=pend(protected="emergency-stop"))[0], hour)
         for word in ("name mask", "halt switch", "scrubber", "emergency brake", "anonymiser"):
             self.assertEqual(life(source_url=LINK, p=pend(question=f"Restart test service X for the {word}?"))[0], hour, word)

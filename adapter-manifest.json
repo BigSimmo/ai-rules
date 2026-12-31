@@ -648,12 +648,12 @@
     {
       "path": "C:/Users/joshs/ai-rules/sync_delivery.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "74f5547ecab3f6f287bb4b361841cdff4d19557d9c9d8a65acd67c15622924da"
+      "sha256": "6b2fb823885f16ed5cf793a332c2bdf10cee8081941dffdb627ed32deb7b0c9f"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-sync-delivery.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "7300cbb789ae2e74de31d60b626998536605b404873d4817cdad00f48cefdaff"
+      "sha256": "205584f041f3960ade9e9cca3b0e7be3a5eba2324adb67d3a975966b75750443"
     },
     {
       "path": "C:/Users/joshs/ai-rules/check-root-budget.py",

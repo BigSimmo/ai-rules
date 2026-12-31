@@ -49,7 +49,7 @@ STOP_OR_FILTER_RE = re.compile(r"stop|halt|brake|filter|mask|scrub|phi|patient|m
                                r"|memoryguard|redact|deidentif|anonymi|privacy")
 PROTECTED = ("emergency-stop", "patient-filter")
 # One particular chat, project or message, never a site's front page.
-MESSAGE_LINK_RE = re.compile(r"https://(?:claude\.ai/(?:chat|code|share)|chatgpt\.com/(?:(?:g/[\w-]{1,200}/)?c|share|codex))/"
+MESSAGE_LINK_RE = re.compile(r"(?!https://claude\.ai/code/project/[^#]*(?:\Z|#(?!cmsg_\w)))https://(?:claude\.ai/(?:chat|code|share)|chatgpt\.com/(?:(?:g/[\w-]{1,200}/)?c|share|codex))/"
                              r"(?:[\w-]{1,99}/){0,3}[\w-]{16,200}(?:[#?][^\s()<>]{0,200})?", re.A)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
@@ -289,7 +289,8 @@ def _short_rules(pending: Pending) -> bool:
 
 
 def message_link(ev: ChannelEvent) -> str:
-    """Where his message can be found again. A private Telegram chat has no links, so there it is the message's number, kept
+    """Where his message can be found again: the message itself where the site gives each one an address (claude.ai projects),
+    otherwise its chat. It helps someone look it up and proves nothing by itself. A private Telegram chat has no links, so there it is the message's number, kept
     with the agent whose chat it was. "" when the host gave nothing usable."""
     if ev.channel == "telegram":
         return f"telegram:{ev.message_id}" if re.fullmatch(r"[1-9]\d{0,18}", ev.message_id) else ""
@@ -298,7 +299,12 @@ def message_link(ev: ChannelEvent) -> str:
 
 def written_yes(ev: ChannelEvent, pending: Pending) -> bool:
     """Typed words, with a link, about something the 24-hour rule covers. In another chat they must also name it (check_event)."""
-    return not ev.is_tap and bool(re.search("[a-z]", ar._norm(ev.text))) and bool(message_link(ev)) and not _short_rules(pending)
+    if ev.is_tap or not re.search("[a-z]", ar._norm(ev.text)) or not message_link(ev) or _short_rules(pending):
+        return False
+    # A thumbs-up beside only courtesy words is still an emoji yes: without it, his words must say yes by themselves.
+    words = THUMBS.sub(" ", ev.text)
+    return (words == ev.text or bool(_yes(words, pending.target, pending.step, pending.question, hard_line_of(pending)))
+            or _everyday_yes(words, pending))
 
 
 def life_of(ev: ChannelEvent, pending: Pending, risk: str) -> dt.timedelta:
@@ -1069,7 +1075,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.forwarded
             and not ev.via_bot
             and not ev.edited
-            and exc.code == "not-affirmative"
+            and exc.code in ("not-affirmative", "wrong-chat")   # a "no" needs no link
             and really_says_no(ev.text, pending.target, pending.step)
             # A "no" typed in another chat is about this ask only if it names it.
             and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id)
