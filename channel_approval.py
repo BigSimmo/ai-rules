@@ -9,7 +9,8 @@ Accepted only when ALL hold:
      display name); other channels = the host's own verified-owner flag;
   2. the message is inbound, written by him, not forwarded, not from a bot, in his private chat;
   3. it answers a request the agent asked, sent after the request was asked. In another of his own chats it must be typed and
-     name the action in full, since the question was not in front of him there (see answer_elsewhere_ok);
+     name the action in full, since the question was not in front of him there, and the record must hold a link to his message
+     (see written_yes);
   4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
      it replies to the ask or names it. His own typed permission counts even when he does not say "approve" or "override",
      for example "I give explicit permission to merge PR 12" or "you have my explicit permission". A hard line needs typed
@@ -36,12 +37,19 @@ import approval_record as ar
 AWST = dt.timezone(dt.timedelta(hours=8))
 LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
-# His written yes counts for 24 hours from when he sent it, in any of his own chats (Josh, 31 Dec 2026 20:23 AWST). That excludes
-# the emergency stop and the patient filter: an ask that mentions either keeps the short life above and the same-chat rule, as
-# do taps and emails. approval_record.MAX_TTL is the ceiling every agent enforces.
+# His written yes counts for 24 hours from when he sent it, in any of his own chats, once it is recorded with a link to his
+# message (Josh, 31 Dec 2026 20:23 AWST). That excludes the emergency stop and the patient filter: an ask that is marked or
+# worded as either keeps the short life above and the same-chat rule, as do taps, emoji, emails, commands and a yes with no
+# link. approval_record.MAX_TTL is the ceiling every agent enforces.
 WRITTEN_TTL = ar.MAX_TTL
-# Matched on the text with every space and sign removed, and wide on purpose: a match only means the earlier limits.
-STOP_OR_FILTER_RE = re.compile(r"stop|filter|phi|patient|mrn|medicare|sensitive|uploadscan|guardproxy|memoryguard|redact|privacy")
+# Matched on the text with every space and sign removed, and wide on purpose: a match only means the earlier limits. It is a
+# second line only: words can't catch every name, so an agent asking about either must also set Pending.protected.
+STOP_OR_FILTER_RE = re.compile(r"stop|halt|brake|filter|mask|scrub|phi|patient|mrn|medicare|sensitive|uploadscan|guardproxy"
+                               r"|memoryguard|redact|deidentif|anonymi|privacy")
+PROTECTED = ("emergency-stop", "patient-filter")
+# One particular chat, project or message, never a site's front page.
+MESSAGE_LINK_RE = re.compile(r"https://(?:claude\.ai/(?:chat|code|project|share)|chatgpt\.com/(?:c|g|share|codex))/"
+                             r"(?=[^\s()<>]*[\w-]{16})[^\s()<>]{1,400}")
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
 ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
@@ -134,6 +142,7 @@ VAGUE_PR_RE = re.compile(rf"\b(?:other|another|different|next|previous|second)\s
                          r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", re.I)
 # The admin helper's own requests. Their target is a long hash that nobody types, so for these the words are fixed here,
 # never taken from the agent's text: "yes, wipe the disk", "yes, change boot settings", "yes, run the admin command".
+HOME_OWNER = "bigsimmo"
 PR_WORDS = frozenset({"pr", "pull", "request", "number"})
 ADMIN_TARGET_RE = re.compile(r"admin-request:(?:[0-9a-f]{8}:)?[0-9a-f]{64}")
 # A Hermes Cloud command: the step is a hash of the command, so he says "yes, run the command for JOSA-12".
@@ -182,6 +191,7 @@ class ChannelEvent:
     reply_to: str = ""        # pending request id this message replies to, if the platform says so
     host_verified_owner: bool = False   # non-Telegram channels: host attests the account is the owner's
     edited: bool = False
+    source_url: str = ""      # link to his message, from the host; without one a yes outside Telegram keeps the short life
 
 
 @dataclass(frozen=True)
@@ -198,6 +208,7 @@ class Pending:
     hard_line: Optional[str] = None
     expires_at: str = ""
     action_digest: str = ""
+    protected: str = ""       # one of PROTECTED when the ask touches either, whatever its wording says
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -230,22 +241,31 @@ def hard_line_of(pending: Pending) -> Optional[str]:
 
 
 def _short_rules(pending: Pending) -> bool:
-    """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, and emails."""
+    """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, emails and commands."""
     text = re.sub(r"[^a-z0-9]", "", ar._norm(f"{pending.target} {pending.step} {pending.question}"))
-    return (pending.step == "send-email" or hard_line_of(pending) in ("patient-data", "wa-health-send")
+    return (bool(pending.protected) or pending.step in ("send-email", "admin-run") or bool(COMMAND_STEP_RE.fullmatch(pending.step))
+            or hard_line_of(pending) in ("patient-data", "wa-health-send")
             or bool(STOP_OR_FILTER_RE.search(text)))
 
 
-def answer_elsewhere_ok(ev: ChannelEvent, pending: Pending) -> bool:
-    """May a yes in another of his own chats answer this ask? Typed words only; check_event then needs them to name it."""
-    return not (ev.is_tap or ev.reply_to or _short_rules(pending) or _is_admin_run(pending) or COMMAND_STEP_RE.fullmatch(pending.step))
+def message_link(ev: ChannelEvent) -> str:
+    """Where his message can be found again. A private Telegram chat has no links, so there it is the message's number, kept
+    with the agent whose chat it was. "" when the host gave nothing usable."""
+    if ev.channel == "telegram":
+        return f"telegram:{ev.message_id}" if re.fullmatch(r"[1-9]\d{0,18}", ev.message_id) else ""
+    return ev.source_url if isinstance(ev.source_url, str) and MESSAGE_LINK_RE.fullmatch(ev.source_url) else ""
+
+
+def written_yes(ev: ChannelEvent, pending: Pending) -> bool:
+    """Typed words, with a link, about something the 24-hour rule covers. In another chat they must also name it (check_event)."""
+    return not ev.is_tap and bool(re.search("[a-z]", ar._norm(ev.text))) and bool(message_link(ev)) and not _short_rules(pending)
 
 
 def life_of(ev: ChannelEvent, pending: Pending, risk: str) -> dt.timedelta:
     """How long the signed yes lasts."""
-    if ev.is_tap or _short_rules(pending):
-        return HARD_TTL if risk == "hard_line" else LOW_TTL
-    return WRITTEN_TTL
+    if written_yes(ev, pending):
+        return WRITTEN_TTL
+    return HARD_TTL if risk == "hard_line" else LOW_TTL
 
 
 def _forms(word: str) -> set[str]:
@@ -664,13 +684,17 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
 
 
 def _names_in_full(text: str, pending: Pending) -> bool:
-    """For a yes in another chat: the step and the whole target, a PR with its repo. "PR 12" could be another repo's."""
+    """For a yes in another chat: the step and the whole target exactly as written ("demo-api" is not "demo_api"), a PR with its
+    repo, and its owner unless that is Josh's own account. "PR 12" could be another repo's."""
     if _explicit_target_conflict(text, pending) or not _names_the_operation(text, pending):
         return False
-    known, said = _pr_refs(pending.target)[0], _pr_refs(text)[0]
+    (known, rest, unclear), said = _pr_refs(pending.target), _pr_refs(text)[0]
     if known:
-        return all(repo and any(s_repo == repo and s_num == num for _, s_repo, s_num in said) for _, repo, num in known)
-    return f" {ar._norm(pending.target)} " in f" {ar._norm(text)} "
+        return not unclear and not set(ar._norm(rest).split()) - {"prref"} and all(
+            owner and repo and any(s_repo == repo and s_num == num and (s_owner or HOME_OWNER) == owner for s_owner, s_repo, s_num in said)
+            for owner, repo, num in known)
+    target = pending.target.strip()
+    return bool(target) and bool(re.search(rf"(?<![\w/:#.@+~-]){re.escape(target)}(?![\w/:#@+~-]|\.\w)", text))
 
 
 def _exact_mail_preview(pending: Pending) -> bool:
@@ -723,8 +747,10 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     elif not ev.host_verified_owner:
         raise Declined("sender-not-verified")
     elsewhere = (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id)
-    if elsewhere and not answer_elsewhere_ok(ev, pending):
-        raise Declined("wrong-chat", "answer must come in the chat where it was asked")
+    if not isinstance(ev.message_id, str) or not ev.message_id.strip():
+        raise Declined("no-message-id", "a yes must be traceable to his message")
+    if pending.protected and pending.protected not in PROTECTED:
+        raise Declined("unknown-protected-class", pending.protected)
     if ev.reply_to and ev.reply_to != pending.request_id:
         raise Declined("reply-to-mismatch")
     try:
@@ -746,6 +772,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("request-changed", "action changed since request was asked")
     if not isinstance(ev.text, str) or len(ev.text) > MAX_REPLY:   # before any reading of the words
         raise Declined("not-affirmative", "no text, or too long to be a plain yes")
+    if elsewhere and (ev.reply_to or not written_yes(ev, pending)):
+        raise Declined("wrong-chat", "answer must come in the chat where it was asked, or typed elsewhere with a link to it")
     if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
         raise Declined("estop-josh-only")
@@ -783,6 +811,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
         if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
             raise Declined("not-affirmative", "the button's label must be a plain yes")
+    if elsewhere and pending.action_digest and pending_count != 1:
+        raise Declined("ambiguous-pending", "more than one ask is waiting, and his words can't say which exact version he means")
     if elsewhere and not _names_in_full(ev.text, pending):
         raise Declined("not-linked-to-request", "in another chat he must name the step and the whole target")
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
@@ -987,6 +1017,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         words=ev.text if kind == "typed" else "",
         card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap"} if kind == "card" else None,
         extra={"channel": ev.channel, "chat": f"{ev.channel}:private", "msg_ref": f"{ev.channel}:{ev.message_id}",
+               **({"msg_url": ev.source_url} if ev.channel != "telegram" and message_link(ev) else {}),
+               **({"action_digest": pending.action_digest} if pending.action_digest else {}),
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
                "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question})
     store.add(rec)

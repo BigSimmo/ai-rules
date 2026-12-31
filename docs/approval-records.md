@@ -52,10 +52,21 @@ the live run.
 returns the same record) to the store and each sink (Paperclip, hub), with `words`, `said_at` plus `said_at_awst`, `channel`,
 `chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`.
 
-A typed yes lasts 24 hours from when he sent it, and may come in any of his own chats if it names the step and the whole target (a PR with its repo)
-(Josh, 31 Dec 2026, 20:23 AWST). Left out of that, with the earlier limits kept (same chat; 1 hour, or 30 minutes for a hard
-line): anything about the emergency stop or the patient filter, emails, and taps. An admin command must still be answered in
-its own chat.
+**24 hours, any of his chats** (Josh, 31 Dec 2026, 20:23 AWST). A typed yes lasts 24 hours from when he sent it, once it is
+recorded with a link to his message: `ChannelEvent.source_url`, a claude.ai or chatgpt.com address of that chat or message,
+kept as `msg_url`. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
+agent that took it (`taken_by`). It may come in a different private chat of his from the one the question was asked in, but
+then it must also name the step and the whole target exactly as written: `demo-api` is not `demo_api`; a PR needs its repo,
+and its owner unless that is BigSimmo. If the ask is tied to one exact version (`action_digest`), it must be the only ask
+waiting. The signed record keeps that digest, so the agent that acts can check the version.
+
+**The earlier limits stay** (answered in the chat where it was asked; 1 hour, or 30 minutes for a hard line) for: a yes with
+no usable link, taps, emoji, emails, admin and other commands, and anything about the emergency stop or the patient filter.
+An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
+check is only a second line: it can't recognise every name for them.
+
+The link is what the host passed in. The intake checks its shape and doesn't open it. Hermes keeps its own same-chat check
+in its own repository, so there a yes from another chat still isn't accepted.
 
 The intake verifies the original signature before returning or redelivering a stored approval. A retry keeps the original
 scope and expiry. The action verifier still checks scope, expiry and prior use before applying it.
@@ -66,7 +77,7 @@ A task label, account name, comment or copied chat text is evidence for review. 
 
 Accepted only when: the sender is verified (Telegram: numeric user id on the allowlist file, read at run time and never in
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
-not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
+not edited, in his private chat; it was sent after the request, and answers it in the chat where it was asked or, as above, in another of his private chats; it is a clear yes:
 nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
 the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it", "I give explicit permission to merge PR 12",
 "you have my explicit permission"). So any other word, a condition, a question or a quote is not an approval and he is asked again.
