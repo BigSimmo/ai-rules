@@ -229,7 +229,8 @@ export function evaluateAgentPause({ agentId, pauseDir, now = Date.now(), fs = {
     if (rec.expires_at != null) {
       // A time with no zone is ambiguous (Perth or this server's own zone). Take the later reading, so a pause never ends
       // early. NaN from either reading stays NaN, which keeps the agent paused.
-      const exp = Math.max(parseAwst(rec.expires_at), Date.parse(rec.expires_at));
+      // The date must start the string (parseAwst trims), as in hardstops.mjs.
+      const exp = /^\d{4}-\d{2}-\d{2}/.test(rec.expires_at) ? Math.max(parseAwst(rec.expires_at), Date.parse(rec.expires_at)) : NaN;
       if (!Number.isFinite(exp)) return { active: true, reason: `agent ${id} pause expiry unreadable (fail-closed for this agent)` };
       if (now >= exp) return { active: false, reason: 'agent pause expired' };
     }

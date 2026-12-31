@@ -314,6 +314,11 @@ test('evaluateAgentPause rejects impossible dates and never ends a zone-less pau
   });
   assert.equal(badText.active, true);
 
+  for (const expires_at of [' 2026-01-01 00:00', ' 2026-01-01', ' 2026-01-01T00:00:00Z']) {
+    const spaced = writePause('epsilon', { active: true, expires_at });
+    assert.equal(evaluateAgentPause({ agentId: 'epsilon', pauseDir, now: NOW, fs: spaced }).active, true, expires_at);
+  }
+
   // No zone: 16:00 is 08:00Z read as Perth time (NOW), 16:00Z on a UTC server, 06:00Z on a Brisbane one. The later of
   // Perth and the server's own zone applies.
   const zoneLess = writePause('gamma', { active: true, expires_at: '2026-12-11T16:00:00' });
