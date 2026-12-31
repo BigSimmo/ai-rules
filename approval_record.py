@@ -62,7 +62,7 @@ ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20
 OWNER_ONLY_RE = re.compile(
     r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus|\bpaused? agents?\b")
 RESUME_RE = re.compile(
-    r"\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn (?:\w+ ){0,12}back on\b"
+    r"\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn (?:(?:\w+ ){1,12}back on\b|back on \w)"
     r"|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus")
 # Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
 OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
