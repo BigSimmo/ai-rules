@@ -225,6 +225,17 @@ class Phase2(unittest.TestCase):
             self.assertEqual(cx.exception.code, "request-changed")
         self.assertEqual(self.take(said, exact, expected_digest="d1")["action_digest"], "d1")
 
+    def test_an_email_yes_signed_before_the_digest_was_kept_can_still_be_delivered(self):
+        d = "a" * 64
+        mail = pend(request_id="m1", target="mail-" + d, step="send-email", hard_line="wa-health-send",
+                    question=ca.MAIL_QUESTION, action_digest=d)
+        old = {"scope": {"targets": [mail.target], "steps": ["send-email"]}, "question": mail.question}
+        self.assertTrue(ca._same_action(old, mail))
+        self.assertFalse(ca._same_action(old, replace(mail, target="mail-" + "b" * 64, action_digest="b" * 64)))
+        self.assertFalse(ca._same_action(old, replace(mail, question=ca.ROUTINE_WA_MAIL_QUESTION, action_digest="routine-wa-" + d)))
+        self.assertFalse(ca._same_action(dict(old, action_digest="x"), mail))
+        self.assertFalse(ca._same_action(old, pend(action_digest="d1")))
+
     def test_a_no_in_another_chat_is_his_answer_only_if_it_names_the_ask(self):
         log = ar.DecisionLog(os.path.join(tempfile.mkdtemp(), "log.jsonl"))
         ask, got = pend(request_id="n1", target="demo-api", step="deploy", question="Deploy it?"), []

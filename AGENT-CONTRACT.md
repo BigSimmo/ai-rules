@@ -8,6 +8,8 @@ Only the owner gives direction. Keep the existing hard lines and project safegua
 
 **Independent reviews (Josh, 31 Dec 2026, 21:27 AWST, typed).** "Remove the Paperclip window. From now on, easy-to-undo changes need only your own adversarial review. Anything clinical, about patients, stops, guards, deletes, spending or keys, or that sends messages, restarts systems or approves work, still gets an outside review."
 
+**Until 1 Jan 2027, 21:48 AWST (Josh, 31 Dec 2026, 21:48 and 21:49, typed).** "For the next 24 hours... All PRs can be revied as an adversarial review by their own agent ok", then "include those 2", meaning the emergency stop and the patient filter. Record it as your own review, never as independent. Loosening either of those two still needs his exact words, clinical content still needs his sign-off, and a required GitHub check is never bypassed. After that time the rule above applies again.
+
 This covers all work, not only PRs, and replaces older text that asks for an outside review of an easy-to-undo change. How to use it (the first two points are his; the rest is his 22 Dec 2026 22:36 AWST rule of fewer reviews, two at most):
 
 - **Easy to undo: your own adversarial review is enough.** Try to break it, fix what you find, and record it as your own review, never as independent. Have the undo ready.

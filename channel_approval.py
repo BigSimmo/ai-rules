@@ -710,6 +710,14 @@ def _exact_mail_preview(pending: Pending) -> bool:
     )
 
 
+def _same_action(stored: dict, pending: Pending) -> bool:
+    """The stored approval is for this exact version. An email approval signed before action_digest was kept is matched by its
+    target, which is the email's own fingerprint, and its question."""
+    if "action_digest" in stored or not _exact_mail_preview(pending):
+        return stored.get("action_digest", "") == pending.action_digest
+    return stored["scope"]["targets"] == [pending.target] and stored.get("question") == pending.question
+
+
 def hard_line_words(pending: Pending) -> str:
     """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
     if pending.step == "send-email":
@@ -993,7 +1001,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if existing:
         if not _genuine(existing, signer):
             raise Declined("invalid-stored-approval", "stored approval signature does not verify")
-        if existing.get("action_digest", "") != pending.action_digest:
+        if not _same_action(existing, pending):
             raise Declined("request-changed", "his yes was for another version of this action")
         try:
             _deliver(existing, named, store)   # same signed record, only the sinks that never got it
