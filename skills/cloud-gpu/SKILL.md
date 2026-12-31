@@ -39,7 +39,7 @@ Use `cloud-gpu` (on Windows `PATH`) **only after** Josh expressly authorises act
   cloud-gpu -Mode shell -Cmd "<command>" -Tasks 1 -ReadLogs
   cloud-gpu -Gpu g4 -Mode shell -Cmd "<command>" -Tasks 1 -ReadLogs
   ```
-- For scripts or datasets larger than `24 KB`, stage them in Google Cloud Storage (or use Colab via `colab-offload`).
+- For scripts or datasets larger than `24 KB`, stage them in Google Cloud Storage (or use Colab via `colab-operator`).
 - Do **not** touch `libread-rtx` (dedicated job for another workflow); use `gpu-runner-g4` for general on-demand G4 runs.
 
 ## Secondary Lane: Colab Enterprise (Stoicable GCP project)
