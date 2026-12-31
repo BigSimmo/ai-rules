@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import os
 import re
@@ -1254,6 +1255,54 @@ class SyncTests(unittest.TestCase):
         plain = [t for _, _, t in lcs.rag_store_documents(root, {**src, "section_headings": False}, lcs.Report(), "private", True)][0]
         self.assertEqual(plain, text.replace("## [Section: DO NOT use the following for the treatment of X:]\n\n", ""))
 
+    def paged_store(self, rows, passages):
+        """`passages`: (section number, pages, text), as the library records them."""
+        import sqlite3
+        root, src = self.heading_store(rows)
+        con = sqlite3.connect(root / "guidelines_catalog.sqlite")
+        con.execute("CREATE TABLE chunks_meta (chunk_id TEXT, doc_id TEXT, parent_id TEXT, page_numbers TEXT, text TEXT)")
+        con.executemany("INSERT INTO chunks_meta VALUES (?,?,?,?,?)",
+                        [(f"c{i}", rows[n][0], f"{rows[n][0]}__parent_{n:03d}", pages, text) for i, (n, pages, text) in enumerate(passages)])
+        con.commit(); con.close()
+        send = lambda on: [t for _, _, t in lcs.rag_store_documents(root, {**src, "page_headings": on}, lcs.Report(), "private", True)][0]
+        return send
+
+    def test_each_section_says_its_page_and_where_the_next_page_starts(self):
+        send = self.paged_store(
+            [("g", "G > Avoid in", "Made up drug A in the evening\n\nMade up drug B in the morning"), ("g", "G > Doses", "One made up tablet")],
+            [(0, "[3]", "Made up drug A in the evening"), (0, "[4]", "Made up drug B in the morning"), (1, "[4, 5]", "One made up tablet")])
+        self.assertEqual(send(True), "## [Section: Original page 3]\n\n## [Section: Avoid in]\n\nMade up drug A in the evening\n\n"
+                                     "## [Section: Original page 4]\n\n## [Section: Avoid in (continued)]\n\nMade up drug B in the morning\n\n"
+                                     "## [Section: Original page 4]\n\n## [Section: Doses]\n\nOne made up tablet")
+        self.assertEqual(send(False), "## [Section: Avoid in]\n\nMade up drug A in the evening\n\nMade up drug B in the morning\n\n"
+                                      "## [Section: Doses]\n\nOne made up tablet")
+
+    def test_a_page_mark_never_cuts_a_sentence_a_table_or_a_warning(self):
+        same = "Give the made up tablet"
+        for text, passage in (("Do not give this made up\ntablet to anyone at all", "tablet to anyone at all"),   # inside a paragraph
+                              (f"{same}\n\nmore\n\n{same}", same),                                                # stands there twice
+                              ("| made up drug | dose |\n| --- | --- |\n| made up B | 5 mg |", "| made up B | 5 mg |")):
+            with self.subTest(text=text):
+                if (self.base / "heads").exists():
+                    shutil.rmtree(self.base / "heads")
+                out = self.paged_store([("g", "G > Doses", text)], [(0, "[1]", text[:20]), (0, "[2]", passage)])(True)
+                self.assertEqual(out, f"## [Section: Original page 1]\n\n## [Section: Doses]\n\n{text}")
+        # Items with no heading of their own, read under "Do not use", stay under it.
+        shutil.rmtree(self.base / "heads")
+        out = self.paged_store([("g", "G > Do not use", "Made up drug A tablets"), ("g", None, "Made up drug B tablets\n\nMade up drug C tablets")],
+                               [(0, "[1]", "Made up drug A tablets"), (1, "[2]", "Made up drug B tablets"), (1, "[3]", "Made up drug C tablets")])(True)
+        self.assertEqual(out, "## [Section: Original page 1]\n\n## [Section: Do not use]\n\nMade up drug A tablets\n\n"
+                              "Made up drug B tablets\n\nMade up drug C tablets")
+
+    def test_a_page_reading_keeps_its_own_page_name_and_an_unknown_page_gets_none(self):
+        send = self.paged_store([("g", "G > Visual OCR Rescue p. 6", "Made up reading"), ("g", "G > Doses", "One made up tablet")], [(0, "[6]", "Made up reading")])
+        self.assertEqual(send(True), "## [Section: Visual OCR Rescue p. 6]\n\nMade up reading\n\n## [Section: Doses]\n\nOne made up tablet")
+
+    def test_pages_wanted_but_not_recorded_fails_closed(self):
+        root, src = self.heading_store([("g", "G > Doses", "One made up tablet")])
+        with self.assertRaises(lcs.FailClosed):
+            list(lcs.rag_store_documents(root, {**src, "page_headings": True}, lcs.Report(), "private", True))
+
     def test_a_warning_heading_reaches_every_part_of_its_list(self):
         drugs = "\n\n".join(f"made-up drug {i}" for i in range(400))
         out = lcs.with_heading("Guide > DO NOT use:", drugs, "Guide")
@@ -1313,7 +1362,7 @@ class SyncTests(unittest.TestCase):
 
     def test_the_real_catalogue_source_sends_headings(self):
         cfg = json.loads((Path(lcs.__file__).parent / "sources.json").read_text(encoding="utf-8"))
-        self.assertTrue(all(s.get("section_headings") is True for s in cfg["sources"] if s["kind"] == "rag_store"))
+        self.assertTrue(all(s.get("section_headings") is True and s.get("page_headings") is True for s in cfg["sources"] if s["kind"] == "rag_store"))
 
     def test_only_listed_documents_go_up_and_only_what_they_replace_is_deleted(self):
         self.heading_store([("one", "G > Avoid", CLEAN), ("two", "G > Avoid", CLEAN + " two")], headings=False)
