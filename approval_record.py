@@ -162,7 +162,7 @@ COND_RE = re.compile(r"\b(?:if|when|whenever|unless|assuming|provided|providing|
                      r"|subject to|on condition|conditional|contingent|depending|depends|in case|given(?! to\b)(?= \w)|tomorrow|tonight"
                      r"|this (?:evening|afternoon|weekend)|next (?:week|month|year|time|" + _DAY + r")|(?:on |by )?" + _DAY +
                      r"|in (?:the (?:morning|afternoon|evening)$|(?:an?|one|two|three|\d+) (?:minute|hour|day|week)s?)"
-                     r"|on (?:green|pass|passing|success|approval)|following (?:\w+ ){0,3}(?:reviews?|checks?|tests?|approval|ci|merge)"
+                     r"|on (?:green|pass|passing|success|approval)|the (?:moment|minute|second|instant) (?=\w)|at (?:\d{1,2}(?: \d\d)? ?(?:am|pm)|\d{1,2} \d\d|noon|midnight)|following (?:\w+ ){0,3}(?:reviews?|checks?|tests?|approval|ci|merge)"
                      r"|once(?! (?:only|now|please)$)(?= \w)|except|excluding|minus|apart from|other than|instead|but only"
                      r"|only (?:if|when|then|with|after|once(?= \w))|(?:ask|check|confirm|review|test)\b.* first)\b")
 ONCE_RE = re.compile(r"^(?:yes )?(?:(?:i )?approve (?:it |this )?)?(?:(?:just|only) )?(?:this )?once(?: only)?$")
@@ -177,10 +177,10 @@ KEEP_AS_IS_RE = re.compile(r"^(?: (?:the|a|all|of|my|our))*(?:$| (?:it|this|that
 RELAY_RE = re.compile(r"\b(?:relayed|forwarded|fwd|on behalf|for josh|(?:josh|he|owner) (?:said|says|wrote|approved|tapped))\b")
 TAP_WORDS_RE = re.compile(r"\b(?:tapped|clicked|pressed)\b")
 # Never by tap: read in the button, the question, the step and the target, besides the agent's own classifier.
-TAP_NEVER_RE = re.compile(r"\bguard|\bhard ?stop|\b(?:stop(?:s|ped|ping)?|estop|emergency|patients?|u?mrn|phi|medicare|clinical(?:ly)?|wa ?health"
+TAP_NEVER_RE = re.compile(r"\bguard|\bhard ?stop|\b(?:stop(?:s|ped|ping)?|estop|emergency|patients?|u?mrn|phi|medicare|clinical(?:ly)?|wa ?health|sign(?:s|ed|ing)? ?off|dos(?:e|es|age|ages)|prescri(?:be|bes|ption|ptions)|medications?"
                           r"|secrets?|passwords?|credentials?|tokens?|(?:api ?)?keys?|billing|bill|buy(?:s|ing)?|spend(?:s|ing)?|pay(?:s|ing|ments?)?"
                           r"|purchas(?:e|es|ing)|credits?|subscri(?:be|ption|ptions)|top ?up|purg(?:e|es|ing)|truncat(?:e|es|ing)"
-                          r"|wip(?:e|es|ing)|eras(?:e|es|ing)|remov(?:e|es|ing|al)|delet(?:e|es|ing|ion)|drop(?:s|ping)?|destroy(?:s|ing)?)\b")
+                          r"|format(?:s|ting)?|reset(?:s|ting)?|wip(?:e|es|ing)|eras(?:e|es|ing)|remov(?:e|es|ing|al)|delet(?:e|es|ing|ion)|drop(?:s|ping)?|destroy(?:s|ing)?)\b")
 
 
 def tap_never(*texts: Any) -> bool:

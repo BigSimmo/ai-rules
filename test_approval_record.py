@@ -180,7 +180,7 @@ class F210(unittest.TestCase):
                              ("credits", "buy"), ("disk-2", "erase"), ("database-x", "remove")):
             for text in ("Yes", "Approve once"):
                 self.assertEqual(self.code(self.marked(text, targets=[target], steps=[step]), {"target": target, "step": step}), "hard-line-needs-typed-words", target)
-        for text in ("Approve and also wipe the patient database", "Approve and turn off the patient filter", "Approve and buy more credits"):
+        for text in ("Approve and also wipe the patient database", "Approve and turn off the patient filter", "Approve and buy more credits", "Approve and sign off the dose", "Approve and format it", "Approve and reset it"):
             for rec in (self.option(text), self.marked(text)):
                 self.assertEqual(self.code(rec), "hard-line-needs-typed-words", text)
         self.assertEqual(self.code(self.rec(card=dict(CARD, question="Restart it and erase disk-2?")), {"question": "Restart it and erase disk-2?"}),
