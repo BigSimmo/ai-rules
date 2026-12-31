@@ -24,6 +24,8 @@
 // through an open handle. So every approval records the sha256 of the request file's exact bytes as shown, and the
 // broker re-reads the file, re-hashes it and refuses (logged) if it differs or the approval carries no hash. The
 // create-only ACL on requests\ only raises the bar; the hash is what makes the approved request the one that runs.
+import { hostname as osHostname } from 'node:os';
+import { validAssertion } from './passkey.mjs';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
@@ -280,16 +282,60 @@ export function ownerKeyPath(env = process.env) {
 // The broker is not one of the listed agents; owner_record only needs a known label for the verifier, and who approved
 // is checked separately (selfApprovalProblem, record taken_by / key_id).
 const RECORD_VERIFIER = 'claude-cli';
-// Returns '' when the signed record validly authorises this request, else the reason. `by` is the approving agent.
+// Signed-only phone requests leave normal broker routing unchanged.
+export const PHONE_SIGNED_ONLY = 2;
+const PHONE_COMMANDS = new Set(['Get-Date', 'Get-Service -Name Spooler', 'Get-Process -Name explorer',
+  'Restart-Service -Name Spooler', 'Get-Service -Name W32Time', 'Restart-Service -Name W32Time']);
+// Use a separately enrolled phone key. Never fall back to the general key file.
+function phoneKeyPath(env) {
+  if (RUNNING_INSTALLED) return path.join(INSTALL_ROOT, 'phone-approval-pubkeys.json');
+  return testMode(env) ? env.FIXTURE_PHONE_KEYS : '';
+}
+// Returns '' when the signed record validly authorises this request, else the reason.
 export function recordProblem(record, req, requestSha256, by, { env = process.env, now = Date.now() } = {}) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return 'owner approval record is missing or not an object';
+  const phone = Object.hasOwn(req, 'phoneMachine');
+  if (phone && RUNNING_INSTALLED && record.kind !== 'passkey') return 'phone passkey required';
+  if (record.kind === 'passkey') {
+    const start = Date.parse(req.created);
+    if (!phone || req.phoneMachine !== osHostname() || !PHONE_COMMANDS.has(req.command) ||
+        irreversibleReason(req.command) || autoHoldReason(req.command) ||
+        selfApprovalProblem(req.by, by, { required: true }) ||
+        !(start <= now && Date.parse(record.expires_at) <= start + 600000))
+      return 'passkey request refused';
+    try {
+      const file = RUNNING_INSTALLED ? path.join(INSTALL_ROOT, 'owner-passkey.json') :
+        testMode(env) ? env.FIXTURE_PASSKEY : '';
+      const pin = JSON.parse(readFileSync(file, 'utf8'));
+      if (validAssertion(pin, record, requestSha256, now)) return '';
+    } catch {}
+    return 'passkey verification failed';
+  }
+  if (phone) {
+    const expected = 'admin-request:' + req.id + ':' + requestSha256;
+    const age = now - Date.parse(req.created);
+    const issued = Date.parse(record.said_at), expires = Date.parse(record.expires_at);
+    if (!PHONE_COMMANDS.has(req.command) || !req.phoneMachine || req.phoneMachine !== osHostname() ||
+        record.machine !== req.phoneMachine || record.asked_by !== req.by || record.request_id !== req.id ||
+        record.kind !== 'typed' || record.words !== 'I approve admin ' + req.id ||
+        record.channel !== 'owner-device' || record.risk !== 'hard_line' || irreversibleReason(req.command) ||
+        record.scope?.steps?.length !== 1 || record.scope.steps[0] !== 'admin-run' ||
+        record.scope?.targets?.length !== 1 || record.scope.targets[0] !== expected ||
+        !(age >= 0 && age < 600000) || record.issued_at !== record.said_at ||
+        !(issued >= Date.parse(req.created) && issued <= now && now < expires && expires - issued <= 120000))
+      return 'phone approval does not match the current request';
+  } else if (record.channel === 'owner-device' && record.request_id) {
+    return 'phone approval requires a signed-only request';
+  }
   const request = adminApprovalRequest(req, requestSha256);
   const hold = autoHoldReason(req.command);
   if (irreversibleReason(req.command)) return NOT_BY_PHONE;
   if (hold && record.kind !== 'typed') return `a command that ${hold} needs Josh's typed words in the record, not a card (hard-line-needs-typed-words)`;
-  const keyPath = ownerKeyPath(env);
+  const keyPath = phone ? phoneKeyPath(env) : ownerKeyPath(env);
+  if (phone && !keyPath) return 'phone trust is not installed';
   if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
   const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
+  if (phone && publicKeys.size !== 1) return 'expected one enrolled phone key';
   const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
   if (!r.ok) return `owner approval record refused: ${r.reason}`;
   // The hash proves which request the record names, not what Josh was shown: the signed question must show this command.
@@ -640,6 +686,7 @@ function autoApprovePending(d, env, now, hardstopOpts) {
     const file = readRequestFile(id, env);
     const req = file?.req;
     if (!req || sha256(req.command) !== req.sha256) continue;
+    if (Object.hasOwn(req, 'phoneMachine')) continue;
     const age = now - Date.parse(req.created);
     if (!(age >= 0 && age <= AUTO_MAX_AGE_MS)) continue;
     if (autoHoldReason(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for Josh's yes
@@ -659,6 +706,7 @@ function autoApprovePending(d, env, now, hardstopOpts) {
 
 function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
+  if (Object.hasOwn(req, 'phoneMachine') && approval.kind !== 'record') return 'phone request requires signed owner approval';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
   // Fail closed: every approval must name the request file's hash as approved, and the file must still hash to it.
@@ -720,7 +768,10 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
     if (existsSync(path.join(d.denials, id))) {
-      try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch {}
+      try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
+      const denied = readRequestFile(id, env);
+      if (denied?.req?.phoneMachine) writeFileSync(path.join(d.results, f),
+        JSON.stringify({ id, ran: false, request_sha256: denied.requestSha256, reason: 'denied' }), {flag:'wx'});
       log(d, { event: 'refuse', id, reason: 'denied by Josh' });
       out.push({ id, ran: false, reason: 'denied by Josh' });
       continue;
@@ -732,6 +783,11 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const req = file?.req ?? null;
     const bad = verify(approval, req, file?.requestSha256 ?? '', key, clock(), env);
     if (bad) {
+      if (req?.phoneMachine && approval?.kind === 'record' && approval.request_sha256 === file.requestSha256) {
+        try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
+        writeFileSync(path.join(d.results, f), JSON.stringify({ id, ran: false,
+          request_sha256: file.requestSha256, reason: 'refused' }), {flag:'wx'});
+      }
       log(d, { event: 'refuse', id, reason: bad, approved_sha256: approval?.request_sha256 ?? null, request_sha256: file?.requestSha256 ?? null });
       out.push({ id, ran: false, reason: bad }); continue;
     }
@@ -746,7 +802,7 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     if (existsSync(path.join(d.denials, id))) Object.assign(recheck, { ok: false, reason: 'denied by Josh' }); // a no that came after the claim
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
-      writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
+      writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, request_sha256:file.requestSha256, reason: recheck.reason }));
       audit(d, env, req, approval, 'refused');
       out.push({ id, ran: false, reason: recheck.reason });
       continue;
@@ -755,7 +811,7 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e), outcome: 'unknown' }; }
     // launched false: Windows never started it. outcome unknown: it started, but the broker did not see it finish.
     const ran = r.launched !== false;
-    const result = { id, ran, code: r.code, ...(ran ? {} : { reason: 'the command could not be launched' }), ...(ran && r.outcome ? { outcome: r.outcome } : {}),
+    const result = { id, ran, request_sha256: file.requestSha256, code: r.code, ...(ran ? {} : { reason: 'the command could not be launched' }), ...(ran && r.outcome ? { outcome: r.outcome } : {}),
       stdout: String(r.stdout ?? '').slice(0, 20_000), stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
     log(d, { event: ran ? 'run' : 'launch_failed', id, code: r.code, ...(ran && r.outcome ? { outcome: r.outcome } : {}), sha256: req.sha256 });

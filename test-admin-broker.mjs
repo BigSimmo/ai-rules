@@ -1,7 +1,8 @@
 // Josh, 12 Dec 2026: tests for the admin helper (scripts/admin-broker). Run: node test-admin-broker.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as signAssertion } from 'node:crypto';
+import { passkeyDesk } from './scripts/admin-broker/passkey.mjs';
 import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,9 +90,59 @@ t('key and state paths cannot be moved outside tests', () => {
 const installRoot = path.join(tmp, 'AgentAdminBroker');
 mkdirSync(path.join(installRoot, 'scripts', 'admin-broker'), { recursive: true });
 copyFileSync(path.join(here, 'hardstops.mjs'), path.join(installRoot, 'hardstops.mjs'));
-for (const f of ['admin-core.mjs', 'admin-audit.mjs', 'owner-record.mjs', 'admin.mjs']) copyFileSync(path.join(here, 'scripts', 'admin-broker', f), path.join(installRoot, 'scripts', 'admin-broker', f));
+for (const f of ['admin-core.mjs', 'passkey.mjs', 'admin-audit.mjs', 'owner-record.mjs', 'admin.mjs']) copyFileSync(path.join(here, 'scripts', 'admin-broker', f), path.join(installRoot, 'scripts', 'admin-broker', f));
 copyFileSync(path.join(here, 'scripts', 'admin-broker', 'run-broker.cmd'), path.join(installRoot, 'run-broker.cmd'));
 const inst = await import(pathToFileURL(path.join(installRoot, 'scripts', 'admin-broker', 'admin-core.mjs')).href);
+t('an installed phone request waits for a verified passkey and checks the roster again at pickup', () => {
+  assert.equal(inst.RUNNING_INSTALLED, true);
+  assert.equal(inst.INSTALL_ROOT, installRoot);
+  const now = Date.now(), origin = 'https://approval.invalid';
+  const pinFile = path.join(installRoot, 'owner-passkey.json');
+  const hash = data => createHash('sha256').update(data).digest();
+  const owners = [0, 1].map(() => {
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const pin = { origin, id: randomBytes(32).toString('base64url'),
+      spki: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') };
+    return { pin, privateKey };
+  });
+  const pins = owners.map(o => o.pin);
+  const desk = passkeyDesk(origin, pins, () => now);
+  function assertOwner(r, owner, flags = 5) {
+    const options = desk.start(r);
+    const client = Buffer.from(JSON.stringify({ type: 'webauthn.get', origin, challenge: options.challenge, crossOrigin: false }));
+    const auth = Buffer.concat([hash(options.rpId), Buffer.from([flags, 0, 0, 0, 0])]);
+    const signature = signAssertion('sha256', Buffer.concat([auth, hash(client)]), owner.privateKey);
+    return desk.finish(r, { id: owner.pin.id, clientDataJSON: client.toString('base64url'),
+      authenticatorData: auth.toString('base64url'), signature: signature.toString('base64url') });
+  }
+  const effects = [];
+  const run = () => inst.runApproved({ now, hardstopOpts: hs, exec: command => { effects.push(command); return { code: 0 }; } });
+  writeFileSync(path.join(installRoot, inst.CHAT_APPROVALS_MARKER), 'on');
+  assert.equal(inst.autoApproveEnabled(), true);
+  for (const [index, owner] of owners.entries()) {
+    const { id, request } = inst.createRequest('Get-Date', { by: 'codex', now });
+    request.phoneMachine = os.hostname();
+    writeFileSync(path.join(installRoot, 'state', 'requests', id + '.json'), JSON.stringify(request));
+    const { requestSha256 } = inst.readRequestFile(id);
+    const r = { id, kind: 'admin', requestSha256, expiresAt: now + 90000 };
+    run();
+    assert.equal(effects.length, index);
+    assert.throws(() => assertOwner(r, owner, 1));
+    const record = assertOwner(r, owner);
+    const approve = (by, value) => inst.approveByRecord(id, { requestSha256, record: value, by, now }).ok;
+    if (index === 0) assert.equal(approve('reviewer', record), false);
+    writeFileSync(pinFile, JSON.stringify(pins));
+    assert.equal(approve('codex', record), false);
+    assert.equal(approve('reviewer', { kind: 'typed' }), false);
+    assert.equal(approve('reviewer', record), true);
+    if (index === 1) writeFileSync(pinFile, JSON.stringify(pins[0]));
+    run();
+    writeFileSync(pinFile, JSON.stringify(pins));
+    run();
+    assert.deepEqual(effects, ['Get-Date']);
+    assert.equal(inst.readResult(id).ran, index === 0);
+  }
+});
 t('installed copy ignores ProgramData, LOCALAPPDATA and test overrides (#313 finding 3)', () => {
   const evil = path.join(tmp, 'agent-made');
   mkdirSync(evil, { recursive: true });
@@ -120,6 +171,8 @@ t('approved command gets no node, OpenSSL or .NET loader variables (#313 finding
 });
 t('scheduled task starts run-broker.cmd through cmd /d, never node directly (#313 finding 1)', () => {
   const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  const modules = Array.from(ps1.matchAll(/^Copy-Item -LiteralPath \(Join-Path \$repo 'scripts\\admin-broker\\([^']+\.mjs)'\) -Destination \(Join-Path \$install 'scripts\\admin-broker'\)/gm), m => m[1]);
+  assert.ok(modules.includes('passkey.mjs') && modules.indexOf('passkey.mjs') < modules.indexOf('admin-core.mjs'));
   assert.match(ps1, /New-ScheduledTaskAction -Execute \$cmdExe -Argument \('\/d \/s \/c ""\{0\}""' -f \(Join-Path \$install 'run-broker\.cmd'\)\)/);
   assert.match(ps1, /\$cmdExe = Join-Path \(\[Environment\]::SystemDirectory\) 'cmd\.exe'/);
   assert.doesNotMatch(ps1, /-Execute \$node\b/);
