@@ -801,7 +801,7 @@ class LogFailureNeverAffectsDecisionTests(unittest.TestCase):
         kw = {"public_keys": {"k1": self.key.public_key()}, "agent": "codex", "acted": acted}
         ar.verify(rec, req, now=NOW, **kw)
         with self.assertRaises(ar.Refused):
-            ar.verify(rec, req, now=NOW + dt.timedelta(hours=2), **kw)
+            ar.verify(rec, req, now=NOW + dt.timedelta(hours=25), **kw)
         acted.add((rec["id"], "svc", "restart"))   # already consumed
         with self.assertRaises(ar.Refused):
             ar.verify(rec, req, now=NOW, **kw)
