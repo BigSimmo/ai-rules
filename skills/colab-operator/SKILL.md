@@ -3,7 +3,7 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.2.0"
+  version: "2.3.0"
   last-verified: "2026-12-30 antigravity: restrict auto-offload to prepaid consumer Colab Pro+; paid Cloud GPUs & expensive cloud envs locked off by default and require Josh's express permission in chat every time"
 ---
 
@@ -73,12 +73,21 @@ colab run --gpu H100 script.py arg1 arg2
 ```
 - `[colab] ...` status goes to **stderr**; script output goes to **stdout**.
 - Always pass isolated `--config` paths when using raw CLI so parallel agents never clobber `~/.config/colab-cli/sessions.json`.
+- On the PC, redirect output to `D:\Temp\<job>\out.txt`, outside any repo. The VM and its `/content` go when the job ends, so print results; for big outputs print chunked lines such as JSONL. Move the results where they belong, then delete the scratch folder.
+- `--timeout` is seconds without output (default 30). Raise it for slow installs or model loads.
+- Prove the GPU really ran: print `nvidia-smi` and `torch.cuda.is_available()` from the script.
 
 ### Pattern B: Persistent Session (Multi-Step Upload -> Run -> Download -> Stop)
 Use only when keeping packages/datasets/kernel state warm across steps:
 1. Provision: `colab_session_start(session="job1", gpu="H100")` or `colab new -s job1 --gpu H100`
 2. Install / Upload / Execute / Download (`colab_session_install`, `colab_session_upload`, `colab_session_exec`, `colab_session_download`)
 3. **MANDATORY STOP + VERIFY:** `colab_session_stop(session="job1")` (or `colab stop -s job1`) AND check `colab_status` / `colab usage` confirms your session is gone and **`Active assignments`** is back to what it was before you started. Leave other agents' sessions running.
+
+### Gotchas (seen 21 Dec 2026)
+- With the PC wrapper `colab.cmd`, `new -s <name>` followed by `exec` or `download` can fail with "Session not found", and it refuses your own `--config` file because that JSON holds a session token. Use the MCP tools for multi-step jobs. Never paste or log that file.
+- Check `colab_status` or `colab usage` first. While another agent's GPU batch is live, every tier can refuse a second run. That is capacity, not a fault: wait, then retry.
+- A stopped session can stay listed for about a minute. Wait 60 seconds and recheck before calling it a leak or starting again.
+- Stop a session you made by hand by its name, or by the `gpu-...` id that `colab sessions` shows.
 
 ### Never Run Interactively From an Agent
 Never invoke bare `colab repl`, bare `colab ssh` (without `-- <cmd>`), `colab auth`, or `colab drivemount` from an agent shell — they require a TTY and hang or leak VMs.

@@ -110,8 +110,11 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
   for (const [label, body] of Object.entries({
     'name and hospital number': session(said(CLEAN), said(`${NAME} UMRN ${NUMBER} was reviewed`)),
     'name and number in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ patient_name: NAME, umrn: NUMBER }) })),
-    'name and Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ patient_name: NAME, medicareNumber: CARD }) })),
+    'Medicare in a tool result': session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
+    'tax file number': session(said(`TFN: ${TFN}`)),
+    'tax file number split by control characters': session(said(`TFN: ${TFN.replaceAll(' ', '\u0001 ')}`)),
     'password label split by an invisible character': session(said(`pass\uFEFFword: ${SECRET}`)),
+    'Medicare in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { medicareNumber: CARD }) })),
     'password in JSON four deep': session(line({ type: 'function_call_output', output: nested(4, { password: SECRET }) })),
     'more text than can be checked in time': JSON.stringify({ content: `${said('x'.repeat(10_000_000))}\n` }),
     'labelled number inside message record': session(said(`MRN ${NUMBER.slice(1)}`)),
@@ -131,14 +134,6 @@ test('patients, ID numbers and patient-tool sessions are refused, and the error 
   })) {
     assert.throws(() => guardJsonBody(body), (e) => /not sent/.test(e.message) && ![NAME, NUMBER, CARD, TFN, SECRET].some((v) => e.message.includes(v)), label);
   }
-});
-
-test('Josh\'s own Medicare and tax file numbers are sent: noticed, never refused (30 Dec 2026)', () => {
-  for (const body of [
-    session(line({ type: 'function_call_output', output: JSON.stringify({ medicareNumber: CARD }) })),
-    session(said(`TFN: ${TFN}`)),
-    session(line({ type: 'function_call_output', output: nested(4, { medicareNumber: CARD }) })),
-  ]) assert.equal(guardJsonBody(body), body);
 });
 
 test('bare hospital numbers and work addresses are allowed by default and refused in strict mode', () => {

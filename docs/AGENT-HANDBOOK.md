@@ -181,7 +181,7 @@ Last checked: 2026-12-30. Full source: Paperclip `Decisions`, then docs/STANDING
 - `cloud-coder` (shared-core): On-demand Google Cloud Run Jobs — locked off by default; requires Josh's express permission in chat every time before unblocking or starting.
 - `cloud-gpu` (shared-core): Paid Cloud GPUs (Cloud Run L4/G4 & Colab Enterprise) — locked off by default; requires Josh's express permission in chat every time before unblocking or starting.
 - `cloudflare-publish` (shared-core): Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
-- `colab-offload` (shared-core): Quick start for offloading heavy GPU/OCR/embedding/batch jobs to Colab with colab.cmd, verified & cleaned up.
+- `colab-offload` (shared-core): Redirects to colab-operator, the one skill for running heavy jobs on Colab.
 - `colab-operator` (shared-core): Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab.
 - `confirm-with-josh-on-phone` (josh-ops): Send Josh a phone-safe confirmation or takeover link via Cloudflare Access (never bare localhost or *.ts.net).
 - `expiry-radar` (auto-applied): Auto-applied check for expiring holds, timed windows, tokens, and known-faults before acting.
