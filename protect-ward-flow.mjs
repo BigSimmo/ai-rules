@@ -376,6 +376,49 @@ function extractInlineCodeBodies(text, shell) {
   return bodies;
 }
 
+/** Join lines ended by a continuation: Bash backslash or PowerShell backtick. Comments, single quotes and PowerShell
+ *  here-strings do not continue; a mark that ends a comment is dropped. Callers check the result AS WELL AS the unjoined
+ *  text, never instead of it, so a joined line can add a refusal but never hide one. */
+export function foldLineContinuations(text, shell = 'bash') {
+  if (typeof text !== 'string') return text;
+  const ps = shell === 'powershell', mark = ps ? '`' : '\\';
+  let res = text;
+  if (text.includes(`${mark}\n`) || text.includes(`${mark}\r\n`)) {
+    res = '';
+    let quote = '', wordStart = true;
+    const copyTo = (from, end) => { res += text.slice(from, end < 0 ? text.length : end); return (end < 0 ? text.length : end) - 1; };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], single = c === "'" || (ps && /[\u2018-\u201b]/.test(c)), double = c === '"' || (ps && /[\u201c-\u201e]/.test(c));
+      if (quote === "'") { if (single) quote = ''; res += c; continue; }
+      if (c === mark) {
+        const skip = text[i + 1] === '\n' ? 1 : text[i + 1] === '\r' && text[i + 2] === '\n' ? 2 : 0;
+        if (!skip) { res += c + (text[i + 1] ?? ''); wordStart = false; }
+        i += skip || 1;
+        continue;
+      }
+      if (quote) { if (double) quote = ''; res += c; continue; }
+      if (ps && c === '@' && /^@['"][ \t]*\r?\n/.test(text.slice(i, i + 200))) {
+        const close = text.indexOf(`\n${text[i + 1]}@`, i + 2);
+        i = copyTo(i, close < 0 ? -1 : close + 3); wordStart = false; continue;
+      }
+      if (ps && c === '<' && text[i + 1] === '#') {
+        const close = text.indexOf('#>', i + 2);
+        i = copyTo(i, close < 0 ? -1 : close + 2); wordStart = true; continue;
+      }
+      if (c === '#' && wordStart) {
+        // The mark that ends a comment is dropped too, so no later reader takes the next line for part of the comment.
+        const end = text.indexOf('\n', i), stop = end < 0 ? text.length : end;
+        res += text.slice(i, stop).replace(ps ? /[`\r]+$/ : /[\\\r]+$/, '');
+        i = stop - 1; continue;
+      }
+      if (single || double) { quote = single ? "'" : '"'; res += c; wordStart = false; continue; }
+      wordStart = (ps ? /[\s;&|(){},=]/ : /[\s;&|()<>]/).test(c);
+      res += c;
+    }
+  }
+  return !ps && /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(res) ? foldLineContinuations(res, 'powershell') : res;
+}
+
 /** Normalize cmd `^`, PowerShell backticks, Bash unquoted `\`, and in-word empty quotes. */
 export function deobfuscateShell(text, shell = 'bash') {
   if (typeof text !== 'string' || !text) return text;
@@ -412,10 +455,6 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
-      if (c === '`' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n'))) {
-        i += out[i + 1] === '\r' ? 2 : 1;
-        continue;
-      }
       if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
         continue;
       }
@@ -444,10 +483,6 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (!quote && /[\s;&|()<>]/.test(c)) tokStart = i + 1;
-      if (c === '\\' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n')) && !isWinPathTok(i)) {
-        i += out[i + 1] === '\r' ? 2 : 1;
-        continue;
-      }
       if (!quote && c === '\\' && i + 1 < out.length && /[A-Za-z0-9_.\-/ ]/.test(out[i + 1]) && !isWinPathTok(i)) {
         continue;
       }
@@ -1276,8 +1311,9 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
     try { permanent = permanentDeleteToolReason(mcpName, payload.tool_input ?? payload.toolInput); } catch {}
     if (permanent) return overrideMode === 'ask' ? { decision: 'ask', reason: permanent } : `BLOCKED: ${permanent}`;
   }
+  // A line continued with a backslash can split or hide the word too, so it always gets the full check.
   // A script or a relative delete can hide the word this filter looks for, so those only skip the older checks below.
-  const noDestructiveWord = !raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw) && !PERMANENT_STEM.test(raw.replace(/\\[nrtbf]/g, ' '));
+  const noDestructiveWord = !/\\\\(?:\\r)?\\n/.test(raw) && !raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw) && !PERMANENT_STEM.test(raw.replace(/\\[nrtbf]/g, ' '));
   const quick = noDestructiveWord && !mayNeedContext(raw);
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
@@ -1399,6 +1435,23 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
+    // A plain removal inside a wrapper the parser below cannot read (xargs, eval, bash -c "...") is still matched as text
+    // (only a folder with its own .git counts, so /dev/null is not taken for one):
+    // a clean DETACHED worktree can be the only reference to unpushed commits (Codex review of PR 721).
+    if (!structured && autosaveEnabled()) {
+      for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
+        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
+        const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
+        const dir = cDir ? absolutePath(cDir, base) : base;
+        for (const word of m[2].trim().split(/\s+/)) {
+          const target = word && !word.startsWith('-') ? absolutePath(word.replace(/^["']+|["']+$/g, ''), dir) : null;
+          if (!target || !existsSync(`${target}/.git`)) continue;
+          const atRisk = worktreeIgnoredContentAtRisk(target);
+          if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}${OVERRIDE_NOTE}`;
+          if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
+        }
+      }
+    }
     const destructiveIn = text => anyLine(text, DESTRUCTIVE) || (structured && anyLine(text, STRUCTURED_DESTRUCTIVE)) || (INLINE_INPUT_READ.test(text) && INLINE_RECURSIVE_DELETE.test(text));
     if (!destructiveIn(scan)) return null;
 
@@ -1440,7 +1493,12 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
     return deny ? deny + OVERRIDE_NOTE : null;
   };
 
-  const reason = computeReason();
+  const written = commandText;
+  let reason = computeReason();
+  if (!reason && !structured && toolName !== 'apply_patch') {
+    const joined = foldLineContinuations(written, inspectionShellKind(toolName, input));
+    if (joined !== written) { commandText = joined; reason = computeReason(); }
+  }
   if (!reason) return null;
   if (hasOverride) {
     return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason };
@@ -2010,6 +2068,12 @@ export function shellStatementWriteTargets(command, shell, depth = 0) {
 // 19 Dec 2026 guard strip agents may run -Accept, -Init and -PauseHours (deploy runs -Accept); HARDSTOPS_STRICT=1 restores it.
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
+  const hit = guardShellDecisionAsWritten(command, shell, cwd);
+  if (hit) return hit;
+  const joined = foldLineContinuations(command, shell);
+  return joined === command ? null : guardShellDecisionAsWritten(joined, shell, cwd);
+}
+function guardShellDecisionAsWritten(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
   const encoded = decodeEncodedCommands(command, shell);
   if (encoded.undecodable) return 'an obfuscated PowerShell -EncodedCommand';
@@ -2200,9 +2264,11 @@ function strictGuardFileDecision(raw) {
 // letter or digit (kept literal so a Windows path such as D:\Worktrees\x stays recognisable).
 function segments(text, shell) {
   // Each segment records whether it reads a pipe from the previous one (`a | b`, not `a || b`).
-  const out = []; let tokens = [], token = '', quote = '', has = false, piped = false;
-  const flush = () => { if (has) { tokens.push(token); token = ''; has = false; } };
-  const end = () => { flush(); if (tokens.length) { tokens.piped = piped; out.push(tokens); tokens = []; } };
+  // `marks` says, per token, what quoting removal would hide: `comment` when an unquoted # starts it, and `redirect`,
+  // the position of its first unquoted < or > (-1 when there is none).
+  const out = []; let tokens = [], marks = [], token = '', quote = '', has = false, piped = false, mark = { comment: false, redirect: -1 };
+  const flush = () => { if (has) { tokens.push(token); marks.push(mark); token = ''; has = false; mark = { comment: false, redirect: -1 }; } };
+  const end = () => { flush(); if (tokens.length) { tokens.piped = piped; tokens.marks = marks; out.push(tokens); tokens = []; marks = []; } };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (shell === 'powershell' && c === '`' && quote !== "'") { token += text[++i] ?? ''; has = true; continue; }
@@ -2215,6 +2281,8 @@ function segments(text, shell) {
     if (c === '"' || c === "'") { quote = c; has = true; continue; }
     if (/[;&|\n(){}]/.test(c)) { end(); piped = c === '|' && text[i + 1] !== '|' && text[i - 1] !== '|'; continue; }
     if (/\s/.test(c)) { flush(); continue; }
+    if (c === '#' && !has) mark.comment = true;
+    if ((c === '<' || c === '>') && mark.redirect < 0) mark.redirect = token.length;
     token += c; has = true;
   }
   end();
@@ -2341,7 +2409,7 @@ function structuralDecision(text, base, shell, depth) {
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t)), tokens.marks.slice(i + 1)); if (deny) return deny; continue; }
       if (SHELLS.has(program) || ((program === 'invoke-expression' || program === 'iex') && tokens.piped)) {
         const at = SHELLS.has(program) ? args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase())) : -1;
         if (at >= 0) {
@@ -2651,12 +2719,13 @@ function resolveWorktreeTarget(spec, dir, gitArgs = []) {
 }
 
 // The words git itself receives. A redirection (`2>/dev/null`, `> out.txt`, `2>$null`, `path>file`) or a trailing comment
-// is not an operand; counting one as a second path left the real worktree unchecked.
-function withoutRedirections(args) {
+// is not an operand; counting one as a second path left the real worktree unchecked. `marks` comes from segments(): a quoted
+// '#h' or 'a>b' is an ordinary word.
+function withoutRedirections(args, marks) {
   const out = [];
   for (let k = 0; k < args.length; k++) {
-    if (args[k].startsWith('#')) break;
-    const at = args[k].search(/[<>]/);
+    if (marks[k].comment) break;
+    const at = marks[k].redirect;
     if (at < 0) { out.push(args[k]); continue; }
     const before = args[k].slice(0, at);
     if (before && !/^(?:\d+|\*)$/.test(before)) out.push(before);
@@ -2666,7 +2735,7 @@ function withoutRedirections(args) {
 }
 
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
-function gitDecision(args, cwd, envRepo = false) {
+function gitDecision(args, cwd, envRepo, marks) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
   // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
   let i = 0, dir = cwd, gitDirRaw = null;
@@ -2683,23 +2752,31 @@ function gitDecision(args, cwd, envRepo = false) {
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    const words = withoutRedirections(rest);
+    const words = withoutRedirections(rest, marks.slice(i + 1));
     if (words[0] === 'move') return WORKTREE_REASON;
     if (words[0] !== 'remove') return null;
     const endOfOptions = words.indexOf('--');
     const options = endOfOptions < 0 ? words.slice(1) : words.slice(1, endOfOptions);
     const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : words.slice(endOfOptions + 1));
     const gitDirArgs = gitDirRaw ? ['--git-dir', absolutePath(gitDirRaw, dir) ?? gitDirRaw] : [];
-    const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir, gitDirArgs) : null;
-    const forced = options.some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
+    const targets = paths.map(p => resolveWorktreeTarget(p, dir, gitDirArgs));
+    const target = targets.length === 1 ? targets[0] : null;
+    // A forcing flag counts wherever it stands, even after a # or a redirection: misreading one there would drop the save.
+    const forced = [...options, ...rest].some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
     if (forced) {
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
     }
-    if (!target || !existsSync(target)) return null;
-    // Git refuses dirty working copies but can discard ignored files and a detached HEAD.
-    const atRisk = worktreeIgnoredContentAtRisk(target);
-    if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}`;
-    if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
+    // Git refuses dirty working copies but can discard ignored files and a detached HEAD. More than one word may be a
+    // variable or an option value this parser cannot tell from a path, so each one that is a folder is checked.
+    for (const wt of targets) {
+      if (!wt || !existsSync(wt)) continue;
+      const atRisk = worktreeIgnoredContentAtRisk(wt);
+      if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}`;
+      if (detachedHeadAtRisk(wt)) return needSave(WORKTREE_REASON, wt);
+    }
+    // The last word is checked for a detached HEAD even when it looked like part of a comment or a redirection.
+    const last = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+    if (last && existsSync(`${last}/.git`) && detachedHeadAtRisk(last)) return needSave(WORKTREE_REASON, last);
     return null;
   }
   if (sub === 'branch') {

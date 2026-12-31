@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { AGENTVAULT_RUN_TOOL, DESKTOP_PROCESS_INPUT, deobfuscateShell, decodeEncodedCommands, executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
+import { AGENTVAULT_RUN_TOOL, DESKTOP_PROCESS_INPUT, deobfuscateShell, foldLineContinuations, decodeEncodedCommands, executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
 const WARD_URL = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)BigSimmo\/Ward-Flow(?:\.git)?\/?$/i;
 const WARD_HISTORY_ANCHOR = 'f113ee8fac4bc154fa89908f25e91401d559da7f'; // Reviewed cached public-main baseline; no fetch.
 const WARD_BRANCH = /^ward\/|^(codex|claude)\/.*ward|^backup\/.*ward/i;
@@ -360,7 +360,11 @@ function boundaryInput(payload,host) {
     if(rawCommand.length>64_000) oversize=true;
     else {
       commandVariants.push(rawCommand);
-      for(const extra of [deobf!==rawCommand?deobf:'',...(encoded.decoded||[])].filter(Boolean)){
+      const joinedLines=shell?foldLineContinuations(rawCommand,shellKind):rawCommand;
+      const kept=[rawCommand,deobf!==rawCommand?deobf:'',...(encoded.decoded||[])].join('\n').length;
+      // The joined lines are an extra reading; they are left out rather than push the other readings over the size limit.
+      const joinedText=joinedLines===rawCommand?'':deobfuscateShell(joinedLines,shellKind);
+      for(const extra of [deobf!==rawCommand?deobf:'',...(encoded.decoded||[]),kept+joinedText.length<64_000?joinedText:''].filter(Boolean)){
         if(typeof extra!=='string') continue;
         if(extra.length>64_000) oversize=true;
         else if(!commandVariants.includes(extra)) commandVariants.push(extra);
@@ -765,6 +769,8 @@ export function pushesMainOrForces(command) {
   if (typeof command === 'string') {
     const deobf = deobfuscateShell(command, 'powershell');
     if (deobf !== command) candidates.push(deobf);
+    const joined = foldLineContinuations(command, 'powershell');
+    if (joined !== command) candidates.push(deobfuscateShell(joined, 'powershell'));
     const enc = decodeEncodedCommands(deobf, 'powershell');
     if (enc.decoded.length) candidates.push(...enc.decoded);
   }

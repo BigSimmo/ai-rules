@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { homedir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { protectDecision } from './protect-ward-flow.mjs';
+import { foldLineContinuations, protectDecision } from './protect-ward-flow.mjs';
+import { pushesMainOrForces } from './ward-host-hooks.mjs';
 import { saveCheckout, saveCommand } from './save-before-delete.mjs';
 
 const root = mkdtempSync(path.join(homedir(), 'g4-autosave-test-')).replaceAll('\\', '/');
@@ -367,6 +368,77 @@ test('plain worktree removal lets tool leftovers go, names what blocks it, and k
   assert.equal(saveCheckout(worktree).ok, true);
   assert.match(String(decide(`git -C "${dir}" worktree remove --force "${worktree}"`, dir)), /BLOCKED/);
   assert.match(String(decide(`rm -rf "${worktree}"`, dir)), /BLOCKED/);
+});
+
+test('a quoted # or > is part of the path and never hides --force (review of 1908e9a4)', () => {
+  const dir = fresh('remove-quoted-marks');
+  for (const name of ['#h', 'a>b', '>']) git(dir, 'worktree', 'add', '-q', '-b', `marks-${name === '#h' ? 1 : name === '>' ? 3 : 2}`, `${dir}/${name}`);
+  for (const name of ['#h', 'a>b', '>']) {
+    for (const q of ["'", '"']) {
+      assert.match(String(decide(`git worktree remove ${q}${name}${q} --force`, dir)), /SAVE FIRST/, name);
+      assert.equal(decide(`git worktree remove ${q}${name}${q}`, dir), null, `clean ${name}`);
+    }
+  }
+  assert.match(String(decide('git worktree remove \\#h --force', dir)), /SAVE FIRST/);
+  writeFileSync(`${dir}/.git/info/exclude`, '.env\n');
+  writeFileSync(`${dir}/#h/.env`, 'LOCAL_ONLY=1\n'); writeFileSync(`${dir}/a>b/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(String(decide("git worktree remove '#h'", dir)), /Move these out first: \.env/);
+  assert.match(String(decide("git worktree remove 'a>b'", dir)), /Move these out first: \.env/);
+  // An unquoted # still starts a comment, and every folder named is checked, not only a single one.
+  assert.match(String(decide("git worktree remove '#h' # gone", dir)), /Move these out first: \.env/);
+  assert.match(String(decide("git worktree remove $opt '#h'", dir)), /Move these out first: \.env/);
+});
+
+test('a wrapped plain removal of a detached worktree with unsaved commits still blocks, as on main', () => {
+  const dir = fresh('remove-wrapped-detached');
+  const wt = `${dir}/det`;
+  git(dir, 'worktree', 'add', '-q', '--detach', wt);
+  writeFileSync(`${wt}/u.txt`, 'u'); git(wt, 'add', 'u.txt'); git(wt, 'commit', '-qm', 'unique');
+  for (const command of ['xargs git worktree remove det', 'eval "git worktree remove det"', 'bash -c "git worktree remove det"', 'git worktree remove # x\\\n det']) {
+    assert.match(String(decide(command, dir)), /SAVE FIRST/, command);
+  }
+  const env = `${dir}/env`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'wrapped-env', env);
+  writeFileSync(`${dir}/.git/info/exclude`, '.env\n'); writeFileSync(`${env}/.env`, 'LOCAL_ONLY=1\n');
+  for (const command of ['eval "git worktree remove \\\nenv"', "xargs git worktree remove env # it's \\\necho x"]) {
+    assert.match(String(decide(command, dir)), /Move these out first: \.env/, command);
+  }
+});
+
+test('a comment never joins the next line, so a delete or push after it stays blocked (review of 1908e9a4)', () => {
+  const ps = command => decideTool({ tool_name: 'PowerShell', tool_input: { command }, cwd: root });
+  for (const nl of ['\n', '\r\n']) {
+    assert.match(String(ps(`# x \`${nl}Remove\`-Item -Recurse C:/Users/joshs/ai-rules`)), /BLOCKED/);
+    assert.match(String(ps(`<# x #> # y \`${nl}Remove\`-Item -Recurse C:/Users/joshs/ai-rules`)), /BLOCKED/);
+    assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: `# x \\${nl}r\\m -rf D:/Backups/x` }, cwd: root })), /BLOCKED/);
+    assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: `# x \\${nl}rm -rf D:/Backups/x` }, cwd: root })), /BLOCKED/);
+  }
+  assert.equal(pushesMainOrForces('# x `\ngit pu`sh origin main'), true);
+  assert.equal(pushesMainOrForces('git push `\norigin main'), true, 'a real continuation is still joined');
+  assert.equal(foldLineContinuations('# x `\ngit a `\nb', 'powershell'), '# x \ngit a b');
+  assert.equal(foldLineContinuations("# x \\\ngit a \\\nb '\\\n' \\\\\nc", 'bash'), "# x \ngit a b '\\\n' \\\\\nc");
+  assert.equal(foldLineContinuations("a#b \\\nc", 'bash'), 'a#b c', '# inside a word is not a comment');
+  assert.equal(foldLineContinuations("@'\n# `\nx `\n'@ `\ny", 'powershell'), "@'\n# `\nx `\n'@ y");
+});
+
+test('the CI stamp and test-tool leftovers do not block a plain removal; settings and unknown files do (review of 1908e9a4)', () => {
+  const dir = fresh('remove-more-leftovers');
+  const worktree = `${root}/more-leftovers-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'more-leftovers', worktree);
+  const put = rel => { mkdirSync(path.dirname(`${worktree}/${rel}`), { recursive: true }); writeFileSync(`${worktree}/${rel}`, 'x'); };
+  put('supabase/config.toml');
+  writeFileSync(`${worktree}/.gitignore`, '.local/\n.coverage\nblob-report/\n.playwright-mcp/\nsupabase/.temp/\n.vercel\n.claude/settings.local.json\n.env*\n');
+  git(worktree, 'add', '.gitignore', 'supabase'); git(worktree, 'commit', '-qm', 'ignore');
+  const command = `git -C "${dir}" worktree remove "${worktree}"`;
+  for (const rel of ['.local/verify-ci-stamp.json', '.coverage', 'blob-report/report.zip', '.playwright-mcp/page.yml', 'supabase/.temp/cli-latest']) {
+    put(rel); assert.equal(decide(command, dir), null, rel);
+  }
+  for (const [rel, named] of [['.local/notes.md', '.local/notes.md'], ['.local/sub/verify-ci-stamp.json', '.local/sub'], ['.claude/settings.local.json', '.claude'], ['.vercel/project.json', '.vercel'], ['supabase/.temp/.env', 'supabase/.temp/.env']]) {
+    put(rel);
+    assert.ok(String(decide(command, dir)).includes(`Move these out first: ${named}`), `${rel}: ${decide(command, dir)}`);
+    rmSync(`${worktree}/${named}`, { recursive: true });
+  }
+  assert.equal(decide(command, dir), null);
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));

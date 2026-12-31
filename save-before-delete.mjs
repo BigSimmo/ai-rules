@@ -209,8 +209,11 @@ const ALWAYS_REBUILT = new Set(['node_modules', '.next', '.turbo', '.cache', '__
 const REBUILT_FILE = /^[^/]+\.tsbuildinfo$/;
 // Plain `git worktree remove` only: leftovers a build, lint or test run writes again. A forced or whole-folder removal
 // still needs these cleared, because the save it relies on does not hold them.
-const PLAIN_LEFTOVER_FILE = /^(?:next-env\.d\.ts|\.eslintcache|\.DS_Store|.+\.log)$/;
-const PLAIN_LEFTOVER_FOLDERS = new Set(['test-results', 'playwright-report', 'coverage']);
+const PLAIN_LEFTOVER_FILE = /^(?:next-env\.d\.ts|\.eslintcache|\.DS_Store|\.coverage|.+\.log)$/;
+const PLAIN_LEFTOVER_FOLDERS = new Set(['test-results', 'playwright-report', 'blob-report', '.playwright-mcp', 'coverage']);
+const PLAIN_LEFTOVER_PATH = /(?:^|\/)supabase\/\.temp$/;
+// Written again by every verify:ci run. Anything else in .local is hand-made or unknown.
+const CI_STAMP = '.local/verify-ci-stamp.json';
 const ENV_FILE = /^\.env/i;
 const BUILD_CONFIG = {
   out: /^(?:package\.json|tsconfig[\w.-]*\.json|next\.config\.[cm]?[jt]s)$/,
@@ -263,9 +266,14 @@ function inspectIgnored(dir, { plain = false } = {}) {
     if (plain) {
       const name = parts[parts.length - 1], stat = lstatSync(path.join(top, entry));
       if (stat.isFile() && ENV_FILE.test(name)) { lost.push(entry); continue; }
-      if (stat.isFile() && PLAIN_LEFTOVER_FILE.test(name)) continue;
+      if (stat.isFile() && (PLAIN_LEFTOVER_FILE.test(name) || entry === CI_STAMP)) continue;
+      if (entry === '.local' && stat.isDirectory()) {
+        const others = readdirSync(path.join(top, entry), { withFileTypes: true }).filter(e => !(e.isFile() && `.local/${e.name}` === CI_STAMP));
+        lost.push(...others.map(e => `.local/${e.name}`));
+        continue;
+      }
       // Only a folder git ignores as a whole. An env file or a repository inside it is still reported.
-      if (stat.isDirectory() && PLAIN_LEFTOVER_FOLDERS.has(name)) {
+      if (stat.isDirectory() && (PLAIN_LEFTOVER_FOLDERS.has(name) || PLAIN_LEFTOVER_PATH.test(entry))) {
         const todo = [entry];
         while (todo.length) {
           const rel = todo.pop(), full = path.join(top, rel);
