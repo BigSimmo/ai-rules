@@ -111,7 +111,7 @@ def main(argv=None, sleep=time.sleep, now=time.time):
         raise Stop(2, "request id: 8 hex characters")
     req = show(a.id)
     p = plan(req)
-    ask(p)
+    asked = False  # a yes already on record is used first, so a late reply never needs a second one
     end, why = now() + min(max(a.wait, 0), MAX_WAIT), "no signed reply from Josh in time"
     refused = set()
     while True:
@@ -126,6 +126,9 @@ def main(argv=None, sleep=time.sleep, now=time.time):
                 return {"ok": bool(res.get("ran")), "id": a.id, "approved": True, "result": res}
             refused.add(rec.get("id"))
             why = "the broker refused the record: " + text[-200:]
+        if not asked:
+            ask(p)
+            asked = True
         if now() >= end:
             raise Stop(1, why)
         sleep(5)

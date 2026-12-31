@@ -34,6 +34,10 @@ class PhoneAdmin(unittest.TestCase):
         r, ask, ap = self.go([req(), req(result={"ran": True})], [[], [{"id": "r1"}]], [(0, "ok")])
         self.assertTrue(r["ok"]); ask.assert_called_once(); ap.assert_called_once()
 
+    def test_a_yes_already_on_record_is_not_asked_for_again(self):
+        r, ask, ap = self.go([req(), req(result={"ran": True})], [[{"id": "r1"}]], [(0, "ok")])
+        self.assertTrue(r["ok"]); ask.assert_not_called(); ap.assert_called_once()
+
     def test_no_reply_approves_nothing(self):
         r, _, ap = self.go([req()], lambda p: [], [])
         self.assertEqual(r.code, 1); ap.assert_not_called()
