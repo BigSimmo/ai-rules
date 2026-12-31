@@ -799,10 +799,10 @@ KEPT_NAMES_RE = re.compile(r"librar|corpus|\brag\b|knowledge ?base|flowchart|gui
     r"|(?<!s)kill|fence|\bpii|defen[cd]|firewall|antivirus|watchdog|dead ?man|sandbox|notary")
 # With the names above, what needs his Reply on Telegram even when he types the words of a hard line (same rule as below).
 ALWAYS_REPLY_RE = re.compile(r"clinic|patient|filter|guard|\bstops?\b|estop|\bhalt|\bphi\b|mask|redact|medic|drug|prescri|insulin|lithium|\bdos(?:e|es|ing|age)\b")
-# On Telegram only these can go without Reply: a list of words to refuse always misses a name, and Josh's rule is "Any approval that
-# names a medicine, my clinical library or a safety system must always need Reply" (1 Jan 2027 01:24 AWST). The phone service holds
-# the same list (edge-platform notary/wrangler.jsonc). Never add a repository with clinical content, guards or shared rules.
-PLAIN_PR_RE = re.compile(r"(?:bigsimmo/)?(?:yarn|system-ledger|openclaw-pc-integrations)#[1-9][0-9]{0,5}", re.I | re.A)
+# The targets a plain Telegram yes may reach without Reply: none. Josh, 1 Jan 2027 01:43 AWST: "Leave yes without Reply switched off".
+# If he ever switches it on, list exact targets here, never words to refuse, which always miss a name; and never a repository with clinical
+# content, guards or shared rules: "Any approval that names a medicine, my clinical library or a safety system must always need Reply" (01:24).
+PLAIN_PR_RE = re.compile(r"(?!)")
 
 
 def _kept(pending: Pending) -> bool:
