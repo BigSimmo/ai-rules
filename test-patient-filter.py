@@ -411,6 +411,21 @@ def main() -> int:
 
 
 class StructuredPatientFilterTests(unittest.TestCase):
+    def test_name_and_medicare_apart_and_dose_kept(self):
+        mask, number = '[patient details removed]', '2950 12345 1'
+        cases = [
+            ({'name': 'Jane Citizen', 'medicareNumber': number}, {'name': mask, 'medicareNumber': mask}),
+            ({'name': 'Jane Citizen', 'medicareNumber': '2950.12345.1'}, {'name': mask, 'medicareNumber': mask}),
+            ({'name': 'Jane Citizen', 'note': f'Medicare {number}'}, {'name': mask, 'note': mask}),
+            ({'name': 'Jane Citizen', 'note': 'Medicare 2950.12345.1'}, {'name': mask, 'note': mask}),
+        ] + [
+            ({'name': 'Jane Citizen', 'note': f'Medicare {number} {dose}'}, {'name': mask, 'note': f'{mask} {dose}'})
+            for dose in ('mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '5 or 10 mg', '5-10 mg')
+        ]
+        for value, want in cases:
+            with self.subTest(value=value):
+                self.assertEqual(pf.redact_object_patient_data(value)['value'], want)
+
     def test_software_term_keeps_other_protected_pairs(self):
         term = "client-side rendering for id A1234567"
         protected_example = "patient: jane doe, A9182736 follow up plan"

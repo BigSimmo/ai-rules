@@ -1297,4 +1297,25 @@ check('a Medicare number in its own field is masked with the name it belongs to 
   assert.equal(redactObjectPatientData({ note: 'Medicare 2123 45670 1 only' }).blocked, true);
 });
 
+check('a name and a Medicare number in different fields are both masked, and a dose beside the number stays whole (31 Dec 2026 review)', () => {
+  const M = '[patient details removed]';
+  const N = '2950 12345 1';
+  for (const maskNotices of [false, true]) {
+    for (const [value, want] of [
+      [{ name: 'Jane Citizen', medicareNumber: N }, { name: M, medicareNumber: M }],
+      [{ name: 'Jane Citizen', medicareNumber: '2950.12345.1' }, { name: M, medicareNumber: M }],
+      [{ name: 'Jane Citizen', note: `Medicare ${N}` }, { name: M, note: M }],
+      [{ name: 'Jane Citizen', note: 'Medicare 2950.12345.1' }, { name: M, note: M }],
+      ...['mg daily', '5 mg daily', '500 mg daily', '2.5 mg daily', '12.5 mg daily', '1 1/2 tablets', '5 or 10 mg', '5-10 mg'].map(
+        (dose) => [{ name: 'Jane Citizen', note: `Medicare ${N} ${dose}` }, { name: M, note: `${M} ${dose}` }]),
+    ]) assert.deepEqual(redactObjectPatientData(value, { maskNotices }).value, want, JSON.stringify(value));
+  }
+  // The card position is still part of the number.
+  for (const n of [`${N}2`, `${N}/2`, `${N} 2`]) {
+    assert.deepEqual(redactObjectPatientData({ note: `Medicare ${n}, lithium 450 mg` }, { maskNotices: true }).value, { note: `${M}, lithium 450 mg` });
+  }
+  assert.equal(redactObjectPatientData({ note: `Medicare ${N} 2.5 mg` }, { maskNotices: true }).value.note, `${M} 2.5 mg`);
+  assert.equal(checkPatientData('Medicare rebate item 291 and 2.5 mg daily').blocked, false);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

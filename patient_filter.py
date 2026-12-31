@@ -208,11 +208,10 @@ _TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
 # Twin of MEDICARE_FIELD_KEY_RE and friends in patient-filter.mjs (30 Dec 2026 review).
 _MEDICARE_FIELD_KEY_RE = re.compile(r'medicare(?:[ _-]?(?:card|number|num|no|id))*', re.I)
 _MEDICARE_FIELD_NUMBER_RE = re.compile(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10}')
-_MEDICARE_TEXT_NUMBER_RE = re.compile(r'(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10})(?!\d)', re.I)
 
 
 def _mask_medicare_in_text(s: str, replacement: str) -> str:
-    return _MEDICARE_TEXT_NUMBER_RE.sub(lambda m: m.group(1) + replacement, s)
+    return _MEDICARE_TEXT_NUMBER_RE.sub(lambda _m: replacement, s)
 
 
 _MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))', re.I)
@@ -589,17 +588,39 @@ _CORE_BSB_RE = re.compile(r'\bBSB\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?\d{3}
 _CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|num(?:ber)?|#)\s*(?:[:#-]\s*)?\d(?:[ -]?\d){5,11}\b', re.I | _A)
 _CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
 _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
-_CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+_ID_WS = r'[ \t\r\n\u00a0\u2000-\u200a\u202f\u3000]'
+_ID_GAP = r'[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2015\u2212-]'
+_ID_SPACE = r'[ \t\u00a0\u2000-\u200a\u202f]'
+_ID_JOIN = _ID_GAP + '{1,3}'
+_ID_UNIT = (
+    r'(?:mg|mcg|micrograms?|milligrams?|grams?|\u00b5g|\u03bcg|\u039cg|ug|kg|ml|mls|mmol|umol|units?|iu|tabs?|tablets?|caps?|capsules?|puffs?|drops?|doses?|ampoules?|'
+    r'hrs?|hours?|hourly|mins?|minutes?|days?|weeks?|wks?|months?|mths?|years?|yrs?|yo|times|nocte|mane|nightly|daily|weekly|bd|tds|qid|prn)(?![A-Za-z])'
+)
+_ID_DOSE = (
+    r'(?:\d{1,5}(?:[.,]\d{1,3})?(?:' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}\d{1,5}(?:\.\d{1,3})?)?'
+    + _ID_WS + r'{0,2}(?:' + _ID_UNIT + r'|%)|\d{1,2}(?:[:.]\d{1,2})?' + _ID_WS + r'{0,2}(?:g|l|am|pm)(?![A-Za-z]))'
+)
+# Twin of MEDICARE_LAST in patient-filter.mjs: a figure that starts a dose is never taken as part of a Medicare number.
+_MEDICARE_NEXT_DOSE = r'(?:' + _ID_DOSE + r'|\d+[.,]\d|(?:\d{1,2}[ ])?\d/\d|\d+[ ]?(?:or|and|to)[ ]?' + _ID_DOSE + r')'
+_MEDICARE_LAST = r'(?:\d|[ /-](?!' + _MEDICARE_NEXT_DOSE + r')\d)?'
+
+
+def _medicare_re(pattern: str, flags: int) -> re.Pattern[str]:
+    return re.compile(pattern.replace('LAST', _MEDICARE_LAST), flags)
+
+
+_MEDICARE_TEXT_NUMBER_RE = _medicare_re(r'(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){9}LAST|\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8})(?!\d)', re.I)
+_CORE_MEDICARE_RE = _medicare_re(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 # only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
 # be the same kind, and both plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
 # when any item is such a number, so masking it leaves nothing behind.
 _CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = _medicare_re(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
 _CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
 _CORE_TFN_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_ITEM_RE = _medicare_re(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
@@ -1116,18 +1137,6 @@ _ID_LABEL_WORD_RE = re.compile(r'(?i)u?mrn|urn|dob')
 # sensitive-patterns.json miss some spellings of the number. This block adds those, and stops them before a dose typed
 # straight after. It only ever adds: what the two patterns take in is left exactly as it was. Mirrors patient-filter.mjs
 # (re.ASCII so \b and \d match the JS ones).
-_ID_WS = r'[ \t\r\n\u00a0\u2000-\u200a\u202f\u3000]'
-_ID_GAP = r'[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2015\u2212-]'
-_ID_SPACE = r'[ \t\u00a0\u2000-\u200a\u202f]'
-_ID_JOIN = _ID_GAP + '{1,3}'
-_ID_UNIT = (
-    r'(?:mg|mcg|micrograms?|milligrams?|grams?|\u00b5g|\u03bcg|\u039cg|ug|kg|ml|mls|mmol|umol|units?|iu|tabs?|tablets?|caps?|capsules?|puffs?|drops?|doses?|ampoules?|'
-    r'hrs?|hours?|hourly|mins?|minutes?|days?|weeks?|wks?|months?|mths?|years?|yrs?|yo|times|nocte|mane|nightly|daily|weekly|bd|tds|qid|prn)(?![A-Za-z])'
-)
-_ID_DOSE = (
-    r'(?:\d{1,5}(?:[.,]\d{1,3})?(?:' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}\d{1,5}(?:\.\d{1,3})?)?'
-    + _ID_WS + r'{0,2}(?:' + _ID_UNIT + r'|%)|\d{1,2}(?:[:.]\d{1,2})?' + _ID_WS + r'{0,2}(?:g|l|am|pm)(?![A-Za-z]))'
-)
 _ID_DOSE_RE = re.compile(_ID_DOSE, re.I | re.ASCII)
 _ID_RANGE_RE = re.compile(
     r'(\d+)(?:[.,]\d{1,3})?' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}(\d+)', re.I | re.ASCII
@@ -2212,11 +2221,10 @@ def _mask_object_fields(value: Any, tier: str, spec: dict[str, Any], replacement
     if across:
         def mask(s: str) -> str:
             if c['known_only']:
-                return _mask_medicare_in_text(_mask_identifiers(s, c, replacement), replacement)
+                return _mask_identifiers(_mask_medicare_in_text(s, replacement), c, replacement)
             # Numbers are looked for in the original text too: masking a name first can take the number's own letter with it.
-            return _mask_medicare_in_text(
-                _mask_identifiers(_mask_identifiers(s, c, replacement, _patient_spans(s, tier, spec)), c, replacement), replacement
-            )
+            s = _mask_medicare_in_text(s, replacement)
+            return _mask_identifiers(_mask_identifiers(s, c, replacement, _patient_spans(s, tier, spec)), c, replacement)
 
         # A field masked whole is judged on what it first held, not on what the first pass left of it. The known-only run
         # keeps the older judgement, so that it refuses exactly what was refused before.
@@ -2248,6 +2256,12 @@ def _keep_hidden(now: Any, earlier: Any, replacement: str, depth: int = 0) -> An
     return now
 
 
+def _medicare_and_name_apart(value: Any, **opts: Any) -> bool:
+    """True when a name and a Medicare number still sit together once every field that holds both by itself is set aside."""
+    rest = _map_strings(value, lambda s, _k: '' if MEDICARE_NAME_REASON in check_patient_data(s, **opts)['reasons'] else s)
+    return MEDICARE_NAME_REASON in check_object_patient_data(rest, **opts)['reasons']
+
+
 def redact_object_patient_data(
     value: Any,
     *,
@@ -2267,9 +2281,11 @@ def redact_object_patient_data(
     refusable = [r for r in first['reasons'] if r != CORE_REASONS['medicare']] if MEDICARE_NAME_REASON in first['reasons'] else first['reasons']
     if has_core_non_patient_reason(refusable):
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
+    # A name in one field and a Medicare number in another: hiding the number must not make the name look harmless.
+    apart = MEDICARE_NAME_REASON in first['reasons'] and _medicare_and_name_apart(value, tier=tier, spec=spec, switch_state=state)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     # Reading more spellings must never leave a field visible, or let a call through, that was masked or refused before.
-    earlier, blocked, across = _mask_object_fields(value, tier, {**resolved_spec, _KNOWN_ONLY: True}, replacement, state)
+    earlier, blocked, across = _mask_object_fields(value, tier, {**resolved_spec, _KNOWN_ONLY: True}, replacement, state, apart)
     if not blocked:
         out, blocked, _across = _mask_object_fields(value, tier, resolved_spec, replacement, state, across)
         out = _keep_hidden(out, earlier, replacement)
