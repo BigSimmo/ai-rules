@@ -360,9 +360,11 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         if not starts:
             continue
         end = body.find("-->", starts[-1].end())
-        when = c.get("updated_at") or c.get("created_at") or ""
+        raw_when = c.get("updated_at") or c.get("created_at") or ""
+        bad_when = bool(raw_when) and _comment_time(raw_when) is None
+        when = _time_sort_key(raw_when, fail_late=True)
         if latest is None or when >= latest[0]:
-            latest = (when, None if end < 0 else body[starts[-1].end():end])
+            latest = (when, None if end < 0 or bad_when else body[starts[-1].end():end])
     if latest is None or latest[1] is None:
         return False
     # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
@@ -1239,9 +1241,12 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
 
 
 def _edited(c: dict) -> bool:
-    """True when GitHub says the comment changed after it was posted (updated_at later than created_at)."""
-    made, changed = _comment_time(c.get("created_at")), _comment_time(c.get("updated_at"))
-    return bool(made and changed and changed > made)
+    """True when GitHub says the comment changed after it was posted, or its edit timestamp cannot be trusted."""
+    updated = c.get("updated_at")
+    if updated is None or updated == "":
+        return False
+    made, changed = _comment_time(c.get("created_at")), _comment_time(updated)
+    return made is None or changed is None or changed != made
 
 
 def _drop_approvals(body: str, keep=None) -> str:
@@ -1288,10 +1293,14 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
     for c in [*comments, *extra]:
         if _edited(c):
             c = {ROUND_BODY: c.get("body") or "", **c, "body": _drop_approvals(c.get("body") or "")}
-            when = c.get("updated_at") if is_any_hold(c["body"]) else c.get("created_at")
-        else:
+            hold = is_any_hold(c["body"])
             when = c.get("created_at")
-        entries.append((when or "", c))
+            if hold:  # the later of the two times: an edit time earlier than the post must not move a hold back
+                when = max(when, c.get("updated_at"), key=lambda t: _time_sort_key(t, fail_late=True))
+        else:
+            hold = is_any_hold(c.get("body") or "")
+            when = c.get("created_at")
+        entries.append((_time_sort_key(when, fail_late=hold), c))
     return [c for _when, c in sorted(entries, key=lambda e: e[0])]
 
 
@@ -1342,8 +1351,10 @@ def _paged(path: str, token: str, key: str | None = None) -> list:
         items = data.get(key, []) if key else data
         out.extend(items)
         if len(items) < 100:
-            break
-    return out
+            return out
+    if path.split("?", 1)[0].endswith("/files"):
+        return out
+    raise RuntimeError(f"pagination limit reached for {path}")
 
 
 _DECISION_LOG = None
@@ -1457,11 +1468,35 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
         return None
 
 
-def _comment_time(stamp: str | None):
-    try:
-        return datetime.datetime.fromisoformat((stamp or "").replace("Z", "+00:00"))
-    except ValueError:
+_UTC_MIN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+
+
+def _comment_time(stamp) -> datetime.datetime | None:
+    """Parse a timezone-aware ISO-8601 timestamp into UTC, else None."""
+    if not isinstance(stamp, str):
         return None
+    text = stamp.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            return None
+        return dt.astimezone(datetime.timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _time_sort_key(stamp, *, fail_late: bool = False) -> tuple[int, datetime.datetime, int]:
+    """Sort key comparing aware UTC instants, never raw ISO strings (handles offsets, fractions, bad stamps)."""
+    dt = _comment_time(stamp)
+    if dt is not None:
+        return (1, dt, 1 if fail_late else 0)
+    if fail_late and stamp is not None and stamp != "":
+        return (2, _UTC_MIN, 1)
+    return (0, _UTC_MIN, 0)
 
 
 def comment_decisions(pr: dict, files: list[str], comments: list[dict]) -> list[tuple]:

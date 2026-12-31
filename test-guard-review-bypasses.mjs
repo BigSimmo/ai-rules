@@ -1,6 +1,6 @@
 // Lane B: the independent reviewer's bypass inputs for PR 90 (22 Nov 2026) must all be stopped; plain reads still pass.
 //   node C:\Users\joshs\Backups\claude-work\agent-estate\lane-b\test-review-bypasses.mjs
-import { protectDecision, guardFileDecision } from 'file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
+import { protectDecision, guardFileDecision } from './protect-ward-flow.mjs';
 const G = 'C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
 // JOSA-999 I89: the guard-file gate cases below are the pre-19-Dec rule, kept as HARDSTOPS_STRICT=1 (the one-step undo).
 process.env.HARDSTOPS_STRICT = '1';

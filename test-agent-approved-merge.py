@@ -951,6 +951,57 @@ class TwoRounds(unittest.TestCase):
         self.assertEqual(state([], formal("COMMENTED", f"REVIEW: APPROVE {SHA}", sha="f" * 40)), "none")
         self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}", sha=None)), "none")
         self.assertEqual(state([], formal("APPROVED", f"REVIEW: APPROVE {SHA}")), "approved")
+        # Timezone offsets, fractional seconds, and malformed/non-string/naive/backward timestamps fail closed.
+        tz_ok = dict(OKC[0], created_at="2026-12-24T09:30:00+08:00")
+        tz_hold = dict(OKC[0], body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T02:00:00Z")
+        self.assertEqual(state([tz_ok, tz_hold]), "changes", "01:30Z (+08:00) must not jump past 02:00Z hold")
+        frac_hold = dict(OKC[0], body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T01:00:00.500Z")
+        frac_ok = dict(OKC[0], created_at="2026-12-24T01:00:00Z")
+        self.assertEqual(state([frac_hold, frac_ok]), "changes", "01:00:00.500Z hold beats 01:00:00Z approval")
+        same_tie_hold = dict(OKC[0], body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T01:00:00Z")
+        self.assertEqual(state([same_tie_hold, frac_ok]), "changes", "exact-second tie fails closed to hold")
+        same_instant = dict(early, updated_at="2026-12-24T01:00:00+00:00")
+        self.assertEqual(state([same_instant]), "approved", "equal instant in another offset is unedited")
+        benign_edit = dict(OKC[0], body="Looking into this PR", created_at="2026-12-24T01:00:00Z", updated_at="2026-12-24T04:00:00Z")
+        self.assertEqual(state([benign_edit, dict(early, created_at="2026-12-24T02:00:00Z")]), "approved", "benign edit causes no friction")
+        for bad in (
+            dict(early, updated_at="not-a-timestamp"),
+            dict(early, created_at=None, updated_at="2026-12-24T03:00:00Z"),
+            dict(early, created_at="2026-12-24T02:00:00Z", updated_at="2026-12-24T01:00:00Z"),
+            dict(early, created_at="2026-12-24T01:00:00", updated_at="2026-12-24T03:00:00Z"),
+            dict(early, updated_at=12345),
+        ):
+            self.assertEqual(state([bad]), "none", f"bad edit timestamp must not approve: {bad}")
+        self.assertEqual(state([dict(early, created_at="not-a-timestamp"), hold_later]), "changes")
+        self.assertEqual(state([dict(early, body=f"REVIEW: CHANGES {SHA}", updated_at="not-a-timestamp"), late]), "changes")
+        self.assertEqual(state([hold_later], formal("APPROVED", f"REVIEW: APPROVE {SHA}", at="not-a-timestamp")), "changes")
+        # A hold whose edit time is earlier than its post time keeps its place after an approval posted in between.
+        back_hold = dict(OKC[0], body=f"REVIEW: CHANGES {SHA}", created_at="2026-12-24T03:00:00Z", updated_at="2026-12-24T01:00:00Z")
+        mid_ok = dict(OKC[0], created_at="2026-12-24T02:00:00Z", updated_at="2026-12-24T02:00:00Z")
+        self.assertEqual(state([back_hold, mid_ok]), "changes", "a backward edit time must not move a hold before an approval")
+        self.assertEqual(state([dict(back_hold, created_at="not-a-timestamp"), mid_ok]), "changes", "unreadable post time keeps the hold last")
+
+    def test_codex_state_timestamps_compare_utc_and_fail_closed(self):
+        import json as _j
+        def bot(unresolved, when):
+            st = {"code_review": {"commit_sha": SHA, "has_any_findings": unresolved,
+                                  "has_unresolved_findings": unresolved, "status": "completed"},
+                  "security_review": {"commit_sha": None, "has_any_findings": None,
+                                      "has_unresolved_findings": None, "status": None}}
+            return {"body": f"<!-- codex-review-state:v1 {_j.dumps(st)} -->",
+                    "author_association": "NONE",
+                    "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"},
+                    "updated_at": when}
+        self.assertFalse(aam.codex_clean_for_head([bot(False, "2026-12-21T18:00:00+08:00"), bot(True, "2026-12-21T10:30:00Z")], SHA))
+        self.assertFalse(aam.codex_clean_for_head([bot(True, "2026-12-21T10:00:00.500Z"), bot(False, "2026-12-21T10:00:00Z")], SHA))
+        self.assertFalse(aam.codex_clean_for_head([bot(False, "2026-12-21T10:00:00Z"), bot(False, "not-a-timestamp")], SHA))
+
+    def test_paged_refuses_silent_truncation_except_files(self):
+        full = [{"id": i} for i in range(100)]
+        with mock.patch.object(aam, "_call", return_value=full):
+            with self.assertRaisesRegex(RuntimeError, "pagination limit reached"):
+                aam._paged("/repos/o/r/issues/1/comments", "tok")
+            self.assertEqual(len(aam._paged("/repos/o/r/pulls/1/files", "tok")), 3000)
 
     def test_a_dropped_approval_still_counts_as_a_review_round(self):
         """Dropping an edited or wrong-commit approval takes away the approval, never a round of the review cap.

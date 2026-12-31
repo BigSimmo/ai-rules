@@ -62,6 +62,77 @@ test('forced worktree remove and whole-folder removal are allowed only after a s
   assert.equal(decide(`rm -rf ${wt}`, dir), null);
 });
 
+test('worktree remove force abbreviations and repeated flags still need a save', () => {
+  const dir = fresh('remove-options');
+  const worktree = `${root}/worktree with spaces`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-options-branch', worktree);
+  const command = `git -C "${dir}" worktree remove`;
+  writeFileSync(`${worktree}/scratch.txt`, 'unsaved fixture');
+  assert.match(decide(`${command} --fo "${worktree}"`, dir), /SAVE FIRST/);
+  assert.match(decide(`${command} -ff "${worktree}"`, dir), /SAVE FIRST/);
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.equal(decide(`${command} --fo "${worktree}"`, dir), null);
+});
+
+test('plain worktree remove protects local-only ignored files', () => {
+  const dir = fresh('remove-ignored');
+  const worktree = `${root}/ignored worktree`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-ignored-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, 'local-only.txt\nnode_modules/\n');
+  git(worktree, 'add', '.gitignore');
+  git(worktree, 'commit', '-qm', 'ignored file fixture');
+  const command = `git -C "${dir}" worktree remove`;
+  assert.equal(decide(`${command} -- "${worktree}"`, dir), null);
+  mkdirSync(`${worktree}/node_modules`);
+  writeFileSync(`${worktree}/node_modules/module.js`, 'synthetic dependency');
+  assert.equal(decide(`${command} "${worktree}"`, dir), null);
+  writeFileSync(`${worktree}/local-only.txt`, 'ignored fixture');
+  assert.match(decide(`${command} -- "${worktree}"`, dir), /ignored/);
+});
+
+test('worktree remove resolves unique basenames and attached/global git options', () => {
+  const dir = fresh('remove-basename');
+  const worktree = `${root}/unique-wt-name`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'remove-basename-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n');
+  git(worktree, 'add', '.gitignore');
+  git(worktree, 'commit', '-qm', 'ignore env');
+  assert.equal(decide(`git -C "${dir}" worktree remove unique-wt-name`, dir), null, 'clean unique basename remains allowed');
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(decide(`git -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git -C"${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git -cfoo=bar -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git --exec-path=/usr/lib/git-core -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  assert.match(decide(`git --config-env=test.val=HOME -C "${dir}" worktree remove unique-wt-name`, dir), /ignored/);
+  const forced = decide(`git -C "${dir}" worktree remove --force unique-wt-name`, dir);
+  assert.match(forced, /SAVE FIRST/);
+  assert.ok(forced.includes(saveCommand(worktree)), 'SAVE FIRST names the resolved worktree path');
+  assert.equal(decide(`git -C"${dir}" worktree remove --force unique-wt-name`, dir), forced);
+  rmSync(`${worktree}/.env`);
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.equal(decide(`git -C "${dir}" worktree remove --force unique-wt-name`, dir), null);
+});
+
+test('plain worktree remove still guards unique detached HEAD when autosave is off or strict mode is on', () => {
+  const dir = fresh('remove-detached-strict');
+  const wt = `${root}/dw-strict-wt`;
+  git(dir, 'worktree', 'add', '-q', '--detach', wt);
+  const wtBranch = `${root}/dw-strict-branch`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'kept-branch', wtBranch);
+  writeFileSync(`${wt}/u.txt`, 'u'); git(wt, 'add', 'u.txt'); git(wt, 'commit', '-qm', 'unique detached');
+  for (const key of ['HARDSTOPS_NO_AUTOSAVE', 'HARDSTOPS_STRICT']) {
+    process.env[key] = '1';
+    try {
+      const blocked = decide(`git -C "${dir}" worktree remove "${wt}"`, dir);
+      assert.match(blocked, /BLOCKED/);
+      assert.doesNotMatch(blocked, /SAVE FIRST/);
+      assert.equal(decide(`git -C "${dir}" worktree remove "${wtBranch}"`, dir), null, `clean branch worktree stays allowed under ${key}`);
+    } finally {
+      delete process.env[key];
+    }
+  }
+});
+
 test('a checkout holding a nested repository stays blocked after a save (Codex, PR 721)', () => {
   const dir = fresh('n1'); const wt = `${root}/n1-wt`;
   git(dir, 'worktree', 'add', '-q', '-b', 'n-branch', wt);
@@ -105,6 +176,197 @@ test('off switch: HARDSTOPS_NO_AUTOSAVE=1 ignores saves and blocks as before', (
 test('a failed save keeps the block (not a repo)', () => {
   const plain = `${root}/plain`; mkdirSync(plain);
   assert.equal(saveCheckout(plain).ok, false);
+});
+
+// Independent review of PR 918 (27 Dec 2026): strict mode lost the plain-text block on forced worktree removal, so
+// wrapped forms the parser cannot see through passed; and plain removals inside protected roots were wrongly refused.
+const decideTool = payload => protectDecision(JSON.stringify(payload));
+const withEnv = (key, fn) => {
+  const before = process.env[key];
+  process.env[key] = '1';
+  try { return fn(); } finally { if (before === undefined) delete process.env[key]; else process.env[key] = before; }
+};
+
+test('strict mode blocks forced worktree removal however it is wrapped (PR 918 review)', () => {
+  const wrapped = [
+    { tool_name: 'Bash', tool_input: { command: 'echo /tmp/wtX | xargs git worktree remove --force' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'find /tmp -maxdepth 0 -exec git worktree remove --force {} \\;' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'eval "git worktree remove --force /tmp/wtX"' }, cwd: '/tmp' },
+    { tool_name: 'mcp__git__git_command', tool_input: { args: 'git worktree remove --force /tmp/wtX' } },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove --fo /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove -qf /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/wtX --force' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe worktree remove --force /tmp/wtX' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe -C /tmp worktree remove --fo /tmp/wtX' }, cwd: '/tmp' },
+  ];
+  for (const key of ['HARDSTOPS_STRICT', 'HARDSTOPS_NO_AUTOSAVE']) {
+    withEnv(key, () => {
+      for (const payload of wrapped) {
+        assert.match(String(decideTool(payload)), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(payload.tool_input)}`);
+      }
+      // A plain removal and a path that only contains "-f" inside a word stay allowed.
+      assert.equal(decideTool({ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/agent-fix' }, cwd: '/tmp' }), null);
+    });
+  }
+});
+
+test('plain worktree removal inside a protected root is allowed again, with its checks kept (PR 918 review)', () => {
+  const allowed = [
+    { tool_name: 'Bash', tool_input: { command: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git -C D:/Ward-Flow worktree remove D:/wf-wt/pr-5' }, cwd: '/tmp' },
+    { tool_name: 'Bash', tool_input: { command: 'git.exe -C D:/Ward-Flow worktree remove D:/wf-wt/pr-5' }, cwd: '/tmp' },
+    { tool_name: 'exec_command', tool_input: { cmd: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1', workdir: 'D:/Ward-Flow' } },
+    { tool_name: 'mcp__git__git_command', tool_input: { args: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1' } },
+  ];
+  const blocked = [
+    // Forced removal and other deletes in the same command keep the protected-root block.
+    [{ tool_name: 'Bash', tool_input: { command: 'git -C D:/Ward-Flow worktree remove --force D:/wf-wt/pr-5' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove D:/Ward-Flow/.claude/worktrees/agent-1 && rm -rf D:/Backups/y' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/x $(rm -rf D:/Backups/y)' }, cwd: '/tmp' }, /BLOCKED/],
+    [{ tool_name: 'Bash', tool_input: { command: 'git worktree remove /tmp/x `rm -rf D:/Backups/y`' }, cwd: '/tmp' }, /BLOCKED/],
+  ];
+  for (const mode of [null, 'HARDSTOPS_STRICT']) {
+    const run = () => {
+      for (const payload of allowed) assert.equal(decideTool(payload), null, `${mode ?? 'autosave'}: ${JSON.stringify(payload.tool_input)}`);
+      for (const [payload, re] of blocked) assert.match(String(decideTool(payload)), re, `${mode ?? 'autosave'}: ${JSON.stringify(payload.tool_input)}`);
+    };
+    if (mode) withEnv(mode, run); else run();
+  }
+  // The parser's ignored-file check still runs when the tool's own folder is a protected root.
+  const dir = fresh('remove-protected-cwd');
+  const worktree = `${root}/protected-cwd-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'protected-cwd-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore env');
+  const codex = { tool_name: 'exec_command', tool_input: { cmd: `git -C "${dir}" worktree remove "${worktree}"`, workdir: 'D:/Ward-Flow' } };
+  assert.equal(decideTool(codex), null);
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(String(decideTool(codex)), /ignored/);
+});
+
+test('plain worktree removal treats an ignored tsbuildinfo as rebuildable (PR 918 review)', () => {
+  const dir = fresh('remove-tsbuildinfo');
+  const worktree = `${root}/tsbuildinfo-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'tsbuildinfo-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, '*.tsbuildinfo\nnotes.txt\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore build info');
+  mkdirSync(`${worktree}/packages/app`, { recursive: true });
+  writeFileSync(`${worktree}/packages/app/index.ts`, 'export {};\n'); git(worktree, 'add', 'packages'); git(worktree, 'commit', '-qm', 'app');
+  writeFileSync(`${worktree}/tsconfig.tsbuildinfo`, '{"program":{}}');
+  writeFileSync(`${worktree}/packages/app/tsconfig.tsbuildinfo`, '{"program":{}}');
+  const command = `git -C "${dir}" worktree remove "${worktree}"`;
+  assert.equal(decide(command, dir), null);
+  writeFileSync(`${worktree}/notes.txt`, 'local only');
+  assert.match(decide(command, dir), /ignored/, 'other ignored files still block');
+});
+
+test('plain worktree removal resolves unique basenames under --git-dir (PR 918 audit)', () => {
+  const dir = fresh('remove-git-dir');
+  const other = `${root}/other-git-dir-cwd`;
+  const worktree = `${root}/nested-git-dir/wt-secret`;
+  const cleanWt = `${root}/nested-git-dir/wt-clean`;
+  mkdirSync(other, { recursive: true });
+  git(dir, 'worktree', 'add', '-q', '-b', 'git-dir-dirty', worktree);
+  git(dir, 'worktree', 'add', '-q', '-b', 'git-dir-clean', cleanWt);
+  writeFileSync(`${worktree}/.gitignore`, '.env\n'); git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore env');
+  writeFileSync(`${worktree}/.env`, 'LOCAL_ONLY=1\n');
+  assert.match(decide(`git --git-dir="${dir}/.git" worktree remove wt-secret`, other), /ignored/);
+  assert.match(decide(`git --git-dir "${dir}/.git" worktree remove wt-secret`, other), /ignored/);
+  assert.equal(decide(`git --git-dir="${dir}/.git" worktree remove wt-clean`, other), null);
+});
+
+test('line-continuation forced worktree removals stay blocked in strict and autosave modes (PR 918 audit)', () => {
+  const dir = fresh('remove-line-cont');
+  const worktree = `${root}/line-cont-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'line-cont-branch', worktree);
+  const bashCases = [
+    `git worktree remove \\\n--force "${worktree}"`,
+    `git worktree remove \\\r\n--force "${worktree}"`,
+    `git worktree remove \\\n-f "${worktree}"`,
+    `git worktree remove "${worktree}" \\\n--force`,
+    `git worktree \\\nremove --force "${worktree}"`,
+    `git -C "${dir}" worktree remove \\\n--force "${worktree}"`,
+  ];
+  const pwshCases = [
+    `git worktree remove \`\n--force "${worktree}"`,
+  ];
+  for (const key of ['HARDSTOPS_STRICT', 'HARDSTOPS_NO_AUTOSAVE']) {
+    withEnv(key, () => {
+      for (const cmd of bashCases) {
+        assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(cmd)}`);
+      }
+      for (const cmd of pwshCases) {
+        assert.match(String(decideTool({ tool_name: 'PowerShell', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `${key}: ${JSON.stringify(cmd)}`);
+      }
+    });
+  }
+  for (const cmd of bashCases) {
+    assert.match(String(decideTool({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, `autosave: ${JSON.stringify(cmd)}`);
+  }
+  assert.match(String(decideTool({ tool_name: 'PowerShell', tool_input: { command: pwshCases[0] }, cwd: dir })), /BLOCKED: this command deletes or moves a whole git worktree/, 'autosave pwsh');
+  // Plain removal split across lines stays allowed when clean.
+  assert.equal(decideTool({ tool_name: 'Bash', tool_input: { command: `git -C "${dir}" worktree remove \\\n"${worktree}"` }, cwd: dir }), null);
+});
+
+test('a redirection or comment does not hide the worktree being removed (PR 918 review, 29 Dec 2026)', () => {
+  const dir = fresh('remove-redirect');
+  const ignored = `${root}/redirect-ignored`, detached = `${root}/redirect-detached`, clean = `${root}/redirect-clean`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'redirect-ignored', ignored);
+  writeFileSync(`${ignored}/.gitignore`, '.env\n'); git(ignored, 'add', '.gitignore'); git(ignored, 'commit', '-qm', 'ignore env');
+  writeFileSync(`${ignored}/.env`, 'LOCAL_ONLY=1\n');
+  git(dir, 'worktree', 'add', '-q', '--detach', detached);
+  writeFileSync(`${detached}/u.txt`, 'u'); git(detached, 'add', 'u.txt'); git(detached, 'commit', '-qm', 'unique detached');
+  git(dir, 'worktree', 'add', '-q', '-b', 'redirect-clean', clean);
+  const tails = [' 2>/dev/null', ' 2>&1', ' > /dev/null 2>&1', ' >/dev/null', '>/dev/null', ' 2> /dev/null', ' 2>&1 | tail -3', ' # tidy up'];
+  const run = (tool_name, command) => decideTool({ tool_name, tool_input: { command }, cwd: dir });
+  for (const tail of tails) {
+    assert.match(String(run('Bash', `git worktree remove "${ignored}"${tail}`)), /ignored/, tail);
+    assert.match(String(run('Bash', `git worktree remove "${detached}"${tail}`)), /SAVE FIRST/, tail);
+    assert.equal(run('Bash', `git worktree remove "${clean}"${tail}`), null, tail);
+    assert.match(String(run('Bash', `git worktree remove --force "${clean}"${tail}`)), /SAVE FIRST/, tail);
+  }
+  assert.match(String(run('PowerShell', `git worktree remove "${ignored}" 2>$null`)), /ignored/);
+  assert.match(String(run('PowerShell', `git worktree remove "${ignored}" *> $null`)), /ignored/);
+  assert.equal(saveCheckout(clean).ok, true);
+  assert.equal(run('Bash', `git worktree remove --force "${clean}" 2>&1`), null, 'a saved worktree passes with a redirection too');
+});
+
+test('git.exe worktree prune stays allowed and a long flag is read quickly (PR 918 review, 29 Dec 2026)', () => {
+  for (const git_ of ['git', 'git.exe']) {
+    assert.equal(decideTool({ tool_name: 'exec_command', tool_input: { cmd: `${git_} worktree prune`, workdir: 'D:/Ward-Flow' } }), null, git_);
+  }
+  const started = performance.now();
+  decideTool({ tool_name: 'Bash', tool_input: { command: `git worktree remove -${'f'.repeat(50_000)}!` }, cwd: root });
+  assert.ok(performance.now() - started < 3000, 'long flag took too long');
+});
+
+test('plain worktree removal lets tool leftovers go, names what blocks it, and keeps env and unknown files', () => {
+  const dir = fresh('remove-leftovers');
+  const worktree = `${root}/leftovers-wt`;
+  git(dir, 'worktree', 'add', '-q', '-b', 'leftovers-branch', worktree);
+  writeFileSync(`${worktree}/.gitignore`, 'next-env.d.ts\n.eslintcache\n.DS_Store\n*.log\ntest-results/\nplaywright-report/\ncoverage/\n.env*\nnotes.txt\nprivate/\n');
+  git(worktree, 'add', '.gitignore'); git(worktree, 'commit', '-qm', 'ignore leftovers');
+  const put = (rel, body = 'x') => { mkdirSync(path.dirname(`${worktree}/${rel}`), { recursive: true }); writeFileSync(`${worktree}/${rel}`, body); };
+  put('apps/web/page.ts'); git(worktree, 'add', 'apps'); git(worktree, 'commit', '-qm', 'app');
+  const command = `git -C "${dir}" worktree remove "${worktree}"`;
+  for (const rel of ['next-env.d.ts', '.eslintcache', '.DS_Store', 'dev-server.log', 'apps/web/next-env.d.ts', 'test-results/a/error-context.md', 'playwright-report/data/trace.zip', 'coverage/index.html']) {
+    put(rel);
+    assert.equal(decide(command, dir), null, rel);
+  }
+  for (const rel of ['.env', '.env.local', '.env.log', 'notes.txt', 'private/coverage/a.md', 'test-results/.env', 'coverage/deep/.env.local']) {
+    put(rel);
+    const reason = String(decide(command, dir));
+    assert.match(reason, /ignored/, rel);
+    assert.ok(reason.includes(rel.startsWith('private/') ? 'private' : rel), `names ${rel}: ${reason}`);
+    assert.ok(!reason.includes('next-env.d.ts'), 'does not name files that are fine to lose');
+    rmSync(`${worktree}/${rel.startsWith('private/') ? 'private' : rel}`, { recursive: true });
+  }
+  assert.equal(decide(command, dir), null, 'allowed again once the named files are gone');
+  mkdirSync(`${worktree}/test-results/clone`); git(`${worktree}/test-results/clone`, 'init', '-q');
+  assert.match(String(decide(command, dir)), /test-results\/clone \(a git repository\)/);
+  rmSync(`${worktree}/test-results/clone`, { recursive: true });
+  // Plain removal only: a forced or whole-folder removal is judged as before, even with a fresh save.
+  assert.equal(saveCheckout(worktree).ok, true);
+  assert.match(String(decide(`git -C "${dir}" worktree remove --force "${worktree}"`, dir)), /BLOCKED/);
+  assert.match(String(decide(`rm -rf "${worktree}"`, dir)), /BLOCKED/);
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));

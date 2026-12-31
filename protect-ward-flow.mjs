@@ -25,7 +25,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { findPermanentWipe, mayNeedContext } from './command-context.mjs';
 import { deleteAliasHelper, diskWipeReason, onlyNamesAWipe, PERMANENT_STEM, permanentDeleteCommandReason, permanentDeleteToolReason, splitHeredocs, unscannedDeleteReason } from './permanent-delete-guard.mjs';
-import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeRemovalSaved } from './save-before-delete.mjs';
+import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeIgnoredContentAtRisk, worktreeRemovalSaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
@@ -43,7 +43,7 @@ const LEAD = String.raw`(^|[;&|\s"'(])`;
 const DESTRUCTIVE = new RegExp([
   String.raw`${LEAD}(rm|rmdir|rd|ri|shred|unlink|del|erase|move|ren|rni|mi)(\s|$)`,
   'Remove-Item', 'Move-Item', 'Rename-Item', 'rm -rf', 'rm -fr',
-  String.raw`git\s+worktree\s+(remove|prune|move)`,
+  String.raw`git(?:\.exe)?\s+worktree\s+(remove|prune|move)`,
   // Flag forms stay inside one command: `[^;&|\s]` stops a match at the next ; & or |.
   String.raw`git\s+branch\s+([^;&|\s]+\s+)*(-[a-zA-Z]*[dD][a-zA-Z]*|--delete)(\s|$)`,
   String.raw`git\s+clean`, String.raw`git\s+reset\s+--hard`, String.raw`git\s+checkout\s+--`, String.raw`git\s+checkout\s+(?:\S+\s+)*(?:\.|:/)(\s|$)`,
@@ -65,7 +65,7 @@ const DESTRUCTIVE = new RegExp([
   String.raw`(?:\b|\.)promises\s*\[\s*['"](?:rm|rmdir|unlink|rename)['"]\s*\]\s*\(`,
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
-const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
+const GIT_OPTIONS = /git(\.exe)?(\s+(?:(?:-C|-c)\s*|--(?:git-dir|work-tree|namespace|config-env|exec-path)(?:\s+|=))("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
 // Protected roots: anything in them, wherever a command NAMES them (or the tool's own working folder
 // is inside them). 17 Nov 2026: the Ward-name, wardquestions, nostalgic-vaughan, pr-2390-fix and
 // outstanding-issues entries were dropped. Those paths and branches still exist, but they are git
@@ -90,10 +90,20 @@ const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$
 // home, a POSIX /home/<user> or /Users/<user> home and /root, so a Linux or WSL run cannot read them as unrelated paths.
 const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/[^/]+|/root)`;
 const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
-// 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
-// the branch keeps its commits). Forced removal and moves stay blocked.
-const WORKTREE_GIT_MOVE = /git\s+worktree\s+move/i;
-const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
+const WORKTREE_GIT_MOVE = /git(?:\.exe)?\s+worktree\s+move/i;
+// A forcing flag on `git worktree remove`: --force and git's accepted abbreviations (--f, --fo, --for, --forc),
+// or a short-flag cluster holding f (-f, -ff, -qf). It must start a word, so a path such as D:/wf-wt/pr-5 is not one.
+// The letters before the first f exclude f, so a very long run of f is read once, not once per letter.
+const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)?|-[A-EG-Za-eg-z]*f[A-Za-z]*)(?=$|[\s"'\\;&|)])`;
+// Strict mode (HARDSTOPS_STRICT=1 / HARDSTOPS_NO_AUTOSAVE=1) blocks a worktree move and a forced removal from the plain
+// text, wherever it sits (xargs, find -exec, eval, a non-shell tool's arguments), because the command parser that
+// decides forced removals in autosave mode does not see through every wrapper (independent review of PR 918).
+// So in the default (autosave) mode a removal wrapped in xargs, eval or find -exec is NOT caught.
+const WORKTREE_GIT = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+(?:move|remove(?=[^;&|\n]*${WORKTREE_FORCE_FLAG}))`, 'i');
+// A plain (unforced) removal. Git refuses a dirty worktree, so on its own it is not a protected-root delete: the
+// protected-root checks skip it (as on main) and the parser still checks ignored files, nested repos and a detached HEAD.
+// The scrub stops at a command substitution ($( ), backticks, <( ), >( )), so a delete hidden in one is still checked.
+const PLAIN_WORKTREE_REMOVE = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+remove(?![^;&|\n]*${WORKTREE_FORCE_FLAG})(?:[^;&|\n\`$<>]|\$(?!\()|[<>](?!\())*`, 'gi');
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
 // page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
@@ -126,7 +136,7 @@ function stripProse(text, shell) {
   return text;
 }
 // Reversible, version-controlled changes that read like deletions.
-const REVERSIBLE = [[/git\s+worktree\s+(remove|prune)(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
+const REVERSIBLE = [[/git(?:\.exe)?\s+worktree\s+prune(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
 // syntax error there, which made the advertised override unusable from the PowerShell tool.
 const OVERRIDE = /^\s*(CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/;
@@ -402,6 +412,10 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '`' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n'))) {
+        i += out[i + 1] === '\r' ? 2 : 1;
+        continue;
+      }
       if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
         continue;
       }
@@ -430,6 +444,10 @@ export function deobfuscateShell(text, shell = 'bash') {
       }
       if (c === "'" && !quote) { quote = "'"; res += c; continue; }
       if (!quote && /[\s;&|()<>]/.test(c)) tokStart = i + 1;
+      if (c === '\\' && (out[i + 1] === '\n' || (out[i + 1] === '\r' && out[i + 2] === '\n')) && !isWinPathTok(i)) {
+        i += out[i + 1] === '\r' ? 2 : 1;
+        continue;
+      }
       if (!quote && c === '\\' && i + 1 < out.length && /[A-Za-z0-9_.\-/ ]/.test(out[i + 1]) && !isWinPathTok(i)) {
         continue;
       }
@@ -1381,34 +1399,30 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
-    // Plain `git worktree remove` is scrubbed as reversible above (git refuses a dirty worktree), but a clean DETACHED
-    // worktree can still be the only reference to unpushed commits (Codex review of PR 721): check it here.
-    if (!structured && autosaveEnabled()) {
-      for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
-        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
-        const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
-        const dir = cDir ? absolutePath(cDir, base) : base;
-        const words = m[2].trim().split(/\s+/).filter(w => w && !w.startsWith('-'));
-        const target = words.length ? absolutePath(words[words.length - 1].replace(/^["']|["']$/g, ''), dir) : null;
-        if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
-      }
-    }
-    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
+    const destructiveIn = text => anyLine(text, DESTRUCTIVE) || (structured && anyLine(text, STRUCTURED_DESTRUCTIVE)) || (INLINE_INPUT_READ.test(text) && INLINE_RECURSIVE_DELETE.test(text));
+    if (!destructiveIn(scan)) return null;
 
-    // G4: `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and the no-autosave mode keep the plain block.
+    // G4: in autosave mode `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and
+    // strict mode keep the plain-text block.
     if (anyLine(gitNormalised, autosaveEnabled() ? WORKTREE_GIT_MOVE : WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // Nothing destructive but plain worktree removals: a non-shell tool is allowed as on main (the parser cannot read it);
+    // a command line skips the protected-root checks and goes to the parser's ignored-file and detached-HEAD checks.
+    const onlyPlainWorktreeRemoval = !destructiveIn(perLine(scan, line => line.replace(PLAIN_WORKTREE_REMOVE, 'git WORKTREE-SAFE')));
+    if (onlyPlainWorktreeRemoval && structured) return null;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
     // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
     // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
     // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
-    if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    if (structured || archiveSource !== null) {
-      const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
-      if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    } else if (namedProtectedDecision(scanForStructure, shell, base)) {
-      return PROTECTED_REASON + OVERRIDE_NOTE;
+    if (!onlyPlainWorktreeRemoval) {
+      if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      if (structured || archiveSource !== null) {
+        const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
+        if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      } else if (namedProtectedDecision(scanForStructure, shell, base)) {
+        return PROTECTED_REASON + OVERRIDE_NOTE;
+      }
     }
     // Relative paths resolve against the tool's folder, else the session folder.
     if (structured) {
@@ -2620,34 +2634,72 @@ function remoteBranchSaved(dir, remote, name) {
   return !!sha && commitsSaved(dir, [sha]);
 }
 
+function resolveWorktreeTarget(spec, dir, gitArgs = []) {
+  const candidate = absolutePath(spec, dir);
+  if (!candidate || existsSync(candidate) || !dir || !spec) return candidate;
+  const normSpec = String(spec).replaceAll('\\', '/').replace(/\/+$/, '');
+  if (!normSpec || /^[A-Za-z]:$|^\/?$/.test(normSpec)) return candidate;
+  const list = gitRead(dir, [...gitArgs, 'worktree', 'list', '--porcelain']);
+  if (!list) return candidate;
+  const fold = process.platform === 'win32' ? s => s.toLowerCase() : s => s;
+  const needle = fold(normSpec);
+  const matches = list.split(/\r?\n/)
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice(9).replaceAll('\\', '/').replace(/\/+$/, ''))
+    .filter(wt => fold(wt) === needle || fold(wt).endsWith('/' + needle));
+  return matches.length === 1 ? matches[0] : candidate;
+}
+
+// The words git itself receives. A redirection (`2>/dev/null`, `> out.txt`, `2>$null`, `path>file`) or a trailing comment
+// is not an operand; counting one as a second path left the real worktree unchecked.
+function withoutRedirections(args) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    if (args[k].startsWith('#')) break;
+    const at = args[k].search(/[<>]/);
+    if (at < 0) { out.push(args[k]); continue; }
+    const before = args[k].slice(0, at);
+    if (before && !/^(?:\d+|\*)$/.test(before)) out.push(before);
+    if (/^[<>]+$/.test(args[k].slice(at))) k++; // the file name is the next word
+  }
+  return out;
+}
+
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
 function gitDecision(args, cwd, envRepo = false) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
   // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
-  let i = 0, dir = cwd;
+  let i = 0, dir = cwd, gitDirRaw = null;
   gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
     if (a.startsWith('-C') && a.length > 2) { dir = absolutePath(a.slice(2), dir); i++; continue; }
-    if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
+    if (a === '--git-dir') { gitDirRaw = args[i + 1] ?? ''; i += 2; continue; }
+    if (a.startsWith('--git-dir=')) { gitDirRaw = a.slice(10); i++; continue; }
+    if (['-c', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
     i++;
   }
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    if (rest[0] === 'move') return WORKTREE_REASON;
-    if (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f')))) {
-      // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+    const words = withoutRedirections(rest);
+    if (words[0] === 'move') return WORKTREE_REASON;
+    if (words[0] !== 'remove') return null;
+    const endOfOptions = words.indexOf('--');
+    const options = endOfOptions < 0 ? words.slice(1) : words.slice(1, endOfOptions);
+    const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : words.slice(endOfOptions + 1));
+    const gitDirArgs = gitDirRaw ? ['--git-dir', absolutePath(gitDirRaw, dir) ?? gitDirRaw] : [];
+    const target = paths.length === 1 ? resolveWorktreeTarget(paths[0], dir, gitDirArgs) : null;
+    const forced = options.some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
+    if (forced) {
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
     }
-    if (rest[0] === 'remove') {
-      // Git refuses a dirty worktree, but a clean DETACHED one can still be the only reference to unpushed commits
-      // (Codex review of PR 721). Its HEAD must be on a branch or remote, or in a fresh save.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
-      if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
-    }
+    if (!target || !existsSync(target)) return null;
+    // Git refuses dirty working copies but can discard ignored files and a detached HEAD.
+    const atRisk = worktreeIgnoredContentAtRisk(target);
+    if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}`;
+    if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
     return null;
   }
   if (sub === 'branch') {

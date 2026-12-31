@@ -205,6 +205,13 @@ export function workingCopySaved(dir, markers = null) {
 // every file in it looks like build output. Anything else ignored (.env, local notes, data) is not in a save, so removing
 // the whole folder stays blocked while it exists.
 const ALWAYS_REBUILT = new Set(['node_modules', '.next', '.turbo', '.cache', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', 'venv', '.tox', '.gradle']);
+// Single ignored files that a build rewrites by name.
+const REBUILT_FILE = /^[^/]+\.tsbuildinfo$/;
+// Plain `git worktree remove` only: leftovers a build, lint or test run writes again. A forced or whole-folder removal
+// still needs these cleared, because the save it relies on does not hold them.
+const PLAIN_LEFTOVER_FILE = /^(?:next-env\.d\.ts|\.eslintcache|\.DS_Store|.+\.log)$/;
+const PLAIN_LEFTOVER_FOLDERS = new Set(['test-results', 'playwright-report', 'coverage']);
+const ENV_FILE = /^\.env/i;
 const BUILD_CONFIG = {
   out: /^(?:package\.json|tsconfig[\w.-]*\.json|next\.config\.[cm]?[jt]s)$/,
   dist: /^(?:package\.json|tsconfig[\w.-]*\.json|(?:vite|webpack|rollup)\.config\.[cm]?[jt]s|pyproject\.toml|setup\.py)$/,
@@ -243,8 +250,9 @@ const PACKAGE_DEPTH = 5;
 const TOO_MANY = 'The ignored folders here hold too many files to search them all, so nothing can be proven saved. Move or delete the large rebuildable ones first.';
 
 /** What the ignored files would lose beyond the save: `lost` are ignored files or folders a rebuild would not bring back,
- *  `repos` are git repositories inside the rebuildable ones. null when git cannot list them; throws TOO_MANY. */
-function inspectIgnored(dir) {
+ *  `repos` are git repositories inside the rebuildable ones. null when git cannot list them; throws TOO_MANY.
+ *  `plain`: judge for a plain `git worktree remove`, which also lets test, lint and log leftovers go. */
+function inspectIgnored(dir, { plain = false } = {}) {
   const ignored = ignoredFiles(dir);
   if (ignored === null) return null;
   const top = git(dir, ['rev-parse', '--show-toplevel']) ?? dir;
@@ -252,7 +260,30 @@ function inspectIgnored(dir) {
   let steps = 0;
   for (const entry of ignored) {
     const parts = entry.split('/');
+    if (plain) {
+      const name = parts[parts.length - 1], stat = lstatSync(path.join(top, entry));
+      if (stat.isFile() && ENV_FILE.test(name)) { lost.push(entry); continue; }
+      if (stat.isFile() && PLAIN_LEFTOVER_FILE.test(name)) continue;
+      // Only a folder git ignores as a whole. An env file or a repository inside it is still reported.
+      if (stat.isDirectory() && PLAIN_LEFTOVER_FOLDERS.has(name)) {
+        const todo = [entry];
+        while (todo.length) {
+          const rel = todo.pop(), full = path.join(top, rel);
+          if (existsSync(path.join(full, '.git'))) { repos.push(rel); continue; }
+          const entries = readdirSync(full, { withFileTypes: true });
+          steps += entries.length + 1;
+          if (steps > walkLimit() || Date.now() > deadline) throw new Error(TOO_MANY);
+          for (const e of entries) {
+            if (e.isDirectory()) todo.push(`${rel}/${e.name}`);
+            else if (ENV_FILE.test(e.name)) lost.push(`${rel}/${e.name}`);
+          }
+        }
+        continue;
+      }
+    }
     const at = parts.findIndex(p => ALWAYS_REBUILT.has(p) || Object.hasOwn(BUILD_CONFIG, p));
+    // TypeScript's incremental-build cache (tsconfig.tsbuildinfo) is rebuilt by the next tsc run, like .next or .turbo.
+    if (at < 0 && REBUILT_FILE.test(parts[parts.length - 1]) && lstatSync(path.join(top, entry)).isFile()) continue;
     if (at < 0) { lost.push(entry); continue; }
     const kind = ALWAYS_REBUILT.has(parts[at]) ? null : parts[at];
     let bad = false, code = false, files = 0;
@@ -282,6 +313,19 @@ function inspectIgnored(dir) {
     if (kind && files && (bad || !code || !config())) lost.push(entry);
   }
   return { lost, repos };
+}
+
+/** What a plain `git worktree remove` would lose without git saying so, as a sentence naming the paths; null when nothing. */
+export function worktreeIgnoredContentAtRisk(dir) {
+  try {
+    const scan = withinBudget(() => inspectIgnored(dir, { plain: true }));
+    if (!scan) return UNREADABLE;
+    const names = [...new Set([...scan.lost, ...scan.repos.map(rel => `${rel} (a git repository)`)])];
+    // eslint-disable-next-line no-control-regex
+    return names.length ? `Move these out first: ${few(names.map(n => n.replace(/[\x00-\x1f\x7f]/g, '?')))}.` : null;
+  } catch (e) {
+    return e.message === TOO_MANY ? TOO_MANY : UNREADABLE;
+  }
 }
 
 /** Nested git repositories (populated submodules or embedded repos) inside the checkout, with those found in rebuildable
