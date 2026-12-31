@@ -96,6 +96,13 @@ class F210(unittest.TestCase):
         self.assertEqual(len(tasks), 1, "one fix task per agent+code")
         print("[PROOF] check=4 grok-bot red, 1 fix task opened, dot green, no duplicate")
 
+    def test_card_with_condition_or_relay_note_is_not_a_plain_yes(self):
+        """Same list in scripts/admin-broker/test-owner-record.mjs."""
+        for label in ["I approve as long as the tests pass", "I approve, subject to review", "Approves (relayed by Claude)", "Yes, providing it works", "Yes, but not today", "Yes, but check it", "Yes, only the docs", "Yes, back it up first", "Approved on behalf of Josh"]:
+            self.assertFalse(ar.card_says_yes(label), label)
+        for label in ["Yes, close all 11", "Approve", "Yes, turn it on", "Approve all", "Yes, install it"]:
+            self.assertTrue(ar.card_says_yes(label), label)
+
 
 if __name__ == "__main__":
     unittest.main()

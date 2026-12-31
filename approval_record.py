@@ -86,7 +86,8 @@ CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|o
 CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
 CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
 CARD_COND_RE = re.compile(r"\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor"
-                          r"|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap)\b")
+                          r"|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap"
+                          r"|as long as|subject to|providing|but|only|first|relayed|on behalf)\b")
 
 
 def card_says_yes(option: Any, step: Any = "") -> bool:
