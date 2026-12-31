@@ -284,3 +284,63 @@ test('hub status: an outage keeps the last answer for ten minutes, then blocks',
   assert.equal((await check(NOW + 60_000)).active, false);
   assert.equal((await check(NOW + MAX_REMOTE_STALE_MS + 2000)).active, true);
 });
+
+import { evaluateAgentPause, remoteState } from './estop-core.mjs';
+
+test('evaluateAgentPause rejects impossible dates and never ends a zone-less pause early', () => {
+  const pauseDir = path.join(dir, 'pauses');
+  const writePause = (id, rec) => {
+    const file = path.join(pauseDir, `${id}.json`);
+    const body = JSON.stringify(rec);
+    return {
+      statSync: (p) => { if (p === file) return { isFile: () => true }; const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; },
+      readFileSync: (p) => { if (p === file) return body; throw new Error('unexpected'); },
+    };
+  };
+  const rolled = evaluateAgentPause({
+    agentId: 'alpha',
+    pauseDir,
+    now: Date.parse('2026-04-01T00:00:00Z'),
+    fs: writePause('alpha', { active: true, expires_at: '2026-02-31T00:00:00Z', reason: 'bad date' }),
+  });
+  assert.equal(rolled.active, true);
+  assert.match(rolled.reason, /expiry unreadable/);
+
+  const badText = evaluateAgentPause({
+    agentId: 'beta',
+    pauseDir,
+    now: NOW,
+    fs: writePause('beta', { active: true, expires_at: '03/12/2026 6:00pm' }),
+  });
+  assert.equal(badText.active, true);
+
+  // No zone: 16:00 is 08:00Z read as Perth time (NOW), 16:00Z on a UTC server, 06:00Z on a Brisbane one. The later of
+  // Perth and the server's own zone applies.
+  const zoneLess = writePause('gamma', { active: true, expires_at: '2026-12-11T16:00:00' });
+  const savedTz = process.env.TZ;
+  try {
+    for (const [tz, end] of [['UTC', NOW + 8 * 3_600_000], ['Australia/Perth', NOW], ['Australia/Brisbane', NOW]]) {
+      process.env.TZ = tz;
+      assert.equal(evaluateAgentPause({ agentId: 'gamma', pauseDir, now: end - 1000, fs: zoneLess }).active, true, tz);
+      assert.equal(evaluateAgentPause({ agentId: 'gamma', pauseDir, now: end, fs: zoneLess }).active, false, tz);
+    }
+  } finally {
+    if (savedTz === undefined) delete process.env.TZ; else process.env.TZ = savedTz;
+  }
+
+  const leap = writePause('delta', { active: true, expires_at: '2028-02-29T00:00:00+08:00' });
+  assert.equal(evaluateAgentPause({ agentId: 'delta', pauseDir, now: Date.parse('2028-02-28T15:59:59Z'), fs: leap }).active, true);
+  assert.equal(evaluateAgentPause({ agentId: 'delta', pauseDir, now: Date.parse('2028-02-28T16:00:00Z'), fs: leap }).active, false);
+});
+
+test('hub status: impossible calendar date in server_time is rejected by hubTime', async () => {
+  assert.throws(
+    () => remoteState({ stopped: false, corrupt: false, effective_expiry: null, server_time: '2026-02-31T08:00:00Z' }, Date.parse('2026-03-03T08:00:00Z')),
+    /server_time_untrusted/,
+  );
+  const state = { body: hub({ stopped: true }, Date.parse('2026-03-03T07:55:00Z')) };
+  const check = hubCheck(state);
+  assert.equal((await check(Date.parse('2026-03-03T07:55:00Z'))).active, true);
+  state.body = { stopped: false, corrupt: false, effective_expiry: null, server_time: '2026-02-31T08:00:00Z' };
+  assert.equal((await check(Date.parse('2026-03-03T08:00:00Z'))).active, true);
+});

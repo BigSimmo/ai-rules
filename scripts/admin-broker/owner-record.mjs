@@ -20,8 +20,10 @@ const V2_OWNER_ONLY_RE =
   /\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b|\bpaused? agents?\b|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus/;
 const OWNER_ONLY_FUSED = ["estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause", "resume",
   "reenabl", "unfreez", "reactivat", "pausedagent"];
-const CARD_YES_RE = /^(yes|yep|yeah|y|ok|okay|approve|approved|go|go ahead|do it|proceed|confirm|confirmed|sure|please do)\b/;
-const CARD_NO_RE = /\b(no|not|dont|don t|never|stop|wait|hold|cancel|decline|reject|later|maybe|undo)\b/;
+const CARD_YES_RE = /^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b/;
+const CARD_SAFE_IDIOM_RE = /\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b/g;
+const CARD_NO_RE = /\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b/;
+const CARD_COND_RE = /\b(if|once|when|unless|assuming|provided|pending|after|until|abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|keep|leave|retain|preserve|except|without|instead|forget|ignore|disregard|scrap)\b/g;
 const V2_HARD_LINES = new Set(["clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"]);
 const V2_CARD_ID_RE = /^[\w.:-]{3,128}$/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -94,10 +96,31 @@ export function loadOwnerPublicKeys({ path: keyPath, env = process.env } = {}) {
   return keys;
 }
 
+// Mirror of approval_record.card_says_yes(option, step="").
+export function cardSaysYes(option, step = "") {
+  const label = v2Norm(option).replace(CARD_SAFE_IDIOM_RE, " ").split(/\s+/).filter(Boolean).join(" ");
+  if (String(option ?? "").includes("?")) return false;
+  if (!CARD_YES_RE.test(label) || CARD_NO_RE.test(label)) return false;
+  const stepWords = new Set(v2Norm(step).split(" ").filter(Boolean));
+  const conds = label.match(CARD_COND_RE) || [];
+  return conds.every(w => stepWords.has(w));
+}
+
 export function v2Time(value, what) {
   const s = String(value ?? "").trim().replace(" ", "T");
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.exec(s);
+  if (!m) {
     throw new V2Refused("bad-time", /(Z|[+-]\d{2}:?\d{2})$/.test(s) ? what : `${what} has no timezone`);
+  }
+  const [y, mo, d, h, mi, sec = 0] = m.slice(1, 7).map((v) => (v === undefined ? 0 : Number(v)));
+  const zone = m[7];
+  if (mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || sec > 59 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) {
+    throw new V2Refused("bad-time", what);
+  }
+  if (zone !== "Z") {
+    const zh = Number(zone.slice(1, 3));
+    const zmi = Number(zone.slice(-2));
+    if (zh > 23 || zmi > 59) throw new V2Refused("bad-time", what);
   }
   const t = Date.parse(s.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
   if (!Number.isFinite(t)) throw new V2Refused("bad-time", what);
@@ -155,7 +178,7 @@ export function verifyOwnerApprovalV2(rec, request = {}, { publicKeys, agent, no
     // A record signed as low risk never covers a request the agent classes as a hard line (mirror of approval_record).
     if (hard && rec.risk !== "hard_line") throw new V2Refused("hard-line-needs-hard-line-record");
     if (!rec.scope.targets.includes(request.target) || !rec.scope.steps.includes(request.step)) throw new V2Refused("scope-mismatch");
-    if (rec.kind === "card" && (!CARD_YES_RE.test(v2Norm(rec.card.option)) || CARD_NO_RE.test(v2Norm(rec.card.option)))) throw new V2Refused("card-not-affirmative");
+    if (rec.kind === "card" && !cardSaysYes(rec.card.option, request.step)) throw new V2Refused("card-not-affirmative");
     if (rec.kind === "card" && request.question !== rec.card.question) throw new V2Refused("card-question-mismatch");
     if (acted && acted.has(`${rec.id}|${request.target}|${request.step}`)) throw new V2Refused("already-used");
     return { ok: true, reason: null, record: rec };
