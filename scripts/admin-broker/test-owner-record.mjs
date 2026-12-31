@@ -442,11 +442,19 @@ t('status keeps waiting, approved, claimed, ran, not launched and unknown apart,
   assert.equal(state(r).state, 'refused'); assert.match(state(r).result.reason, /could not be launched/);
   r = ready();
   m.runApproved({ ...opts, exec: () => { throw new Error('lost'); } });
-  assert.equal(state(r).result.outcome, 'unknown');
+  assert.match(state(r).state, /^outcome unknown/);
   r = ready();
   let looks = 0; const t0 = Date.now();
   m.runApproved({ ...opts, clock: () => t0 + (looks++ < 2 ? 0 : 60_000), exec: () => assert.fail('must not run') });
-  assert.match(state(r).result.reason, /lapsed before launch/);
+  assert.match(state(r).result.reason, /no longer valid at launch: approval expired/);
+  // Josh's signed expiry is checked at launch too, even when the stored lease says there is time left.
+  r = fileIn(e, HELD);
+  const rec = issue(r, { expires_at: iso(t0 + 2_000) }), f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  assert.ok(byRecord(r, rec, { env: e, now: t0 }).ok);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), expires: t0 + 10_000 }));
+  looks = 0;
+  m.runApproved({ ...opts, clock: () => t0 + (looks++ < 2 ? 0 : 5_000), exec: () => assert.fail('must not run') });
+  assert.match(state(r).result.reason, /no longer valid at launch: owner approval record refused: expired/);
   r = fileIn(e, HELD);
   assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() - 60_000 }).ok);
   assert.match(state(r).state, /^held/); assert.ok(state(r).approval_ref, 'a lapsed yes leaves the request open to ask again');

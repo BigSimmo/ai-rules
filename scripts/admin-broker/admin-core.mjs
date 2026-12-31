@@ -700,8 +700,10 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     // Single use: claim the id before running; a second broker run cannot claim it again.
     try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
     const recheck = checkCommand(req.command, { hardstopOpts });
-    // Looked at again at the last moment, so a pause since the check above cannot outlive a lapsed yes.
-    if (recheck.ok && approval.expires < clock()) Object.assign(recheck, { ok: false, reason: 'approval lapsed before launch' });
+    // The whole approval is checked again at the last moment (the lease and Josh's signed expiry), so a pause since the
+    // check above cannot outlive either.
+    const late = recheck.ok ? verify(approval, req, file.requestSha256, key, clock(), env) : '';
+    if (late) Object.assign(recheck, { ok: false, reason: `approval no longer valid at launch: ${late}` });
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
@@ -734,7 +736,7 @@ export function requestState(id, env = process.env) {
   const { req } = file;
   const d = dirs(env);
   const result = readResult(id, env);
-  if (result) return { state: result.ran ? 'ran' : 'refused', result };
+  if (result) return { state: !result.ran ? 'refused' : result.outcome === 'unknown' ? 'outcome unknown: it started, but the broker did not see it finish; check what it did before filing it again' : 'ran', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
   if (existsSync(path.join(d.used, id))) return { state: 'claimed: the broker has taken it and it may be running; no result yet' };
   // An approval that has lapsed approves nothing, so the request reads as waiting again.

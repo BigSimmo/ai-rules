@@ -69,6 +69,10 @@ class PhoneAdmin(unittest.TestCase):
         _, _, ap = self.go([req(), req(), req(), req(result={"ran": True})], lambda p: [{"id": "r1"}], [(1, "Not done: look it up again"), (0, ""), (0, "")])
         self.assertEqual([c.args[2] for c in ap.call_args_list], [0, 0, 5])
 
+    def test_unknown_outcome_is_not_a_success(self):
+        r, _, _ = self.go([req(), req(result={"ran": True, "outcome": "unknown", "code": -1})], [[{"id": "r1"}]], [(0, "ok")])
+        self.assertEqual(r.code, 1); self.assertIn("do not run it again", r.reason)
+
     def test_hermes_cannot_carry_its_own_request(self):
         for by in ("hermes-local", "Hermes Local", "hermes"):
             r, ask, _ = self.go([req(by=by)], [], [])

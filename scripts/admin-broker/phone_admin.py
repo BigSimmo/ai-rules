@@ -159,6 +159,8 @@ def main(argv=None, sleep=time.sleep, now=time.time):
         if found:
             rec = found[-1]
             res = carry(req, p, rec, seen_at, sleep, now)
+            if res.get("outcome") == "unknown":
+                raise Stop(1, "outcome unknown: the command started but was not seen to finish; check what it did, do not run it again yet")
             return {"ok": bool(res.get("ran")), "id": a.id, "approved": True, "result": res}
         if not asked:
             ask(p)

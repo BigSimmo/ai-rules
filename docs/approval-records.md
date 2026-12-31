@@ -131,8 +131,8 @@ Known limits:
 
 - A command can still start in the seconds before a lapse, and one that has started is not stopped.
 - The runner trusts the helper's word for when it looked, and this PC's clock. Every agent here runs under Josh's Windows
-  account, so one could misstate that. It still could not run anything Josh did not sign for, and never after the signed
-  yes itself expires. Closing this needs a hub key for the elevated task, which is a new key and Josh's decision.
+  account, so a faulty or hostile one could keep a yes alive after Josh takes it back, for the exact command he signed,
+  until the signed yes itself expires. It could not run anything else. Closing this needs a hub key for the elevated task, which is a new key and Josh's decision.
 - Any program under Josh's account can write a denial, which blocks a request for good and reads as "denied by Josh".
   That is older than this change; it can only stop a command, and the request can be filed again.
 
