@@ -249,6 +249,8 @@ t('a risky command shows the phrase to type, and only that phrase approves it', 
     ['icacls C:\\Windows /grant x:F', 'yes, change system folder permissions on my PC'],
     ['tailscale down', 'yes, change Tailscale on my PC'],
     ['net user bob /add; Set-NetFirewallProfile -All -Enabled False', 'yes, change the firewall and Windows accounts on my PC'],
+    ['net user bob /add; & "C:\\Program Files\\Tailscale\\tailscale.exe" down', 'yes, change Windows accounts and Tailscale on my PC'],
+    ['net user bob /add; "netsh" advfirewall set allprofiles state off', 'yes, change the firewall and Windows accounts on my PC'],
   ];
   for (const [c, phrase] of cases) {
     const r = fileIn(e, c);

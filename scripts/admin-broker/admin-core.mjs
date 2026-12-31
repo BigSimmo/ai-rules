@@ -319,7 +319,8 @@ const RISKY_WORDS = [
 ];
 export function approvalPhrase(command) {
   if (!autoHoldReason(command) || irreversibleReason(command)) return '';
-  const why = AUTO_HOLD.filter(([re]) => re.test(String(command))).map(([, w]) => w);
+  const forms = [String(command), unquoted(String(command))]; // quoted or escaped spellings are named too
+  const why = AUTO_HOLD.filter(([re]) => forms.some(x => re.test(x))).map(([, w]) => w);
   const what = why.map(w => RISKY_WORDS.find(([k]) => w.includes(k))?.[1]);
   if (!what.length || what.includes(undefined)) throw new Error('a hold rule has no approval phrase');
   return `yes, change ${what.join(' and ')} on my PC`;
@@ -644,7 +645,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   // Fail closed: every approval must name the request file's hash as approved, and the file must still hash to it.
   if (typeof approval.request_sha256 !== 'string' || !HEX64_RE.test(approval.request_sha256)) return 'approval is not bound to a request sha256';
   if (approval.request_sha256 !== requestSha256) return 'request file changed after approval (sha256 does not match)';
-  // Whatever kind of approval is on file, an irreversible command runs only on a signed record (re-verified below).
+  // Whatever kind of approval is on file, an irreversible command is refused (a signed record is refused below).
   if (approval.kind !== 'record') {
     const owner = ownerWordsProblem(req.command);
     if (owner) return owner;
