@@ -405,6 +405,22 @@ test('a wrapped plain removal of a detached worktree with unsaved commits still 
   }
 });
 
+test('a forced worktree removal inside a wrapper needs a fresh save (review of 19e5c45f)', () => {
+  const dir = fresh('remove-wrapped-forced');
+  git(dir, 'worktree', 'add', '-q', '-b', 'wrapped-forced', `${dir}/d`);
+  writeFileSync(`${dir}/d/unsaved.txt`, 'x');
+  const commands = ['eval "git worktree remove d \\\n--force"', 'eval "git worktree remove d --force"', 'eval git worktree remove -f d',
+    'bash -c "git worktree remove d --force"', 'bash -lc "git worktree remove d \\\n--force"', 'bash -c "eval \'git worktree remove --force d\'"',
+    'xargs git worktree remove d --force', 'echo d | xargs -n 1 git worktree remove --force', 'timeout 5 git worktree remove -f d',
+    'eval "cd . && git -C . worktree remove d --force"'];
+  for (const command of commands) assert.match(String(decide(command, dir)), command.startsWith('echo') ? /BLOCKED/ : /SAVE FIRST/, command);
+  saveCheckout(`${dir}/d`);
+  assert.equal(decide('eval "git worktree remove d --force"', dir), null, 'allowed after a save');
+  for (const command of ['echo "git worktree remove d --force"', 'gh pr create --body "git worktree remove d --force"', 'eval "git worktree list"', 'xargs git worktree add z']) {
+    assert.equal(decide(command, dir), null, command);
+  }
+});
+
 test('a comment never joins the next line, so a delete or push after it stays blocked (review of 1908e9a4)', () => {
   const ps = command => decideTool({ tool_name: 'PowerShell', tool_input: { command }, cwd: root });
   for (const nl of ['\n', '\r\n']) {

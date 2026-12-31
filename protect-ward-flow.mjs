@@ -1440,7 +1440,7 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
     // a clean DETACHED worktree can be the only reference to unpushed commits (Codex review of PR 721).
     if (!structured && autosaveEnabled()) {
       for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
-        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
+        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision, which also reads inside these wrappers
         const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
         const dir = cDir ? absolutePath(cDir, base) : base;
         for (const word of m[2].trim().split(/\s+/)) {
@@ -2290,6 +2290,7 @@ function segments(text, shell) {
 }
 
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'then', 'do', 'if', 'else', 'elif', 'time', 'nohup', 'env', '&', '.', 'call']);
+const COMMAND_RUNNERS = new Set(['eval', 'iex', 'invoke-expression', 'xargs', 'parallel', 'find', 'timeout', 'watch', 'nice', 'ionice', 'stdbuf', 'setsid', 'flock', 'script', 'su', 'doas', 'start-process']);
 const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 
@@ -2410,6 +2411,18 @@ function structuralDecision(text, base, shell, depth) {
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
       if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t)), tokens.marks.slice(i + 1)); if (deny) return deny; continue; }
+      // A runner that carries its own command (eval, bash -lc "...", xargs, timeout, sudo -u x): the forced removal of a
+      // worktree inside it needs the same fresh save as one typed directly.
+      if (autosaveEnabled() && (COMMAND_RUNNERS.has(program) || SHELLS.has(program) || program.startsWith('-')) && /\bworktree\b/i.test(args.join(' '))) {
+        for (let k = 0; k < args.length; k++) {
+          const inner = /^(?:.*[\\/])?git(?:\.exe)?$/i.test(args[k]) && args.includes('worktree', k + 1)
+            ? gitDecision(args.slice(k + 1), cwd, gitEnvSeen, tokens.marks.slice(i + k + 2))
+            : /\bworktree\s/i.test(args[k]) ? structuralDecision(args[k], cwd, shell, depth + 1) : null;
+          if (inner) return inner;
+        }
+        const whole = program === 'eval' ? structuralDecision(args.join(' '), cwd, shell, depth + 1) : null;
+        if (whole) return whole;
+      }
       if (SHELLS.has(program) || ((program === 'invoke-expression' || program === 'iex') && tokens.piped)) {
         const at = SHELLS.has(program) ? args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase())) : -1;
         if (at >= 0) {
