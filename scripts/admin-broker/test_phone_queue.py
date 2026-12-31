@@ -70,7 +70,7 @@ class Queue(unittest.TestCase):
         for n in (0, 1800, 20 * 3600, 24 * 3600):  # up to 47 hours after the question, 48 after filing
             self.go(s, ["a"], yes, pa.NotStarted(1, "x"), t=NOON + n); self.assertEqual((self.carried, self.asked), ([("a", "r1")], []))
         self.go(s, ["a"], {}, t=NOON + 24 * 3600 + 60); self.assertEqual((self.carried, self.asked), ([], []))
-        self.go(s, ["a"], yes, {"ran": True}, t=NOON + 24 * 3600 + 120); self.assertTrue(s["a"]["closed"])
+        self.go(s, ["a"], yes, {"ran": True}, t=NOON + 24 * 3600 + 1800); self.assertTrue(s["a"]["closed"])
         self.go(s, ["a"], yes, t=NOON + 26 * 3600); self.assertEqual((s, self.carried, self.asked), ({}, [], []))  # forgotten, and too old to ask again
 
     def test_a_yes_waiting_for_the_pc_does_not_hold_up_the_others(self):
