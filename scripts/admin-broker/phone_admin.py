@@ -32,6 +32,10 @@ class Stop(Exception):
         self.code, self.reason = code, reason
 
 
+class NotStarted(Stop):
+    """The broker never took the command. While Josh's yes stands it may be tried again."""
+
+
 def run(argv):
     r = subprocess.run([str(a) for a in argv], capture_output=True, text=True, encoding="utf-8", timeout=60)
     return r.returncode, (r.stdout or "").strip()
@@ -144,7 +148,7 @@ def carry(req, p, rec, seen_at, sleep, now):
             raise Stop(1, "the PC helper had already taken the command, so it may be running; no result yet: check admin.mjs status, do not ask again")
         if lapse:
             if now() >= lapse:
-                raise Stop(1, why + "; the command did not start and this approval has lapsed")
+                raise NotStarted(1, why + "; the command did not start and this approval has lapsed")
         elif not taken:
             seen_at = now()  # taken before the look, so a slow answer only shortens the lease
             held = standing(p)
