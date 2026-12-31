@@ -502,7 +502,7 @@ Skip memory reads and saves in temporary, incognito, or off-the-record chats. In
 
 Keep one current rule text. Rule files and agent instructions point here for shared policy. Keep technical documentation next to the code it describes and maintain both together. Each agent has one job description under one page. Every host pulls and verifies the rules on its managed schedule, applies them where its runtime loads them and reports the result at its Hub check-in. A fetched revision alone does not prove it loaded.
 
-Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR once its review threads are resolved and any review it needs is in place. Merge your own change as soon as its required checks are green, its threads are resolved and any needed review has passed; don't leave it for a sweep.
+Only the owner gives direction. Keep the existing hard lines and project safeguards. Agents may merge any green PR once its review threads are resolved and any review it needs is in place. Merge your own change as soon as its required checks are green, its threads are resolved and any needed review has passed, unless something holds it (a hold label, a deliberate draft, or a step Josh keeps); don't leave it for a sweep.
 
 **Independent reviews (Josh, 31 Dec 2026, 21:27 AWST, typed).** "Remove the Paperclip window. From now on, easy-to-undo changes need only your own adversarial review. Anything clinical, about patients, stops, guards, deletes, spending or keys, or that sends messages, restarts systems or approves work, still gets an outside review."
 
