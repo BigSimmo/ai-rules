@@ -792,6 +792,33 @@ class TwoRounds(unittest.TestCase):
                 over = self.say(f"OWNER-OVERRIDE: {SHA}", f'JOSH-WORDS: "{words}" (22 Dec 2026 23:00 AWST)')
                 self.assertEqual(self.action([over, selfc]), want)
 
+    def test_a_yes_with_a_condition_counts_only_when_seen_and_recorded(self):
+        """Josh, 31 Dec 2026 22:04 AWST: "my yes with a condition counts once that condition is met"."""
+        selfc = self.say(f"SELF-REVIEW: PASS {SHA}", "REVIEWER: agent-one")
+
+        def go(words, met=None, sha=SHA, **kw):
+            over = self.say(f"OWNER-OVERRIDE: {SHA}", f'JOSH-WORDS: "{words}" (22 Dec 2026 23:00 AWST)')
+            line = [self.say(f"CONDITION-MET: {met} | all 12 checks passed | {sha}")] if met else []
+            return self.action([over, selfc, *line], **kw)
+        self.assertEqual(go("yes, merge PR 9 when green", "when green"), "merge")
+        self.assertEqual(go("merge PR 9 once the checks pass", "once the checks pass"), "merge")
+        for words, met in (("yes, merge PR 9 when green", None), ("yes, merge PR 9 when green", "when red"),
+                           ("merge PR 9 after review", "after review"), ("merge PR 9 when green and after review", "when green and after review"),
+                           ("merge PR 9 when PR 8 is merged", "when PR 8 is merged"), ("merge PR 9 unless green", "unless green"),
+                           ("merge PR 9 when green and tomorrow", "when green and tomorrow"), ("merge PR 8 when green", "when green")):
+            self.assertEqual(go(words, met), "skip", (words, met))
+        self.assertEqual(go("yes, merge PR 9 when green", "when green", self.A), "skip")
+        self.assertEqual(aam.conditional_grant("merge PR 9 when green and after review", 9), ("when green and after review", {"checks", "review"}))
+        self.assertIsNone(aam.conditional_grant("no, merge PR 9 when green", 9))
+        self.assertIsNone(aam.conditional_grant("should I merge PR 9 when green?", 9))
+        over = [self.say(f"OWNER-OVERRIDE: {SHA}", 'JOSH-WORDS: "merge PR 9 when green" (22 Dec 2026 23:00 AWST)')]
+        seen = []
+        met = [self.say(f"CONDITION-MET: when green | all passed | {SHA}")]
+        author = over[0]["user"]["login"]
+        self.assertFalse(aam.owner_override_for_head(over + met, SHA, author, 9, SHA, set(), seen), "the checks were not seen to pass")
+        self.assertEqual(seen, ["when green"])
+        self.assertTrue(aam.owner_override_for_head(over + met, SHA, author, 9, SHA, {"checks"}))
+
     def test_compare_heads_says_same_or_changed(self):
         def f(new):
             return [{"filename": "a.py", "status": "modified", "sha": new, "patch": f"@@ -1 +1 @@\n-x\n+{new}"}]

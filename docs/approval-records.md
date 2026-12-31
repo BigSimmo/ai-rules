@@ -35,12 +35,18 @@ claude-cli, dot, grok-bot, antigravity.
 
 How his yes is read (josh, 31 Dec 2026), the same in `approval_record.py`, `scripts/admin-broker/owner-record.mjs` and agent-estate
 `owner-approval.mjs` (shared table `fixtures/owner_yes_cases.json`):
-- A tap on an approving button counts whatever its length. "Approve once" covers one use. A tap on a declining button never counts.
-- A yes with a condition is held as `condition-not-met-yet` until the caller passes `condition_met` = `{condition, how, at}`: the exact
-  condition, how it was met and when. This is the caller's recorded statement, so record only what you checked.
-- A yes passed on by an agent needs a signed `relay` = `{message_id, place, account, words, kind}` naming his original message, his exact
-  words and his own account, which the caller lists in `owner_accounts`. Otherwise `relay-not-traced`.
-- A hard line still needs his typed words. A tap, or a relay of a tap, never satisfies one.
+- A tap counts by the card's own signed mark, `card.approves` = true, whatever its length (`Pending.approve_options` sets it when the ask is
+  made). A label that declines never counts. Without the mark, the label must be a plain yes or "Approve once", which covers one use.
+- A yes with a condition is held as `condition-not-met-yet` until the caller passes `condition_met` = `{condition, met: true, how, at, ref?}`: his
+  exact condition, `how` from the fixed list (`checks-passed`, `review-approved`, `time-reached`, `step-done`, `owner-confirmed`) and a time
+  after his yes. This is the caller's recorded statement, so record only what you checked.
+- For merges, `scripts/agent_approved_merge.py` takes "yes, merge PR 9 when green" in an `OWNER-OVERRIDE` note once it sees the checks pass itself
+  and the author has posted `CONDITION-MET: <his exact condition> | <how> | <full head sha>` for the current head.
+- A yes passed on by an agent needs a signed `relay` = `{message_id, place, account, words, kind}` naming his original message and his own
+  account, which the caller lists in `owner_accounts`. The record's own words must equal `relay.words`. Otherwise `relay-not-traced`. The PC admin
+  helper reads his accounts from `owner-accounts.json` beside its installed keys (`OWNER_ACCOUNTS_PATH` elsewhere).
+- A hard line still needs his typed words. A tap, or a relay of a tap, never satisfies one. The button, question, step and
+  target are all read for this.
 
 Refused: bad or unknown signature, scope or step mismatch, expired (24 h maximum), a card whose question differs, a
 hard line (clinical sign-off, WA Health send, patient data, secrets, new spend, unrecoverable delete) approved by tap

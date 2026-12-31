@@ -447,9 +447,12 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
   }
 });
 t('his words are read the same way as in approval_record.py (shared table)', () => {
-  const { cases } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
+  const { cases, marked } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
   for (const [text, step, reading, condition] of cases) assert.deepEqual(v.readYes(text, step), { reading, condition }, text);
-  for (const label of ['Approve once', 'Yes, keep the backup', 'Yes, without asking']) assert.equal(v.cardSaysYes(label), true, label);
+  for (const [text, step, reading, condition] of marked) assert.deepEqual(v.readYes(text, step, true), { reading, condition }, text);
+  assert.equal(v.cardSaysYes('Merge both', '', true), true);
+  assert.equal(v.cardSaysYes('Yes', '', false), false);
+  for (const label of ['Approve once', 'Yes, keep the backup']) assert.equal(v.cardSaysYes(label), true, label);
   for (const label of ['Yes, if checks pass', 'Yes, skip it', 'Approves (relayed by Claude)', 'Approved on behalf of Josh']) assert.equal(v.cardSaysYes(label), false, label);
 });
 t('a tap of any length runs; a conditional tap reads as not met yet, because the broker has no way to be shown it was met', () => {
@@ -458,6 +461,14 @@ t('a tap of any length runs; a conditional tap reads as not met yet, because the
   for (const option of ['Approve once', `Yes, run it ${'and tell me about it '.repeat(10)}`]) assert.ok(card(option).ok, option);
   refused(card('Yes, when green'), /condition-not-met-yet/);
   refused(card('Approves (relayed by Claude)'), /relay-not-traced/);
+  for (const option of ['Go without it', 'Yes, postpone', 'Yes, keep notifications off']) refused(card(option), /card-not-affirmative/);
+  refused(card('Approve and also wipe the patient database'), /hard-line-needs-typed-words/);
+});
+t('a yes passed on needs his exact words and an account on the list beside the keys', () => {
+  const file1 = path.join(mkdtempSync(path.join(os.tmpdir(), 'own-')), 'accounts.json');
+  assert.deepEqual(m.ownerAccounts({}), []);
+  writeFileSync(file1, 'not json'); assert.deepEqual(m.ownerAccounts({ OWNER_ACCOUNTS_PATH: file1 }), []);
+  writeFileSync(file1, JSON.stringify(['owner-1', 7, ''])); assert.deepEqual(m.ownerAccounts({ OWNER_ACCOUNTS_PATH: file1 }), ['owner-1']);
 });
 t('a signed yes counts only when the signed question showed this exact command', () => {
   const r = file(HELD), good = shown(r.request);

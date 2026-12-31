@@ -209,6 +209,14 @@ class Pending:
     expires_at: str = ""
     action_digest: str = ""
     protected: str = ""       # one of PROTECTED when the ask touches either, whatever its wording says
+    # The labels of the buttons that mean yes, set when the ask is made. Any other button of this ask is not an approval. Left
+    # empty, a tap is read by its words alone: a plain yes, or "Approve once".
+    approve_options: tuple[str, ...] = ()
+
+
+def tap_mark(ev: "ChannelEvent", pending: "Pending") -> Optional[bool]:
+    """What the ask itself says about the tapped button: True, False, or None when the ask marks none."""
+    return ev.text in pending.approve_options if pending.approve_options else None
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -819,20 +827,22 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         return "hard_line"
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
-    # "Approve once", or a long button: its label is read by the signed record's own rule, unless it names a part or the opposite.
-    if (not kind and ev.is_tap and not hard and ar.card_says_yes(ev.text, f"{pending.step} {pending.target}")
-            and (not _pr_refs(ev.text)[0] or _all_prs(ev.text, pending.target))
-            and not _part_only(f" {_said(ev.text)} ", "", pending.target, pending.step, _steps(pending.step))):
+    if ev.is_tap:
+        mark = tap_mark(ev, pending)
+        if not (mark or (mark is None and (kind or ar.ONCE_RE.match(ar._norm(ev.text))))) or not ar.card_says_yes(
+                ev.text or "tap", f"{pending.step} {pending.target}", mark):
+            raise Declined("not-affirmative", "the button must be one the ask marks as a yes, or its label a plain yes")
+        # The label may cover more than the ask, so everything he saw is read, not only the ask's own class.
+        if hard or ar.tap_never(ev.text, pending.question, pending.step, pending.target):
+            raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
+        if (_pr_refs(ev.text)[0] and not _all_prs(ev.text, pending.target)) or _part_only(
+                f" {_said(ev.text)} ", "", pending.target, pending.step, _steps(pending.step)):
+            raise Declined("not-affirmative", "the button names only a part of the ask, or something else")
         kind = "yes"
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
         raise Declined("not-affirmative", "every word must be a yes, a politeness or part of the ask")
-    if ev.is_tap:
-        if hard:
-            raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
-        if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
-            raise Declined("not-affirmative", "the button's label must be a plain yes")
     if elsewhere and pending.action_digest and pending_count != 1:
         raise Declined("ambiguous-pending", "more than one ask is waiting, and his words can't say which exact version he means")
     if elsewhere and not _names_in_full(ev.text, pending):
@@ -1044,7 +1054,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         issued_at=now.isoformat(), expires_at=expires.isoformat(), targets=[pending.target],
         steps=[pending.step], risk=risk, key_id=key_id,
         words=ev.text if kind == "typed" else "",
-        card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap"} if kind == "card" else None,
+        card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap",
+              **({"approves": True} if tap_mark(ev, pending) else {})} if kind == "card" else None,
         extra={"channel": ev.channel, "chat": f"{ev.channel}:private", "msg_ref": f"{ev.channel}:{ev.message_id}",
                **({"msg_url": ev.source_url} if ev.channel != "telegram" and message_link(ev) else {}),
                **({"action_digest": pending.action_digest} if pending.action_digest else {}),

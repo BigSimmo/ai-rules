@@ -82,85 +82,112 @@ def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
 
 
-CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go|go ahead|do it|proceed|confirm|confirmed|sure|please do"
-                          r"|please (?:merge|approve|go ahead|proceed))\b")
-CARD_SAFE_IDIOM_RE = re.compile(r"\bno longer (?:needed|used|required)\b|\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
+# "go" counts alone, or as "go ahead", "go for it", "go now", "go with it"; not "go back".
+CARD_YES_RE = re.compile(r"^(?:(?:i )?approve[ds]?|i confirm|yes|yep|yeah|y|ok|okay|go(?=$| (?:ahead|for it|now|with (?:it|this|that)|please)\b)|do it|proceed"
+                          r"|confirm|confirmed|sure|please do|please (?:merge|approve|go ahead|proceed))\b")
+CARD_SAFE_IDIOM_RE = re.compile(r"\bno need to ask(?: me)? again\b|\bdon t need to ask(?: me)? again\b")
+MARKED_IDIOM_RE = re.compile(r"\bno longer (?:needed|used|required)\b|\bwithout asking(?: me)?(?: again)?\b")
 CARD_NO_RE = re.compile(r"\b(no|nope|nah|not|dont|don t|wont|cant|\w+n t|do not|never|stop|wait|hold|cancel|decline|reject|later|maybe|unsure|undo)\b")
 # Josh, 31 Dec 2026 22:04 AWST: "my tap on an approval button counts whatever its length, including "Approve once"; my yes with a
 # condition counts once that condition is met; and my yes passed on by an agent counts once it's traced to my original
 # message. Hard lines still need my typed words." The same patterns are in scripts/admin-broker/owner-record.mjs and in
 # agent-estate pc/adapters/owner-approval.mjs; fixtures/owner_yes_cases.json is the shared test table.
+# What a tap means comes from the card first: its signed `approves` says whether the button is an approving one. The words can
+# only take that away (a refusal, a condition). A card without the mark is read by its words alone, much more narrowly.
+_DAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
 COND_RE = re.compile(r"\b(?:if|when|whenever|unless|assuming|provided|providing|pending|after|until|before|as soon as|as long as|so long as"
                      r"|subject to|on condition|conditional|contingent|depending|depends|in case|given(?! to\b)(?= \w)|tomorrow|tonight"
-                     r"|once(?! (?:only|and|now|more|please|for)\b)(?= \w)|except|excluding|minus|apart from|other than|instead|but only"
+                     r"|this (?:evening|afternoon|weekend)|next (?:week|month|year|time|" + _DAY + r")|(?:on |by )?" + _DAY +
+                     r"|in (?:the (?:morning|afternoon|evening)$|(?:an?|one|two|three|\d+) (?:minute|hour|day|week)s?)"
+                     r"|on (?:green|pass|passing|success|approval)|following (?:\w+ ){0,3}(?:reviews?|checks?|tests?|approval|ci|merge)"
+                     r"|once(?! (?:only|now|please)$)(?= \w)|except|excluding|minus|apart from|other than|instead|but only"
                      r"|only (?:if|when|then|with|after|once(?= \w))|(?:ask|check|confirm|review|test)\b.* first)\b")
-REFUSE_RE = re.compile(r"\b(?:abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|forget|ignore|disregard|scrap)\b")
+ONCE_RE = re.compile(r"^(?:yes )?(?:(?:i )?approve (?:it |this )?)?(?:(?:just|only) )?(?:this )?once(?: only)?$")
+REFUSE_RE = re.compile(r"\b(?:abort|nothing|none|neither|nor|cannot|refuse|avoid|skip|forget|ignore|disregard|scrap|without|postpone|defer|delay"
+                       r"|park|shelve|drop it|go back|(?:other|another|different|alternative) (?:option|one|choice|plan|way))\b")
 KEEP_RE = re.compile(r"\b(?:keep|leave|retain|preserve)\b((?: \w+)*)")
+KEEP_SAFE_RE = re.compile(r"\b(?:keep|retain) (?:the |a |my |our |all )?(?:old )?(?:backup|snapshot|log)s?$")
 # "keep it off", "leave things as they are", "keep the old one": he wants no change.
-KEEP_AS_IS_RE = re.compile(r"^(?: (?:the|a|all|of|my|our))*(?:$| (?:it|this|that|them|these|those|things?|everything|as|off|on|out|alone|paused|stopped|disabled)\b"
-                           r"|(?: (?:old|current|existing|same))+(?! (?:backup|snapshot|log|copy|copies)))")
+KEEP_AS_IS_RE = re.compile(r"^(?: (?:the|a|all|of|my|our))*(?:$| (?:it|this|that|them|these|those|things?|everything)\b"
+                           r"|(?: (?:old|current|existing|same))+(?! (?:backup|snapshot|log|copy|copies)))"
+                           r"| (?:as|off|out|alone|paused|stopped|disabled|unchanged|closed|same)\b")
 RELAY_RE = re.compile(r"\b(?:relayed|forwarded|fwd|on behalf|for josh|(?:josh|he|owner) (?:said|says|wrote|approved|tapped))\b")
 TAP_WORDS_RE = re.compile(r"\b(?:tapped|clicked|pressed)\b")
-# A second signal for a tap, besides the agent's own classifier. It reads the signed step and target only.
-_KEPT_THING = r"(?:service|volume|database|bucket|project|repo|repository|backup)s?"
-TAP_NEVER_RE = re.compile(r"\bguard|\bhard ?stop|\b(?:patients?|umrn|phi|clinical|wa ?health|secrets?|passwords?|credentials?|api ?keys?|billing"
-                          r"|spend(?:ing)?|purchase|purge|truncate|wipe)\b"
-                          rf"|\b(?:delete|drop)\b(?: \w+){{0,6}} {_KEPT_THING}\b|\b{_KEPT_THING}\b(?: \w+){{0,6}} (?:delete|drop)\b")
+# Never by tap: read in the button, the question, the step and the target, besides the agent's own classifier.
+TAP_NEVER_RE = re.compile(r"\bguard|\bhard ?stop|\b(?:stop(?:s|ped|ping)?|estop|emergency|patients?|u?mrn|phi|medicare|clinical(?:ly)?|wa ?health"
+                          r"|secrets?|passwords?|credentials?|tokens?|(?:api ?)?keys?|billing|bill|buy(?:s|ing)?|spend(?:s|ing)?|pay(?:s|ing|ments?)?"
+                          r"|purchas(?:e|es|ing)|credits?|subscri(?:be|ption|ptions)|top ?up|purg(?:e|es|ing)|truncat(?:e|es|ing)"
+                          r"|wip(?:e|es|ing)|eras(?:e|es|ing)|remov(?:e|es|ing|al)|delet(?:e|es|ing|ion)|drop(?:s|ping)?|destroy(?:s|ing)?)\b")
 
 
-def read_yes(text: Any, step: Any = "") -> tuple[str, str]:
+def tap_never(*texts: Any) -> bool:
+    return any(TAP_NEVER_RE.search(_norm(t)) for t in texts if t)
+
+
+def read_yes(text: Any, step: Any = "", approves: bool = False) -> tuple[str, str]:
     """(reading, condition): "yes", "conditional" or "no". The condition, in his words, is given even beside a "no", so a caller
-    that doesn't judge the words can still hold for it. `step` may also name the target."""
+    that doesn't judge the words can still hold for it. `step` may also name the target. `approves`: the card marks this button
+    as an approving one, so it need not open with a yes; a refusal or a condition in it still counts."""
     raw = str(text or "")
     for name in str(step or "").split():   # a joined-up name such as restart-after-update is not a condition
         if re.search(r"\w[-_/:.#]\w", name, re.A):
             raw = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", " it ", raw, flags=re.I | re.A)
-    label = " ".join(CARD_SAFE_IDIOM_RE.sub(" ", _norm(raw)).split())
+    label = CARD_SAFE_IDIOM_RE.sub(" ", _norm(raw))
+    label = " ".join((MARKED_IDIOM_RE.sub(" ", label) if approves else label).split())
     steps = _norm(step).split()
     found = COND_RE.search(label)
     condition = label[found.start():] if found else ""
-    if "?" in raw or not CARD_YES_RE.match(label) or CARD_NO_RE.search(label):
+    if "?" in raw or not re.search(r"[a-z]", label) or CARD_NO_RE.search(label) or not (approves or CARD_YES_RE.match(label)):
         return "no", condition
-    if any(w not in steps for w in REFUSE_RE.findall(label)):
+    if any(not set(w.split()) <= set(steps) for w in REFUSE_RE.findall(label)):
         return "no", condition
-    for rest in KEEP_RE.findall(label):   # "keep it off" is a no; "keep the backup" is a yes unless the step is about the backup
-        kept = {w.rstrip("s") for w in rest.split() if len(w) > 3}
-        if KEEP_AS_IS_RE.match(rest) or kept & {w.rstrip("s") for w in steps}:
+    if not approves and not condition and "once" in label.split() and not ONCE_RE.match(label):
+        return "no", condition
+    kept = [r for r in KEEP_RE.findall(label)]
+    if kept and not approves and not (len(kept) == 1 and KEEP_SAFE_RE.search(label)):
+        return "no", condition
+    for rest in kept:   # "keep it off" is a no; "keep the backup" is a yes unless the step is about the backup
+        if KEEP_AS_IS_RE.search(rest) or any(len(w) > 3 and w.rstrip("s") in x for w in rest.split() for x in steps):
             return "no", condition
     return ("conditional" if condition else "yes"), condition
 
 
-def card_says_yes(option: Any, step: Any = "") -> bool:
-    """A tapped button counts by itself, whatever its length, only when its label is an unconditional yes."""
-    return read_yes(option, step)[0] == "yes" and not RELAY_RE.search(_norm(option))
+def card_says_yes(option: Any, step: Any = "", approves: Optional[bool] = None) -> bool:
+    """A tapped button counts by itself, whatever its length, only when it is an approving one with no condition. `approves` is
+    the card's own mark: True, False, or None when the card carries none (then its words must be a plain yes)."""
+    return approves in (None, True) and read_yes(option, step, approves is True)[0] == "yes" and not RELAY_RE.search(_norm(option))
+
+
+# How a condition was seen to be met. A fixed list: free text such as "CI failed" is never read as proof. Details go in `ref`.
+CONDITION_HOW = ("checks-passed", "review-approved", "time-reached", "step-done", "owner-confirmed")
 
 
 def condition_met(condition: str, met: Any, said: dt.datetime, now: dt.datetime) -> bool:
-    """`met` = {condition, how, at}: his condition word for word, how it was seen to be met, and when. Anything less is "not yet"."""
-    if not isinstance(met, dict) or _norm(met.get("condition")) != condition:
-        return False
-    how = _norm(met.get("how")) if isinstance(met.get("how"), str) else ""
-    if len(how) < 8 or how == condition or re.search(r"\b(?:not|no|never|pending|unknown|unverified)\b|n t\b", how):
+    """`met` = {condition, met: True, how, at, ref?}: all of his condition word for word, that it is met, how (CONDITION_HOW)
+    and when, after his yes. Anything less is "not yet"."""
+    if (not isinstance(met, dict) or met.get("met") is not True or not isinstance(met.get("condition"), str)
+            or _norm(met["condition"]) != condition or met.get("how") not in CONDITION_HOW):
         return False
     try:
         at = _t(met.get("at"), "condition_met.at")
     except Refused:
         return False
-    return said <= at <= now + SKEW
+    return said < at <= now + SKEW
 
 
-def relay_words(rec: dict[str, Any], owner_accounts: Iterable[str]) -> Optional[str]:
-    """His exact words from a traced relay, None when the record is not a relay. Raises Refused when it can't be traced.
-    `relay` (inside the signature) = {message_id, place, account, words, kind: typed|tap}."""
+def check_relay(rec: dict[str, Any], owner_accounts: Iterable[str]) -> bool:
+    """False when the record is not a relay, True when it is traced; raises Refused when it can't be traced. `relay` (inside the
+    signature) = {message_id, place, account, words, kind: typed|tap}. The record's own words must be his exact words, so every
+    other check reads what he said and not what an agent wrote about it."""
     said = rec.get("words") if rec["kind"] == "typed" else (rec.get("card") or {}).get("option")
     if "relay" not in rec and not RELAY_RE.search(_norm(said)):
-        return None
+        return False
     r = rec.get("relay")
     if (not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k].strip() for k in ("message_id", "place", "account", "words"))
-            or r.get("kind") not in ("typed", "tap") or r["account"] not in set(owner_accounts)
-            or RELAY_RE.search(_norm(r["words"])) or len(r["message_id"].strip()) < 4):
-        raise Refused("relay-not-traced", "needs his message id, its place, his verified account and his exact words")
-    return r["words"]
+            or r.get("kind") != ("typed" if rec["kind"] == "typed" else "tap") or r["account"] not in set(owner_accounts)
+            or r["words"] != said or RELAY_RE.search(_norm(said)) or len(r["message_id"].strip()) < 4):
+        raise Refused("relay-not-traced", "needs his message id, its place, his verified account and his exact words as the record's own words")
+    return True
 
 
 HARD_LINES = {"clinical-signoff", "wa-health-send", "patient-data", "secrets", "new-spend", "unrecoverable-delete"}
@@ -269,7 +296,9 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
     if hard is not None and hard not in HARD_LINES:
         raise Refused("unknown-hard-line", str(hard))
     tapped = rec["kind"] == "card" or (isinstance(rec.get("relay"), dict) and rec["relay"].get("kind") != "typed")
-    if (tapped and (hard or rec["risk"] == "hard_line" or TAP_NEVER_RE.search(_norm(f"{request.get('target')} {request.get('step')}")))
+    card = rec["card"] if rec["kind"] == "card" else {}
+    if (tapped and (hard or rec["risk"] == "hard_line" or tap_never(card.get("option"), card.get("question"), rec.get("words"), rec.get("question"),
+                                                                    request.get("question"), request.get("target"), request.get("step")))
             or (hard and TAP_WORDS_RE.search(_norm(rec.get("words"))))):
         raise Refused("hard-line-needs-typed-words")
     if hard and rec["risk"] != "hard_line":
@@ -278,10 +307,10 @@ def verify(rec: dict[str, Any], request: dict[str, Any], *, public_keys: dict[st
         raise Refused("hard-line-needs-hard-line-record")
     if request.get("target") not in rec["scope"]["targets"] or request.get("step") not in rec["scope"]["steps"]:
         raise Refused("scope-mismatch")
-    original = relay_words(rec, owner_accounts)
-    his = original if original is not None else rec["words"] if rec["kind"] == "typed" else rec["card"].get("option")
-    reading, condition = read_yes(his, f"{request.get('step')} {request.get('target')}")
-    if reading == "no" and (rec["kind"] == "card" or original is not None):
+    relayed = check_relay(rec, owner_accounts)
+    reading, condition = read_yes(rec["words"] if rec["kind"] == "typed" else card.get("option"), f"{request.get('step')} {request.get('target')}",
+                                  card.get("approves") is True)
+    if card.get("approves", True) is not True or (reading == "no" and (rec["kind"] == "card" or relayed)):
         raise Refused("card-not-affirmative" if rec["kind"] == "card" else "relay-not-affirmative")
     if rec["kind"] == "card" and request.get("question") != rec["card"]["question"]:
         raise Refused("card-question-mismatch")
@@ -758,7 +787,8 @@ def agent_handle(agent: str, rec: dict, request: dict, *, public_keys: dict, led
 # ---- hub: a valid record that an agent refused is a fault ------------------------------------------------
 
 def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callable[[str, str], str],
-             known_faults: Optional[dict] = None, now: Optional[dt.datetime] = None) -> dict[str, str]:
+             known_faults: Optional[dict] = None, now: Optional[dt.datetime] = None,
+             owner_accounts: Iterable[str] = ()) -> dict[str, str]:
     """Re-verify every refusal on the hub. If the hub finds the record VALID for that request, the agent is wrong:
     mark it red and open one Paperclip fix task per (agent, code). Genuinely invalid refusals stay green."""
     status: dict[str, str] = {}
@@ -769,7 +799,7 @@ def hub_scan(ledgers: list[AgentLedger], *, public_keys: dict, open_task: Callab
             rec = r.get("record")
             req = dict(r.get("request") or {})
             try:
-                verify(rec, req, public_keys=public_keys, agent=lg.agent,
+                verify(rec, req, public_keys=public_keys, agent=lg.agent, owner_accounts=owner_accounts,
                        now=now or _t(r["at"], "at"))  # judge it as of the refusal, not later
             except Refused:
                 continue  # the hub agrees it is invalid

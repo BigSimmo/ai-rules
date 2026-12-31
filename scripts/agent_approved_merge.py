@@ -452,8 +452,53 @@ def grants_override(words: str, number: int) -> bool:
     return False
 
 
-def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None) -> bool:
-    """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
+# "Yes, merge PR 9 when green" (Josh, 31 Dec 2026 22:04 AWST: "my yes with a condition counts once that condition is met").
+# Only a condition about the checks or the review can ever be met here, because only those can this script see for itself. The
+# author's column-0 line `CONDITION-MET: <his exact condition> | <how> | <full head sha>` is needed too, but is never proof.
+# Same rule as agent-estate's guard-review (conditionalGrant).
+CONDITIONAL_RE = re.compile(r"(.*?),? ((?:but )?(?:only )?(?:when|once|after|if|as soon as|provided|following|on|unless|until|before|subject to)"
+                            r" (.+?))[.!]?", re.I)
+NEVER_SEEN_RE = re.compile(r"(?:but )?(?:only )?(?:unless|until|before)\b", re.I)
+CHECKS_COND_RE = re.compile(r"(?:(?:it(?:'s| is)|they(?:'re| are)) )?(?:(?:all |the )*(?:ci|checks?|tests?|builds?) )?"
+                            r"(?:(?:is|are|have|has) )?(?:all )?(?:green|pass(?:es|ed|ing)?)", re.I)
+REVIEW_COND_RE = re.compile(r"(?:(?:it(?:'s| is| has been)) )?(?:(?:a|an|the|independent|outside) )*(?:review(?:ed)?|approval|approved)"
+                            r"(?: (?:is done|passes|approves it|approves))?", re.I)
+CONDITION_MET_RE = re.compile(r"^CONDITION-MET: (\S.*?) \| (\S.{2,}?) \| ([0-9a-fA-F]{40})$")
+
+
+def _plain_condition(text: str) -> str:
+    return " ".join(re.sub("[\u2018\u2019]", "'", text).split()).lower()
+
+
+def conditional_grant(words: str, number: int) -> tuple[str, set[str]] | None:
+    """(his condition, what must be true: "checks" and/or "review"), or None when the words are not a yes with a condition.
+    An empty set means a condition this script can't see, so it is never met here."""
+    text = " ".join(re.sub("[\u2018\u2019]", "'", words or "").split())
+    m = CONDITIONAL_RE.fullmatch(text)
+    if not m or "?" in text or RELAYED_WORDS_RE.search(words or "") or not grants_override(m.group(1), number):
+        return None
+    kinds = {"checks" if CHECKS_COND_RE.fullmatch(p) else "review" if REVIEW_COND_RE.fullmatch(p) else ""
+             for p in re.split(r" and (?:(?:when|once|after|if) )?", m.group(3), flags=re.I)}
+    return m.group(2), set() if "" in kinds or NEVER_SEEN_RE.match(m.group(2)) else kinds
+
+
+def condition_seen(condition: str, needs: set[str], comments: list[dict], author: str, since: str, head: str, seen: set[str]) -> bool:
+    if not needs or not needs <= seen:
+        return False
+    for c in comments:
+        if (c.get("author_association") not in TRUSTED_ASSOCIATIONS or (c.get("created_at") or "") < since
+                or ((c.get("user") or {}).get("login") or "").lower() != author.lower()):
+            continue
+        for m in map(CONDITION_MET_RE.fullmatch, visible_lines(c.get("body") or "")):
+            if m and _plain_condition(m.group(1)) == _plain_condition(condition) and m.group(3).lower() == head.lower():
+                return True
+    return False
+
+
+def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None,
+                            current: str = "", seen: set[str] | frozenset[str] = frozenset(), unmet: list[str] | None = None) -> bool:
+    """`current` is the PR's head now and `seen` what this run found true there; a condition he set is added to `unmet` when it
+    isn't met yet. True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
     must name this PR by number and give permission to proceed."""
     if not author or not head or not number:
         return False
@@ -464,12 +509,15 @@ def owner_override_for_head(comments: list[dict], head: str, author: str | None,
             continue
         lines = visible_lines(c.get("body") or "")
         words = [m.group(1) for m in map(JOSH_WORDS_RE.fullmatch, lines) if m]
-        if not any(grants_override(w, number) for w in words):
+        if not any(m and m.group(1).lower() == head.lower() for m in map(OWNER_OVERRIDE_RE.fullmatch, lines)):
             continue
-        for line in lines:
-            m = OWNER_OVERRIDE_RE.fullmatch(line)
-            if m and m.group(1).lower() == head.lower():
+        if any(grants_override(w, number) for w in words):
+            return True
+        for condition, needs in filter(None, (conditional_grant(w, number) for w in words)):
+            if condition_seen(condition, needs, comments, author, c.get("created_at") or "", current, set(seen)):
                 return True
+            if unmet is not None:
+                unmet.append(condition)
     return False
 
 
@@ -1011,11 +1059,16 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
     if risky:
+        unmet: list[str] = []
+        seen = {"checks"} if checks_green(check_runs, statuses)[0] else set()   # a review he waits for is the "approved" case
         if state == "approved":
             verdict = "MUST-FIX-CLOSED after two review rounds" if closed else "REVIEW: APPROVE"
-        elif (any(owner_override_for_head(comments, h, author, pr.get("number")) for h in heads)
+        elif (any(owner_override_for_head(comments, h, author, pr.get("number"), head, seen, unmet) for h in heads)
               and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
+        elif unmet and (top or not codex_clean_for_head(comments, head)):
+            return "skip", (f"Josh's yes has a condition not met yet: \"{unmet[0]}\"; it needs a CONDITION-MET line for the "
+                            "current head, and the checks or review he named must really be done")
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha, or Josh's plain "

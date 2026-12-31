@@ -108,58 +108,82 @@ class F210(unittest.TestCase):
     def test_yes_reading_table(self):
         """The same table is read by scripts/admin-broker/test-owner-record.mjs and by agent-estate."""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "owner_yes_cases.json"), encoding="utf-8") as fh:
-            for text, step, reading, condition in json.load(fh)["cases"]:
-                self.assertEqual(ar.read_yes(text, step), (reading, condition), text)
+            table = json.load(fh)
+        for marked, key in ((False, "cases"), (True, "marked")):
+            for text, step, reading, condition in table[key]:
+                self.assertEqual(ar.read_yes(text, step, marked), (reading, condition), (key, text))
 
-    def test_a_tap_counts_whatever_its_length_and_a_declining_tap_never_does(self):
-        long = "Yes, restart the test service and then " + "tidy up the logs and " * 12 + "say so"
-        for text in ("Approve once", long, "Yes, keep the backup"):
-            self.assertTrue(self.code(self.option(text))["ok"], text)
+    def marked(self, text, approves=True, **kw):
+        return self.rec(card=dict(CARD, option=text, approves=approves), **kw)
+
+    def test_a_tap_counts_by_the_cards_own_mark_and_never_when_it_declines(self):
+        long = "Restart the test service and then " + "tidy up the logs and " * 12 + "say so"
+        for rec in (self.marked(long), self.marked("Approve once"), self.option("Approve once"), self.option("Yes, " + long)):
+            self.assertTrue(self.code(rec)["ok"], rec["card"])
+        self.assertEqual(self.code(self.option(long)), "card-not-affirmative", "no mark, and its words are no plain yes")
+        for mark in (False, None, "yes", 1):
+            self.assertEqual(self.code(self.marked("Yes", mark)), "card-not-affirmative", mark)
         self.assertEqual(self.code(self.option("Approve once"), acted={("r1", "test-service-x", "restart")}), "already-used")
-        for text in ("No", "Not yet", "Don't", "Keep it off", "Yes, keep it off"):
-            self.assertEqual(self.code(self.option(text), {"condition_met": {"condition": text, "how": "checks are green", "at": iso(NOW)}}),
-                             "card-not-affirmative", text)
+        for text in ("No", "Not yet", "Don't", "Keep it off", "Yes, keep it off", "Go without it", "Proceed without the change", "Yes, keep notifications off",
+                     "Yes, leave production as it is", "Go back", "Yes, postpone", "Go with the other option"):
+            for rec in (self.option(text), self.marked(text)):
+                self.assertEqual(self.code(rec), "card-not-affirmative", text)
+        for text in ("Yes, once more tests pass", "Yes, merge on green", "Yes, following review", "Yes, next week"):
+            for rec in (self.option(text), self.marked(text)):
+                self.assertEqual(self.code(rec), "condition-not-met-yet", text)
 
     def test_a_conditional_yes_waits_for_evidence(self):
-        met = {"condition": "when green", "how": "all 12 checks on abc123 passed", "at": iso(NOW)}
+        met = {"condition": "when green", "met": True, "how": "checks-passed", "at": iso(NOW), "ref": "12 of 12 on abc123"}
         typed = dict(kind="typed", card=None)
         for rec in (self.option("Yes, restart when green"), self.rec(words="yes, restart it when green", **typed), self.rec(words="Restart it when green", **typed)):
             self.assertEqual(self.code(rec), "condition-not-met-yet")
-            for bad in (True, "met", {}, dict(met, condition="when red"), dict(met, how=""), dict(met, how="green"), dict(met, how="checks have not finished"),
-                        dict(met, how=True), dict(met, at=""), dict(met, at=iso(NOW - dt.timedelta(hours=2))), dict(met, at=iso(NOW + dt.timedelta(hours=1)))):
+            for bad in (True, "met", {}, dict(met, condition="when red"), dict(met, met="true"), dict(met, met=1), dict(met, met=False), dict(met, how=""),
+                        dict(met, how="CI failed"), dict(met, how="red"), dict(met, how="all green"), dict(met, how=True), dict(met, at=""),
+                        dict(met, at=rec["said_at"]), dict(met, at=iso(NOW - dt.timedelta(hours=2))), dict(met, at=iso(NOW + dt.timedelta(hours=1)))):
                 self.assertEqual(self.code(rec, {"condition_met": bad}), "condition-not-met-yet", bad)
             self.assertEqual(self.code(rec, {"condition_met": met})["condition_met"], met)
-        later = self.rec(words="yes, but only after review", **typed)
-        self.assertEqual(self.code(later, {"condition_met": met}), "condition-not-met-yet")
-        self.assertTrue(self.code(later, {"condition_met": dict(met, condition="but only after review")})["ok"])
+        two = self.rec(words="yes, when green and after review", **typed)
+        self.assertEqual(self.code(two, {"condition_met": met}), "condition-not-met-yet", "only one of his two conditions")
+        self.assertTrue(self.code(two, {"condition_met": dict(met, condition="when green and after review")})["ok"])
 
     def test_a_relayed_yes_counts_only_when_traced(self):
         relay = {"message_id": "cmsg_abc123", "place": "Claude chat", "account": "owner-1", "words": "yes, restart it", "kind": "typed"}
-        mk = lambda r, **kw: self.rec(kind="typed", card=None, words="Josh said yes", extra={"relay": r} if r is not None else None, **kw)
+        mk = lambda r, words="yes, restart it", **kw: self.rec(kind="typed", card=None, words=words, extra={"relay": r}, **kw)
         own = {"owner_accounts": {"owner-1"}}
         self.assertTrue(self.code(mk(relay), **own)["ok"])
         for bad in (None, {}, "yes", dict(relay, message_id=""), dict(relay, place=""), dict(relay, words=""), dict(relay, account="someone-else"),
-                    dict(relay, kind="heard"), dict(relay, words="Josh said yes")):
+                    dict(relay, kind="heard"), dict(relay, kind="tap"), dict(relay, words="yes, restart everything")):
             self.assertEqual(self.code(mk(bad), **own), "relay-not-traced", bad)
-        self.assertEqual(self.code(mk(relay)), "relay-not-traced")  # the caller knows no verified account
+        self.assertEqual(self.code(mk(dict(relay, words="Josh said yes"), "Josh said yes"), **own), "relay-not-traced", "an agent's words, not his")
+        self.assertEqual(self.code(self.rec(kind="typed", card=None, words="Josh said yes"), **own), "relay-not-traced")
+        self.assertEqual(self.code(mk(relay)), "relay-not-traced", "the caller knows no verified account")
         self.assertEqual(self.code(self.option("Approves (relayed by Claude)"), **own), "relay-not-traced")
-        self.assertEqual(self.code(mk(dict(relay, words="no, leave it")), **own), "relay-not-affirmative")
-        self.assertEqual(self.code(mk(dict(relay, words="yes, when green")), **own), "condition-not-met-yet")
+        # Every ordinary check reads his own words.
+        for words, want in (("no, leave it", "relay-not-affirmative"), ("yes, when green", "condition-not-met-yet"), ("yes, release the ESTOP", "estop-josh-only")):
+            self.assertEqual(self.code(mk(dict(relay, words=words), words), **own), want, words)
+        self.assertEqual(self.code(mk(dict(relay, words="yes, restart it (tapped)"), "yes, restart it (tapped)", risk="hard_line"),
+                                   {"hard_line": "new-spend"}, **own), "hard-line-needs-typed-words")
 
     def test_hard_lines_refuse_a_tap_and_a_relayed_tap(self):
         relay = {"message_id": "cmsg_abc123", "place": "Claude chat", "account": "owner-1", "words": "yes, restart it", "kind": "tap"}
         own = {"owner_accounts": {"owner-1"}}
         for line in sorted(ar.HARD_LINES):
-            for rec in (self.option("Yes"), self.option("Yes", risk="hard_line"),
+            for rec in (self.option("Yes"), self.option("Yes", risk="hard_line"), self.marked("Yes", risk="hard_line"),
                         self.rec(kind="typed", card=None, words="yes, restart it", risk="hard_line", extra={"relay": relay}),
                         self.rec(kind="typed", card=None, words="yes, restart it (tapped)", risk="hard_line")):
                 self.assertEqual(self.code(rec, {"hard_line": line}, **own), "hard-line-needs-typed-words", line)
-            typed = self.rec(kind="typed", card=None, words="Josh said yes", risk="hard_line", extra={"relay": dict(relay, kind="typed")})
+            typed = self.rec(kind="typed", card=None, words="yes, restart it", risk="hard_line", extra={"relay": dict(relay, kind="typed")})
             self.assertTrue(self.code(typed, {"hard_line": line}, **own)["ok"], line)
-        # A tap is refused by the signed step and target too, when the agent named no hard line.
-        for target, step in (("guard-proxy", "install"), ("patient-filter", "loosen"), ("backup-bucket", "delete"), ("api-key", "rotate"), ("claude", "top-up-billing")):
-            rec = self.option("Yes", targets=[target], steps=[step])
-            self.assertEqual(self.code(rec, {"target": target, "step": step}), "hard-line-needs-typed-words", target)
+        # A tap is refused by the button, question, target and step too, when the agent named no hard line.
+        for target, step in (("guard-proxy", "install"), ("patient-filter", "loosen"), ("backup-bucket", "delete"), ("api-key", "rotate"), ("claude", "top-up-billing"),
+                             ("credits", "buy"), ("disk-2", "erase"), ("database-x", "remove")):
+            for text in ("Yes", "Approve once"):
+                self.assertEqual(self.code(self.marked(text, targets=[target], steps=[step]), {"target": target, "step": step}), "hard-line-needs-typed-words", target)
+        for text in ("Approve and also wipe the patient database", "Approve and turn off the patient filter", "Approve and buy more credits"):
+            for rec in (self.option(text), self.marked(text)):
+                self.assertEqual(self.code(rec), "hard-line-needs-typed-words", text)
+        self.assertEqual(self.code(self.rec(card=dict(CARD, question="Restart it and erase disk-2?")), {"question": "Restart it and erase disk-2?"}),
+                         "hard-line-needs-typed-words")
         rec = self.option("Yes", targets=["estop"], steps=["restart"])
         self.assertEqual(self.code(rec, {"target": "estop"}), "estop-josh-only")
 
