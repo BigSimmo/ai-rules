@@ -111,6 +111,13 @@ Approvals in Claude or Codex chats are not stamped by the notary; they keep the 
 signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
 tracked in JOSA-993.
 
+### From any agent to Josh's phone
+
+Any agent files the command with `admin.mjs request ... --by <agent>`. Routine commands run at once. For a held one,
+Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It sends the whole command to Josh's private
+Telegram chat through the notary, waits for the signed reply and passes the record to `approve-by-record`. It issues no
+approval itself, and the broker still makes every check. A command too long or with hidden characters is refused.
+
 ## Private approval decision log (Item 25)
 
 `approval_record.DecisionLog` writes an append-only JSONL record of every approval decision (both Josh's channel approvals via `channel_approval.take_approval(..., decision_log=...)` and agent PR approvals/holds via `scripts/agent_approved_merge.py` `record_pr_decision`).

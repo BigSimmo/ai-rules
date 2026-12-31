@@ -149,6 +149,7 @@ jobs:
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
           node scripts/admin-broker/test-owner-record.mjs
+          python -B scripts/admin-broker/test_phone_admin.py
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
