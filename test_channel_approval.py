@@ -734,6 +734,29 @@ class Phase2(unittest.TestCase):
         except ca.Declined:
             return "no"
 
+    def test_naming_some_of_a_step_is_not_a_yes_to_all_of_it(self):
+        for step in ("restart-clear-cache", "restart, clear cache", "restart/clear-cache", "restart & clear cache", "restart then clear cache"):
+            ask = dict(target="web-api", step=step, question="Restart it and clear the cache?")
+            self.assertEqual(self.code(ev(text="yes, restart it", reply_to="req1"), pend(**ask)), "names-only-part", step)
+            self.assertEqual(self.everyday("yes", ask), "low", step)
+            self.assertEqual(self.everyday(f"yes, restart it {'then' if 'then' in step else 'and'} clear the cache", ask), "low", step)
+        self.assertEqual(self.code(ev(text="yes, restart the worker", reply_to="req1"), pend(target="web-and-worker")), "names-only-part")
+        self.assertEqual(self.everyday("yes, restart web-and-web-worker", dict(target="web-and-web-worker")), "low")
+        self.assertEqual(self.code(ev(text="yes, restart api-2", reply_to="req1"), pend(target="api, api-2")), "names-only-part")
+
+    def test_a_sensitive_ask_needs_a_reply_even_unmarked(self):
+        plain = dict(target="web-api", step="restart", question="Restart the web api?")
+        self.assertEqual(self.everyday("yes", plain, reply_to=None), "low")
+        for ask in (dict(target="recycle-bin", step="empty", question="Empty the recycle bin?"),
+                    dict(target="web-api", step="restart-clear-cache", question="Restart it and clear the cache?"),
+                    dict(plain, question="Restart it? This can't be undone."),
+                    dict(plain, question="Restart it with the guard off?"),
+                    dict(plain, question="Restart it after changing the medication dose list?"),
+                    dict(plain, question="Restart it? It costs $40."),
+                    dict(plain, target="web-\u0430pi")):
+            self.assertEqual(self.everyday("yes", ask, reply_to=None), "no", ask)
+            self.assertTrue(ca._needs_reply(pend(**ask)), ask)
+
     def test_a_yes_in_everyday_words_counts_and_anything_unclear_does_not(self):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "everyday_yes_cases.json"), encoding="utf-8") as fh:
             table = json.load(fh)
