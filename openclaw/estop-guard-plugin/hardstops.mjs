@@ -1438,7 +1438,7 @@ export function evaluateHardstops(request, opts = {}) {
       splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && (FORCE_PUSH_RE.test(s) || HISTORY_WIPING_PUSH_RE.test(s))),
     );
     const INLINE_LANG_EXEC_RE = /^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b/i;
-    const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)|import\b[^;\n]*\bnode:fs)\b|\.(?:unlink|rmdir|rm)\s*\(/i;
+    const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)|import\b[^;\n]*\bnode:fs)\b|(?<![.\w])(?:eval|exec)\s*\(|\bgetattr\s*\(\s*Path\b|\bgetattr\s*\((?:[^()]|\([^()]*\))*?,\s*['"](?:unlink|rmdir|rm(?:dir|tree|sync)?|rename(?:sync)?|replace|write(?:_text|_bytes|file(?:sync)?|sync)?|open(?:sync)?|remove|rmtree|system|popen|spawn(?:sync)?|exec(?:file(?:sync)?|sync)?)['"]|\.(?:unlink|rmdir|rm|rename|write_text|write_bytes)\s*\(|\bPath\.replace\s*\(|\.replace\s*\((?!\s*(?:(?:year|month|day|hour|minute|second|microsecond|tzinfo|fold)\s*=|\{))(?:[^,()]|\([^)]*\))*\)|\.open\s*\((?:[^()]|\([^()]*\))*?['"](?:[wax](?:[tb]\+?|\+[tb]?)?|[tb](?:[wax]\+?|\+[wax])|\+(?:[wax][tb]?|[tb][wax])|r(?:[tb]\+|\+[tb]?)|[tb](?:r\+|\+r)|\+(?:r[tb]?|[tb]r))\\?['"]/i;
     const isProtectedDelete = action === 'protected_delete' || variants.some(v =>
       splitShellStatements(blankSearchPatternText(v)).some(s => {
         if (stmtIsProse(s)) return false;
@@ -1486,7 +1486,7 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching direct access to a protected approval signing key (prod-approval.key, admin-approval.key).' };
     }
 
-    // Opaque Outlook sends need an independently verified, non-WA saved draft.
+    // Only the installed Outlook preflight can attest an approved draft.
     const rawSendInput = request.toolInput ?? request.args;
     const sendInput = rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput) ? rawSendInput : {};
     const serializedSendArgs = JSON.stringify(rawSendInput ?? command);
@@ -1500,17 +1500,20 @@ export function evaluateHardstops(request, opts = {}) {
         || ((isOutlookLocal || isOpaqueOutlookSend) && EXCHANGE_DN_RE.test(serializedSendArgs))
       )
     );
-    let trustedNonWaDraft = false;
+    let trustedApprovedDraft = false;
     if (!knownWaSend && OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim()) &&
         typeof sendInput.id === 'string' && sendInput.id.trim() &&
         typeof sendInput.expected_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(sendInput.expected_sha256.trim()) &&
         typeof opts.draftClassifier === 'function') {
-      try { trustedNonWaDraft = opts.draftClassifier(request) === 'non_wa_health'; } catch {}
+      try {
+        const verdict = opts.draftClassifier(request);
+        trustedApprovedDraft = verdict === 'approved_draft' && !!sendInput.approval_record_json;
+      } catch {}
     }
-    if (knownWaSend || (isOpaqueOutlookSend && !trustedNonWaDraft)) {
+    if (knownWaSend || (isOpaqueOutlookSend && !trustedApprovedDraft)) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
-      return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: WA Health is draft-only. An Outlook draft send needs an independently verified non-WA draft matching its SHA-256 fingerprint.' };
+      return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: use an independently verified saved draft with exact permission. WA Health policy and access mail cannot be sent.' };
     }
 
     // Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).

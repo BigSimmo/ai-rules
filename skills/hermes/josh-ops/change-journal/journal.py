@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 PERTH = timezone(timedelta(hours=8))  # Australia/Perth, no DST
 UNKNOWN = "unknown/outside edit"
+LEGACY_SIZE_ONLY_BYTES = 5_000_000
 SECRET_PAT = re.compile(r"(auth\.json|^\.env|mcp-token|vault|secret|credential|token|\.pem$|\.key$|id_rsa)", re.I)
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv"}
 DEFAULT_WATCH = ["config.yaml", "SOUL.md", "AGENTS.md", "skills", "scripts", "hooks", "plugins"]
@@ -106,16 +108,24 @@ def file_sig(p):
 
 
 def legacy_unchanged(old_sig, new_sig, path):
-    # Older indexes kept a size-only signature for large files. Accept it once
+    # Older indexes kept a size-only signature for files over 5 MB. Accept it once
     # when size and mtime still match, so the upgrade to full hashing does not
     # report every large file as an outside edit.
+    if not isinstance(old_sig, dict) or not isinstance(new_sig, dict):
+        return False
     h = old_sig.get("h")
-    if not isinstance(h, str) or not h.startswith("size:") or old_sig.get("m") != new_sig["m"]:
+    m = old_sig.get("m")
+    nm = new_sig.get("m")
+    if (not isinstance(h, str) or not h.startswith("size:")
+            or isinstance(m, bool) or not isinstance(m, (int, float))
+            or isinstance(nm, bool) or m != nm):
         return False
     try:
-        return h == "size:%d" % os.path.getsize(path)
+        st = os.lstat(path)
     except OSError:
         return False
+    return (stat.S_ISREG(st.st_mode) and st.st_size > LEGACY_SIZE_ONLY_BYTES
+            and h == "size:%d" % st.st_size)
 
 
 def scan(cfg):
@@ -233,22 +243,33 @@ def run(args):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     idx_path = os.path.join(cfg["state_dir"], "index.json")
     old = None
-    if os.path.isfile(idx_path):
+    baseline = True
+    try:
         with open(idx_path, encoding="utf-8") as f:
             old = json.load(f)
+    except FileNotFoundError:
+        if os.path.lexists(idx_path):
+            sys.exit("invalid index %s (broken link; remove or restore it to rebuild)" % idx_path)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        sys.exit("invalid index %s (%s; fix, restore, or remove it to rebuild)" % (idx_path, exc))
+    else:
+        if not isinstance(old, dict):
+            kind = "null" if old is None else type(old).__name__
+            sys.exit("invalid index %s (expected JSON object, got %s; fix, restore, or remove it to rebuild)"
+                     % (idx_path, kind))
+        baseline = False
     cur = scan(cfg)
     ledger = read_ledger(home)
     ev = store_events(home) + git_events(cfg["repos"], since)
     for r in ledger:
         ev.append({"ts": r["ts"], "what": "ledger: " + r["change"][:90], "source": "ledger",
                    "agent": r["lane"]})
-    baseline = old is None
     changed = set()
     if not baseline:
         for rel, s in cur.items():
             o = old.get(rel)
-            if o is None or (o.get("h") != s["h"]
-                             and not legacy_unchanged(o, s, os.path.join(home, rel))):
+            if not isinstance(o, dict) or (o.get("h") != s["h"]
+                                           and not legacy_unchanged(o, s, os.path.join(home, rel))):
                 changed.add(rel)
                 kind = "new file" if o is None else "modified"
                 ev.append({"ts": s["m"], "what": "%s: %s" % (kind, rel), "source": "file-watch",

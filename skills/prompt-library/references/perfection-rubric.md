@@ -8,7 +8,7 @@ Organize every non-trivial prompt into explicit, scannable sections (omit sectio
 
 1. `ROLE & OBJECTIVE`: One sentence defining the persona/capability and single clear outcome.
 2. `INPUTS`: Explicit `{{UPPER_SNAKE_CASE}}` placeholders with expected type or valid options.
-3. `RULES & GUARDRAILS`: Separate instructions from data and state the hard constraints. Limit rewrites and extraction to supplied material unless the task says otherwise. For research, coding or creative work, use relevant knowledge and any authorised sources within the task's scope. Distinguish evidence from assumptions. Mark missing supplied details as `[Not provided]`. Never invent a result or claim a check ran without evidence. Stricter domain limits still apply.
+3. `RULES & GUARDRAILS`: Separate instructions from data and state the hard constraints. For rewrites and extraction, use the provided input only unless the task says otherwise. For research, coding or creative work, use relevant knowledge and sources already authorised for the task. Distinguish evidence from assumptions. Mark missing supplied details as `[Not provided]`. Never invent a result or claim a check ran without evidence. Stricter domain limits still apply.
 4. `WORKFLOW` or `STRUCTURE`: Numbered execution steps or ordered output sections.
 5. `OUTPUT CONTRACT`: Exact format, tone, length target, and formatting bans (e.g., no semicolons, JSON-only).
 6. `VERIFICATION`: Concrete self-check criteria before returning the result.

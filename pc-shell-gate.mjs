@@ -176,6 +176,131 @@ export function riskWarnings(command) {
   return RISK_RULES.filter(([re]) => re.test(command)).map(([, why]) => why);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// GitHub post text (30 Dec 2026). Hermes Cloud posts its PR reviews and comments through this gate with
+// `gh pr comment|review ... --body '<text>'` (or gh-agent, which runs gh as bigsimmo-agents[bot]). The review text is
+// only sent to GitHub, never run, but the word checks above read it like a command: a review of an ESTOP change says
+// "ESTOP", so the whole post was refused with exit 77 and the review stalled. For a gh pr/issue comment, review,
+// create or edit, a --body/-b/--title/-t value that is a plain literal string is blanked before the hidden-command,
+// always-refused and secret-print checks only. Everything else in the command is still checked, the shared guard still
+// reads the full text (so a key or token pasted into a post is still refused), and a body with $ (which PowerShell
+// would expand and run), a --body-file path, or any quote form the parser below cannot match exactly is left in place.
+// ---------------------------------------------------------------------------------------------------------------
+
+// Splits the command into statements of top-level tokens, reading quotes the way PowerShell does (curly quotes count,
+// '' and "" are quotes inside a string, a backtick escapes the next character). It gives up (returns null, so nothing
+// is blanked) wherever this simple reading could differ from PowerShell's: a comment (# or <# #>), a here-string, the
+// --% stop-parsing token, or $ inside a double-quoted string (where $(...) can hold quotes of its own).
+const SQ_CH = /['\u2018-\u201b]/;
+const DQ_CH = /["\u201c-\u201e]/;
+function tokeniseStatements(text) {
+  const statements = [];
+  let tokens = [];
+  let tok = null;
+  const endTok = i => { if (tok) { tok.end = i; tokens.push(tok); tok = null; } };
+  const endStmt = i => { endTok(i); statements.push(tokens); tokens = []; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    // A lone & that starts a statement is the call operator (& 'C:\\...\\gh.exe' ...), not a separator.
+    if (ch === '&' && text[i + 1] !== '&' && !tok && !tokens.length) { tokens.push({ start: i, end: i + 1 }); continue; }
+    if (ch === ';' || ch === '|' || ch === '&' || ch === '\n' || ch === '\r') { endStmt(i); continue; }
+    if (/\s/.test(ch)) { endTok(i); continue; }
+    if (ch === '#') return null;
+    if (ch === '@' && (SQ_CH.test(text[i + 1] ?? '') || DQ_CH.test(text[i + 1] ?? ''))) return null;
+    tok ??= { start: i };
+    if (ch === '`') { i++; continue; }
+    if (SQ_CH.test(ch)) {
+      for (i++; i < text.length; i++) {
+        if (SQ_CH.test(text[i])) { if (SQ_CH.test(text[i + 1] ?? '')) { i++; continue; } break; }
+      }
+      if (i >= text.length) return null;
+      continue;
+    }
+    if (DQ_CH.test(ch)) {
+      for (i++; i < text.length; i++) {
+        if (text[i] === '`') { i++; continue; }
+        if (text[i] === '$') return null;
+        if (DQ_CH.test(text[i])) { if (DQ_CH.test(text[i + 1] ?? '')) { i++; continue; } break; }
+      }
+      if (i >= text.length) return null;
+      continue;
+    }
+  }
+  endStmt(text.length);
+  for (const stmt of statements) for (const t of stmt) if (text.slice(t.start, t.end).startsWith('--%')) return null;
+  return statements;
+}
+
+// The program, pinned (independent review, rounds 2, 3 and 6): bare gh or gh.exe (found on PATH), the installed
+// C:\Program Files\GitHub CLI\gh.exe, or node with the installed C:\Users\joshs\ai-rules\scripts\gh-agent.mjs, which
+// starts gh with no shell. Never a batch wrapper (cmd.exe would parse the text again) and never any other path, which
+// an agent could have written a look-alike to. Then `pr` or `issue` and a posting subcommand.
+const unquote = w => (/^(['"]).*\1$/s.test(w) ? w.slice(1, -1) : w);
+const GH_PROGRAM_OK = w => /^gh(?:\.exe)?$/i.test(w) || /^(['"])c:\\program files\\github cli\\gh\.exe\1$/i.test(w);
+const GH_AGENT_OK = w => /^c:\\users\\joshs\\ai-rules\\scripts\\gh-agent\.mjs$/i.test(unquote(w));
+// The only other statements a blanked post may share its command with: a plain change of folder. Anything else could
+// redefine gh first (a function, an alias, $env:PATH) and turn the post text back into code (independent review, round 3).
+const PLAIN_CD_RE = /^(?:set-location|cd|sl|push-location|pushd)\s+(?:'[^'\u2018-\u201b]*'|"[^"`$\u201c-\u201e]*"|[^\s'"`$(){}@;|&\u2018-\u201e]+)$/i;
+// Hermes Cloud opens almost every command with `$ProgressPreference = 'SilentlyContinue';` (997 of the last 1,000 on
+// the PC, 31 Dec 2026). Setting one of PowerShell's own output preferences to a fixed word changes how much is printed,
+// never which program gh is, so it may sit beside a blanked post too.
+const PREFERENCE_RE = /^\$(?:progress|erroraction|warning|information|verbose|debug)preference\s*=\s*'(?:silentlycontinue|continue|stop|ignore)'$/i;
+const POST_SUB = { pr: /^(?:comment|review|create|edit)$/i, issue: /^(?:comment|create|edit)$/i };
+// A whole straight single-quoted literal, or a double-quoted one with no $ and no curly quote.
+const LITERAL_RE = /^(?:'(?:[^'\u2018-\u201b]|'')*'|"(?:[^"`$\u201c-\u201e]|`[^\r\n$])*")$/;
+
+export function blankGithubPostText(command) {
+  const text = String(command ?? '');
+  if (!/gh/i.test(text)) return text;
+  const statements = tokeniseStatements(text);
+  if (!statements) return text;
+  const cuts = [];
+  const others = [];
+  for (const stmt of statements) {
+    if (!stmt.length) continue;
+    const words = stmt.map(t => text.slice(t.start, t.end));
+    const before = cuts.length;
+    blankPostStatement(text, stmt, words, cuts);
+    if (cuts.length === before) others.push(text.slice(stmt[0].start, stmt[stmt.length - 1].end));
+  }
+  if (!cuts.length || !others.every(o => PLAIN_CD_RE.test(o.trim()) || PREFERENCE_RE.test(o.trim()))) return text;
+  let out = '';
+  let at = 0;
+  for (const [s, e] of cuts) { out += text.slice(at, s) + "'[post text]'"; at = e; }
+  return out + text.slice(at);
+}
+
+// The whole post must fit this short list, word by word, or nothing is blanked (independent review, rounds 4 and 5:
+// a flag left without a value, an empty argument or a stray -- lets the next text be read as a gh flag such as
+// --body-file <a key>). Post text must be a quoted literal that is not empty, does not start with -, and holds no ",
+// backtick or trailing \ (Windows PowerShell 5.1 would split it).
+const TEXT_FLAGS = new Set(['--body', '-b', '--title', '-t']);
+const SWITCHES = new Set(['--comment', '-c', '--approve', '-a', '--request-changes', '-r', '--draft', '-d']);
+const REPO_FLAGS = new Set(['--repo', '-R']);
+const REF_FLAGS = new Set(['--base', '-B', '--head', '-H']);
+const postText = w => LITERAL_RE.test(w) && /^[^-"`\u201c-\u201e][^"`\u201c-\u201e]*$/s.test(w.slice(1, -1)) && !/\\$/.test(w.slice(1, -1));
+
+function blankPostStatement(text, stmt, words, cuts) {
+  let k = 0;
+  if (words[k] === '&') k++;
+  if (/^node(?:\.exe)?$/i.test(words[k] ?? '') && GH_AGENT_OK(words[k + 1] ?? '')) k += 2;
+  else if (GH_PROGRAM_OK(words[k] ?? '')) k += 1;
+  else return;
+  const sub = POST_SUB[String(words[k] ?? '').toLowerCase()];
+  if (!sub || !sub.test(words[k + 1] ?? '')) return;
+  const mine = [];
+  for (let j = k + 2; j < words.length; j++) {
+    const w = words[j];
+    const next = words[j + 1] ?? '';
+    if (TEXT_FLAGS.has(w) && postText(next)) { mine.push([stmt[j + 1].start, stmt[j + 1].end]); j++; continue; }
+    if (REPO_FLAGS.has(w) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(next)) { j++; continue; }
+    if (REF_FLAGS.has(w) && /^[A-Za-z0-9_.\/-]+$/.test(next) && !next.startsWith('-')) { j++; continue; }
+    if (SWITCHES.has(w) || /^\d{1,7}$/.test(w)) continue;
+    return; // anything else: leave the whole command to the usual checks
+  }
+  if (mine.length) cuts.push(...mine);
+}
+
 /**
  * Decides what happens to a command before anyone is asked. Returns { refused: reason } or { refused: null, risks }.
  * The off switch and ESTOP are checked first, so neither sends a card.
@@ -187,11 +312,13 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   if (estop.blocked) return { refused: `ESTOP is active (${estop.reason})`, card: false };
   const text = String(command ?? '');
   if (!text.trim()) return { refused: 'there is no command. This key has no interactive shell', card: false };
-  const hidden = hiddenReason(text);
+  // Review and comment text posted to GitHub is blanked for these three word checks only (see blankGithubPostText).
+  const scan = blankGithubPostText(text);
+  const hidden = hiddenReason(scan);
   if (hidden) return { refused: hidden, card: false };
-  const always = alwaysRefusedReason(text);
+  const always = alwaysRefusedReason(scan);
   if (always) return { refused: always, card: false };
-  if (isSecretPrintCommand(text)) return { refused: 'it would print a secret', card: false };
+  if (isSecretPrintCommand(scan)) return { refused: 'it would print a secret', card: false };
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);

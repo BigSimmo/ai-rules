@@ -26,16 +26,22 @@ const owner = mk(), stranger = mk();
 writeFileSync(keysFile, JSON.stringify({ 'owner-key': owner.raw }));
 const NOW = Date.now();
 const iso = ms => new Date(ms).toISOString();
+t('ordinary uses of resume and re-enable are not owner-only; agents, stops and unknown names still are', () => {
+  const cases = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_only_resume.json'), 'utf8'));
+  for (const c of cases.ordinary) assert.equal(v.ownerOnlyV2(c.texts, c.idents), false, JSON.stringify(c));
+  for (const c of cases.owner_only) assert.equal(v.ownerOnlyV2(c.texts, c.idents), true, JSON.stringify(c));
+});
 const HELD = 'Set-NetFirewallProfile -All -Enabled False';     // on the hold list: not routine
 const ROUTINE = 'Restart-Service -Name Spooler';
 let n = 0;
 const file = (command, by = 'codex') => { const r = m.createRequest(command, { by, env: { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker') } }); assert.ok(r.ok, r.reason); return r; };
 const sign2 = (rec, key = owner.privateKey) => { const body = { ...rec }; delete body.sig; return { ...body, sig: sign(null, v.canonicalV2(body), key).toString('base64') }; };
+const shown = q => `${m.ASK_INTRO}\nAsked by codex\n${q.command}\n${m.replyLine(q.command)}`;
 const issue = (r, over = {}, key) => {
   const q = m.adminApprovalRequest(r.request, r.requestSha256);
   return sign2({ v: 1, id: `rec-${++n}`, kind: 'typed', claude_msg_id: `msg-${n}`, said_at: iso(NOW - 60_000), issued_at: iso(NOW - 50_000),
     expires_at: iso(NOW + 10 * 60_000), scope: { targets: [q.target], steps: [q.step] }, risk: 'low', key_id: 'owner-key',
-    words: 'yes, run it', taken_by: 'owner-channel', ...over }, key);
+    words: m.approvalPhrase(r.request.command) || 'yes, run it', question: shown(r.request), taken_by: 'owner-channel', ...over }, key);
 };
 const byRecord = (r, rec, o = {}) => m.approveByRecord(r.id, { requestSha256: r.requestSha256, record: rec, by: 'second-agent', env, ...o });
 const refused = (res, re) => { assert.equal(res.ok, false, 'should be refused'); if (re) assert.match(res.reason, re); };
@@ -150,7 +156,7 @@ t('expires_at with a +08:00 or +0800 offset is stored as the correct instant and
   const local = ms => iso(ms + 8 * 3_600_000).replace('Z', '+08:00');
   for (const fmt of [local, ms => local(ms).replace('+08:00', '+0800')]) {
     const r = file(HELD);
-    const exp = Math.floor((NOW + 5 * 60_000) / 1000) * 1000;
+    const exp = Math.floor((NOW + 5_000) / 1000) * 1000;
     const rec = issue(r, { expires_at: fmt(exp) });
     const res = byRecord(r, rec, { now: NOW });
     assert.ok(res.ok, res.reason);
@@ -200,11 +206,11 @@ t('disk group: another agent cannot approve it, in the helper or by a hand-writt
   // The second command also matches an earlier hold rule; the disk rule still decides.
   for (const c of [DISK, `Set-NetFirewallProfile -All -Enabled False; ${DISK}`, 'vssadmin delete shadows /all', 'bcdedit /set testsigning on']) {
     const r = fileIn(e, c);
-    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /typed words/);
+    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /cannot be approved from a phone/);
     plant(e, r, { kind: 'agent', by: 'second-agent', where: 'task' });
     const out = runIn(e, r.id);
     assert.equal(out.ran, false, c);
-    assert.match(out.reason, /typed words/);
+    assert.match(out.reason, /cannot be approved from a phone/);
   }
 });
 t('disk group: auto, chat and key-signed approvals are refused too', () => {
@@ -212,34 +218,82 @@ t('disk group: auto, chat and key-signed approvals are refused too', () => {
   for (const over of [{ kind: 'auto' }, { kind: 'chat', quote: 'yes', where: 'x' }]) {
     const r = fileIn(e, DISK); plant(e, r, over);
     const out = runIn(e, r.id);
-    assert.equal(out.ran, false); assert.match(out.reason, /typed words/);
+    assert.equal(out.ran, false); assert.match(out.reason, /cannot be approved from a phone/);
   }
   const r = fileIn(e, DISK);
-  refused(m.approve(r.id, 'k'.repeat(64), { requestSha256: r.requestSha256, by: 'second-agent', env: e }), /typed words/);
+  refused(m.approve(r.id, 'k'.repeat(64), { requestSha256: r.requestSha256, by: 'second-agent', env: e }), /cannot be approved from a phone/);
   const expires = Date.now() + 60_000;
   const sig = createHmac('sha256', 'k'.repeat(64)).update(`admin.v2\n${r.id}\n${r.request.sha256}\n${r.requestSha256}\n${expires}`).digest('hex');
   plant(e, r, { expires, sig });
   const out = runIn(e, r.id);
-  assert.equal(out.ran, false); assert.match(out.reason, /typed words/);
+  assert.equal(out.ran, false); assert.match(out.reason, /cannot be approved from a phone/);
 });
-t('disk group: only a typed record signed as a hard line is accepted, and it runs once', () => {
+// Josh, 31 Dec 2026: phone approvals are "without disk and boot commands".
+t('disk group: a signed yes from the phone is refused too, whatever it says, and at run time', () => {
   const e = tierEnv('record');
-  const r = fileIn(e, DISK), q = m.adminApprovalRequest(r.request, r.requestSha256);
-  assert.equal(q.hard_line, 'unrecoverable-delete');
-  refused(byRecord(r, issue(r), { env: e }), /hard-line-needs-hard-line-record/);
-  refused(byRecord(r, issue(r, { kind: 'card', words: undefined, risk: 'hard_line', card: { id: 'card-9', question: q.question, option: 'Yes' } }), { env: e }), /typed words/);
-  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
-  const ok = byRecord(r, issue(r, HARD), { env: e });
-  assert.ok(ok.ok, ok.reason);
-  const ran = [];
-  assert.equal(runIn(e, r.id, c => { ran.push(c); return { code: 0, stdout: '', stderr: '' }; }).ran, true);
-  assert.deepEqual(ran, [DISK]);
-  assert.equal(runIn(e, r.id), undefined);
+  for (const c of [DISK, 'bcdedit /set testsigning on', `Set-NetFirewallProfile -All -Enabled False; ${DISK}`]) {
+    const r = fileIn(e, c), q = m.adminApprovalRequest(r.request, r.requestSha256);
+    for (const over of [{}, HARD, { kind: 'card', words: undefined, risk: 'hard_line', card: { id: 'card-9', question: q.question, option: 'Yes' } }]) {
+      refused(byRecord(r, issue(r, over), { env: e }), /cannot be approved from a phone/);
+    }
+    plant(e, r, { kind: 'record', by: 'second-agent', record: issue(r, HARD), expires: Date.now() + 10_000 });
+    const out = runIn(e, r.id);
+    assert.equal(out.ran, false); assert.match(out.reason, /cannot be approved from a phone/);
+    const st = m.requestState(fileIn(e, c).id, e);
+    assert.match(st.state, /Administrator window/); assert.equal(st.approval_ref, undefined);
+  }
+});
+// Josh, 31 Dec 2026: "also holding protected commands when they're written in quotes".
+t('a protected command written with quotes or escape marks is held, and ordinary quoted commands stay routine', () => {
+  const e = tierEnv('quotes');
+  for (const c of ['& "C:\\Program Files\\Tailscale\\tailscale.exe" down', '"netsh" advfirewall set allprofiles state off', "& 'net' user bob /add", 'n`et user bob /add',
+    'tail`scale down', 'Set-NetFire`wallProfile -All -Enabled False', "& ('Set-NetFirewall'+'Profile') -All -Enabled False", '& "netsh.exe" interface portproxy add v4tov4',
+    '"icacls" "C:\\Windows" /grant x:F', '& ("netsh") advfirewall set allprofiles state off', "& ('net') user bob /add", '& \u201cnetsh\u201d advfirewall set allprofiles state off']) {
+    assert.ok(m.autoHoldReason(c), c);
+    const r = fileIn(e, c);
+    assert.equal(runIn(e, r.id), undefined, c);
+    assert.match(m.requestState(r.id, e).approval_question, /then type: yes, change /);
+  }
+  for (const c of [ROUTINE, 'Restart-Service -Name "Spooler"', '& "C:\\Program Files\\Git\\bin\\git.exe" status', '& "C:\\Program Files\\Tailscale\\tailscale.exe" status',
+    'Get-Service -Name "Tailscale"', 'Get-NetFirewallRule -DisplayName "x"', 'Copy-Item "C:\\a b\\x" "D:\\y"', 'Start-ScheduledTask -TaskName "Paperclip Worker"',
+    'New-NetFirewallRule -DisplayName "x" -Direction "Outbound" -Action Allow', 'Write-Output "format d: /q"', 'git commit -m "Stop rm -rf D:\\ in cleanup"']) {
+    assert.equal(m.autoHoldReason(c), '', c);
+  }
+});
+// Josh, 31 Dec 2026: "for risky i have to state exactlyw hat i want", "you tell me the phrase to say".
+t('a risky command shows the phrase to type, and only that phrase approves it', () => {
+  const e = tierEnv('phrase');
+  const cases = [
+    ['Set-MpPreference -DisableRealtimeMonitoring $true', 'yes, change Microsoft Defender on my PC'],
+    ['Set-NetFirewallProfile -All -Enabled False', 'yes, change the firewall on my PC'],
+    ['net user bob /add', 'yes, change Windows accounts on my PC'],
+    ['Enable-PSRemoting -Force', 'yes, change remote access on my PC'],
+    ['icacls C:\\Windows /grant x:F', 'yes, change system folder permissions on my PC'],
+    ['tailscale down', 'yes, change Tailscale on my PC'],
+    ['net user bob /add; Set-NetFirewallProfile -All -Enabled False', 'yes, change the firewall and Windows accounts on my PC'],
+    ['net user bob /add; & "C:\\Program Files\\Tailscale\\tailscale.exe" down', 'yes, change Windows accounts and Tailscale on my PC'],
+    ['net user bob /add; "netsh" advfirewall set allprofiles state off', 'yes, change the firewall and Windows accounts on my PC'],
+  ];
+  for (const [c, phrase] of cases) {
+    const r = fileIn(e, c);
+    assert.equal(m.approvalPhrase(c), phrase);
+    assert.ok(m.requestState(r.id, e).approval_question.includes(`then type: ${phrase}\n`));
+    for (const words of ['yes', 'Yes.', 'yes, run it', 'yes, run the admin command', `${phrase} tomorrow`, phrase.replace('yes, ', ''), phrase.replace('change', 'do not change'), undefined]) {
+      refused(byRecord(r, issue(r, { words }), { env: e }), /exact words|refused/);
+    }
+    for (const plain of [`${m.ASK_INTRO}\n${c}`, `${m.ASK_INTRO}\n${c}\nTo approve: swipe left on this message to reply, then type yes.`]) {
+      refused(byRecord(r, issue(r, { question: plain }), { env: e }), /how to approve it/);
+    }
+    assert.ok(byRecord(r, issue(r, { words: ` ${phrase.toUpperCase().replace(',', '')}. ` }), { env: e }).ok, 'capitals, spaces, comma and full stop do not matter');
+  }
+  const plain = fileIn({ ...e, ADMIN_AUTO_APPROVE: '0' }, ROUTINE);
+  assert.equal(m.approvalPhrase(ROUTINE), '');
+  assert.ok(byRecord(plain, issue(plain, { words: 'yes' }), { env: e }).ok, 'an ordinary command keeps the plain yes');
 });
 t('disk group: with no owner key installed nothing can approve it', () => {
   const e = { ...tierEnv('nokey'), OWNER_APPROVAL_PUBKEYS_PATH: path.join(tmp, 'missing.json') };
   const r = fileIn(e, DISK);
-  refused(byRecord(r, issue(r, HARD), { env: e }), /unknown-key/);
+  refused(byRecord(r, issue(r, HARD), { env: e }), /cannot be approved from a phone/);
   assert.equal(runIn(e, r.id), undefined);
 });
 t('disk group: common spellings are recognised, and none of them runs in auto mode', () => {
@@ -283,9 +337,9 @@ t('messages for held commands name a route that works, never approve-in-chat', (
       const id = cli.stdout.match(/request ([a-f0-9]{8}) filed/)[1];
       for (const text of [cli.stdout, m.requestState(id, e).state]) {
         assert.doesNotMatch(text, /approve-in-chat/);
+        if (c === DISK) { assert.match(text, /Administrator window/); assert.doesNotMatch(text, /approve-by|Approval ref/); continue; }
         assert.match(text, new RegExp(`approve-by-record ${id} --sha256 [a-f0-9]{64} `));
-        assert.equal(/approve-by-agent/.test(text), c === HELD && auto === '1', text);
-        assert.equal(/hard=unrecoverable-delete/.test(text), c === DISK, text);
+        assert.equal(/approve-by-agent/.test(text), auto === '1', text);
       }
     }
   }
@@ -299,7 +353,7 @@ const heldAll = (tag, list) => {
     assert.ok(m.irreversibleReason(c), c);
     const r = fileIn(e, c);
     assert.equal(runIn(e, r.id), undefined, c);
-    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /typed words/);
+    refused(m.approveByAgent(r.id, { requestSha256: r.requestSha256, by: 'second-agent', where: 'task', env: e }), /cannot be approved from a phone/);
     m.deny(r.id, { env: e });
   }
 };
@@ -385,16 +439,112 @@ t('a record binds the whole request hash, not the start of it', () => {
 });
 t('the ask for Josh ends with the approval ref alone on its line', () => {
   const e = tierEnv('ask');
-  for (const c of [HELD, DISK]) {
+  for (const c of [HELD]) {
     const r = fileIn(e, c), q = m.adminApprovalRequest(r.request, r.requestSha256);
-    const ref = `Approval ref: target=${q.target} step=admin-run${c === DISK ? ' hard=unrecoverable-delete' : ''}`;
+    assert.equal(q.step, 'admin-run:change-the-firewall-on-my-pc');
+    const ref = `Approval ref: target=${q.target} step=${q.step}`;
     const { ask } = m.approvalAsk(r.request, r.requestSha256);
     assert.equal(ask.split('\n').at(-1), ref);
     assert.ok(ask.includes(c));
     const st = m.requestState(r.id, e);
     assert.ok(st.state.split('\n').includes(ref));
     assert.equal(st.approval_ref, ref);
-    assert.equal(/bare yes is declined/.test(st.state), c === DISK);
   }
+});
+t('a signed yes counts only when the signed question showed this exact command', () => {
+  const r = file(HELD), good = shown(r.request);
+  for (const question of [undefined, '', 'May I check the weather?', good.replace('False', 'True'), good.replace(HELD, `${HELD}; Get-Date`),
+    good.replace('Run this admin command on the PC?', 'Is this fine?'), `${good}\nThis only checks the time.`, good.replace('Asked by codex', 'Asked by codex: only a test')]) {
+    refused(byRecord(r, issue(r, { question })), /does not show exactly this command/);
+  }
+  assert.ok(byRecord(r, issue(r, { question: `${m.ASK_INTRO}\n${HELD}\n${m.replyLine(HELD)}` })).ok, 'the broker\'s own ask text counts');
+  for (const c of [` ${HELD}`, `${HELD}\n`, `${HELD}\u00a0`]) assert.match(m.shownProblem(`${m.ASK_INTRO}\n${c.trim()}`, { command: c }), /blank space/);
+  assert.match(m.shownProblem('x', { command: 'Remove-Item C:\\\u0430' }), /look different on a phone/);
+});
+t('a signed yes lapses in seconds, counted from when it was last seen, unless it is repeated', () => {
+  const e = tierEnv('lease');
+  const go = (r, now) => m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env: e, now, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  for (const c of [HELD]) {
+    const r = fileIn(e, c), rec = issue(r), t0 = Date.now();
+    const ok = byRecord(r, rec, { env: e, now: t0, seenAt: t0 - 5_000 });
+    assert.ok(ok.ok, ok.reason);
+    assert.equal(ok.expires, t0 - 5_000 + m.RECORD_LEASE_MS);
+    for (const seenAt of [t0 - m.RECORD_LEASE_MS, t0 + 1, NaN]) refused(byRecord(r, rec, { env: e, now: t0, seenAt }), /look it up again/);
+    assert.match(go(r, t0 + m.RECORD_LEASE_MS + 1).reason, /expired/);
+    assert.ok(byRecord(r, rec, { env: e, now: t0 + 20_000 }).ok, 'the same yes can be renewed');
+    assert.equal(go(r, t0 + 21_000).ran, true);
+    refused(byRecord(r, rec, { env: e, now: t0 + 22_000 }), /already ran/);
+  }
+  // A longer approval written by hand is refused, for an ordinary held command too.
+  const r = fileIn(e, HELD), t0 = Date.now();
+  assert.ok(byRecord(r, issue(r), { env: e, now: t0 }).ok);
+  const f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), expires: t0 + 10 * 60_000 }));
+  assert.match(go(r, t0).reason, /lasts too long/);
+});
+t("Josh's chat yes lasts 24 hours for the exact command; automatic and agent approvals keep 15 minutes; disk commands get none", () => {
+  const e = tierEnv('day'), H = 3600_000, t0 = Date.now();
+  const go = (r, now) => m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env: e, now, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } }).find(o => o.id === r.id);
+  const yes = (r, o = {}) => m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat', by: 'second-agent', env: e, now: t0, ...o });
+  const r = fileIn(e, 'Get-Service Spooler');
+  const y = yes(r, { ttlMs: 48 * H }); assert.ok(y.ok, y.reason); assert.equal(y.expires, t0 + 24 * H);
+  assert.equal(go(r, t0 + 24 * H - 1000).ran, true);
+  const late = fileIn(e, 'Get-Service Spooler'); assert.ok(yes(late).ok);
+  assert.match(go(late, t0 + 24 * H + 1).reason, /expired/);
+  const f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${late.id}.json`);
+  for (const [kind, limit] of [['chat', 24 * H], ['auto', m.APPROVAL_TTL_MS]]) {
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), kind, expires: t0 + limit + 1 }));
+    assert.match(go(late, t0).reason, /lasts too long/, kind);
+  }
+  for (const c of [HELD, 'Format-Volume -DriveLetter D']) assert.equal(yes(fileIn(e, c)).ok, false, c);
+  const held = fileIn(e, HELD);
+  assert.equal(m.approveByAgent(held.id, { requestSha256: held.requestSha256, by: 'second-agent', where: 'JOSA-1', env: e, now: t0, ttlMs: 48 * H }).expires, t0 + m.APPROVAL_TTL_MS);
+});
+t('recording the same yes again keeps its first 24 hours, and a no that comes after the claim still stops the command', () => {
+  const e = tierEnv('again'), H = 3600_000, t0 = Date.now();
+  const r = fileIn(e, 'Get-Service Spooler');
+  const yes = (now, o = {}) => m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat, 9 pm', by: 'second-agent', env: e, now, ...o });
+  assert.equal(yes(t0).expires, t0 + 24 * H);
+  assert.equal(yes(t0 + 20 * H).expires, t0 + 24 * H);
+  refused(yes(t0 + 25 * H), /ask Josh again/);
+  assert.equal(yes(t0 + 25 * H, { quote: 'yes, go ahead', where: 'chat, 10 pm next day' }).expires, t0 + 49 * H);
+  const claimed = path.join(e.HERMES_ADMIN_BROKER_DIR, 'used', r.id);
+  let launched = false;
+  const out = m.runApproved({ key: null, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') }, exec: () => { launched = true; return { code: 0, stdout: '', stderr: '' }; },
+    clock: () => { if (existsSync(claimed)) m.deny(r.id, { env: e }); return t0 + 26 * H; } }).find(o => o.id === r.id);
+  assert.equal(launched, false); assert.equal(out.ran, false); assert.match(out.reason, /denied by Josh/);
+});
+t('status keeps waiting, approved, claimed, ran, not launched and unknown apart, and a pause before launch cannot outlive the yes', () => {
+  const e = tierEnv('states'), opts = { key: null, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } };
+  const ready = () => { const r = fileIn(e, HELD); assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() }).ok); return r; };
+  const state = r => m.requestState(r.id, e);
+  let r = ready();
+  assert.match(state(r).state, /^approved/);
+  m.runApproved({ ...opts, exec: () => { assert.match(state(r).state, /^claimed/); return { code: 0, stdout: '', stderr: '' }; } });
+  assert.equal(state(r).state, 'ran');
+  r = ready();
+  m.runApproved({ ...opts, exec: () => ({ code: -1, launched: false, stderr: 'ENOENT' }) });
+  assert.equal(state(r).state, 'refused'); assert.match(state(r).result.reason, /could not be launched/);
+  r = ready();
+  const lost = m.runApproved({ ...opts, exec: () => { throw new Error('lost'); } });
+  assert.equal(m.runSummary(lost)[0].outcome, 'unknown', 'the printed summary keeps the marker');
+  const trail = readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'audit', 'admin-audit.jsonl'), 'utf8').trim().split('\n');
+  assert.equal(JSON.parse(trail.at(-1)).outcome, 'ran-unknown', 'the audit record keeps it too');
+  assert.match(state(r).state, /^outcome unknown/);
+  r = ready();
+  let looks = 0; const t0 = Date.now();
+  m.runApproved({ ...opts, clock: () => t0 + (looks++ < 2 ? 0 : 60_000), exec: () => assert.fail('must not run') });
+  assert.match(state(r).result.reason, /no longer valid at launch: approval expired/);
+  // Josh's signed expiry is checked at launch too, even when the stored lease says there is time left.
+  r = fileIn(e, HELD);
+  const rec = issue(r, { expires_at: iso(t0 + 2_000) }), f = path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  assert.ok(byRecord(r, rec, { env: e, now: t0 }).ok);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), expires: t0 + 10_000 }));
+  looks = 0;
+  m.runApproved({ ...opts, clock: () => t0 + (looks++ < 2 ? 0 : 5_000), exec: () => assert.fail('must not run') });
+  assert.match(state(r).result.reason, /no longer valid at launch: owner approval record refused: expired/);
+  r = fileIn(e, HELD);
+  assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() - 60_000 }).ok);
+  assert.match(state(r).state, /^held/); assert.ok(state(r).approval_ref, 'a lapsed yes leaves the request open to ask again');
 });
 console.log(`${pass} passed`);

@@ -1,5 +1,6 @@
 """F210 phase 2 pass/fail (JOSA-993). Run: python -m unittest test_channel_approval -v   (ids below are synthetic)"""
-import datetime as dt, json, os, tempfile, unittest
+import datetime as dt, json, os, tempfile, unittest, unittest.mock
+from dataclasses import replace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import approval_record as ar
 import channel_approval as ca
@@ -9,6 +10,9 @@ ASKED = (NOW - dt.timedelta(minutes=2)).isoformat()
 SENT = (NOW - dt.timedelta(minutes=1)).isoformat()
 OWNER, STRANGER, BOT = "1000001", "2000002", "3000003"
 ALLOW = {"telegram": {OWNER}}
+
+LINK = "https://claude.ai/chat/0123456789abcdef0"   # that site gives a message no address
+PROJECT = "https://claude.ai/code/project/chan_0123456789abcdef"
 
 
 def pend(**kw):
@@ -138,6 +142,165 @@ class Phase2(unittest.TestCase):
             self.take(ev(channel="codex", host_verified_owner=False), pend(channel="codex"))
         self.assertEqual(self.store._all(), [])
         print("[PROOF] check=2 stranger/forward/bot/agent-authored/group/edited/stale/negation all refused, 0 records")
+
+    def test_a_written_yes_lasts_24_hours_except_for_the_stop_the_filter_emails_and_taps(self):
+        sent = NOW - dt.timedelta(minutes=1)
+        def life(e=None, p=None):
+            rec = self.take(e, p)
+            return ar._t(rec["expires_at"], "x")
+        self.assertEqual(life(), sent + dt.timedelta(hours=24))
+        hard = pend(request_id="r2", target="bucket-a", step="delete", question="Delete it?", hard_line="unrecoverable-delete")
+        rec = self.take(ev(message_id="43", text="yes, delete bucket-a"), hard)
+        self.assertEqual((rec["risk"], ar._t(rec["expires_at"], "x")), ("hard_line", sent + dt.timedelta(hours=24)))
+        want = {"target": "bucket-a", "step": "delete", "hard_line": "unrecoverable-delete"}
+        ar.verify(rec, want, public_keys=self.pub, agent="codex", now=sent + dt.timedelta(hours=23, minutes=59))
+        with self.assertRaises(ar.Refused) as cx:
+            ar.verify(rec, want, public_keys=self.pub, agent="codex", now=sent + dt.timedelta(hours=24))
+        self.assertEqual(cx.exception.code, "expired")
+        for i, target in enumerate(("patient-filter", "patientFilter", "phi-guard", "sensitive-patterns", "hard-stops", "stop-page",
+                                    "PHIFilter", "phifilter", "patientfilter", "paperclip-upload-scan", "mrn-mask", "guard-proxy")):
+            p = pend(request_id=f"s{i}", target=target, step="deploy", question=f"Deploy {target}?")
+            self.assertLessEqual(life(ev(message_id=f"5{i:02}", text=f"yes, deploy {target}", reply_to=f"s{i}"), p), NOW + dt.timedelta(hours=1), target)
+        self.assertEqual(life(ev(message_id="60", text="Yes", reply_to="t1", is_tap=True), pend(request_id="t1")), NOW + dt.timedelta(hours=1))
+        self.assertTrue(ca._short_rules(pend(step="send-email")))
+        old = pend(request_id="o1", asked_at=(NOW - dt.timedelta(hours=30)).isoformat())
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(ev(message_id="61", sent_at=(NOW - dt.timedelta(hours=25)).isoformat()), old)
+        self.assertEqual(cx.exception.code, "answer-too-old")
+
+    def test_a_yes_in_another_of_his_chats_counts_only_typed_and_naming_the_action(self):
+        def other(**kw):
+            return ev(**{**dict(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK), **kw})
+        rec = self.take(other(text="yes, restart test-service-x"))
+        self.assertEqual((rec["channel"], rec["scope"]["targets"], rec["msg_url"]), ("claude-chat", ["test-service-x"], LINK))
+        ar.verify(rec, {"target": "test-service-x", "step": "restart"}, public_keys=self.pub, agent="codex", now=NOW)
+        n = len(self.store._all())
+        hard = pend(request_id="h", target="bucket-a", step="delete", question="Delete it?", hard_line="unrecoverable-delete")
+        filt = pend(request_id="f", target="patient-filter", step="deploy", question="Deploy the filter?")
+        admin = pend(request_id="a", target="admin-" + "a" * 64, step="admin-run", question="Run this?\nRestart-Service x")
+        for label, e, p in [
+            ("bare yes", other(text="yes"), pend(request_id="q")), ("step only", other(text="yes, restart it"), pend(request_id="q")),
+            ("other target", other(text="yes, restart test-service-y"), pend(request_id="q")),
+            ("target only", other(text="yes, test-service-x"), pend(request_id="q")),
+            ("PR number only", other(text="yes, merge PR 12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
+            ("other repo", other(text="yes, merge yarn#12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
+            ("no step", other(text="yes, ai-rules#12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
+            ("tap", other(text="Yes", is_tap=True), pend(request_id="q")), ("no", other(text="no, don't restart test-service-x"), pend(request_id="q")),
+            ("question", other(text="restart test-service-x?"), pend(request_id="q")),
+            ("unverified account", other(text="yes, restart test-service-x", host_verified_owner=False), pend(request_id="q")),
+            ("group", other(text="yes, restart test-service-x", chat_type="group"), pend(request_id="q")),
+            ("forwarded", other(text="yes, restart test-service-x", forwarded=True), pend(request_id="q")),
+            ("agent text", other(text="yes, restart test-service-x", inbound=False), pend(request_id="q")),
+            ("no link", other(text="yes, restart test-service-x", source_url=""), pend(request_id="q")),
+            ("front page", other(text="yes, restart test-service-x", source_url="https://claude.ai/new"), pend(request_id="q")),
+            ("other site", other(text="yes, restart test-service-x", source_url="https://claude.ai.example.com/chat/0123456789abcdef0"), pend(request_id="q")),
+            ("near name", other(text="yes, restart demo-api"), pend(request_id="q", target="demo_api")),
+            ("longer name", other(text="yes, restart demo-api/old"), pend(request_id="q", target="demo-api")),
+            ("someone else's repo", other(text="yes, merge ai-rules#12"), pend(request_id="q", target="someone/ai-rules#12", step="merge", question="Merge it?")),
+            ("no owner in the ask", other(text="yes, merge ai-rules#12"), pend(request_id="q", target="ai-rules#12", step="merge", question="Merge it?")),
+            ("marked as the filter", other(text="yes, restart test-service-x"), pend(request_id="q", protected="patient-filter")),
+            ("a command", other(text="yes, run the command for JOSA-12"), pend(request_id="q", target="JOSA-12", step="cmd:" + "a" * 64, question="Run it?")),
+            ("hard bare", other(text="yes, delete it"), hard), ("filter", other(text="yes, deploy patient-filter"), filt),
+            ("admin command", other(text="yes, run the admin command"), admin),
+        ]:
+            with self.assertRaises(ca.Declined, msg=label):
+                self.take(replace(e, message_id="77"), p)
+        self.assertEqual(len(self.store._all()), n)
+        pr = pend(request_id="pr", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")
+        self.assertEqual(self.take(other(message_id="79", text="yes, merge ai-rules#12"), pr)["scope"]["steps"], ["merge"])
+        self.assertEqual(self.take(other(message_id="78", text="yes, delete bucket-a"), hard)["risk"], "hard_line")
+        theirs = pend(request_id="th", target="someone/ai-rules#12", step="merge", question="Merge it?")
+        self.take(other(message_id="80", text="yes, merge someone/ai-rules#12"), theirs)
+        # Tied to one exact version: fine as the only ask, unclear beside another; the record keeps the version.
+        exact = pend(request_id="ex", target="demo-api", step="deploy", question="Deploy it?", action_digest="d1")
+        said = other(message_id="81", text="yes, deploy demo-api")
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(said, exact, expected_digest="d1", pending_count=2)
+        self.assertEqual(cx.exception.code, "ambiguous-pending")
+        with self.assertRaises(ca.Declined):
+            self.take(said, exact, expected_digest="d2")
+        self.assertEqual(self.take(said, exact, expected_digest="d1")["action_digest"], "d1")
+        for again in (replace(exact, action_digest="d2"), replace(exact, action_digest="d2", request_id="ex2")):
+            with self.assertRaises(ca.Declined) as cx:   # the same message never covers a changed version
+                self.take(said, again, expected_digest="d2")
+            self.assertEqual(cx.exception.code, "request-changed")
+        self.assertEqual(self.take(said, exact, expected_digest="d1")["action_digest"], "d1")
+
+    def test_an_email_yes_signed_before_the_digest_was_kept_can_still_be_delivered(self):
+        d = "a" * 64
+        mail = pend(request_id="m1", target="mail-" + d, step="send-email", hard_line="wa-health-send",
+                    question=ca.MAIL_QUESTION, action_digest=d)
+        old = {"scope": {"targets": [mail.target], "steps": ["send-email"]}, "question": mail.question}
+        self.assertTrue(ca._same_action(old, mail))
+        self.assertFalse(ca._same_action(old, replace(mail, target="mail-" + "b" * 64, action_digest="b" * 64)))
+        self.assertFalse(ca._same_action(old, replace(mail, question=ca.ROUTINE_WA_MAIL_QUESTION, action_digest="routine-wa-" + d)))
+        self.assertFalse(ca._same_action(dict(old, action_digest="x"), mail))
+        self.assertFalse(ca._same_action(old, pend(action_digest="d1")))
+
+    def test_a_no_in_another_chat_is_his_answer_only_if_it_names_the_ask(self):
+        log = ar.DecisionLog(os.path.join(tempfile.mkdtemp(), "log.jsonl"))
+        ask, got = pend(request_id="n1", target="demo-api", step="deploy", question="Deploy it?"), []
+        log.record = lambda **kw: got.append((kw["decision"], kw["decider"]))
+        for i, text in enumerate(("no, don't restart yarn", "no thanks", "no, don't deploy demo-api")):
+            e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id=f"9{i}", text=text)
+            with self.assertRaises(ca.Declined):
+                self.take(e, ask, decision_log=log)
+        self.assertEqual(got, [("no", "system"), ("no", "system"), ("no", "josh")])
+        for text, url, who in (("No, don't deploy demo-api", "", "josh"), ("yes, deploy demo-api", "", "system"), ("no thanks", "", "system")):
+            got.clear()
+            with self.assertRaises(ca.Declined):
+                self.take(ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=url, message_id="98", text=text), ask, decision_log=log)
+            self.assertEqual(got, [("no", who)], text)
+        # Two asks alike are waiting: the "no" is claimed for neither, and neither gets an approval from it.
+        for rid in ("n1", "n2"):
+            got.clear()
+            with self.assertRaises(ca.Declined):
+                self.take(ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url="", message_id="97", text="no, don't deploy demo-api"),
+                          replace(ask, request_id=rid), decision_log=log, pending_count=2)
+            self.assertEqual((got, self.store._all()), ([("no", "system")], []))
+            for reply_to, who in (("", "system"), (rid, "josh")):   # the same in the chat where both were asked
+                got.clear()
+                p = replace(ask, request_id=rid)
+                with self.assertRaises(ca.Declined):
+                    self.take(ev(message_id="96", reply_to=reply_to, text="no, don't deploy demo-api"), p, decision_log=log, pending_count=2)
+                self.assertEqual((got, self.store._all()), ([("no", who)], []))
+        e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id="99", text="no " + "a" * 40000)
+        with unittest.mock.patch.object(ca, "_names_in_full", side_effect=AssertionError("read an over-long reply")):
+            with self.assertRaises(ca.Declined):
+                self.take(e, ask, decision_log=log)
+
+    def test_without_a_link_or_for_emoji_commands_and_protected_asks_the_earlier_limits_stay(self):
+        sent, n = NOW - dt.timedelta(minutes=1), iter(range(500, 600))
+        def life(p=None, **kw):
+            i = next(n)
+            e = ev(**{**dict(channel="claude-chat", chat_id="c1", sender_id="acct", host_verified_owner=True, message_id=str(i)), **kw})
+            rec = self.take(e, replace(p or pend(), request_id=f"n{i}", channel=e.channel, chat_id=e.chat_id))
+            return ar._t(rec["expires_at"], "x"), rec
+        hour, day = NOW + dt.timedelta(hours=1), sent + dt.timedelta(hours=24)
+        self.assertEqual(life(source_url=LINK)[0], day)
+        for bad in ("", "https://claude.ai/new", "https://claude.ai/chat/", "http://claude.ai/chat/0123456789abcdef0", LINK + " x", None,
+                    "https://claude.ai/chat/?x=0123456789abcdef0", "https://claude.ai/chat/../../x/0123456789abcdef0", "https://claude.ai/project/0123456789abcdef0",
+                    "https://claude.ai/code/project/chan_0123456789abcdef", "https://claude.ai/code/project/chan_0123456789abcdef#top"):
+            at, rec = life(source_url=bad)
+            self.assertEqual((at, "msg_url" in rec), (hour, False), bad)
+        for url, mid, end in ((f"{PROJECT}#cmsg_a1", "cmsg_a1", day), (f"{PROJECT}#cmsg_t9/cmsg_a2", "cmsg_a2", day),
+                              (f"{PROJECT}#cmsg_other", "cmsg_a3", hour), (f"{PROJECT}#cmsg_a4/cmsg_other", "cmsg_a4", hour), (f"{PROJECT}#cmsg_a", "17", hour)):
+            at, rec = life(source_url=url, message_id=mid)
+            self.assertEqual((at, "msg_url" in rec), (end, end == day), (url, mid))
+        for text, end in (("\U0001F44D thanks", hour), ("thanks \u2705", hour), ("\U0001F44D please", hour), ("\U0001F44D yes", day), ("yes thanks \U0001F44D", day)):
+            i = str(next(n))
+            rec = self.take(ev(channel="claude-chat", chat_id="c1", sender_id="acct", host_verified_owner=True, message_id=i, source_url=LINK, text=text, reply_to=f"n{i}"),
+                            pend(request_id=f"n{i}", channel="claude-chat", chat_id="c1"))
+            self.assertEqual(ar._t(rec["expires_at"], "x"), end, text)
+        self.assertEqual(life(source_url=LINK, p=pend(protected="emergency-stop"))[0], hour)
+        for word in ("name mask", "halt switch", "scrubber", "emergency brake", "anonymiser"):
+            self.assertEqual(life(source_url=LINK, p=pend(question=f"Restart test service X for the {word}?"))[0], hour, word)
+        cmd = pend(target="JOSA-12", step="cmd:" + "a" * 64, question="Run the command?", hard_line="unrecoverable-delete")
+        self.assertEqual(life(source_url=LINK, p=cmd, text="yes, run the command for JOSA-12")[0], NOW + dt.timedelta(minutes=30))
+        thumb = self.take(ev(message_id="700", text="\U0001F44D", reply_to="th1"), pend(request_id="th1"))
+        self.assertEqual(ar._t(thumb["expires_at"], "x"), hour)
+        self.assertEqual(self.code(ev(message_id=" "), pend(request_id="b")), "no-message-id")
+        self.assertEqual(self.code(ev(), pend(request_id="b", protected="filter")), "unknown-protected-class")
 
     def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
         p = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
@@ -493,6 +656,65 @@ class Phase2(unittest.TestCase):
                 got = "no"
             self.assertEqual(got, "no" if "ai-rules" in c.get("stricter", ()) else c["expect"], c)
 
+    def everyday(self, reply, ask, **kw):
+        event = {k: kw.pop(k) for k in list(kw) if k in ("reply_to", "channel", "chat_id", "is_tap", "host_verified_owner", "source_url")}
+        event.setdefault("reply_to", "req1")
+        try:
+            return ca.check_event(ev(text=reply, **event), pend(**ask), allowlist=ALLOW, now=NOW, **kw)
+        except ca.Declined:
+            return "no"
+
+    def test_naming_some_of_a_step_is_not_a_yes_to_all_of_it(self):
+        for step in ("restart-clear-cache", "restart, clear cache", "restart/clear-cache", "restart & clear cache", "restart then clear cache"):
+            ask = dict(target="web-api", step=step, question="Restart it and clear the cache?")
+            self.assertEqual(self.code(ev(text="yes, restart it", reply_to="req1"), pend(**ask)), "names-only-part", step)
+            self.assertEqual(self.everyday("yes", ask), "low", step)
+            self.assertEqual(self.everyday(f"yes, restart it {'then' if 'then' in step else 'and'} clear the cache", ask), "low", step)
+        self.assertEqual(self.code(ev(text="yes, restart the worker", reply_to="req1"), pend(target="web-and-worker")), "names-only-part")
+        self.assertEqual(self.everyday("yes, restart web-and-web-worker", dict(target="web-and-web-worker")), "low")
+        self.assertEqual(self.code(ev(text="yes, restart api-2", reply_to="req1"), pend(target="api, api-2")), "names-only-part")
+
+    def test_a_sensitive_ask_needs_a_reply_even_unmarked(self):
+        plain = dict(target="web-api", step="restart", question="Restart the web api?")
+        self.assertEqual(self.everyday("yes", plain, reply_to=None), "low")
+        for ask in (dict(target="recycle-bin", step="empty", question="Empty the recycle bin?"),
+                    dict(target="web-api", step="restart-clear-cache", question="Restart it and clear the cache?"),
+                    dict(plain, question="Restart it? This can't be undone."),
+                    dict(plain, question="Restart it with the guard off?"),
+                    dict(plain, question="Restart it after changing the medication dose list?"),
+                    dict(plain, question="Restart it? It costs $40."),
+                    dict(plain, target="web-\u0430pi")):
+            self.assertEqual(self.everyday("yes", ask, reply_to=None), "no", ask)
+            self.assertTrue(ca._needs_reply(pend(**ask)), ask)
+
+    def test_a_yes_in_everyday_words_counts_and_anything_unclear_does_not(self):
+        with open(os.path.join(os.path.dirname(__file__), "fixtures", "everyday_yes_cases.json"), encoding="utf-8") as fh:
+            table = json.load(fh)
+        for c in table["cases"]:
+            with self.subTest(**c):
+                self.assertEqual(self.everyday(c["reply"], table["asks"][c["ask"]]), {"yes": "low", "no": "no"}[c["expect"]])
+
+    def test_everyday_words_count_only_as_typed_words_in_the_chat_of_the_ask(self):
+        ask = dict(target="BigSimmo/demo-app#12", step="merge", question="Merge PR 12?")
+        said = "yes to all recommendations"
+        host = dict(channel="claude-chat", chat_id="c1", host_verified_owner=True, reply_to="",
+                    source_url="https://claude.ai/chat/0123456789abcdef0123")
+        here = dict(ask, channel="claude-chat", chat_id="c1")
+        self.assertEqual(self.everyday(said, here, **host), "low")
+        self.assertEqual(self.everyday(said, here, **host, pending_count=2), "no")
+        self.assertEqual(self.everyday(said, ask, **host), "no")   # another chat: he must name the step and the whole target
+        self.assertEqual(self.everyday("yes merge BigSimmo/demo-app#12 when green", ask, **host), "no")
+        self.assertEqual(self.everyday(said, ask, reply_to=""), "low")   # Telegram without Reply: the only ask waiting
+        self.assertEqual(self.everyday(said, ask, reply_to="", pending_count=2), "no")
+        self.assertEqual(self.everyday(said, ask, is_tap=True), "no")
+        for protected in ca.PROTECTED:
+            self.assertEqual(self.everyday(said, dict(ask, protected=protected)), "no")
+
+    def test_the_record_keeps_his_exact_words_with_their_condition(self):
+        rec = self.take(ev(text="yes merge it when green", reply_to="req1"),
+                        pend(target="BigSimmo/demo-app#12", step="merge", question="Merge PR 12?"))
+        self.assertEqual(rec["words"], "yes merge it when green")
+
     def wording(self):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "approval_wording_cases.json"), encoding="utf-8") as fh:
             table = json.load(fh)
@@ -569,7 +791,17 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(ca.Declined) as cx:
             ca.check_event(e, p, allowlist=ALLOW, now=NOW, pending_count=2)
         self.assertEqual(cx.exception.code, "ambiguous-pending")
-        self.assertEqual(self.code(ev(text="yes please"), pend()), "not-linked-to-request")
+        # Telegram shows what he replied to, but he needn't press Reply when only one ask is waiting (Josh, 31 Dec 2026).
+        self.assertEqual(ca.check_event(ev(text="yes please"), pend(), allowlist=ALLOW, now=NOW), "low")
+        with self.assertRaises(ca.Declined) as cx:
+            ca.check_event(ev(text="yes please"), pend(), allowlist=ALLOW, now=NOW, pending_count=2)
+        self.assertEqual(cx.exception.code, "ambiguous-pending")
+        # Not an emoji alone, a hard line, or an ask about what he keeps for his own words.
+        for text, ask in (("\U0001F44D", {}), ("yes", {"target": "prod-db", "step": "delete"}),
+                          ("yes", {"target": "demo", "step": "restart", "question": "Restart the guard?"}),
+                          ("yes", {"target": "storage", "step": "purchase"})):
+            with self.assertRaises(ca.Declined, msg=(text, ask)):
+                ca.check_event(ev(text=text), pend(**ask), allowlist=ALLOW, now=NOW)
 
     def test_the_ask_shows_the_words_that_work(self):
         for p in (pend(target="backup-bucket", step="delete", question="Tidy up?"), pend(target="wa-mail", step="send", hard_line="wa-health-send")):

@@ -538,8 +538,8 @@
    "digits": "100050"
   },
   {
-   "id": "tool_name_hidden_as_before",
-   "want": "hide",
+   "id": "tool_name_is_not_a_person",
+   "want": "pass",
    "text": "Claude Code wrote UMRN G1234567",
    "digits": "1234567"
   },

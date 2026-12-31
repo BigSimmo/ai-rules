@@ -188,11 +188,13 @@ class EstateLedgerTests(TestCase):
             root = Path(tmp)
             jsonl = root / "estate-edits.jsonl"
             md = root / "ESTATE-EDITS-LEDGER.md"
-            # Josh, 19 Dec 2026 13:51 AWST: the shared core filter (secrets, card/bank, TFN/Medicare/passport, a
-            # UMRN/MRN next to a name) rejects; a bare UMRN or a WA Health address is refused only under strict.
+            # Josh, 30 Dec 2026: the shared core filter rejects secrets and a real patient (a UMRN/MRN or Medicare
+            # number next to a name). A lone card, bank, TFN, Medicare or passport number is held again (31 Dec 2026).
+            # A bare UMRN or a WA Health address is refused only under strict.
             bad_cases = [
                 "Added token ghp_1234567890abcdefghij1234567890",
                 "Jane Citizen UMRN A1234567 follow-up note",
+                "Jane Citizen Medicare 2123 45670 1 on file",
                 "Medicare 2123 45670 1 on file",
             ]
             for summary in bad_cases:

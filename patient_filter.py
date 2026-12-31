@@ -205,6 +205,15 @@ _EXPLICIT_CLINICAL_KEY_RE = re.compile(
 )
 # Number fields the core filter reads by label ({'tfn': '...'}); medicare and medicare_number are labelled above.
 _TFN_KEY_RE = re.compile(r'tax[ _-]?file[ _-]?(?:number|num|no)|tfn', re.I)
+# Twin of MEDICARE_FIELD_KEY_RE and friends in patient-filter.mjs (30 Dec 2026 review).
+_MEDICARE_FIELD_KEY_RE = re.compile(r'medicare(?:[ _-]?(?:card|number|num|no|id))*', re.I)
+_MEDICARE_FIELD_NUMBER_RE = re.compile(r'\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8,10}')
+
+
+def _mask_medicare_in_text(s: str, replacement: str) -> str:
+    return _MEDICARE_TEXT_NUMBER_RE.sub(lambda _m: replacement, s)
+
+
 _MEDICARE_CARD_KEY_RE = re.compile(r'medicare(?:[ _-]?card(?:[ _-]?(?:number|num|no|id))?|[ _-]?(?:number|num|no|id))', re.I)
 _PATIENT_SCOPED_NAME_RE = re.compile(r'^(?:full[_. ]?)?name$', re.I)
 _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)'
@@ -461,6 +470,12 @@ CORE_REASONS = {
     'passport': 'passport_number',
 }
 _CORE_NON_PATIENT_REASONS = frozenset(CORE_REASONS.values())
+# Josh, 31 Dec 2026 ("Keep them held"): a card, bank, tax file, passport or Medicare number is held on its own again, as it
+# was before 30 Dec, and is also listed in 'notices'. A Medicare number next to a likely person name carries its own
+# reason as well (medicare_and_name). Mirrors NOTICE_REASONS in ./patient-filter.mjs.
+NOTICE_REASONS = frozenset(
+    {CORE_REASONS['card'], CORE_REASONS['bank'], CORE_REASONS['tfn'], CORE_REASONS['passport'], CORE_REASONS['medicare']}
+)
 
 
 def core_filter_strict(env: Any = None) -> bool:
@@ -573,17 +588,39 @@ _CORE_BSB_RE = re.compile(r'\bBSB\s*(?:(?:no\.?|number|#)\s*)?(?:[:#-]\s*)?\d{3}
 _CORE_ACCOUNT_RE = re.compile(r'\b(?:bank\s+)?(?:account|acct|a/c)\s*(?:no\.?|num(?:ber)?|#)\s*(?:[:#-]\s*)?\d(?:[ -]?\d){5,11}\b', re.I | _A)
 _CORE_IBAN_RE = re.compile(r'\bIBAN\s*(?:[:#-]\s*)?[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b', re.I | _A)
 _CORE_TFN_RE = re.compile(r'\b(?:TFN|tax\s+file\s+(?:no\.?|num(?:ber)?|#))\s*(?:is\s+)?(?:[:#-]\s*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}\b', re.I | _A)
-_CORE_MEDICARE_RE = re.compile(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?\b', re.I | _A)
+_ID_WS = r'[ \t\r\n\u00a0\u2000-\u200a\u202f\u3000]'
+_ID_GAP = r'[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2015\u2212-]'
+_ID_SPACE = r'[ \t\u00a0\u2000-\u200a\u202f]'
+_ID_JOIN = _ID_GAP + '{1,3}'
+_ID_UNIT = (
+    r'(?:mg|mcg|micrograms?|milligrams?|grams?|\u00b5g|\u03bcg|\u039cg|ug|kg|ml|mls|mmol|umol|units?|iu|tabs?|tablets?|caps?|capsules?|puffs?|drops?|doses?|ampoules?|'
+    r'hrs?|hours?|hourly|mins?|minutes?|days?|weeks?|wks?|months?|mths?|years?|yrs?|yo|times|nocte|mane|nightly|daily|weekly|bd|tds|qid|prn)(?![A-Za-z])'
+)
+_ID_DOSE = (
+    r'(?:\d{1,5}(?:[.,]\d{1,3})?(?:' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}\d{1,5}(?:\.\d{1,3})?)?'
+    + _ID_WS + r'{0,2}(?:' + _ID_UNIT + r'|%)|\d{1,2}(?:[:.]\d{1,2})?' + _ID_WS + r'{0,2}(?:g|l|am|pm)(?![A-Za-z]))'
+)
+# Twin of MEDICARE_LAST in patient-filter.mjs: a figure that starts a dose is never taken as part of a Medicare number.
+_MEDICARE_NEXT_DOSE = r'(?:' + _ID_DOSE + r'|\d+[.,]\d|(?:\d{1,2}[ ])?\d[/\u2044]\d|\d+[ ]?[\u00bc-\u00be\u2150-\u215e]|\d+[ ]?(?:or|and|to)[ ]?' + _ID_DOSE + r')'
+_MEDICARE_LAST = r'(?:\d|[ /-](?!' + _MEDICARE_NEXT_DOSE + r')\d)?'
+
+
+def _medicare_re(pattern: str, flags: int) -> re.Pattern[str]:
+    return re.compile(pattern.replace('LAST', _MEDICARE_LAST), flags)
+
+
+_MEDICARE_TEXT_NUMBER_RE = _medicare_re(r'(\bmedicare\b[^\d\n]{0,24})(\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){9}LAST|\d(?:[ \t\u00a0\u2000-\u200a\u202f.\u2010-\u2015\u2212/-]{0,2}\d){8})(?!\d)', re.I)
+_CORE_MEDICARE_RE = _medicare_re(r'\bmedicare(?:\s*(?:card|no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST\b', re.I | _A)
 # The same two numbers as a JSON key and value (`"tfn":"..."`, `"medicareNumber": 2...`), plain or escaped. Whole keys
 # only, so ids, counts and item codes under other names (`medicare_item`, `tfn_valid`) pass. The key's two quotes must
 # be the same kind, and both plain or both escaped: in `"note \"tfn":` the first belongs to another key's text. A list is taken whole
 # when any item is such a number, so masking it leaves nothing behind.
 _CORE_TFN_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_JSON_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_JSON_RE = _medicare_re(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_TFN_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))"|(?<=')(?<!\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))'|(?<=\\")(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\"|(?<=\\')(?:tfn|tax[ _-]?file[ _-]?(?:number|num|no))\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
 _CORE_MEDICARE_JSON_LIST_RE = re.compile(r"""(?:(?<=")(?<!\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?"|(?<=')(?<!\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?'|(?<=\\")medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\"|(?<=\\')medicare(?:[ _-]?card)?(?:[ _-]?(?:number|num|no|id))?\\')[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*:[\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*\[""", re.I | _A)
 _CORE_TFN_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?\d{3}[ -]?\d{3}[ -]?\d{2,3}(?![\dA-Za-z.-])""", re.I | _A)
-_CORE_MEDICARE_ITEM_RE = re.compile(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ -]?\d{5}[ -]?\d(?:[ /-]?\d)?(?![\dA-Za-z.-])""", re.I | _A)
+_CORE_MEDICARE_ITEM_RE = _medicare_re(r"""[\[,][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*(?:\\?["'][\s\u00a0\u2000-\u200a\u202f\u205f\u3000\ufeff]*)?[2-6]\d{3}[ .-]?\d{5}[ .-]?\dLAST(?![\dA-Za-z.-])""", re.I | _A)
 _CORE_PASSPORT_RE = re.compile(r'\bpassport(?:\s*(?:no\.?|num(?:ber)?|#|id))*\s*(?:is\s+)?(?:[:#-]\s*)?[A-Z]{1,2}\d{6,8}\b', re.I | _A)
 _SECRET_KEY_RE = re.compile(
     r'(?:[A-Za-z0-9]+[_-])*(?:password|pass[_-]?phrase|passcode|pin|passwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|bearer|authorization)',
@@ -902,6 +939,7 @@ def describe_filter_reasons(reasons: list[str] | tuple[str, ...] = ()) -> str:
     """Plain words for a list of filter reasons, for refusal messages (mirrors describeFilterReasons)."""
     words = {
         'secret': 'a secret (password, key or token)',
+        'medicare_and_name': 'a Medicare number next to a name',
         'card_number': 'a card number',
         'bank_account': 'a bank account number',
         'tax_file_number': 'a tax file number',
@@ -930,6 +968,8 @@ def has_core_non_patient_reason(reasons: list[str] | tuple[str, ...] = ()) -> bo
 # guards writes). Mirrors PAPERCLIP_* in ./patient-filter.mjs.
 PAPERCLIP_WRITE_TIER = 'paperclip_write'
 _PAPERCLIP_REASON = 'paperclip_umrn_and_name'
+# A Medicare number next to a likely person name (30 Dec 2026). Every route, Colab included, holds it.
+MEDICARE_NAME_REASON = 'medicare_and_name'
 _PAPERCLIP_PROXIMITY_CHARS = 200
 
 
@@ -1040,6 +1080,8 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
         'Last First New Old All Our Your My We You And But Or For With From Not No Yes If When Then Is Are '
         # tech and task-ledger words
         'Paperclip Supabase Railway Cloudflare GitHub Notion Hermes Claude Codex Task Tasks Issue Issues '
+        # Josh's own tools, agents and product words: never a person's name (Josh, 30 Dec 2026: specific, not sensitive)
+        'Code Colab Pro Worker Hub Daily Switchboard Telegram Cloud Local Bot Copilot PsychSift Docling Zotero Gateway Desktop CLI Edge Estate Proxy Sidecar Runner Pipeline Library Server Portal Broker Notary Sweeper Watchdog Vault Drive Gmail Docs Sheets Wrangler Workers Fly Nous Ollama MiniMax Perplexity Firecrawl Composio Todoist Wispr Plaud Obsidian '
         'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI '
         'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard '
         'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical '
@@ -1048,6 +1090,11 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
         'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
     ).split()
 )
+
+
+# Josh's product words (30 Dec 2026). A field labelled as a name ("Surname: Code") still counts them as a name.
+_PRODUCT_NAME_WORDS = frozenset('Code Colab Pro Worker Hub Daily Switchboard Telegram Cloud Local Bot Copilot PsychSift Docling Zotero Gateway Desktop CLI Edge Estate Proxy Sidecar Runner Pipeline Library Server Portal Broker Notary Sweeper Watchdog Vault Drive Gmail Docs Sheets Wrangler Workers Fly Nous Ollama MiniMax Perplexity Firecrawl Composio Todoist Wispr Plaud Obsidian'.lower().split())
+_LABELLED_NAME_START_RE = re.compile(r'''^[\s"'(]*(?:patient(?:[ _-]?name)?|surname|family[ _-]?name|last[ _-]?name|given[ _-]?names?|first[ _-]?name|full[ _-]?name|name)[ \t]*[:=]''', re.I)
 
 
 @functools.lru_cache(maxsize=8192)
@@ -1090,18 +1137,6 @@ _ID_LABEL_WORD_RE = re.compile(r'(?i)u?mrn|urn|dob')
 # sensitive-patterns.json miss some spellings of the number. This block adds those, and stops them before a dose typed
 # straight after. It only ever adds: what the two patterns take in is left exactly as it was. Mirrors patient-filter.mjs
 # (re.ASCII so \b and \d match the JS ones).
-_ID_WS = r'[ \t\r\n\u00a0\u2000-\u200a\u202f\u3000]'
-_ID_GAP = r'[ \t\u00a0\u2000-\u200a\u202f\u2010-\u2015\u2212-]'
-_ID_SPACE = r'[ \t\u00a0\u2000-\u200a\u202f]'
-_ID_JOIN = _ID_GAP + '{1,3}'
-_ID_UNIT = (
-    r'(?:mg|mcg|micrograms?|milligrams?|grams?|\u00b5g|\u03bcg|\u039cg|ug|kg|ml|mls|mmol|umol|units?|iu|tabs?|tablets?|caps?|capsules?|puffs?|drops?|doses?|ampoules?|'
-    r'hrs?|hours?|hourly|mins?|minutes?|days?|weeks?|wks?|months?|mths?|years?|yrs?|yo|times|nocte|mane|nightly|daily|weekly|bd|tds|qid|prn)(?![A-Za-z])'
-)
-_ID_DOSE = (
-    r'(?:\d{1,5}(?:[.,]\d{1,3})?(?:' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}\d{1,5}(?:\.\d{1,3})?)?'
-    + _ID_WS + r'{0,2}(?:' + _ID_UNIT + r'|%)|\d{1,2}(?:[:.]\d{1,2})?' + _ID_WS + r'{0,2}(?:g|l|am|pm)(?![A-Za-z]))'
-)
 _ID_DOSE_RE = re.compile(_ID_DOSE, re.I | re.ASCII)
 _ID_RANGE_RE = re.compile(
     r'(\d+)(?:[.,]\d{1,3})?' + _ID_WS + r'{0,2}(?:[\u2010-\u2015\u2212-]|to)' + _ID_WS + r'{0,2}(\d+)', re.I | re.ASCII
@@ -1692,8 +1727,10 @@ def _read_wide_name_spans(text: str) -> list[tuple[int, int]]:
     label words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN."""
     out: list[tuple[int, int]] = []
     for s_, e_ in _paperclip_name_spans(text, None) + _paperclip_lower_label_spans(text):
-        words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", text[s_:e_]) if w.lower() not in _READ_LABEL_WORDS]
-        if any(not _is_paperclip_stopword(w) and not _ID_LABEL_WORD_RE.fullmatch(w) for w in words):
+        span = text[s_:e_]
+        labelled = bool(_LABELLED_NAME_START_RE.match(span))
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", span) if w.lower() not in _READ_LABEL_WORDS]
+        if any((not _is_paperclip_stopword(w) or (labelled and w.lower() in _PRODUCT_NAME_WORDS)) and not _ID_LABEL_WORD_RE.fullmatch(w) for w in words):
             out.append((s_, e_))
     return out
 
@@ -1814,8 +1851,18 @@ def _evaluate_text(
                     reasons.append('read_umrn_and_name')
                     spans.extend(trim_medicines(text, prox))
 
+    notices: list[str] = []
     if core_tier:
         for reason, found in find_core_spans(text).items():
+            if reason in NOTICE_REASONS:
+                notices.append(reason)
+                # A Medicare number beside a likely person name identifies a patient, so it blocks like a UMRN beside a name.
+                if reason == CORE_REASONS['medicare'] and patient_check_enabled:
+                    names = _find_spans(c['patient_name_re'], text) + _read_wide_name_spans(text)
+                    near = _find_proximity_spans(found, names, _PAPERCLIP_PROXIMITY_CHARS)
+                    if near:
+                        reasons.append(MEDICARE_NAME_REASON)
+                        spans.extend(near)
             reasons.append(reason)
             spans.extend(found)
 
@@ -1842,6 +1889,7 @@ def _evaluate_text(
         'blocked': bool(unique_reasons),
         'tier': normalized_tier,
         'reasons': unique_reasons,
+        'notices': list(dict.fromkeys(notices)),
         'spans': _without_doses(text, spans, c['known_only']) if need_spans else spans,
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
@@ -1866,6 +1914,7 @@ def check_patient_data(
         'blocked': res['blocked'],
         'tier': res['tier'],
         'reasons': res['reasons'],
+        'notices': res.get('notices', []),
         's1a_calibrated': res['s1a_calibrated'],
         'degraded': res['degraded'],
     }
@@ -1919,6 +1968,35 @@ def _as_leaf_text(value: Any) -> str | None:
     return None
 
 
+def _deep_leaf_text(value: Any, info: dict[str, bool] | None = None) -> str:
+    """Everything under a too-deep value as plain text, walked with an explicit stack (twin of deepLeafText). Every leaf
+    is read: a shallow object has no size cap, so a deep one gets none."""
+    parts: list[str] = []
+    size = 0
+    stack = [value]
+    seen_ids: set[int] = set()
+    if info is not None:
+        info['complete'] = True
+    while stack:
+        v = stack.pop()
+        if v is None:
+            continue
+        leaf = v if isinstance(v, str) else _as_leaf_text(v)
+        if leaf is not None:
+            if leaf:
+                parts.append(leaf)
+                size += len(leaf)
+            continue
+        if not isinstance(v, (dict, list, tuple)) or id(v) in seen_ids:
+            continue
+        seen_ids.add(id(v))
+        items = list(v.items()) if isinstance(v, dict) else [('', x) for x in v]
+        for k, x in reversed(items):
+            xl = x if isinstance(x, str) else _as_leaf_text(x)
+            stack.append(f'{k}: {xl}' if k and xl is not None else x)
+    return '\n'.join(parts)
+
+
 def _collect_strings(
     value: Any,
     leaves: list[str],
@@ -1927,7 +2005,13 @@ def _collect_strings(
     depth: int = 0,
     key_path: list[str] | None = None,
 ) -> None:
-    if depth > 64 or value is None:
+    if value is None:
+        return
+    if depth > 64:
+        # Josh, 30 Dec 2026: deep nesting alone never blocks. Read what lies deeper as one text leaf instead of stopping.
+        deep_text = _deep_leaf_text(value)
+        if deep_text:
+            leaves.append(deep_text)
         return
     path = key_path if key_path is not None else []
     if _as_leaf_text(value) is not None:
@@ -2017,12 +2101,16 @@ def check_object_patient_data(
 
     leaves: list[str] = []
     sibling_groups: list[list[str]] = []
+    notices: list[str] = []
     _collect_strings(value, leaves, sibling_groups, set(), 0)
 
     def _add(res: dict[str, Any]) -> None:
         for r in res['reasons']:
             if r not in reasons:
                 reasons.append(r)
+        for r in res.get('notices', []):
+            if r not in notices:
+                notices.append(r)
 
     for leaf in leaves:
         _add(_evaluate_text(leaf, normalized_tier, resolved_spec, switch_state=state, need_spans=False))
@@ -2037,6 +2125,7 @@ def check_object_patient_data(
         'blocked': bool(reasons),
         'tier': normalized_tier,
         'reasons': reasons,
+        'notices': notices,
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
@@ -2065,12 +2154,25 @@ _NAME_KEY_RE = re.compile(r'^(?:(?:patient|person|client|full|given|first|last|f
 
 
 def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
-    if depth > 64:
-        return value
     if isinstance(value, str):
         return fn(value, key)
-    if _as_leaf_text(value) is not None and _IDENTIFIER_KEY_RE.match(key or ''):
-        return fn(_as_leaf_text(value), key)
+    if _as_leaf_text(value) is not None and (_IDENTIFIER_KEY_RE.match(key or '') or _MEDICARE_FIELD_KEY_RE.fullmatch(key or '')):
+        # A number that comes back unchanged keeps its own type.
+        text = _as_leaf_text(value)
+        out = fn(text, key)
+        return value if out == text else out
+    if depth > 64:
+        # Too deep to rewrite field by field: unchanged when its text holds nothing to mask, otherwise replaced by its
+        # masked text so the write still goes through (twin of mapStrings). A scan cut short by the cap is never handed
+        # back as if it were the whole part: that part is masked whole.
+        if not isinstance(value, (dict, list, tuple)):
+            return value
+        info: dict[str, bool] = {}
+        deep_text = _deep_leaf_text(value, info)
+        masked = fn(deep_text, key) if deep_text else deep_text
+        if masked == deep_text:
+            return value
+        return masked if info.get('complete', True) else PATIENT_MASK
     if isinstance(value, (list, tuple)):
         return [_map_strings(v, fn, key, depth + 1) for v in value]
     if isinstance(value, dict):
@@ -2119,8 +2221,9 @@ def _mask_object_fields(value: Any, tier: str, spec: dict[str, Any], replacement
     if across:
         def mask(s: str) -> str:
             if c['known_only']:
-                return _mask_identifiers(s, c, replacement)
+                return _mask_identifiers(_mask_medicare_in_text(s, replacement), c, replacement)
             # Numbers are looked for in the original text too: masking a name first can take the number's own letter with it.
+            s = _mask_medicare_in_text(s, replacement)
             return _mask_identifiers(_mask_identifiers(s, c, replacement, _patient_spans(s, tier, spec)), c, replacement)
 
         # A field masked whole is judged on what it first held, not on what the first pass left of it. The known-only run
@@ -2129,6 +2232,7 @@ def _mask_object_fields(value: Any, tier: str, spec: dict[str, Any], replacement
             out if c['known_only'] else value,
             lambda s, k: replacement
             if (_IDENTIFIER_KEY_RE.match(k or '') and keyed_number.search(s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            or (_MEDICARE_FIELD_KEY_RE.fullmatch(k or '') and _MEDICARE_FIELD_NUMBER_RE.search(s))
             else mask(s),
         )
         blocked = check_object_patient_data(out, tier=tier, spec=spec, switch_state=state)['blocked']
@@ -2152,6 +2256,12 @@ def _keep_hidden(now: Any, earlier: Any, replacement: str, depth: int = 0) -> An
     return now
 
 
+def _medicare_and_name_apart(value: Any, **opts: Any) -> bool:
+    """True when a name and a Medicare number still sit together once every field that holds both by itself is set aside."""
+    rest = _map_strings(value, lambda s, _k: '' if MEDICARE_NAME_REASON in check_patient_data(s, **opts)['reasons'] else s)
+    return MEDICARE_NAME_REASON in check_object_patient_data(rest, **opts)['reasons']
+
+
 def redact_object_patient_data(
     value: Any,
     *,
@@ -2167,11 +2277,15 @@ def redact_object_patient_data(
     if not first['blocked']:
         return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
     # Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
-    if has_core_non_patient_reason(first['reasons']):
+    # A Medicare number that sits beside a name is a patient detail, so it is masked with the name rather than refused.
+    refusable = [r for r in first['reasons'] if r != CORE_REASONS['medicare']] if MEDICARE_NAME_REASON in first['reasons'] else first['reasons']
+    if has_core_non_patient_reason(refusable):
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
+    # A name in one field and a Medicare number in another: hiding the number must not make the name look harmless.
+    apart = MEDICARE_NAME_REASON in first['reasons'] and _medicare_and_name_apart(value, tier=tier, spec=spec, switch_state=state)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     # Reading more spellings must never leave a field visible, or let a call through, that was masked or refused before.
-    earlier, blocked, across = _mask_object_fields(value, tier, {**resolved_spec, _KNOWN_ONLY: True}, replacement, state)
+    earlier, blocked, across = _mask_object_fields(value, tier, {**resolved_spec, _KNOWN_ONLY: True}, replacement, state, apart)
     if not blocked:
         out, blocked, _across = _mask_object_fields(value, tier, resolved_spec, replacement, state, across)
         out = _keep_hidden(out, earlier, replacement)

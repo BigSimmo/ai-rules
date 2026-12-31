@@ -4,13 +4,16 @@ This page adds no new authority. It restates what the [Agent contract](../AGENT-
 
 ## Pre-approved routine list
 
-Any agent may do these without asking. Each is reversible and outside the hard lines. Record what you did and the undo on the task.
+Any agent may do these without asking. Each is reversible and outside the hard lines. The list gives examples, not a limit: other reversible work the Agent contract allows needs no yes either. Record what you did and the undo on the task.
 
 | Action | Limit | Undo |
 | --- | --- | --- |
 | Re-run a failed CI job | If it fails again the same way, find the cause before another run | Cancel the run |
 | Restart a stuck non-production worker | After a backup; if it sticks again, find the cause first | Restore the backup and restart again |
-| Open or close your own draft PR | Your own PRs only; never merge or close another agent's | Reopen or re-close |
+| Open, update or close your own PR | Close another agent's only through its owner | Reopen or re-close |
+| Merge a PR the Agent contract lets you merge | Green checks, resolved threads, any review the contract asks for; stop check done if the merge deploys (working rules §5a); respect `hold` and owner labels; never bypass a gate | Revert PR |
+| Deploy, install, change a setting or do a planned restart | Tests pass, any review the contract asks for, backup taken, stop check done (working rules §5a); not a guard, key, spending or anything else the contract keeps for Josh | The one-step undo you noted first |
+| Edit, pick up, hand over or close a Paperclip task | No active run on it; proof for `done` | Reopen or reassign |
 | Rotate logs | Keep the newest copy; no deleting anything unrecoverable | Restore the rotated file |
 | Retry a failed delivery | Retry after diagnosing the failure or switching to an authorised alternative (24 Dec `keep-going`); never resend unknown-result writes without reconciling first, and never send WA Health mail (draft only) | Recall or delete the retry where the route allows |
 | Refresh a stale cache | Caches only, never records or databases | Rebuild from source |
@@ -30,7 +33,7 @@ A refusal from a guard, hook, sandbox, ESTOP or agent pause, a permission denial
 
 ## Smart defaults
 
-When the owner has not answered a question that is not a hard line, the recommended option applies after the standing 24-hour default in [standing decisions](STANDING-DECISIONS.md). The agent records the choice and its one-step undo on the task and lists it in the next morning brief.
+When the owner has not answered a question that is not a hard line, and the step can be undone, take the recommended option now and don't wait ([standing decisions](STANDING-DECISIONS.md)). A question that changes his goal, cost or privacy still waits for him. The agent records the choice and its one-step undo on the task and lists it in the next morning brief.
 
 Never a default, always the owner's own words:
 

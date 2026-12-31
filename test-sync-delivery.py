@@ -283,6 +283,15 @@ class SkillsDelivery(unittest.TestCase):
         self.assertEqual(self.t1.read_bytes(),b'v2'+NL)
         self.assertEqual(self.t2.read_bytes(),b'agents own newer improvement'+NL)
         self.assertFalse((self.home/'c').exists())
+    def test_a_skipped_skill_is_left_alone_and_an_unknown_name_is_refused(self):
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v1'+NL); self.addCleanup(setattr,d,'SKIP_SKILLS',d.SKIP_SKILLS)
+        d.SKIP_SKILLS=frozenset({'x'}); self.assertEqual(self.run_skills(),0)
+        self.assertEqual((self.t1.read_bytes(),self.t2.read_bytes()),(b'v1'+NL,)*2)
+        d.SKIP_SKILLS=frozenset({'y'})
+        with self.assertRaises(ValueError): self.run_skills()
+        import subprocess, sys
+        got=subprocess.run([sys.executable,'-B',d.__file__,'--check','--scope','local','--skip-skill','x'],capture_output=True,text=True)
+        self.assertEqual(got.returncode,2); self.assertIn('--skip-skill needs',got.stderr)
     def test_last_delivered_updates_then_later_edit_is_a_conflict(self):
         self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v2'+NL)
         self.run_skills()

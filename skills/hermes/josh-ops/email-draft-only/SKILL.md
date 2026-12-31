@@ -10,10 +10,10 @@ metadata:
 
 # Email from chat
 
-Josh controls this mail and its content, including clinical and patient information. Do what he asks: draft, send, reply, forward, attach, delete, archive, label or mark read in Outlook or Gmail, with one exception: the WA Health mailbox is draft-only (save to Outlook Drafts; Josh sends it himself; see `wa-health-mail-draft`).
+Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and work accounts. Never send email to WA Health about policy or access. Hold uncertain messages as drafts.
 
 ## How
-1. When Josh asks to send from a mailbox other than WA Health, send within the existing approval rules. If he asked for a draft, show the from account, To, Cc, Bcc (state when empty), subject, body and attachments. Send only when he says to (any clear instruction, such as "send it", "send", "yes send").
+1. Show the sender, To, Cc, Bcc, subject, full body and attachments privately. If Josh requests a draft, stop after saving it. If he approves that email, use the guarded saved-draft tool only when enabled.
 2. Use addresses Josh gave or a lookup confirmed. Never guess a recipient or add people he did not ask for.
 3. Attachments and links: open or attach them when Josh asks.
 4. After sending, read the Sent item and report it. If the result is unclear, say "outcome unknown; I will check before sending again" rather than retrying blindly (avoids duplicate emails).

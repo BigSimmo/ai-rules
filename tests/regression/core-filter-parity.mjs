@@ -30,11 +30,12 @@ export const MUST_FLAG = [
   ['auth_bearer', 'Authori' + 'zation: Bear' + 'er ' + 'm7KpQ2vX9' + 'rL4wN8zB3cF'],
   ['auth_bearer_short', 'Authori' + 'zation: Bear' + 'er ' + 'Ab12Cd' + '34Ef'],
   ['jwt', `session ${jwt}`],
+  ['umrn_and_name', 'John Smith UMRN 1234567'],
+  ['medicare_and_name', 'Jane Citizen Medicare 2950 12345 1'],
   ['card', 'Card 4111 1111 1111 1111 exp 12/29'],
   ['tfn', 'TFN 123 456 782'],
   ['medicare', 'Medicare 2950 12345 1'],
   ['passport', 'Passport number PA1234567'],
-  ['umrn_and_name', 'John Smith UMRN 1234567'],
 ];
 export const MUST_PASS = [
   ['bare_umrn', 'UMRN 1234567'],

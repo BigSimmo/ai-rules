@@ -76,6 +76,11 @@ function codexCopy(t, aiRulesFiles) {
   return path.join(hooks, 'ward-boundary.mjs');
 }
 const codexFixed = () => existsSync(codexHook) && readFileSync(codexHook, 'utf8').includes('CRASH_REASON');
+const codexAllFiles = () => Object.fromEntries([
+  'protect-ward-flow.mjs', 'command-context.mjs', 'permanent-delete-guard.mjs', 'save-before-delete.mjs',
+  'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'memory-guard.mjs',
+  'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs',
+].map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
 test('1 block: Codex adapter with a throwing deletion module exits 2 with a deny', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
   const file = codexCopy(t, { 'protect-ward-flow.mjs': THROWS, 'ward-provider-read-adapter.mjs': 'export const scopedProviderRead = () => false;\n' });
@@ -90,9 +95,7 @@ test('1 block: Codex adapter with a deletion module that will not import exits 2
 });
 test('1 allow and block: working Codex adapter passes a harmless command and still refuses a protected deletion', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
-  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
-    .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
-  const file = codexCopy(t, files);
+  const file = codexCopy(t, codexAllFiles());
   const ok = runHook(file, [], envelope('ls C:/Temp'));
   assert.equal(ok.status, 0); assert.equal(denied(ok), false);
   const no = runHook(file, [], envelope('mv D:/secrets/a.txt C:/Temp'));
@@ -206,9 +209,6 @@ test('4 block: pr-2390-fix and wardquestions stay protected structurally, not by
 const psB64 = cmd => Buffer.from(cmd, 'utf16le').toString('base64');
 const runHookEnv = (file, args, input, extraEnv = {}) =>
   spawnSync(process.execPath, [file, ...args], { input, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
-const codexAllFiles = () => Object.fromEntries(
-  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
-    .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
 const adapterHook = path.join(here, 'shared-guard-adapter.mjs');
 // Antigravity fails open on a non-zero hook exit, so the adapter denies there with exit 0 and {"decision":"deny"} (shared-guard-adapter.mjs refuse()).
 const adapterDenied = r => r.status === 0 && (() => { try { return JSON.parse(r.stdout.trim()).decision === 'deny'; } catch { return false; } })();

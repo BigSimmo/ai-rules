@@ -8,10 +8,13 @@ Accepted only when ALL hold:
   1. sender is the owner's verified account: Telegram = numeric user id on the config allowlist (never a chat or
      display name); other channels = the host's own verified-owner flag;
   2. the message is inbound, written by him, not forwarded, not from a bot, in his private chat;
-  3. it answers a request the agent asked in that same chat, sent after the request was asked;
+  3. it answers a request the agent asked, sent after the request was asked. In another of his own chats it must be typed and
+     name the action in full, since the question was not in front of him there, and the record must hold a link to his message
+     (see written_yes);
   4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
      it replies to the ask or names it. His own typed permission counts even when he does not say "approve" or "override",
-     for example "I give explicit permission to merge PR 12" or "you have my explicit permission". A hard line needs typed
+     for example "I give explicit permission to merge PR 12" or "you have my explicit permission". In the chat where an ordinary
+     ask was asked, everyday wording counts too, such as "yes merge it when green" (see EVERYDAY). A hard line needs typed
      words that name the step and the target, for example "yes, delete backup-bucket" (a disk command: "yes, wipe the disk",
      or the words that fit it); a tap, a bare "yes" or a thumbs-up never counts there. A tap counts only if its option is an
      affirmative; ESTOP release and resuming a paused agent are never relayable (any field, any wording).
@@ -27,6 +30,7 @@ import json
 import os
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
 
@@ -35,7 +39,22 @@ import approval_record as ar
 AWST = dt.timezone(dt.timedelta(hours=8))
 LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
+# His written yes counts for 24 hours from when he sent it, in any of his own chats, once it is recorded with a link to his
+# message (Josh, 31 Dec 2026 20:23 AWST). That excludes the emergency stop and the patient filter: an ask that is marked or
+# worded as either keeps the short life above and the same-chat rule, as do taps, emoji, emails, commands and a yes with no
+# link. approval_record.MAX_TTL is the ceiling every agent enforces.
+WRITTEN_TTL = ar.MAX_TTL
+# Matched on the text with every space and sign removed, and wide on purpose: a match only means the earlier limits. It is a
+# second line only: words can't catch every name, so an agent asking about either must also set Pending.protected.
+STOP_OR_FILTER_RE = re.compile(r"stop|halt|brake|filter|mask|scrub|phi|patient|mrn|medicare|sensitive|uploadscan|guardproxy"
+                               r"|memoryguard|redact|deidentif|anonymi|privacy")
+PROTECTED = ("emergency-stop", "patient-filter")
+# One particular chat, project or message, never a site's front page.
+MESSAGE_LINK_RE = re.compile(r"(?!https://claude\.ai/code/project/[^#]*(?:\Z|#(?!cmsg_\w)))https://(?:claude\.ai/(?:chat|code|share)|chatgpt\.com/(?:(?:g/[\w-]{1,200}/)?c|share|codex))/"
+                             r"(?:[\w-]{1,99}/){0,3}[\w-]{16,200}(?:[#?][^\s()<>]{0,200})?", re.A)
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
+MAIL_QUESTION = "Send this exact email?"
+ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
 
 # What counts as a yes. An allow-list. First, any negation ("don't", "other than", "only") refuses it. Then the ask's step and
 # target are taken out, never its free text (the agent wrote that), and EVERY word left must be on these lists.
@@ -95,9 +114,48 @@ STRETCHED = ((re.compile(r"y+e+s+"), "yes"), (re.compile(r"y+e+a+h+"), "yeah"), 
 OPPOSITE_WORDS = (("on", "off"), ("in", "out"), ("up", "down"), ("to", "from"))
 # A longer reply is never a plain yes, and reading one in full could hang the reader.
 MAX_REPLY = 400
+# His yes in everyday words (Josh, 31 Dec 2026 21:41 AWST): "yes merge it when green", "yes to all recommendations". Read by
+# _everyday_yes only, for an ordinary ask answered in its own chat. Still an allow-list: the whole reply must be made of these
+# pieces and nothing else. The same pieces are in edge-platform src/notaryRules.ts; both repos test them against
+# fixtures/everyday_yes_cases.json.
+EVERYDAY = {
+    "assent": "yes|yep|yeah|yup|ok|okay|sure|absolutely|definitely|i approve|approved?|i agree|agreed|i confirm|confirmed?|sounds good|looks good|lgtm|go",
+    "polite": "please|pls|thanks|thank you|cheers|ta|mate|great|perfect|fine|now|right now|right away|straight away|then",
+    "all": "(?:all|both)(?: of)?(?: (?:it|this|these|those|them))?|the lot",
+    "recommended": "(?:(?:all|both)(?: of)? )?(?:(?:the|your|these|those) )?recommend(?:ations?|ed (?:one|option)s?)"
+                   "|(?:what|as) you recommend(?:ed)?|as recommended",
+    "it": "(?:it|this|that|these|those|them)(?: all| both)?",
+    # The only condition that counts, and only right after an action on a PR merge, which waits for its checks anyway.
+    "green": "(?:when|once|after|as soon as) (?:(?:(?:it s|its|it is|they re|they are|everything s|everything is) )?(?:all )?green"
+             "|(?:all )?(?:the )?(?:checks|tests|ci) (?:pass|passes|have passed|has passed|(?:are|is) (?:all )?green))",
+}
+# The only steps read this way, with the verbs he may use for each. Any other step, or one with more words, is not.
+EVERYDAY_STEPS = {
+    "merge": "merge land ship",
+    "land": "merge land ship",
+    "ship": "ship",
+    "deploy": "deploy ship",
+    "release": "release ship",
+    "publish": "publish ship",
+    "install": "install",
+    "restart": "restart",
+    "update": "update",
+    "run": "run",
+    "fix": "fix",
+    "apply": "apply fix",
+    "implement": "implement fix",
+    "apply recommendations": "apply fix",
+    "fix recommendations": "apply fix",
+}
+# An ask that mentions one of these keeps the stricter reader, which still takes a plain yes. Wide on purpose.
+SENSITIVE_RE = re.compile(r"[$\u00a3\u20ac]|\b(?:buy|bought|pric|fees?\b|paid|pay|bill|charg|cost|spend|invoice|order(?:ing)?\b|plans?\b|dollar|aud\b|usd\b|dos(?:e|ing|age)|drug|treatment|diagnos|sign (?:in|on|up|off)|log (?:in|on)|sso\b|auth|access|role|key|token|cert|check(?:s|ing)? (?:optional|off)|rule|policy|public|shar(?:e|ing)|expos"
+                          r"|loose|relax|weak|lower|ignor|skip|exempt|waiv|off\b|shut|kill|terminat|wip(?:e|ing)|eras|drop|purg|trash|reset|force|admin|mail)"
+                          r"|purchas|subscri|billing|medic|guideline|prescri|clinic|patient|filter|guard|protect|signin|login|logon|permission|credential|secret|password|approv|bypass|overrid|disabl|deactivat|suspend|delet|remov|permanent|irreversib|destroy|truncat|overwrit|backup|back up|clean ?up")
+MAX_EVERYDAY_WORDS = 20
 UNSURE_RE = re.compile(r"\b(?:not sure|unsure|not certain|maybe|perhaps|no idea|don t know|dont know|don t think|don t understand)\b")
 THUMBS = re.compile("[\U0001F44D\U0001F44C\u2705]")
 FRIENDLY_SIGNS = re.compile("[\U0001F3FB-\U0001F3FF\U0001F64F\U0001F642\U0001F60A\U0001F389\u2018\u2019\u201c\u201d\u2010-\u2015\u2022\u00b7]")
+FRIENDLY_YES = re.compile("[\U0001F44D\U0001F44C\u2705\U0001F64F\U0001F642\U0001F60A\U0001F389\U0001F3FB-\U0001F3FF\uFE0F]")
 SAD_RE = re.compile(r"~~|(?<!\w)[:;]'?-?[(\[/|]")
 QUOTE_RE = re.compile(
     r"^\s*(?:>|\"|\u201c|'|\u2018)"
@@ -125,9 +183,14 @@ VAGUE_PR_RE = re.compile(rf"\b(?:other|another|different|next|previous|second)\s
                          r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b", re.I)
 # The admin helper's own requests. Their target is a long hash that nobody types, so for these the words are fixed here,
 # never taken from the agent's text: "yes, wipe the disk", "yes, change boot settings", "yes, run the admin command".
+HOME_OWNER = "bigsimmo"
 PR_WORDS = frozenset({"pr", "pull", "request", "number"})
 ADMIN_TARGET_RE = re.compile(r"admin-request:(?:[0-9a-f]{8}:)?[0-9a-f]{64}")
 # A Hermes Cloud command: the step is a hash of the command, so he says "yes, run the command for JOSA-12".
+# Deletes, spending, keys, clinical and patient matters, guards, stops and messages. Shared with edge-platform notaryRules.ts.
+NEEDS_REPLY_RE = re.compile(
+    r"\b(?:delet|purg|drop|wip(?:e|ing)|eras|empt(?:y|ie)|undone|destroy|spend|pay(?:s|ment|ing)?\b|buy|purchas|cost|billing|password|secret|"
+    r"token|keys?\b|credential|clinical|patient|guards?\b|filter|estop|emergency|send|email|mail|publish|public\b)")
 COMMAND_STEP_RE = re.compile(r"cmd:[0-9a-f]{64}")
 # What a disk-class command does, and the words that name it. Boot, encryption and recovery wording counts only when every part
 # of the command is that one kind of tool; anything mixed, unknown or odd needs the wipe wording.
@@ -173,6 +236,7 @@ class ChannelEvent:
     reply_to: str = ""        # pending request id this message replies to, if the platform says so
     host_verified_owner: bool = False   # non-Telegram channels: host attests the account is the owner's
     edited: bool = False
+    source_url: str = ""      # link to his message, from the host; without one a yes outside Telegram keeps the short life
 
 
 @dataclass(frozen=True)
@@ -189,6 +253,7 @@ class Pending:
     hard_line: Optional[str] = None
     expires_at: str = ""
     action_digest: str = ""
+    protected: str = ""       # one of PROTECTED when the ask touches either, whatever its wording says
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -218,6 +283,43 @@ def hard_line_of(pending: Pending) -> Optional[str]:
         if rx.search(text) or rx.search(ar._norm(text)):
             return name
     return None
+
+
+def _short_rules(pending: Pending) -> bool:
+    """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, emails and commands."""
+    text = re.sub(r"[^a-z0-9]", "", ar._norm(f"{pending.target} {pending.step} {pending.question}"))
+    return (bool(pending.protected) or pending.step in ("send-email", "admin-run") or bool(COMMAND_STEP_RE.fullmatch(pending.step))
+            or hard_line_of(pending) in ("patient-data", "wa-health-send")
+            or bool(STOP_OR_FILTER_RE.search(text)))
+
+
+def message_link(ev: ChannelEvent) -> str:
+    """Where his message can be found again: the message itself where the site gives each one an address (claude.ai projects),
+    otherwise its chat. It helps someone look it up and proves nothing by itself. A private Telegram chat has no links, so there it is the message's number, kept
+    with the agent whose chat it was. "" when the host gave nothing usable."""
+    if ev.channel == "telegram":
+        return f"telegram:{ev.message_id}" if re.fullmatch(r"[1-9]\d{0,18}", ev.message_id) else ""
+    url = ev.source_url if isinstance(ev.source_url, str) and MESSAGE_LINK_RE.fullmatch(ev.source_url) else ""
+    if url.startswith("https://claude.ai/code/project/") and url.rsplit("#", 1)[1].rsplit("/", 1)[-1] != ev.message_id:
+        return ""   # the link of some other message, or no id to compare it with
+    return url
+
+
+def written_yes(ev: ChannelEvent, pending: Pending) -> bool:
+    """Typed words, with a link, about something the 24-hour rule covers. In another chat they must also name it (check_event)."""
+    if ev.is_tap or not re.search("[a-z]", ar._norm(ev.text)) or not message_link(ev) or _short_rules(pending):
+        return False
+    # A thumbs-up beside only courtesy words is still an emoji yes: without it, his words must say yes by themselves.
+    words = THUMBS.sub(" ", ev.text)
+    return (words == ev.text or bool(_yes(words, pending.target, pending.step, pending.question, hard_line_of(pending)))
+            or _everyday_yes(words, pending))
+
+
+def life_of(ev: ChannelEvent, pending: Pending, risk: str) -> dt.timedelta:
+    """How long the signed yes lasts."""
+    if written_yes(ev, pending):
+        return WRITTEN_TTL
+    return HARD_TTL if risk == "hard_line" else LOW_TTL
 
 
 def _forms(word: str) -> set[str]:
@@ -635,8 +737,143 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+SEVERAL_PARTS_RE = re.compile(r" (?:and|then|plus) ")
+
+
+def _spoken(text: str) -> str:
+    return ar._norm(re.sub(r"[,;&+|]", " and ", text))
+
+
+def _step_words(pending: Pending) -> list[str]:
+    """The words of a step that say what is done: "restart-clear-cache" to the worker is restart, clear and cache."""
+    words = [w for w in ar._norm(pending.step).split() if w not in PR_WORDS]
+    if " ".join(words) in EVERYDAY_STEPS:   # "apply recommendations" is one action
+        return words[:1]
+    other = {*ar._norm(pending.target).split(), "it", "the", "then", "and", "plus", "or", "to", "on", "in", "of", "for", "now"}
+    return [w for w in words if w not in other]
+
+
+def _needs_reply(pending: Pending) -> bool:
+    """An ask his yes answers only by Reply: one with several parts, or that touches what he keeps for his own words. Wide on
+    purpose, as the agent may not have marked it: every word list here that means more care counts."""
+    whole = f"{pending.target} {pending.step} {pending.target} {pending.question}"
+    return bool(hard_line_of(pending) or _short_rules(pending) or len(_step_words(pending)) > 1
+                or SEVERAL_PARTS_RE.search(f" {_spoken(pending.step)} | {_spoken(pending.target)} ")
+                or NEEDS_REPLY_RE.search(ar._norm(whole)) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
+                or any(ord(c) > 127 and c.isalpha() for c in whole))   # look-alike letters could hide a word
+
+
+def _names_only_part(text: str, pending: Pending) -> bool:
+    """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
+    request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
+    said, words = set(ar._norm(text).split()), set(_step_words(pending))
+    if words & said and not words <= said:
+        return True
+    # The step, and what it acts on ("web-and-worker"), alike.
+    for whole in (pending.step, pending.target):
+        parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(_spoken(whole))]
+        every = Counter(w for w in SEVERAL_PARTS_RE.sub(" ", _spoken(whole)).split() if w not in ("it", "the", "then"))
+        if not every - Counter(ar._norm(text).split()):   # said in full, each word as often: "api and api-2"
+            continue
+        # Fails closed: once he names any of it he must name every half, by a word the others don't share.
+        named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
+        if len(parts) > 1 and set().union(*parts) & said and named < len(parts):
+            return True
+    return False
+
+
+def _names_in_full(text: str, pending: Pending) -> bool:
+    """For a yes in another chat: the step and the whole target exactly as written ("demo-api" is not "demo_api"), a PR with its
+    repo, and its owner unless that is Josh's own account. "PR 12" could be another repo's."""
+    if _explicit_target_conflict(text, pending) or not _names_the_operation(text, pending):
+        return False
+    (known, rest, unclear), said = _pr_refs(pending.target), _pr_refs(text)[0]
+    if known:
+        return not unclear and not set(ar._norm(rest).split()) - {"prref"} and all(
+            owner and repo and any(s_repo == repo and s_num == num and (s_owner or HOME_OWNER) == owner for s_owner, s_repo, s_num in said)
+            for owner, repo, num in known)
+    target = pending.target.strip()
+    return bool(target) and bool(re.search(rf"(?<![\w/:#.@+~-]){re.escape(target)}(?![\w/:#@+~-]|\.\w)", text))
+
+
+def _exact_mail_preview(pending: Pending) -> bool:
+    return (
+        pending.step == "send-email"
+        and pending.hard_line == "wa-health-send"
+        and bool(re.fullmatch(r"mail-[0-9a-f]{64}", pending.target))
+        and (
+            (pending.question == MAIL_QUESTION and pending.action_digest == pending.target[5:])
+            or (pending.question == ROUTINE_WA_MAIL_QUESTION
+                and pending.action_digest == "routine-wa-" + pending.target[5:])
+        )
+    )
+
+
+def _same_action(stored: dict, pending: Pending) -> bool:
+    """The stored approval is for this exact version. An email approval signed before action_digest was kept is matched by its
+    target, which is the email's own fingerprint, and its question."""
+    if "action_digest" in stored or not _exact_mail_preview(pending):
+        return stored.get("action_digest", "") == pending.action_digest
+    return stored["scope"]["targets"] == [pending.target] and stored.get("question") == pending.question
+
+
+def _plain_question(pending: Pending, verbs: list[str], real_pr: bool) -> bool:
+    """The whole question is "Merge PR 12?", at most with "I recommend merging it." after it. Only then is it certain what "your
+    recommendation" or "when green" is about."""
+    target, refs = pending.target.strip(), _pr_refs(pending.target)[0]
+    names = [re.escape(target.lower())] if real_pr or re.fullmatch(r"[\w./#-]+", target, re.A) else []
+    if real_pr and len(refs) == 1:
+        _, repo, n = refs[0]
+        names += [rf"(?:{re.escape(repo)} )?(?:pr )?#?{n}" if repo else rf"(?:pr )?#?{n}", "(?:the|this) pr"] + ([re.escape(f"{repo}#{n}")] if repo else [])
+    if "fix" in verbs:
+        names.append(r"(?:all )?(?:the |these |my )?(?:recommendations|findings|issues|fixes)")
+    thing = "|".join(names + ["it", "this"])
+    doing = "|".join(re.sub("e$", "", v) + "[pn]?ing" for v in verbs)
+    asked = re.sub(r"[ \n]+", " ", pending.question.lower()).strip(" ")
+    return bool(re.fullmatch(rf"(?:(?:shall|should|can) i |ok to )?(?:{'|'.join(verbs)}) (?:{thing})(?: now)?\?"
+                             rf"(?: (?:i recommend (?:it|yes|(?:{doing}) (?:{thing}))|recommended: yes)\.?)?", asked))
+
+
+def _everyday_yes(text: str, pending: Pending) -> bool:
+    """A yes in everyday words to an ordinary ask: every word belongs to an EVERYDAY piece, a verb of its step, or its one PR.
+    The caller has checked that it answers this ask in its own chat."""
+    whole_ask = f"{pending.target} {pending.step} {pending.target} {pending.question}"
+    verbs = EVERYDAY_STEPS.get(" ".join(w for w in ar._norm(pending.step).split() if w not in PR_WORDS), "").split()
+    if (not verbs or len(text) > MAX_REPLY or "@" in text or hard_line_of(pending) or _short_rules(pending)
+            or SENSITIVE_RE.search(f"{whole_ask} {ar._norm(whole_ask)}".lower())
+            or any(ord(c) > 127 and c.isalpha() for c in whole_ask)):   # look-alike letters could hide a word
+        return False
+    e = EVERYDAY
+    refs, rest, unclear = _pr_refs(pending.target)
+    real_pr = bool(refs) and not unclear and set(ar._norm(rest).split()) <= {"prref"}
+    thing = f"(?:{e['recommended']}|{e['all']}|{e['it']})"
+    # "Merge all of them" says more than an ask about one thing, so beside such a verb "all" stands only in "merge them all".
+    ours = thing if "fix" in verbs else f"(?:{e['recommended']}|{e['it']})"
+    clauses = [f"(?:go ahead|proceed)(?: with {thing})?", f"go (?:with|for) {thing}", f"do {thing}",
+               f"(?:{'|'.join(verbs)})(?: (?:{ours}|@))?"]
+    when = f"(?:(?: (?:{e['polite']}))*(?: (?:and )?{e['green']})+)?" if real_pr and "land" in verbs else ""
+    begin = f"(?:{e['assent']})(?:(?: (?:{e['polite']}))* (?:to )?(?:{e['recommended']}|{e['all']}))?|(?:{'|'.join(clauses)}){when}"
+    whole = re.compile(f"(?:(?:{e['polite']}) )*(?:{begin})"
+                       f"(?: (?:and (?:then )?)?(?:{begin}|(?:carry on|continue)(?: with {thing})?)| (?:{e['polite']}))*")
+    said = FRIENDLY_YES.sub(" ", text).replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", "-")
+    if real_pr and len(refs) == 1:   # the only thing he may name: "PR 12", "#12" or "the PR"
+        said = re.sub(rf"(?<![\w/#.-])(?:(?:PR )?#{refs[0][2]}|PR {refs[0][2]}|(?:the|this) PR)(?![\w/#-]|\.\w)", "@", said, flags=re.I | re.A)
+    if QUOTE_RE.search(text) or re.search(r"(?<![A-Za-z])'|'(?![A-Za-z])", said):   # quoted words aren't his own yes; "that's" is fine
+        return False
+    if not re.fullmatch(r"[A-Za-z@\s,.!'-]+", said, re.A):   # a digit, "?", a quote mark or any other sign is not plain wording
+        return False
+    line = " ".join(re.sub(r"[^a-z@]+", " ", said.lower()).split())
+    if len(line.split()) > MAX_EVERYDAY_WORDS or not whole.fullmatch(line):
+        return False
+    if "both" in line.split() and (len(refs) or len([x for x in re.split(r"[,;&+|\n]|\band\b", rest) if x.strip()])) != 2:
+        return False
+    return not ("recommend" in line or re.search(e["green"], line)) or _plain_question(pending, verbs, real_pr)
+
+
 def hard_line_words(pending: Pending) -> str:
     """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
+    if pending.step == "send-email":
+        return "Send that" if _exact_mail_preview(pending) else ""
     if _is_admin_run(pending):
         return disk_words(_command_of(pending.question))[0] if pending.hard_line == "unrecoverable-delete" else "yes, run the admin command"
     if COMMAND_STEP_RE.fullmatch(pending.step):
@@ -669,8 +906,13 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("not-private-chat")
     elif not ev.host_verified_owner:
         raise Declined("sender-not-verified")
-    if (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id):
-        raise Declined("wrong-chat", "answer must come in the chat where it was asked")
+    elsewhere = (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id)
+    if elsewhere and not ev.chat_id:
+        raise Declined("not-private-chat", "no chat id")
+    if not isinstance(ev.message_id, str) or not ev.message_id.strip():
+        raise Declined("no-message-id", "a yes must be traceable to his message")
+    if pending.protected and pending.protected not in PROTECTED:
+        raise Declined("unknown-protected-class", pending.protected)
     if ev.reply_to and ev.reply_to != pending.request_id:
         raise Declined("reply-to-mismatch")
     try:
@@ -692,6 +934,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("request-changed", "action changed since request was asked")
     if not isinstance(ev.text, str) or len(ev.text) > MAX_REPLY:   # before any reading of the words
         raise Declined("not-affirmative", "no text, or too long to be a plain yes")
+    if elsewhere and (ev.reply_to or not written_yes(ev, pending)):
+        raise Declined("wrong-chat", "answer must come in the chat where it was asked, or typed elsewhere with a link to it")
     if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
         raise Declined("estop-josh-only")
@@ -702,8 +946,31 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     no = says_no(ev.text, pending.target, pending.step)
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
+    # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
+    # what he replied to, a hard line, a two-part step, or an ask about what he keeps for his own words, still needs his Reply.
+    linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not _needs_reply(pending)))
+    if pending.step == "send-email":
+        from mail_approval import is_send_permission
+
+        if not _exact_mail_preview(pending):
+            raise Declined("invalid-mail-preview")
+        if ev.is_tap:
+            raise Declined("hard-line-needs-typed-words")
+        if no or not is_send_permission(ev.text):
+            raise Declined("not-affirmative")
+        if pending_count != 1:
+            raise Declined("ambiguous-pending")
+        if not linked:
+            raise Declined("not-linked-to-request")
+        return "hard_line"
+    if not no and _names_only_part(ev.text, pending):
+        if hard:
+            raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
+        raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
+    if not kind and linked and not ev.is_tap and _everyday_yes(ev.text, pending):
+        kind = "yes"
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
@@ -713,8 +980,10 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
         if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
             raise Declined("not-affirmative", "the button's label must be a plain yes")
-    # Telegram shows what he replied to. The other chats don't, so there the only ask waiting is the one he answers.
-    linked = direct or (ev.channel != "telegram" and pending_count == 1)
+    if elsewhere and pending.action_digest and pending_count != 1:
+        raise Declined("ambiguous-pending", "more than one ask is waiting, and his words can't say which exact version he means")
+    if elsewhere and not _names_in_full(ev.text, pending):
+        raise Declined("not-linked-to-request", "in another chat he must name the step and the whole target")
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
@@ -772,6 +1041,14 @@ class DeliveryFailed(Exception):
 _DEFAULT_DECISION_LOG: Optional[ar.DecisionLog] = None
 
 
+def _logged_action(target, step):
+    # A hexadecimal fingerprint can contain long runs of digits. Use a reversible
+    # letters-only encoding for mail audit rows without changing signed scope.
+    if step == "send-email" and re.fullmatch(r"mail-[0-9a-f]{64}", target):
+        target = "mail-" + target[5:].translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    return f"{target}:{step}"
+
+
 def _get_default_decision_log() -> Optional[ar.DecisionLog]:
     global _DEFAULT_DECISION_LOG
     try:
@@ -799,7 +1076,7 @@ def _stored_approvals(store: RecordStore, signer) -> "list[tuple[dict[str, Any],
         return _genuine(rec, signer)
 
     return [({"request_id": rec.get("request_id"),
-              "action": f"{rec['scope']['targets'][0]}:{rec['scope']['steps'][0]}",
+              "action": _logged_action(rec['scope']['targets'][0], rec['scope']['steps'][0]),
               "decision": "yes", "decider": "josh", "channel": rec.get("channel"), "recorded_by": rec.get("taken_by"),
               "at": ar._t(rec["issued_at"], "issued_at")}, lambda rec=rec: genuine(rec)) for rec in store._all()]
 
@@ -858,15 +1135,20 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.forwarded
             and not ev.via_bot
             and not ev.edited
-            and exc.code == "not-affirmative"
+            and exc.code in ("not-affirmative", "wrong-chat")   # a "no" needs no link
             and really_says_no(ev.text, pending.target, pending.step)
+            # With another ask waiting, only a direct reply says which one his "no" answers; from another chat it must name the
+            # ask too. Otherwise the row says "system": refused, and not claimed as his answer to this one.
+            and (pending_count == 1 or bool(ev.reply_to and ev.reply_to == pending.request_id))
+            and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id)
+                 or (len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
         )
         _log_decision(
             decision_log,
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="no",
             decider="josh" if owner_said_no else "system",
             channel=ev.channel if ev.channel in CHANNELS else "unknown",
@@ -880,13 +1162,15 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if existing:
         if not _genuine(existing, signer):
             raise Declined("invalid-stored-approval", "stored approval signature does not verify")
+        if not _same_action(existing, pending):
+            raise Declined("request-changed", "his yes was for another version of this action")
         try:
             _deliver(existing, named, store)   # same signed record, only the sinks that never got it
         finally:   # logged after delivery, and also when delivery raises
             # Keep the original signed scope and provenance when logging redelivery.
             try:
                 fields = dict(request_id=existing.get("request_id") or "",
-                              action=f"{existing['scope']['targets'][0]}:{existing['scope']['steps'][0]}",
+                              action=_logged_action(existing['scope']['targets'][0], existing['scope']['steps'][0]),
                               channel=existing.get("channel") or "", recorded_by=existing.get("taken_by") or "")
             except Exception as exc:  # noqa: BLE001 - malformed stored scope: nothing to log
                 ar.logger.warning("approval decision log skipped a malformed replay (err=%s)", type(exc).__name__)
@@ -896,17 +1180,23 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if store.has_request(pending.request_id):
         raise Declined("request-already-used", "one yes per request")
     sent = ar._t(ev.sent_at, "sent_at")
-    ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
+    ttl = life_of(ev, pending, risk)
+    # The 24 hours run from his message, not from when an agent got round to recording it.
+    expires = (min(now, sent) if ttl == WRITTEN_TTL else now) + ttl
+    if expires <= now:
+        raise Declined("answer-too-old", "his yes is more than 24 hours old; ask again")
     kind = "card" if ev.is_tap else "typed"
     rec = ar.issue(
         signer, rec_id=rec_id, kind=kind, claude_msg_id="", said_at=sent.isoformat(),
-        issued_at=now.isoformat(), expires_at=(now + ttl).isoformat(), targets=[pending.target],
+        issued_at=now.isoformat(), expires_at=expires.isoformat(), targets=[pending.target],
         steps=[pending.step], risk=risk, key_id=key_id,
         words=ev.text if kind == "typed" else "",
         card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap"} if kind == "card" else None,
         extra={"channel": ev.channel, "chat": f"{ev.channel}:private", "msg_ref": f"{ev.channel}:{ev.message_id}",
+               **({"msg_url": ev.source_url} if ev.channel != "telegram" and message_link(ev) else {}),
+               **({"action_digest": pending.action_digest} if pending.action_digest else {}),
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
-               "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
+               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question})
     store.add(rec)
     try:
         _deliver(rec, named, store)
@@ -916,7 +1206,7 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             store,
             signer,
             request_id=pending.request_id,
-            action=f"{pending.target}:{pending.step}",
+            action=_logged_action(pending.target, pending.step),
             decision="yes",
             decider="josh",
             channel=ev.channel,

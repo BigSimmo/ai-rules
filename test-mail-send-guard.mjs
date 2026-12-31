@@ -82,7 +82,7 @@ check('headless Hermes mail adapter blocks non-WA outlook_send_draft even with a
   assert.match(r.stdout, /"action":"block"/);
 });
 
-check('hermes adapter allows @agentmail.to draft and blocks WA Health IT draft', () => {
+check('hermes adapter allows ordinary local drafts and blocks direct WA Health sends', () => {
   const r1 = runHermesAdapter({
     tool_name: 'mcp__outlook_local__outlook_draft',
     tool_input: { to: 'bot@agentmail.to', subject: 'Draft', body: 'Hi', store: 'josh@stoicable.com' },
@@ -92,9 +92,14 @@ check('hermes adapter allows @agentmail.to draft and blocks WA Health IT draft',
 
   const r2 = runHermesAdapter({
     tool_name: 'mcp__outlook_local__outlook_draft',
-    tool_input: { to: 'servicedesk@health.wa.gov.au', subject: 'Query', body: 'Hi', store: 'Joshua.Simpson@health.wa.gov.au' },
+    tool_input: { to: 'servicedesk@health.wa.gov.au', subject: 'Meeting', body: 'Tuesday at 1pm', store: 'Joshua.Simpson@health.wa.gov.au' },
   });
-  assert.equal(r2.code, 2);
+  assert.equal(r2.code, 0);
+  const direct = runHermesAdapter({
+    tool_name: 'mcp__outlook_local__outlook_send',
+    tool_input: { to: 'servicedesk@health.wa.gov.au', subject: 'Request access', body: 'Grant access' },
+  });
+  assert.equal(direct.code, 2);
 });
 
 check('hermes adapter allows non-WA outlook_draft to normal recipient', () => {

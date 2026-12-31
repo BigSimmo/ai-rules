@@ -11,6 +11,18 @@ Codex Desktop and an interactive CLI can surface approval requests when the effe
 
 When a required control is absent, name the layer, retain the exact pending task and point Josh to the shortest supported route. If the executor rejects the request under mandatory policy, leave it blocked there. An editable note, forwarded message, role label or the agent's account connection never grants owner authority.
 
+## Exact email approval on the Outlook PC
+
+Stage only until the matching Outlook transport, guard versions and authenticated preview adapter pass together.
+Keep other send routes disabled. Never send WA Health policy or access mail, even on a personal account.
+
+1. The trusted preview adapter must read the saved item, display the sender, resolved To/Cc/Bcc, subject, complete message and attachments privately, and derive `mail_approval.mail_target(entry_id, fingerprint)`. Do not accept a target supplied by an agent as proof of a preview.
+2. Bind one pending `send-email` step to that target with hard line `wa-health-send`, question `Send this exact email?` and the target's 64 hex digits as the action digest. Recompute the expected digest from the preview when accepting the authenticated user reply through `channel_approval.take_approval`. Keep the preview out of the receipt and logs.
+3. For any WA Health recipient, the trusted adapter must first positively establish an unrelated purpose. Hold uncertain messages. Use the fixed question `Send this exact routine email to WA Health? Policy and access requests are excluded.` and prefix the action and expected digests with `routine-wa-` only after this independent check. Never take that classification from tool arguments. Generic permission cannot authorise this route. The authenticated private host must supply a local file inspector on every route. Return complete readable content for privacy screening, including OCR and nested files where needed, or hold the draft. For WA Health recipients, review each extracted file and the message for a positively unrelated purpose. Show the exact files through an inert local owner-only viewer bound to the authenticated chat before asking. Keep file bytes out of chat and logs. The private preview lists names, sizes and digests. Changing a file invalidates approval even if its name and size stay the same.
+   Pass the resulting signed JSON as `approval_record_json` with `id` and `expected_sha256` to the local saved-draft tool. Only the trusted owner intake may issue records. The executor reads a protected map of signer IDs to PEM public keys from `C:\ProgramData\JoshAgents\mail-approval-public.json`. Do not use a caller-supplied key, create a new signing identity, or copy a signing key to Outlook.
+4. Use one Outlook executor and preserve its local reservation database across upgrades and rollback. A reservation records an attempt, never proof of delivery. On timeout check Sent Items and Outbox before any further action. Never clear a reservation to retry.
+5. Roll back the transport, guards and instructions together from their pre-install backups. Leave sending disabled if any component is missing or mismatched.
+
 ## Signed record implementation
 
 This page describes the implementation. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current owner approval policy. Phase 1 covers decisions from Claude chat. Phase 2 defines intake that other channels can use after their adapters are wired and verified. JOSA-993 tracks live phase 2 deployment.
@@ -38,7 +50,25 @@ the live run.
 `channel_approval.py` is the one intake for every agent and channel; there are no per-bot paths. An agent calls
 `take_approval(event, pending, ...)` when he replies. It writes ONE signed record (one per channel message; a repeat
 returns the same record) to the store and each sink (Paperclip, hub), with `words`, `said_at` plus `said_at_awst`, `channel`,
-`chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`. Low risk lasts 1 hour, a hard line 30 minutes.
+`chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`.
+
+**24 hours, any of his chats** (Josh, 31 Dec 2026, 20:23 AWST). A typed yes lasts 24 hours from when he sent it, once it is
+recorded with a link to his message: `ChannelEvent.source_url`, kept as `msg_url`. In a claude.ai project that
+must be the message's own link, with the same message id as the record. Other claude.ai and chatgpt.com chats give a message no address, so there it is the chat's. A private Telegram chat has no links, so there the message number stands in, kept in `msg_ref` beside the
+agent that took it (`taken_by`). It may come in a different private chat of his from the one the question was asked in, but
+then it must also name the step and the whole target exactly as written: `demo-api` is not `demo_api`; a PR needs its repo,
+and its owner unless that is BigSimmo. If the ask is tied to one exact version (`action_digest`), it must be the only ask
+waiting. The signed record keeps that digest, so the agent that acts can check the version.
+
+**The earlier limits stay** (answered in the chat where it was asked; 1 hour, or 30 minutes for a hard line) for: a yes with
+no usable link, taps, emoji, emails, admin and other commands, and anything about the emergency stop or the patient filter.
+An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
+check is only a second line: it can't recognise every name for them.
+
+The link is what the host passed in. The intake checks its shape and doesn't open it, so
+it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
+chat number, so the intake can't tell two bots' chats apart; the notary can, because it knows each bot. Hermes keeps its own same-chat check
+in its own repository, so there a yes from another chat still isn't accepted.
 
 The intake verifies the original signature before returning or redelivering a stored approval. A retry keeps the original
 scope and expiry. The action verifier still checks scope, expiry and prior use before applying it.
@@ -49,15 +79,21 @@ A task label, account name, comment or copied chat text is evidence for review. 
 
 Accepted only when: the sender is verified (Telegram: numeric user id on the allowlist file, read at run time and never in
 the repo; other channels: the host's verified-owner flag); the message is inbound, his own, not forwarded, not from a bot,
-not edited, in his private chat; it answers the request asked in that chat and was sent after it; it is a clear yes:
+not edited, in his private chat; it was sent after the request, and answers it in the chat where it was asked or, as above, in another of his private chats; it is a clear yes:
 nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
 the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it", "I give explicit permission to merge PR 12",
 "you have my explicit permission"). So any other word, a condition, a question or a quote is not an approval and he is asked again.
+In the chat where an ordinary ask was made, everyday wording also counts, such as "yes merge it when green" or "yes to all recommendations"
+(Josh, 31 Dec 2026, 21:41 AWST): every word must still fit a fixed list, only a fixed set of steps is read this way, and "when green" or "once checks pass" is the only condition accepted, on a PR merge only.
+A condition or "your recommendation" counts only when the whole question is plain, such as "Merge PR 12? I recommend merging it."
+Asks that mention a hard line, money, sign-in, approvals, removing something, the emergency stop or the patient filter, and replies in another chat, keep the stricter wording; the shared cases are in `fixtures/everyday_yes_cases.json`.
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
-or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
-tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
-ask or name it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
-("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper's disk requests have a hash for a target, so there his
+one half of a two-part step ("yes, restart it" for restart-and-clear-cache) or target ("yes, restart web" for web-and-worker), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
+tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
+counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). With more waiting, on a hard line, or when
+the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
+("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
+shared wording check still knows them: such a request has a hash for a target, so his
 direct reply uses the fixed words for that kind of command: "yes, wipe the disk", or "yes, change boot settings" (or encryption, or recovery)
 when the whole command is that one kind of tool. A Hermes Cloud command has a hash for a step: "yes, run the command for JOSA-12".
 `ask_scope(...)["say"]` gives the words to show him.
@@ -72,9 +108,9 @@ sinks, the Hermes Cloud apply hook, the live allowlist file. Each needs its own 
 
 ## Admin broker (JOSA-1142)
 
-The admin broker no longer takes an unsigned chat quote as owner approval for a command that is not routine (the broker's hold list: Defender, firewall, accounts, disks and boot, remote access, Tailscale, system-folder permissions). Such a command needs a signed v2 record: `node scripts/admin-broker/admin.mjs approve-by-record <id> --sha256 <hash> --by <agent> --record <path|json>`. The record's scope target is `admin-request:<id>:<the full 64-character request hash>`, its step is `admin-run`, and a card must carry the question `Run admin request <id> (hash <12>)?`. A held command needs typed words, not a card. Keys come only from the file named by `OWNER_APPROVAL_PUBKEYS_PATH` (installed copy: admin-only `owner-approval-pubkeys.json` beside the install). The quote path stays for routine commands (see [routine approvals](routine-approvals.md)). Verifier: `scripts/admin-broker/owner-record.mjs`; Python-made test vectors: `scripts/admin-broker/fixtures/`.
+The admin broker no longer takes an unsigned chat quote as owner approval for a command that is not routine (the broker's hold list: Defender, firewall, accounts, disks and boot, remote access, Tailscale, system-folder permissions). Such a command needs a signed v2 record: `node scripts/admin-broker/admin.mjs approve-by-record <id> --sha256 <hash> --by <agent> --record <path|json>`. The record's scope target is `admin-request:<id>:<the full 64-character request hash>`, its step is `admin-run` (with the phrase added for a risky command), and a card must carry the question `Run admin request <id> (hash <12>)?`. A held command needs typed words, not a card. Keys come only from the file named by `OWNER_APPROVAL_PUBKEYS_PATH` (installed copy: admin-only `owner-approval-pubkeys.json` beside the install). The quote path stays for routine commands (see [routine approvals](routine-approvals.md)). Verifier: `scripts/admin-broker/owner-record.mjs`; Python-made test vectors: `scripts/admin-broker/fixtures/`.
 
-Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester, except the disk line (disks, partitions, boot or recovery settings, BitLocker, restore points, shadow copies; Josh, 22 Dec 2026): that one accepts only a typed record signed with `risk: hard_line`, because the broker classes the request as `unrecoverable-delete`. `admin.mjs request` prints the ask to send him; its last line is `Approval ref: target=<target> step=admin-run hard=unrecoverable-delete`, alone on that line (`status` and `show` also give it as `approval_ref`). He replies with yes and at least two words from the ask, such as "yes, wipe the disk"; a bare yes is declined. The disk line also covers deleting everything on a drive (its root, not a folder on it) and raw writes to a disk device. A plain read-only check on its own (`manage-bde -status`, `vssadmin list ...`, `bcdedit /enum`, `reagentc /info`, `wbadmin get ...`) is routine. The same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
+Held commands accept either a signed v2 record (`approve-by-record`) or `approve-by-agent` from an agent different from the requester, except the disk line (disks, partitions, boot or recovery settings, BitLocker, restore points, shadow copies; Josh, 22 Dec 2026): those are never approved here, by a phone, a record or another agent (Josh, 31 Dec 2026: "without disk and boot commands"); he runs them himself in an Administrator window. The disk line also covers deleting everything on a drive (its root, not a folder on it) and raw writes to a disk device. A plain read-only check on its own (`manage-bde -status`, `vssadmin list ...`, `bcdedit /enum`, `reagentc /info`, `wbadmin get ...`) is routine. The same different-agent rule is re-checked when the broker runs a record approval. The admin broker key file holds raw base64 Ed25519 public keys (32 bytes each), while the Python `load_public_keys` reads PEM, so the two cannot share one key file as is.
 
 ## Telegram approvals for every agent: the notary (B4, edge-hub PR 99)
 
@@ -87,7 +123,8 @@ approvals through it:
 2. Ask in his private chat, in plain text (no spoilers, quotes, previews, text links or pre blocks), with
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
-3. He replies to that message. Only a reply to the ask from his own allowlisted Telegram account counts, within 10 minutes of being sent; a hard line needs
+3. He answers from his own allowlisted Telegram account. With one ask waiting, a typed yes counts without Reply when it comes straight after that ask (the next message
+   number, at least five seconds later, nothing edited since). A two-part step always needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
    typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
    without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.
@@ -98,6 +135,41 @@ approvals through it:
 Approvals in Claude or Codex chats are not stamped by the notary; they keep the existing route. Button taps are not
 signed yet. Live switch-on (Worker deploy, key placement, `APPROVAL_PUBLIC_KEYS`, bot list) needs Josh's yes and is
 tracked in JOSA-993.
+
+### From any agent to Josh's phone
+
+Any agent files the command with `admin.mjs request ... --by <agent>`. Routine commands run at once. For a held one,
+Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It sends the whole command to Josh's private
+Telegram chat through the notary, with the reply it needs, waits for the signed reply and passes the record to `approve-by-record`. It issues no
+approval itself, and the broker still makes every check. `phone_queue.py`, a Hermes Local job that uses no
+model, does this by itself every minute: one question at a time, oldest first, none sent from 9 pm to 7 am, and a late yes is
+still used. If the PC is not ready, the same yes is tried again until it runs out, 24 hours at most. A command too long, or with anything but plain ASCII, is refused.
+
+The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
+different question never counts. Every held command is risky, so a plain yes is not enough (Josh, 31 Dec 2026: "for risky
+i have to state exactlyw hat i want", "you tell me the phrase to say"): the question shows a phrase naming everything
+protected that the command changes, such as "yes, change the firewall on my PC", and only that phrase approves it. The
+phrase is also in the signed step. A bare yes runs nothing and he is asked again. The phrases cover Microsoft Defender,
+the firewall, Windows accounts, remote access, system folder permissions and Tailscale. A command that starts or ends with blank space is refused, because a phone hides it.
+
+Every approval on a signed record is a 15 second lease, checked by the elevated runner. It counts from just before the
+yes was last looked up on the hub (`--seen-at`), and the runner looks at the time again just before it launches the
+command. The helper repeats it every few seconds, only while the hub still holds the yes. If Josh takes the yes back, or
+the helper or hub stops, it lapses and the request reads as waiting again. `status` keeps approved, claimed (the runner
+has it; it may be running), ran, not launched and outcome unknown apart.
+
+Known limits:
+
+- A command can still start in the seconds before a lapse, and one that has started is not stopped.
+- The runner trusts the helper's word for when it looked, and this PC's clock. Every agent here runs under Josh's Windows
+  account, so a faulty or hostile one could keep a yes alive after Josh takes it back, for the exact command he signed,
+  until the signed yes itself expires. It could not run anything else. Closing this needs a hub key for the elevated task, which is a new key and Josh's decision.
+- Any program under Josh's account can write a denial, which blocks a request for good and reads as "denied by Josh".
+  That is older than this change; it can only stop a command, and the request can be filed again.
+
+Agent names (`--by`) are declared, not proven, here as in the rest of the broker. The broker refuses an approval carried
+under the requester's own name, so the helper stops before asking about a request filed as Hermes Local. That is a
+convenience, not a safeguard: the safeguard is Josh's signed yes to a question that shows the exact command.
 
 ## Private approval decision log (Item 25)
 
