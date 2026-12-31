@@ -308,15 +308,41 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.receipt()["stage"], "commit")
         self.assertEqual(self.receipt()["outcome"], "failed")
 
-    def test_scheduled_overlap_never_fetches_or_replaces_receipt(self):
+    def test_scheduled_overlap_leaves_a_clear_and_the_receipt_to_the_other_run(self):
         self.poll(STOPPED)
         before = self.target.read_bytes()
-        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
         with mirror._writer_lock(self.target):
-            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
-        fetch.assert_not_called()
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                                utcnow=lambda: LATER), 2)
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fail), 1)
         self.assertEqual(self.target.read_bytes(), before)
         self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+
+    def test_scheduled_overlap_still_copies_a_stop(self):
+        for body in (STOPPED, {**CLEAR, "corrupt": True}):
+            self.target.unlink(missing_ok=True)
+            with mirror._writer_lock(self.target):
+                self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: body,
+                                                    utcnow=lambda: NOW), 0)
+            self.assertTrue(self.blocked())
+        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+
+    def test_a_clear_in_hand_never_replaces_a_stop_copied_meanwhile(self):
+        self.assertEqual(self.poll(CLEAR), 0)
+        real, inner = mirror.last_stop_ms, []
+
+        def overlap(target, now):
+            found = real(target, now)
+            if not inner:  # just after the lock holder looked for an earlier stop, another run copies one
+                inner.append(1)
+                inner.append(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: STOPPED,
+                                                utcnow=lambda: NOW))
+            return found
+        with mock.patch.object(mirror, "last_stop_ms", side_effect=overlap):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: CLEAR,
+                                                utcnow=lambda: NOW), 1)
+        self.assertEqual(inner[1], 0)
+        self.assertTrue(self.blocked())
 
     def test_scheduled_only_fresh_valid_clear_commits(self):
         self.poll(STOPPED)

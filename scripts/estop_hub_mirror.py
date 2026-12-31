@@ -5,7 +5,7 @@ usage: estop_hub_mirror.py <https address of the hub's public stop status>
 Run once a minute by the scheduled task "Josh ESTOP hub mirror" (scripts/install-estop-hub-mirror.ps1).
 Writes <hermes>/scripts/state/estop-edge-cache.json atomically, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
 The scheduled entrypoint holds an OS writer lock and atomically fences a new attempt before fetching; its separate bounded .attempt.json receipt binds successful cache bytes by SHA-256 (never stop authority).
-If the lock or the first receipt fails for any reason other than another run holding the lock, a stop is still fetched and copied but a clear is refused.
+If another run holds the lock, or the lock or the first receipt fails, a stop is still fetched and copied but a clear is refused.
 Network fetches run in a disposable child with an absolute deadline; only three normalized public status fields leave the child.
 
 It never touches the ESTOP file or stop-all-agents.json, so it cannot clear a stop set on this PC. The copied stop is dropped
@@ -210,10 +210,24 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
             held.enter_context(_writer_lock(target))
             may_clear = True
         except _AlreadyRunning:
-            return 2  # The other run copies the answer; its receipt is left alone.
+            return _copy_stop_only(url, target, fetcher, utcnow)
         except Exception:
             may_clear = False  # Not another run. Only a stop may be copied without the lock.
         return _attempt(url, target, may_clear, fetcher, clock, utcnow)
+
+
+def _copy_stop_only(url: str, target: pathlib.Path, fetcher, utcnow) -> int:
+    """Another run holds the lock, and may be stuck or hold an older answer. A stop is copied now; a clear is left to that run,
+    and so is its receipt. 0: stop copied, 1: failed, 2: nothing to copy."""
+    try:
+        body = fetcher(url)
+        if not (isinstance(body, dict) and (body.get("stopped") is True or body.get("corrupt") is True)):
+            return 2
+        now = utcnow()
+        write_cache(target, build_cache(body, now, last_stop_ms(target, now)))
+        return 0
+    except Exception:
+        return 1
 
 
 def _attempt(url: str, target: pathlib.Path, may_clear: bool, fetcher, clock, utcnow) -> int:
@@ -251,7 +265,11 @@ def _attempt(url: str, target: pathlib.Path, may_clear: bool, fetcher, clock, ut
         check_clear()
         stage = "commit"
         # Atomic replace; there is no retry on a lock/failure.
-        cache_sha256 = write_cache(target, cache, before_replace=check_clear)
+        def before_replace() -> None:
+            check_clear()
+            if not stop_answer:  # a run without the lock may have copied a stop meanwhile; this raises if so
+                build_cache(body, now, last_stop_ms(target, now))
+        cache_sha256 = write_cache(target, cache, before_replace=before_replace)
         outcome, stage, code = "success", "committed", 0
     except (subprocess.TimeoutExpired, TimeoutError) as exc:
         outcome, error_kind = "timeout", type(exc).__name__

@@ -144,7 +144,8 @@ export function memoryWritePhiDecision(payload) {
   const toolInput = payload.tool_input ?? payload.toolInput;
   const kind = memoryEgressKind(toolName, toolInput);
   if (!kind) return null;
-  const phi = checkObjectPatientData(forFilter(toolInput), { tier: PATIENT_WRITE_TIER });
+  // Calls checked before the added rules are read whole, tool name included, as they always were: that holds a lone UMRN too.
+  const phi = checkObjectPatientData(kind === 'write' ? toolInput : forFilter(toolInput), { tier: PATIENT_WRITE_TIER });
   if (!phi.blocked) return null;
   if (kind !== 'write' && !checkObjectPatientData(forFilter(toolInput, t => t.replace(EXAMPLE_NUMBER_RE, 'example')), { tier: PATIENT_WRITE_TIER }).blocked) return null;
   const verb = kind === 'proxy-get' ? 'sending' : 'saving';

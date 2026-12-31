@@ -216,9 +216,15 @@ test('a guideline or technical note with an example UMRN is not held on the adde
   const guideline = 'Guideline: record the UMRN and patient name on every chart. Example UMRN: A1234567';
   const note = 'UMRN regex matches [A-Z]\\d{7}, e.g. A1234567; test owner Josh Simpson';
   for (const text of [guideline, note]) for (const call of addedCalls(text)) assert.equal(memoryWritePhiDecision(call), null, JSON.stringify(call));
-  assert.equal(memoryWritePhiDecision(slugCall('SUPERMEMORY_ADD_MEMORY', guideline)), null, 'the tool name is not a person');
   for (const text of [PHI_CONTENT, 'Sample, John UMRN C1112223 reviewed today', `${note}. ${PHI_CONTENT.replace('A1234567', 'B7654321')}`]) {
     for (const call of addedCalls(text)) assert.equal(memoryWritePhiDecision(call)?.hard, true, JSON.stringify(call));
+  }
+});
+
+test('a UMRN on its own is held on the Composio write calls that always held it', () => {
+  for (const slug of ['SUPERMEMORY_ADD_MEMORY', 'MEM0_ADD_MEMORY']) {
+    assert.equal(memoryWritePhiDecision(slugCall(slug, 'UMRN A1234567'))?.hard, true, slug);
+    assert.equal(memoryWritePhiDecision({ tool_name: `${COMPOSIO}EXECUTE_TOOL`, tool_input: { tool_slug: slug, arguments: { content: 'UMRN A1234567' } } })?.hard, true, slug);
   }
 });
 
