@@ -4,7 +4,7 @@
 # Usage: install-estop-hub-mirror.ps1 -StatusUrl <https address of the hub's public stop status>
 # Undo: Unregister-ScheduledTask -TaskName 'Josh ESTOP hub mirror' -Confirm:$false
 #   If a hub stop was on at that moment, its last copy stays until a newer answer replaces it. Resume at the hub and let the task run once before undoing.
-param([Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9./-]+$')][string]$StatusUrl)
+param([Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9./-]+\z')][string]$StatusUrl)
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot 'estop_hub_mirror.py'
 if (-not (Test-Path -LiteralPath $script)) { throw "Not found: $script" }
@@ -18,6 +18,9 @@ if (-not $py) { throw 'pythonw.exe not found' }
 $action = New-ScheduledTaskAction -Execute $py -Argument ('-B "' + $script + '" ' + $StatusUrl) -WorkingDirectory $PSScriptRoot
 $minute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+# The worker's isolated network budget is 15 s and the attempt deadline is 30 s.
+# 3 min and Normal priority (-Priority 4, #923) prevent starvation/0x41306 kills under load;
+# IgnoreNew and the single-writer lock prevent overlapping runs.
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 3) `
   -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
