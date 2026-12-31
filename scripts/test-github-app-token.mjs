@@ -86,3 +86,8 @@ test("check never prints the token", async () => {
   assert.match(printed, /repos visible: 7/);
   assert.doesNotMatch(readFileSync(c.cacheFile, "utf8"), /BEGIN/);
 });
+
+test("the command line never calls process.exit, which crashes Node on Windows after a fetch", () => {
+  const src = readFileSync(new URL("./github-app-token.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src.replace(/^\s*\/\/.*$/gm, ""), /process\.exit\(/);
+});
