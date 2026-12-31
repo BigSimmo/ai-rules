@@ -736,6 +736,15 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+def _names_only_part(text: str, step: str) -> bool:
+    """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
+    request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
+    said = set(ar._norm(text).split())
+    parts = [set(p.split()) - {"it", "the", "then"} for p in re.split(r" (?:and|then|plus) ", ar._norm(step))]
+    named = sum(bool(p & said) for p in parts)
+    return len(parts) > 1 and 0 < named < len(parts)
+
+
 def _names_in_full(text: str, pending: Pending) -> bool:
     """For a yes in another chat: the step and the whole target exactly as written ("demo-api" is not "demo_api"), a PR with its
     repo, and its owner unless that is Josh's own account. "PR 12" could be another repo's."""
@@ -918,6 +927,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if not linked:
             raise Declined("not-linked-to-request")
         return "hard_line"
+    if _names_only_part(ev.text, pending.step) and not no:
+        raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
     if not kind and linked and not ev.is_tap and _everyday_yes(ev.text, pending):
