@@ -736,13 +736,17 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+SEVERAL_PARTS_RE = re.compile(r" (?:and|then|plus) ")
+
+
 def _names_only_part(text: str, step: str) -> bool:
     """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
     request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
     said = set(ar._norm(text).split())
-    parts = [set(p.split()) - {"it", "the", "then"} for p in re.split(r" (?:and|then|plus) ", ar._norm(step))]
-    named = sum(bool(p & said) for p in parts)
-    return len(parts) > 1 and 0 < named < len(parts)
+    parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(ar._norm(step))]
+    # Fails closed: once he names any of it he must name every half, by a word the others don't share.
+    named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
+    return len(parts) > 1 and bool(set().union(*parts) & said) and named < len(parts)
 
 
 def _names_in_full(text: str, pending: Pending) -> bool:
@@ -910,9 +914,9 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
     # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
-    # what he replied to, a hard line, or an ask about what he keeps for his own words, still needs his Reply.
+    # what he replied to, a hard line, a two-part step, or an ask about what he keeps for his own words, still needs his Reply.
     linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not (
-        hard or NEEDS_REPLY_RE.search(ar._norm(f"{pending.target} {pending.step} {pending.question}")))))
+        hard or SEVERAL_PARTS_RE.search(f" {ar._norm(pending.step)} | {ar._norm(pending.target)} ") or NEEDS_REPLY_RE.search(ar._norm(f"{pending.target} {pending.step} {pending.question}")))))
     if pending.step == "send-email":
         from mail_approval import is_send_permission
 

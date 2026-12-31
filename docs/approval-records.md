@@ -123,8 +123,8 @@ approvals through it:
 2. Ask in his private chat, in plain text (no spoilers, quotes, previews, text links or pre blocks), with
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
-3. He answers from his own allowlisted Telegram account. With one ask waiting, and nothing else sent by the bot since, a typed yes counts
-   without Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
+3. He answers from his own allowlisted Telegram account. With one ask waiting, a typed yes counts without Reply when it comes straight after that ask (the next message
+   number, at least five seconds later, nothing edited since). A two-part step always needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
    typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
    without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.
