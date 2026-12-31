@@ -687,6 +687,51 @@ class Phase2(unittest.TestCase):
             self.assertEqual(self.everyday("yes", ask, reply_to=None), "no", ask)
             self.assertTrue(ca._needs_reply(pend(**ask)), ask)
 
+    def test_only_a_few_plain_steps_need_no_reply_and_kept_things_must_be_named(self):
+        for target, step, question in (("docling-worker", "restart", "Restart the docling worker on the VM?"),
+                                       ("BigSimmo/demo-app#12", "merge", "Merge PR 12?"), ("demo-api", "deploy", "Shall I deploy demo-api now?")):
+            self.assertFalse(ca._needs_reply(pend(target=target, step=step, question=question)), question)
+        for target, step, question in (
+                ("old-images", "prune", "Prune old-images?"), ("draft", "discard", "Discard the draft?"), ("usb", "format", "Format the usb?"),
+                ("records", "clear", "Clear the records?"), ("worker", "deploy", "Move the worker to the paid tier?"),
+                ("insulin-table", "update", "Update the insulin-table?"), ("halt-switch", "disable", "Disable halt-switch?"),
+                ("old-backups", "remove", "Remove old-backups?")):
+            ask = dict(target=target, step=step, question=question)
+            said = f"yes, {step} {target}"
+            self.assertTrue(ca._needs_reply(pend(**ask)), question)
+            self.assertEqual(self.everyday("yes", ask, reply_to=""), "no", question)
+            self.assertEqual(self.everyday(said, ask, reply_to=""), "no", question)   # Telegram: named, but no Reply
+            here = dict(channel="claude-chat", chat_id="c1")
+            host = dict(here, host_verified_owner=True, reply_to="", source_url=LINK)
+            self.assertEqual(self.everyday("yes", dict(ask, **here), **host), "no", question)   # Claude: a bare yes
+            if step != "deploy":
+                self.assertEqual(self.everyday(said, dict(ask, **here), **host), "low", question)
+        for ask in (dict(target="worker", step="run", question="Run the worker?"), dict(target="worker", step="update", question="Update the worker?")):
+            self.assertTrue(ca._needs_reply(pend(**ask)), ask)
+        for said, step, target, part in (
+                ("yes, restarting and clearing cache", "restart-clear-cache", "worker", False), ("yes, restarting it", "restart-clear-cache", "worker", True),
+                ("yes, turning it off", "turn-off", "worker", False), ("yes, go ahead", "go-live", "worker", False),
+                ("yes, restart web-worker", "restart", "web-and-web-worker", True)):
+            self.assertEqual(ca._names_only_part(said, pend(step=step, target=target)), part, said)
+        self.assertEqual(self.everyday("yes, go ahead", dict(target="worker", step="go-live", question="Go live?")), "low")
+        self.assertEqual(self.everyday("yes, restarting and clearing cache", dict(target="worker", step="restart-clear-cache", question="Restart it and clear the cache?")), "low")
+
+    def test_a_pc_admin_yes_lasts_24_hours_but_not_for_disk_or_boot(self):
+        """Josh, 31 Dec 2026 21:41 AWST: 24 hours, for the exact command he was shown, without disk and boot commands."""
+        def life(command, text="yes, run the admin command", **kw):
+            p = pend(**{**dict(target="admin-request:0a1b2c3d:" + "0123456789abcdef" * 4, step="admin-run",
+                               question=f"Run this admin command on the PC?\nAsked by codex\n{command}\nTo approve: swipe left on this message to reply, then type yes."), **kw})
+            return ca.life_of(ev(text=text, reply_to="req1"), p, "low")
+        for command in ("Restart-Service docling", "Stop-Service docling -ErrorAction Stop", "sc.exe config docling start= auto"):
+            self.assertEqual(life(command), ca.WRITTEN_TTL, command)
+            self.assertEqual(life(command, text="\U0001F44D"), ca.LOW_TTL, command)
+        for command in ("Clear-Disk -Number 1", "format D:", "bcdedit /set testsigning on", "reagentc /disable", "manage-bde -off C:",
+                        "vssadmin delete shadows", "cipher /w:C", "dd if=a of=b", "powershell -enc AAAA", "Stop-Service estop-watch",
+                        "Set-Content patient-filter.json x"):
+            self.assertEqual(life(command), ca.LOW_TTL, command)
+        for kw in (dict(hard_line="unrecoverable-delete"), dict(target="worker"), dict(question="Run admin request 0a1b2c3d?"), dict(protected="emergency-stop")):
+            self.assertEqual(life("Restart-Service docling", **kw), ca.LOW_TTL, kw)
+
     def test_a_yes_in_everyday_words_counts_and_anything_unclear_does_not(self):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "everyday_yes_cases.json"), encoding="utf-8") as fh:
             table = json.load(fh)

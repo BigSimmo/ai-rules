@@ -61,9 +61,12 @@ and its owner unless that is BigSimmo. If the ask is tied to one exact version (
 waiting. The signed record keeps that digest, so the agent that acts can check the version.
 
 **The earlier limits stay** (answered in the chat where it was asked; 1 hour, or 30 minutes for a hard line) for: a yes with
-no usable link, taps, emoji, emails, admin and other commands, and anything about the emergency stop or the patient filter.
+no usable link, taps, emoji, emails, commands other than the PC admin one below, and anything about the emergency stop or the patient filter.
 An agent asking about either of those two must set `Pending.protected` to `emergency-stop` or `patient-filter`. The word
 check is only a second line: it can't recognise every name for them.
+
+**A PC admin command** (Josh, 31 Dec 2026, 21:41 AWST): his typed yes, in the chat where he was asked, lasts 24 hours for the exact
+command he was shown. Disk, boot, encryption and recovery commands keep the earlier limits, and the PC refuses them by phone.
 
 The link is what the host passed in. The intake checks its shape and doesn't open it, so
 it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
