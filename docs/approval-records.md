@@ -1,5 +1,7 @@
 # F210 phase 1: one signed approval record for every agent (JOSA-965)
 
+_Last updated: 2026-12-31 by Claude. Last checked: 2027-01-01 by Claude (partly: the live phone approval service)._
+
 ## Using an owner approval in practice
 
 1. Identify the layer that stopped the action. Check the effective session and host settings, the executing tool's policy, the estate guard result and any downstream service or project gate. A denial from one layer remains in force even when another layer accepts the request.

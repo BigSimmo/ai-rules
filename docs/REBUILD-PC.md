@@ -1,5 +1,7 @@
 # Rebuild this PC (live-state checklist)
 
+_Last updated: 2027-01-01 by Claude. Last checked: 2027-01-01 by Claude (partly: versions and the backup table)._
+
 Written 11 Dec 2026 from the live machine (Surface Laptop Studio, Windows 11 Home). Use it with the longer step-by-step
 guide `C:\Users\joshs\Tools\bin\REBUILD-PC-30MIN.md` (built by `build-clean-recovery-bundle.ps1`). If the two disagree,
 check the live machine, then fix whichever is wrong. Nothing here contains a secret: secrets come back from 1Password. The export script strips secret-looking values and the output is not committed or cloud-synced by default.
@@ -70,10 +72,10 @@ Windows Credential Manager target `agentvault/OP_SERVICE_ACCOUNT_TOKEN`).
 ## 5. Known gaps (11 Dec 2026, updated 12 Dec 2026)
 
 - Hermes Local's encrypted nightly backups stay on the PC disk (`hermes-nightly*` is excluded from Drive uploads by rule), so a dead disk falls back to the newest older archive on Drive.
-- Some PC code is in no repo: the cloud dispatcher (`_dispatch-cloud-api.py` in the Hermes PC control folder), the local Outlook MCP server, the Paperclip PC worker and bridges under `~\.paperclip`, and the Paperclip cloud build kit. Re-create them from Drive bundles or the PC backup folders.
+- Some PC code may be in no repo: the cloud dispatcher (`_dispatch-cloud-api.py` in the Hermes PC control folder) and the Paperclip cloud build kit. Re-create them from Drive bundles or the PC backup folders. The Paperclip PC worker and bridges have a source snapshot in `BigSimmo/agent-estate` (`pc/`), and an Outlook MCP server copy is in `BigSimmo/mcp-servers` (`servers/outlook-local`); compare either with the PC or backup copy before installing it.
 - Nobody holds a read key for the Paperclip R2 backups yet and no restore from them has been tried.
 - `edge-backup.ps1` copies files that are already in git; the edge hub's own data (D1 database, hub state, OAuth store) has no backup beyond Cloudflare's built-in history, and the edge backup key is held only in this PC's Credential Manager.
-- What stops when the PC is off: the PC worker that runs Paperclip tasks for PC agents, the local mail, private clinical library and Zotero connectors behind the gateway, the Dot PC door, and every scheduled backup job in section 4. Cloud Paperclip, the edge hub and the cloud agents keep running.
+- What stops when the PC is off: the PC worker that runs Paperclip tasks for PC agents, the local mail and Zotero connectors behind the gateway (clinical library questions are answered from the online copy since 31 Dec 2026), the Dot PC door, and every scheduled backup job in section 4. Cloud Paperclip, the edge hub and the cloud agents keep running.
 
 - No elevated `.pow` power-scheme export is saved yet (needs an administrator shell).
 - The 30-minute guide still names `D:\Repos\Database`; use the repos listed in `adapter-manifest.json` instead.

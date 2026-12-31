@@ -1,5 +1,7 @@
 # Public PR content check
 
+_Last updated: 2026-12-24 by Claude. Last checked: 2027-01-01 by Claude._
+
 `Public PR check` is a standalone GitHub Actions workflow for pull requests to
 `main`. It only warns: it never blocks a pull request. Its job/check name is `public-pr-content`. It runs on open, reopen,
 update and edit without path filters. It uses read-only repository access and

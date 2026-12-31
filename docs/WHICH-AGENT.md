@@ -1,5 +1,7 @@
 # Which agent suits which job
 
+_Last updated: 2026-12-30 by an agent. Last checked: 2027-01-01 by Claude (partly: still names Hermes Cloud for long jobs; Josh moved its jobs away on 31 Dec 2026)._
+
 One page for Josh and for every agent. Find the job, use the first choice, and fall back to the next one if it is paused or offline. Asked for by Josh on 24 Dec 2026.
 
 **Before handing work on:** check the agent is not paused or in error in Paperclip. Whether something is working today changes too often for this page; the blueprint (`system-ledger`, private) and Paperclip hold that.

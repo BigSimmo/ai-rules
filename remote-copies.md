@@ -1,5 +1,7 @@
 # Remote copies of the rules
 
+_Last updated: 2026-11-24 by Claude. Last checked: not yet._
+
 Copies of the shared rules kept outside this repository. The files here stay authoritative (Josh, 16 Nov 2026: "Keep
 current sources"; Notion keeps versioned reference copies). Hermes Cloud's daily remote-copies check reads this one
 file and compares each copy with its section of `core.md` on the PC.

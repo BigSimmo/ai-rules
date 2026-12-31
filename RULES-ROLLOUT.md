@@ -1,5 +1,7 @@
 # Shared rules delivery, permissions, and ledgers
 
+_Last updated: 2026-12-28 by an agent. Last checked: not yet._
+
 Use the [Agent contract](AGENT-CONTRACT.md#rules) for review and authority. This page covers delivery.
 
 ## Three-lane approval model

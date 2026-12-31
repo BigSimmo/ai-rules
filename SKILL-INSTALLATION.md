@@ -1,5 +1,7 @@
 # Create-only Windows skill installer (coordinated publication)
 
+_Last updated: 2026-11-05 by an agent. Last checked: not yet._
+
 `skill_install.py` prepares reviewed UTF-8/LF files in a **new** skill directory
 and publishes `SKILL.md` last by an ordinary no-replace **file** rename. It never
 imports or executes the skill, contacts a provider, changes permissions, replaces
