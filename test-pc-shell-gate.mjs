@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason, setShellOff, APPROVAL_TIMEOUT_MS, HOLD_MS,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, releaseRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason, setShellOff, APPROVAL_TIMEOUT_MS, HOLD_MS,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -816,4 +816,58 @@ test('forgetting an "always" also drops the yes that came with it', async () => 
   assert.equal((await s.send("Set-Content C:/made-up/a.txt 'x'")).exit, 0);
   assert.equal(removeStanding(added.hash, { env: f.env }), 1);
   assert.equal((await s.send("Set-Content C:/made-up/a.txt 'x'")).exit, EXIT.waiting);
+});
+
+test('a no counts for a card put aside behind another command, even one he had already said yes to', async () => {
+  const s = dayLong(fixture());
+  await s.send('Restart-Service waiting');
+  s.say('yes');
+  await s.send();
+  s.say('yes');
+  await s.send(undefined, { run: async () => { assert.equal(s.say('no, cancel it', s.cards[0]).ok, true); return { code: 0, output: '', ms: 1, timedOut: false }; } });
+  assert.deepEqual(s.files('pending'), [], 'the refused card does not come back');
+  assert.equal((await s.send('Restart-Service waiting')).exit, EXIT.waiting, 'a new card');
+  assert.equal(s.cards.length, 3);
+  assert.equal(s.ran, 0);
+});
+
+test('a no, an expiry or the off switch after his yes is picked up still stops the command', async () => {
+  for (const what of ['no', 'expiry', 'off']) {
+    const f = fixture();
+    const s = dayLong(f);
+    await s.send();
+    s.say('yes');
+    // A standing command holds the lock, so the approved one has read his yes and is waiting its turn.
+    assert.equal(claimRun({ id: 'auto-hold' }, { env: f.env, kind: 'standing' }), true);
+    const going = s.send(undefined, { runWaitMs: 48 * HOUR });
+    while (!s.files('used').length) await new Promise(r => setTimeout(r, 1));
+    if (what === 'no') assert.equal(s.say('no, stop').ok, true);
+    if (what === 'expiry') s.t += 24 * HOUR + 1;
+    if (what === 'off') { setShellOff(true, { env: f.env }); setShellOff(false, { env: f.env }); }
+    releaseRun({ id: 'auto-hold' }, { env: f.env });
+    assert.equal((await going).exit, EXIT.refused, what);
+    assert.equal(s.ran, 0, what);
+    assert.equal(activeRun(f.env), null);
+  }
+});
+
+test('a no to a command that is already running says so', async () => {
+  const s = dayLong(fixture());
+  await s.send();
+  s.say('yes');
+  await s.send(undefined, { run: async () => { assert.match(s.say('no').reason, /already running/); return { code: 0, output: '', ms: 1, timedOut: false }; } });
+});
+
+test('a lock left by a dead run is taken by one caller only', () => {
+  const f = fixture();
+  const base = f.env.PC_SHELL_GATE_DIR;
+  const dead = JSON.stringify({ id: 'x', pid: 2 ** 30, kind: 'approved', started: Date.now() });
+  writeFileSync(join(base, 'running.json'), dead);
+  writeFileSync(join(base, 'running.json.claim'), '1');
+  assert.equal(claimRun({ id: 'second' }, { env: f.env }), false, 'another call is part-way through taking it');
+  assert.equal(activeRun(f.env), null);
+  assert.equal(existsSync(join(base, 'running.json')), true, 'looking never removes the lock');
+  rmSync(join(base, 'running.json.claim'));
+  assert.equal(claimRun({ id: 'second' }, { env: f.env }), true);
+  assert.equal(claimRun({ id: 'third' }, { env: f.env }), false);
 });
