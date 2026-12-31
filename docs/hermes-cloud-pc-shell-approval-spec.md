@@ -62,15 +62,10 @@ the cloud's `:8642`) is not changed by this spec.
      Codex. Hermes Cloud is never listed: Josh chose "Keep it blocked" (12 Dec 10:00 AWST), so the requester cannot approve itself, and
      the gate refuses any command that names the gate. His words must be a clear yes or no, said after the card
      was made and before it expired. Each card's code works once and a decision file is consumed when read. No
-     answer within 24 hours counts as Decline (josh, 31 Dec 2026; it was 5 minutes). A changed command needs a new card.
-   - **How the 24 hours work:** one call stays connected for at most 5 minutes. With no answer by then it ends with exit
-     75 (`WAITING`), nothing run, and the card stays open. Josh's yes starts nothing by itself: Hermes Cloud sends exactly
-     the same command again (same text, folder and route), the gate finds the open card, checks the off switch, ESTOP and
-     every refusal again, and runs it once. He can take back a yes that has not been used. The off switch, or a refusal
-     when the command is sent again, closes the card and drops the yes.
+     answer within 5 minutes counts as Decline. A changed command needs a new card.
    - **Run:** `powershell -NoProfile -NonInteractive -Command <exactly the approved text>`, with a
      10-minute time limit. One approved command at a time: while it runs, no new card is made and every other waiting
-     card is taken off the disk, so nothing it starts can find a card and pass on an answer; they come back when it ends. When it finishes, anything
+     card is closed (declined), so nothing it starts can find a card and pass on an answer. When it finishes, anything
      it started that is still running is stopped (the card says so).
    - **Output:** passed through the store/send tier of the shared patient filter (`patient-filter.mjs`, same
      `sensitive-patterns.json` spec as `patient_filter.py`) and capped in size before it
@@ -195,7 +190,7 @@ needs Josh's OK.
 ## What changes for Josh
 
 - Every job Hermes Cloud starts on the PC waits for his tap, including hand-offs to PC Hermes, coding
-  CLIs in `D:\Worktrees`, and anything it does overnight. Untapped jobs are declined after 24 hours.
+  CLIs in `D:\Worktrees`, and anything it does overnight. Untapped jobs are declined after 5 minutes.
 - Hermes Cloud can no longer copy files to or from the PC or forward ports through this key.
 
 ## Tests (made-up data only, on the PC)

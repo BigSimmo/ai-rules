@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason, setShellOff, APPROVAL_TIMEOUT_MS, HOLD_MS,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -250,7 +250,7 @@ test('approval relayed by an agent that is not listed is ignored, and the card t
     run: async () => { ran = true; return {}; },
   });
   assert.equal(r.exit, EXIT.declined);
-  assert.match(r.stderr, /no answer in 24 hours/);
+  assert.match(r.stderr, /no answer in 5 minutes/);
   assert.equal(ran, false);
   assert.equal(f.pending().length, 0, 'card is closed after the timeout');
 });
@@ -674,146 +674,4 @@ test('a key or token pasted into a GitHub post is still refused by the shared gu
   const r = precheck(`gh pr comment 1 --repo BigSimmo/x --body 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789'`, { env: f.env, estopPath: f.estopPath });
   assert.match(String(r.refused), /shared safety guard/);
   rmSync(f.dir, { recursive: true, force: true });
-});
-
-// josh, 31 Dec 2026: a PC command that needs his yes waits 24 hours for it, not 5 minutes.
-const HOUR = 3_600_000;
-function dayLong(f) {
-  const s = { t: Date.now() - 48 * HOUR, ran: 0, cards: [] };
-  const files = dir => { const d = join(f.env.PC_SHELL_GATE_DIR, dir); return existsSync(d) ? readdirSync(d) : []; };
-  s.files = files;
-  s.send = (command = 'Restart-Service made-up', more = {}) => handleRequest(command, {
-    env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 1, holdMs: 0, clock: () => s.t, cwd: 'C:\\made-up',
-    notify: async req => { s.cards.push(req); }, run: async () => { s.ran++; return { code: 0, output: 'ok', ms: 1, timedOut: false }; }, ...more });
-  s.say = (words, card = s.cards.at(-1)) => recordDecision({ id: card.id, code: card.code, by: RELAY, chat: 'c', words, saidAt: s.t }, { env: f.env, now: s.t });
-  return s;
-}
-
-test('a card waits 24 hours: the call ends after 5 minutes, and the same command sent again uses his yes once', async () => {
-  assert.equal(APPROVAL_TIMEOUT_MS, 24 * HOUR);
-  assert.equal(HOLD_MS, 5 * 60_000);
-  const s = dayLong(fixture());
-  const first = await s.send();
-  assert.equal(first.exit, EXIT.waiting);
-  assert.match(first.stderr, /not answered yet\. Nothing was run\./);
-  assert.match(s.cards[0].card, /No answer in 24 hours = Decline/);
-  s.t += 10 * HOUR;
-  assert.equal((await s.send()).exit, EXIT.waiting);
-  assert.equal(s.cards.length, 1, 'asking again shows no second card');
-  s.t += 13 * HOUR;
-  assert.equal(s.say('yes').ok, true);
-  s.t += 30 * 60_000;
-  assert.equal(s.ran, 0, 'his yes alone starts nothing');
-  assert.equal((await s.send()).exit, 0);
-  assert.equal(s.ran, 1);
-  assert.equal((await s.send()).exit, EXIT.waiting, 'one yes, one run');
-  assert.equal(s.cards.length, 2);
-  assert.equal(s.ran, 1);
-});
-
-test('a 24-hour yes covers only that exact command, folder and route', async () => {
-  const s = dayLong(fixture());
-  await s.send();
-  s.say('yes');
-  s.t += HOUR;
-  for (const c of ['Restart-Service made-up2', 'Restart-Service made-up ', 'restart-service made-up', 'Restart-Service made-up; Stop-Service other', 'Restart-Service made-up\nStop-Service other',
-    'Restart-Service "made-up"', 'Restart-Service m\u0430de-up']) assert.equal((await s.send(c)).exit, EXIT.waiting, c);
-  assert.equal((await s.send(undefined, { cwd: 'C:\\other' })).exit, EXIT.waiting);
-  assert.equal((await s.send(undefined, { via: 'a Paperclip task' })).exit, EXIT.waiting);
-  assert.equal(s.ran, 0);
-  assert.equal((await s.send()).exit, 0);
-});
-
-test('an answer after 24 hours, or a yes not used within them, runs nothing', async () => {
-  const s = dayLong(fixture());
-  await s.send();
-  s.t += 24 * HOUR + 1;
-  assert.equal(s.say('yes').ok, false);
-  assert.equal((await s.send()).exit, EXIT.waiting, 'a new card');
-  assert.equal(s.cards.length, 2);
-  assert.equal(s.say('yes').ok, true);
-  s.t += 24 * HOUR + 1;
-  assert.equal((await s.send()).exit, EXIT.waiting);
-  assert.equal(s.ran, 0);
-});
-
-test('an old yes is checked again against the stop, the off switch and the refusals', async () => {
-  for (const stop of ['estop', 'off', 'guard']) {
-    const f = fixture();
-    const s = dayLong(f);
-    await s.send();
-    s.say('yes');
-    s.t += 5 * HOUR;
-    const estopPath = join(f.dir, 'ESTOP');
-    if (stop === 'estop') writeFileSync(estopPath, '');
-    if (stop === 'off') setShellOff(true, { env: f.env });
-    const guard = stop === 'guard' ? () => 'made-up refusal' : noGuard;
-    assert.equal((await s.send(undefined, { estopPath, guard })).exit, EXIT.refused, stop);
-    rmSync(estopPath, { force: true });
-    setShellOff(false, { env: f.env });
-    assert.equal((await s.send()).exit, EXIT.waiting, `${stop}: the old yes does not come back`);
-    assert.equal(s.ran, 0);
-  }
-  // A stop that lands after the first check, while the yes is being read, still wins.
-  const f = fixture();
-  const s = dayLong(f);
-  let calls = 0;
-  await s.send();
-  s.say('yes');
-  const late = await s.send(undefined, { guard: () => (++calls > 1 ? 'made-up refusal' : null) });
-  assert.equal(late.exit, EXIT.refused);
-  assert.equal(calls, 2);
-  assert.equal(s.ran, 0);
-  assert.equal(activeRun(f.env), null, 'the lock is released');
-});
-
-test('he can take back a yes that has not been used, but a no is never turned into a yes', async () => {
-  const s = dayLong(fixture());
-  await s.send();
-  s.say('yes');
-  s.t += HOUR;
-  assert.equal(s.say('no, cancel it').ok, true);
-  assert.equal(s.say('yes').ok, false);
-  const r = await s.send();
-  assert.equal(r.exit, EXIT.declined);
-  assert.match(r.stderr, /Josh declined/);
-  assert.equal(s.ran, 0);
-});
-
-test('the same command sent twice at once shares one card, and one yes runs it once', async () => {
-  const s = dayLong(fixture());
-  await s.send();
-  s.say('yes');
-  const both = await Promise.all([s.send(), s.send()]);
-  assert.equal(s.ran, 1, JSON.stringify(both));
-});
-
-test('cards put aside while an approved command runs come back when it ends, but not after the shell is switched off', async () => {
-  for (const off of [false, true]) {
-    const f = fixture();
-    const s = dayLong(f);
-    await s.send('Restart-Service waiting');
-    await s.send();
-    s.say('yes');
-    let during;
-    const r = await s.send(undefined, { run: async () => { during = s.files('pending'); if (off) setShellOff(true, { env: f.env }); return { code: 0, output: '', ms: 1, timedOut: false }; } });
-    assert.equal(r.exit, 0);
-    assert.deepEqual(during, [], 'nothing it starts can find a card');
-    assert.deepEqual(s.files('pending'), off ? [] : [`${s.cards[0].id}.json`]);
-    if (off) continue;
-    s.say('yes', s.cards[0]);
-    assert.equal((await s.send('Restart-Service waiting')).exit, 0);
-  }
-});
-
-test('forgetting an "always" also drops the yes that came with it', async () => {
-  const f = fixture();
-  const s = dayLong(f);
-  await s.send("Set-Content C:/made-up/a.txt 'x'");
-  const card = s.cards[0];
-  const added = addStanding({ id: card.id, code: card.code, by: RELAY, chat: 'c', words: 'yes, always allow it', saidAt: s.t }, { env: f.env, now: s.t });
-  assert.equal(added.ok, true, added.why);
-  assert.equal((await s.send("Set-Content C:/made-up/a.txt 'x'")).exit, 0);
-  assert.equal(removeStanding(added.hash, { env: f.env }), 1);
-  assert.equal((await s.send("Set-Content C:/made-up/a.txt 'x'")).exit, EXIT.waiting);
 });

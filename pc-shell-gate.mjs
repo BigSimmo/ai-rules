@@ -13,10 +13,8 @@
  *   3. refuses always-refused targets (core only: ESTOP, WA Health mail store, keys, credential stores, 1Password,
  *      D:\secrets, Defender/firewall/Tailscale/SSH server lockout), plus anything the shared guard
  *      (shared-guard-adapter.mjs) or hardstops.mjs refuses;
- *   4. only with "cards": "risky" | "vital" in config.json: writes a one-time approval request that stays open for
- *      24 hours (josh, 31 Dec 2026; no answer = decline). One call waits at most 5 minutes, then ends with nothing run
- *      and the card still open; sending exactly the same command again finds that card and uses Josh's answer, once.
- *      Steps 1 to 3 run again right before the command does. The default ("none") skips this step;
+ *   4. only with "cards": "risky" | "vital" in config.json: writes a one-time approval request and waits up to
+ *      5 minutes for Josh's decision (no answer = decline). The default ("none") skips this step;
  *   5. runs powershell -NoProfile -NonInteractive -Command <the approved text> with a 10-minute limit;
  *   6. returns the output after the store/send patient filter and a size cap;
  *   7. logs one JSON line per request, never the output.
@@ -37,9 +35,7 @@ import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cl
 
 // Only caps how much of a command the log keeps. Long commands are no longer refused (19 Dec 2026 guard strip).
 export const MAX_COMMAND_CHARS = 1500;
-// How long a card waits for Josh, and how long one call stays connected waiting for him.
-export const APPROVAL_TIMEOUT_MS = 24 * 60 * 60_000;
-export const HOLD_MS = 5 * 60_000;
+export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
 // How long an approved or standing run waits for the one-at-a-time lock before it is refused.
 const RUN_WAIT_MS = 120_000;
@@ -48,7 +44,7 @@ const CAPTURE_CAP_BYTES = 256 * 1024;
 const PATIENT_MASK = '[patient details removed]';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-export const EXIT = Object.freeze({ refused: 77, waiting: 75, declined: 78, error: 79, timeout: 124 });
+export const EXIT = Object.freeze({ refused: 77, declined: 78, error: 79, timeout: 124 });
 
 export function gateDir(env = process.env) {
   // Not %LOCALAPPDATA%: the Claude desktop app sees a private copy of it, so a relay running there and the gate
@@ -463,8 +459,6 @@ export function removeStanding(hash, { env = process.env } = {}) {
   ensureDirs(p);
   const list = readStanding(env);
   const keep = list.filter(e => e.hash !== hash && e.sha256 !== hash);
-  // The "always" also answered its card; that answer goes too, so nothing of it is left to use.
-  dropCards(c => list.some(e => !keep.includes(e) && e.sha256 === fullHash(c.command)), env);
   writeFileSync(p.standing, JSON.stringify(keep, null, 2));
   return list.length - keep.length;
 }
@@ -531,7 +525,7 @@ export function cardText({ command, cwd, hash, risks, via }) {
   ];
   if (risks?.length) lines.push(`Warning: this ${risks.join(', ')}.`);
   lines.push('Anything it leaves running is stopped when it finishes.');
-  lines.push('', 'Approve or Decline. No answer in 24 hours = Decline. A yes covers this exact command, once, within those 24 hours.');
+  lines.push('', 'Approve or Decline. No answer in 5 minutes = Decline.');
   return lines.join('\n');
 }
 
@@ -548,30 +542,6 @@ export function createRequest({ command, cwd, risks = [], via = null }, { env = 
 }
 
 const ID_RE = /^[a-z0-9]+-[0-9a-f]{8}$/;
-
-function readCards(env) {
-  const dir = paths(env).pending;
-  return (existsSync(dir) ? readdirSync(dir) : []).flatMap(name => {
-    try {
-      const c = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-      return ID_RE.test(c.id) && name === `${c.id}.json` ? [c] : [];
-    } catch { return []; }
-  });
-}
-
-/** The open card for exactly this command, folder and route, if an earlier call left one. */
-function openCard({ command, cwd, via }, { env, now }) {
-  return readCards(env).find(c => c.command === command && c.cwd === cwd && (c.via ?? null) === (via ?? null)
-    && /^[0-9a-f]{32}$/.test(c.code) && c.created <= now && now <= c.expires && c.expires - c.created <= APPROVAL_TIMEOUT_MS) ?? null;
-}
-
-/** Closes matching cards and any answer to them that has not been used. */
-function dropCards(match, env) {
-  for (const c of readCards(env)) if (match(c)) {
-    closeRequest(c, env);
-    rmSync(path.join(paths(env).decisions, `${c.id}.json`), { force: true });
-  }
-}
 
 function safeEqualHex(a, b) {
   const x = Buffer.from(String(a), 'utf8');
@@ -635,13 +605,12 @@ export function recordDecision({ id, code, by, words, chat, saidAt }, { env = pr
   try { req = JSON.parse(readFileSync(pendingFile, 'utf8')); } catch { return { ok: false, reason: 'request unreadable' }; }
   if (now > req.expires) return { ok: false, reason: 'request expired' };
   const said = Number(saidAt ?? now);
-  if (!Number.isFinite(said) || said < req.created || said > req.expires || said > now) return { ok: false, reason: 'Josh answered outside this card\'s 24 hours' };
+  if (!Number.isFinite(said) || said < req.created || said > req.expires || said > now) return { ok: false, reason: 'Josh answered outside this card\'s 5 minutes' };
   if (!safeEqualHex(code, req.code)) return { ok: false, reason: 'code does not match' };
   ensureDirs(p);
-  const record = { id, code, decision, by: relayAgentId(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now, expires: req.expires };
+  const record = { id, code, decision, by: relayAgentId(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now };
   try {
-    // A no may replace a yes that has not been used yet; nothing else replaces an answer.
-    writeFileSync(path.join(p.decisions, `${id}.json`), JSON.stringify(record), { flag: decision === 'decline' ? 'w' : 'wx' });
+    writeFileSync(path.join(p.decisions, `${id}.json`), JSON.stringify(record), { flag: 'wx' });
   } catch {
     return { ok: false, reason: 'this request already has an answer' };
   }
@@ -694,31 +663,25 @@ export function approvedRunEnv(env, request, command = request?.command) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Waits for the answer for up to holdMs. "waiting" means no answer yet and the card is still open. */
-export async function waitForDecision(request, { env = process.env, pollMs = 1000, holdMs = HOLD_MS, clock = () => Date.now() } = {}) {
-  const pendingFile = path.join(paths(env).pending, `${request.id}.json`);
-  const holdUntil = clock() + holdMs;
-  for (;;) {
-    if (clock() > request.expires) {
-      closeRequest(request, env);
-      return { decision: 'decline', why: 'no answer in 24 hours' };
+export async function waitForDecision(request, { env = process.env, pollMs = 1000, clock = () => Date.now() } = {}) {
+  try {
+    const pendingFile = path.join(paths(env).pending, `${request.id}.json`);
+    while (clock() <= request.expires) {
+      // Another approved command started and closed this card (see claimRun): it is declined, never run later.
+      if (!existsSync(pendingFile)) return { decision: 'decline', why: 'another approved command started, so this card was closed; ask again' };
+      const d = takeDecision(request, { env });
+      if (d) return d;
+      await sleep(pollMs);
     }
-    // Another approved command started and put this card aside (see claimRun), or this card's own answer was just used.
-    if (!existsSync(pendingFile)) return { decision: 'decline', why: 'another approved command started; send this one again when it has finished' };
-    const d = takeDecision(request, { env });
-    if (d) {
-      closeRequest(request, env);
-      return d;
-    }
-    if (clock() >= holdUntil) return { decision: 'waiting' };
-    await sleep(pollMs);
+    const late = takeDecision(request, { env });
+    return late && late.decision === 'approve' && clock() <= request.expires ? late : { decision: 'decline', why: 'no answer in 5 minutes' };
+  } finally {
+    closeRequest(request, env);
   }
 }
 
-// One approved command at a time. While it runs, no new card is made and every other waiting card is taken off the disk, so
-// nothing the approved command starts (an agent, a script) can find a card and pass on an answer to it. This process keeps
-// them in memory and puts them back when the command has finished; if it dies first, they stay closed.
-const setAside = new Map();
+// One approved command at a time. While it runs, no new card is made and every other waiting card is closed, so
+// nothing the approved command starts (an agent, a script) can find a card and pass on an answer to it.
 function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
@@ -742,10 +705,7 @@ export function claimRun(request, { env = process.env, pid = process.pid, kind =
   ensureDirs(p);
   if (activeRun(env)) return false;
   try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, kind, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
-  if (kind !== 'standing') {
-    setAside.set(request.id, readCards(env).filter(c => c.id !== request.id));
-    for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
-  }
+  if (kind !== 'standing') for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
   return true;
 }
 
@@ -766,13 +726,8 @@ export function releaseRun(request, { env = process.env } = {}) {
   const p = paths(env);
   try {
     const r = JSON.parse(readFileSync(p.running, 'utf8'));
-    if (r.id !== request.id) return;
-    // Not after a stop: switching the shell off closes every card, these too.
-    if (!existsSync(p.off)) for (const c of setAside.get(request.id) ?? []) writeFileSync(path.join(p.pending, `${c.id}.json`), JSON.stringify(c), { flag: 'wx' });
-  } catch {} finally {
-    setAside.delete(request.id);
-  }
-  try { if (JSON.parse(readFileSync(p.running, 'utf8')).id === request.id) rmSync(p.running, { force: true }); } catch {}
+    if (r.id === request.id) rmSync(p.running, { force: true });
+  } catch {}
 }
 
 // Removes stale request and decision files so the folders do not grow. Old used/ files are kept for a day.
@@ -879,10 +834,7 @@ export function logLine(entry, { env = process.env } = {}) {
 export function setShellOff(off, { env = process.env } = {}) {
   const p = paths(env);
   mkdirSync(p.base, { recursive: true });
-  if (off) {
-    writeFileSync(p.off, new Date().toISOString());
-    dropCards(() => true, env);   // a yes given before the stop does not count after it
-  }
+  if (off) writeFileSync(p.off, new Date().toISOString());
   else rmSync(p.off, { force: true });
   return off ? 'PC shell is off. Hermes Cloud commands are refused with no card until /shellon.' : 'PC shell is on. Commands run after the core checks (no card unless config.json sets cards).';
 }
@@ -914,7 +866,6 @@ export async function handleRequest(command, {
   estopPath = defaultEstopPath(env),
   pollMs = 1000,
   timeoutMs = APPROVAL_TIMEOUT_MS,
-  holdMs = HOLD_MS,
   clock = () => Date.now(),
   via = null,
   runWaitMs = RUN_WAIT_MS,
@@ -924,7 +875,6 @@ export async function handleRequest(command, {
   const pre = precheck(command, { env, estopPath, guard });
   const hash = shortHash(command ?? '');
   if (pre.refused) {
-    try { dropCards(c => c.command === command, env); } catch {}   // an earlier yes to it no longer counts
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: pre.refused }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }
@@ -954,21 +904,13 @@ export async function handleRequest(command, {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'approval route not set up' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: the approval route is not set up, so nothing can be approved. Nothing was run.\n' };
   }
-  let request = openCard({ command, cwd, via }, { env, now: started });
-  if (!request) {
-    request = createRequest({ command, cwd, risks: pre.risks, via }, { env, now: started, timeoutMs });
-    try {
-      await notify(request);
-    } catch {
-      // The card may still reach Josh through the pending file; the timeout covers a lost card.
-    }
+  const request = createRequest({ command, cwd, risks: pre.risks, via }, { env, now: started, timeoutMs });
+  try {
+    await notify(request);
+  } catch {
+    // The card may still reach Josh through the pending file; the timeout covers a lost card.
   }
-  const d = await waitForDecision(request, { env, pollMs, holdMs, clock });
-  if (d.decision === 'waiting') {
-    logLine({ id: request.id, command, hash, cwd, via, outcome: 'waiting', reason: 'no answer yet; the card stays open' }, { env });
-    return { exit: EXIT.waiting, stdout: '', stderr: `WAITING: Josh has not answered yet. Nothing was run. His card stays open until ${new Date(request.expires).toISOString()}. `
-      + 'To use his answer, send exactly the same command again; any change needs a new card.\n' };
-  }
+  const d = await waitForDecision(request, { env, pollMs, clock });
   if (d.decision !== 'approve') {
     logLine({ id: request.id, command, hash, cwd, via, outcome: 'declined', reason: d.why ?? 'declined by Josh' }, { env });
     return { exit: EXIT.declined, stdout: '', stderr: `DECLINED: ${d.why ?? 'Josh declined this command'}. Nothing was run.\n` };
@@ -981,12 +923,6 @@ export async function handleRequest(command, {
   }
   let res;
   try {
-    // His yes can be hours old: the stop, the off switch and every refusal are checked again right before it runs.
-    const again = precheck(command, { env, estopPath, guard });
-    if (again.refused) {
-      logLine({ id: request.id, command, hash, cwd, via, outcome: 'refused', reason: again.refused }, { env });
-      return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${again.refused}. Nothing was run.\n` };
-    }
     res = await run(command, { cwd, env: approvedRunEnv(env, request, command) });
   } finally {
     releaseRun(request, { env });
@@ -1060,7 +996,7 @@ async function main() {
     const p = paths();
     const now = Date.now();
     const cards = existsSync(p.pending) ? readdirSync(p.pending).map(n => {
-      try { const r = JSON.parse(readFileSync(path.join(p.pending, n), 'utf8')); return r.expires >= now ? { id: r.id, code: r.code, card: r.card, answered: existsSync(path.join(p.decisions, `${r.id}.json`)), expires: new Date(r.expires).toISOString() } : null; } catch { return null; }
+      try { const r = JSON.parse(readFileSync(path.join(p.pending, n), 'utf8')); return r.expires >= now ? { id: r.id, code: r.code, card: r.card, expires: new Date(r.expires).toISOString() } : null; } catch { return null; }
     }).filter(Boolean) : [];
     process.stdout.write(JSON.stringify(cards, null, 2) + '\n');
     return 0;
