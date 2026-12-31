@@ -88,7 +88,7 @@ In the chat where an ordinary ask was made, everyday wording also counts, such a
 A condition or "your recommendation" counts only when the whole question is plain, such as "Merge PR 12? I recommend merging it."
 Asks that mention a hard line, money, sign-in, approvals, removing something, the emergency stop or the patient filter, and replies in another chat, keep the stricter wording; the shared cases are in `fixtures/everyday_yes_cases.json`.
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
-one half of a two-part step ("yes, restart it" for restart-and-clear-cache), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
+one half of a two-part step ("yes, restart it" for restart-and-clear-cache) or target ("yes, restart web" for web-and-worker), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
 counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). With more waiting, on a hard line, or when
 the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
