@@ -258,6 +258,12 @@ class Phase2(unittest.TestCase):
                 self.take(ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url="", message_id="97", text="no, don't deploy demo-api"),
                           replace(ask, request_id=rid), decision_log=log, pending_count=2)
             self.assertEqual((got, self.store._all()), ([("no", "system")], []))
+            for reply_to, who in (("", "system"), (rid, "josh")):   # the same in the chat where both were asked
+                got.clear()
+                p = replace(ask, request_id=rid)
+                with self.assertRaises(ca.Declined):
+                    self.take(ev(message_id="96", reply_to=reply_to, text="no, don't deploy demo-api"), p, decision_log=log, pending_count=2)
+                self.assertEqual((got, self.store._all()), ([("no", who)], []))
         e = ev(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True, source_url=LINK, message_id="99", text="no " + "a" * 40000)
         with unittest.mock.patch.object(ca, "_names_in_full", side_effect=AssertionError("read an over-long reply")):
             with self.assertRaises(ca.Declined):

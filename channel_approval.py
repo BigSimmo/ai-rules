@@ -985,10 +985,11 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             and not ev.edited
             and exc.code in ("not-affirmative", "wrong-chat")   # a "no" needs no link
             and really_says_no(ev.text, pending.target, pending.step)
-            # A "no" typed in another chat is about this ask only if it names it and no other ask is waiting. Otherwise the row
-            # says "system": refused, and not claimed as his answer to this one.
+            # With another ask waiting, only a direct reply says which one his "no" answers; from another chat it must name the
+            # ask too. Otherwise the row says "system": refused, and not claimed as his answer to this one.
+            and (pending_count == 1 or bool(ev.reply_to and ev.reply_to == pending.request_id))
             and ((ev.channel, ev.chat_id) == (pending.channel, pending.chat_id)
-                 or (pending_count == 1 and len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
+                 or (len(ev.text) <= MAX_REPLY and _names_in_full(ev.text, pending)))
         )
         _log_decision(
             decision_log,
