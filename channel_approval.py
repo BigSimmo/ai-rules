@@ -8,7 +8,8 @@ Accepted only when ALL hold:
   1. sender is the owner's verified account: Telegram = numeric user id on the config allowlist (never a chat or
      display name); other channels = the host's own verified-owner flag;
   2. the message is inbound, written by him, not forwarded, not from a bot, in his private chat;
-  3. it answers a request the agent asked in that same chat, sent after the request was asked;
+  3. it answers a request the agent asked, sent after the request was asked. In another of his own chats it must be typed and
+     name the action in full, since the question was not in front of him there (see answer_elsewhere_ok);
   4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
      it replies to the ask or names it. His own typed permission counts even when he does not say "approve" or "override",
      for example "I give explicit permission to merge PR 12" or "you have my explicit permission". A hard line needs typed
@@ -35,6 +36,11 @@ import approval_record as ar
 AWST = dt.timezone(dt.timedelta(hours=8))
 LOW_TTL = dt.timedelta(hours=1)
 HARD_TTL = dt.timedelta(minutes=30)
+# His written yes counts for 24 hours from when he sent it, in any of his own chats (Josh, 31 Dec 2026 20:23 AWST). That excludes
+# the emergency stop and the patient filter: an ask that mentions either keeps the short life above and the same-chat rule, as
+# do taps and emails. approval_record.MAX_TTL is the ceiling every agent enforces.
+WRITTEN_TTL = ar.MAX_TTL
+STOP_OR_FILTER_RE = re.compile(r"\be stop|\bestop|\bstops?\b|\bhard ?stops?\b|\bfilters?\b|\bpatients?\b|\bphi\b|\bumrn\b|\bsensitive patterns\b")
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
 ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
@@ -220,6 +226,26 @@ def hard_line_of(pending: Pending) -> Optional[str]:
         if rx.search(text) or rx.search(ar._norm(text)):
             return name
     return None
+
+
+def _short_rules(pending: Pending) -> bool:
+    """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, and emails."""
+    # camelCase is split first, so "patientFilter.ts" reads as "patient filter ts".
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", f"{pending.target} {pending.step} {pending.question}")
+    return (pending.step == "send-email" or pending.hard_line in ("patient-data", "wa-health-send")
+            or bool(STOP_OR_FILTER_RE.search(ar._norm(text))))
+
+
+def answer_elsewhere_ok(ev: ChannelEvent, pending: Pending) -> bool:
+    """May a yes in another of his own chats answer this ask? Typed words only; check_event then needs them to name it."""
+    return not (ev.is_tap or ev.reply_to or _short_rules(pending) or _is_admin_run(pending) or COMMAND_STEP_RE.fullmatch(pending.step))
+
+
+def life_of(ev: ChannelEvent, pending: Pending, risk: str) -> dt.timedelta:
+    """How long the signed yes lasts."""
+    if ev.is_tap or _short_rules(pending):
+        return HARD_TTL if risk == "hard_line" else LOW_TTL
+    return WRITTEN_TTL
 
 
 def _forms(word: str) -> set[str]:
@@ -686,7 +712,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("not-private-chat")
     elif not ev.host_verified_owner:
         raise Declined("sender-not-verified")
-    if (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id):
+    elsewhere = (ev.channel, ev.chat_id) != (pending.channel, pending.chat_id)
+    if elsewhere and not answer_elsewhere_ok(ev, pending):
         raise Declined("wrong-chat", "answer must come in the chat where it was asked")
     if ev.reply_to and ev.reply_to != pending.request_id:
         raise Declined("reply-to-mismatch")
@@ -720,7 +747,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     if _explicit_target_conflict(ev.text, pending):
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
     # Telegram exposes direct reply IDs. Other chats bind a reply to the only ask waiting.
-    linked = direct or (ev.channel != "telegram" and pending_count == 1)
+    linked = direct or (ev.channel != "telegram" and pending_count == 1 and not elsewhere)
     if pending.step == "send-email":
         from mail_approval import is_send_permission
 
@@ -749,7 +776,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
-    if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1):
+    if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1 and not elsewhere):
         raise Declined("not-linked-to-request" if pending_count == 1 else "ambiguous-pending", "reply to the ask, or name it")
     return "hard_line" if hard else "low"
 
@@ -935,17 +962,21 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if store.has_request(pending.request_id):
         raise Declined("request-already-used", "one yes per request")
     sent = ar._t(ev.sent_at, "sent_at")
-    ttl = HARD_TTL if risk == "hard_line" else LOW_TTL
+    ttl = life_of(ev, pending, risk)
+    # The 24 hours run from his message, not from when an agent got round to recording it.
+    expires = (min(now, sent) if ttl == WRITTEN_TTL else now) + ttl
+    if expires <= now:
+        raise Declined("answer-too-old", "his yes is more than 24 hours old; ask again")
     kind = "card" if ev.is_tap else "typed"
     rec = ar.issue(
         signer, rec_id=rec_id, kind=kind, claude_msg_id="", said_at=sent.isoformat(),
-        issued_at=now.isoformat(), expires_at=(now + ttl).isoformat(), targets=[pending.target],
+        issued_at=now.isoformat(), expires_at=expires.isoformat(), targets=[pending.target],
         steps=[pending.step], risk=risk, key_id=key_id,
         words=ev.text if kind == "typed" else "",
         card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap"} if kind == "card" else None,
         extra={"channel": ev.channel, "chat": f"{ev.channel}:private", "msg_ref": f"{ev.channel}:{ev.message_id}",
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
-               "said_at_awst": awst(sent), "expires_at_awst": awst(now + ttl), "question": pending.question})
+               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question})
     store.add(rec)
     try:
         _deliver(rec, named, store)

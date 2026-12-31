@@ -1,5 +1,6 @@
 """F210 phase 2 pass/fail (JOSA-993). Run: python -m unittest test_channel_approval -v   (ids below are synthetic)"""
 import datetime as dt, json, os, tempfile, unittest
+from dataclasses import replace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import approval_record as ar
 import channel_approval as ca
@@ -138,6 +139,57 @@ class Phase2(unittest.TestCase):
             self.take(ev(channel="codex", host_verified_owner=False), pend(channel="codex"))
         self.assertEqual(self.store._all(), [])
         print("[PROOF] check=2 stranger/forward/bot/agent-authored/group/edited/stale/negation all refused, 0 records")
+
+    def test_a_written_yes_lasts_24_hours_except_for_the_stop_the_filter_emails_and_taps(self):
+        sent = NOW - dt.timedelta(minutes=1)
+        def life(e=None, p=None):
+            rec = self.take(e, p)
+            return ar._t(rec["expires_at"], "x")
+        self.assertEqual(life(), sent + dt.timedelta(hours=24))
+        hard = pend(request_id="r2", target="bucket-a", step="delete", question="Delete it?", hard_line="unrecoverable-delete")
+        rec = self.take(ev(message_id="43", text="yes, delete bucket-a"), hard)
+        self.assertEqual((rec["risk"], ar._t(rec["expires_at"], "x")), ("hard_line", sent + dt.timedelta(hours=24)))
+        want = {"target": "bucket-a", "step": "delete", "hard_line": "unrecoverable-delete"}
+        ar.verify(rec, want, public_keys=self.pub, agent="codex", now=sent + dt.timedelta(hours=23, minutes=59))
+        with self.assertRaises(ar.Refused) as cx:
+            ar.verify(rec, want, public_keys=self.pub, agent="codex", now=sent + dt.timedelta(hours=24))
+        self.assertEqual(cx.exception.code, "expired")
+        for i, target in enumerate(("patient-filter", "patientFilter", "phi-guard", "sensitive-patterns", "hard-stops", "stop-page")):
+            p = pend(request_id=f"s{i}", target=target, step="deploy", question=f"Deploy {target}?")
+            self.assertLessEqual(life(ev(message_id=f"5{i}", text=f"yes, deploy {target}", reply_to=f"s{i}"), p), NOW + dt.timedelta(hours=1), target)
+        self.assertEqual(life(ev(message_id="60", text="Yes", reply_to="t1", is_tap=True), pend(request_id="t1")), NOW + dt.timedelta(hours=1))
+        self.assertTrue(ca._short_rules(pend(step="send-email")))
+        old = pend(request_id="o1", asked_at=(NOW - dt.timedelta(hours=30)).isoformat())
+        with self.assertRaises(ca.Declined) as cx:
+            self.take(ev(message_id="61", sent_at=(NOW - dt.timedelta(hours=25)).isoformat()), old)
+        self.assertEqual(cx.exception.code, "answer-too-old")
+
+    def test_a_yes_in_another_of_his_chats_counts_only_typed_and_naming_the_action(self):
+        def other(**kw):
+            return ev(**{**dict(channel="claude-chat", chat_id="c9", sender_id="acct", host_verified_owner=True), **kw})
+        rec = self.take(other(text="yes, restart test-service-x"))
+        self.assertEqual((rec["channel"], rec["scope"]["targets"]), ("claude-chat", ["test-service-x"]))
+        ar.verify(rec, {"target": "test-service-x", "step": "restart"}, public_keys=self.pub, agent="codex", now=NOW)
+        n = len(self.store._all())
+        hard = pend(request_id="h", target="bucket-a", step="delete", question="Delete it?", hard_line="unrecoverable-delete")
+        filt = pend(request_id="f", target="patient-filter", step="deploy", question="Deploy the filter?")
+        admin = pend(request_id="a", target="admin-" + "a" * 64, step="admin-run", question="Run this?\nRestart-Service x")
+        for label, e, p in [
+            ("bare yes", other(text="yes"), pend(request_id="q")), ("step only", other(text="yes, restart it"), pend(request_id="q")),
+            ("other target", other(text="yes, restart test-service-y"), pend(request_id="q")),
+            ("tap", other(text="Yes", is_tap=True), pend(request_id="q")), ("no", other(text="no, don't restart test-service-x"), pend(request_id="q")),
+            ("question", other(text="restart test-service-x?"), pend(request_id="q")),
+            ("unverified account", other(text="yes, restart test-service-x", host_verified_owner=False), pend(request_id="q")),
+            ("group", other(text="yes, restart test-service-x", chat_type="group"), pend(request_id="q")),
+            ("forwarded", other(text="yes, restart test-service-x", forwarded=True), pend(request_id="q")),
+            ("agent text", other(text="yes, restart test-service-x", inbound=False), pend(request_id="q")),
+            ("hard bare", other(text="yes, delete it"), hard), ("filter", other(text="yes, deploy patient-filter"), filt),
+            ("admin command", other(text="yes, run the admin command"), admin),
+        ]:
+            with self.assertRaises(ca.Declined, msg=label):
+                self.take(replace(e, message_id="77"), p)
+        self.assertEqual(len(self.store._all()), n)
+        self.assertEqual(self.take(other(message_id="78", text="yes, delete bucket-a"), hard)["risk"], "hard_line")
 
     def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
         p = pend(target="wa-mail", step="send", question="Send the WA Health reply?", hard_line="wa-health-send")
