@@ -2290,7 +2290,9 @@ function segments(text, shell) {
 }
 
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'then', 'do', 'if', 'else', 'elif', 'time', 'nohup', 'env', '&', '.', 'call']);
-const COMMAND_RUNNERS = new Set(['eval', 'iex', 'invoke-expression', 'xargs', 'parallel', 'find', 'timeout', 'watch', 'nice', 'ionice', 'stdbuf', 'setsid', 'flock', 'script', 'su', 'doas', 'start-process']);
+const COMMAND_RUNNERS = new Set(['xargs', 'find', 'timeout', 'nice', 'ionice', 'stdbuf', 'setsid', 'flock', 'script', 'su', 'doas', 'start-process']);
+// These join their words and run them as a command line; a shell, su, flock or script does so only after -c.
+const TEXT_RUNNERS = new Set(['eval', 'iex', 'invoke-expression', 'watch', 'parallel']);
 const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 
@@ -2311,6 +2313,36 @@ function joinCallArgs(rhs) {
   }
   if (tokens.length < 2) return null;
   return { parent: tokens[0], children: tokens.slice(1) };
+}
+
+/** A worktree removal carried by a runner. Quoted text is a command only where a shell or eval runs it: the words of a
+ *  search (`xargs grep "git worktree remove --force"`) are not. */
+function wrappedWorktreeRemoval(tokens, start, cwd, shell, depth, envRepo) {
+  let active = true, runsText = false, inner = shell;
+  for (let k = start; k < tokens.length; k++) {
+    const word = tokens[k], name = path.win32.basename(word).toLowerCase().replace(/\.exe$/, '');
+    if (/^-(?:exec|ok)(?:dir)?$/.test(word)) { active = true; runsText = false; continue; }
+    if (!active) continue;
+    // A search or print program reads the rest as text. After an option the word may be that option's value, so go on.
+    if (READ_ONLY.has(name) && !tokens[k - 1]?.startsWith('-')) { active = false; continue; }
+    if (name === 'find') active = false;
+    else if (name === 'git' && tokens.includes('worktree', k + 1)) {
+      const deny = gitDecision(tokens.slice(k + 1), cwd, envRepo, tokens.marks.slice(k + 1));
+      if (deny) return deny;
+    } else if (TEXT_RUNNERS.has(name)) return structuralDecision(tokens.slice(k + 1).join(' '), cwd, shell, depth + 1);
+    else if (SHELLS.has(name) || ['su', 'flock', 'script'].includes(name)) {
+      inner = ['powershell', 'pwsh'].includes(name) ? 'powershell' : 'bash'; runsText = inner === 'powershell' ? 'yes' : 'after -c';
+    } else if (runsText) {
+      const attached = /^(?:--command=|-c(?=.*\s))/.exec(word)?.[0] ?? '';
+      if (runsText === 'after -c' && !attached) { if (/^(?:-[a-z]*c[a-z]*|--command|\/[ck])$/i.test(word)) runsText = 'yes'; }
+      else if ((attached || !word.startsWith('-')) && /\bworktree\b/i.test(tokens.slice(k).join(' '))) {
+        const deny = structuralDecision([word.slice(attached.length), ...tokens.slice(k + 1)].join(' '), cwd, inner, depth + 1);
+        if (deny) return deny;
+        runsText = false;
+      }
+    }
+  }
+  return null;
 }
 
 function structuralDecision(text, base, shell, depth) {
@@ -2413,15 +2445,9 @@ function structuralDecision(text, base, shell, depth) {
       if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t)), tokens.marks.slice(i + 1)); if (deny) return deny; continue; }
       // A runner that carries its own command (eval, bash -lc "...", xargs, timeout, sudo -u x): the forced removal of a
       // worktree inside it needs the same fresh save as one typed directly.
-      if (autosaveEnabled() && (COMMAND_RUNNERS.has(program) || SHELLS.has(program) || program.startsWith('-')) && /\bworktree\b/i.test(args.join(' '))) {
-        for (let k = 0; k < args.length; k++) {
-          const inner = /^(?:.*[\\/])?git(?:\.exe)?$/i.test(args[k]) && args.includes('worktree', k + 1)
-            ? gitDecision(args.slice(k + 1), cwd, gitEnvSeen, tokens.marks.slice(i + k + 2))
-            : /\bworktree\s/i.test(args[k]) ? structuralDecision(args[k], cwd, shell, depth + 1) : null;
-          if (inner) return inner;
-        }
-        const whole = program === 'eval' ? structuralDecision(args.join(' '), cwd, shell, depth + 1) : null;
-        if (whole) return whole;
+      if (autosaveEnabled() && (COMMAND_RUNNERS.has(program) || TEXT_RUNNERS.has(program) || SHELLS.has(program) || program.startsWith('-') || program === '+') && /\bworktree\b/i.test(args.join(' '))) {
+        const deny = wrappedWorktreeRemoval(tokens, i, cwd, shell, depth, gitEnvSeen);
+        if (deny) return deny;
       }
       if (SHELLS.has(program) || ((program === 'invoke-expression' || program === 'iex') && tokens.piped)) {
         const at = SHELLS.has(program) ? args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase())) : -1;
@@ -2469,7 +2495,8 @@ function structuralDecision(text, base, shell, depth) {
         }
       }
       const line = tokens.slice(i).join(' ');
-      if (!DESTRUCTIVE.test(line) && !/^(?:os\.(?:remove|rename|unlink|rmdir)|fs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)|shutil\.(?:rmtree|move))$/i.test(program)) continue;
+      // A plain worktree removal was checked above and by git itself, so on its own it is no reason to check the paths.
+      if (!DESTRUCTIVE.test(line.replace(PLAIN_WORKTREE_REMOVE, 'git WORKTREE-SAFE')) && !/^(?:os\.(?:remove|rename|unlink|rmdir)|fs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)|shutil\.(?:rmtree|move))$/i.test(program)) continue;
       // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
       // inside one protected root onto a new name loses nothing. Neither is a deletion target.
       if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;

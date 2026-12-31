@@ -413,12 +413,29 @@ test('a forced worktree removal inside a wrapper needs a fresh save (review of 1
     'bash -c "git worktree remove d --force"', 'bash -lc "git worktree remove d \\\n--force"', 'bash -c "eval \'git worktree remove --force d\'"',
     'xargs git worktree remove d --force', 'echo d | xargs -n 1 git worktree remove --force', 'timeout 5 git worktree remove -f d',
     'eval "cd . && git -C . worktree remove d --force"'];
-  for (const command of commands) assert.match(String(decide(command, dir)), command.startsWith('echo') ? /BLOCKED/ : /SAVE FIRST/, command);
+  commands.push('timeout 5 bash -lc "git worktree remove d --force"', 'sudo -u x sh -c "git worktree remove d --force"', 'xargs -n 1 sh -c "git worktree remove --force d"',
+    'find . -name grep -exec git worktree remove --force d +', 'find . -exec grep x {} + -exec git worktree remove -f d +', 'eval "timeout 5 git worktree remove d --force"',
+    'su x -c "git worktree remove d --force"', 'su --command="git worktree remove d --force"', 'watch -n 5 "git worktree remove d --force"', 'xargs -I grep git worktree remove d --force');
+  for (const command of commands) assert.match(String(decide(command, dir)), /^(?:echo|find)/.test(command) ? /BLOCKED/ : /SAVE FIRST/, command);
   saveCheckout(`${dir}/d`);
   assert.equal(decide('eval "git worktree remove d --force"', dir), null, 'allowed after a save');
   for (const command of ['echo "git worktree remove d --force"', 'gh pr create --body "git worktree remove d --force"', 'eval "git worktree list"', 'xargs git worktree add z']) {
     assert.equal(decide(command, dir), null, command);
   }
+});
+
+test('search text and clean, unforced removals inside a wrapper are allowed, as on main (review of 47d22640)', () => {
+  const dir = fresh('remove-wrapped-harmless');
+  git(dir, 'worktree', 'add', '-q', '-b', 'wrapped-clean', `${dir}/.claude/worktrees/clean`);
+  for (const command of ['xargs grep "git worktree remove --force"', 'xargs -0 grep "git worktree remove --force"', 'find . -type f -exec grep "git worktree remove --force" {} +',
+    'timeout 30 rg "git worktree remove --force" src', 'xargs grep git worktree remove --force', 'eval "grep \'git worktree remove --force\' a.txt"', 'timeout 5 python3 x.py "git worktree remove d --force"']) {
+    assert.equal(decide(command, dir), null, command);
+  }
+  for (const target of ['.claude/worktrees/clean', `${dir}/.claude/worktrees/clean`, 'D:/Worktrees/x']) {
+    for (const wrapper of ['timeout 5', 'nice', 'nice -n 5', 'xargs', 'sudo -u x']) assert.equal(decide(`${wrapper} git worktree remove ${target}`, dir), null, `${wrapper} ${target}`);
+    for (const wrapper of ['bash -c', 'bash -lc', 'eval', 'timeout 5 bash -lc']) assert.equal(decide(`${wrapper} "git worktree remove ${target}"`, dir), null, `${wrapper} ${target}`);
+  }
+  assert.match(String(decide('nice git worktree remove x; nice rm -rf D:/Worktrees/x', dir)), /BLOCKED/);
 });
 
 test('a comment never joins the next line, so a delete or push after it stays blocked (review of 1908e9a4)', () => {
