@@ -739,6 +739,12 @@ export function resolveAgentId(env = process.env, request = {}) {
   return resolveAgentIds(env, request)[0] ?? '';
 }
 
+// Date.parse rolls 31 Feb into March, which could end a stop or pause; a day the month does not have is unreadable (as in hardstops.py).
+function isRealCalendarDay(value) {
+  const ymd = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(value) : null;
+  return Boolean(ymd) && Number(ymd[3]) <= new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]), 0)).getUTCDate();
+}
+
 export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), now = Date.now() } = {}) {
   const id = normalizeAgentId(agentId);
   if (!id) return { blocked: false, reason: 'agent_pause_no_identity' };
@@ -756,9 +762,7 @@ export function checkAgentPause({ agentId, pauseDir = defaultAgentPauseDir(), no
     }
     if (data.active === false) return { blocked: false, reason: 'agent_pause_inactive' };
     if (data.expires_at != null) {
-      // Date.parse rolls 31 Feb into March, which could end a pause; a day the month does not have is unreadable (as in hardstops.py).
-      const ymd = typeof data.expires_at === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(data.expires_at) : null;
-      const exp = ymd && Number(ymd[3]) <= new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]), 0)).getUTCDate() ? Date.parse(data.expires_at) : NaN;
+      const exp = isRealCalendarDay(data.expires_at) ? Date.parse(data.expires_at) : NaN;
       if (!Number.isFinite(exp)) return { blocked: true, reason: `BLOCKED: agent ${id} pause expiry unreadable (fail-closed for this agent).` };
       if (now >= exp) return { blocked: false, reason: 'agent_pause_expired' };
     }
@@ -1207,7 +1211,7 @@ function evaluateEstopText(text, now, { expires = true } = {}) {
       return { blocked: false, reason: 'estop_inactive' };
     }
     if (data.expires_at) {
-      const exp = parseEstopTimestampMs(data.expires_at) ?? (typeof data.expires_at === 'string' ? Date.parse(data.expires_at) : NaN);
+      const exp = parseEstopTimestampMs(data.expires_at) ?? (isRealCalendarDay(data.expires_at) ? Date.parse(data.expires_at) : NaN);
       if (Number.isFinite(exp) && exp <= now) {
         return { blocked: false, reason: 'estop_expired' };
       }
