@@ -1,5 +1,7 @@
 # Per-agent pause (JOSA-979)
 
+_Last updated: 2026-12-22 by Claude. Last checked: 2027-01-01 by Claude (partly: the audit table)._
+
 Approved by Josh, 19 Dec 2026 17:35 AWST. Principles: a kill switch per agent; fail closed on safety and privacy, fail open on convenience.
 
 ## Pause one agent

@@ -1,5 +1,7 @@
 # Routine pre-approvals, escalation ladder and smart defaults
 
+_Last updated: 2026-12-31 by Claude. Last checked: 2027-01-01 by Claude._
+
 This page adds no new authority. It restates what the [Agent contract](../AGENT-CONTRACT.md) and [standing decisions](STANDING-DECISIONS.md) already allow, so agents stop asking about small, reversible things. It never loosens a hard line, ESTOP, an agent pause or an [approval record](approval-records.md). If this page and the Agent contract differ, the Agent contract wins.
 
 ## Pre-approved routine list

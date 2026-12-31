@@ -1,5 +1,7 @@
 # Agent handbook: who does what, where things live, what is guarded
 
+_Last updated: 2027-01-01 by Claude. Last checked: 2027-01-01 by Claude (partly: installed copies and Grok)._
+
 Read the [Agent contract](../AGENT-CONTRACT.md) for shared rules. This handbook maps roles and tools.
 
 Status: written 14 Dec 2026 for the "one home for everything" design review (Josh accepted it on 14 Dec 2026, 10:02 AWST). Items marked **(moving)** are being migrated; until the move is done, the current home in brackets still applies.
@@ -41,11 +43,11 @@ How each part runs today is kept in the private [blueprint](https://github.com/B
 
 | Agent (Paperclip slug) | Role | Runs on | Woken by | Notes |
 | --- | --- | --- | --- | --- |
-| Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the **(moving)** cloud worker [now: PC worker] | For a guard or config bundle, show the plan ID and SHA in the originating chat. Josh answers there and the acting agent handles the PC proof. |
+| Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the cloud worker on the Paperclip server | For a guard or config bundle, show the plan ID and SHA in the originating chat. Josh answers there and the acting agent handles the PC proof. |
 | Hermes Local (`hermes-local`) | Backup coordinator; Hermes Mail (sorting, drafts) | Josh's PC | PC worker | WA Health mail is draft-only |
 | Claude Code (`claude-cli`) | Builder and reviewer for Codex when independent review is needed | PC; cloud sessions | PC worker; Claude project threads | |
 | Codex (`codex`) | Builder and reviewer for other agents when independent review is needed | PC; Codex cloud | PC worker | |
-| OpenClaw Cloud (`openclaw-cloud`) | Browser work, long jobs | Hostinger (joshsimpson.me) | **(moving)** cloud worker [now: PC worker] | |
+| OpenClaw Cloud (`openclaw-cloud`) | Browser work, long jobs | Hostinger (joshsimpson.me) | Paperclip, via the cloud worker on the Paperclip server | |
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | No replacement wake route documented | Check acceptance and the result separately. A delivered offer can expire before pickup. A later success on 19 Dec 2026 confirmed pickup for that run only. |
@@ -71,9 +73,9 @@ These protect Josh's hard lines. They are enforced in code; this list says what 
 | WA Health mail | Draft-only. No agent can send, reply or forward WA Health mail. | `mail-guard.mjs`, `hermes-mail-guard-adapter.mjs` |
 | Other mail and invites | Sent only after Josh confirms the exact message in a chat he is in. | `mail-guard.mjs` |
 | Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
-| Production and git | Agents may deploy and write to production (Josh, 19 Dec 2026; never push main directly, main changes only through PRs, Josh 19 Dec 09:44), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. The guard code matches this since PR 580 (`HARDSTOPS_STRICT=1` restores the old asks); irreversible infra deletes (any SQL DROP/TRUNCATE, DELETE with no WHERE, deleting a service, volume, project or repo), stopping the gateway, public repo creation and mutating gcloud still ask. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
+| Production and git | Agents may deploy and write to production (Josh, 19 Dec 2026; never push main directly, main changes only through PRs, Josh 19 Dec 09:44), each with a backup, a one-step undo and a check afterwards. No force-push of a shared branch. The guard code matches this since PR 580 (`HARDSTOPS_STRICT=1` restores the old asks); irreversible infra deletes (any SQL DROP/TRUNCATE, DELETE with no WHERE, deleting a service, volume, project or repo), stopping the gateway, public repo creation and mutating gcloud still ask. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs` |
 | Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
-| Irreversible deletes | Keep everything saved in Google Drive (agents may move files they made to the Drive Bin, 21 Dec 2026). Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*`, `drive-write-guard.mjs` |
+| Irreversible deletes | Keep everything saved in Google Drive (agents may move files they made to the Drive Bin, 21 Dec 2026). Elsewhere, use recoverable trash where permitted and ask Josh before permanent purge. | `hardstops.*` |
 | Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
 | Emergency stop | Any agent may set ESTOP; only Josh clears it. | `emergency_stop_holds.py`, Paperclip lease sidecar, OpenClaw ESTOP plugin |
 | Clinical sign-off | Only Josh. Agents never mark clinical review as done. | Rules; Paperclip `clinical` label (planned) |
@@ -207,11 +209,11 @@ Last checked: 2026-12-30. Full source: Paperclip `Decisions`, then docs/STANDING
 
 ### Agent roster (from section 2)
 
-- Hermes Cloud (`hermes-cloud`): Coordinator: hands out work, triages alerts, chases stuck tasks (runs on Nous-hosted cloud; woken by Paperclip, via the **(moving)** cloud worker [now: PC worker])
+- Hermes Cloud (`hermes-cloud`): Coordinator: hands out work, triages alerts, chases stuck tasks (runs on Nous-hosted cloud; woken by Paperclip, via the cloud worker on the Paperclip server)
 - Hermes Local (`hermes-local`): Backup coordinator; Hermes Mail (sorting, drafts) (runs on Josh's PC; woken by PC worker)
 - Claude Code (`claude-cli`): Builder and reviewer for Codex when independent review is needed (runs on PC; cloud sessions; woken by PC worker; Claude project threads)
 - Codex (`codex`): Builder and reviewer for other agents when independent review is needed (runs on PC; Codex cloud; woken by PC worker)
-- OpenClaw Cloud (`openclaw-cloud`): Browser work, long jobs (runs on Hostinger (joshsimpson.me); woken by **(moving)** cloud worker [now: PC worker])
+- OpenClaw Cloud (`openclaw-cloud`): Browser work, long jobs (runs on Hostinger (joshsimpson.me); woken by Paperclip, via the cloud worker on the Paperclip server)
 - OpenClaw Local (`openclaw-local`): Desktop and browser on the PC (runs on Josh's PC; woken by PC worker)
 - Claude Desktop (`claude-desktop`): Interactive only; acts as Josh's board user (runs on PC; woken by Never auto-woken)
 - Dot (`dot`, ChatGPT): Worker through its own PC door and gateway mail (runs on ChatGPT + PC door; woken by No replacement wake route documented)
