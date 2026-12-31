@@ -460,14 +460,14 @@ export function addStanding({ id, code, by, words, chat, saidAt }, { env = proce
   return { ok: true, hash: shortHash(text) };
 }
 
-export function removeStanding(hash, { env = process.env } = {}) {
+export function removeStanding(hash, { env = process.env, now = Date.now() } = {}) {
   const p = paths(env);
   ensureDirs(p);
   const list = readStanding(env);
   const keep = list.filter(e => e.hash !== hash && e.sha256 !== hash);
   // The "always" also answered its card; that answer goes too, so nothing of it is left to use.
-  dropCards(c => list.some(e => !keep.includes(e) && e.sha256 === fullHash(c.command)), env);
   writeFileSync(p.standing, JSON.stringify(keep, null, 2));
+  for (const e of list) if (!keep.includes(e)) dropCommand(e.sha256, { env, now });
   return list.length - keep.length;
 }
 
@@ -574,6 +574,11 @@ function dropCards(match, env) {
     rmSync(path.join(paths(env).decisions, `${c.id}.json`), { force: true });
   }
 }
+// Drops every yes to this command, also on a card that another run is holding in memory: the time is kept beside the cards.
+function dropCommand(sha256, { env, now }) {
+  noteNo(sha256, { env, now });
+  dropCards(c => fullHash(c.command) === sha256, env);
+}
 
 // A no, or the shell being switched off, outlives the card: it is kept beside the cards and read right before a command runs,
 // so it counts even when the yes has already been picked up or the card is put aside behind another command.
@@ -587,6 +592,12 @@ function takenBack(request, { env, now, ignoreNo = false }) {
   const p = paths(env);
   if (now > request.expires) return 'his yes was more than 24 hours ago';
   if (!ignoreNo && existsSync(path.join(p.refused, `${request.id}.json`))) return 'Josh said no to it';
+  const command = path.join(p.refused, `${fullHash(request.command ?? '')}.json`);
+  if (existsSync(command)) {
+    let at;
+    try { at = JSON.parse(readFileSync(command, 'utf8')).at; } catch {}
+    if (!Number.isFinite(at) || at >= request.created) return 'the yes to it was dropped after this was asked';
+  }
   if (existsSync(p.lastOff)) {
     const at = Number(readFileSync(p.lastOff, 'utf8'));
     if (!Number.isFinite(at) || at >= request.created) return 'the PC shell was switched off after this was asked';
@@ -962,7 +973,7 @@ export async function handleRequest(command, {
   const pre = precheck(command, { env, estopPath, guard });
   const hash = shortHash(command ?? '');
   if (pre.refused) {
-    try { dropCards(c => c.command === command, env); } catch {}   // an earlier yes to it no longer counts
+    try { dropCommand(fullHash(command ?? ''), { env, now: started }); } catch {}   // an earlier yes to it no longer counts
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: pre.refused }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }

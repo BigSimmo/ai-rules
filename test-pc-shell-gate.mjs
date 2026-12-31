@@ -871,3 +871,34 @@ test('a lock left by a dead run is taken by one caller only', () => {
   assert.equal(claimRun({ id: 'second' }, { env: f.env }), true);
   assert.equal(claimRun({ id: 'third' }, { env: f.env }), false);
 });
+
+test('a yes dropped while its card is put aside behind another command does not come back with the card', async () => {
+  const text = "Set-Content C:/made-up/a.txt 'x'";
+  for (const what of ['forget the always', 'refused during a stop']) {
+    const f = fixture();
+    const s = dayLong(f);
+    await s.send(text);
+    const card = s.cards[0];
+    let added;
+    if (what === 'forget the always') {
+      added = addStanding({ id: card.id, code: card.code, by: RELAY, chat: 'c', words: 'yes, always allow it', saidAt: s.t }, { env: f.env, now: s.t });
+      assert.equal(added.ok, true, added.why);
+    } else s.say('yes');
+    s.t += 1000;
+    await s.send();
+    s.say('yes');
+    await s.send(undefined, { run: async () => {
+      s.t += 1000;
+      if (added) assert.equal(removeStanding(added.hash, { env: f.env, now: s.t }), 1);
+      else assert.equal((await s.send(text, { guard: () => 'made-up stop' })).exit, EXIT.refused);
+      return { code: 0, output: '', ms: 1, timedOut: false };
+    } });
+    assert.deepEqual(s.files('pending'), [], what);
+    s.t += 1000;
+    assert.equal((await s.send(text)).exit, EXIT.waiting, what);
+    assert.equal(s.ran, 0, what);
+    s.say('yes');
+    assert.equal((await s.send(text)).exit, 0, 'a new yes to a new card works');
+    assert.equal(s.ran, 1);
+  }
+});
