@@ -495,6 +495,20 @@ t("Josh's chat yes lasts 24 hours for the exact command; automatic and agent app
   const held = fileIn(e, HELD);
   assert.equal(m.approveByAgent(held.id, { requestSha256: held.requestSha256, by: 'second-agent', where: 'JOSA-1', env: e, now: t0, ttlMs: 48 * H }).expires, t0 + m.APPROVAL_TTL_MS);
 });
+t('recording the same yes again keeps its first 24 hours, and a no that comes after the claim still stops the command', () => {
+  const e = tierEnv('again'), H = 3600_000, t0 = Date.now();
+  const r = fileIn(e, 'Get-Service Spooler');
+  const yes = (now, o = {}) => m.approveInChat(r.id, { requestSha256: r.requestSha256, quote: 'yes', where: 'chat, 9 pm', by: 'second-agent', env: e, now, ...o });
+  assert.equal(yes(t0).expires, t0 + 24 * H);
+  assert.equal(yes(t0 + 20 * H).expires, t0 + 24 * H);
+  refused(yes(t0 + 25 * H), /ask Josh again/);
+  assert.equal(yes(t0 + 25 * H, { quote: 'yes, go ahead', where: 'chat, 10 pm next day' }).expires, t0 + 49 * H);
+  const claimed = path.join(e.HERMES_ADMIN_BROKER_DIR, 'used', r.id);
+  let launched = false;
+  const out = m.runApproved({ key: null, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') }, exec: () => { launched = true; return { code: 0, stdout: '', stderr: '' }; },
+    clock: () => { if (existsSync(claimed)) m.deny(r.id, { env: e }); return t0 + 26 * H; } }).find(o => o.id === r.id);
+  assert.equal(launched, false); assert.equal(out.ran, false); assert.match(out.reason, /denied by Josh/);
+});
 t('status keeps waiting, approved, claimed, ran, not launched and unknown apart, and a pause before launch cannot outlive the yes', () => {
   const e = tierEnv('states'), opts = { key: null, env: e, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } };
   const ready = () => { const r = fileIn(e, HELD); assert.ok(byRecord(r, issue(r), { env: e, now: Date.now() }).ok); return r; };
