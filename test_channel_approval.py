@@ -413,7 +413,7 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(ar.Refused) as cx:
             ar.verify(rec, {"target": "svc", "step": "estop_release"}, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
         self.assertEqual(cx.exception.code, "estop-josh-only")
-        self.take(ev(text="yes, restart it", message_id="ok1"), pend(question="Please stop and restart service X?"))
+        self.take(ev(text="yes, restart it", message_id="ok1", reply_to="req1"), pend(question="Please stop and restart service X?"))
         print("[PROOF] check=r3b separator/fullwidth/zero-width/plural/fused owner-only variants refused; ordinary 'please stop' accepted")
 
     def test_verify_refuses_negative_card_option(self):
@@ -455,7 +455,7 @@ class Phase2(unittest.TestCase):
         self.assertEqual(self.code(ev(is_tap=True, text="Yes, keep it"), pend()), "not-affirmative")
         self.assertEqual(ca.check_event(ev(text="yes, delete the backup bucket"), bucket, allowlist=ALLOW, now=NOW), "hard_line")
         keep = pend(target="old-logs", step="keep", question="Keep the old logs?")
-        self.assertEqual(ca.check_event(ev(text="yes, keep them"), keep, allowlist=ALLOW, now=NOW), "low")
+        self.assertEqual(ca.check_event(ev(text="yes, keep them", reply_to="req1"), keep, allowlist=ALLOW, now=NOW), "low")
         print("[PROOF] check=r7 a yes that names the opposite action is refused")
 
     def test_i_approve_and_a_direct_thumbs_up_count_for_ordinary_asks(self):
@@ -695,7 +695,10 @@ class Phase2(unittest.TestCase):
                 ("old-images", "prune", "Prune old-images?"), ("draft", "discard", "Discard the draft?"), ("usb", "format", "Format the usb?"),
                 ("records", "clear", "Clear the records?"), ("worker", "deploy", "Move the worker to the paid tier?"),
                 ("insulin-table", "update", "Update the insulin-table?"), ("halt-switch", "disable", "Disable halt-switch?"),
-                ("old-backups", "remove", "Remove old-backups?")):
+                ("old-backups", "remove", "Remove old-backups?"), ("plan", "upgrade", "Upgrade to the Pro plan at $30 a month?"),
+                ("gpu-box", "rent", "Rent the GPU box for $40?"), ("old-backups", "expire", "Expire the old backups for good?"),
+                ("app-database", "reset", "Reset the database?"), ("pat", "create", "Create a new PAT?"), ("levels", "change", "Change the lithium levels?"),
+                ("snapshot-pruner", "install", "Install snapshot-pruner?"), ("insulin-chart", "merge", "Merge it?"), ("bitlocker", "install", "Install bitlocker?")):
             ask = dict(target=target, step=step, question=question)
             said = f"yes, {step} {target}"
             self.assertTrue(ca._needs_reply(pend(**ask)), question)
@@ -722,14 +725,15 @@ class Phase2(unittest.TestCase):
             p = pend(**{**dict(target="admin-request:0a1b2c3d:" + "0123456789abcdef" * 4, step="admin-run",
                                question=f"Run this admin command on the PC?\nAsked by codex\n{command}\nTo approve: swipe left on this message to reply, then type yes."), **kw})
             return ca.life_of(ev(text=text, reply_to="req1"), p, "low")
-        for command in ("Restart-Service docling", "Stop-Service docling -ErrorAction Stop", "sc.exe config docling start= auto"):
+        for command in ("Restart-Service docling", "Restart-Service -Name 'Docling Worker' -ErrorAction Stop", "sc.exe start docling", "Get-Service docling"):
             self.assertEqual(life(command), ca.WRITTEN_TTL, command)
             self.assertEqual(life(command, text="\U0001F44D"), ca.LOW_TTL, command)
-        for command in ("Clear-Disk -Number 1", "format D:", "bcdedit /set testsigning on", "reagentc /disable", "manage-bde -off C:",
+        for command in ("chkdsk C: /f /r", "convert D: /fs:ntfs", "shutdown /r /fw", "Clear-Tpm", "cryptsetup luksErase x", "Stop-Service docling", "Restart-Service paperclip-guard", "Set-Service paperclip-guard -StartupType Disabled",
+                                            "Remove-Item guard.mjs", "Restart-Service $x", "Restart-Service docling; chkdsk C: /f", "Restart-Service docling\nchkdsk C: /f", "Restart-Service docling & x", "powershell -File tidy.ps1", ".\\tidy.ps1", "sc start docling", "Restart-Service docling,vss", "Restart-Service \"a$(x)\"", "Clear-Disk -Number 1", "format D:", "bcdedit /set testsigning on", "reagentc /disable", "manage-bde -off C:",
                         "vssadmin delete shadows", "cipher /w:C", "dd if=a of=b", "powershell -enc AAAA", "Stop-Service estop-watch",
                         "Set-Content patient-filter.json x"):
             self.assertEqual(life(command), ca.LOW_TTL, command)
-        for kw in (dict(hard_line="unrecoverable-delete"), dict(target="worker"), dict(question="Run admin request 0a1b2c3d?"), dict(protected="emergency-stop")):
+        for kw in (dict(hard_line="unrecoverable-delete"), dict(target="worker"), dict(step="admin-run:x"), dict(question="Run admin request 0a1b2c3d?"), dict(protected="emergency-stop")):
             self.assertEqual(life("Restart-Service docling", **kw), ca.LOW_TTL, kw)
 
     def test_a_yes_in_everyday_words_counts_and_anything_unclear_does_not(self):

@@ -66,7 +66,7 @@ An agent asking about either of those two must set `Pending.protected` to `emerg
 check is only a second line: it can't recognise every name for them.
 
 **A PC admin command** (Josh, 31 Dec 2026, 21:41 AWST): his typed yes, in the chat where he was asked, lasts 24 hours for the exact
-command he was shown. Disk, boot, encryption and recovery commands keep the earlier limits, and the PC refuses them by phone.
+command he was shown. For now that covers starting, restarting or looking at one plainly named service; every other command keeps the earlier limits.
 
 The link is what the host passed in. The intake checks its shape and doesn't open it, so
 it only shows where to look: it doesn't prove he said it, or that the message is there. His words, account and time come from the host. Telegram gives every bot's chat with him the same
@@ -93,7 +93,7 @@ Asks that mention a hard line, money, sign-in, approvals, removing something, th
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 one half of a two-part step ("yes, restart it" for restart-and-clear-cache) or target ("yes, restart web" for web-and-worker), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
-counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). On Telegram that covers only merge, land, ship, deploy, release, install and restart, in a question that names nothing but the step and its target. With more waiting, on a hard line, or when
+counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). That covers only merge, land, ship, deploy, release, install and restart, in a question that names nothing but the step and its target. For anything else he presses Reply on Telegram, or types what it is in another chat ("yes, update it"). With more waiting, on a hard line, or when
 the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
 ("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
 shared wording check still knows them: such a request has a hash for a target, so his

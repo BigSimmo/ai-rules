@@ -286,13 +286,13 @@ def hard_line_of(pending: Pending) -> Optional[str]:
 
 
 # Josh, 31 Dec 2026 21:41 AWST: "My yes to a PC admin command lasts 24 hours instead of 15 minutes, for the exact command I was
-# shown, without disk and boot commands." The PC refuses disk, boot, encryption and recovery commands by phone itself; this is
-# a second line, matched wide on purpose: a match, or a command that can't be read here, only means the shorter life.
-DISK_OR_BOOT_RE = re.compile(r"disk|partition|volume|format|boot|bcd|bitlocker|managebde|reagent|recover|cipher|vssadmin|wbadmin|shadow"
-                             r"|restore|wipe|shred|mkfs|systemreset|physicaldrive|storagepool|encodedcommand|base64")
-DISK_SIGN_RE = re.compile(r"\bdd\b|/dev/|[\\/]{2}[.?][\\/]|\s[-/]e(?:nc?)?\s", re.I)
-# "Stop-Service x" and "-ErrorAction Stop" are ordinary PowerShell, not the emergency stop. What they act on is still read.
-ORDINARY_STOP_RE = re.compile(r"\bStop-(?:Service|Process|ScheduledTask)\b|-(?:ErrorAction|EA)[ :]+[\"']?Stop\b", re.I)
+# shown, without disk and boot commands." An allowed list, because no list of bad words catches every disk or boot command: only
+# starting, restarting or looking at one plainly named service, shown in the PC's own fixed layout. All else keeps the short life.
+DAY_COMMAND_RE = re.compile(
+    r"Run this admin command on the PC\?\n(?:Asked by [A-Za-z0-9 _.-]{1,60}\n)?"
+    r"(?:(?:Start|Restart|Get)-Service(?: -Name)?|(?:sc|net)\.exe start) ([A-Za-z][A-Za-z0-9_-]{0,60}|\"[A-Za-z][A-Za-z0-9_ -]{0,60}\"|'[A-Za-z][A-Za-z0-9_ -]{0,60}')(?: -ErrorAction Stop)?"
+    r"\nTo approve: swipe left on this message to reply, then type yes\.")
+GUARD_NAME_RE = re.compile(r"guard|bitlocker|bde|vss|backup|recover|disk|boot|crypt|tpm")
 
 
 def _admin_step(pending: Pending) -> bool:
@@ -303,12 +303,10 @@ def _short_life(pending: Pending) -> bool:
     """An ask whose yes keeps the short life: all that _short_rules names, but for the one exact admin command he was shown."""
     if not _admin_step(pending):
         return _short_rules(pending)
-    # The PC's own fixed line, whose "swipe" is no wipe.
-    command = ORDINARY_STOP_RE.sub(" ", pending.question.replace("To approve: swipe left on this message to reply, then type", " "))
-    text = re.sub(r"[^a-z0-9]", "", ar._norm(f"{pending.step} {command}"))
-    return (bool(pending.protected) or not ADMIN_TARGET_RE.fullmatch(pending.target) or "\n" not in pending.question.strip()
-            or pending.hard_line == "unrecoverable-delete" or bool(DISK_OR_BOOT_RE.search(text) or DISK_SIGN_RE.search(command))
-            or bool(STOP_OR_FILTER_RE.search(text)) or hard_line_of(pending) in ("patient-data", "wa-health-send"))
+    shown = DAY_COMMAND_RE.fullmatch(pending.question)
+    name = ar._norm(shown.group(1)).replace(" ", "") if shown else ""
+    return (bool(pending.protected) or pending.step != "admin-run" or not ADMIN_TARGET_RE.fullmatch(pending.target) or not name
+            or bool(hard_line_of(pending)) or bool(STOP_OR_FILTER_RE.search(name) or GUARD_NAME_RE.search(name)))
 
 
 def _short_rules(pending: Pending) -> bool:
@@ -783,14 +781,8 @@ def _step_words(pending: Pending) -> list[str]:
 # The only steps his yes can answer on Telegram without a Reply. "update", "run", "fix" and "apply" are left out: they can be anything.
 NO_REPLY_STEPS = frozenset({"merge", "land", "ship", "deploy", "release", "install", "restart"})
 PLAIN_ASK_WORDS = frozenset("shall should can i ok to the this it now please pr pull request number on vm server pc cloud".split())
-# What he keeps for his own words, when the agent didn't mark it. A bare yes is never enough for these, in any chat.
-KEPT_RE = re.compile(r"\b(?:prun|discard|format|remov|disabl|halt|trash|overwrit|truncat|clear|paid\b|tier\b|upgrad\w* (?:to|the) \w*\s?plan|subscri"
-                     r"|dos(?:e|es|ing|age)\b|insulin|medic|drug|prescri)")
-
-
-def _kept(pending: Pending) -> bool:
-    whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
-    return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole))
+# What he keeps for his own words, when the agent didn't mark it.
+KEPT_RE = re.compile(r"\b(?:prun|discard|format|remov|disabl|halt|trash|overwrit|truncat|clear|reset|expir|rent\b|paid\b|pro\b|tier\b|subscri|dos(?:e|es|ing|age)\b|insulin|lithium|medic|drug|prescri|chart\b|snapshot|bitlocker|tpm\b|crypt|disk|partition|boot)")
 
 
 def _needs_reply(pending: Pending) -> bool:
@@ -802,7 +794,8 @@ def _needs_reply(pending: Pending) -> bool:
         return True
     return bool(hard_line_of(pending) or _short_rules(pending) or len(_step_words(pending)) > 1
                 or SEVERAL_PARTS_RE.search(f" {_spoken(pending.step)} | {_spoken(pending.target)} ")
-                or NEEDS_REPLY_RE.search(ar._norm(whole)) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
+                or NEEDS_REPLY_RE.search(ar._norm(whole)) or KEPT_RE.search(ar._norm(whole))
+                or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
                 or any(ord(c) > 127 and c.isalpha() for c in whole))   # look-alike letters could hide a word
 
 
@@ -995,11 +988,13 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
     # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
     # what he replied to, a hard line, a two-part step, or an ask about what he keeps for his own words, still needs his Reply.
-    # In other chats a bare yes doesn't reach such an ask either: he types what it is. Hard lines and commands have their own words.
+    # Other chats don't say what he replied to, so there a bare yes reaches only the same few plain asks; for the rest he types
+    # what it is ("yes, update it"). Hard lines and commands have their own words. "Yes to all recommendations" says what it is.
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
-    linked = direct or (pending_count == 1 and not elsewhere and (
-        not _needs_reply(pending) if ev.channel == "telegram" else bool(hard) or fixed or pending.step == "send-email" or not _kept(pending)))
-    if ev.channel == "telegram" and not direct and not hard and _kept(pending) and not no:
+    needs = _needs_reply(pending)
+    linked = direct or (pending_count == 1 and not elsewhere and (not needs or ev.channel != "telegram" and (
+        bool(hard) or fixed or pending.step == "send-email" or "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
+    if ev.channel == "telegram" and not direct and not hard and needs and not no:
         raise Declined("not-linked-to-request", "he must press Reply on this one")
     if pending.step == "send-email":
         from mail_approval import is_send_permission
