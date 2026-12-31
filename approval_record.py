@@ -57,14 +57,48 @@ SKEW = dt.timedelta(minutes=5)
 ESTOP_RE = re.compile(r"\b(release|clear|lift)\b.{0,20}\bestop\b|\bestop\b.{0,20}\b(release|clear|lift)\b", re.I)
 # Owner-only switches: clearing an ESTOP and resuming a paused agent are never relayable, whatever the wording or field.
 # Matched on normalised text (see _norm): NFKC, casefolded, format/zero-width chars dropped, every non-alphanumeric
-# run collapsed to one space. Any "resume" or "unpause" is refused for relay: a paused agent is resumed by him only.
+# run collapsed to one space. OWNER_ONLY_RE always refuses. RESUME_RE ("resume", "re-enable", "lift the pause") refuses
+# too, unless every use names an ordinary thing from ORDINARY_NOUN and nothing nearby could mean an agent or a stop
+# (josh, 31 Dec 2026, 9:41 pm). An unknown name ("resume alpha") may be an agent, so it stays refused.
 OWNER_ONLY_RE = re.compile(
-    r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus"
-    r"|\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn \w+(?: \w+)? back on\b"
-    r"|\bpaused? agents?\b|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus")
+    r"\be ?stops?\b|\bemergency ?stops?\b|\bkill ?switch|\bstop all agents\b|\bagents? ?paus|\bun ?paus|\bpaused? agents?\b")
+RESUME_RE = re.compile(
+    r"\bresum(e|es|ed|ing)\b|\bre ?enabl|\bunfreez|\breactivat|\bturn (?:(?:\w+ ){1,12}back on\b|back on \w)"
+    r"|\b(clear|lift|end|remove|release|cancel|drop)\b(?: \w+){0,4} paus")
 # Identifiers (targets, steps) are also checked with separators removed, so estop_release or agent-pause cannot hide.
 OWNER_ONLY_FUSED = ("estop", "emergencystop", "killswitch", "stopallagents", "agentpause", "agentspause", "unpause",
-                    "resume", "reenabl", "unfreez", "reactivat", "pausedagent")
+                    "pausedagent")
+RESUME_FUSED = ("resume", "reenabl", "unfreez", "reactivat")
+# Mirrored word for word in agent-estate (owner-approval.mjs, paperclip-owner-approval-v2.mjs) and edge-platform (notaryRules.ts).
+_ORDINARY_WORD = (r"(?:the|my|this|that|a|our|your|paused|failed|unfinished|dark|light|mode|night|library|file|photo|video|audio"
+                  r"|music|data|drive|cloud|web|search|daily|nightly|weekly|large|last|colour|color|keyboard|page)")
+_ORDINARY_NOUN = (r"(?:downloads?|downloading|uploads?|uploading|syncs?|syncing|backups?|copy|copying|imports?|importing|exports?"
+                  r"|exporting|index|indexing|build|playback|toggle|button|theme|animations?|reports?|transcription|autosave"
+                  r"|spellcheck|autocomplete|(?:dark|light|night) mode)")
+_ORDINARY_THING = rf"(?:(?:{_ORDINARY_WORD}|{_ORDINARY_NOUN}) ){{0,5}}{_ORDINARY_NOUN}(?: (?:job|toggle|button|setting|option))?"
+ORDINARY_THING_RE = re.compile(rf"^{_ORDINARY_THING}$")
+ORDINARY_RESUME_RE = re.compile(
+    rf"(?:(?:resum(?:e|es|ed|ing)|re ?enabl(?:e|es|ed|ing)|unfreez(?:e|es|ing)|reactivat(?:e|es|ed|ing)) {_ORDINARY_THING}"
+    rf"|turn {_ORDINARY_THING} back on|(?:clear|lift|end|remove|release|cancel|drop) (?:the |that |this )?pause (?:on|for|of) {_ORDINARY_THING})")
+# Only these small words may stand around it. Anything else ("tonight; alpha next", "back on for alpha") could name an agent.
+_LEAD_WORD = (r"(?:yes|yep|yeah|ok|okay|sure|please|just|you|can|could|may|i|we|approve|approved|confirm|confirmed|go|ahead|to|let|us|now"
+              r"|question|merge|install|deploy|rebuild|publish|the|this|that|which|my|change|fix|pull|request)")
+_TAIL_WORD = r"(?:now|please|again|tonight|today|tomorrow)"
+SMALL_WORDS_RE = re.compile(rf"(?:(?:{_LEAD_WORD}|{_TAIL_WORD})(?: |$))*")
+ORDINARY_TEXT_RE = re.compile(
+    rf"(?:{_LEAD_WORD} )*{ORDINARY_RESUME_RE.pattern}(?: {_TAIL_WORD})*(?: option (?:yes|yep|ok|okay|approve|approved|confirm|confirmed))?")
+# As typed, each text is one plain sentence, after at most a leading yes: a mark, spaced dash or line break inside it ("resume the backup; Sync
+# tomorrow") could start a second target, and so could the colon in "cloud:sync".
+PLAIN_RAW_RE = re.compile(r"[ \t\r\n]*(?:(?:yes|yep|yeah|ok|okay|sure|please)[,.!]? )?(?:[A-Za-z0-9]| (?! )|(?<=[A-Za-z0-9])-(?=[A-Za-z0-9]))*[.!?]?[ \t\r\n]*", re.I | re.A)
+CARD_RAW_RE = re.compile(r'\{"question": ?"([^"]*)", ?"option": ?"([^"]*)"\}')
+PLAIN_IDENT_RE = re.compile(r"(?:[A-Za-z0-9 ]|(?<=[A-Za-z0-9])[-_](?=[A-Za-z0-9]))*")
+# Any of these words anywhere switches the ordinary reading off: it could be an agent, a stop, or a second thing to resume.
+NOT_ORDINARY_RE = re.compile(
+    r"\b(?:and|plus|also|too|then|with|along|or|well|but|agents?|bots?|fleet|workers?|runners?|every\w*|all|them|both|others?|teams?"
+    r"|systems?|estate|services?|guards?|filters?|hooks?|approvals?|permissions?|access|stop\w*|halt\w*|freeze|frozen|heartbeats?"
+    r"|schedul\w*|queues?|dispatch\w*|automations?|autonomy|local|paperclip|switchboard|hermes|openclaw|codex|claude|dot|grok\w*"
+    r"|antigravity|gemini|duet|chatgpt)\b")
+_AGENT_FUSED_RE = re.compile(r"agent|fleet|worker|paperclip|switchboard|hermes|openclaw|codex|claude|grok|antigravity|gemini|duet")
 # Known limit: look-alike letters from other scripts and digit swaps are not mapped. The owner-only lift is also
 # enforced by the stop and pause mechanisms themselves, which accept a lift only from the owner, never from a record.
 
@@ -75,11 +109,40 @@ def _norm(text: Any) -> str:
     return " ".join(re.sub(r"[^0-9a-z]+", " ", t).split())
 
 
+PLAIN_STEPS = ("merge", "install", "deploy", "rebuild", "publish")
+PR_REF_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+")
+
+
+def _ordinary_resume(texts: list, idents: list, raw_texts: list, raw: list) -> bool:
+    """True only when every "resume"-type wording plainly concerns an ordinary thing such as a download."""
+    if any(NOT_ORDINARY_RE.search(t) for t in (*texts, *idents)) or any(_AGENT_FUSED_RE.search(i.replace(" ", "")) for i in idents):
+        return False
+    cards = [CARD_RAW_RE.fullmatch(t) for t in raw_texts]
+    parts = [p for t, c in zip(raw_texts, cards) for p in (c.groups() if c else (t,))]
+    if not all(PLAIN_RAW_RE.fullmatch(p) for p in parts) or not all(PLAIN_IDENT_RE.fullmatch(r) or PR_REF_RE.fullmatch(r) for r in raw):
+        return False
+    # Every text must be such a sentence from end to end, or a plain yes in small words.
+    if not all(ORDINARY_TEXT_RE.fullmatch(t) or SMALL_WORDS_RE.fullmatch(t) for t in texts):
+        return False
+    # Whatever the words say, every identifier must itself be ordinary: the target is what would really be resumed. A merge,
+    # install or build of a named pull request that only mentions such a thing ("the change that re-enables the toggle")
+    # is no resume either, as long as no identifier has resume wording itself.
+    named = [(i, r) for i, r in zip(idents, raw) if i and not re.fullmatch(r"(?:resume|re ?enable|unfreeze|reactivate)", i)]
+    resumes = any(RESUME_RE.search(i) or any(f in i.replace(" ", "") for f in RESUME_FUSED) for i in idents)
+    return bool(named or not any(idents)) and all(
+        ORDINARY_THING_RE.match(i) or ORDINARY_RESUME_RE.fullmatch(i)
+        or (not resumes and (i in PLAIN_STEPS or bool(PR_REF_RE.fullmatch(r)))) for i, r in named)
+
+
 def owner_only(*texts: Any, idents: tuple = ()) -> bool:
     """True if any text or identifier touches an owner-only switch (ESTOP, kill switch, agent pause/resume)."""
-    if any(OWNER_ONLY_RE.search(_norm(t)) for t in (*texts, *idents)):
+    ts, ids = [_norm(t) for t in texts], [_norm(i) for i in idents]
+    fused = [i.replace(" ", "") for i in ids]
+    if any(OWNER_ONLY_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in OWNER_ONLY_FUSED):
         return True
-    return any(f in _norm(i).replace(" ", "") for i in idents for f in OWNER_ONLY_FUSED)
+    if any(RESUME_RE.search(t) for t in (*ts, *ids)) or any(f in i for i in fused for f in RESUME_FUSED):
+        return not _ordinary_resume(ts, ids, [str(t or "") for t in texts], [str(i or "") for i in idents])
+    return False
 
 
 # "go" counts alone, or as "go ahead", "go for it", "go now", "go with it"; not "go back".

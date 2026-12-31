@@ -1,5 +1,6 @@
 """F210 pass/fail test (JOSA-965): four checks on each of the nine agents. Run: python -m unittest test_approval_record"""
 import datetime as dt, json, tempfile, os, unittest
+from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import approval_record as ar
 
@@ -186,6 +187,13 @@ class F210(unittest.TestCase):
                          "hard-line-needs-typed-words")
         rec = self.option("Yes", targets=["estop"], steps=["restart"])
         self.assertEqual(self.code(rec, {"target": "estop"}), "estop-josh-only")
+
+    def test_ordinary_resume_wording(self):
+        cases = json.loads((Path(__file__).resolve().parent / "fixtures" / "owner_only_resume.json").read_text("utf-8"))
+        for c in cases["ordinary"]:
+            self.assertFalse(ar.owner_only(*c["texts"], idents=tuple(c["idents"])), c)
+        for c in cases["owner_only"]:
+            self.assertTrue(ar.owner_only(*c["texts"], idents=tuple(c["idents"])), c)
 
 
 if __name__ == "__main__":
