@@ -808,7 +808,7 @@ class Phase2(unittest.TestCase):
                 self.assertEqual(self.everyday(said, ask, reply_to="", pending_count=waiting), "no", target)
             self.assertEqual(self.everyday("yes", ask), "no", target)
             self.assertEqual(self.everyday(said, ask), "hard_line", target)
-        self.assertEqual(self.everyday("yes, delete old-pages", dict(target="old-pages", step="delete", question="Delete old-pages?"), reply_to=""), "hard_line")
+        self.assertEqual(self.everyday("yes, delete old-pages", dict(target="old-pages", step="delete", question="Delete old-pages?", hard_line="unrecoverable-delete"), reply_to=""), "hard_line")
 
     def test_a_bare_yes_never_covers_a_medicine_the_library_or_a_safety_system(self):
         here = dict(channel="claude-chat", chat_id="c1")
