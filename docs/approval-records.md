@@ -116,7 +116,13 @@ tracked in JOSA-993.
 Any agent files the command with `admin.mjs request ... --by <agent>`. Routine commands run at once. For a held one,
 Hermes Local runs `python scripts/admin-broker/phone_admin.py <request id>`. It sends the whole command to Josh's private
 Telegram chat through the notary, waits for the signed reply and passes the record to `approve-by-record`. It issues no
-approval itself, and the broker still makes every check. A command too long or with hidden characters is refused.
+approval itself, and the broker still makes every check. A command too long, or with anything but plain ASCII, is refused.
+
+The broker takes a typed record only when its signed question shows exactly the command that will run, so a yes to a
+different question never counts. If Josh takes the yes back before the command starts, the helper runs
+`admin.mjs cancel <id>`; the elevated task starts approved commands within about a minute, so after that it is too late.
+Any agent may cancel; no agent may use it to approve. Hermes Local cannot carry its own requests: a different agent must
+review those, and a disk or boot command from Hermes Local has to be filed by another agent.
 
 ## Private approval decision log (Item 25)
 

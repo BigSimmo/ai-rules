@@ -282,6 +282,11 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
   const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
   if (!r.ok) return `owner approval record refused: ${r.reason}`;
+  // The hash proves which request the record names, not what Josh was shown: the signed question must show this command.
+  if (record.kind === 'typed') {
+    const unseen = shownProblem(record.question, req);
+    if (unseen) return `owner approval record refused: ${unseen}`;
+  }
   // Self-approval: a record taken by, or signed under a key named for, the requesting agent is the agent's own.
   const self = selfApprovalProblem(req.by, by, { required: true });
   if (self) return self;
@@ -289,6 +294,19 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   if (requester && requester !== 'agent' && [record.taken_by, record.key_id].some(v => identity(v) === requester)) {
     return 'self-approval refused: the record was taken or signed by the requesting agent';
   }
+  return '';
+}
+
+// '' when the signed question shows exactly this request's command: the broker's own opening line, an optional "Asked by"
+// line, the whole command, then at most the standard reply line. Plain ASCII only, so nothing can look like something else.
+export const askIntro = command => irreversibleReason(command) ? 'Wipe or change a disk, or boot, encryption or recovery settings, on the PC?' : 'Run this admin command on the PC?';
+const REPLY_LINE_RE = /^\nTo approve: swipe left on this message to reply, then (?:type yes\.|type: yes, [a-z ]{1,60})$/;
+export function shownProblem(question, req) {
+  const command = String(req.command).trim();
+  if (!/^[\x20-\x7e\n]+$/.test(command)) return 'the command has characters that can be hidden or look different on a phone';
+  const head = `${askIntro(req.command)}\n`, text = String(question ?? '');
+  const body = text.startsWith(head) ? text.slice(head.length).replace(/^Asked by [A-Za-z0-9 _.-]{1,60}\n/, '') : '';
+  if (!body.startsWith(command) || (body !== command && !REPLY_LINE_RE.test(body.slice(command.length)))) return 'the signed question does not show exactly this command';
   return '';
 }
 
@@ -544,7 +562,7 @@ function ownerWordsProblem(command) {
 // reply must share two words with the ask, so the ask says in plain words what it is about.
 export function approvalAsk(req, requestSha256) {
   const q = adminApprovalRequest(req, requestSha256);
-  const intro = q.hard_line ? 'Wipe or change a disk, or boot, encryption or recovery settings, on the PC?' : 'Run this admin command on the PC?';
+  const intro = askIntro(req.command);
   const ref = `Approval ref: target=${q.target} step=${q.step}${q.hard_line ? ` hard=${q.hard_line}` : ''}`;
   return { ref, ask: `${intro}\n${req.command}\n${ref}` };
 }

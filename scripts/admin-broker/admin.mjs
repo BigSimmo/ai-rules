@@ -14,6 +14,8 @@
 //                                                          and never a disk, boot or restore-point command (Josh's typed words only)
 //   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              not from an agent shell
+//   cancel <id>                                            any agent: stop a request that has not started (Josh took his yes
+//                                                          back); it only ever stops, and the request can never run after it
 // request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records
 // it and the broker refuses to run if the file no longer hashes to it (#381 review: a request moved or hard-linked into
 // requests\ keeps its creator's rights, so the folder's ACL alone cannot stop a swap).
@@ -92,6 +94,12 @@ switch (cmd) {
     if (isAgentEnv()) { print('REFUSED: only the Hermes /admin command can approve or deny.'); process.exit(2); }
     const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY, { requestSha256: flag('--sha256') ?? '', by: flag('--by') ?? '' }) : deny(rest[0]);
     print(r.ok ? `${cmd === 'approve' ? 'Approved' : 'Denied'} ${rest[0]}${cmd === 'approve' ? ' (runs within a minute)' : ''}.` : `Not done: ${r.reason}`);
+    process.exit(r.ok ? 0 : 1);
+    break;
+  }
+  case 'cancel': {
+    const r = deny(rest[0]);
+    print(r.ok ? `Cancelled ${rest[0]}: it will not run unless the broker had already started it.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
   }

@@ -31,11 +31,12 @@ const ROUTINE = 'Restart-Service -Name Spooler';
 let n = 0;
 const file = (command, by = 'codex') => { const r = m.createRequest(command, { by, env: { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker') } }); assert.ok(r.ok, r.reason); return r; };
 const sign2 = (rec, key = owner.privateKey) => { const body = { ...rec }; delete body.sig; return { ...body, sig: sign(null, v.canonicalV2(body), key).toString('base64') }; };
+const shown = q => `${m.askIntro(q.command)}\nAsked by codex\n${q.command.trim()}\nTo approve: swipe left on this message to reply, then type yes.`;
 const issue = (r, over = {}, key) => {
   const q = m.adminApprovalRequest(r.request, r.requestSha256);
   return sign2({ v: 1, id: `rec-${++n}`, kind: 'typed', claude_msg_id: `msg-${n}`, said_at: iso(NOW - 60_000), issued_at: iso(NOW - 50_000),
     expires_at: iso(NOW + 10 * 60_000), scope: { targets: [q.target], steps: [q.step] }, risk: 'low', key_id: 'owner-key',
-    words: 'yes, run it', taken_by: 'owner-channel', ...over }, key);
+    words: 'yes, run it', question: shown(r.request), taken_by: 'owner-channel', ...over }, key);
 };
 const byRecord = (r, rec, o = {}) => m.approveByRecord(r.id, { requestSha256: r.requestSha256, record: rec, by: 'second-agent', env, ...o });
 const refused = (res, re) => { assert.equal(res.ok, false, 'should be refused'); if (re) assert.match(res.reason, re); };
@@ -396,5 +397,21 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
     assert.equal(st.approval_ref, ref);
     assert.equal(/bare yes is declined/.test(st.state), c === DISK);
   }
+});
+t('a signed yes counts only when the signed question showed this exact command', () => {
+  const r = file(HELD), good = shown(r.request);
+  for (const question of [undefined, '', 'May I check the weather?', good.replace('False', 'True'), good.replace(HELD, `${HELD}; Get-Date`),
+    good.replace('Run this admin command on the PC?', 'Is this fine?'), `${good}\nThis only checks the time.`, good.replace('Asked by codex', 'Asked by codex: only a test')]) {
+    refused(byRecord(r, issue(r, { question })), /does not show exactly this command/);
+  }
+  assert.ok(byRecord(r, issue(r, { question: `${m.askIntro(HELD)}\n${HELD}` })).ok, 'the broker\'s own ask text counts');
+  assert.match(m.shownProblem('x', { command: 'Remove-Item C:\\\u0430' }), /look different on a phone/);
+});
+t('a cancelled request does not run, even with a signed yes on file', () => {
+  const r = file(HELD);
+  assert.ok(byRecord(r, issue(r)).ok);
+  assert.ok(m.deny(r.id, { env }).ok);
+  for (let i = 0; i < 5; i++) m.runApproved({ key: null, exec: () => ({ code: 0, stdout: '', stderr: '' }), env, hardstopOpts: { estopPath: path.join(tmp, 'no-estop') } });
+  assert.equal(m.requestState(r.id, env).state, 'denied by Josh');
 });
 console.log(`${pass} passed`);
