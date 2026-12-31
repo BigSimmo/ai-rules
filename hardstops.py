@@ -1504,7 +1504,6 @@ _ESTOP_RO_SEARCH_TOOLS = frozenset({
     "mcp__supermemory__search_memory", "mcp__Supermemory__search_memory", "mcp__plugin_supermemory_supermemory__search_memory",
     "mcp__memory__memory_read", "mcp__memory__memory_search",
 })
-_ESTOP_RO_GH = frozenset({"pr view", "pr list", "pr status", "pr checks", "pr diff", "issue view", "issue list", "issue status", "run view", "run list"})
 
 
 def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
@@ -1545,13 +1544,6 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
                 or (i > 0 and args[i - 1] == "-k" and re.fullmatch(r"[0-9]+[0-9.,bdfgiMnRrV]*", a))
                 for i, a in enumerate(args)
             ):
-                return False
-            continue
-        if program == "gh":
-            if " ".join(low[:2]) not in _ESTOP_RO_GH:
-                return False
-            # No browser (--web, -w) and no jq filter that prints the environment, where the sign-in token can be.
-            if any(re.match(r"--?w|-[a-z]*w", a) or re.search(r"\benv\b", a, re.A) for a in low[2:]):
                 return False
             continue
         if program == "find":

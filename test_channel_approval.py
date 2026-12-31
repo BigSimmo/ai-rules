@@ -661,6 +661,25 @@ class Phase2(unittest.TestCase):
                 self.take(ev(**{**dict(message_id="ps", text="yes, just PR 13", reply_to="part-s"), **kw}), two("s"))
         self.assertEqual(len(self.store._all()), before)
 
+    def test_part_of_a_list_must_point_at_one_pr_of_one_ask(self):
+        both = pend(request_id="t1", target="BigSimmo/ai-rules#13, BigSimmo/agent-estate#13", step="merge", question="Merge them?")
+        listed = pend(request_id="t2", target="BigSimmo/ai-rules#12, BigSimmo/ai-rules#13", step="merge", question="Merge it?")
+        for i, (p, text, reply, count, code) in enumerate((
+                (both, "yes, just PR 13", "t1", 1, "names-only-part"), (both, "yes, PR 13", "t1", 1, "names-only-part"),
+                (both, "yes, merge PR 13", "", 1, "names-only-part"), (listed, "yes, just PR 13", "", 2, "ambiguous-pending"),
+                (listed, "yes, merge PR 13", "", 2, None), (listed, "merge PR 13 when green", "t2", 1, None),
+                (listed, "yes, just PR 13 once checks pass", "t2", 1, None), (listed, "yes merge PR 13 as soon as it's green", "t2", 1, None))):
+            with self.assertRaises(ca.Declined, msg=text) as cx:
+                self.take(ev(message_id=f"t{i}", text=text, reply_to=reply), p, pending_count=count)
+            if code:
+                self.assertEqual(cx.exception.code, code, text)
+        one = self.take(ev(message_id="tr", text="yes, just agent-estate#13", reply_to="t1"), both)
+        self.assertEqual(one["scope"]["targets"], ["BigSimmo/agent-estate#13"])
+        e = ev(message_id="tu", text="yes, just PR 13")   # one ask waiting: no Reply needed
+        rec = self.take(e, listed)
+        self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#13"])
+        self.assertEqual(self.take(e, listed, pending_count=2), rec)   # delivered again after another ask arrived
+
     def test_a_part_already_signed_is_still_delivered_after_the_ask_expires(self):
         p = pend(target="pr-12, pr-13", step="merge", question="Merge both?", expires_at=(NOW + dt.timedelta(minutes=5)).isoformat())
         e = ev(text="yes, just PR 13", reply_to="req1")

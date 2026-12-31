@@ -749,6 +749,13 @@ def _names_only_part(text: str, step: str) -> bool:
     return len(parts) > 1 and bool(set().union(*parts) & said) and named < len(parts)
 
 
+def _names_two_repos_at_once(text: str, target: str) -> bool:
+    """ "yes, just PR 13" to an ask that lists PR 13 of two repos could mean either, so it approves neither."""
+    known = {(o or HOME_OWNER, r, n) for o, r, n in _pr_refs(target)[0] if r}
+    return any(sum(num == n and repo in (None, r) and owner in (None, o) for o, r, n in known) > 1
+               for owner, repo, num in _pr_refs(text)[0])
+
+
 def _names_in_full(text: str, pending: Pending) -> bool:
     """For a yes in another chat: the step and the whole target exactly as written ("demo-api" is not "demo_api"), a PR with its
     repo, and its owner unless that is Josh's own account. "PR 12" could be another repo's."""
@@ -931,6 +938,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if not linked:
             raise Declined("not-linked-to-request")
         return "hard_line"
+    if not no and _names_two_repos_at_once(ev.text, pending.target):
+        raise Declined("names-only-part", "that PR number is in more than one repo of this ask; he must say which")
     if _names_only_part(ev.text, pending.step) and not no:
         raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
@@ -1080,6 +1089,8 @@ def part_he_named(ev: ChannelEvent, pending: Pending) -> Optional[tuple[ChannelE
         return None
     items = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|(?<=\d)\s+", pending.target.strip())
     said, _, unclear = _pr_refs(ev.text)
+    if set(ar._norm(ev.text).split()) & {"green", "checks", "tests", "ci"}:
+        return None   # "merge PR 13 when green": the signed record has nowhere to keep that condition. Any other condition is refused below
     if len(items) < 2 or len(set(items)) != len(items) or len(said) != 1 or unclear or not all(PART_ITEM_RE.fullmatch(x) for x in items):
         return None
     refs = [_pr_refs(x)[0] for x in items]
@@ -1115,6 +1126,8 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
             part = part_he_named(ev, p) if exc.code in ("not-affirmative", "names-only-part") else None
             if part is None:
                 raise
+            if count != 1 and ev.reply_to != p.request_id:
+                raise Declined("ambiguous-pending", "more than one ask is waiting: he must reply to the one he means") from None
             try:
                 return check_event(*part, **rules), part[1]
             except Declined:

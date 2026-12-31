@@ -1171,7 +1171,6 @@ const ESTOP_RO_SEARCH_TOOLS = new Set([
   'mcp__supermemory__search_memory', 'mcp__Supermemory__search_memory', 'mcp__plugin_supermemory_supermemory__search_memory',
   'mcp__memory__memory_read', 'mcp__memory__memory_search',
 ]);
-const ESTOP_RO_GH = new Set(['pr view', 'pr list', 'pr status', 'pr checks', 'pr diff', 'issue view', 'issue list', 'issue status', 'run view', 'run list']);
 export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   const tool = String(toolName ?? '');
   const cmd = typeof command === 'string' ? command : '';
@@ -1203,12 +1202,6 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
       // Order flags only: no file to read or write (-o, --output, Windows /O) and no helper program (--compress-program).
       if (!args.every((a, i) => /^-[bdfgiMnRrsuVz]+$/.test(a) || /^-k\d+[\d.,bdfgiMnRrV]*$/.test(a) || a === '-k'
         || (args[i - 1] === '-k' && /^\d+[\d.,bdfgiMnRrV]*$/.test(a)))) return false;
-      continue;
-    }
-    if (program === 'gh') {
-      if (!ESTOP_RO_GH.has(low.slice(0, 2).join(' '))) return false;
-      // No browser (--web, -w) and no jq filter that prints the environment, where the sign-in token can be.
-      if (low.slice(2).some(a => /^--?w|^-[a-z]*w/.test(a) || /\benv\b/.test(a))) return false;
       continue;
     }
     if (program === 'find') {
