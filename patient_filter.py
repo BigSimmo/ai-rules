@@ -471,9 +471,9 @@ CORE_REASONS = {
     'passport': 'passport_number',
 }
 _CORE_NON_PATIENT_REASONS = frozenset(CORE_REASONS.values())
-# Josh, 30 Dec 2026: filters that only guard Josh's own details never stop an agent. A card, bank, tax file, passport or
-# Medicare number on its own is reported in 'notices' and passes. A Medicare number next to a likely person name is a
-# patient detail and still blocks. Secrets still block. Mirrors NOTICE_REASONS in ./patient-filter.mjs.
+# Josh, 31 Dec 2026 ("Keep them held"): a card, bank, tax file, passport or Medicare number is held on its own again, as it
+# was before 30 Dec, and is also listed in 'notices'. A Medicare number next to a likely person name carries its own
+# reason as well (medicare_and_name). Mirrors NOTICE_REASONS in ./patient-filter.mjs.
 NOTICE_REASONS = frozenset(
     {CORE_REASONS['card'], CORE_REASONS['bank'], CORE_REASONS['tfn'], CORE_REASONS['passport'], CORE_REASONS['medicare']}
 )
@@ -1854,7 +1854,6 @@ def _evaluate_text(
                     if near:
                         reasons.append(MEDICARE_NAME_REASON)
                         spans.extend(near)
-                continue
             reasons.append(reason)
             spans.extend(found)
 
@@ -2213,7 +2212,7 @@ def _mask_object_fields(value: Any, tier: str, spec: dict[str, Any], replacement
     if across:
         def mask(s: str) -> str:
             if c['known_only']:
-                return _mask_identifiers(s, c, replacement)
+                return _mask_medicare_in_text(_mask_identifiers(s, c, replacement), replacement)
             # Numbers are looked for in the original text too: masking a name first can take the number's own letter with it.
             return _mask_medicare_in_text(
                 _mask_identifiers(_mask_identifiers(s, c, replacement, _patient_spans(s, tier, spec)), c, replacement), replacement
@@ -2225,7 +2224,7 @@ def _mask_object_fields(value: Any, tier: str, spec: dict[str, Any], replacement
             out if c['known_only'] else value,
             lambda s, k: replacement
             if (_IDENTIFIER_KEY_RE.match(k or '') and keyed_number.search(s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
-            or (not c['known_only'] and _MEDICARE_FIELD_KEY_RE.fullmatch(k or '') and _MEDICARE_FIELD_NUMBER_RE.search(s))
+            or (_MEDICARE_FIELD_KEY_RE.fullmatch(k or '') and _MEDICARE_FIELD_NUMBER_RE.search(s))
             else mask(s),
         )
         blocked = check_object_patient_data(out, tier=tier, spec=spec, switch_state=state)['blocked']
@@ -2264,7 +2263,9 @@ def redact_object_patient_data(
     if not first['blocked']:
         return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
     # Only a UMRN/MRN next to a name is masked; a secret, card, bank or ID number is refused (19 Dec 2026 core filter).
-    if has_core_non_patient_reason(first['reasons']):
+    # A Medicare number that sits beside a name is a patient detail, so it is masked with the name rather than refused.
+    refusable = [r for r in first['reasons'] if r != CORE_REASONS['medicare']] if MEDICARE_NAME_REASON in first['reasons'] else first['reasons']
+    if has_core_non_patient_reason(refusable):
         return {'value': value, 'changed': False, 'blocked': True, 'reasons': first['reasons']}
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     # Reading more spellings must never leave a field visible, or let a call through, that was masked or refused before.

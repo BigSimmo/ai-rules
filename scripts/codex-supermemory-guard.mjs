@@ -534,14 +534,14 @@ export function selfTest(spec = loadPatientSpec()) {
     const record = (text) => JSON.stringify({ content: `${JSON.stringify({ type: 'message', text })}\n`, id: 'self-test' });
     const mustBlock = [
       `Patient: Jane Citizen, UMRN ${number}`,
-      // 30 Dec 2026: a Medicare number counts only beside a name. On its own it is noticed and sent.
-      JSON.stringify({ patient_name: 'Jane Citizen', medicareNumber: card }),
+      JSON.stringify({ medicareNumber: card }),
+      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ medicareNumber: card }) }) }),
       ...(coreFilterStrict() ? [`The number is ${number}.`] : []),
     ];
     for (const text of mustBlock) {
       let sent = true;
       try { guardJsonBody(record(text), spec); } catch { sent = false; }
-      if (sent) return 'the patient filter let a made-up patient through';
+      if (sent) return 'the patient filter let a made-up patient or Medicare number through';
     }
     if (guardJsonBody(record(`password: ${secret}`), spec).includes(secret)) return 'the filter let a made-up password through';
     if (maskCaptureText(`password: ${secret}`).includes(secret)) return 'the filter let a made-up password through';

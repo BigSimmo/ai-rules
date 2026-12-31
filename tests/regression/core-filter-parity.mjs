@@ -32,13 +32,12 @@ export const MUST_FLAG = [
   ['jwt', `session ${jwt}`],
   ['umrn_and_name', 'John Smith UMRN 1234567'],
   ['medicare_and_name', 'Jane Citizen Medicare 2950 12345 1'],
-];
-export const MUST_PASS = [
-  // 30 Dec 2026: Josh's own card, tax file, Medicare and passport numbers are noticed, never blocked.
   ['card', 'Card 4111 1111 1111 1111 exp 12/29'],
   ['tfn', 'TFN 123 456 782'],
   ['medicare', 'Medicare 2950 12345 1'],
   ['passport', 'Passport number PA1234567'],
+];
+export const MUST_PASS = [
   ['bare_umrn', 'UMRN 1234567'],
   ['clinical', 'Clozapine titration: start 12.5 mg, check FBC weekly'],
   ['wa_health_sop', 'See the WA Health SOP for clozapine monitoring'],

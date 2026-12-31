@@ -129,10 +129,10 @@ test('the switch file never turns off the secret check in the shared patient fil
     assert.ok(checkPatientData(secret, { switchState: { patient: false, secret: false } }).reasons.includes('secret'));
     assert.equal(checkObjectPatientData({ a: secret }, { switchState: { patient: true, secret: false } }).blocked, true);
     assert.equal(redactObjectPatientData({ a: secret }, { switchName: 'memory_patient_filter' }).blocked, true);
-    // A card number is Josh's own detail: noticed, never blocked (30 Dec 2026).
+    // A card number is held whatever the switches say (31 Dec 2026).
     const card = checkPatientData('Card 4111 1111 1111 1111', { switchName: 'memory_patient_filter' });
-    assert.equal(card.blocked, false);
-    assert.ok(card.notices.includes('card_number'));
+    assert.equal(card.blocked, true);
+    assert.ok(card.reasons.includes('card_number'));
   } finally {
     if (prevEnv === undefined) delete process.env.JOSH_FILTER_SWITCHES_PATH;
     else process.env.JOSH_FILTER_SWITCHES_PATH = prevEnv;
