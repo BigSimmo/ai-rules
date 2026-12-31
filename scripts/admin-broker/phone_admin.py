@@ -166,7 +166,7 @@ def main(argv=None, sleep=time.sleep, now=time.time):
             ask(p)
             asked = True
         if now() >= end:
-            raise Stop(1, "no signed reply from Josh in time")
+            raise Stop(1, "no signed reply from Josh yet; the question stays open for a day, so when he replies, run this again with the same id at once (it uses that yes and does not ask twice)")
         sleep(5)
 
 
