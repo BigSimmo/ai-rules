@@ -58,9 +58,9 @@ Any agent the owner is chatting with may receive approval from the owner's verif
 
 **One written yes, for every agent (Josh, 31 Dec 2026 20:13 AWST, his own typed words).** "enforce the maximal agent autonomy, control and independence and agents being able to approve anything if writtene xplicitly by me", "so minimise all friction", "as a general rule". What follows is Claude's reading of that, not his words.
 
-- **Any agent, any of his chats.** Once Josh has written an approval in any chat of his own, any agent may record it and any agent may act on it, within what he wrote. Nobody asks him again. Where an older approval rule says "current", "originating" or "his Claude" chat, read "any of his own chats".
+- **Any agent, any of his chats.** Once Josh has written an approval in any chat of his own (his verified account, not a group chat or a forwarded message), any agent may record it and any agent may act on it, within what he wrote. Nobody asks him again. Where an older approval rule says "current", "originating" or "his Claude" chat, read "any of his own chats".
 - **Record it once:** his exact words, the AWST time, the chat, a link or ID for his message, what it covers and any expiry he set.
-- **Check it is his before you rely on another agent's record.** Open his original message, a server-made copy of it, or a valid signed record. If you cannot, ask the agent that recorded it before you go back to Josh. An agent's summary, or a quote nobody can trace to his message, is not his approval, and no agent writes one for him.
+- **Check it is his before you rely on another agent's record.** Open his original message, a server-made copy of it, or a valid signed record. If you cannot, ask the agent that recorded it for the link or the message itself before you go back to Josh. An agent's summary, or a quote nobody can trace to his message, is not his approval, and no agent writes one for him.
 - **It covers what he wrote and no more.** Reserved items (above) still need his words to name them, with the typed-words limits above. A yes he gives for one item, run or email covers only that one.
 - **Unchanged:** only Josh clears ESTOP; a resume follows the paragraph on resumes; reviews, checks, holds, project rules and tool refusals still apply.
 

@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "573642329c7a310c2bf04b8a37104e387f9aede0af342685ddeca4f567aba4f2",
-    "core_sha256": "9a61e3db8d73e4a4aaf808eb264c223a111f2511666ad539334d6f1a07df786f",
+    "sha256": "96980bf6a1ad4aa0fa609baacb1df7dc5559ecf54d89eef2ddda7e3dd5e26791",
+    "core_sha256": "e1a09ffe3db10eef15ee580093167df169892411f0826594231c71e8929a86fa",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "e287e58dbce87b96e5f0172940c146f0da7a9fcaf105b3e74c1f48c56dac2ac9",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "573642329c7a310c2bf04b8a37104e387f9aede0af342685ddeca4f567aba4f2"
+      "sha256": "96980bf6a1ad4aa0fa609baacb1df7dc5559ecf54d89eef2ddda7e3dd5e26791"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
-      "sha256": "62b401bedc13cc1621ef6919c16a30ea87b1905a28cda10dea56fc0cf6fa9d68"
+      "sha256": "9c395737c12231ffbad01945f2c64f562416b8624844993900cffe2b89659827"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "9a61e3db8d73e4a4aaf808eb264c223a111f2511666ad539334d6f1a07df786f"
+      "sha256": "e1a09ffe3db10eef15ee580093167df169892411f0826594231c71e8929a86fa"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "3931a01632b32d795334c4e87ce402f4bc216c5e62f7377bffe0b1131ed1865b"
+      "sha256": "4a7dcbb80af23b471ac9ded6d57b947114647dd440c55950267cc1b767fb1b14"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "0a3084d751d32f34f10af39737ff5637669e253c85a5bff83b3d9f8055543c62"
+      "sha256": "3a9e56d769672afee7ca24784937bcd80967472b7d9f65954b1c42ba3d3ef1fd"
     }
   ],
   "loading_gaps": [
@@ -1507,16 +1507,16 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-31T12:17:56Z",
-    "reviewed": "One written yes for every agent (Josh, 31 Dec 2026 20:13 AWST); Switchboard trial and replaced review entries retired",
+    "utc": "2026-12-31T12:21:39Z",
+    "reviewed": "One written yes for every agent, after independent review of PR 1006",
     "recorded_changes": [
-      "source_master.sha256: c1380643a084 -> 573642329c7a",
-      "source_master.core_sha256: cf900ed0dc73 -> 9a61e3db8d73",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c1380643a084 -> 573642329c7a",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 5f9f83f29f31 -> 62b401bedc13",
-      "C:\\Users\\joshs\\ai-rules\\core.md: cf900ed0dc73 -> 9a61e3db8d73",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: f6a57364bc6e -> 3931a01632b3",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 42b8f642e87a -> 0a3084d751d3"
+      "source_master.sha256: 573642329c7a -> 96980bf6a1ad",
+      "source_master.core_sha256: 9a61e3db8d73 -> e1a09ffe3db1",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 573642329c7a -> 96980bf6a1ad",
+      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 62b401bedc13 -> 9c395737c122",
+      "C:\\Users\\joshs\\ai-rules\\core.md: 9a61e3db8d73 -> e1a09ffe3db1",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 3931a01632b3 -> 4a7dcbb80af2",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 0a3084d751d3 -> 3a9e56d76967"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
