@@ -812,6 +812,8 @@ def _everyday_yes(text: str, pending: Pending) -> bool:
     said = FRIENDLY_YES.sub(" ", text).replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", "-")
     if real_pr and len(refs) == 1:   # the only thing he may name: "PR 12", "#12" or "the PR"
         said = re.sub(rf"(?<![\w/#.-])(?:(?:PR )?#{refs[0][2]}|PR {refs[0][2]}|(?:the|this) PR)(?![\w/#-]|\.\w)", "@", said, flags=re.I | re.A)
+    if QUOTE_RE.search(text) or re.search(r"(?<![A-Za-z])'|'(?![A-Za-z])", said):   # quoted words aren't his own yes; "that's" is fine
+        return False
     if not re.fullmatch(r"[A-Za-z@\s,.!'-]+", said, re.A):   # a digit, "?", a quote mark or any other sign is not plain wording
         return False
     line = " ".join(re.sub(r"[^a-z@]+", " ", said.lower()).split())
