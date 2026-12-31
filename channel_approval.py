@@ -40,7 +40,8 @@ HARD_TTL = dt.timedelta(minutes=30)
 # the emergency stop and the patient filter: an ask that mentions either keeps the short life above and the same-chat rule, as
 # do taps and emails. approval_record.MAX_TTL is the ceiling every agent enforces.
 WRITTEN_TTL = ar.MAX_TTL
-STOP_OR_FILTER_RE = re.compile(r"\be stop|\bestop|\bstops?\b|\bhard ?stops?\b|\bfilters?\b|\bpatients?\b|\bphi\b|\bumrn\b|\bsensitive patterns\b")
+# Matched on the text with every space and sign removed, and wide on purpose: a match only means the earlier limits.
+STOP_OR_FILTER_RE = re.compile(r"stop|filter|phi|patient|mrn|medicare|sensitive|uploadscan|guardproxy|memoryguard|redact|privacy")
 CHANNELS = ("claude-chat", "telegram", "codex", "dot", "hermes-cloud-chat", "openclaw-chat", "grok-chat", "antigravity-chat")
 MAIL_QUESTION = "Send this exact email?"
 ROUTINE_WA_MAIL_QUESTION = "Send this exact routine email to WA Health? Policy and access requests are excluded."
@@ -230,10 +231,9 @@ def hard_line_of(pending: Pending) -> Optional[str]:
 
 def _short_rules(pending: Pending) -> bool:
     """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, and emails."""
-    # camelCase is split first, so "patientFilter.ts" reads as "patient filter ts".
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", f"{pending.target} {pending.step} {pending.question}")
-    return (pending.step == "send-email" or pending.hard_line in ("patient-data", "wa-health-send")
-            or bool(STOP_OR_FILTER_RE.search(ar._norm(text))))
+    text = re.sub(r"[^a-z0-9]", "", ar._norm(f"{pending.target} {pending.step} {pending.question}"))
+    return (pending.step == "send-email" or hard_line_of(pending) in ("patient-data", "wa-health-send")
+            or bool(STOP_OR_FILTER_RE.search(text)))
 
 
 def answer_elsewhere_ok(ev: ChannelEvent, pending: Pending) -> bool:
@@ -663,6 +663,16 @@ def _names_the_action(text: str, pending: Pending, *, allow_step_only: bool = Tr
     return False
 
 
+def _names_in_full(text: str, pending: Pending) -> bool:
+    """For a yes in another chat: the step and the whole target, a PR with its repo. "PR 12" could be another repo's."""
+    if _explicit_target_conflict(text, pending) or not _names_the_operation(text, pending):
+        return False
+    known, said = _pr_refs(pending.target)[0], _pr_refs(text)[0]
+    if known:
+        return all(repo and any(s_repo == repo and s_num == num for _, s_repo, s_num in said) for _, repo, num in known)
+    return f" {ar._norm(pending.target)} " in f" {ar._norm(text)} "
+
+
 def _exact_mail_preview(pending: Pending) -> bool:
     return (
         pending.step == "send-email"
@@ -773,10 +783,12 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
             raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
         if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
             raise Declined("not-affirmative", "the button's label must be a plain yes")
+    if elsewhere and not _names_in_full(ev.text, pending):
+        raise Declined("not-linked-to-request", "in another chat he must name the step and the whole target")
     fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
-    if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1 and not elsewhere):
+    if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1):
         raise Declined("not-linked-to-request" if pending_count == 1 else "ambiguous-pending", "reply to the ask, or name it")
     return "hard_line" if hard else "low"
 

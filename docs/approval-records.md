@@ -52,7 +52,7 @@ the live run.
 returns the same record) to the store and each sink (Paperclip, hub), with `words`, `said_at` plus `said_at_awst`, `channel`,
 `chat`, `msg_ref`, `scope`, `expires_at` plus `expires_at_awst`, `request_id`, `taken_by`, `asked_by`.
 
-A typed yes lasts 24 hours from when he sent it, and may come in any of his own chats if it names the step or target in full
+A typed yes lasts 24 hours from when he sent it, and may come in any of his own chats if it names the step and the whole target (a PR with its repo)
 (Josh, 31 Dec 2026, 20:23 AWST). Left out of that, with the earlier limits kept (same chat; 1 hour, or 30 minutes for a hard
 line): anything about the emergency stop or the patient filter, emails, and taps. An admin command must still be answered in
 its own chat.

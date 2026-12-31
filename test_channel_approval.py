@@ -154,9 +154,10 @@ class Phase2(unittest.TestCase):
         with self.assertRaises(ar.Refused) as cx:
             ar.verify(rec, want, public_keys=self.pub, agent="codex", now=sent + dt.timedelta(hours=24))
         self.assertEqual(cx.exception.code, "expired")
-        for i, target in enumerate(("patient-filter", "patientFilter", "phi-guard", "sensitive-patterns", "hard-stops", "stop-page")):
+        for i, target in enumerate(("patient-filter", "patientFilter", "phi-guard", "sensitive-patterns", "hard-stops", "stop-page",
+                                    "PHIFilter", "phifilter", "patientfilter", "paperclip-upload-scan", "mrn-mask", "guard-proxy")):
             p = pend(request_id=f"s{i}", target=target, step="deploy", question=f"Deploy {target}?")
-            self.assertLessEqual(life(ev(message_id=f"5{i}", text=f"yes, deploy {target}", reply_to=f"s{i}"), p), NOW + dt.timedelta(hours=1), target)
+            self.assertLessEqual(life(ev(message_id=f"5{i:02}", text=f"yes, deploy {target}", reply_to=f"s{i}"), p), NOW + dt.timedelta(hours=1), target)
         self.assertEqual(life(ev(message_id="60", text="Yes", reply_to="t1", is_tap=True), pend(request_id="t1")), NOW + dt.timedelta(hours=1))
         self.assertTrue(ca._short_rules(pend(step="send-email")))
         old = pend(request_id="o1", asked_at=(NOW - dt.timedelta(hours=30)).isoformat())
@@ -177,6 +178,10 @@ class Phase2(unittest.TestCase):
         for label, e, p in [
             ("bare yes", other(text="yes"), pend(request_id="q")), ("step only", other(text="yes, restart it"), pend(request_id="q")),
             ("other target", other(text="yes, restart test-service-y"), pend(request_id="q")),
+            ("target only", other(text="yes, test-service-x"), pend(request_id="q")),
+            ("PR number only", other(text="yes, merge PR 12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
+            ("other repo", other(text="yes, merge yarn#12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
+            ("no step", other(text="yes, ai-rules#12"), pend(request_id="q", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")),
             ("tap", other(text="Yes", is_tap=True), pend(request_id="q")), ("no", other(text="no, don't restart test-service-x"), pend(request_id="q")),
             ("question", other(text="restart test-service-x?"), pend(request_id="q")),
             ("unverified account", other(text="yes, restart test-service-x", host_verified_owner=False), pend(request_id="q")),
@@ -189,6 +194,8 @@ class Phase2(unittest.TestCase):
             with self.assertRaises(ca.Declined, msg=label):
                 self.take(replace(e, message_id="77"), p)
         self.assertEqual(len(self.store._all()), n)
+        pr = pend(request_id="pr", target="BigSimmo/ai-rules#12", step="merge", question="Merge it?")
+        self.assertEqual(self.take(other(message_id="79", text="yes, merge ai-rules#12"), pr)["scope"]["steps"], ["merge"])
         self.assertEqual(self.take(other(message_id="78", text="yes, delete bucket-a"), hard)["risk"], "hard_line")
 
     def test3_hard_line_tap_or_bare_yes_refused_typed_ok(self):
