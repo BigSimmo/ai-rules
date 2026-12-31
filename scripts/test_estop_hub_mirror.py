@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -278,10 +279,15 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.receipt()["outcome"], "timeout")
         self.assertEqual(self.receipt()["error_kind"], "TimeoutExpired")
 
+    @staticmethod
+    def child(code, stdout=b""):
+        return subprocess.CompletedProcess(["synthetic"], code, stdout=stdout)
+
     def test_scheduled_dns_failure_preserves_stopped_cache(self):
         self.poll(STOPPED)
         before = self.target.read_bytes()
-        with mock.patch.object(mirror.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "synthetic")):
+        with mock.patch.object(mirror.subprocess, "run", return_value=self.child(mirror.FETCH_FAILED)), \
+                mock.patch.object(mirror, "fetch", side_effect=AssertionError("must not fetch twice")):
             self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target), 1)
         self.assertEqual(self.target.read_bytes(), before)
         self.assertEqual(self.receipt()["stage"], "fetch")
@@ -431,6 +437,56 @@ class MirrorTest(unittest.TestCase):
         installer = (HERE / "install-estop-hub-mirror.ps1").read_text(encoding="utf-8")
         limit = int(re.search(r"-ExecutionTimeLimit \(New-TimeSpan -Minutes (\d+)\)", installer).group(1)) * 60
         self.assertLessEqual(mirror.FETCH_DEADLINE_S, limit - 45)  # room to write before the scheduler ends the task
+
+    def test_stop_is_fetched_here_when_the_child_crashes(self):
+        for child in (self.child(0xC0000142), self.child(-11), self.child(1), self.child(0), self.child(0, b"{"),
+                      self.child(0, b" " * 513), self.child(0, b"\xff")):
+            with mock.patch.object(mirror.subprocess, "run", return_value=child), \
+                    mock.patch.object(mirror, "fetch", return_value=STOPPED):
+                self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, utcnow=lambda: NOW), 0)
+            self.assertTrue(self.blocked())
+            self.target.unlink()
+
+    def test_fetch_here_keeps_to_the_time_left(self):
+        began = mirror.time.monotonic()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(mirror.subprocess, "run", return_value=self.child(1)), \
+                mock.patch.object(mirror, "fetch", side_effect=lambda _url: release.wait(20)):
+            with self.assertRaises(TimeoutError):
+                mirror.bounded_fetch("https://hub.invalid", deadline_s=0.2)
+        self.assertLess(mirror.time.monotonic() - began, 5)
+
+    def test_late_clear_after_a_child_crash_is_refused(self):
+        self.poll(STOPPED)
+        before, tick = self.target.read_bytes(), [0.0]
+        def slow_fetch(_url):
+            tick[0] = mirror.ATTEMPT_DEADLINE_S
+            return LATER_CLEAR
+        with mock.patch.object(mirror.subprocess, "run", return_value=self.child(1)), \
+                mock.patch.object(mirror, "fetch", side_effect=slow_fetch):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, utcnow=lambda: LATER,
+                                                clock=lambda: tick[0]), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "timeout")
+
+    def test_real_child_reports_a_failed_fetch_with_its_own_code(self):
+        # A plain http address is refused before any network use.
+        done = subprocess.run([sys.executable, "-B", str(HERE / "estop_hub_mirror.py"), "--fetch-json", "http://hub.invalid"],
+                              capture_output=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (mirror.FETCH_FAILED, b"", b""))
+
+    def test_fsync_fault_copies_a_stop_but_refuses_a_clear(self):
+        with mock.patch.object(mirror.os, "fsync", side_effect=OSError(errno.EIO, "synthetic")):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: STOPPED,
+                                                utcnow=lambda: NOW), 1)
+            self.assertTrue(self.blocked())
+            before = self.target.read_bytes()
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                                utcnow=lambda: LATER), 1)
+            with self.assertRaises(OSError):
+                mirror.write_cache(self.target, {"estop": None})
+        self.assertEqual(self.target.read_bytes(), before)
 
     def test_stop_is_fetched_here_when_the_child_cannot_start(self):
         with mock.patch.object(mirror.subprocess, "run", side_effect=OSError("synthetic")), \

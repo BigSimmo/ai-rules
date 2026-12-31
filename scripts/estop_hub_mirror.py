@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 import urllib.request
@@ -39,6 +40,7 @@ TIMEOUT_S = 10  # per socket operation; not an absolute deadline
 # DNS, startup, slow body and decoding together. A slow stop must still arrive, so this is long; it leaves a minute of the
 # task's 3-minute limit for writing.
 FETCH_DEADLINE_S = 120
+FETCH_FAILED = 75  # the child ran and its fetch failed; no crash or Python error exits with this
 ATTEMPT_DEADLINE_S = 30  # check before committing a clear; a stop is never dropped for being late; scheduler backstop is longer
 MAX_BYTES = 64 * 1024
 MAX_SKEW_MS = 120_000  # same window as the server relay
@@ -148,6 +150,23 @@ def _status_payload(body: object) -> bytes:
     return json.dumps(_minimal_status(body), separators=(",", ":")).encode("utf-8")
 
 
+def _fetch_here(url: str, seconds: float) -> object:
+    """Fetch in this process, for when the child broke. A thread, so a stuck name lookup can't outlast the deadline."""
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["body"] = _minimal_status(fetch(url))
+        except Exception as exc:
+            box["error"] = exc
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(max(0.0, seconds))
+    if "body" in box:
+        return box["body"]
+    raise box.get("error") or TimeoutError("fetch deadline elapsed")
+
+
 def bounded_fetch(url: str, *, deadline_s: float = FETCH_DEADLINE_S) -> object:
     """Isolate networking in a disposable, read-only process with an absolute timeout.
 
@@ -162,19 +181,24 @@ def bounded_fetch(url: str, *, deadline_s: float = FETCH_DEADLINE_S) -> object:
         console_exe = executable.with_name("python.exe")
         if console_exe.is_file():
             executable = console_exe
+    began = time.monotonic()
     try:
         result = subprocess.run(
             [str(executable), "-B", str(pathlib.Path(__file__).resolve()), "--fetch-json", url],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=deadline_s, check=True, **kwargs,
+            timeout=deadline_s, **kwargs,
         )
-    except OSError:
-        # The child could not start. Fetch here so a stop is not missed; the task's own time limit is the backstop.
-        return _minimal_status(fetch(url))
-    if len(result.stdout) > 512:
-        raise ValueError("worker output too large")
-    return _minimal_status(json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique,
-                                      parse_constant=hardstops._reject_constant))
+        if result.returncode == FETCH_FAILED:
+            raise ConnectionError("the hub fetch failed")
+        if result.returncode == 0 and len(result.stdout) <= 512:
+            return _minimal_status(json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique,
+                                              parse_constant=hardstops._reject_constant))
+    except ConnectionError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        pass
+    # The child could not start, crashed or answered with nonsense. Fetch here so a stop is not missed.
+    return _fetch_here(url, deadline_s - (time.monotonic() - began))
 
 
 def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded_fetch,
@@ -344,7 +368,11 @@ def write_cache(target: pathlib.Path, cache: dict, *, before_replace=None) -> st
         with handle:
             handle.write(data)
             handle.flush()
-            os.fsync(handle.fileno())
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                if not cache.get("estop"):
+                    raise  # A stop is still copied: a copy torn by a power cut reads as damaged, which blocks.
         if before_replace is not None:
             before_replace()
         os.replace(tmp, target)
@@ -369,10 +397,15 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--fetch-json":
         # Read-only child. Its parent owns the writer lock and all cache/receipt commits.
         try:
-            sys.stdout.buffer.write(_status_payload(fetch(sys.argv[2])))
+            payload = _status_payload(fetch(sys.argv[2]))
         except Exception:
             # Keep error data, URLs and response fragments out of manual stdout/stderr too.
-            sys.exit(1)
+            sys.exit(FETCH_FAILED)
+        try:
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.flush()
+        except Exception:
+            sys.exit(1)  # The answer was lost on the way out, so the parent fetches it itself.
         sys.exit(0)
     if len(sys.argv) != 2:
         sys.exit("usage: estop_hub_mirror.py <https address of the hub's public stop status>")
