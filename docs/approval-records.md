@@ -93,7 +93,7 @@ Asks that mention a hard line, money, sign-in, approvals, removing something, th
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 one half of a two-part step ("yes, restart it" for restart-and-clear-cache) or target ("yes, restart web" for web-and-worker), or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes
-counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). With more waiting, on a hard line, or when
+counts without pressing Reply when only one ask is waiting (Josh, 31 Dec 2026, 22:11 AWST). On Telegram that covers only merge, land, ship, deploy, release, install and restart, in a question that names nothing but the step and its target. With more waiting, on a hard line, or when
 the ask touches deletes, spending, keys, clinical or patient matters, guards, stops or messages, he replies to the ask or names it. Hard lines (agent classifier or keyword hints, either is enough) need typed words that name the step and the target
 ("yes, delete backup-bucket"): taps and a bare yes are refused. The admin helper itself no longer accepts disk or boot commands (see below), but this
 shared wording check still knows them: such a request has a hash for a target, so his
@@ -127,7 +127,7 @@ approvals through it:
    `force_reply`, at most 40 lines, and make the last line exactly `Approval ref: target=<target> step=<step>`
    (add ` hard=<class>` for a hard line). Name the action in the question.
 3. He answers from his own allowlisted Telegram account. With one ask waiting, a typed yes counts without Reply when it comes straight after that ask (the next message
-   number, at least five seconds later, nothing edited since). A two-part step always needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
+   number, at least five seconds later, nothing edited since). Only the few plain steps listed above count that way, and only once the notary's setting is on; anything else needs a Reply. Before signing, the notary answers the ask itself, which shows him what his yes was taken for, and signs only if Telegram's copy of the ask is unchanged. Otherwise only a reply to the ask counts. A hard line needs
    typed words that name the action. Editing the yes, replying "no", or a plain "don't do it", "stop please" or "hang on"
    without a reply withdraws it (with several live approvals he is asked which one). A forwarded, edited,
    bot-sent or agent-written message never counts.
