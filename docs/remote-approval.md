@@ -18,8 +18,8 @@ unchanged.
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **Direct approval in the originating chat (Josh, 16 Dec 2026).**
-   Ask Josh once in the originating chat. No separate approval channel or agent is required. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
+2. **Direct approval in any of his own chats (Josh, 16 and 31 Dec 2026).**
+   Ask Josh once. His written yes then counts for every agent (Agent contract, One written yes). No separate approval channel or agent is required. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
    declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
    14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
    (API :8642, Paperclip issue or cloud inbox). The acting agent or subagent checks and activates routine skills and
@@ -28,7 +28,7 @@ unchanged.
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
-   **Josh, 19 Dec 2026, 18:09 AWST (JOSA-993): any chat he is using takes his approval, Telegram included** (numeric user id on a config allowlist; one signed record from `channel_approval.py`; hard lines need explicit typed words; no self-approval; forwards, group chats and non-owner text never count; ESTOP and agent-pause lifts stay his alone). Supersedes the 12 Dec text below, kept for history: **no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+   **Josh, 19 Dec 2026, 18:09 AWST (JOSA-993): any chat he is using takes his approval, Telegram included** (numeric user id on a config allowlist; one signed record from `channel_approval.py`; hard lines need explicit typed words; no self-approval; forwards, group chats and non-owner text never count; only he clears ESTOP; a paused agent resumes when he names it, 22 Dec 2026). Supersedes the 12 Dec text below, kept for history: **no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
