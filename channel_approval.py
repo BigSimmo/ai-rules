@@ -13,7 +13,8 @@ Accepted only when ALL hold:
      (see written_yes);
   4. it is a clear yes: no negation, every word a yes, a politeness or the ask's step or target, no question or quote; on Telegram
      it replies to the ask or names it. His own typed permission counts even when he does not say "approve" or "override",
-     for example "I give explicit permission to merge PR 12" or "you have my explicit permission". A hard line needs typed
+     for example "I give explicit permission to merge PR 12" or "you have my explicit permission". In the chat where an ordinary
+     ask was asked, everyday wording counts too, such as "yes merge it when green" (see EVERYDAY). A hard line needs typed
      words that name the step and the target, for example "yes, delete backup-bucket" (a disk command: "yes, wipe the disk",
      or the words that fit it); a tap, a bare "yes" or a thumbs-up never counts there. A tap counts only if its option is an
      affirmative; ESTOP release and resuming a paused agent are never relayable (any field, any wording).
@@ -112,9 +113,48 @@ STRETCHED = ((re.compile(r"y+e+s+"), "yes"), (re.compile(r"y+e+a+h+"), "yeah"), 
 OPPOSITE_WORDS = (("on", "off"), ("in", "out"), ("up", "down"), ("to", "from"))
 # A longer reply is never a plain yes, and reading one in full could hang the reader.
 MAX_REPLY = 400
+# His yes in everyday words (Josh, 31 Dec 2026 21:41 AWST): "yes merge it when green", "yes to all recommendations". Read by
+# _everyday_yes only, for an ordinary ask answered in its own chat. Still an allow-list: the whole reply must be made of these
+# pieces and nothing else. The same pieces are in edge-platform src/notaryRules.ts; both repos test them against
+# fixtures/everyday_yes_cases.json.
+EVERYDAY = {
+    "assent": "yes|yep|yeah|yup|ok|okay|sure|absolutely|definitely|i approve|approved?|i agree|agreed|i confirm|confirmed?|sounds good|looks good|lgtm|go",
+    "polite": "please|pls|thanks|thank you|cheers|ta|mate|great|perfect|fine|now|right now|right away|straight away|then",
+    "all": "(?:all|both)(?: of)?(?: (?:it|this|these|those|them))?|the lot",
+    "recommended": "(?:(?:all|both)(?: of)? )?(?:(?:the|your|these|those) )?recommend(?:ations?|ed (?:one|option)s?)"
+                   "|(?:what|as) you recommend(?:ed)?|as recommended",
+    "it": "(?:it|this|that|these|those|them)(?: all| both)?",
+    # The only condition that counts, and only right after an action on a PR merge, which waits for its checks anyway.
+    "green": "(?:when|once|after|as soon as) (?:(?:(?:it s|its|it is|they re|they are|everything s|everything is) )?(?:all )?green"
+             "|(?:all )?(?:the )?(?:checks|tests|ci) (?:pass|passes|have passed|has passed|(?:are|is) (?:all )?green))",
+}
+# The only steps read this way, with the verbs he may use for each. Any other step, or one with more words, is not.
+EVERYDAY_STEPS = {
+    "merge": "merge land ship",
+    "land": "merge land ship",
+    "ship": "ship",
+    "deploy": "deploy ship",
+    "release": "release ship",
+    "publish": "publish ship",
+    "install": "install",
+    "restart": "restart",
+    "update": "update",
+    "run": "run",
+    "fix": "fix",
+    "apply": "apply fix",
+    "implement": "implement fix",
+    "apply recommendations": "apply fix",
+    "fix recommendations": "apply fix",
+}
+# An ask that mentions one of these keeps the stricter reader, which still takes a plain yes. Wide on purpose.
+SENSITIVE_RE = re.compile(r"[$\u00a3\u20ac]|\b(?:buy|bought|pric|fees?\b|paid|pay|bill|charg|cost|spend|invoice|order(?:ing)?\b|plans?\b|dollar|aud\b|usd\b|dos(?:e|ing|age)|drug|treatment|diagnos|sign (?:in|on|up|off)|log (?:in|on)|sso\b|auth|access|role|key|token|cert|check(?:s|ing)? (?:optional|off)|rule|policy|public|shar(?:e|ing)|expos"
+                          r"|loose|relax|weak|lower|ignor|skip|exempt|waiv|off\b|shut|kill|terminat|wip(?:e|ing)|eras|drop|purg|trash|reset|force|admin|mail)"
+                          r"|purchas|subscri|billing|medic|guideline|prescri|clinic|patient|filter|guard|protect|signin|login|logon|permission|credential|secret|password|approv|bypass|overrid|disabl|deactivat|suspend|delet|remov|permanent|irreversib|destroy|truncat|overwrit|backup|back up|clean ?up")
+MAX_EVERYDAY_WORDS = 20
 UNSURE_RE = re.compile(r"\b(?:not sure|unsure|not certain|maybe|perhaps|no idea|don t know|dont know|don t think|don t understand)\b")
 THUMBS = re.compile("[\U0001F44D\U0001F44C\u2705]")
 FRIENDLY_SIGNS = re.compile("[\U0001F3FB-\U0001F3FF\U0001F64F\U0001F642\U0001F60A\U0001F389\u2018\u2019\u201c\u201d\u2010-\u2015\u2022\u00b7]")
+FRIENDLY_YES = re.compile("[\U0001F44D\U0001F44C\u2705\U0001F64F\U0001F642\U0001F60A\U0001F389\U0001F3FB-\U0001F3FF\uFE0F]")
 SAD_RE = re.compile(r"~~|(?<!\w)[:;]'?-?[(\[/|]")
 QUOTE_RE = re.compile(
     r"^\s*(?:>|\"|\u201c|'|\u2018)"
@@ -718,6 +758,57 @@ def _same_action(stored: dict, pending: Pending) -> bool:
     return stored["scope"]["targets"] == [pending.target] and stored.get("question") == pending.question
 
 
+def _plain_question(pending: Pending, verbs: list[str], real_pr: bool) -> bool:
+    """The whole question is "Merge PR 12?", at most with "I recommend merging it." after it. Only then is it certain what "your
+    recommendation" or "when green" is about."""
+    target, refs = pending.target.strip(), _pr_refs(pending.target)[0]
+    names = [re.escape(target.lower())] if real_pr or re.fullmatch(r"[\w./#-]+", target, re.A) else []
+    if real_pr and len(refs) == 1:
+        _, repo, n = refs[0]
+        names += [rf"(?:{re.escape(repo)} )?(?:pr )?#?{n}" if repo else rf"(?:pr )?#?{n}", "(?:the|this) pr"] + ([re.escape(f"{repo}#{n}")] if repo else [])
+    if "fix" in verbs:
+        names.append(r"(?:all )?(?:the |these |my )?(?:recommendations|findings|issues|fixes)")
+    thing = "|".join(names + ["it", "this"])
+    doing = "|".join(re.sub("e$", "", v) + "[pn]?ing" for v in verbs)
+    asked = re.sub(r"[ \n]+", " ", pending.question.lower()).strip(" ")
+    return bool(re.fullmatch(rf"(?:(?:shall|should|can) i |ok to )?(?:{'|'.join(verbs)}) (?:{thing})(?: now)?\?"
+                             rf"(?: (?:i recommend (?:it|yes|(?:{doing}) (?:{thing}))|recommended: yes)\.?)?", asked))
+
+
+def _everyday_yes(text: str, pending: Pending) -> bool:
+    """A yes in everyday words to an ordinary ask: every word belongs to an EVERYDAY piece, a verb of its step, or its one PR.
+    The caller has checked that it answers this ask in its own chat."""
+    whole_ask = f"{pending.target} {pending.step} {pending.target} {pending.question}"
+    verbs = EVERYDAY_STEPS.get(" ".join(w for w in ar._norm(pending.step).split() if w not in PR_WORDS), "").split()
+    if (not verbs or len(text) > MAX_REPLY or "@" in text or hard_line_of(pending) or _short_rules(pending)
+            or SENSITIVE_RE.search(f"{whole_ask} {ar._norm(whole_ask)}".lower())
+            or any(ord(c) > 127 and c.isalpha() for c in whole_ask)):   # look-alike letters could hide a word
+        return False
+    e = EVERYDAY
+    refs, rest, unclear = _pr_refs(pending.target)
+    real_pr = bool(refs) and not unclear and set(ar._norm(rest).split()) <= {"prref"}
+    thing = f"(?:{e['recommended']}|{e['all']}|{e['it']})"
+    # "Merge all of them" says more than an ask about one thing, so beside such a verb "all" stands only in "merge them all".
+    ours = thing if "fix" in verbs else f"(?:{e['recommended']}|{e['it']})"
+    clauses = [f"(?:go ahead|proceed)(?: with {thing})?", f"go (?:with|for) {thing}", f"do {thing}",
+               f"(?:{'|'.join(verbs)})(?: (?:{ours}|@))?"]
+    when = f"(?:(?: (?:{e['polite']}))*(?: (?:and )?{e['green']})+)?" if real_pr and "land" in verbs else ""
+    begin = f"(?:{e['assent']})(?:(?: (?:{e['polite']}))* (?:to )?(?:{e['recommended']}|{e['all']}))?|(?:{'|'.join(clauses)}){when}"
+    whole = re.compile(f"(?:(?:{e['polite']}) )*(?:{begin})"
+                       f"(?: (?:and (?:then )?)?(?:{begin}|(?:carry on|continue)(?: with {thing})?)| (?:{e['polite']}))*")
+    said = FRIENDLY_YES.sub(" ", text).replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", "-")
+    if real_pr and len(refs) == 1:   # the only thing he may name: "PR 12", "#12" or "the PR"
+        said = re.sub(rf"(?<![\w/#.-])(?:(?:PR )?#{refs[0][2]}|PR {refs[0][2]}|(?:the|this) PR)(?![\w/#-]|\.\w)", "@", said, flags=re.I | re.A)
+    if not re.fullmatch(r"[A-Za-z@\s,.!'-]+", said, re.A):   # a digit, "?", a quote mark or any other sign is not plain wording
+        return False
+    line = " ".join(re.sub(r"[^a-z@]+", " ", said.lower()).split())
+    if len(line.split()) > MAX_EVERYDAY_WORDS or not whole.fullmatch(line):
+        return False
+    if "both" in line.split() and (len(refs) or len([x for x in re.split(r"[,;&+|\n]|\band\b", rest) if x.strip()])) != 2:
+        return False
+    return not ("recommend" in line or re.search(e["green"], line)) or _plain_question(pending, verbs, real_pr)
+
+
 def hard_line_words(pending: Pending) -> str:
     """The words that approve a hard line, to show him in the ask. Empty when the ask names no real action."""
     if pending.step == "send-email":
@@ -812,6 +903,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         return "hard_line"
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
+    if not kind and linked and not ev.is_tap and _everyday_yes(ev.text, pending):
+        kind = "yes"
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")

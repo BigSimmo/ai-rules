@@ -627,6 +627,41 @@ class Phase2(unittest.TestCase):
                 got = "no"
             self.assertEqual(got, "no" if "ai-rules" in c.get("stricter", ()) else c["expect"], c)
 
+    def everyday(self, reply, ask, **kw):
+        event = {k: kw.pop(k) for k in list(kw) if k in ("reply_to", "channel", "chat_id", "is_tap", "host_verified_owner", "source_url")}
+        event.setdefault("reply_to", "req1")
+        try:
+            return ca.check_event(ev(text=reply, **event), pend(**ask), allowlist=ALLOW, now=NOW, **kw)
+        except ca.Declined:
+            return "no"
+
+    def test_a_yes_in_everyday_words_counts_and_anything_unclear_does_not(self):
+        with open(os.path.join(os.path.dirname(__file__), "fixtures", "everyday_yes_cases.json"), encoding="utf-8") as fh:
+            table = json.load(fh)
+        for c in table["cases"]:
+            with self.subTest(**c):
+                self.assertEqual(self.everyday(c["reply"], table["asks"][c["ask"]]), {"yes": "low", "no": "no"}[c["expect"]])
+
+    def test_everyday_words_count_only_as_typed_words_in_the_chat_of_the_ask(self):
+        ask = dict(target="BigSimmo/demo-app#12", step="merge", question="Merge PR 12?")
+        said = "yes to all recommendations"
+        host = dict(channel="claude-chat", chat_id="c1", host_verified_owner=True, reply_to="",
+                    source_url="https://claude.ai/chat/0123456789abcdef0123")
+        here = dict(ask, channel="claude-chat", chat_id="c1")
+        self.assertEqual(self.everyday(said, here, **host), "low")
+        self.assertEqual(self.everyday(said, here, **host, pending_count=2), "no")
+        self.assertEqual(self.everyday(said, ask, **host), "no")   # another chat: he must name the step and the whole target
+        self.assertEqual(self.everyday("yes merge BigSimmo/demo-app#12 when green", ask, **host), "no")
+        self.assertEqual(self.everyday(said, ask, reply_to=""), "no")   # Telegram, not a reply to the ask
+        self.assertEqual(self.everyday(said, ask, is_tap=True), "no")
+        for protected in ca.PROTECTED:
+            self.assertEqual(self.everyday(said, dict(ask, protected=protected)), "no")
+
+    def test_the_record_keeps_his_exact_words_with_their_condition(self):
+        rec = self.take(ev(text="yes merge it when green", reply_to="req1"),
+                        pend(target="BigSimmo/demo-app#12", step="merge", question="Merge PR 12?"))
+        self.assertEqual(rec["words"], "yes merge it when green")
+
     def wording(self):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "approval_wording_cases.json"), encoding="utf-8") as fh:
             table = json.load(fh)

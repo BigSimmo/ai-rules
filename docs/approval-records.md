@@ -82,6 +82,10 @@ not edited, in his private chat; it was sent after the request, and answers it i
 nothing in it is a negation ("don't", "not", "other than", "only"), and every word is a yes, a politeness, or the ask's step or target, never
 the ask's free text, which the agent wrote ("yes please", "go ahead", "yes, restart it", "I give explicit permission to merge PR 12",
 "you have my explicit permission"). So any other word, a condition, a question or a quote is not an approval and he is asked again.
+In the chat where an ordinary ask was made, everyday wording also counts, such as "yes merge it when green" or "yes to all recommendations"
+(Josh, 31 Dec 2026, 21:41 AWST): every word must still fit a fixed list, only a fixed set of steps is read this way, and "when green" or "once checks pass" is the only condition accepted, on a PR merge only.
+A condition or "your recommendation" counts only when the whole question is plain, such as "Merge PR 12? I recommend merging it."
+Asks that mention a hard line, money, sign-in, approvals, removing something, the emergency stop or the patient filter, and replies in another chat, keep the stricter wording; the shared cases are in `fixtures/everyday_yes_cases.json`.
 Relayed wording such as "Josh said: approve PR 12" still fails. Naming only part of the ask ("yes, just PR 13" for two),
 or its opposite ("yes, turn it on" for turn-off), is asked again too. The word lists are in `fixtures/approval_wording_cases.json`; each reader's
 tests compare its own copy with them. A thumbs-up counts only as a direct reply to an ordinary ask. On Telegram a yes must reply to the
