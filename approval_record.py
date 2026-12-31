@@ -77,9 +77,15 @@ _ORDINARY_NOUN = (r"(?:downloads?|downloading|uploads?|uploading|syncs?|syncing|
 _ORDINARY_THING = rf"(?:(?:{_ORDINARY_WORD}|{_ORDINARY_NOUN}) ){{0,5}}{_ORDINARY_NOUN}(?: (?:job|toggle|button|setting|option))?"
 ORDINARY_THING_RE = re.compile(rf"^{_ORDINARY_THING}$")
 ORDINARY_RESUME_RE = re.compile(
-    rf"\b(?:(?:resum(?:e|es|ed|ing)|re ?enabl(?:e|es|ed|ing)|unfreez(?:e|es|ing)|reactivat(?:e|es|ed|ing)) {_ORDINARY_THING}"
-    rf"|turn {_ORDINARY_THING} back on|(?:clear|lift|end|remove|release|cancel|drop) (?:the |that |this )?pause (?:on|for|of) {_ORDINARY_THING})"
-    r"(?= (?:now|please|again|tonight|today|tomorrow|from|for|on|in|at|to|option)\b|$)")
+    rf"(?:(?:resum(?:e|es|ed|ing)|re ?enabl(?:e|es|ed|ing)|unfreez(?:e|es|ing)|reactivat(?:e|es|ed|ing)) {_ORDINARY_THING}"
+    rf"|turn {_ORDINARY_THING} back on|(?:clear|lift|end|remove|release|cancel|drop) (?:the |that |this )?pause (?:on|for|of) {_ORDINARY_THING})")
+# Only these small words may stand around it. Anything else ("tonight; alpha next", "back on for alpha") could name an agent.
+_LEAD_WORD = (r"(?:yes|yep|yeah|ok|okay|sure|please|just|you|can|could|may|i|we|approve|approved|confirm|confirmed|go|ahead|to|let|us|now"
+              r"|question|merge|install|deploy|rebuild|publish|the|this|that|which|my|change|fix|pull|request)")
+_TAIL_WORD = r"(?:now|please|again|tonight|today|tomorrow)"
+SMALL_WORDS_RE = re.compile(rf"(?:(?:{_LEAD_WORD}|{_TAIL_WORD})(?: |$))*")
+ORDINARY_TEXT_RE = re.compile(
+    rf"(?:{_LEAD_WORD} )*{ORDINARY_RESUME_RE.pattern}(?: {_TAIL_WORD})*(?: option (?:yes|yep|ok|okay|approve|approved|confirm|confirmed))?")
 # Any of these words anywhere switches the ordinary reading off: it could be an agent, a stop, or a second thing to resume.
 NOT_ORDINARY_RE = re.compile(
     r"\b(?:and|plus|also|too|then|with|along|or|well|but|agents?|bots?|fleet|workers?|runners?|every\w*|all|them|both|others?|teams?"
@@ -105,7 +111,8 @@ def _ordinary_resume(texts: list, idents: list, raw: list) -> bool:
     """True only when every "resume"-type wording plainly concerns an ordinary thing such as a download."""
     if any(NOT_ORDINARY_RE.search(t) for t in (*texts, *idents)) or any(_AGENT_FUSED_RE.search(i.replace(" ", "")) for i in idents):
         return False
-    if any(RESUME_RE.search(ORDINARY_RESUME_RE.sub(" ", t)) for t in texts):
+    # Every text must be such a sentence from end to end, or a plain yes in small words.
+    if not all(ORDINARY_TEXT_RE.fullmatch(t) or SMALL_WORDS_RE.fullmatch(t) for t in texts):
         return False
     # Whatever the words say, every identifier must itself be ordinary: the target is what would really be resumed. A merge,
     # install or build of a named pull request that only mentions such a thing ("the change that re-enables the toggle")
