@@ -33,7 +33,13 @@ import { buildRecord, emitAudit } from './admin-audit.mjs';
 import { loadOwnerPublicKeys, v2Time, verifyOwnerApprovalV2 } from './owner-record.mjs';
 export { flushAudit } from './admin-audit.mjs';
 
-export const APPROVAL_TTL_MS = 15 * 60_000;
+export const APPROVAL_TTL_MS = 15 * 60_000; // automatic checks and other agents' approvals
+// Josh, 31 Dec 2026 21:41 AWST: "My yes to a PC admin command lasts 24 hours instead of 15 minutes, for the exact command I
+// was shown, without disk and boot commands." His signed records carry their own expiry (24 hours at most, owner-record.mjs).
+export const JOSH_TTL_MS = 24 * 60 * 60_000;
+// An approval on a signed record is a short lease, counted from when the yes was last seen standing on the hub. The helper
+// repeats it while the yes stands, so one Josh takes back, or a helper that stops, lapses within this time.
+export const RECORD_LEASE_MS = 15_000;
 // Short enough that Josh always sees the whole command in one message. Since 19 Dec 2026 it applies only to commands
 // Josh is asked about (approve-in-chat); auto-approved commands have no length limit.
 export const MAX_COMMAND_CHARS = 1500;
@@ -258,7 +264,10 @@ export function unsignedQuoteProblem(command) {
 export const RECORD_STEP = 'admin-run';
 export function adminApprovalRequest(req, requestSha256) {
   const hash = String(requestSha256 ?? '');
-  return { target: `admin-request:${req.id}:${hash}`, step: RECORD_STEP, question: `Run admin request ${req.id} (hash ${hash.slice(0, 12)})?`,
+  // The phrase is in the signed step too: the notary takes only words the step names, and the scope then binds them.
+  const phrase = approvalPhrase(req.command);
+  const step = phrase ? `${RECORD_STEP}:${phrase.slice(5).toLowerCase().replace(/ /g, '-')}` : RECORD_STEP;
+  return { target: `admin-request:${req.id}:${hash}`, step, question: `Run admin request ${req.id} (hash ${hash.slice(0, 12)})?`,
     ...(irreversibleReason(req.command) ? { hard_line: IRREVERSIBLE_HARD_LINE } : {}) };
 }
 // Owner public keys: a file named by OWNER_APPROVAL_PUBKEYS_PATH ({key_id: base64 raw public key}), never the repo.
@@ -276,12 +285,20 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   if (!record || typeof record !== 'object' || Array.isArray(record)) return 'owner approval record is missing or not an object';
   const request = adminApprovalRequest(req, requestSha256);
   const hold = autoHoldReason(req.command);
+  if (irreversibleReason(req.command)) return NOT_BY_PHONE;
   if (hold && record.kind !== 'typed') return `a command that ${hold} needs Josh's typed words in the record, not a card (hard-line-needs-typed-words)`;
   const keyPath = ownerKeyPath(env);
   if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
   const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
   const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
   if (!r.ok) return `owner approval record refused: ${r.reason}`;
+  // The hash proves which request the record names, not what Josh was shown: the signed question must show this command.
+  if (record.kind === 'typed') {
+    const unseen = shownProblem(record.question, req);
+    if (unseen) return `owner approval record refused: ${unseen}`;
+    const phrase = approvalPhrase(req.command);
+    if (phrase && spoken(record.words) !== spoken(phrase)) return `owner approval record refused: this risky command needs Josh's exact words "${phrase}"`;
+  }
   // Self-approval: a record taken by, or signed under a key named for, the requesting agent is the agent's own.
   const self = selfApprovalProblem(req.by, by, { required: true });
   if (self) return self;
@@ -292,7 +309,40 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   return '';
 }
 
-export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+// '' when the signed question shows exactly this request's command: the broker's own opening line, an optional "Asked by"
+// line, the whole command, then the reply line (which a risky command cannot leave out). Plain ASCII only, so nothing can look like something else.
+export const ASK_INTRO = 'Run this admin command on the PC?';
+// Josh, 31 Dec 2026, on phone approvals: "without disk and boot commands", and "for risky i have to state exactlyw hat i
+// want" / "you tell me the phrase to say". Risky is the hold list. The phrase names every held thing the command touches,
+// is shown in the question, and only that phrase approves it.
+export const NOT_BY_PHONE = 'a disk, partition, boot, encryption or recovery command cannot be approved from a phone or by another agent; Josh runs it himself in an Administrator window';
+const RISKY_WORDS = [
+  ['Microsoft Defender', 'Microsoft Defender'], ['the firewall', 'the firewall'], ['a Windows account', 'Windows accounts'],
+  ['remote access', 'remote access'], ['permissions on a system folder', 'system folder permissions'], ['Tailscale', 'Tailscale'],
+];
+export function approvalPhrase(command) {
+  if (!autoHoldReason(command) || irreversibleReason(command)) return '';
+  const forms = [String(command), plainForm(String(command))]; // quoted or escaped spellings are named too
+  const why = AUTO_HOLD.filter(([re]) => forms.some(x => re.test(x))).map(([, w]) => w);
+  const what = why.map(w => RISKY_WORDS.find(([k]) => w.includes(k))?.[1] ?? 'protected settings');
+  if (!what.length) what.push('protected settings');
+  return `yes, change ${what.join(' and ')} on my PC`;
+}
+// Capitals, extra spaces, the comma and a final full stop do not change what he said; any other difference does.
+const spoken = s => String(s ?? '').toLowerCase().replace(/,/g, ' ').replace(/\s+/g, ' ').trim().replace(/ ?\.$/, '');
+export const replyLine = command => `To approve: swipe left on this message to reply, then type${approvalPhrase(command) ? `: ${approvalPhrase(command)}` : ' yes.'}`;
+export function shownProblem(question, req) {
+  const command = String(req.command);
+  if (command !== command.trim()) return 'the command starts or ends with blank space that a phone does not show; file it again without that';
+  if (!/^[\x20-\x7e\n]+$/.test(command)) return 'the command has characters that can be hidden or look different on a phone';
+  const head = `${ASK_INTRO}\n`, text = String(question ?? '');
+  const body = text.startsWith(head) ? text.slice(head.length).replace(/^Asked by [A-Za-z0-9 _.-]{1,60}\n/, '') : '';
+  if (body !== `${command}\n${replyLine(command)}` && (body !== command || approvalPhrase(command))) return 'the signed question does not show exactly this command and how to approve it';
+  return '';
+}
+
+export const LOOK_AGAIN = 'the yes was last seen too long ago; look it up again';
+export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), seenAt = now } = {}) {
   const file = readRequestFile(id, env);
   if (!file) return { ok: false, reason: `no request ${id}` };
   const { req } = file;
@@ -307,7 +357,8 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   if (!check.ok) return { ok: false, reason: check.reason };
   const problem = recordProblem(record, req, file.requestSha256, by, { env, now });
   if (problem) { log(d, { event: 'approve_refused', id: req.id, reason: 'record', detail: problem.slice(0, 120) }); return { ok: false, reason: problem }; }
-  const expires = Math.min(now + Math.min(ttlMs, APPROVAL_TTL_MS), v2Time(record.expires_at, 'expires_at'));
+  if (!Number.isFinite(seenAt) || seenAt > now || seenAt + RECORD_LEASE_MS <= now) return { ok: false, reason: LOOK_AGAIN };
+  const expires = Math.min(seenAt + RECORD_LEASE_MS, v2Time(record.expires_at, 'expires_at'));
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'record', record,
     by: String(by).slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
@@ -315,7 +366,7 @@ export function approveByRecord(id, { requestSha256 = '', record = null, by = ''
   return { ok: true, request: req, expires };
 }
 
-export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = JOSH_TTL_MS } = {}) {
   const words = String(quote).trim();
   const place = String(where).trim();
   if (words.length < 2) return { ok: false, reason: "give Josh's exact words of approval with --quote" };
@@ -335,7 +386,7 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   const unsigned = unsignedQuoteProblem(req.command);
   if (unsigned) { log(d, { event: 'approve_refused', id: req.id, reason: 'unsigned-quote-non-routine' }); return { ok: false, reason: unsigned }; }
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
-  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const expires = now + Math.min(ttlMs, JOSH_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
     by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
@@ -346,7 +397,7 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
 // Josh, 19 Dec 2026 17:51 AWST (plan Q25, "yes, automatic checker", JOSA-953 a): routine admin commands pass the automatic
 // rule checker above with no wait and no second agent. A risky (held) command, one that changes security settings,
 // accounts or remote access, waits for a DIFFERENT agent to approve it here (or for Josh's signed typed words via approve-by-record).
-// Josh, 22 Dec 2026: a disk, boot or restore-point command is never approved here; only his own typed words count.
+// Josh, 22 Dec 2026: a disk, boot or restore-point command is never approved here, nor from a phone since 31 Dec 2026: he runs it himself.
 // No agent ever approves its own request, and an agent approval is never accepted for a routine command.
 export function approveByAgent(id, { requestSha256 = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const place = String(where).trim();
@@ -533,31 +584,34 @@ function holdReason(command) {
   return hit ? hit[1] : irreversibleReason(s);
 }
 // <<< shared hold rules
+// Josh, 31 Dec 2026: "I approve the PC admin helper also holding protected commands when they're written in quotes." The same
+// rules, read again with quotes and escape marks taken out, so "netsh" advfirewall or tail`scale down is held like the plain form.
 export function autoHoldReason(command) {
-  return holdReason(command);
+  const s = String(command ?? '');
+  return holdReason(s) || (PLAIN_TEXT_RE.test(s) ? '' : holdReason(plainForm(s)));
+}
+// PowerShell also takes curly quotes as quotes, and runs & ("netsh") as & netsh.
+function plainForm(s) {
+  return unquoted(s.replace(/[\u201c-\u201e]/g, '"').replace(/[\u2018-\u201b]/g, "'").replace(/([&.]\s*)\(\s*([^()\n]*?)\s*\)/g, '$1$2'));
 }
 function ownerWordsProblem(command) {
   const why = irreversibleReason(command);
-  return why ? `a command that ${why} needs Josh's own typed words in a signed record (admin.mjs approve-by-record); another agent, a card or a chat quote cannot approve it` : '';
+  return why ? `a command that ${why} is not run here: ${NOT_BY_PHONE}` : '';
 }
 // The ask to send Josh, ready to copy. The notary reads the ref only as the last line, on its own. For a hard line his
 // reply must share two words with the ask, so the ask says in plain words what it is about.
 export function approvalAsk(req, requestSha256) {
   const q = adminApprovalRequest(req, requestSha256);
-  const intro = q.hard_line ? 'Wipe or change a disk, or boot, encryption or recovery settings, on the PC?' : 'Run this admin command on the PC?';
   const ref = `Approval ref: target=${q.target} step=${q.step}${q.hard_line ? ` hard=${q.hard_line}` : ''}`;
-  return { ref, ask: `${intro}\n${req.command}\n${ref}` };
+  return { ref, ask: `${ASK_INTRO}\n${req.command}\n${replyLine(req.command)}\n${ref}` };
 }
 // How a held command can be approved, for `request` and `status`. An unsigned chat quote never approves one, so neither
 // text points to approve-in-chat.
 export function heldApprovalRoute(req, requestSha256, { auto = true } = {}) {
+  if (irreversibleReason(req.command)) return `${NOT_BY_PHONE}.`;
   const { ask } = approvalAsk(req, requestSha256);
-  const hard = irreversibleReason(req.command);
-  const record = `With the signed record: node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json>`;
+  const record = `With the signed record: node scripts/admin-broker/admin.mjs approve-by-record ${req.id} --sha256 ${requestSha256} --by <agent, not the requester> --record <path|json> (lasts 15 seconds: repeat it while his yes stands, or have Hermes Local run scripts/admin-broker/phone_admin.py ${req.id}, which asks him and does this)`;
   const send = `Send him this, with nothing after the last line:\n\n${ask}\n\n`;
-  if (hard) {
-    return `Only Josh's own typed words can approve this one; another agent, a card or a chat quote cannot. ${send}He replies to that message with yes and at least two words from it, for example "yes, wipe the disk" or "yes, change boot settings"; a bare yes is declined. ${record}\nIf signed records are not switched on for this PC, Josh runs the command himself in an Administrator window.`;
-  }
   const signed = `a signed record of Josh's typed words can. ${send}${record}`;
   return auto ? `A different agent (not the one that filed it) can approve it: node scripts/admin-broker/admin.mjs approve-by-agent ${req.id} --sha256 ${requestSha256} --by <agent> --where "<Paperclip task or comment>". Or ${signed}`
     : `Auto mode is off, so only ${signed}`;
@@ -601,7 +655,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
   // Fail closed: every approval must name the request file's hash as approved, and the file must still hash to it.
   if (typeof approval.request_sha256 !== 'string' || !HEX64_RE.test(approval.request_sha256)) return 'approval is not bound to a request sha256';
   if (approval.request_sha256 !== requestSha256) return 'request file changed after approval (sha256 does not match)';
-  // Whatever kind of approval is on file, an irreversible command runs only on a signed record (re-verified below).
+  // Whatever kind of approval is on file, an irreversible command is refused (a signed record is refused below).
   if (approval.kind !== 'record') {
     const owner = ownerWordsProblem(req.command);
     if (owner) return owner;
@@ -618,13 +672,13 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
     const unsigned = unsignedQuoteProblem(req.command);
     if (unsigned) return unsigned;
-    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    if (approval.expires > now + JOSH_TTL_MS) return 'approval lasts too long';
     return '';
   }
   if (approval.kind === 'record') {
     // Re-verified from the stored signed record at run time (signature, expiry, scope, owner-only, self-approval).
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
-    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    if (approval.expires > now + RECORD_LEASE_MS) return 'approval lasts too long';
     return recordProblem(approval.record, req, requestSha256, approval.by, { env, now });
   }
   if (approval.kind === 'agent') {
@@ -647,12 +701,12 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
 }
 
 // Runs in the elevated scheduled task. exec(command) -> { code, stdout, stderr }.
-export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
+export function runApproved({ key, exec, env = process.env, now = null, clock = now === null ? Date.now : () => now, hardstopOpts } = {}) {
   const d = dirs(env);
   const out = [];
   const auto = autoApproveEnabled(env);
   if (!key && !chatApprovalsEnabled(env) && !auto) { log(d, { event: 'broker_no_key' }); return out; }
-  if (auto) autoApprovePending(d, env, now, hardstopOpts);
+  if (auto) autoApprovePending(d, env, clock(), hardstopOpts);
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
@@ -667,7 +721,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     // Re-read and re-hash the request now; the command that runs below comes from these same bytes.
     const file = readRequestFile(id, env);
     const req = file?.req ?? null;
-    const bad = verify(approval, req, file?.requestSha256 ?? '', key, now, env);
+    const bad = verify(approval, req, file?.requestSha256 ?? '', key, clock(), env);
     if (bad) {
       log(d, { event: 'refuse', id, reason: bad, approved_sha256: approval?.request_sha256 ?? null, request_sha256: file?.requestSha256 ?? null });
       out.push({ id, ran: false, reason: bad }); continue;
@@ -676,6 +730,10 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     // Single use: claim the id before running; a second broker run cannot claim it again.
     try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
     const recheck = checkCommand(req.command, { hardstopOpts });
+    // The whole approval is checked again at the last moment (the lease and Josh's signed expiry), so a pause since the
+    // check above cannot outlive either.
+    const late = recheck.ok ? verify(approval, req, file.requestSha256, key, clock(), env) : '';
+    if (late) Object.assign(recheck, { ok: false, reason: `approval no longer valid at launch: ${late}` });
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
@@ -684,16 +742,21 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
       continue;
     }
     let r;
-    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e) }; }
-    const result = { id, ran: true, code: r.code, stdout: String(r.stdout ?? '').slice(0, 20_000),
-      stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
+    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e), outcome: 'unknown' }; }
+    // launched false: Windows never started it. outcome unknown: it started, but the broker did not see it finish.
+    const ran = r.launched !== false;
+    const result = { id, ran, code: r.code, ...(ran ? {} : { reason: 'the command could not be launched' }), ...(ran && r.outcome ? { outcome: r.outcome } : {}),
+      stdout: String(r.stdout ?? '').slice(0, 20_000), stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
-    log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
-    audit(d, env, req, approval, r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
+    log(d, { event: ran ? 'run' : 'launch_failed', id, code: r.code, ...(ran && r.outcome ? { outcome: r.outcome } : {}), sha256: req.sha256 });
+    audit(d, env, req, approval, !ran ? 'refused' : r.outcome === 'unknown' ? 'ran:unknown' : r.code === 0 ? 'ran:ok' : `ran:exit-${r.code}`);
     out.push(result);
   }
   return out;
 }
+
+/** What the elevated run prints for each command; an outcome nobody saw keeps its marker. */
+export const runSummary = results => results.map(r => ({ id: r.id, ran: r.ran, code: r.code, reason: r.reason, outcome: r.outcome }));
 
 export function readResult(id, env = process.env) {
   if (!ID_RE.test(String(id))) return null;
@@ -706,13 +769,18 @@ export function requestState(id, env = process.env) {
   const { req } = file;
   const d = dirs(env);
   const result = readResult(id, env);
-  if (result) return { state: result.ran ? 'ran' : 'refused', result };
+  if (result) return { state: !result.ran ? 'refused' : result.outcome === 'unknown' ? 'outcome unknown: it started, but the broker did not see it finish; check what it did before filing it again' : 'ran', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
-  if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
+  if (existsSync(path.join(d.used, id))) return { state: 'claimed: the broker has taken it and it may be running; no result yet' };
+  // An approval that has lapsed approves nothing, so the request reads as waiting again.
+  let live = false;
+  try { live = JSON.parse(readFileSync(path.join(d.approvals, `${id}.json`), 'utf8')).expires >= Date.now(); } catch {}
+  if (live) return { state: 'approved, runs within a minute while Josh is logged on' };
   const auto = autoApproveEnabled(env);
   const hold = autoHoldReason(req.command);
   // The ref is also its own field, so it can be copied without the text around it.
-  if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}`, approval_ref: approvalAsk(req, file.requestSha256).ref };
+  if (irreversibleReason(req.command)) return { state: `held: ${NOT_BY_PHONE}` };
+  if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}`, approval_ref: approvalAsk(req, file.requestSha256).ref, approval_question: approvalAsk(req, file.requestSha256).ask };
   if (auto) return { state: 'auto mode: runs within a minute while Josh is logged on' };
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }
