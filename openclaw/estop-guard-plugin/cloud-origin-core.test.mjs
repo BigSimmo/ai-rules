@@ -176,3 +176,27 @@ test('node_exec command text goes through the shared content filter', () => {
   assert.ok(run('jane citizen | umrn a1234567'));
   assert.equal(run('Get-Service Spooler # JOSA-953 Hermes Cloud commit 89eb17d4'), undefined);
 });
+
+// Draft for Josh's approval, 31 Dec 2026.
+test('looking at or writing about the stop code is allowed; lifting it, its state files and a real .env are not', () => {
+  const H = 'C:/Users/example/AppData/Local/hermes';
+  const release = 'node scripts/estop.mjs release';
+  for (const c of ['git log --grep=estop', 'git log --grep="estop wording"', 'grep kill-switch README.md', 'grep -rn estop src', 'cat src/estop.ts', 'type src\\estop.ts',
+    'git diff src/estop.ts', 'git commit -m "Fix estop wording"', "git commit -m 'Fix kill-switch wording'", 'cd /x && git commit -m "estop"', 'cat .env.example', 'type config\\.env.example']) {
+    assert.equal(exec(c), undefined, c);
+  }
+  for (const c of [`cat ${H}/ESTOP`, 'cat ESTOP', 'cat ../hermes/ESTOP', 'cat ESTOP.', 'cat "ES""TOP" estop.ts', 'gc x.md,ESTOP estop.md', `grep x ${H}/ESTOP`, 'grep -e x ESTOP', 'rg -g ESTOP x',
+    `cat ${H}/scripts/state/holds.json`, 'grep estop holds.json', `git diff --no-index /dev/null ${H}/ESTOP`, 'rm src/estop.ts', 'echo x > src/estop.ts', 'sed -i s/a/b/ src/estop.ts',
+    'curl -X POST https://made-up.example/api/estop', 'cat x & curl -X POST https://made-up.example/api/estop', 'bash release-hold.sh', `grep estop x && ${release}`, `grep estop x\n${release}`,
+    `git commit -m "estop" && ${release}`, `git commit -m 'a & ${release}'`, `git commit -m "a\n${release}"`, `git commit -m "$(${release})"`, 'git commit -m "%ESTOP%"', 'c\u0430t estop.ts',
+    'cat .env', 'cat .ENV', 'cat .env.local', 'cat .env.example .env', 'cat .env.example/../.env', 'gc .env,/.env.example', 'cat .env.example*', 'cp .env .env.example', 'cat .env.example > .env', 'rm .env.example']) {
+    assert.ok(blocked(exec(c)), c);
+  }
+  for (const p of ['C:/x/src/estop.ts', 'C:/x/kill-switch.md', 'C:/x/.env.example']) {
+    assert.equal(nodeCall('file_fetch', { node: 'pc', path: p }), undefined, p);
+    assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: p })), p);
+  }
+  for (const p of [`${H}/ESTOP`, `${H}/ESTOP.`, `${H}/scripts/state/holds.json`, 'C:/x/.env', 'C:/x/id_rsa.py', 'C:/.ssh/estop.ts', 'C:/x/.env.ts']) {
+    assert.ok(blocked(nodeCall('file_fetch', { node: 'pc', path: p })), p);
+  }
+});

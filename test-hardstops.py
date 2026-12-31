@@ -822,5 +822,21 @@ class FullAutonomyTests(unittest.TestCase):
             self.assertEqual(ev({"action": "guard_edit"}, env=strict_env)["code"], "SENSITIVE_ACTION_APPROVAL_REQUIRED")
 
 
+class EstopLookOnlyTests(unittest.TestCase):
+    """Draft for Josh's approval, 31 Dec 2026. Same lists as test-hardstops.mjs."""
+
+    LOOK = ['cd /tmp/x && git status', 'cd "C:/Dev/My App" && git log', 'ls | sort', 'ls | sort -rn', 'ls | sort -k 2', 'gh pr view 12 --json state --jq .state', 'gh pr view 1; gh issue list']
+    CHANGE = ['git fetch', 'cd x && git fetch', 'cd x && rm y', 'cd x\nrm y', 'cd x && git push', 'cd x && node scripts/estop.mjs release', 'ls | sort -o f', 'ls | sort -uo f', 'ls | sort --output=f', 'ls | sort /O f', 'ls | sort --compress-program=sh', 'sort f', 'gh pr merge 12', 'gh pr checkout 1', 'gh pr comment 1 -b x', 'gh pr view --web', 'gh pr view 1 --jq env.GH_TOKEN', 'gh pr view $(rm x)', 'gh pr view 1 > f', 'GH_PAGER=sh gh pr view 1', 'gh pr view 1 && gh pr merge 1', 'gh api /x', 'gh auth token', '\u0441d x', './gh pr view 1']
+    LOOK_TOOLS = ['mcp__Josh_Mail_MCP__mail_search', 'mcp__Paperclip__paperclip_search_tasks', 'mcp__Todoist__find-tasks', 'mcp__Supermemory__search_memory', 'mcp__memory__memory_read']
+    CHANGE_TOOLS = ['mcp__Josh_Mail_MCP__mail_draft', 'mcp__Josh_Mail_MCP__mail_mark_read', 'mcp__made_up__mail_search', 'mcp__josh_mail__mail_search2', 'mcp__JOSH_MAIL__mail_search', 'mcp__Todoist__complete-tasks', 'mcp__Paperclip__paperclip_update_task', 'mcp__Supermemory__forget_memory', 'mcp__memory__memory_write']
+
+    def test_look_only_calls(self):
+        for want, commands, tools in ((True, self.LOOK, self.LOOK_TOOLS), (False, self.CHANGE, self.CHANGE_TOOLS)):
+            for command in commands:
+                self.assertIs(hardstops.estop_read_only_call("Bash", command), want, command)
+            for tool in tools:
+                self.assertIs(hardstops.estop_read_only_call(tool, ""), want, tool)
+
+
 if __name__ == "__main__":
     unittest.main()

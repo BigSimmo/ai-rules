@@ -1224,11 +1224,20 @@ const ESTOP_RO_MCP_RE = /^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_
 const ESTOP_RO_MCP_UNSAFE_RE = /(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)/i;
 const ESTOP_RO_PROGRAMS = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'pwd', 'wc', 'stat', 'grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'get-content', 'gc', 'type', 'test-path', 'get-item', 'gi', 'tree', 'du', 'which', 'where', 'whoami', 'get-date', 'get-location', 'hostname', 'uname']);
 const ESTOP_RO_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'blame', 'describe', 'shortlog']);
+// Look-only searches of mail, tasks and memory, by exact tool name (draft for Josh's approval, 31 Dec 2026). A name not listed stays refused.
+const ESTOP_RO_SEARCH_TOOLS = new Set([
+  'mcp__josh_mail__mail_search', 'mcp__Josh_Mail_MCP__mail_search', 'mcp__claude_ai_Josh_Mail_MCP__mail_search',
+  'mcp__Josh_Personal_MCP__mail_outlook_search', 'mcp__outlook_local__outlook_search', 'mcp__Microsoft_365__outlook_email_search',
+  'mcp__Paperclip__paperclip_search_tasks', 'mcp__Paperclip__paperclip_read_task', 'mcp__Todoist__find-tasks', 'mcp__Todoist__find-tasks-by-date',
+  'mcp__supermemory__search_memory', 'mcp__Supermemory__search_memory', 'mcp__plugin_supermemory_supermemory__search_memory',
+  'mcp__memory__memory_read', 'mcp__memory__memory_search',
+]);
+const ESTOP_RO_GH = new Set(['pr view', 'pr list', 'pr status', 'pr checks', 'pr diff', 'issue view', 'issue list', 'issue status', 'run view', 'run list']);
 export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   const tool = String(toolName ?? '');
   const cmd = typeof command === 'string' ? command : '';
   if (!cmd.trim()) {
-    if (ESTOP_RO_TOOL_RE.test(tool)) return true;
+    if (ESTOP_RO_TOOL_RE.test(tool) || ESTOP_RO_SEARCH_TOOLS.has(tool)) return true;
     return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
   }
   if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
@@ -1244,6 +1253,23 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
     const low = args.map(a => a.toLowerCase());
     if (ESTOP_RO_PROGRAMS.has(program)) {
       if ((program === 'rg' || program === 'grep') && low.some(a => /^--pre\b|^--pre-glob\b/.test(a))) return false;
+      continue;
+    }
+    if (program === 'cd') {
+      // Moving to one folder changes nothing by itself; what follows is judged on its own.
+      if (args.length !== 1 || /^-./.test(args[0])) return false;
+      continue;
+    }
+    if (program === 'sort') {
+      // Order flags only: no file to read or write (-o, --output, Windows /O) and no helper program (--compress-program).
+      if (!args.every((a, i) => /^-[bdfgiMnRrsuVz]+$/.test(a) || /^-k\d+[\d.,bdfgiMnRrV]*$/.test(a) || a === '-k'
+        || (args[i - 1] === '-k' && /^\d+[\d.,bdfgiMnRrV]*$/.test(a)))) return false;
+      continue;
+    }
+    if (program === 'gh') {
+      if (!ESTOP_RO_GH.has(low.slice(0, 2).join(' '))) return false;
+      // No browser (--web, -w) and no jq filter that prints the environment, where the sign-in token can be.
+      if (low.slice(2).some(a => /^--?w|^-[a-z]*w/.test(a) || /\benv\b/.test(a))) return false;
       continue;
     }
     if (program === 'find') {

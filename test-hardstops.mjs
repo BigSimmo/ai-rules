@@ -12,6 +12,7 @@ import {
   checkGodmodeLock,
   computeEstopDigest,
   defaultProdKeyFile,
+  estopReadOnlyCall,
   evaluateHardstops as evaluateHardstopsDefault,
   isSecretPrintCommand,
   signApproval,
@@ -19,7 +20,7 @@ import {
   validateTier1BatchApproval,
   verifyApproval,
 } from './hardstops.mjs';
-import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
+import { computeEstopDigest as computeProtectEstopDigest, estopDecision, estopReadOnlyCall as protectReadOnlyCall } from './protect-ward-flow.mjs';
 
 // JOSA-999 I89: production-window rules deny any caller carrying an agent marker. Running these fixtures from an
 // agent session leaked its own markers in, so scrub them: results must not depend on who runs the suite.
@@ -1006,4 +1007,31 @@ test('Full autonomy (Josh, 19 Dec 2026): prod writes, migrations and guard edits
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Draft for Josh's approval, 31 Dec 2026. test-hardstops.py holds the same lists.
+test('while a stop is on: more look-only calls run, anything that changes something does not', () => {
+  const LOOK = ["cd /tmp/x && git status", "cd \"C:/Dev/My App\" && git log", "ls | sort", "ls | sort -rn", "ls | sort -k 2", "gh pr view 12 --json state --jq .state", "gh pr view 1; gh issue list"];
+  const CHANGE = ["git fetch", "cd x && git fetch", "cd x && rm y", "cd x\nrm y", "cd x && git push", "cd x && node scripts/estop.mjs release", "ls | sort -o f", "ls | sort -uo f", "ls | sort --output=f", "ls | sort /O f", "ls | sort --compress-program=sh", "sort f", "gh pr merge 12", "gh pr checkout 1", "gh pr comment 1 -b x", "gh pr view --web", "gh pr view 1 --jq env.GH_TOKEN", "gh pr view $(rm x)", "gh pr view 1 > f", "GH_PAGER=sh gh pr view 1", "gh pr view 1 && gh pr merge 1", "gh api /x", "gh auth token", "\u0441d x", "./gh pr view 1"];
+  const LOOK_TOOLS = ["mcp__Josh_Mail_MCP__mail_search", "mcp__Paperclip__paperclip_search_tasks", "mcp__Todoist__find-tasks", "mcp__Supermemory__search_memory", "mcp__memory__memory_read"];
+  const CHANGE_TOOLS = ["mcp__Josh_Mail_MCP__mail_draft", "mcp__Josh_Mail_MCP__mail_mark_read", "mcp__made_up__mail_search", "mcp__josh_mail__mail_search2", "mcp__JOSH_MAIL__mail_search", "mcp__Todoist__complete-tasks", "mcp__Paperclip__paperclip_update_task", "mcp__Supermemory__forget_memory", "mcp__memory__memory_write"];
+  for (const look of [estopReadOnlyCall, protectReadOnlyCall]) {
+    for (const command of LOOK) assert.equal(look({ toolName: 'Bash', command }), true, command);
+    for (const command of CHANGE) assert.equal(look({ toolName: 'Bash', command }), false, command);
+    for (const toolName of LOOK_TOOLS) assert.equal(look({ toolName }), true, toolName);
+    for (const toolName of CHANGE_TOOLS) assert.equal(look({ toolName }), false, toolName);
+  }
+});
+
+test('git words about a stop release are not a release; a command that releases one still is', () => {
+  const release = 'node scripts/estop.mjs release ';
+  const refused = (command, shell) => Boolean(estopDecision({ tool_name: 'Bash', tool_input: { command, ...(shell ? { shell } : {}) } },
+    { estopPath: path.join(os.tmpdir(), 'made-up-no-stop', 'ESTOP'), stateDir: path.join(os.tmpdir(), 'made-up-no-stop') }));
+  for (const command of ['git commit -m "Document release-hold"', "git commit -m 'Document release-hold'", 'git -C /x commit --message="release-hold note" a.md',
+    'git commit -m "Title\n\nrelease-hold <noreply@example.test>"', 'git grep release-hold', 'git log -S release-hold']) assert.equal(refused(command), false, command);
+  for (const command of [`git commit -m x && ${release}`, 'git commit -m x; hermes resume', `git commit -m "$(${release} )"`, `git commit -m "\`${release} \`"`,
+    `git commit -m $'a\\' -m ' ; ${release}; echo '`, `git commit -m "a\\" ; ${release} ; "`, `git commit -m x # -m '\n${release}\n#'`, `GIT_EDITOR='${release}' git commit`,
+    `git -c core.editor='${release}' commit`, `git commit -m 'x & ${release}'`, `git commit -m 'a\u2019 ; ${release} ; echo '`, `git grep -O'${release}' x`,
+    'git log --grep=x > C:/Users/example/AppData/Local/hermes/ESTOP', 'git commit -m x release-hold', `bash -c "git commit -m x; ${release}"`]) assert.equal(refused(command), true, command);
+  assert.equal(refused('git commit -m "release-hold"', 'cmd.exe'), true, 'cmd quoting is not read');
 });

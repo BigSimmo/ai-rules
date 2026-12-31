@@ -27,7 +27,7 @@
 //     name). No extra ask, no free pass.
 // hardstops.mjs and patient-filter.mjs here are byte copies of the repo-root files (the test checks them).
 import os from 'node:os';
-import { evaluateHardstops } from './hardstops.mjs';
+import { estopReadOnlyCall, evaluateHardstops } from './hardstops.mjs';
 import { checkObjectPatientData, describeFilterReasons } from './patient-filter.mjs';
 
 export const DEFAULTS = Object.freeze({
@@ -81,6 +81,55 @@ export function targetsNode(params, s = settings()) {
 export function coreInCommand(command) {
   const text = String(command ?? '');
   return CORE_COMMANDS.filter(([, re]) => re.test(text)).map(([name]) => name);
+}
+
+// Reading, searching or writing about the emergency stop's code is not lifting it, and .env.example holds no secrets (draft for Josh's
+// approval, 31 Dec 2026). The stop's own state (the ESTOP file and its .json files) and every real .env stay refused, read or write.
+const STOP_STATE_RE = /(?:stop-all-agents|timed_resume|estop-edge-cache|(?:^|[^\w])holds)[^\s"'\\/]*\.json/i;
+const lastSegment = token => {
+  const { segs, climbed, unclear } = parsePath(token);
+  return climbed || unclear ? '' : segs.at(-1) ?? '';
+};
+const isEnvExample = token => /^[\w.:\\/ -]+$/.test(token) && lastSegment(token) === '.env.example';
+
+/** For a command that can only look: which core classes it still touches. Null when it is not positively look-only. */
+function coreInLook(command) {
+  if (!estopReadOnlyCall({ command }) || /[%^*?~\n]/.test(command)) return null;
+  // A quote inside a word ("ES""TOP") would hide a name from the checks below: only whole quoted words are read.
+  if (/["']/.test(command.replace(/(^|\s|--grep=)(?:"[^"']*"|'[^"']*')(?=[\s;|&]|$)/g, '$1'))) return null;
+  let stop = STOP_STATE_RE.test(command);
+  const kept = [];
+  for (const stmt of command.split(/&&|\|\||[;|&]/)) {
+    const tokens = stmt.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+    const words = tokens.map(t => t.replace(/^(["'])([\s\S]*)\1$/, '$2'));
+    const grep = /^(?:grep|rg)(?:\.exe)?$/i.test(words[0] ?? '');
+    // The word being searched for is not a file. Only flags that take no value may come before it.
+    let pattern = grep ? words.findIndex((w, i) => i > 0 && !w.startsWith('-')) : -1;
+    if (pattern > 0 && !words.slice(1, pattern).every(w => /^-[rRniIwlLcHhsqoFPv]+$/.test(w))) pattern = -1;
+    if (words.some(w => /^--(?:reg|fil)|^-[a-z]*[ef]/i.test(w)) && grep) pattern = -1;
+    words.forEach((word, i) => {
+      if (i === pattern || word.startsWith('--grep=') || words[i - 1] === '--grep') return;
+      if ([word, ...word.split(/[=:,]/)].some(part => /^estop$/i.test(parsePath(part).segs.at(-1) ?? ''))) stop = true;
+      if (/(?:^|[\\/])estop[\\/]/i.test(word)) stop = true;
+    });
+    kept.push(...words.map(w => (isEnvExample(w) ? 'x' : w)));
+  }
+  const rest = kept.join(' ');
+  return CORE_COMMANDS.filter(([name, re]) => (name === 'estop' ? stop : re.test(rest))).map(([name]) => name);
+}
+
+// `git commit` with plain quoted messages: the message is words, so the stop check reads the command without it. Double quotes, or single
+// quotes with nothing a shell could act on, and nothing that expands, so cmd, PowerShell and bash all read the message the same way.
+const COMMIT_WORDS_RE = /^(\s*(?:cd\s+[\w.:\\/-]+\s+&&\s+)?git(?:\s+-C\s+[\w.:\\/-]+)?\s+commit(?:\s+(?:-[asqv]+|--amend|--signoff))*)((?:\s+(?:-[asqv]*m|--message)(?:\s+|=)(?:"[^"\\`$%^!\r\n\u201c-\u201f]*"|'[^'"\\`$%^!;&|<>()\r\n\u2018-\u201b]*'))+)(?=\s|$)/;
+
+/** The core classes of a command that runs on the PC, judged by what it does rather than by the words it holds. */
+function coreInNodeCommand(command) {
+  const hits = coreInCommand(command);
+  if (!hits.some(name => PATH_CLASSES.has(name))) return hits;
+  const look = coreInLook(command);
+  if (look) return look;
+  const wordless = command.replace(COMMIT_WORDS_RE, '$1 -m x');
+  return hits.filter(name => name !== 'estop' || coreInCommand(wordless).includes('estop'));
 }
 
 const refuse = blockReason => ({ block: true, blockReason });
@@ -153,6 +202,16 @@ function cwdValues(v, out = [], depth = 0) {
 }
 
 
+/** The same for a file that is only read: source code named after the stop, and .env.example, are ordinary files. */
+const STOP_SOURCE_RE = /^[\w.-]+\.(?:[cm]?[jt]sx?|py|md)$/i;
+function readPathCore(p) {
+  const hits = pathCore(p);
+  const name = lastSegment(p);
+  if (!hits.length || !(STOP_SOURCE_RE.test(name) || name === '.env.example')) return hits;
+  if (name !== '.env.example' && pathCore(name).includes('secrets')) return hits;
+  return pathCore(`${parsePath(p).path.slice(0, -name.length)}x`);
+}
+
 /** The core classes a path touches (secrets, estop), after Windows path tricks are resolved. */
 export function pathCore(p) {
   const { path: s } = parsePath(p);
@@ -224,7 +283,7 @@ function decideNodeAction(action, params) {
     if (!action.paths.length || action.paths.some(x => typeof x !== 'string' || !x.trim())) {
       return refuse('BLOCKED: the file path on Josh\'s PC could not be read (fail-closed).');
     }
-    const hits = new Set(action.paths.flatMap(x => pathCore(x)));
+    const hits = new Set(action.paths.flatMap(x => (action.op === 'read' ? readPathCore(x) : pathCore(x))));
     if (hits.size) return refuse(`BLOCKED: this touches ${because([...hits])} on Josh's PC (core line).`);
     return action.op === 'write' ? coreContent(params, 'this file transfer') : undefined;
   }
@@ -275,7 +334,7 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
     extra.push(...items.map(String));
   }
   const full = extra.length ? `${base} ${extra.join(' ')}` : base;
-  const hits = coreInCommand(full);
+  const hits = coreInNodeCommand(full);
   if (hits.length) return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
   // The shared content filter also reads the command text (secrets; a name next to a UMRN/MRN), JOSA-953 review.
   const content = coreContent({ command: full }, 'this command');
