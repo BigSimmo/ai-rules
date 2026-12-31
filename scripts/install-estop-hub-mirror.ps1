@@ -18,7 +18,7 @@ if (-not $py) { throw 'pythonw.exe not found' }
 $action = New-ScheduledTaskAction -Execute $py -Argument ('-B "' + $script + '" ' + $StatusUrl) -WorkingDirectory $PSScriptRoot
 $minute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-# The worker's isolated network budget is 15 s and the attempt deadline is 30 s.
+# The worker's isolated network budget is 120 s; a clear is refused after 30 s, a stop never is.
 # 3 min and Normal priority (-Priority 4, #923) prevent starvation/0x41306 kills under load;
 # IgnoreNew and the single-writer lock prevent overlapping runs.
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 3) `

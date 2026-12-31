@@ -1,9 +1,11 @@
 """Offline tests for estop_hub_mirror.py. Made-up answers and temporary folders only; the live hub is never contacted."""
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -356,14 +358,85 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(self.receipt()["cache_sha256"], hashlib.sha256(self.target.read_bytes()).hexdigest())
         self.assertEqual(self.receipt()["outcome"], "success")
 
-    def test_preattempt_fence_failure_never_fetches(self):
+    def assert_stop_only(self, rc_stop, now=LATER):
+        """With a lock or receipt fault in place: a clear is refused and a stop still lands."""
         self.poll(STOPPED)
         before = self.target.read_bytes()
-        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
-        with mock.patch.object(mirror, "write_cache", side_effect=PermissionError("synthetic fence failure")):
-            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 1)
-        fetch.assert_not_called()
+        self.assertNotEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                               utcnow=lambda: now), 0)
         self.assertEqual(self.target.read_bytes(), before)
+        for body in (STOPPED, {"stopped": None, "corrupt": True, "server_time": None}):
+            self.target.unlink()
+            self.assertFalse(self.blocked(now))
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: body,
+                                                utcnow=lambda: now), rc_stop)
+            self.assertTrue(self.blocked(now))
+
+    def test_preattempt_fence_failure_copies_a_stop_but_refuses_a_clear(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        self.target.with_name(self.target.name + ".attempt.json").mkdir()
+        self.assert_stop_only(rc_stop=1)
+
+    def test_one_failed_fence_still_refuses_the_clear(self):
+        self.poll(STOPPED)
+        before = self.target.read_bytes()
+        orig, calls = mirror.write_cache, []
+        def first_fails(target, data, **kwargs):
+            calls.append(target)
+            if len(calls) == 1:
+                raise PermissionError("synthetic fence failure")
+            return orig(target, data, **kwargs)
+        with mock.patch.object(mirror, "write_cache", side_effect=first_fails):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=lambda _: LATER_CLEAR,
+                                                utcnow=lambda: LATER), 1)
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assertEqual(self.receipt()["outcome"], "failed")
+
+    def test_lock_file_fault_copies_a_stop_but_refuses_a_clear(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        self.target.with_name(self.target.name + ".lock").mkdir()
+        self.assert_stop_only(rc_stop=0)
+
+    @unittest.skipIf(os.name == "nt", "flock is POSIX-only")
+    def test_lock_call_fault_is_not_another_run(self):
+        import fcntl
+        with mock.patch.object(fcntl, "flock", side_effect=OSError(errno.ENOLCK, "synthetic")):
+            self.assert_stop_only(rc_stop=0)
+
+    @unittest.skipIf(os.name == "nt", "stands in for the Windows lock call")
+    def test_windows_lock_errors_tell_another_run_from_a_fault(self):
+        for code, wanted in ((errno.EACCES, mirror._AlreadyRunning), (errno.EDEADLK, mirror._AlreadyRunning),
+                             (errno.EIO, OSError)):
+            fake = mock.Mock(LK_NBLCK=1, LK_UNLCK=2)
+            fake.locking.side_effect = OSError(code, "synthetic")
+            fake_os = mock.Mock(wraps=os, name="os")
+            fake_os.name = "nt"
+            with mock.patch.dict(sys.modules, {"msvcrt": fake}), mock.patch.object(mirror, "os", fake_os):
+                with self.assertRaises(wanted):
+                    with mirror._writer_lock(self.target):
+                        self.fail("must not get the lock")
+
+    def test_slow_stop_within_the_task_limit_is_copied(self):
+        def slow_child(seconds):
+            def run(args, **kwargs):
+                if seconds > kwargs["timeout"]:
+                    raise subprocess.TimeoutExpired("synthetic", kwargs["timeout"])
+                return subprocess.CompletedProcess(args, 0, stdout=mirror._status_payload(STOPPED))
+            return run
+        for seconds in (18, 60, 115):
+            with mock.patch.object(mirror.subprocess, "run", side_effect=slow_child(seconds)):
+                self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, utcnow=lambda: NOW), 0)
+            self.assertTrue(self.blocked())
+            self.target.unlink()
+        installer = (HERE / "install-estop-hub-mirror.ps1").read_text(encoding="utf-8")
+        limit = int(re.search(r"-ExecutionTimeLimit \(New-TimeSpan -Minutes (\d+)\)", installer).group(1)) * 60
+        self.assertLessEqual(mirror.FETCH_DEADLINE_S, limit - 45)  # room to write before the scheduler ends the task
+
+    def test_stop_is_fetched_here_when_the_child_cannot_start(self):
+        with mock.patch.object(mirror.subprocess, "run", side_effect=OSError("synthetic")), \
+                mock.patch.object(mirror, "fetch", return_value=STOPPED):
+            self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, utcnow=lambda: NOW), 0)
+        self.assertTrue(self.blocked())
 
     def test_crash_before_final_receipt_holds_newly_committed_clear(self):
         self.poll(STOPPED)
@@ -395,21 +468,15 @@ class MirrorTest(unittest.TestCase):
         sentinel.write_bytes(b"keep")
         lock = self.target.with_name(self.target.name + ".lock")
         lock.symlink_to(sentinel)
-        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
-        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
-        fetch.assert_not_called()
+        self.assert_stop_only(rc_stop=0)
         self.assertEqual(sentinel.read_bytes(), b"keep")
-        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
 
     @unittest.skipIf(os.name == "nt", "FIFOs are POSIX-only")
     def test_writer_lock_rejects_fifo_without_blocking(self):
         self.target.parent.mkdir(parents=True, exist_ok=True)
         lock = self.target.with_name(self.target.name + ".lock")
         os.mkfifo(lock)
-        fetch = mock.Mock(side_effect=AssertionError("must not fetch"))
-        self.assertEqual(mirror.run_attempt("https://hub.invalid", self.target, fetcher=fetch), 2)
-        fetch.assert_not_called()
-        self.assertFalse(self.target.with_name(self.target.name + ".attempt.json").exists())
+        self.assert_stop_only(rc_stop=0)
 
     @unittest.skipIf(os.name == "nt", "links need extra rights on Windows")
     def test_write_cache_ignores_predictable_pid_temp_symlink(self):

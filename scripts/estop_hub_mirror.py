@@ -5,6 +5,7 @@ usage: estop_hub_mirror.py <https address of the hub's public stop status>
 Run once a minute by the scheduled task "Josh ESTOP hub mirror" (scripts/install-estop-hub-mirror.ps1).
 Writes <hermes>/scripts/state/estop-edge-cache.json atomically, which protect-ward-flow.mjs, hardstops.mjs and hardstops.py read.
 The scheduled entrypoint holds an OS writer lock and atomically fences a new attempt before fetching; its separate bounded .attempt.json receipt binds successful cache bytes by SHA-256 (never stop authority).
+If the lock or the first receipt fails for any reason other than another run holding the lock, a stop is still fetched and copied but a clear is refused.
 Network fetches run in a disposable child with an absolute deadline; only three normalized public status fields leave the child.
 
 It never touches the ESTOP file or stop-all-agents.json, so it cannot clear a stop set on this PC. The copied stop is dropped
@@ -17,6 +18,7 @@ No credentials are sent and none are needed.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -27,14 +29,16 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import hardstops  # noqa: E402
 
 TIMEOUT_S = 10  # per socket operation; not an absolute deadline
-FETCH_DEADLINE_S = 15  # DNS, startup, connected slow-drip body and decoding together
+# DNS, startup, slow body and decoding together. A slow stop must still arrive, so this is long; it leaves a minute of the
+# task's 3-minute limit for writing.
+FETCH_DEADLINE_S = 120
 ATTEMPT_DEADLINE_S = 30  # check before committing a clear; a stop is never dropped for being late; scheduler backstop is longer
 MAX_BYTES = 64 * 1024
 MAX_SKEW_MS = 120_000  # same window as the server relay
@@ -100,6 +104,8 @@ def _writer_lock(target: pathlib.Path):
             try:
                 msvcrt.locking(fd.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                    raise  # a fault, not another run
                 raise _AlreadyRunning() from exc
             try:
                 fd.seek(0, os.SEEK_END)
@@ -156,11 +162,15 @@ def bounded_fetch(url: str, *, deadline_s: float = FETCH_DEADLINE_S) -> object:
         console_exe = executable.with_name("python.exe")
         if console_exe.is_file():
             executable = console_exe
-    result = subprocess.run(
-        [str(executable), "-B", str(pathlib.Path(__file__).resolve()), "--fetch-json", url],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        timeout=deadline_s, check=True, **kwargs,
-    )
+    try:
+        result = subprocess.run(
+            [str(executable), "-B", str(pathlib.Path(__file__).resolve()), "--fetch-json", url],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=deadline_s, check=True, **kwargs,
+        )
+    except OSError:
+        # The child could not start. Fetch here so a stop is not missed; the task's own time limit is the backstop.
+        return _minimal_status(fetch(url))
     if len(result.stdout) > 512:
         raise ValueError("worker output too large")
     return _minimal_status(json.loads(result.stdout.decode("utf-8"), object_pairs_hook=_unique,
@@ -171,62 +181,75 @@ def run_attempt(url: str, target: pathlib.Path | None = None, *, fetcher=bounded
                 clock=time.monotonic, utcnow=lambda: dt.datetime.now(dt.timezone.utc)) -> int:
     """Scheduled entrypoint; distinct attempt receipt, never a source of stop authority."""
     target = target or cache_path()
+    with ExitStack() as held:
+        try:
+            held.enter_context(_writer_lock(target))
+            may_clear = True
+        except _AlreadyRunning:
+            return 2  # The other run copies the answer; its receipt is left alone.
+        except Exception:
+            may_clear = False  # Not another run. Only a stop may be copied without the lock.
+        return _attempt(url, target, may_clear, fetcher, clock, utcnow)
+
+
+def _attempt(url: str, target: pathlib.Path, may_clear: bool, fetcher, clock, utcnow) -> int:
+    """One fetch and copy. may_clear is False when the lock failed, and becomes False when the receipt can't be written."""
+    start = clock()
+    started_at = utcnow().isoformat(timespec="seconds")
+    outcome, stage, code = "failed", "fetch", 1
+    error_kind = None
+    cache_sha256 = None
+    receipt_path = target.with_name(target.name + ".attempt.json")
+    # Fence the prior success before any new fetch. If this cannot be persisted, a clear is refused; a stop is still copied.
     try:
-        with _writer_lock(target):
-            start = clock()
-            started_at = utcnow().isoformat(timespec="seconds")
-            outcome, stage, code = "failed", "fetch", 1
-            error_kind = None
-            cache_sha256 = None
-            receipt_path = target.with_name(target.name + ".attempt.json")
-            # Fence the prior success before any new fetch. If this cannot be persisted, do not start.
-            try:
-                write_cache(receipt_path, {"started_at": started_at, "completed_at": None,
-                    "duration_ms": 0, "outcome": "in_progress", "stage": "fetch",
-                    "error_kind": None, "cache_sha256": None})
-            except Exception:
-                return 1
-            stop_answer = False
-            def check_deadline() -> None:
-                # Only a clear can be too late. A stop in hand is always copied, however slow this run was.
-                if not stop_answer and clock() - start >= ATTEMPT_DEADLINE_S:
-                    raise TimeoutError("attempt deadline elapsed")
-            try:
-                body = fetcher(url)
-                stop_answer = isinstance(body, dict) and (body.get("stopped") is True or body.get("corrupt") is True)
-                now = utcnow()
-                stage = "validate"
-                check_deadline()
-                cache = build_cache(body, now, last_stop_ms(target, now))
-                check_deadline()
-                stage = "commit"
-                # Atomic replace; there is no retry on a lock/failure.
-                cache_sha256 = write_cache(target, cache, before_replace=check_deadline)
-                outcome, stage, code = "success", "committed", 0
-            except (subprocess.TimeoutExpired, TimeoutError) as exc:
-                outcome, error_kind = "timeout", type(exc).__name__
-            except Exception as exc:
-                error_kind = type(exc).__name__
-            # No URL, body, reason text, traceback, credential or user data in the receipt.
-            # Cache last_success_at remains authoritative; successful attempt receipt is only added
-            # after write_cache returns. A receipt-write failure never rolls back a valid cache.
-            receipt = {
-                "started_at": started_at,
-                "completed_at": utcnow().isoformat(timespec="seconds"),
-                "duration_ms": max(0, int((clock() - start) * 1000)),
-                "outcome": outcome,
-                "stage": stage,
-                "error_kind": error_kind,
-                "cache_sha256": cache_sha256 if code == 0 else None,
-            }
-            try:
-                write_cache(receipt_path, receipt)
-            except Exception:
-                return 1
-            return code
-    except (_AlreadyRunning, OSError):
-        # An overlapping or inaccessible writer is not success and does not replace its receipt.
-        return 2
+        write_cache(receipt_path, {"started_at": started_at, "completed_at": None,
+            "duration_ms": 0, "outcome": "in_progress", "stage": "fetch",
+            "error_kind": None, "cache_sha256": None})
+    except Exception:
+        may_clear = False
+    stop_answer = False
+
+    def check_clear() -> None:
+        # Only a clear can be refused here. A stop in hand is always copied, however slow or faulty this run was.
+        if stop_answer:
+            return
+        if not may_clear:
+            raise PermissionError("no lock or receipt, so a clear is refused")
+        if clock() - start >= ATTEMPT_DEADLINE_S:
+            raise TimeoutError("attempt deadline elapsed")
+    try:
+        body = fetcher(url)
+        stop_answer = isinstance(body, dict) and (body.get("stopped") is True or body.get("corrupt") is True)
+        now = utcnow()
+        stage = "validate"
+        check_clear()
+        cache = build_cache(body, now, last_stop_ms(target, now))
+        check_clear()
+        stage = "commit"
+        # Atomic replace; there is no retry on a lock/failure.
+        cache_sha256 = write_cache(target, cache, before_replace=check_clear)
+        outcome, stage, code = "success", "committed", 0
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
+        outcome, error_kind = "timeout", type(exc).__name__
+    except Exception as exc:
+        error_kind = type(exc).__name__
+    # No URL, body, reason text, traceback, credential or user data in the receipt.
+    # Cache last_success_at remains authoritative; successful attempt receipt is only added
+    # after write_cache returns. A receipt-write failure never rolls back a valid cache.
+    receipt = {
+        "started_at": started_at,
+        "completed_at": utcnow().isoformat(timespec="seconds"),
+        "duration_ms": max(0, int((clock() - start) * 1000)),
+        "outcome": outcome,
+        "stage": stage,
+        "error_kind": error_kind,
+        "cache_sha256": cache_sha256 if code == 0 else None,
+    }
+    try:
+        write_cache(receipt_path, receipt)
+    except Exception:
+        return 1
+    return code
 
 
 def _iso(moment: dt.datetime) -> str:
