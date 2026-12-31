@@ -618,6 +618,57 @@ class Phase2(unittest.TestCase):
         rec = self.take(right, p)
         self.assertEqual(rec["scope"]["targets"], ["BigSimmo/ai-rules#12"])
 
+    def test_a_yes_to_part_of_a_list_of_prs_approves_only_that_part(self):
+        def two(n, target="BigSimmo/ai-rules#12, BigSimmo/ai-rules#13", **kw):
+            return pend(**{**dict(request_id=f"part-{n}", target=target, step="merge", question="Merge PRs 12 and 13?"), **kw})
+        yes = ("yes, just PR 13", "Yes, only PR 13", "yes but just #13 please", "yes, PR 13 only", "ok, merge PR 13", "yes, just BigSimmo/ai-rules#13",
+               "yes, just https://github.com/BigSimmo/ai-rules/pull/13")
+        for i, text in enumerate(yes):
+            p = two(f"y{i}")
+            e = ev(message_id=f"py{i}", text=text, reply_to=p.request_id)
+            rec = self.take(e, p)
+            self.assertEqual(rec["scope"], {"targets": ["BigSimmo/ai-rules#13"], "steps": ["merge"]}, text)
+            self.assertEqual((rec["words"], rec["asked_target"], rec["risk"]), (text, p.target, "low"))
+            self.assertEqual(self.take(e, p)["id"], rec["id"])
+            ok = {"target": "BigSimmo/ai-rules#13", "step": "merge", "question": p.question}
+            self.assertTrue(ar.verify(rec, ok, public_keys=self.pub, agent="openclaw-cloud", now=NOW)["ok"])
+            for target in ("BigSimmo/ai-rules#12", p.target):
+                with self.assertRaises(ar.Refused) as cx:
+                    ar.verify(rec, {**ok, "target": target}, public_keys=self.pub, agent="openclaw-cloud", now=NOW)
+                self.assertEqual(cx.exception.code, "scope-mismatch")
+            with self.assertRaises(ca.Declined) as dx:   # the rest needs a new ask
+                self.take(ev(message_id=f"pz{i}", text="yes, just PR 12", reply_to=p.request_id), p)
+            self.assertEqual(dx.exception.code, "request-already-used")
+        whole = self.take(ev(message_id="pw", text="yes, merge PRs 12 and 13", reply_to="part-w"), two("w"))
+        self.assertEqual(whole["scope"]["targets"], [two("w").target])
+        self.assertNotIn("asked_target", whole)
+        before = len(self.store._all())
+        for i, text in enumerate(("just PR 13", "only PR 13", "yes, not PR 13", "yes, not only PR 13", "yes, all but PR 13", "yes, everything but just PR 13",
+                                  "yes, only if PR 13 is green", "yes, only after PR 13", "yes, just PR 13?", "no, just PR 13", "yes, just PR 14", "yes, just PR 13a",
+                                  "yes, just PR 13 and delete the branch", "yes, just close PR 13", "yes, just the second PR", "yes, just 13", "yes, just PR \u0661\u0663",
+                                  "yes, just other-repo PR 13", "yes, just BigSimmo/other#13", "\"yes, just PR 13\"", "yes, just PR 13\nnot now", "yes, only just PR 13 maybe",
+                                  "yes, just PR 13 \U0001f44e", "he said yes, just PR 13")):
+            p = two(f"n{i}")
+            with self.assertRaises(ca.Declined, msg=text):
+                self.take(ev(message_id=f"pn{i}", text=text, reply_to=p.request_id), p)
+        for i, p in enumerate((two("a", target="BigSimmo/ai-rules#13, BigSimmo/other#13, web"), two("b", target="BigSimmo/ai-rules#13, web"), two("c", target="PRs 12 and 13"),
+                               two("d", step="delete"), two("e", step="merge-and-delete"), two("f", hard_line="new-spend"), two("g", action_digest="d1"),
+                               two("h", target="BigSimmo/ai-rules#12-13"), two("i", question="Merge both and top up the account?"))):
+            with self.assertRaises(ca.Declined, msg=p):
+                self.take(ev(message_id=f"pq{i}", text="yes, just PR 13", reply_to=p.request_id), p, expected_digest=p.action_digest)
+        for kw in (dict(forwarded=True), dict(via_bot=True), dict(edited=True), dict(is_tap=True), dict(sender_id="999"), dict(reply_to="other")):
+            with self.assertRaises(ca.Declined, msg=kw):
+                self.take(ev(**{**dict(message_id="ps", text="yes, just PR 13", reply_to="part-s"), **kw}), two("s"))
+        self.assertEqual(len(self.store._all()), before)
+
+    def test_a_part_already_signed_is_still_delivered_after_the_ask_expires(self):
+        p = pend(target="pr-12, pr-13", step="merge", question="Merge both?", expires_at=(NOW + dt.timedelta(minutes=5)).isoformat())
+        e = ev(text="yes, just PR 13", reply_to="req1")
+        rec = self.take(e, p)
+        self.assertEqual(rec["scope"]["targets"], ["pr-13"])
+        late = dict(taken_by="hermes-local", allowlist=ALLOW, signer=self.k, store=self.store, sinks=[], now=NOW + dt.timedelta(minutes=9))
+        self.assertEqual(ca.take_approval(e, p, **late), rec)
+
     def test_pr_reference_table(self):
         """Every way of pointing at a PR is matched to the authoritative target, or refused."""
         p = pend(request_id="req-refs", target="BigSimmo/ai-rules#12", step="merge", question="Merge PR 12?")
