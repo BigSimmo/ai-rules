@@ -1,4 +1,4 @@
-> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current authority and verified-account approvals.
+> **Superseded 19 Dec 2026 (full autonomy, guard strip):** Josh removed this approval step. Kept for history only, except step 4 (PC admin commands), which is current. Follow the [Agent contract](../AGENT-CONTRACT.md#rules) for current authority and verified-account approvals.
 
 # Approving PC terminal steps remotely (Josh, 12 Dec 2026)
 
