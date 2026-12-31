@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "96980bf6a1ad4aa0fa609baacb1df7dc5559ecf54d89eef2ddda7e3dd5e26791",
+    "sha256": "75237a860d6dbcbcc1f2442182c2d9f98ea0b47c9ad1dfbc486e0704fb0b6f15",
     "core_sha256": "e1a09ffe3db10eef15ee580093167df169892411f0826594231c71e8929a86fa",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "e287e58dbce87b96e5f0172940c146f0da7a9fcaf105b3e74c1f48c56dac2ac9",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "96980bf6a1ad4aa0fa609baacb1df7dc5559ecf54d89eef2ddda7e3dd5e26791"
+      "sha256": "75237a860d6dbcbcc1f2442182c2d9f98ea0b47c9ad1dfbc486e0704fb0b6f15"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -1507,10 +1507,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-31T13:51:27Z",
-    "reviewed": "AGENT-CONTRACT.md review wait and one-task lines, reviewed by claude (author) under josh's 31 Dec 2026 9:48 pm words",
+    "utc": "2026-12-31T13:55:05Z",
+    "reviewed": "Review wait and one-task lines, reviewed by claude (author) under josh's 31 Dec 2026 9:48 pm words",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 3a9e56d76967 -> 03f7c41cca24"
+      "source_master.sha256: 96980bf6a1ad -> 75237a860d6d",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 96980bf6a1ad -> 75237a860d6d"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
