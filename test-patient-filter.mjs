@@ -129,7 +129,7 @@ check('core filter: store_send blocks a patient identity and own-detail numbers 
     ['Medicare 2950 12345 1', 'medicare_number'],
     ['TFN 123 456 782', 'tax_file_number'],
     ['Passport number PA1234567', 'passport_number'],
-    ['Card 4111 1111 1111 1111', 'card_number'],
+    ['Card 4000 0566 5566 5556', 'card_number'],
     ['BSB 062-000 account no 12345678', 'bank_account'],
   ]) {
     const r = checkPatientData(text, { tier: 'store_send' });
@@ -310,7 +310,7 @@ check('core filter: split objects get the core verdict by default', () => {
     assert.equal(checkObjectPatientData(o, { tier: 'store_send' }).blocked, true, JSON.stringify(o));
   }
   // A card number is held on its own (31 Dec 2026).
-  const cardNote = checkObjectPatientData({ user_pin: 'card\n4111 1111 1111 1111' }, { tier: 'store_send' });
+  const cardNote = checkObjectPatientData({ user_pin: 'card\n4000 0566 5566 5556' }, { tier: 'store_send' });
   assert.equal(cardNote.blocked, true);
   assert.ok(cardNote.reasons.includes('card_number'));
   // Long key names (5+ prefix parts) stay covered: the key-name prefix is not capped.
@@ -1246,11 +1246,11 @@ check('maskNotices: a route that asks for it hides Josh\'s own numbers and passe
   assert.equal(hidden.changed, true);
   assert.ok(!hidden.value.body.includes('67890') && hidden.value.body.includes('300 mg nocte'), hidden.value.body);
   // A secret beside a lone number is still refused, and a patient beside one is still masked.
-  assert.equal(redactObjectPatientData({ a: 'Card 4111 1111 1111 1111', b: 'db_password=' + 'Hunter2-Example!' }, { maskNotices: true }).blocked, true);
-  const both = redactObjectPatientData({ a: 'Card 4111 1111 1111 1111', b: 'Jane Citizen UMRN A1234567', tfn: '123 456 782' }, { maskCore: true, maskNotices: true });
+  assert.equal(redactObjectPatientData({ a: 'Card 4000 0566 5566 5556', b: 'db_password=' + 'Hunter2-Example!' }, { maskNotices: true }).blocked, true);
+  const both = redactObjectPatientData({ a: 'Card 4000 0566 5566 5556', b: 'Jane Citizen UMRN A1234567', tfn: '123 456 782' }, { maskCore: true, maskNotices: true });
   assert.equal(both.blocked, false);
   assert.ok(!/4111|A1234567|456/.test(JSON.stringify(both.value)), JSON.stringify(both.value));
-  assert.equal(redactPatientData('Card 4111 1111 1111 1111', { tier: 'store_send', maskNotices: true }).redacted, true);
+  assert.equal(redactPatientData('Card 4000 0566 5566 5556', { tier: 'store_send', maskNotices: true }).redacted, true);
 });
 
 check('deeply nested objects (>64) are scanned in full, not refused (30 Dec 2026)', () => {
@@ -1316,6 +1316,29 @@ check('a name and a Medicare number in different fields are both masked, and a d
   }
   assert.equal(redactObjectPatientData({ note: `Medicare ${N} 2.5 mg` }, { maskNotices: true }).value.note, `${M} 2.5 mg`);
   assert.equal(checkPatientData('Medicare rebate item 291 and 2.5 mg daily').blocked, false);
+});
+
+// Made-up test numbers belong to nobody (draft for Josh's approval, 31 Dec 2026). Anything that could be real still counts.
+const MADE_UP = {
+  pass: ['UMRN 0000000 Jane Citizen', 'Safety Gate Fixture UMRN: 00000000', 'Jane Citizen dummy UMRN 1234567', 'Case Fixture | placeholder MRN: 1234567',
+    'pay with 4242 4242 4242 4242', 'Card 4111-1111-1111-1111 exp 12/29', '4242424242424242'],
+  hold: ['Jane Citizen UMRN 1234567', 'Jane Citizen UMRN A0000000', 'Jane Citizen dummy UMRN A1234567', 'UMRN 0000001 Jane Citizen', 'dummy UMRN 2345678 Jane Citizen',
+    'UMRN 0000000 7654321 Jane Citizen', 'UMRN 0000000, UMRN 7654321 Jane Citizen', 'UMRN 0000000 / A7654321 Jane Citizen', 'UMRN 0000000, really 76 54 321, Jane Citizen',
+    'dummy\nUMRN 1234567 Jane Citizen', 'Patient: Jane Citizen UMRN 0000000', 'CITIZEN, Jane UMRN 0000000', 'Mrs Citizen dummy UMRN 1234567', 'jane citizen umrn 0000000',
+    'Citizen DOB 01/02/1990 UMRN 0000000', 'Card 4000 0566 5566 5556', 'Card 4242 4242 4242 4242 or 5555 5555 5555 4444', 'Card 4242 4242 4242 4259'],
+};
+check('made-up test numbers do not count; real shapes, marked names and other cards still do', () => {
+  for (const tier of ['paperclip_write', 'store_send']) {
+    for (const text of MADE_UP.pass) assert.equal(checkPatientData(text, { tier }).blocked, false, `${tier}: ${text}`);
+    for (const text of MADE_UP.hold) assert.equal(checkPatientData(text, { tier }).blocked, true, `${tier}: ${text}`);
+  }
+  assert.equal(checkObjectPatientData({ name: 'Jane Citizen', umrn: '0000000' }).blocked, true);
+});
+check('name plus number is unchanged for surnames that are places, words or like a medicine', () => {
+  for (const name of ['Jane Citizen', 'John Perth', 'Jessica Ward', 'April Westlake', 'Paul Lithgow', 'Ada Valpro', 'Mark Albany']) {
+    for (const text of [`${name} UMRN A1234567`, `UMRN 1234567 ${name}`, `Patient: ${name} MRN 7654321`, `${name} A1234567`, `Patient: ${name} DOB 01/02/1990 UMRN 0000000`])
+      for (const tier of ['paperclip_write', 'store_send', 'read']) assert.equal(checkPatientData(text, { tier }).blocked, true, `${tier}: ${text}`);
+  }
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

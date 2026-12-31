@@ -32,7 +32,7 @@ export const MUST_FLAG = [
   ['jwt', `session ${jwt}`],
   ['umrn_and_name', 'John Smith UMRN 1234567'],
   ['medicare_and_name', 'Jane Citizen Medicare 2950 12345 1'],
-  ['card', 'Card 4111 1111 1111 1111 exp 12/29'],
+  ['card', 'Card 4000 0566 5566 5556 exp 12/29'],
   ['tfn', 'TFN 123 456 782'],
   ['medicare', 'Medicare 2950 12345 1'],
   ['passport', 'Passport number PA1234567'],

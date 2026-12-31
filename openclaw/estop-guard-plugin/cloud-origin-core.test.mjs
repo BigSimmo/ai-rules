@@ -44,7 +44,7 @@ test('node exec gets the shared hardstops: push to main and force-push are refus
 });
 
 test('file transfer and MCP-shaped tools get the one core content filter; clinical text passes', () => {
-  const card = ['4111', '1111', '1111', '1111'].join(' ');
+  const card = ['4000', '0566', '5566', '5556'].join(' ');
   // 31 Dec 2026: Josh's own card, tax file and passport numbers are held, like a secret.
   assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: `card ${card}` })));
   assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: 'C:/Temp/a.txt', content: 'pass' + 'word: Hunter2-Example!' })));

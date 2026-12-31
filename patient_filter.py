@@ -691,6 +691,14 @@ def _is_passcode_pin_value(label: str, has_delim: bool, raw_val: str) -> bool:
     return False
 
 
+# Card numbers that payment companies publish for testing. They belong to nobody.
+_PUBLISHED_TEST_CARDS = frozenset({'4242424242424242', '4111111111111111'})
+
+
+def _is_real_card(digits: str) -> bool:
+    return _luhn_ok(digits) and digits not in _PUBLISHED_TEST_CARDS
+
+
 def _luhn_ok(digits: str) -> bool:
     total = 0
     dbl = False
@@ -925,7 +933,7 @@ def find_core_spans(text: str) -> dict[str, list[tuple[int, int]]]:
         + _passcode_pin_spans(text)
         + _match_spans(_CORE_CLI_SECRET_RE, text, lambda m: not _unquote(m.group(1)).startswith('-') and _is_secret_value(_unquote(m.group(1)), 6))
     ))
-    add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _luhn_ok(re.sub(r'\D', '', m.group(0)))))
+    add(CORE_REASONS['card'], _match_spans(_CORE_CARD_RE, text, lambda m: _is_real_card(re.sub(r'\D', '', m.group(0)))))
     add(CORE_REASONS['bank'], _match_spans(_CORE_BSB_RE, text) + _match_spans(_CORE_ACCOUNT_RE, text) + _match_spans(_CORE_IBAN_RE, text))
     add(CORE_REASONS['tfn'], _match_spans(_CORE_TFN_RE, text) + _match_spans(_CORE_TFN_JSON_RE, text)
         + _json_list_spans(_CORE_TFN_JSON_LIST_RE, _CORE_TFN_ITEM_RE, text))
@@ -1531,11 +1539,35 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
     return _find_spans(patient_name_re, text) + _paperclip_broad_name_spans(text)
 
 
-def _paperclip_broad_name_spans(text: str) -> list[tuple[int, int]]:
+def _marked_name_spans(text: str) -> list[tuple[int, int]]:
+    """Names marked as such: a title, a label, "SURNAME, Given" or a word before a birth date."""
     spans: list[tuple[int, int]] = []
     for rx in _PAPERCLIP_NAME_PATTERNS:
         spans.extend(_find_spans(rx, text))
     spans.extend(_cap_word_before_dob_spans(text))
+    return spans
+
+
+# A labelled number that was plainly made up: all zeros, or 1234567 straight after a word that says so ("dummy UMRN
+# 1234567"). Digits only: one with a letter could be real. Another long number close by means it is not skipped.
+_ZERO_ID_RE = re.compile(r'[^0-9]*(?<![A-Za-z0-9])0{6,8}', _A)
+_COUNTING_ID_RE = re.compile(r'[^0-9]*(?<![A-Za-z0-9])(?:123456|1234567|12345678)', _A)
+_MADE_UP_BEFORE_RE = re.compile(
+    r'\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|sample|example|test)[ \t]{1,3}\Z', _A)
+_LONG_NUMBER_RE = re.compile(r'[0-9](?:[^0-9A-Za-z\r\n]{0,3}[0-9]){4,}', _A)
+
+
+def _is_made_up_id(text: str, span: tuple[int, int]) -> bool:
+    start, end = span
+    value = text[start:end]
+    before = text[max(0, start - 60):start]
+    if not _ZERO_ID_RE.fullmatch(value) and not (_COUNTING_ID_RE.fullmatch(value) and _MADE_UP_BEFORE_RE.search(before)):
+        return False
+    return not _LONG_NUMBER_RE.search(before) and not _LONG_NUMBER_RE.search(text[end:end + 60])
+
+
+def _paperclip_broad_name_spans(text: str) -> list[tuple[int, int]]:
+    spans = _marked_name_spans(text)
     for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
         words = _PAPERCLIP_WORD_RE.findall(m.group(0))
         if any(not _is_paperclip_stopword(w) for w in words):
@@ -1722,11 +1754,12 @@ def _without_doses(text: str, spans: list[tuple[int, int]], known_only: bool = F
     return out
 
 
-def _read_wide_name_spans(text: str) -> list[tuple[int, int]]:
+def _read_wide_name_spans(text: str, marked_only: bool = False) -> list[tuple[int, int]]:
     """Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and
     label words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN."""
     out: list[tuple[int, int]] = []
-    for s_, e_ in _paperclip_name_spans(text, None) + _paperclip_lower_label_spans(text):
+    names = _marked_name_spans(text) if marked_only else _paperclip_name_spans(text, None)
+    for s_, e_ in names + _paperclip_lower_label_spans(text):
         span = text[s_:e_]
         labelled = bool(_LABELLED_NAME_START_RE.match(span))
         words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", span) if w.lower() not in _READ_LABEL_WORDS]
@@ -1808,10 +1841,13 @@ def _evaluate_text(
             # Next to a broad (unlabelled) name guess, a bare id that starts with a lower-case hex letter (a-f) is
             # skipped: a short commit or object id such as "d6628497" near two capitalised words is not a UMRN. Next to
             # a labelled patient name any id still counts (josh, 19 Dec 2026 core filter).
-            broad_umrns = [sp for sp in bare if view_text[sp[0]] not in 'abcdef'] + labelled
+            made_up = [sp for sp in labelled if _is_made_up_id(view_text, sp)]
+            broad_umrns = [sp for sp in bare if view_text[sp[0]] not in 'abcdef'] + [sp for sp in labelled if sp not in made_up]
             read_names = _find_spans(c['patient_name_re'], view_text)
             view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
             view_prox += _find_proximity_spans(broad_umrns, _paperclip_name_spans(view_text, None), _PAPERCLIP_PROXIMITY_CHARS)
+            if made_up:
+                view_prox += _find_proximity_spans(made_up, _marked_name_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _find_proximity_spans(umrn_spans, _paperclip_lower_label_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
             view_prox += _labelled_umrn_after_name_spans(view_text, list(labelled))
             prox += _map_view_spans(view_prox, view, len(text))
@@ -1842,7 +1878,11 @@ def _evaluate_text(
                 # normalised views (underscores, letter-hyphen joins, zero-width characters) are checked too.
                 for view, (bare, labelled) in zip(views, view_ids):
                     view_text = view[0]
-                    view_umrns = [sp for sp in bare if view_text[sp[0]].isupper()] + labelled
+                    made_up = [sp for sp in labelled if _is_made_up_id(view_text, sp)]
+                    if made_up:
+                        marked = _read_wide_name_spans(view_text, marked_only=True)
+                        prox += _map_view_spans(_find_proximity_spans(made_up, marked, _PAPERCLIP_PROXIMITY_CHARS), view, len(text))
+                    view_umrns = [sp for sp in bare if view_text[sp[0]].isupper()] + [sp for sp in labelled if sp not in made_up]
                     if not view_umrns:
                         continue
                     view_prox = _find_proximity_spans(view_umrns, _read_wide_name_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
