@@ -32,7 +32,55 @@ export const DEFAULT_SPEC = Object.freeze({
 });
 
 const WORD_RE = /[\p{L}\p{N}_'\u2019-]+/gu;
+const NAME_WORD_RUN_RE = /[A-Za-z'\u2019-]+/g;
+const NAME_WORD_RUN_AT_RE = /[A-Za-z'\u2019-]+/y;
+const WS_AT_RE = /\s+/y;
+const WORD_CHAR_RE = /\w/;
+const TITLE_VETO_RE = /\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+[A-Z]/;
 const fl = (f) => ((f || '').includes('i') ? 'i' : '');
+
+const isWordAt = (text, i) => i >= 0 && i < text.length && WORD_CHAR_RE.test(text[i]);
+const isAsciiUpper = (ch) => ch >= 'A' && ch <= 'Z';
+
+// [A-Z][A-Za-z'’-]* then \b: some end after the capital at j, inside its run of name characters, with a boundary.
+function secondWordEnds(text, j) {
+  NAME_WORD_RUN_AT_RE.lastIndex = j + 1;
+  const m = NAME_WORD_RUN_AT_RE.exec(text);
+  const last = m ? j + 1 + m[0].length : j + 1;
+  for (let q = j + 1; q <= last; q += 1) {
+    if (isWordAt(text, q - 1) !== isWordAt(text, q)) return true;
+  }
+  return false;
+}
+
+/**
+ * name_veto_regex, searched in one pass: the Node twin of _NameVeto in cloud_dispatch_labels.py (JOSA-1166). The regex
+ * re-reads a long run of name characters from every capital. The answers are the same; any other regex or flags from a
+ * spec are searched as they are.
+ */
+export function createNameVeto(regex, flagsText) {
+  const rx = new RegExp(regex, fl(flagsText));
+  if (regex !== DEFAULT_SPEC.name_veto_regex || flagsText) return rx;
+  return {
+    test(text) {
+      if (TITLE_VETO_RE.test(text)) return true;
+      for (const run of text.matchAll(NAME_WORD_RUN_RE)) {
+        const r = run.index;
+        const e = r + run[0].length;
+        WS_AT_RE.lastIndex = e;
+        const ws = WS_AT_RE.exec(text);
+        if (!ws) continue;
+        const j = e + ws[0].length;
+        if (j >= text.length || !isAsciiUpper(text[j]) || !secondWordEnds(text, j)) continue;
+        // The first word starts at a capital with a word boundary before it.
+        for (let i = r; i < e; i += 1) {
+          if (isAsciiUpper(text[i]) && !isWordAt(text, i - 1)) return true;
+        }
+      }
+      return false;
+    },
+  };
+}
 
 export function loadSpec(specPath = SPEC_PATH) {
   try {
@@ -57,7 +105,7 @@ export function createLabelContext(spec = loadSpec()) {
     fl(spec.enforcement_predicate_flags ?? DEFAULT_SPEC.enforcement_predicate_flags),
   );
   const dataVeto = new RegExp(spec.data_veto_regex, fl(spec.data_veto_flags));
-  const nameVeto = new RegExp(spec.name_veto_regex, fl(spec.name_veto_flags));
+  const nameVeto = createNameVeto(spec.name_veto_regex, spec.name_veto_flags);
   const maxClause = Number(spec.max_clause_chars);
   const windowWords = Number(spec.cue_window_words);
 
