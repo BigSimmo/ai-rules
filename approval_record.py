@@ -351,8 +351,10 @@ def read_yes(text: Any, step: Any = "", approves: bool = False, typed: bool = Fa
     label = CARD_SAFE_IDIOM_RE.sub(" ", _norm(raw))
     label = " ".join((MARKED_IDIOM_RE.sub(" ", label) if approves else label).split())
     steps = _norm(step).split()
-    found = COND_RE.search(label)
-    condition = label[found.start():] if found else ""
+    # "Tell me once it is done" in his typed words asks to hear back; it is not a condition. Any other condition still is.
+    asked = _no_report_back(label).strip() if typed else label
+    found = COND_RE.search(asked)
+    condition = asked[found.start():] if found else ""
     if "?" in raw or not re.search(r"[a-z]", label) or CARD_NO_RE.search(label) or not (approves or CARD_YES_RE.match(label)):
         return "no", condition
     if _unsure(label) or (typed_refused(raw, step) if typed else re.search(r"\byet\b", label) or VAGUE_RE.search(label)):
@@ -361,7 +363,7 @@ def read_yes(text: Any, step: Any = "", approves: bool = False, typed: bool = Fa
         return "no", condition
     if any(not set(w.split()) <= set(steps) for w in REFUSE_RE.findall(label)):
         return "no", condition
-    if not approves and not condition and "once" in label.split() and not ONCE_RE.match(label):
+    if not approves and not condition and "once" in asked.split() and not ONCE_RE.match(label):
         return "no", condition
     kept = [r for r in KEEP_RE.findall(label)]
     if kept and not approves and not (len(kept) == 1 and KEEP_SAFE_RE.search(label)):

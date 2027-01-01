@@ -309,8 +309,8 @@ export function unsignedQuoteProblem(command) {
 }
 
 // The request a signed record must cover: its target names this request id and the whole request file hash
-// (64 hex, within the notary's 120-character limit), so a record for one request can never approve another. A card must carry
-// exactly this question. An irreversible command also names its hard line, so the verifier takes only a typed record that was signed as a hard line.
+// (64 hex, within the notary's 120-character limit), so a record for one request can never approve another. A card must show
+// the command itself (recordProblem), never only this id and hash. An irreversible command also names its hard line, so the verifier takes only a typed record that was signed as a hard line.
 export const RECORD_STEP = 'admin-run';
 export function adminApprovalRequest(req, requestSha256) {
   const hash = String(requestSha256 ?? '');
@@ -416,6 +416,12 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   const hold = autoHoldReason(req.command);
   if (irreversibleReason(req.command)) return NOT_BY_PHONE;
   if (hold && record.kind !== 'typed') return `a command that ${hold} needs Josh's typed words in the record, not a card (hard-line-needs-typed-words)`;
+  // A tap counts for more wordings than before, so the card he tapped must have shown this exact command, not only its id and hash.
+  if (record.kind === 'card') {
+    const unseen = shownProblem(record.card?.question, req);
+    if (unseen) return `owner approval record refused: ${unseen}`;
+    request.question = record.card.question;
+  }
   const keyPath = phone ? phoneKeyPath(env) : ownerKeyPath(env);
   if (phone && !keyPath) return 'phone trust is not installed';
   if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
