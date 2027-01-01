@@ -4,8 +4,8 @@ description: "Triage, fix CI/conflicts, resolve threads, and land PRs (/pr)."
 metadata:
   owner: ai-rules
   agents-extra: "openclaw-cloud"
-  version: "1.1.1"
-  last-verified: "2027-01-01 claude: paid Cloud Run needs Josh's yes for that run"
+  version: "1.1.2"
+  last-verified: "2027-01-01 claude: paid Cloud Run needs the cost and Josh's yes for that run"
 ---
 
 # /pr — Autonomous GitHub PR Autopilot
@@ -17,7 +17,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 - `/pr <repo> <num>` — Resolve routine PRs autonomously within the repository rules. For PsychSift, never change auto-merge.
   1. `pr-engine diagnose <owner/repo> <num> --json`
   2. `pr-engine workspace <owner/repo> <num>` (never touch dirty working clones; untrusted cross-repo forks stay quarantined)
-  3. Fix failing CI or `pr-engine rerun-flakes <owner/repo> <num> --wait` (offload heavy builds/tests via `pr-engine cloud-run <owner/repo> <num> --cmd "<cmd>"`; this is paid Google Cloud, locked off by default, so it needs Josh's express yes in his current chat for that run)
+  3. Fix failing CI or `pr-engine rerun-flakes <owner/repo> <num> --wait` (offload heavy builds/tests via `pr-engine cloud-run <owner/repo> <num> --cmd "<cmd>"`; this is paid Google Cloud, locked off by default, so give him the estimated cost and get his express yes in his current chat for that run, as in `cloud-coder`)
   4. `pr-engine sync-conflict <owner/repo> <num>` (merges `origin/<base>` — never force-push; resolve any conflicts, ensure zero `<<<<<<<` markers, commit with `--commit`, push)
   5. Fix review comments, then reply-first and resolve-second via `pr-engine resolve-threads <owner/repo> <num> --plan <json>` (`[fixed] <what> (<sha>)` or `[addressed] <why>`)
   6. Verify CI, local checks and review threads. For eligible repositories other than PsychSift, run `pr-engine land <owner/repo> <num> --auto --cleanup`. For PsychSift, leave auto-merge untouched and follow its manual merge rules.

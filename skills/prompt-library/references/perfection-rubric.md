@@ -17,7 +17,7 @@ Organize every non-trivial prompt into explicit, scannable sections (omit sectio
 
 | Rough Pattern | Perfected Form |
 |---|---|
-| Patient name, UMRN, DOB, site | Parameterize as `{{PATIENT_NAME}}`, `{{UMRN}}`, `{{HOSPITAL_OR_SERVICE}}` when the prompt is meant to be reusable; keep as given if Josh wants it stored as is (synthetic fixture for Ward Flow). |
+| Patient name, UMRN, DOB, site | Parameterize as `{{PATIENT_NAME}}`, `{{UMRN}}`, `{{HOSPITAL_OR_SERVICE}}` when the prompt is meant to be reusable; keep as given if Josh wants it stored as is (synthetic fixture for Ward Flow), but never a UMRN beside a name. |
 | API key, password, token, secret URL | Remove completely; note runtime env/secret store outside prompt text. |
 | `"make it good"` / `"be smart"` | Specify observable criteria: structure, audience, precision, max length, verification step. |
 | `"be concise"` | State concrete shape: bulleted sections, 1-2 sentences per item, zero filler preamble. |
