@@ -1,5 +1,5 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
-import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, PATIENT_WRITE_TIER } from './patient-filter.mjs';
+import { checkObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, PATIENT_WRITE_TIER } from './light-guard.mjs';
 
 // Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a
 // supported memory product (memory, supermemory, mem0, zep, letta, basicmemory; basic-memory splits to basic + memory), so

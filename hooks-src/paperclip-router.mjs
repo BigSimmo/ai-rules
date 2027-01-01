@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { checkPatientData } from '../patient-filter.mjs';
+import { checkPatientData } from '../light-guard.mjs';
 
 const MAX_RAW_BYTES = 65536;
 const SENTINEL = '<paperclip-routing';

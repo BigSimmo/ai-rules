@@ -95,13 +95,15 @@ test('capture screens separated identifiers without rewriting ordinary text or n
     const session = value => [payload(value), { text: 'Next turn' }].map(row => JSON.stringify(row)).join('\n') + '\n';
     assert.equal(maskSessionRaw(session(text)), session(expected));
   };
-  check(id, '[patient details removed]');
-  check('_' + id + '_', held);
+  // Josh, 1 Jan 2027: hide, don't block. An unlabelled code now passes; the labelled one is still hidden.
+  check(id, id);
+  check('_' + id + '_', '_' + id + '_');
+  check('MRN: ' + id, 'MRN: [patient details removed]');
   for (const separator of '\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\ufeff') {
     const split = id.slice(0, 4) + separator + id.slice(4);
     check(split, held);
     check('_' + split + '_', held);
-    check('note' + separator + id, 'note' + separator + '[patient details removed]');
+    check('note' + separator + id, 'note' + separator + id);
     check('team' + separator + 'calendar', 'team' + separator + 'calendar');
   }
   for (const safe of [
@@ -163,8 +165,10 @@ test('capture preserves professional records and existing identifier masks', () 
     { '{"year": 2026}': 'keep', '{"year":2026}': 'keep' },
     { title: 'Review\u200b notes', uuid: 'a0000000-0000-0000-0000-000000000000' },
   ];
+  // Josh, 1 Jan 2027: hide, don't block. Unlabelled codes are kept; the labelled row is hidden.
+  rows.push({ title: 'Supplier Invoice', mrn: 'A1234567' });
   const expected = rows.map(row => ({ ...row }));
-  expected[0].revision = expected[1].commit = expected[2].invoice_id = '[patient details removed]';
+  expected[expected.length - 1].mrn = '[patient details removed]';
   assert.deepEqual(maskCaptureValue(rows), expected);
   assert.equal(maskSessionRaw(asSession(rows)), asSession(expected));
   const paired = maskCaptureText(JSON.stringify({ Q0000000: 'omit', ok: 'keep', name: 'Jane Citizen' }));
@@ -196,7 +200,9 @@ test('apply masks patient details, keeps secret redaction and is idempotent', ne
 test('an identifier is masked with no name anywhere near it', needsEsm, (t) => {
   const { redact } = fakePlugin(t);
   apply(redact, FILTER);
-  for (const text of ['ticket mentions A1234567', 'MRN 7654321', 'Medicare 2123 45670 1', 'IHI 8003 6012 3456 7890', 'DOB: 01/02/1980']) {
+  // Josh, 1 Jan 2027: hide, don't block. An unlabelled code passes; its labelled twin is hidden.
+  assert.equal(run(redact, 'ticket mentions A1234567'), 'ticket mentions A1234567');
+  for (const text of ['ticket MRN A1234567', 'MRN 7654321', 'Medicare 2123 45670 1', 'IHI 8003 6012 3456 7890', 'DOB: 01/02/1980']) {
     const out = run(redact, text);
     assertNoIds(out);
     assert.ok(out.includes('[patient details removed]'), out);
@@ -784,19 +790,21 @@ test('ordinary workflow and longer business fields stay eligible beside a keyed 
   assert.equal(maskCaptureText(JSON.stringify(workflow)), JSON.stringify(workflow));
 });
 
-test('default (core filter): a bare UMRN and a date of birth are kept; a UMRN next to a name and a secret are masked', () => {
+test('default (core filter): a labelled UMRN and a secret are masked; a date of birth, a name and unlabelled numbers are kept', () => {
   delete process.env.HARDSTOPS_STRICT;
   try {
-    assert.equal(maskCaptureText('Refactor the UMRN 1234567 import; DOB 01/02/1980 column'), 'Refactor the UMRN 1234567 import; DOB 01/02/1980 column');
+    // Josh, 1 Jan 2027: hide, don't block.
+    assert.equal(maskCaptureText('Refactor the UMRN 1234567 import; DOB 01/02/1980 column'), 'Refactor the UMRN [patient number hidden] import; DOB 01/02/1980 column');
+    assert.equal(maskCaptureText('Refactor the 1234567 import; DOB 01/02/1980 column'), 'Refactor the 1234567 import; DOB 01/02/1980 column');
     assert.equal(maskCaptureText('Clozapine titration: start 12.5 mg, check FBC weekly'), 'Clozapine titration: start 12.5 mg, check FBC weekly');
     const named = maskCaptureText(CLINICAL);
-    assert.ok(!named.includes('1234567') && !named.includes('Jane Citizen'), named);
+    assert.ok(!named.includes('1234567') && named.includes('Jane Citizen UMRN [patient number hidden] on the ward today'), named);
     const secret = maskCaptureText('pass' + 'word: Hunter2-Example!');
     assert.ok(!secret.includes('Hunter2-Example!'), secret);
     const v = maskCaptureValue({ title: 'Jane Citizen', body: 'UMRN 1234567' });
     assert.ok(v === null || !JSON.stringify(v).includes('1234567'), JSON.stringify(v));
     assert.deepEqual(maskCaptureValue({ mrn: '1234567', note: 'import job' }), { mrn: '1234567', note: 'import job' });
-    assert.equal(maskSessionRaw('{"text":"UMRN 1234567 import"}'), '{"text":"UMRN 1234567 import"}');
+    assert.equal(maskSessionRaw('{"text":"UMRN 1234567 import"}'), '{"text":"UMRN [patient number hidden] import"}');
   } finally {
     process.env.HARDSTOPS_STRICT = '1';
   }
@@ -1001,9 +1009,17 @@ test('a dose cut by the number is masked whole, and a record that was withheld s
     for (const mode of [undefined, '1']) {
       if (mode) process.env.HARDSTOPS_STRICT = mode;
       else delete process.env.HARDSTOPS_STRICT;
-      assert.equal(maskCaptureValue({ password: 'URN1234567 5-10 mg', note: 'Jane Citizen ID 7654321' }), null);
+      // Josh, 1 Jan 2027: hide, don't block. The record is kept with the labelled numbers hidden and the dose intact.
+      const kept = maskCaptureValue({ password: 'URN1234567 5-10 mg', note: 'Jane Citizen ID 7654321' });
+      assert.deepEqual(kept, { password: 'URN[patient number hidden] 5-10 mg', note: 'Jane Citizen ID 7654321' }, mode);
+      const labelled = maskCaptureValue({ password: 'URN1234567 5-10 mg', note: 'Jane Citizen MRN 7654321' });
+      assert.doesNotMatch(JSON.stringify(labelled), /1234567|7654321/, mode);
       for (const value of [{ title: 'Jane Citizen', note: 'MRN 1234567 2.5-5 mg nocte' }, { note: 'Jane Citizen MRN 1234567 2.5-5 mg nocte' }]) {
-        assert.doesNotMatch(maskSessionRaw(JSON.stringify(value)), /5/, mode);
+        // Josh, 1 Jan 2027: the number is hidden and the dose stays. Strict mode still masks a cut dose whole.
+        const out = maskSessionRaw(JSON.stringify(value));
+        assert.doesNotMatch(out, /1234567/, mode);
+        if (mode) assert.doesNotMatch(out, /5/, mode);
+        else assert.match(out, / 2\.5-5 mg nocte/);
       }
     }
   } finally {

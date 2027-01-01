@@ -22,15 +22,16 @@ beforeEach(() => clearSearchCache());
 
 function capture() { const lines = []; return { lines, audit: l => lines.push(l) }; }
 
-test('1. a made-up UMRN and name is dropped from cloud results and counted', async () => {
+// Josh, 1 Jan 2027: hide, don't block.
+test('1. a made-up UMRN is hidden in cloud results and the record is kept', async () => {
   const { lines, audit } = capture();
   const out = await runSearch({ query: 'review' }, {
     door: 'cloud', estop: noEstop, audit,
     adapters: { notes: async () => [{ title: 'Ward note', snippet: FAKE_PATIENT }, { title: 'Review checklist', snippet: 'Generic review steps' }] },
   });
-  assert.equal(out.dropped.patient, 1);
-  assert.equal(out.results.length, 1);
-  assert.equal(out.results[0].title, 'Review checklist');
+  assert.equal(out.dropped.patient, 0);
+  assert.deepEqual(out.results.map(r => r.title).sort(), ['Review checklist', 'Ward note']);
+  assert.equal(out.results.find(r => r.title === 'Ward note').snippet, 'Review for Jane Testpatient UMRN [patient number hidden] tomorrow');
   assert.ok(!JSON.stringify(out).includes('A1234567'));
   assert.ok(!JSON.stringify(lines).includes('review'), 'audit line holds no query text');
   assert.ok(!JSON.stringify(lines).includes('Review checklist'), 'audit line holds no results');
@@ -40,8 +41,8 @@ test('1b. on the local door the same record is masked, not returned raw', async 
   const out = await runSearch({ query: 'review' }, { door: 'local', estop: noEstop, adapters: { notes: async () => [{ title: 'Ward note', snippet: FAKE_PATIENT }] } });
   assert.equal(out.results.length, 1);
   assert.ok(!out.results[0].snippet.includes('A1234567'));
-  // Josh's rule: patient numbers next to names stay masked. The shared filter masks the identifier in place.
-  assert.ok(out.results[0].snippet.includes('[patient details removed]'));
+  // Josh's rule: labelled patient numbers stay hidden. The filter masks the identifier in place.
+  assert.ok(out.results[0].snippet.includes('[patient number hidden]'));
 });
 
 test('1c. a name in the title and an identifier in the snippet are judged together (made-up data)', async () => {
@@ -61,16 +62,19 @@ test('1d. patient details in a link or path, encoded or not, never come back (ma
     { title: 'Roster', snippet: 'synthetic', path: 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf' },
   ];
   const cloud = await runSearch({ query: 'x' }, { door: 'cloud', estop: noEstop, adapters: { notes: async () => items } });
-  assert.equal(cloud.dropped.patient, 2);
-  assert.deepEqual(cloud.results.map(r => r.title), ['Roster']);
+  // Josh, 1 Jan 2027: hide, don't block. The result is kept; the link or path holding the number is left out.
+  assert.equal(cloud.dropped.patient, 0);
+  assert.deepEqual(cloud.results.map(r => r.title).sort(), ['Clinic letter', 'Roster', 'Scan']);
+  assert.ok(!/A1234567/i.test(JSON.stringify(cloud)));
+  assert.ok(cloud.results.filter(r => r.title !== 'Roster').every(r => !r.link && !r.path));
   const local = await runSearch({ query: 'x' }, { door: 'local', estop: noEstop, adapters: { notes: async () => items } });
   assert.equal(local.results.length, 3);
-  assert.ok(!/Testperson|A1234567/i.test(JSON.stringify(local.results)));
+  assert.ok(!/A1234567/i.test(JSON.stringify(local.results)));
   const roster = local.results.find(r => r.title === 'Roster');
   assert.equal(roster.path, 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf', 'a path is kept as the locator when there is no link');
 });
 
-test('2. a cloud query never asks DoH OneDrive (Supermemory allowed since 14 Dec), and drops WA Health mail carrying patient details', async () => {
+test('2. a cloud query never asks DoH OneDrive (Supermemory allowed since 14 Dec), and hides patient numbers in WA Health mail', async () => {
   let called = [];
   const spy = (name, items) => async () => { called.push(name); return items ?? [{ title: `${name} hit`, snippet: 'synthetic' }]; };
   const adapters = {
@@ -86,8 +90,10 @@ test('2. a cloud query never asks DoH OneDrive (Supermemory allowed since 14 Dec
   const out = await runSearch({ query: 'roster' }, { door: 'cloud', estop: noEstop, adapters });
   assert.deepEqual(called.sort(), ['mail_personal', 'mail_wa_health', 'supermemory']);
   for (const n of EXCLUSIONS.cloud_excluded_sources) assert.equal(out.sources[n].status, 'excluded');
-  assert.ok(!out.results.some(r => /UMRN|Testperson/.test(`${r.title} ${r.snippet}`)));
-  assert.ok(out.dropped.patient >= 1);
+  // Josh, 1 Jan 2027: hide, don't block.
+  assert.equal(out.results.find(r => r.title === 'Review').snippet, 'Jane Testperson UMRN [patient number hidden] seen today');
+  assert.ok(!JSON.stringify(out).includes('9999999'));
+  assert.equal(out.dropped.patient, 0);
   // Asking for an excluded source by name changes nothing.
   called = [];
   const named = await runSearch({ query: 'roster', sources: ['onedrive_doh'] }, { door: 'cloud', estop: noEstop, adapters });
@@ -550,7 +556,7 @@ test('14 Dec: failed source answers are not cached', async () => {
   assert.equal(b.sources.notion.status, 'ok');
 });
 
-test('14 Dec: cloud door now asks PC files and both calendars, with the general rules (patient drop, secrets, exclusions)', async () => {
+test('14 Dec: cloud door now asks PC files and both calendars, with the general rules (patient numbers hidden, secrets, exclusions)', async () => {
   const adapters = {
     calendar_wa_health: async () => [
       { title: 'Team meeting', snippet: '10:00 · Room 1', date: '2026-12-20T02:00:00Z' },
@@ -565,11 +571,13 @@ test('14 Dec: cloud door now asks PC files and both calendars, with the general 
   assert.equal(out.sources.calendar_personal.status, 'ok');
   assert.equal(out.sources.pc_files.status, 'ok');
   assert.equal(out.sources.onedrive_doh.status, 'excluded');
-  assert.equal(out.dropped.patient, 1, 'the patient check stays on for the WA Health calendar');
+  // Josh, 1 Jan 2027: hide, don't block.
+  assert.equal(out.dropped.patient, 0);
+  assert.equal(out.results.find(r => r.title === 'Review').snippet, 'Review for Jane Testpatient UMRN [patient number hidden] tomorrow', 'the patient check stays on for the WA Health calendar');
   assert.equal(out.dropped.excluded_path, 1, 'blocked folders stay blocked');
   const text = JSON.stringify(out);
   assert.ok(!text.includes('A1234567') && !text.includes('sk-ant-abc'), 'no patient number, no secret');
-  assert.deepEqual(out.results.map(r => r.title).sort(), ['Dentist token [secret removed]', 'Team meeting', 'notes.md']);
+  assert.deepEqual(out.results.map(r => r.title).sort(), ['Dentist token [secret removed]', 'Review', 'Team meeting', 'notes.md']);
 });
 
 test('14 Dec: names-only index: never stores excluded or build folders, answers from the file, null before first build', async () => {

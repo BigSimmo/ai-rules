@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { redactPatientData } from './patient-filter.mjs';
+import { redactPatientData } from './light-guard.mjs';
 
 const MAX_CAPSULE_CHARS = 1480;
 const TASK_MARKER_FILES = ['task_plan.md', 'progress.md', 'findings.md', 'TODO.md'];

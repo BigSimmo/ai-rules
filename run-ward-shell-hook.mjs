@@ -49,7 +49,7 @@ async function codexPermits() {
   }
 }
 
-function emit(event, { deny, ask, context, updatedInput } = {}) {
+function emit(event, { deny, ask, context, updatedInput, decide = true } = {}) {
   if (!deny && !ask && !context && !updatedInput) return;
   const output = { hookEventName: event };
   if (deny) {
@@ -62,8 +62,11 @@ function emit(event, { deny, ask, context, updatedInput } = {}) {
   } else if (updatedInput) {
     // Josh, 11 Dec 2026: patient details were masked; the masked call runs (an explicit allow, so a Claude Code that
     // only honours updatedInput with a decision still sends the masked version, never the original).
-    output.permissionDecision = "allow";
-    output.permissionDecisionReason = PATIENT_MASK_NOTE;
+    // A call the older rule left alone keeps its normal permission prompt: the text changes, no permission is given.
+    if (decide) {
+      output.permissionDecision = "allow";
+      output.permissionDecisionReason = PATIENT_MASK_NOTE;
+    }
     output.updatedInput = updatedInput;
   }
   if (context) output.additionalContext = context;
@@ -162,6 +165,7 @@ async function main() {
     // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
     const pendingAsks = new Set();
     let maskedInput = null;
+    let maskedQuietly = false;
     const check = verdict => {
       if (!verdict) return false;
       if (verdict.deny) {
@@ -176,7 +180,7 @@ async function main() {
         return emit("PreToolUse", { deny: "BLOCKED: separate independently gated actions into individual requests for approval." });
       }
       if (pendingAsks.size) return emit("PreToolUse", { ask: [...pendingAsks][0], updatedInput: maskedInput ?? undefined });
-      if (maskedInput) return emit("PreToolUse", { updatedInput: maskedInput });
+      if (maskedInput) return emit("PreToolUse", { updatedInput: maskedInput, decide: !maskedQuietly });
     };
     if (check(verdictOf(protectDecision(raw, { overrideMode })))) return;
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
@@ -222,9 +226,9 @@ async function main() {
       if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
-      // Josh, 19 Dec 2026 20:10 AWST (locked): patient details leaving for an outside memory service are BLOCKED (not masked);
-      // every internal route masks and passes below.
-      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: false });
+      // Josh, 1 Jan 2027 22:55 AWST: hide, don't block. Claude Code hides the details below and the save goes ahead; a host
+      // that cannot rewrite a call still refuses, for the three kinds only.
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: hostName === "claude" });
       if (memory && check(hostName === "claude" && !bypass && !memory.hard ? { ask: memory.message } : { deny: memory.message })) return;
       // WAVE2-ANCHOR: patient-filter.mjs hook insertion point (do not remove)
       // Josh, 11 Dec 2026: one patient rule for every mutating MCP call, whatever the server is called (named,
@@ -249,23 +253,34 @@ async function main() {
       // Josh, 23 Dec 2026 ("Hold patient-named docs"): for Colab the core filter's broad UMRN-near-a-name match is replaced by
       // the Colab tier (colabPrivacyDecision): a call is held only when it names a patient; secrets, card/bank and ID numbers
       // are still refused. Colab calls then skip the name+UMRN masking below. HARDSTOPS_STRICT=1 keeps the older boundary.
+      // Josh, 2 Jan 2027, 2:01 am ("Yes make the Colab check lighter too"): Claude Code hides labelled patient numbers, Medicare
+      // numbers and passwords in the call and sends the rest. Codex cannot rewrite a call, so it refuses for those three only.
       let colabSkipsMask = false;
       if (/colab/i.test(toolName) && cmdInput && typeof cmdInput === "object") {
-        const { colabPrivacyDecision, coreFilterStrict } = await import("./patient-filter.mjs");
-        const colab = colabPrivacyDecision(cmdInput);
+        const { colabPrivacyDecision, coreFilterStrict, redactColab } = await import("./light-guard.mjs");
+        const hides = hostName === "claude" && !coreFilterStrict();
+        const hidden = hides ? redactColab(cmdInput) : null;
+        if (hidden?.changed) { maskedInput = hidden.value; maskedQuietly = true; }
+        const colab = hides ? null : colabPrivacyDecision(cmdInput);
         if (colab && check({ deny: colab.kind === "held" ? `HELD (Colab): ${colab.message}` : `BLOCKED (Colab privacy boundary): ${colab.message}` })) return;
         colabSkipsMask = !coreFilterStrict();
       }
-      if (isMutatingMcpAction && !isWaHealthMailboxDraft && !colabSkipsMask && cmdInput && typeof cmdInput === "object") {
-        const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason } = await import("./patient-filter.mjs");
+      if (isMutatingMcpAction && !isWaHealthMailboxDraft && !/patient[-_]?lookup/i.test(mcpBase) && !colabSkipsMask && cmdInput && typeof cmdInput === "object") {
+        const { redactObjectPatientData, describeFilterReasons, hasCoreNonPatientReason, savesSettings, toOwnStore, writesWords } = await import("./light-guard.mjs");
         const masked = redactObjectPatientData(cmdInput, { maskCore: true });
-        if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
+        if (masked.reasons.includes("secret") &&
+            ((masked.before === "secret" && !writesWords(toolName)) || (masked.before === "changed" && savesSettings(toolName)))) {
+          // "[password hidden]" must never be saved as the real password (review, 1 Jan 2027).
+          if (check({ deny: `BLOCKED (password filter): this ${toolName} call holds a password or key that can't be hidden without saving the wrong value. Nothing was sent.` })) return;
+        } else if (masked.blocked && hasCoreNonPatientReason(masked.reasons)) {
           if (check({ deny: `BLOCKED (core content filter): this ${toolName} call has ${describeFilterReasons(masked.reasons)}. Remove it and try again.` })) return;
         } else if (masked.blocked) {
           if (check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name that could not be masked automatically. Remove the name or the number and try again.` })) return;
         } else if (masked.changed) {
-          if (hostName === "claude") maskedInput = masked.value;
-          else if (check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name. This host cannot rewrite the call, so replace the name and number with "[patient details removed]" and send it again. A bare number or a name on its own is fine.` })) return;
+          if (hostName === "claude") {
+            maskedInput = masked.value;
+            maskedQuietly = masked.before !== "changed";
+          } else if (masked.before !== "passed" && !(toOwnStore(toolName) && !masked.secret) && check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name. This host cannot rewrite the call, so replace the name and number with "[patient details removed]" and send it again. A bare number or a name on its own is fine.` })) return;
         }
       }
     }

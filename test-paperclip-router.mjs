@@ -115,17 +115,26 @@ for (const text of [
   assert.equal(res.trigger, true, `Expected routing for: ${text} (got ${res.reason})`);
 }
 
-// 3a2. Option A near-misses: UMRN paired with a name-like signal in any common shape is refused.
+// 3a2. Option A near-misses: a labelled UMRN paired with a name-like signal in any common shape is refused.
 for (const text of [
   'Ask codex to review Jane Citizen (UMRN A1234567)',
-  'Ask codex to check Re Mrs Jane Citizen A1234567',
-  'Ask codex to open Citizen-Jane-A1234567.pdf',
-  'Ask codex to open Citizen_Jane_A1234567.pdf',
+  'Ask codex to check Re Mrs Jane Citizen MRN A1234567',
+  'Ask codex to open Citizen-Jane-UMRN-A1234567.pdf',
+  'Ask codex to open Citizen_Jane_UMRN_A1234567.pdf',
   'Ask codex to review From: jane citizen <test@example.com>\nUMRN: a1234567',
 ]) {
   const res = evaluateRouting(text, {});
   assert.equal(res.trigger, false, `Expected near-miss skip for: ${text}`);
   assert.equal(res.reason, 'skip:secret_or_phi');
+}
+// Josh, 1 Jan 2027: hide, don't block. The same shapes with an unlabelled code now route.
+for (const text of [
+  'Ask codex to check Re Mrs Jane Citizen A1234567',
+  'Ask codex to open Citizen-Jane-A1234567.pdf',
+  'Ask codex to open Citizen_Jane_A1234567.pdf',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, true, `Expected routing for: ${text} (got ${res.reason})`);
 }
 
 // 3b. Phase A4 (S1a-calibrated): non-patient WA Health prose without identifiers is NOT blanket-suppressed

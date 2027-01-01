@@ -37,7 +37,7 @@ import {
   PATIENT_MASK,
   knownSpellingsSpec,
   restOfDose,
-} from '../patient-filter.mjs';
+} from '../light-guard.mjs';
 
 // --- Default (core filter) path -----------------------------------------------------------------------------------
 function resolveMemorySwitchState() {

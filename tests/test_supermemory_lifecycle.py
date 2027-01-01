@@ -32,7 +32,7 @@ class PrivacyTests(unittest.TestCase):
         self.hook = self.root / 'hooks' / 'supermemory_hook.py'
         self.hook.parent.mkdir()
         shutil.copyfile(HOOK, self.hook)
-        for name in ('patient_filter.py', 'sensitive-patterns.json'):
+        for name in ('patient_filter.py', 'light_guard.py', 'light_filter.py', 'sensitive-patterns.json'):
             shutil.copyfile(ROOT / name, self.root / name)
         self.enterContext(patch.dict(os.environ, {
             'HOME': str(self.root), 'USERPROFILE': str(self.root),

@@ -323,24 +323,28 @@ test('MCP file writers hard-deny PERMISSIONS.md even on interactive Claude', () 
   assert.equal(JSON.parse(mcpWrite.stdout).hookSpecificOutput.permissionDecision, 'deny');
 });
 
-test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN denied, bare UMRN allowed)', () => {
+test('ward hook: Paperclip writes use the paperclip_write tier (labelled UMRN hidden, or refused where the call cannot be rewritten)', () => {
   const call = (body) => runWardHook(['guard', 'claude'], {
     hook_event_name: 'PreToolUse',
     tool_name: 'mcp__paperclip__paperclipApiRequest',
     tool_input: { method: 'POST', path: '/api/issues', body },
   });
   // Josh, 11 Dec 2026: Claude Code masks the name and number and lets the rest of the write through.
-  const named = call({ title: 'Follow up Citizen_Jane_A1234567.pdf' });
+  // Josh, 1 Jan 2027: hide, don't block. An unlabelled code passes; the labelled twin is hidden.
+  const unlabelled = call({ title: 'Follow up Citizen_Jane_A1234567.pdf' });
+  assert.equal(unlabelled.status, 0, unlabelled.stderr);
+  assert.ok(!/updatedInput|"deny"|"ask"/.test(unlabelled.stdout), unlabelled.stdout);
+  const named = call({ title: 'Follow up Citizen_Jane_UMRN_A1234567.pdf' });
   assert.equal(named.status, 0, named.stderr);
   const namedOut = JSON.parse(named.stdout).hookSpecificOutput;
   assert.equal(namedOut.permissionDecision, 'allow');
   assert.ok(namedOut.updatedInput, named.stdout);
-  assert.doesNotMatch(JSON.stringify(namedOut.updatedInput), /A1234567|Citizen|Jane/);
+  assert.equal(namedOut.updatedInput.body.title, 'Follow up Citizen_Jane_UMRN_[patient number hidden].pdf');
   assert.equal(namedOut.updatedInput.method, 'POST');
   assert.equal(namedOut.updatedInput.path, '/api/issues');
   // Codex cannot rewrite a call, so it refuses with a mask-and-retry message.
   const codex = runWardHook(['guard', 'codex'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__paperclip__paperclipApiRequest',
-    tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up Citizen_Jane_A1234567.pdf' } } });
+    tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up Citizen_Jane_UMRN_A1234567.pdf' } } });
   assert.equal(JSON.parse(codex.stdout).hookSpecificOutput.permissionDecision, 'deny');
   assert.match(codex.stdout, /patient details removed/);
   // Merged-PR audit 10 Dec: Paperclip and Notion under any connector name (remote-devices, UUID) are checked too.
@@ -351,10 +355,13 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
     const o = JSON.parse(r.stdout).hookSpecificOutput;
     assert.equal(o.permissionDecision, 'allow', name);
     assert.ok(o.updatedInput, r.stdout);
-    assert.doesNotMatch(JSON.stringify(o.updatedInput), /Smith|John|1234567/, name);
+    assert.equal(o.updatedInput.title, 'Smith, John UMRN [patient number hidden]', name);
     const plain = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: name, tool_input: { title: 'Check UMRN 1234567 import' } });
     assert.equal(plain.status, 0, plain.stderr);
-    assert.ok(!/updatedInput|"deny"|"ask"/.test(plain.stdout), plain.stdout);
+    // Hidden quietly: the text changes, and no permission is given that the older rule did not give.
+    const quiet = JSON.parse(plain.stdout).hookSpecificOutput;
+    assert.equal(quiet.updatedInput.title, 'Check UMRN [patient number hidden] import', name);
+    assert.equal(quiet.permissionDecision, undefined, name);
   }
   // Colab keeps its stricter boundary: a bare UMRN is refused there, on both hosts (Codex review, PR 283). This file runs with
   // HARDSTOPS_STRICT=1, which keeps that boundary; the default Colab tier (23 Dec 2026) is tested in tests/regression/colab-tier.mjs.
@@ -375,10 +382,12 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
   assert.ok(gmailOut.updatedInput, gmailDraft.stdout);
   assert.equal(gmailOut.updatedInput.tools[0].tool_slug, 'GMAIL_CREATE_EMAIL_DRAFT');
   assert.equal(gmailOut.updatedInput.tools[0].arguments.recipient_email, 'x@example.com');
-  assert.doesNotMatch(JSON.stringify(gmailOut.updatedInput), /Jane|Citizen|1234567/);
+  assert.equal(gmailOut.updatedInput.tools[0].arguments.body, 'Jane Citizen UMRN [patient number hidden]');
   const bare = call({ title: 'Check UMRN 1234567 import' });
   assert.equal(bare.status, 0, bare.stderr);
-  assert.ok(!/updatedInput|"deny"|"ask"/.test(bare.stdout), bare.stdout);
+  const bareOut = JSON.parse(bare.stdout).hookSpecificOutput;
+  assert.equal(bareOut.updatedInput.body.title, 'Check UMRN [patient number hidden] import');
+  assert.equal(bareOut.permissionDecision, undefined);
   // A plain HTTP GET through a wrapper is a read and is left alone (cubic review, PR 283).
   const getProxy = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__composio__COMPOSIO_EXECUTE_PROXY',
     tool_input: { method: 'GET', endpoint: '/search?q=Jane Citizen UMRN 1234567' } });

@@ -844,7 +844,7 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory session state file is damaged or unreadable (fail-closed); verify or remove the broken state file to re-enable Supermemory for this chat.';
   }
 
-  const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
+  const { checkObjectPatientData } = await import(siblingUrl('light-guard.mjs'));
   const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'paperclip_write' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
@@ -2458,7 +2458,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     // JOSA-979 (privacy fails closed): a filter that throws refuses the write with a clear reason instead of letting it through unchecked.
     let phi;
     try {
-      phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
+      phi = checkObjectPatientData(mcpPayload?.tool_input, { tier, tool: toolName });
     } catch (err) {
       return {
         decision: 'deny',
@@ -3986,7 +3986,7 @@ if (isDirect) {
             applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
           }
           if (!denyReason) {
-            const { checkObjectPatientData, colabPrivacyDecision } = await import(siblingUrl('patient-filter.mjs'));
+            const { checkObjectPatientData, colabPrivacyDecision } = await import(siblingUrl('light-guard.mjs'));
             const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK, checkObjectPatientData, colabPrivacyDecision });
             if (mcpHit) {
               if (mcpHit.caution) {

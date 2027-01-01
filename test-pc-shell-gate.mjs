@@ -216,7 +216,8 @@ test('approved: runs once, output passes the patient filter and the log holds no
   assert.equal(r.exit, 0);
   assert.equal(ran, 1);
   assert.doesNotMatch(r.stdout, /A1234567/, 'made-up UMRN is masked');
-  assert.match(r.stdout, /\[patient details removed\]/);
+  // Josh, 1 Jan 2027: hide, don't block. The labelled number is hidden and the rest of the line stays.
+  assert.match(r.stdout, /Patient: Jane Citizen UMRN \[patient number hidden\] seen today/);
   const log = logOf(f);
   assert.equal(log.length, 1);
   assert.equal(log[0].outcome, 'approved');

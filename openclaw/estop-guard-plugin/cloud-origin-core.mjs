@@ -28,7 +28,7 @@
 // hardstops.mjs and patient-filter.mjs here are byte copies of the repo-root files (the test checks them).
 import os from 'node:os';
 import { evaluateHardstops } from './hardstops.mjs';
-import { checkObjectPatientData, describeFilterReasons } from './patient-filter.mjs';
+import { checkObjectPatientData, describeFilterReasons } from './light-guard.mjs';
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
@@ -227,9 +227,9 @@ export function sharedHardstops(command, toolName = 'exec') {
 }
 
 /** The one shared core content filter over a tool call's arguments; undefined when clean. */
-export function coreContent(params, label = 'this call') {
+export function coreContent(params, label = 'this call', tool = '') {
   if (params == null || typeof params !== 'object') return undefined;
-  const r = checkObjectPatientData(params, { tier: 'paperclip_write' });
+  const r = checkObjectPatientData(params, { tier: 'paperclip_write', tool });
   if (!r.blocked) return undefined;
   return refuse(`BLOCKED: core content filter: ${label} on Josh's PC carries ${describeFilterReasons(r.reasons)} (${r.reasons.join(', ')}). Remove it and try again.`);
 }
@@ -286,7 +286,7 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
       const inner = String(p.action ?? '').toLowerCase() === 'invoke' ? parseJson(p.invokeParamsJson) : p;
       return decideNodeAction(action, inner ?? p);
     }
-    return isMcpShapedTool(toolName, ctx) ? coreContent(params, `the ${String(toolName).slice(0, 60)} call`) : undefined;
+    return isMcpShapedTool(toolName, ctx) ? coreContent(params, `the ${String(toolName).slice(0, 60)} call`, toolName) : undefined;
   }
   if (!isNodeExec && !targetsNode(params, s)) return undefined;
   const base = params?.command ?? params?.cmd;
