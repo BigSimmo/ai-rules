@@ -20,27 +20,26 @@ OWN_MASK_RE = re.compile(r"""\[(?:patient number|Medicare number|password) hidde
 LABEL = r"""(?:U\.?M\.?R\.?N|M\.?R\.?N|U\.?R\.?N|U\.?R\.?(?=[ .]*(?:no|num|number|id|#|:))|hosp(?:ital)?[ .]*(?:no|num|number|id)\b|medical[ ]+record(?:[ ]+(?:no|num|number|id))?|(?:patient|pt|chart)[ ]*(?:no|num|number|id)\b)"""
 LINK = r"""(?:[ ]+(?:for|of)[ ]+[^\n\d:|]{1,40}?(?=[ ]+is\b|:))?(?:[\s:=#.,;"'()\[\]{}\/>-]|\b(?:is|was|no|num|number|id|code|of)\b){0,14}"""
 _UNIT = r"""(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])"""
-# What ends a dose or a measurement, in full. Used only to leave a large amount alone, never to hide more.
-ANY_UNIT = r"""(?:mg|mcg|ug|ng|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|nanog(?:rams?)?|milligrams?|grams?|kg|m?ls?|(?:milli|micro)?lit(?:re|er)s?|m?mol|(?:milli|micro)?moles?|meq|i\.?u|ku|mu|u|g|(?:million|mega|international|int)[ -]?(?:international[ ]?)?units?|mega|million|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|cells?|copies|x[ ]?10|bpm|mm[ ]?hg|cm|%)(?![A-Za-z])"""
-GROUPED = r"""\d{1,3}(?:(?:,|[ ]{1,3})\d{3})+(?:\.\d+)?"""
-ROUND = r"""(?:\d{1,3}(?:(?:,|[ ]{1,3})\d{3})*(?:,|[ ]{1,3})000|\d{1,3}(?:,|[ ]{1,3})\d00|\d+000|\d{2,3}00)(?!\d)(?:\.\d+)?"""
-RANGE = r"""[ ]{0,3}(?:-|/|to|or|and|x)[ ]{0,3}"""
-# A large amount and its unit: "1 200 000 units", "1 000 000 to 2 000 000 units", "1200000 MU". In a range the second amount
-# must be long too, because "MRN 445 566 - 10 mg" is a patient number and then a dose. The first amount must end in
-# zeros as large doses do, because "MRN 1234567 - 1200000 units" starts with a patient number.
-BIG_DOSE_RE = re.compile(r"""(?:""" + ROUND + r"""|\d{1,4}(?=""" + RANGE + ROUND + r"""))(?:""" + RANGE + r"""(?=\d(?:[ ,]{0,3}\d){4})(?:""" + GROUPED + r"""|\d+(?:\.\d+)?))*[ -]{0,3}(?![lg](?![A-Za-z]))""" + ANY_UNIT, re.ASCII | re.I)
-# After a comma or "and", a round amount is a dose even when the next amount in its range is small ("1200000 then 600 units").
-NEXT_DOSE_RE = re.compile(ROUND + r"""(?:""" + RANGE + r"""|[ ]{0,3}then[ ]{1,3})(?:""" + GROUPED + r"""|\d+(?:\.\d+)?)[ -]{0,3}(?![lg](?![A-Za-z]))""" + ANY_UNIT, re.ASCII | re.I)
-# A patient number split in an unusual place: seven or eight digits in two parts ("UMRN 12 34567"), one digit at a time, or
-# in thousands ("UMRN 1 234 567"). Accepted only straight after a label, never for a further number in a list, and never when
-# it reads as a round amount, a dose, a date or a time.
+# What ends a dose or a measurement, in full. Used only to leave an amount alone, never to hide more.
+ANY_UNIT = r"""(?:mg|mcg|ug|ng|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|nanog(?:rams?)?|milligrams?|grams?|kg|m?ls?|(?:milli|micro)?lit(?:re|er)s?|(?:milli|micro|nano|pico|[mnpu\u00b5\u03bc])?mol(?:es?)?|meq|i\.?u|ku|mu|u|g|(?:million|mega|international|int\.?)[ -]?(?:international[ ]?)?units?|mega|million|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|cells?|copies|x[ ]?10|bpm|mm[ ]?hg|cm|%)(?![A-Za-z])"""
+GAP = r"""(?:[ ]{0,3}[(-]?|\t)(?!l(?![A-Za-z]))"""
+AMT = r"""(?:\d{1,3}(?:(?:,|[ ]{1,3})\d{3})+|\d+)(?:\.\d+)?(?!\d)"""
+BIG = r"""(?=\d(?:[ ,]{0,3}\d){4})""" + AMT
+JOIN = r"""(?:[ ]{0,3}(?:-|/|&|\bto\b|\bup to\b|\bor\b|\band/or\b|\band\b|\bx\b)[ ]{0,3}|[ ]{0,3},?[ ]{0,3}\bthen\b[ ]{0,3})"""
+# A patient number split in an unusual place ("UMRN 12 34567"), one digit at a time, or in thousands ("UMRN 1 234 567").
+# Accepted only straight after a label or as the whole of a table cell, and never when it reads as an amount.
 SPLIT = r"""(?:-|[ ]{1,3})"""
-PARTS = r"""(?:\d""" + SPLIT + r"""\d{6,7}|\d{2}""" + SPLIT + r"""\d{5,6}|\d{3}""" + SPLIT + r"""\d{4,5}|\d{4}""" + SPLIT + r"""\d{3,4}|\d(?:""" + SPLIT + r"""\d){6,7})"""
-ENDS = r"""(?=[ ]*(?:\Z|[\n,;)\]|]|\.(?!\d)))(?!,\d)"""
+ODD = r"""(?:\d""" + SPLIT + r"""\d{6,7}|\d{2}""" + SPLIT + r"""\d{5,6}|\d{3}""" + SPLIT + r"""\d{5}|\d{3}[ ]{2,3}\d{4}|\d{4}[ ]{2,3}\d{3,4}|\d(?:""" + SPLIT + r"""\d){6}(?![ ,;-]{0,3}\d))(?<!000)(?!\d)"""
+THOUSANDS = r"""\d{1,2}[ ]{1,3}\d{3}[ ]{1,3}(?!\d00)\d{3}(?!\d)"""
 NOT_DOSE = r"""(?![.:]\d|[ ]?/[ ]?\d|(?:[ ]{1,3}(?:to|or)[ ]{1,3}\d[\d ,.]*)?[ -]{0,3}(?![lgu](?![A-Za-z]))(?:""" + ANY_UNIT + r"""|""" + _UNIT + r"""))"""
-SPLITS = r"""(?:[A-Za-z][ -]{0,3}(?:\d{7}|""" + PARTS + r""")(?!\d)""" + NOT_DOSE + r"""|""" + PARTS + r"""(?!\d)""" + NOT_DOSE + r"""|\d{1,2}[ ]{1,3}\d{3}[ ]{1,3}(?!\d00)\d{3}(?![ ,]{0,3}\d|[ ]{0,3}u(?![A-Za-z]))""" + NOT_DOSE + r"""|(?:\d{5}""" + SPLIT + r"""\d{2,3}|\d{6}""" + SPLIT + r"""\d{1,2})""" + ENDS + r""")"""
-SOLID = r"""(?!\d{4}-\d\d-\d\d(?!\d))(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?:[A-Za-z][ -]?\d(?:[ -]?\d){6}|\d{5,10}|\d{2,4}[ -]\d{2,4}[ -]\d{2,4}(?!(?:[ ,]\d{3})*(?:\.\d+)?(?:[ ]?(?:-|to)[ ]?\d[\d.]*)?[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z]))(?!\.\d|[ ]?/[ ]?\d)|\d{3,4}[ -]\d{3,4}(?!(?:\.\d+)?[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])))(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)"""
-NUMBER = r"""(?:(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?!\d{1,2}[ -]\d{1,2}[ -](?:19|20)\d\d(?!\d))""" + SPLITS + r"""(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)|""" + SOLID + r""")"""
+SPLITS = r"""(?:[A-Za-z][ -]{0,3}(?:\d{7}|""" + ODD + r""")(?!\d)""" + NOT_DOSE + r"""|""" + ODD + NOT_DOSE + r"""|""" + THOUSANDS + r"""(?![ ,;]{0,3}\d|[ ]{0,3}u(?![A-Za-z]))""" + NOT_DOSE + r""")(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)"""
+# A large round amount and its unit, singly or in a range: "1200000 to 2400000 units", "600 000 and/or 1 200 000 units".
+ROUND_AHEAD_RE = re.compile(r"""(?:\d{1,3}(?:[ ]{1,3}\d{3})?[ ]{1,3}000|\d{3,}000|\d{3}00|\d{1,4}""" + JOIN + r"""\d{1,3}[ ]{1,3}000)(?!\d)(?:""" + JOIN + BIG + r""")*""" + GAP + ANY_UNIT, re.ASCII | re.I)
+# After a comma or "and", a round amount is a dose even when the next amount is small ("1200000 then 600 units").
+NEXT_DOSE_RE = re.compile(r"""(?:\d{3,}000|\d{3}00)(?!\d)(?:""" + JOIN + AMT + r"""|[ ]{0,3}[,;][ ]{0,3}""" + BIG + r""")+""" + GAP + ANY_UNIT, re.ASCII | re.I)
+# A dose, a range or a list of doses: "75 micrograms/h", "50, 100, 150 mg".
+FIGURES_RE = re.compile(AMT + r"""(?:(?:""" + JOIN + r"""|[ ]{0,3}[,;][ ]{0,3}(?:(?:and|or|then)[ ]{1,3})?)""" + AMT + r""")*[ ]{0,3}[-(]?""" + ANY_UNIT, re.ASCII | re.I)
+NUMBER = r"""(?!\d{4}-\d\d-\d\d(?!\d))(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?:[A-Za-z][ -]?\d(?:[ -]?\d){6}|\d{5,10}|\d{2,4}[ -]\d{2,4}[ -]\d{2,4}(?!(?:[ ,]\d{3})*(?:\.\d+)?(?:[ ]?(?:-|to)[ ]?\d[\d.]*)?[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z]))(?!\.\d|[ ]?/[ ]?\d)|\d{3,4}[ -]\d{3,4}(?!(?:\.\d+)?[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])))(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)"""
 # The amount and unit of a dose, tested where a number starts. One-letter units count only after a short number.
 AMOUNT = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 DOSE_UNIT = (r"(?:mg|mcg|ug|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|milligrams?|grams?|kg|mls?|mmol|iu|international units?|units?|tabs?|"
@@ -56,13 +55,23 @@ DATE_RE = re.compile(r"(?:0?[1-9]|[12]\d|3[01])[ -](?:0?[1-9]|1[0-2])[ -](?:(?:1
 
 
 def _is_dose(text: str, at: int) -> bool:
-    return bool(DOSE_AT_RE.match(text[at:at + 60]) or BIG_DOSE_RE.match(text[at:at + 80]) or DATE_RE.match(text[at:at + 80]))
+    return bool(DOSE_AT_RE.match(text[at:at + 60]) or ROUND_AHEAD_RE.match(text[at:at + 80]) or DATE_RE.match(text[at:at + 80]))
+
+
+# "MRN 738 334 50, 100, 150 mg": the third group is the first dose, so the number ends before it.
+TWO_GROUPS_RE = re.compile(r"([0-9]{2,4}[ -][0-9]{2,4})[ -]+(?=[0-9]{2,4}\Z)")
+
+
+def _number_end(number: str, ahead: str) -> int:
+    m = TWO_GROUPS_RE.match(number)
+    return m.end(1) if m and m.end(1) > 6 and FIGURES_RE.match(ahead[m.end():]) else len(number)
 
 
 SECRET_LABEL = r"""(?:password|passcode|passphrase|passwd|pwd|pin|secret|api[ _-]?key|secret[ _-]?key|access[ _-]?token|auth[ _-]?token|private[ _-]?key)"""
 LABELLED_RE = re.compile(rf"(?<![A-Za-z0-9])(?:patient|client|pt)?{LABEL}s?(?![A-Za-z]){LINK}(?<![A-Za-z])({NUMBER})", re.ASCII | re.I)
+SPLIT_LABELLED_RE = re.compile(rf"(?<![A-Za-z0-9])(?:patient|client|pt)?{LABEL}s?(?![A-Za-z]){LINK}(?<![A-Za-z])({SPLITS})", re.ASCII | re.I)
 GLUED_RE = re.compile(r"""(?<![A-Za-z0-9])(?:U?MRN|URN)([A-Za-z]?\d{6,8})(?![A-Za-z0-9])""", re.ASCII | re.I)
-MORE_RE = re.compile(rf"[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?=[A-Za-z]?\d{{6}})({SOLID})", re.ASCII | re.I)
+MORE_RE = re.compile(rf"[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?=[A-Za-z]?\d{{6}})({NUMBER})", re.ASCII | re.I)
 LABEL_AFTER_RE = re.compile(r"""(?<![A-Za-z0-9])([A-Za-z]?\d{6,8})(?=[ ]{0,2}[(\[]?[ ]?(?:U?MRN|URN)\b(?![ ]*[:=#]))""", re.ASCII | re.I)
 LABEL_LINE_RE = re.compile(rf"(?<![A-Za-z0-9]){LABEL}s?(?![A-Za-z0-9])[^\n|]{{0,60}}\Z", re.ASCII | re.I)
 CODE_RE = re.compile(r"""(?<![A-Za-z0-9])[A-Za-z]\d{7}(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)""", re.ASCII)
@@ -72,11 +81,12 @@ CLIENT_ONLY_RE = re.compile(r"""(?<![A-Za-z0-9])(?:patients?|pts?)(?![A-Za-z0-9]
 MEDICARE_RE = re.compile(r"""\bmedicare\b[^\n]{0,60}?(?<!\d)([2-6]\d{3}[ .-]?\d{5}[ .-]?\d(?:[/-]?\d(?![\d.,]*\d|[ ]?[/-][ ]?\d|(?:[ ]\d{3})*[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])))?)(?!\d)""", re.ASCII | re.I)
 COLUMNS = (
     ("number", re.compile(rf"^\W*{LABEL}s?\W*$|^\W*UR\W*$", re.ASCII | re.I),
-     re.compile(rf"(?<![A-Za-z0-9])[A-Za-z]?\d{{5,10}}(?![A-Za-z0-9]|-[0-9A-Fa-f]{{4}}-)|(?<![A-Za-z0-9])(?<![A-Za-z0-9][ -]){SPLITS}(?=\W*$)", re.ASCII | re.I)),
+     re.compile(rf"(?<![A-Za-z0-9])[A-Za-z]?\d{{5,10}}(?![A-Za-z0-9]|-[0-9A-Fa-f]{{4}}-)", re.ASCII | re.I)),
     ("medicare", re.compile(r"^\W*medicare(?:[ ]+(?:card|no|num|number))*\W*$", re.ASCII | re.I),
      re.compile(r"(?<!\d)[2-6]\d{3}[ .-]?\d{5}[ .-]?\d(?:[/-]?\d(?![\d.,]*\d|[ ]?[/-][ ]?\d|(?:[ ]\d{3})*[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])))?(?!\d)", re.ASCII | re.I)),
     ("secret", re.compile(rf"^\W*{SECRET_LABEL}s?\W*$", re.ASCII | re.I),
      re.compile(r"(?<!\S)(?=\S{0,200}\d)(?!\[)\S{4,200}(?!\S)", re.ASCII)),
+    ("number", re.compile(rf"^\W*{LABEL}s?\W*$|^\W*UR\W*$", re.ASCII | re.I), re.compile(rf"\A[^A-Za-z0-9]*({SPLITS})(?=\W*\Z)", re.ASCII | re.I)),
 )
 SECRET_LINE_RE = re.compile(r"""(?<![A-Za-z0-9])""" + SECRET_LABEL + r"""(?:(?:[ ]+is)?[ ]*[:=]|[ ]+(?:for|to|of)[ ]+[^\n\d:=]{1,40}?[ ]is(?=[ ]+(?!\d+-?[A-Za-z]+\b)))[ ]*["']?((?=[^\s"']{0,200}\d)(?!https?:|op:|\$|%|\[|<|\{)[^\s"',;|]{6,200})""", re.ASCII | re.I)
 KEY_NUMBER_RE = re.compile(r"""^(?:patient|client|pt|hospital)?[ _-]?(?:u?mrn|urn)s?(?:[ _-]?(?:no|num|number|id|value)s?)?$|^(?:hospital|medical[ _-]?record|patient|pt)[ _-]?(?:no|num|number|id)s?$""", re.ASCII | re.I)
@@ -173,8 +183,8 @@ def _table_spans(text: str) -> list[Span]:
             for i, kind, value in [*(columns or []), *((i + 1, k, v) for i, k, v in labelled)]:
                 if i < len(cells):
                     cell, where = cells[i]
-                    spans += [(where + m.start(), where + m.end(), kind) for m in value.finditer(cell)
-                              if kind == "medicare" or not _is_dose(cell, m.start())]
+                    spans += [(where + m.start(m.lastindex or 0), where + m.end(m.lastindex or 0), kind) for m in value.finditer(cell)
+                              if kind == "medicare" or not _is_dose(cell, m.start(m.lastindex or 0))]
             columns = columns or labelled or None
     return spans
 
@@ -198,9 +208,17 @@ def _plain_spans(original: str) -> list[Span]:
         rows = re.sub(r"\n", lambda m: " " if original[places[m.start()]] == "\n" else "\n", text)
     found = _table_spans(rows)
     found += [(*m.span(1), "medicare") for m in MEDICARE_RE.finditer(text)]
+    starts = []
     for m in LABELLED_RE.finditer(text):
+        start, end = m.span(1)
+        found.append((start, start + _number_end(m.group(1), text[start:start + 120]), "number"))
+        starts.append(end)
+    for m in SPLIT_LABELLED_RE.finditer(text):
         found.append((*m.span(1), "number"))
-        more = MORE_RE.match(text, m.end(1))
+        if not re.match(r"\W*(?:and|or)?\W*0", text[m.end(1):m.end(1) + 12], re.ASCII | re.I):
+            starts.append(m.end(1))
+    for start in starts:
+        more = MORE_RE.match(text, start)
         while more and not NEXT_DOSE_RE.match(text[more.start(1):more.start(1) + 80]):
             found.append((*more.span(1), "number"))
             more = MORE_RE.match(text, more.end(1))

@@ -15,27 +15,26 @@ const UNIT = String.raw`(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|gr
 const LABEL = String.raw`(?:U\.?M\.?R\.?N|M\.?R\.?N|U\.?R\.?N|U\.?R\.?(?=[ .]*(?:no|num|number|id|#|:))|hosp(?:ital)?[ .]*(?:no|num|number|id)\b|medical[ ]+record(?:[ ]+(?:no|num|number|id))?|(?:patient|pt|chart)[ ]*(?:no|num|number|id)\b)`;
 // Words allowed between a label and its number ("UMRN is", "MRN no.", "hospital number: #", "UMRN for Jane is").
 const LINK = String.raw`(?:[ ]+(?:for|of)[ ]+[^\n\d:|]{1,40}?(?=[ ]+is\b|:))?(?:[\s:=#.,;"'()\[\]{}\\/>-]|\b(?:is|was|no|num|number|id|code|of)\b){0,14}`;
-// What ends a dose or a measurement, in full. Used only to leave a large amount alone, never to hide more.
-const ANY_UNIT = String.raw`(?:mg|mcg|ug|ng|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|nanog(?:rams?)?|milligrams?|grams?|kg|m?ls?|(?:milli|micro)?lit(?:re|er)s?|m?mol|(?:milli|micro)?moles?|meq|i\.?u|ku|mu|u|g|(?:million|mega|international|int)[ -]?(?:international[ ]?)?units?|mega|million|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|cells?|copies|x[ ]?10|bpm|mm[ ]?hg|cm|%)(?![A-Za-z])`;
-const GROUPED = String.raw`\d{1,3}(?:(?:,|[ ]{1,3})\d{3})+(?:\.\d+)?`;
-const ROUND = String.raw`(?:\d{1,3}(?:(?:,|[ ]{1,3})\d{3})*(?:,|[ ]{1,3})000|\d{1,3}(?:,|[ ]{1,3})\d00|\d+000|\d{2,3}00)(?!\d)(?:\.\d+)?`;
-const RANGE = String.raw`[ ]{0,3}(?:-|\/|to|or|and|x)[ ]{0,3}`;
-// A large amount and its unit: "1 200 000 units", "1 000 000 to 2 000 000 units", "1200000 MU". In a range the second amount
-// must be long too, because "MRN 445 566 - 10 mg" is a patient number and then a dose. The first amount must end in
-// zeros as large doses do, because "MRN 1234567 - 1200000 units" starts with a patient number.
-const BIG_DOSE_RE = new RegExp(String.raw`^(?:${ROUND}|\d{1,4}(?=${RANGE}${ROUND}))(?:${RANGE}(?=\d(?:[ ,]{0,3}\d){4})(?:${GROUPED}|\d+(?:\.\d+)?))*[ -]{0,3}(?![lg](?![A-Za-z]))${ANY_UNIT}`, 'i');
-// After a comma or "and", a round amount is a dose even when the next amount in its range is small ("1200000 then 600 units").
-const NEXT_DOSE_RE = new RegExp(String.raw`^${ROUND}(?:${RANGE}|[ ]{0,3}then[ ]{1,3})(?:${GROUPED}|\d+(?:\.\d+)?)[ -]{0,3}(?![lg](?![A-Za-z]))${ANY_UNIT}`, 'i');
-// A patient number split in an unusual place: seven or eight digits in two parts ("UMRN 12 34567"), one digit at a time, or
-// in thousands ("UMRN 1 234 567"). Accepted only straight after a label, never for a further number in a list, and never when
-// it reads as a round amount, a dose, a date or a time.
+// What ends a dose or a measurement, in full. Used only to leave an amount alone, never to hide more.
+const ANY_UNIT = String.raw`(?:mg|mcg|ug|ng|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|nanog(?:rams?)?|milligrams?|grams?|kg|m?ls?|(?:milli|micro)?lit(?:re|er)s?|(?:milli|micro|nano|pico|[mnpu\u00b5\u03bc])?mol(?:es?)?|meq|i\.?u|ku|mu|u|g|(?:million|mega|international|int\.?)[ -]?(?:international[ ]?)?units?|mega|million|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|cells?|copies|x[ ]?10|bpm|mm[ ]?hg|cm|%)(?![A-Za-z])`;
+const GAP = String.raw`(?:[ ]{0,3}[(-]?|\t)(?!l(?![A-Za-z]))`;
+const AMT = String.raw`(?:\d{1,3}(?:(?:,|[ ]{1,3})\d{3})+|\d+)(?:\.\d+)?(?!\d)`;
+const BIG = String.raw`(?=\d(?:[ ,]{0,3}\d){4})${AMT}`;
+const JOIN = String.raw`(?:[ ]{0,3}(?:-|\/|&|\bto\b|\bup to\b|\bor\b|\band\/or\b|\band\b|\bx\b)[ ]{0,3}|[ ]{0,3},?[ ]{0,3}\bthen\b[ ]{0,3})`;
+// A patient number split in an unusual place ("UMRN 12 34567"), one digit at a time, or in thousands ("UMRN 1 234 567").
+// Accepted only straight after a label or as the whole of a table cell, and never when it reads as an amount.
 const SPLIT = String.raw`(?:-|[ ]{1,3})`;
-const PARTS = String.raw`(?:\d${SPLIT}\d{6,7}|\d{2}${SPLIT}\d{5,6}|\d{3}${SPLIT}\d{4,5}|\d{4}${SPLIT}\d{3,4}|\d(?:${SPLIT}\d){6,7})`;
-const ENDS = String.raw`(?=[ ]*(?:$|[\n,;)\]|]|\.(?!\d)))(?!,\d)`;
+const ODD = String.raw`(?:\d${SPLIT}\d{6,7}|\d{2}${SPLIT}\d{5,6}|\d{3}${SPLIT}\d{5}|\d{3}[ ]{2,3}\d{4}|\d{4}[ ]{2,3}\d{3,4}|\d(?:${SPLIT}\d){6}(?![ ,;-]{0,3}\d))(?<!000)(?!\d)`;
+const THOUSANDS = String.raw`\d{1,2}[ ]{1,3}\d{3}[ ]{1,3}(?!\d00)\d{3}(?!\d)`;
 const NOT_DOSE = String.raw`(?![.:]\d|[ ]?\/[ ]?\d|(?:[ ]{1,3}(?:to|or)[ ]{1,3}\d[\d ,.]*)?[ -]{0,3}(?![lgu](?![A-Za-z]))(?:${ANY_UNIT}|${UNIT}))`;
-const SPLITS = String.raw`(?:[A-Za-z][ -]{0,3}(?:\d{7}|${PARTS})(?!\d)${NOT_DOSE}|${PARTS}(?!\d)${NOT_DOSE}|\d{1,2}[ ]{1,3}\d{3}[ ]{1,3}(?!\d00)\d{3}(?![ ,]{0,3}\d|[ ]{0,3}u(?![A-Za-z]))${NOT_DOSE}|(?:\d{5}${SPLIT}\d{2,3}|\d{6}${SPLIT}\d{1,2})${ENDS})`;
-const SOLID = String.raw`(?!\d{4}-\d\d-\d\d(?!\d))(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?:[A-Za-z][ -]?\d(?:[ -]?\d){6}|\d{5,10}|\d{2,4}[ -]\d{2,4}[ -]\d{2,4}(?!(?:[ ,]\d{3})*(?:\.\d+)?(?:[ ]?(?:-|to)[ ]?\d[\d.]*)?[ -]?${UNIT})(?!\.\d|[ ]?\/[ ]?\d)|\d{3,4}[ -]\d{3,4}(?!(?:\.\d+)?[ -]?${UNIT}))(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)`;
-const NUMBER = String.raw`(?:(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?!\d{1,2}[ -]\d{1,2}[ -](?:19|20)\d\d(?!\d))${SPLITS}(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)|${SOLID})`;
+const SPLITS = String.raw`(?:[A-Za-z][ -]{0,3}(?:\d{7}|${ODD})(?!\d)${NOT_DOSE}|${ODD}${NOT_DOSE}|${THOUSANDS}(?![ ,;]{0,3}\d|[ ]{0,3}u(?![A-Za-z]))${NOT_DOSE})(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)`;
+// A large round amount and its unit, singly or in a range: "1200000 to 2400000 units", "600 000 and/or 1 200 000 units".
+const ROUND_AHEAD_RE = new RegExp(String.raw`^(?:\d{1,3}(?:[ ]{1,3}\d{3})?[ ]{1,3}000|\d{3,}000|\d{3}00|\d{1,4}${JOIN}\d{1,3}[ ]{1,3}000)(?!\d)(?:${JOIN}${BIG})*${GAP}${ANY_UNIT}`, 'i');
+// After a comma or "and", a round amount is a dose even when the next amount is small ("1200000 then 600 units").
+const NEXT_DOSE_RE = new RegExp(String.raw`^(?:\d{3,}000|\d{3}00)(?!\d)(?:${JOIN}${AMT}|[ ]{0,3}[,;][ ]{0,3}${BIG})+${GAP}${ANY_UNIT}`, 'i');
+// A dose, a range or a list of doses: "75 micrograms/h", "50, 100, 150 mg".
+const FIGURES_RE = new RegExp(String.raw`^${AMT}(?:(?:${JOIN}|[ ]{0,3}[,;][ ]{0,3}(?:(?:and|or|then)[ ]{1,3})?)${AMT})*[ ]{0,3}[-(]?${ANY_UNIT}`, 'i');
+const NUMBER = String.raw`(?!\d{4}-\d\d-\d\d(?!\d))(?!0\d{3}[ -]\d{3}[ -]\d{3}(?!\d))(?!0\d[ -]\d{4}[ -]\d{4}(?!\d))(?:[A-Za-z][ -]?\d(?:[ -]?\d){6}|\d{5,10}|\d{2,4}[ -]\d{2,4}[ -]\d{2,4}(?!(?:[ ,]\d{3})*(?:\.\d+)?(?:[ ]?(?:-|to)[ ]?\d[\d.]*)?[ -]?${UNIT})(?!\.\d|[ ]?\/[ ]?\d)|\d{3,4}[ -]\d{3,4}(?!(?:\.\d+)?[ -]?${UNIT}))(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)`;
 // The amount and unit of a dose, tested where a number starts. One-letter units count only after a short number, so
 // "MRN 1234567 L knee" stays hidden while "25000 U heparin" stays readable.
 const AMOUNT = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
@@ -46,11 +45,18 @@ const LONG_UNIT = String.raw`(?:mcg|ug|[\u00b5\u03bc]g|microg(?:rams?)?|microgra
 const DOSE_AT_RE = new RegExp(String.raw`^(?:${AMOUNT}[ -]?${LONG_UNIT}|(?!\d{7})${AMOUNT}[ -]?${DOSE_UNIT}|(?!\d{7})(?:(?!\d(?:[ ,]?\d){4})${AMOUNT}[ ]?(?:-|\/|to)[ ]?|${AMOUNT}[ ]?(?:-|\/|to)[ ]?(?=\d(?:[ ,]?\d){4}))${AMOUNT}[ -]?${DOSE_UNIT}|(?!\d{7})${AMOUNT}[ ]?[glu](?![A-Za-z])(?!\/(?!(?:h|hr|hour|min|day|kg|ml|l)(?![A-Za-z]))))`, 'i');
 // A date with a four-digit year, or with a time after it, where the patient number was left blank.
 const DATE_RE = /^(?:0?[1-9]|[12]\d|3[01])[ -](?:0?[1-9]|1[0-2])[ -](?:(?:19|20)\d\d(?!\d)|\d\d[ ,]{1,3}(?:[01]?\d|2[0-3]):[0-5]\d)/;
-const isDose = (text, at) => { const t = text.slice(at, at + 80); return DOSE_AT_RE.test(t.slice(0, 60)) || BIG_DOSE_RE.test(t) || DATE_RE.test(t); };
+const isDose = (text, at) => { const t = text.slice(at, at + 80); return DOSE_AT_RE.test(t.slice(0, 60)) || ROUND_AHEAD_RE.test(t) || DATE_RE.test(t); };
+// "MRN 738 334 50, 100, 150 mg": the third group is the first dose, so the number ends before it.
+const TWO_GROUPS_RE = /^(\d{2,4}[ -]\d{2,4})[ -]+(?=\d{2,4}$)/;
+function numberEnd(number, ahead) {
+  const m = TWO_GROUPS_RE.exec(number);
+  return m && m[1].length > 6 && FIGURES_RE.test(ahead.slice(m[0].length)) ? m[1].length : number.length;
+}
 const LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:patient|client|pt)?${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${NUMBER})`, 'gid');
+const SPLIT_LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:patient|client|pt)?${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${SPLITS})`, 'gid');
 const GLUED_RE = /(?<![A-Za-z0-9])(?:U?MRN|URN)([A-Za-z]?\d{6,8})(?![A-Za-z0-9])/gid;
 // More numbers in the same list ("MRNs: 1234567, 2345678 and 3456789").
-const MORE_RE = new RegExp(String.raw`[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?=[A-Za-z]?\d{6})(${SOLID})`, 'iyd');
+const MORE_RE = new RegExp(String.raw`[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?=[A-Za-z]?\d{6})(${NUMBER})`, 'iyd');
 const LABEL_AFTER_RE = /(?<![A-Za-z0-9])([A-Za-z]?\d{6,8})(?=[ ]{0,2}[(\[]?[ ]?(?:U?MRN|URN)\b(?![ ]*[:=#]))/gid;
 const LABEL_LINE_RE = new RegExp(String.raw`(?<![A-Za-z0-9])${LABEL}s?(?![A-Za-z0-9])[^\n|]{0,60}$`, 'i');
 // A letter and seven digits with a patient word shortly before it on the line ("Patient Jane Citizen B1234567").
@@ -61,7 +67,7 @@ const CLIENT_ONLY_RE = /(?<![A-Za-z0-9])(?:patients?|pts?)(?![A-Za-z0-9])[^\n]{0
 // Column headings and side-by-side cells in tables, and what counts as their value.
 const SECRET_LABEL = String.raw`(?:password|passcode|passphrase|passwd|pwd|pin|secret|api[ _-]?key|secret[ _-]?key|access[ _-]?token|auth[ _-]?token|private[ _-]?key)`;
 const COLUMNS = [
-  ['number', new RegExp(String.raw`^\W*${LABEL}s?\W*$|^\W*UR\W*$`, 'i'), new RegExp(String.raw`(?<![A-Za-z0-9])[A-Za-z]?\d{5,10}(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)|(?<![A-Za-z0-9])(?<![A-Za-z0-9][ -])${SPLITS}(?=\W*$)`, 'g')],
+  ['number', new RegExp(String.raw`^\W*${LABEL}s?\W*$|^\W*UR\W*$`, 'i'), new RegExp(String.raw`(?<![A-Za-z0-9])[A-Za-z]?\d{5,10}(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)|(?<=^[^A-Za-z0-9]*)${SPLITS}(?=\W*$)`, 'g')],
   ['medicare', /^\W*medicare(?:[ ]+(?:card|no|num|number))*\W*$/i, /(?<!\d)[2-6]\d{3}[ .-]?\d{5}[ .-]?\d(?:[/-]?\d(?![\d.,]*\d|[ ]?[/-][ ]?\d|(?:[ ]\d{3})*[ -]?(?:mg|mcg|ug|microg(?:rams?)?|micrograms?|milligrams?|grams?|g|kg|ml|l|mmol|iu|u|units?|tabs?|tablets?|caps?|capsules?|puffs?|drops?|sprays?|patch(?:es)?|amps?|ampoules?|wafers?|vials?|lozenges?|sachets?|suppositor(?:y|ies)|pills?|doses?|times|x|hourly|hours?|hrs?|h|days?|daily|weeks?|weekly|months?|mane|nocte|bd|tds|qid|od|prn|%)(?![A-Za-z])))?(?!\d)/gi],
   ['secret', new RegExp(String.raw`^\W*${SECRET_LABEL}s?\W*$`, 'i'), /(?<!\S)(?=\S{0,200}\d)(?!\[)\S{4,200}(?!\S)/g],
 ];
@@ -179,11 +185,17 @@ function plainSpans(original) {
   const text = /[\uFF01-\uFF5E]/.test(seen) ? seen.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)) : seen;
   const found = tableSpans(/<t[dhr]\b/i.test(original) ? text.replace(/\n/g, (c, i) => (original[map[i]] === '\n' ? ' ' : c)) : text);
   for (const m of text.matchAll(MEDICARE_RE)) found.push([...m.indices[1], 'medicare']);
-  for (const m of text.matchAll(LABELLED_RE)) {
-    found.push([...m.indices[1], 'number']);
-    MORE_RE.lastIndex = m.indices[1][1];
+  const more = (from) => {
+    MORE_RE.lastIndex = from;
     for (let n = MORE_RE.exec(text); n && !NEXT_DOSE_RE.test(text.slice(n.indices[1][0], n.indices[1][0] + 80)); n = MORE_RE.exec(text)) { found.push([...n.indices[1], 'number']); MORE_RE.lastIndex = n.indices[1][1]; }
+  };
+  for (const m of text.matchAll(LABELLED_RE)) {
+    const [s, e] = m.indices[1];
+    const end = s + numberEnd(m[1], text.slice(s, s + 120));
+    found.push([s, end, 'number']);
+    more(e);
   }
+  for (const m of text.matchAll(SPLIT_LABELLED_RE)) { found.push([...m.indices[1], 'number']); if (!/^\W*(?:and|or)?\W*0/i.test(text.slice(m.indices[1][1], m.indices[1][1] + 12))) more(m.indices[1][1]); }
   for (const re of [GLUED_RE, LABEL_AFTER_RE]) for (const m of text.matchAll(re)) found.push([...m.indices[1], 'number']);
   for (const m of text.matchAll(SECRET_LINE_RE)) found.push([...m.indices[1], 'secret']);
   for (const m of text.matchAll(CODE_RE)) {
