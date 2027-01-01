@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "793c2ef3fefe123f0178c106e658164c02704f9095e9c7d5b4fe72d1f6568342",
+    "sha256": "231eab903087993e9d93ebd4eee6fa9527943cba76cbd8d18c233ee8c200c4d5",
     "core_sha256": "ad0e3dee19c5db81e3612c0a687c520cebd4e410b13949a41fe569893c9a73dc",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "8ce73befe113a4706f186e83446b02021a8fe9e29fbde75fb7567c93d5a94c42",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "793c2ef3fefe123f0178c106e658164c02704f9095e9c7d5b4fe72d1f6568342"
+      "sha256": "231eab903087993e9d93ebd4eee6fa9527943cba76cbd8d18c233ee8c200c4d5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -823,7 +823,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md",
-      "sha256": "662025a9c72f4b15fe85a8ce71044913371f7b7c3ab07885522913f963bd1755"
+      "sha256": "2dc6725cd4b15b7e7e4191855688e3be25e2ffe31717b272f01f25337f348700"
     }
   ],
   "loading_gaps": [
@@ -1507,10 +1507,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2027-01-01T15:12:41Z",
-    "reviewed": "Generated from core.md",
+    "utc": "2027-01-01T15:15:27Z",
+    "reviewed": "1 Jan friction rules, review fixes",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: ba938a7e9555 -> 9beec55b15e3"
+      "source_master.sha256: 793c2ef3fefe -> 231eab903087",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 793c2ef3fefe -> 231eab903087",
+      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: 662025a9c72f -> 2dc6725cd4b1"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
