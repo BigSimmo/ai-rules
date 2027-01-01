@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "ba938a7e9555bc4a67994923baefc93595115afd91c9b739fba0f8a59eaa32c4"
+      "sha256": "9beec55b15e3796185fff02c0b4cde86bd53581ecdb42c8349e627ef6ff4af19"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -1507,18 +1507,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2027-01-01T15:11:42Z",
-    "reviewed": "Josh's 1 Jan 2027 friction rules; author self-review, outside review on the PR",
+    "utc": "2027-01-01T15:12:41Z",
+    "reviewed": "Generated from core.md",
     "recorded_changes": [
-      "source_master.sha256: c4209a44275e -> 793c2ef3fefe",
-      "source_master.core_sha256: 5e64e69308b5 -> ad0e3dee19c5",
-      "source_master.detail_sha256: f592f19166d7 -> 8ce73befe113",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: c4209a44275e -> 793c2ef3fefe",
-      "C:\\Users\\joshs\\ai-rules\\hard-lines.md: edc960fa9655 -> 7f875bb8ddc7",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 5e64e69308b5 -> ad0e3dee19c5",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: f592f19166d7 -> 8ce73befe113",
-      "C:/Users/joshs/ai-rules/AGENT-CONTRACT.md: ad540a0623a9 -> 662025a9c72f",
-      "public_projection.reviewed_private_sections: {'core': '61 -> {'core': 'b1"
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: ba938a7e9555 -> 9beec55b15e3"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
