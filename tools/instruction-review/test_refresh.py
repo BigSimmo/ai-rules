@@ -393,6 +393,27 @@ class InstructionRefreshTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, expected):
                         refresh.source(fetch=False)
 
+    def test_a_block_that_moved_to_another_file_still_knows_its_old_text(self):
+        rev = 'd' * 40
+        # The real contract moves the Antigravity reference from the full rules to the short index.
+        live = {n: [(refresh.CONFIG / n).read_text(encoding='utf-8')] for n in
+                ('sync-contract.json', 'global-rules.md', 'hard-lines.md', *refresh.delivery.DERIVED_RULES.values())}
+        contract = refresh.delivery.contract(refresh.CONFIG)['blocks']
+        row = next(r for r in contract if r['name'] == 'josh-rules-reference')
+
+        def snapshots(_revision, names, include_history=True):
+            return {n: live.get(n, ['current ' + n]) + (['OLD ' + n] if include_history else []) for n in names}
+
+        with patch.object(refresh.delivery, 'safe_path'), \
+             patch.object(refresh, 'remote_head', return_value=rev), \
+             patch.object(refresh, 'has_revision', return_value=True), \
+             patch.object(refresh, 'snapshots', side_effect=snapshots):
+            _, targets = refresh.source(fetch=False)
+        desired, older = targets[row['target']][row['name']]
+        self.assertEqual(desired, 'current ' + row['source'])
+        self.assertIn('OLD ' + row['previous_source'], older)
+        self.assertIn(live[row['previous_source']][0], older)
+
 
 if __name__ == "__main__":
     unittest.main()
