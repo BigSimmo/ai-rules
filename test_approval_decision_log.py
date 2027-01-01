@@ -24,6 +24,18 @@ SENT = (NOW - dt.timedelta(minutes=1)).isoformat()
 OWNER = "123456789"
 
 
+# These tests are about the log, so their made-up targets count as listed: a bare Telegram yes reaches only listed ones.
+_REAL_PLAIN_PR_RE = ca.PLAIN_PR_RE
+
+
+def setUpModule():
+    ca.PLAIN_PR_RE = ca.re.compile(r"(?s).*")
+
+
+def tearDownModule():
+    ca.PLAIN_PR_RE = _REAL_PLAIN_PR_RE
+
+
 class DecisionLogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -977,7 +989,7 @@ class DeliverFirstTests(unittest.TestCase):
             "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K\n"
             "store, path, key, owner, asked, sent, now = sys.argv[1:]\n"
             "ar._LOG_WAIT_S = 0.2; log = ar.DecisionLog(path); log._append_row = lambda row: time.sleep(60)\n"
-            "ev = ca.ChannelEvent('telegram', owner, 'private', owner, '1', 'yes, restart it', sent)\n"
+            "ev = ca.ChannelEvent('telegram', owner, 'private', owner, '1', 'yes, restart it', sent, reply_to='req-1')\n"
             "p = ca.Pending('req-1', 'telegram', owner, asked, 'svc', 'restart', 'Restart svc?', 'hermes-local')\n"
             "ca.take_approval(ev, p, taken_by='codex', allowlist={'telegram': {owner}}, decision_log=log, sinks=[],\n"
             "                 signer=K.from_private_bytes(bytes.fromhex(key)), store=ca.RecordStore(store),\n"
