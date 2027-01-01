@@ -47,7 +47,8 @@
     },
     {
       "name": "josh-rules-reference",
-      "source": "working-rules.md",
+      "source": "rules-index.md",
+      "previous_source": "working-rules.md",
       "target": ".gemini/config/skills/collaboration-policy/SKILL.md"
     },
     {

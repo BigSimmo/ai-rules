@@ -151,6 +151,25 @@ with sync_delivery.lock(Path(sys.argv[1])):
             else: value['blocks'].append(dict(value['blocks'][0],target='new'))
             (self.p/'sync-contract.json').write_text(json.dumps(value))
             with self.assertRaises(ValueError): d.contract(self.p)
+    def test_a_block_that_changed_source_is_an_upgrade_not_a_conflict(self):
+        root=self.p/'rules'; home=self.p/'home'; root.mkdir(); home.mkdir()
+        row={'name':'demo','source':'new.md','previous_source':'old.md','target':'T.md'}
+        (root/'new.md').write_bytes(b'NEW\n')
+        target=home/'T.md'
+        spec=importlib.util.spec_from_file_location('managed',ROOT/'tools/instruction-review/managed_sections.py')
+        planner=importlib.util.module_from_spec(spec); spec.loader.exec_module(planner)
+        published={'new.md':[], 'old.md':[b'OLD\n']}
+        def outcome(row,body):
+            (root/'sync-contract.json').write_text(json.dumps({'version':1,'expected_block_count':1,'blocks':[row]}))
+            target.write_bytes(b'MINE\n<!-- BEGIN:demo (x) -->\n'+body+b'<!-- END:demo -->\n')
+            _,items,notes=d.plan(root,home,'blocks',managed=(planner.plan,published.__getitem__))
+            return dict((p,new) for p,_old,new in items)[target],notes
+        data,notes=outcome(row,b'OLD\n')
+        self.assertIn(b'NEW',data); self.assertIn(b'MINE',data); self.assertEqual(notes,[])
+        for body,mapping in ((b'HAND EDITED\n',row),(b'OLD\n',{k:v for k,v in row.items() if k!='previous_source'})):
+            data,notes=outcome(mapping,body)
+            self.assertIn(body,data); self.assertEqual(notes,[('RULE CONFLICT','T.md','demo')])
+        with self.assertRaises(ValueError): outcome(dict(row,previous_source='../old.md'),b'OLD\n')
     def test_all_mapping_tampering_and_outside_bytes(self):
         root=self.p/'rules'; home=self.p/'home'; root.mkdir();home.mkdir()
         mapping=d.contract(ROOT); (root/'sync-contract.json').write_text(json.dumps(mapping))

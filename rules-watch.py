@@ -122,7 +122,8 @@ def published_sources(root, source, revision=None):
 def edited(root=ROOT, home=HOME, revision=None, snapshot=None):
     return [x for x in blocks(root, home, snapshot)
             if installed_body(x[6]) != released_body(x[7])
-            and installed_body(x[6]) not in published_sources(root, x[0]['source'], revision)]
+            and not any(installed_body(x[6]) in published_sources(root, x[0][key], revision)
+                        for key in ('source', 'previous_source') if key in x[0])]
 
 
 def capture(item, now):
