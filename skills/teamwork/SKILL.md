@@ -1,10 +1,10 @@
 ---
 name: teamwork
-description: "Two-phase multi-agent team workflow with scoping interview, milestones, and audit gates for large projects (/teamwork)."
+description: "Only when Josh asks for teamwork or /teamwork by name: two-phase multi-agent workflow with scoping interview, milestones and check gates for a large project."
 metadata:
   owner: ai-rules
-  version: "1.0.1"
-  last-verified: "2026-12-30 antigravity: live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
+  version: "1.0.2"
+  last-verified: "2026-12-30 antigravity: v1.0.1 live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
   agents-extra: "openclaw-cloud"
 ---
 
@@ -16,7 +16,8 @@ Portable cross-agent implementation of Google Antigravity's `/teamwork` workflow
 
 ## When to Use (and When to Skip)
 
-- **Use `teamwork`** for large, multi-milestone work spanning many files or hours/days that needs upfront alignment, dedicated workspace isolation, exclusive file ownership, structured artifact handoffs, and independent milestone audit gates.
+- **Only on request.** Start this only when Josh names it, or says yes after you suggest it in one line with a rough usage estimate. A task that merely looks hard or large is not a request, and `auto-capabilities` does not start it. Otherwise work normally under `smart-agent-allocation`.
+- **Use `teamwork`** for large, multi-milestone work spanning many files or hours/days that needs upfront alignment, dedicated workspace isolation, exclusive file ownership, structured artifact handoffs, and a check at each milestone.
 - **Skip `teamwork`** for:
   - Routine tasks or quick questions → work directly inline.
   - One tough, tightly coupled bug, race condition, or tricky refactor → use `boost`.
@@ -57,27 +58,29 @@ Before editing code or launching workers (unless the user already supplied a com
 
 ## Phase 2 — Autonomous Milestone Execution
 
+Before starting, claim or open the Paperclip task, and put a token and money estimate for each milestone in `REQUEST.md`. Stop and check with Josh at 50% over either estimate. Paperclip is the live tracker: post milestone status, handoffs and proof there. The three files below are working notes only, never a second tracker, and are not committed to the repository. Stay within the session and subagent limits in `global-rules.md` §2, whatever team size is asked for.
+
 ### Clean Artifact Handoffs (Prevent Context Bloat)
 
 Coordinate through three concise workspace artifacts instead of ever-growing chat history:
 
 - `REQUEST.md` — immutable approved brief, integrity mode, constraints, and acceptance criteria.
 - `PROJECT_PLAN.md` — milestone roadmap, parallel tracks, **exclusive file ownership** per track, and dependencies.
-- `PROGRESS.md` — live milestone status (`pending` / `in_progress` / `verified` / `blocked`), exact command receipts, and handoff notes.
+- `PROGRESS.md` — working copy of milestone status (`pending` / `in_progress` / `verified` / `blocked`), exact command receipts, and handoff notes.
 
 ### Multi-Agent Roles & Verification Gates
 
 Follow `smart-agent-allocation` (where installed; otherwise pick the lightest adequate supported model/effort and respect host concurrency caps). Never assign two workers to write the same file simultaneously; give each subagent its own scratch directory (for helper scripts, notes, and logs rather than the project root) or git worktree when editing in parallel.
 
-1. **Sentinel (Main Coordinator):** Owns user updates, maintains `REQUEST.md`, routes milestones to the Project Orchestrator, and spawns the final **Success Auditor** before wrapping up.
-2. **Project Orchestrator:** Decomposes `REQUEST.md` into milestones in `PROJECT_PLAN.md`, assigns exclusive file ownership, delegates every unit of exploration/implementation work (rather than coding directly), coordinates parallel tracks, and hands off to a fresh successor between milestones via the three artifacts to prevent context degradation.
+1. **Sentinel (Main Coordinator):** Owns user updates, maintains `REQUEST.md`, runs the milestones, and carries out the final **Success Audit** before wrapping up.
+2. **Project Orchestrator (a role of the main coordinator, never a separate subagent):** Decomposes `REQUEST.md` into milestones in `PROJECT_PLAN.md`, assigns exclusive file ownership, does small or coupled steps directly, delegates only independent bounded work to leaf workers (`max_spawn_depth: 1`; no worker starts its own), and checkpoints to the three artifacts between milestones so a fresh session can continue.
 3. **Explorers (Read-Only):** Inspect the repository, trace call chains from entry points, and map dependencies without editing files.
 4. **Workers (Implementation):** Build components, refactor owned files, and write unit tests strictly inside assigned boundaries.
-5. **Per-Milestone Adversarial Gates (independent from the implementing worker):**
+5. **Per-Milestone Check (your own adversarial review, not an outside review):** One fresh leaf worker, or the coordinator for small milestones, covers the three lenses below in a single pass. Fix what it finds, then recheck only those fixes once. Never record any of these passes as an independent review or as `REVIEW: APPROVE`. Where `AGENT-CONTRACT.md` requires an outside review, get it for the finished change, two at most.
    - **Critic:** Reviews code or prose for correctness, interface conformance, completeness, robustness, and style.
    - **Challenger:** Stress-tests with adversarial inputs, edge cases, failure paths, and resource/boundary probes.
    - **Auditor:** Enforces the chosen Integrity Mode (`development` / `demo` / `benchmark`) and verifies real command outputs (rejecting mocked, skipped, or fabricated passes).
-6. **Success Auditor (Final Gate):** Spawned by Sentinel after all milestones finish to run an end-to-end verification pass against every acceptance criterion in `REQUEST.md` before presenting the completed work.
+6. **Success Audit (Final Gate):** After all milestones finish, the coordinator runs an end-to-end verification pass against every acceptance criterion in `REQUEST.md` before presenting the completed work.
 
 ## Host Mapping (Use Live Tool Schema)
 

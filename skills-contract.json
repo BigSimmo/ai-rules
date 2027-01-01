@@ -782,7 +782,8 @@
         "hermes-cloud-mirror/skills/boost/SKILL.md"
       ],
       "known_previous_sha256": [
-        "d329adc7c2b8c3990249dc0e020f49e340865c328c4d9de5871d130520181f42"
+        "d329adc7c2b8c3990249dc0e020f49e340865c328c4d9de5871d130520181f42",
+        "99b2287cd94f5b8a83b0ee6122eabb45fb7be3abf0d4a702b0e0c44f5cdb220e"
       ]
     },
     {
@@ -797,7 +798,8 @@
         "hermes-cloud-mirror/skills/teamwork/SKILL.md"
       ],
       "known_previous_sha256": [
-        "199718608d7723d4e15856f811d5bcb9f3084621458b8d61a9ada806a11c6be5"
+        "199718608d7723d4e15856f811d5bcb9f3084621458b8d61a9ada806a11c6be5",
+        "1d6c86561a281da768c50d88f130c241bb2b986c16ccda3899f3d8616f829ba7"
       ]
     }
   ]

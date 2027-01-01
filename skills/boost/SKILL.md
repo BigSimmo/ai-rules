@@ -1,10 +1,10 @@
 ---
 name: boost
-description: "Multi-agent deep reasoning loop for hard bugs, race conditions, algorithms, and tricky refactors (/boost)."
+description: "Only when Josh asks for boost or /boost by name: multi-agent deep reasoning loop for one hard bug, race condition, algorithm or coupled refactor."
 metadata:
   owner: ai-rules
-  version: "1.0.1"
-  last-verified: "2026-12-30 antigravity: live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
+  version: "1.0.2"
+  last-verified: "2026-12-30 antigravity: v1.0.1 live skill discovery verified in gemini-cli, copilot, hermes-local (3 profiles), openclaw-pc, openclaw-cloud; static walk-through (not invoked interactively)"
   agents-extra: "openclaw-cloud"
 ---
 
@@ -16,6 +16,7 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
 
 ## When to Use (and When to Skip)
 
+- **Only on request.** Start this only when Josh names it, or says yes after you suggest it in one line with a rough usage estimate. A task that merely looks hard or large is not a request, and `auto-capabilities` does not start it. Otherwise work normally under `smart-agent-allocation`.
 - **Use `boost`** when the problem is *hard rather than broad*: concurrency bugs, race conditions, subtle regressions, algorithmic optimisation, tightly coupled refactors, or deep root-cause debugging where an initial pass should be challenged, repaired, and re-verified.
 - **Skip `boost`** for:
   - Routine single-step edits or quick questions → work directly inline.
@@ -38,7 +39,7 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
 2. **Classify the mode:**
    - **Implementation (`DeepCoder`):** Reproduce or specify the bug/requirement, implement a general fix/feature, and prove it with tests.
    - **Investigation (`DeepInvestigator`):** Read-only root-cause trace across code paths, logs, and state without modifying repository files.
-3. **Inspect native delegation capacity:** Follow `smart-agent-allocation` (where installed) to pick the lightest adequate supported model and reasoning effort from the host's live tool schema. Run workers in fresh isolated contexts so exploratory dead-ends do not pollute the main thread. If the current host cannot spawn subagents (e.g. single-session web chat), run Phases 2a, 2b, and 3 as distinct sequential passes and label the single-agent fallback plainly.
+3. **Inspect native delegation capacity:** Follow `smart-agent-allocation` (where installed) to pick the lightest adequate supported model and reasoning effort from the host's live tool schema. Run workers in fresh isolated contexts so exploratory dead-ends do not pollute the main thread. If the current host cannot spawn subagents (e.g. single-session web chat), run Pass 1, Pass 2 and Phase 3 as distinct sequential passes and label the single-agent fallback plainly.
 
 ### Phase 2 — Iterative Execution & Adversarial Challenge Rounds
 
@@ -55,7 +56,9 @@ Portable cross-agent implementation of Google Antigravity's `/boost` workflow: a
    - Fix every confirmed defect cleanly within scope, add or strengthen regression tests for each catch, and re-run the affected suite.
    - Stop after Pass 2 if no confirmed defects remain. Never exceed 2 challenge rounds; if a structural flaw persists, stop patching symptoms and escalate the root blocker plainly.
 
-### Phase 3 — Independent Orchestrator Verification & Delivery
+Pass 2 and Phase 3 are your own adversarial review. They never count as the outside review that `AGENT-CONTRACT.md` asks for.
+
+### Phase 3 — Orchestrator Verification & Delivery
 
 Never treat a worker's summary as proof of completion. Before answering the user:
 
