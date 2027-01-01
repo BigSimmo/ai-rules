@@ -341,6 +341,11 @@ const RECORD_VERIFIER = 'claude-cli';
 export const PHONE_SIGNED_ONLY = 2;
 const PHONE_COMMANDS = new Set(['Get-Date', 'Get-Service -Name Spooler', 'Get-Process -Name explorer',
   'Restart-Service -Name Spooler', 'Get-Service -Name W32Time', 'Restart-Service -Name W32Time']);
+// Face ID covers any command this helper would accept, except the kinds phoneRoute turns away. The six commands above
+// still limit the older typed phone route. Adding a file named face-id-off to denials\ stops every Face ID yes at once:
+// Josh's account may add it, so any agent can do it for him (a lost phone), and only an administrator can take it away.
+export const PHONE_OFF = 'face-id-off';
+export const phoneIsOff = (env = process.env) => existsSync(path.join(dirs(env).denials, PHONE_OFF));
 // Use a separately enrolled phone key. Never fall back to the general key file.
 function phoneKeyPath(env) {
   if (RUNNING_INSTALLED) return path.join(INSTALL_ROOT, 'phone-approval-pubkeys.json');
@@ -354,16 +359,17 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   if (record.kind === 'passkey') {
     if (typeof record.expires_at !== 'string') return 'passkey request refused';
     const start = Date.parse(req.created);
-    if (!phone || req.phoneMachine !== osHostname() || !PHONE_COMMANDS.has(req.command) ||
-        irreversibleReason(req.command) || autoHoldReason(req.command) ||
-        selfApprovalProblem(req.by, by, { required: true }) ||
+    if (phoneIsOff(env)) return 'Face ID approvals are switched off on this PC';
+    const route = phoneRoute(req.command);
+    if (!route.ok) return `passkey request refused: ${route.reason}`;
+    if (!phone || req.phoneMachine !== osHostname() || selfApprovalProblem(req.by, by, { required: true }) ||
         !(start <= now && Date.parse(record.expires_at) <= start + 600000))
       return 'passkey request refused';
     try {
       const file = RUNNING_INSTALLED ? path.join(INSTALL_ROOT, 'owner-passkey.json') :
         testMode(env) ? env.FIXTURE_PASSKEY : '';
       const pin = JSON.parse(readFileSync(file, 'utf8'));
-      if (validAssertion(pin, record, requestSha256, now)) return '';
+      if (validAssertion(pin, record, phoneDigest(requestSha256, route.phrase), now)) return '';
     } catch {}
     return 'passkey verification failed';
   }
@@ -442,6 +448,42 @@ export function shownProblem(question, req) {
   if (body !== `${command}\n${replyLine(command)}` && (body !== command || approvalPhrase(command))) return 'the signed question does not show exactly this command and how to approve it';
   return '';
 }
+
+// Face ID: what the phone may approve, and the words it must ask for. This helper works the answer out again from the
+// command itself, when a yes is recorded and just before it runs, so a page or tool that leaves the words out gets nothing.
+const DELETES_RE = new RegExp([
+  String.raw`(?<![\w$.-])(?:Remove-Item(?:Property)?|ri|rm|rmdir|rd|del|erase|Clear-Content|Clear-Item(?:Property)?|Clear-RecycleBin|Clear-EventLog|sdelete(?:64)?|rimraf)(?:\.exe)?(?![\w:=-])`,
+  String.raw`(?<![\w$.-])(?:Remove|Unregister|Uninstall)-[A-Za-z]\w*`, String.raw`\brobocopy\b[^;|&\n]*\/(?:mir|purge|move?)\b`, String.raw`\b(?:reg|sc|schtasks|pnputil)(?:\.exe)?\s+[-\/]?delete`,
+  String.raw`\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b`, String.raw`\b(?:winget|choco|scoop|pip|npm)(?:\.exe)?\s+(?:uninstall|remove|rm)\b`, String.raw`\bmsiexec(?:\.exe)?\b[^;|&\n]*\s\/(?:x|uninstall)`,
+  String.raw`\bgit(?:\.exe)?\s+(?:clean|reset\s+--hard)\b`, String.raw`\bdocker(?:\.exe)?\s+(?:\w+\s+)?(?:rm|rmi|prune)\b`, String.raw`(?:\.|::)Delete\w*\s*\(`, String.raw`\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE)\b`,
+].join('|'), 'i');
+// A script, or a program outside the folders only administrators can change: the phone cannot show what is inside it, and
+// another program could swap it after the yes.
+const SAFE_DIR = String.raw`C:\\(?:Windows|Program Files(?: \(x86\))?)\\(?![^"'\n;|&]*\.\.)`;
+const STEP = String.raw`(?:^|[;|&{\n]|(?<!\w)\()\s*(?:\.\s+)?`; // where a new command can start, with & or a dot before it
+const RUNS_FILE = [
+  String.raw`(?:^|\s)-(?:f|fi|fil|file|FilePath)(?:\s+|:)["']?(?!${SAFE_DIR})[^\s"'-]`,
+  String.raw`(?<![\w$.-])(?:Start-Process|saps|start|Invoke-Item|ii)\s+(?!-)["']?(?!${SAFE_DIR})[^\s"']*[\\/.]`,
+  String.raw`${STEP}(?:"[^"\n]*|'[^'\n]*|[^\s"';|&]*)\.(?:ps1|psm1|bat|cmd|vbs|vbe|js|mjs|cjs|wsf|hta|py|sh|reg|msi|lnk|scr)(?![\w.\\/])`,
+  String.raw`${STEP}["']?(?!${SAFE_DIR})(?:[a-z]:|\.{1,2}|~|\\\\|[$%][\w:{}()%]+)[\\/]`,
+  String.raw`${STEP}["']?\$`, // a command held in a variable
+  String.raw`(?<![\w$.\\-])(?:powershell|pwsh|cmd|python\d?|pythonw|py|node|npx|bash|sh|wsl|cscript|wscript|mshta|rundll32|regsvr32|Import-Module|ipmo|Invoke-Command|icm|Add-Type)(?:\.exe)?(?=[\s"']|$)`,
+].map(x => new RegExp(x, 'i'));
+export function phoneRoute(command) {
+  const no = reason => ({ ok: false, reason, phrase: '', warnings: [] }), s = String(command ?? '');
+  if (s !== s.trim() || !/^[\x20-\x7e\n]+$/.test(s) || / {9}|\n{3}/.test(s)) return no('it has characters, blank space or blank lines that could hide something on a phone');
+  if (s.length > MAX_COMMAND_CHARS) return no(`it is longer than ${MAX_COMMAND_CHARS} characters, too long to read on a phone; split it into steps`);
+  if (irreversibleReason(s)) return no(NOT_BY_PHONE);
+  const forms = [s, plainForm(s)];
+  if (forms.some(x => RUNS_FILE.some(re => re.test(x)))) return no('it runs a script, another shell or a program from an ordinary folder, so the phone could not show what would really run; send the plain commands instead');
+  const hold = autoHoldReason(s), deletes = forms.some(x => DELETES_RE.test(x)), warnings = [];
+  if (hold) warnings.push(`It ${hold}.`);
+  if (deletes) warnings.push('It deletes or removes something. That may not be possible to undo.');
+  const words = approvalPhrase(s);
+  return { ok: true, reason: '', warnings, phrase: words ? `${words}${deletes ? ' and delete this for good' : ''}` : deletes ? 'yes, delete this for good' : '' };
+}
+// What the passkey signs: the request file's own hash, joined to the words when the command needs them.
+export const phoneDigest = (requestSha256, phrase) => phrase ? sha256(`face-id-words-v1\n${requestSha256}\n${phrase}`) : requestSha256;
 
 export const LOOK_AGAIN = 'the yes was last seen too long ago; look it up again';
 export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), seenAt = now } = {}) {
