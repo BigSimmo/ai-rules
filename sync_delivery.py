@@ -57,7 +57,7 @@ def contract(root, data=None):
     if len({(r['target'],r['name']) for r in rows})!=len(rows):
         raise ValueError('duplicate delivery mapping')
     for r in rows:
-        for path in (r['target'], r['source']):
+        for path in (r['target'], r['source'], *([r['previous_source']] if 'previous_source' in r else [])):
             win_path = PureWindowsPath(path)
             if win_path.anchor or '..' in win_path.parts or ':' in path:
                 raise ValueError('unsafe delivery path')
@@ -157,9 +157,12 @@ def plan(root,home,scope,install_missing=False,managed=None):
         relative=p.relative_to(home).as_posix()
         # Include other managed names in the same file to forbid overlaps in a scoped delivery.
         blocks={row['name']:('',[]) for row in mapping['blocks'] if row['target']==relative}
+        # A block whose source file changed also accepts the old file's published versions as its last delivery.
+        previous={(row['target'],row['name']):row.get('previous_source') for row in mapping['blocks']}
         for name,(source,wanted) in selected.items():
             blocks[name]=(wanted.decode('utf-8','surrogateescape'),
-                          [data.decode('utf-8','surrogateescape') for data in published(source)])
+                          [data.decode('utf-8','surrogateescape') for src in (source,previous.get((relative,name))) if src
+                           for data in published(src)])
         planned,statuses=managed_plan(outputs[p].decode('utf-8','surrogateescape'),blocks)
         outputs[p]=planned.encode('utf-8','surrogateescape')
         notes.extend(('RULE CONFLICT',relative,name) for name in selected

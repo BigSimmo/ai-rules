@@ -107,7 +107,8 @@ def source(fetch):
     if delivery.normal(mapping) != delivery.normal((CONFIG/'sync-contract.json').read_bytes()):
         raise ValueError('delivery mapping changed')
     contract = delivery.contract(CONFIG, mapping)['blocks']
-    versions = snapshots(revision, sorted({x['source'] for x in contract} | set(delivery.DERIVED_RULES.values())))
+    versions = snapshots(revision, sorted({x[key] for x in contract for key in ('source', 'previous_source') if key in x}
+                                          | set(delivery.DERIVED_RULES.values())))
     master = published['global-rules.md'][0].encode()
     protected = published['hard-lines.md'][0].encode()
     if delivery.normal(protected) != delivery.normal((CONFIG/'hard-lines.md').read_bytes()):
@@ -129,6 +130,8 @@ def source(fetch):
         if row.get('optional'):
             optional.add(row['target'])
         desired, *older = versions[row['source']]
+        if 'previous_source' in row:  # the block was last delivered from another file
+            older = [*older, *versions[row['previous_source']]]
         if row['source']=='core.md':
             boundary = delivery.normal(protected).decode()
             if boundary not in desired.replace('\r\n','\n'):

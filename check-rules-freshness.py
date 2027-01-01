@@ -162,7 +162,7 @@ try:
     manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
                              if not entry['required'] and not Path(entry['path']).exists()]
-    known = [root / n for n in ['global-rules.md', 'hard-lines.md', 'core.md', 'working-rules.md',
+    known = [root / n for n in ['global-rules.md', 'hard-lines.md', 'core.md', 'working-rules.md', 'rules-index.md',
         'README.md', 'sync.sh', 'sync_source.py', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'archive/rule-crosswalk-2026-10-01.csv',
         'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
         'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
