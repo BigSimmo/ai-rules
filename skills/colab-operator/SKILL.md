@@ -4,7 +4,7 @@ description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
   version: "2.3.0"
-  last-verified: "2027-01-02 claude: consider Colab for every job and use it when it helps and is free (Josh, typed 2 Jan 2027); credits already bought only; paid Cloud GPUs stay locked off"
+  last-verified: "2027-01-01 claude: consider Colab for every job and use it when it helps and is free (Josh, typed 2 Jan 2027); credits already bought only; paid Cloud GPUs stay locked off"
 ---
 
 # Skill: Autonomous Colab Session Operator
