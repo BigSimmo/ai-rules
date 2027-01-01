@@ -3,8 +3,8 @@ name: auto-capabilities
 description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
 metadata:
   owner: ai-rules
-  version: "1.3.0"
-  last-verified: "2026-12-14 claude-code: merged Hermes Cloud review feedback (pause list from working-rules; stalled-plan section from live Cloud copy), static check"
+  version: "1.3.1"
+  last-verified: "2027-01-01 claude: drafts only when Josh asks, matching working rules 6a"
 ---
 
 # Automatic Skill, Plugin, and Tool Selection
@@ -52,6 +52,6 @@ Auto-applying capabilities operates **strictly within existing permissions and h
 - Never change permissions, credentials, account settings, or billing.
 - Never spend beyond standing allowances or invoke unapproved paid fallbacks.
 - Never send private, clinical, or patient-identifiable data to prohibited destinations.
-- Follow `hard-lines.md` for actions that need Josh, and each project's own rules. Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. Hold uncertain messages as drafts. Confirm calendar invitations except those naming only known contacts. Never push `main` directly. Deleting protected work needs his yes. Reversible merges, deploys and live changes need a backup, a one-step undo and a check after, not his yes, unless `hard-lines.md`, the Agent contract or the project's own rules reserve that step (PsychSift has no standing auto-merge, and its database changes need his yes); high-risk ones are independently reviewed first.
+- Follow `hard-lines.md` for actions that need Josh, and each project's own rules. Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. If unsure whether to send, don't: ask him in chat. Create or save a draft only when he asked for one or accepted that suggestion. Confirm calendar invitations except those naming only known contacts. Never push `main` directly. Deleting protected work needs his yes. Reversible merges, deploys and live changes need a backup, a one-step undo and a check after, not his yes, unless `hard-lines.md`, the Agent contract or the project's own rules reserve that step (PsychSift has no standing auto-merge, and its database changes need his yes); high-risk ones are independently reviewed first.
 
 If a helpful capability exists but lacks access, auth, or approval, switch to an approved fallback route (and report the switch) or state the exact gap once without blocking independent work.
