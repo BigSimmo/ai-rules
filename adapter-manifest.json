@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "49dfebf697dee14a312c084efa5f5764afc7b5bec9f3b55906783d1333d7ed4b",
+    "sha256": "610311ef5bb810924d93420667455c2f8e0eb770864b124694272011e60ec1a8",
     "core_sha256": "ed0100aea2adc595787156b1832d6938827154ddebdeed99d458cbdefc219e7f",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "29ce94532bcb0e172a9bc302f2735770ed7be3e69020db72816b8f56303f2002",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "49dfebf697dee14a312c084efa5f5764afc7b5bec9f3b55906783d1333d7ed4b"
+      "sha256": "610311ef5bb810924d93420667455c2f8e0eb770864b124694272011e60ec1a8"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -807,7 +807,7 @@
     },
     {
       "path": "C:/Users/joshs/ai-rules/core-facts.md",
-      "sha256": "4bb23aed5d3e3b1d0ce8b21303dd6fbde7e2c6abc53d35ad402205689df132be"
+      "sha256": "f6e86e66eedbfea9f8bf570424addc05dcdc11f2bc3c378a7f4c40cb40e83afa"
     },
     {
       "path": "C:/Users/joshs/ai-rules/codex-subagent-rule.md",
@@ -1507,15 +1507,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2027-01-01T16:11:14Z",
-    "reviewed": "Shortened working rules, no rule changed; compared statement by statement by claude-rules-check, two rounds",
+    "utc": "2027-01-01T16:26:16Z",
+    "reviewed": "Clean merge of main (PC admin commands rule) into the shortened rules; no other text changed",
     "recorded_changes": [
-      "source_master.sha256: 652adef4eb49 -> 49dfebf697de",
-      "source_master.detail_sha256: 183a724b9e95 -> 29ce94532bcb",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 652adef4eb49 -> 49dfebf697de",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 183a724b9e95 -> 29ce94532bcb",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: b2d77d572d56 -> da79d9a578f1",
-      "public_projection.reviewed_private_sections: {'core': '3a -> {'core': '3a"
+      "source_master.sha256: 49dfebf697de -> 610311ef5bb8",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 49dfebf697de -> 610311ef5bb8",
+      "C:/Users/joshs/ai-rules/core-facts.md: 4bb23aed5d3e -> f6e86e66eedb"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
