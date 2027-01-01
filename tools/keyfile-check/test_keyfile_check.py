@@ -50,6 +50,18 @@ class KeyfileTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(self.names(out), sorted(match))
 
+    def test_library_code_is_skipped_but_real_names_are_not(self):
+        skip = ['r/.github/workflows/secret-scan.yml', 'p/dist/secrets.js', 'p/dist/secrets.js.map', 'p/dist/secrets.d.ts',
+                'env/Lib/site-packages/x/secrets.py', 'a/scripts/hermes_secret.py']
+        keep = ['app/my-secrets.js', 'app/secret.py', 'app/client-secret.txt', 'p/dist/secrets.json',
+                'p/dist/secret_api_key.js', 'p/dist/secret_api_key.js.map',
+                'env/Lib/site-packages/x/server.key', 'env/Lib/site-packages/x/.env']
+        for n in skip + keep:
+            self.touch(n)
+        code, out, _, _ = run_main(['--root', str(self.root)])
+        self.assertEqual(code, 3)
+        self.assertEqual(self.names(out), sorted(Path(n).name for n in keep))
+
     def test_none_found_exits_zero(self):
         self.touch('notes.txt')
         code, out, err, _ = run_main(['--root', str(self.root)])
