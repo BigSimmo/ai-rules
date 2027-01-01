@@ -1,5 +1,5 @@
 ---
-description: Sanitize, perfect, deduplicate, and store a prompt in Notion Prompt Library with a compact Supermemory index card
+description: Sanitize, perfect, deduplicate, and store a prompt in Notion Prompt Library with an optional compact Supermemory index card
 ---
 
 # `/store-prompt` Workflow
