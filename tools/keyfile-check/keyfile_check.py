@@ -29,6 +29,11 @@ SKIP_EXACT_NAMES = frozenset({
     'cloud-secrets.map.example',
     'fetch-cloud-secrets.sh',
     '.env.example',
+    'secret-scan.yml',
+    'secret-scan.log',
+    'hermes_secret.py',
+    'secrets_launch.py',
+    'before-secrets_launch.py',
 })
 SKIP_PATH_SUFFIXES = (
     ('certifi', 'cacert.pem'),
@@ -60,6 +65,18 @@ def is_false_positive(name, folders=()):
         return True
     parts = tuple(f.lower() for f in folders) + (low,)
     return any(len(parts) >= len(suf) and parts[-len(suf):] == suf for suf in SKIP_PATH_SUFFIXES)
+
+
+def is_library_code(dirpath, name, folders, pattern):
+    """Published program code that only has 'secret' in its name. Never applies to key, .env or credential names."""
+    low = name.lower()
+    if pattern != '*secret*' or any(fnmatch.fnmatchcase(low, p) for p in NAME_PATTERNS if p != '*secret*'):
+        return False
+    if low.endswith(('.d.ts', '.js.map', '.d.ts.map')):
+        return True
+    if low.endswith('.js'):  # compiled package output always sits beside its map or type file
+        return any(os.path.isfile(os.path.join(dirpath, n)) for n in (name + '.map', name[:-3] + '.d.ts'))
+    return low.endswith('.py') and 'site-packages' in (f.lower() for f in folders)
 
 
 def is_link_dir(path):
@@ -101,7 +118,7 @@ def scan_root(root, stats=None):
         folders = (root.name,) + rel
         for f in files:
             pat = match_pattern(f, folders)
-            if pat and is_false_positive(f, folders):
+            if pat and (is_false_positive(f, folders) or is_library_code(dirpath, f, folders, pat)):
                 continue
             if pat and private_name(f):
                 if stats is not None:

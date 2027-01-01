@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
+import re
 from runpy import run_path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
@@ -11,6 +13,16 @@ rollout = run_path(str(Path(__file__).with_name("rules-rollout.py")))
 
 
 class RolloutTests(TestCase):
+    def test_chat_text_carries_its_date(self):
+        text = Path(__file__).with_name("chat-preferences.md").read_text(encoding="utf-8")
+        body = re.search(r"^```\n(.*?)\n```$", text, re.S | re.M).group(1)
+        rules, stamp = body.rsplit("\n\n", 1)
+        found = re.match(r"Rules copy: \d{1,2} [A-Z][a-z]{2} \d{4}, code ([0-9a-f]{8})\. ", stamp)
+        self.assertIsNotNone(found, stamp)
+        self.assertEqual(found.group(1), hashlib.sha256(rules.encode("utf-8")).hexdigest()[:8],
+                         "The chat text changed: update the date and code in its last line.")
+        self.assertLess(len(body), 5000)  # paid ChatGPT plans were reported to allow 5,000 characters in Jan 2027
+
     def test_shared_core_fits_the_standing_budget(self):
         core = Path(__file__).with_name("core.md").read_text(encoding="utf-8")
         self.assertLess(len(core), 6500)
