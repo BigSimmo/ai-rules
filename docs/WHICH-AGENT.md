@@ -15,7 +15,7 @@ One page for Josh and for every agent. Find the job, use the first choice, and f
 | Code change, failing check, pull request | Codex | Claude Code | Balanced | Strong at code; can work from GitHub alone |
 | Independent review of someone else's change | An agent that did not write it: Codex for Claude's work, Claude for Codex's | Antigravity | Top | A reviewer must not be the author |
 | Something on the PC: files, programs, installs | Hermes Local | Claude or Codex on the PC, then OpenClaw Local | Light, or Balanced for installs | Already lives there; needs the PC awake |
-| Everyday PC chores from the cloud | Dot | Hermes Local | Light | Has its own limited account; no sign-ins, keys or clinical folders. Picked up both small test jobs when asked on 2 Jan 2027 |
+| Everyday PC chores from the cloud | Dot | Hermes Local | Light | Has its own limited account; no sign-ins, keys or clinical folders. Don't rely on it for a fixed time: of its last 15 runs to 2 Jan 2027, 7 waited 30 minutes and were never picked up |
 | Web pages with many clicks | OpenClaw Cloud | OpenClaw Local for jobs that need the PC browser | Balanced | Runs its own browser for a long time |
 | Long job that must keep going, timed jobs, chasing stuck work | Claude project thread or scheduled task | OpenClaw Cloud | Balanced | Runs in the cloud, does not need the PC. Hermes Cloud still coordinates, but takes no new long or timed jobs |
 | Quick question from the phone | Hermes on Telegram | Claude app | Light | Fastest reply |
