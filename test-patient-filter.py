@@ -302,8 +302,12 @@ def main() -> int:
         sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_send', 'mcp__outlook_local__outlook_send', {'to': 'friend@example.com', 'store': 'josh@stoicable.com', 'body': 'Hi'})['decision'] == 'deny',
     )
     check(
-        'mcp_outlook_draft_prohibited_wa_admin_denies',
-        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_draft', 'mcp__outlook_local__outlook_draft', {'to': 'servicedesk@health.wa.gov.au', 'store': 'Joshua.Simpson@health.wa.gov.au'})['decision'] == 'deny',
+        'mcp_outlook_draft_any_department_allows',
+        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_draft', 'mcp__outlook_local__outlook_draft', {'to': 'servicedesk@health.wa.gov.au', 'store': 'Joshua.Simpson@health.wa.gov.au'})['decision'] == 'allow',
+    )
+    check(
+        'mcp_draft_told_to_send_wa_denies',
+        sm_hook._classify_non_sm_mcp('gmail', 'create_draft', 'mcp__gmail__create_draft', {'to': 'servicedesk@health.wa.gov.au', 'send': True})['decision'] == 'deny',
     )
 
     # Merged-PR audit 10 Dec 2026: Paperclip is recognised anywhere in the tool name, and the #278 gate is not bypassable.

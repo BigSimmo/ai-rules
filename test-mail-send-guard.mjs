@@ -118,6 +118,7 @@ check('a draft may name any person or department; sends and automatic forwarding
       assert.equal(mailDecision({ tool_name: tool, tool_input: { to, subject: 'Hi', body: 'Hello' } }), null, `${tool} ${to}`);
     assert.equal(mailDecision({ tool_name: 'mcp__gmail__send_email', tool_input: { to, subject: 'Hi', body: 'Hello' } })?.hard, true, to);
   }
+  for (const to of people) assert.equal(mailDecision({ tool_name: 'mcp__gmail__create_draft', tool_input: { to, send: true } })?.hard, true, `told to send ${to}`);
   assert.equal(mailDecision({ tool_name: 'mcp__gmail__create_rule', tool_input: { forward_to: 'privacy@x.wa.gov.au' } })?.hard, true);
 });
 

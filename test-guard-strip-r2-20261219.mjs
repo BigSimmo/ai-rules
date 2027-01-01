@@ -92,6 +92,10 @@ test('core 4: outlook-local, Crosswalk, agentmail, Gmail CLI and calendar invite
   assert.equal(adapter('mcp__agentmail__send_message', { to: 'a@example.com', text: 'hi' }, { headless: true }).decision, 'deny');
   assert.equal(adapter('Bash', { command: 'gmail send --to a@example.com --subject hi' }).decision, 'deny');
   assert.equal(adapter('Bash', { command: 'gmail send --to a@health.wa.gov.au --subject hi' }).decision, 'deny');
+  for (const c of ['gmail create-draft --to a@health.wa.gov.au --send', 'gmail draft send --to a@health.wa.gov.au', 'gmail mutate create-draft --to a@example.com --send-now'])
+    assert.equal(adapter('Bash', { command: c }).decision, 'deny', c);
+  for (const c of ['gmail create-draft --to servicedesk@health.wa.gov.au --subject send', 'gmail create-draft --to a@example.com --send=false'])
+    assert.notEqual(adapter('Bash', { command: c }).decision, 'deny', c);
   assert.equal(adapter('mcp__google_calendar__create_event', { summary: 'x', attendees: ['a@example.com'] }).decision, 'ask');
   assert.equal(mcp('mcp__notion__notion-calendar-create-events', { attendees: ['a@example.com'] }).decision, 'ask');
   assert.equal(mcp('mcp__notion__notion-calendar-create-events', { attendees: ['a@example.com'] }, false).decision, 'deny');

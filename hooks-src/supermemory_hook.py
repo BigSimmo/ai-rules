@@ -5076,7 +5076,9 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'reason': "WA Health hard line: nothing is ever sent or forwarded to WA Health or from Josh's WA Health mailbox.",
                 }
             return {'decision': 'ask', 'reason': f"Mail rule '{target}' sets up mail forwarding and requires Josh's confirmation."}
-        if _MAIL_NAME_SEND_RE.search(target):
+        draft_told_to_send = 'draft' in target.lower() and any(
+            str(inner_args.get(k) or '').strip().lower() in ('true', 'yes', '1') for k in ('send', 'send_now', 'sendNow'))
+        if _MAIL_NAME_SEND_RE.search(target) or draft_told_to_send:
             omitted_outlook_store = (
                 is_outlook_local
                 and target == 'outlook_send'

@@ -2996,7 +2996,10 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
       const isSend = GMAIL_SEND_ACTIONS.has(action);
       const isSens = GMAIL_SENSITIVE_ACTIONS.has(action) || gmailFilterForwards(action, segText);
       const isDraftOrLabel = GMAIL_DRAFT_OR_LABEL_ACTIONS.has(action);
-      if (isDraftOrLabel) continue; // any person or department may be addressed in a draft (Josh, 2 Jan 2027)
+      // A draft may be addressed to anyone (Josh, 2 Jan 2027). A draft command told to send is a send.
+      const draftSends = isDraftOrLabel && action !== 'label' && (positionals[positionals.indexOf(action) + 1] === 'send' || args.some(a => /^--send(?:-now)?(?:=(?!false$).*)?$/i.test(a)));
+      if (isDraftOrLabel && !draftSends) continue;
+      if (draftSends) return { decision: 'deny', hard: true, reason: 'Mail guardrail: save a draft. The CLI cannot verify exact signed permission.' };
       if (!isSend && !isSens) {
         if (!GMAIL_READONLY_OR_SAFE_ACTIONS.has(action) && hasRecipientFlag && CLI_WA_DOMAIN_RE.test(segText)) {
           return {

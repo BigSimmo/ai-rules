@@ -264,7 +264,9 @@ export function mailReasons(toolName, toolInput) {
   // mail_rule_create, mail_rule_update, create_inbox_rule ...) that forwards or redirects mail is external auto-forwarding and asks;
   // other rules (tag, move, flag) pass. HARDSTOPS_STRICT=1 asks on every rule change.
   if (NAME_RULE.test(base) && (strictMail() || FORWARDS_RE.test(JSON.stringify(input)))) { reasons.push(`${base} sets up mail forwarding`); return reasons; }
-  if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
+  // A draft call told to send is a send, whoever it is addressed to (Josh, 2 Jan 2027: every send still needs his yes).
+  if (/draft/i.test(base) && !NAME_SEND.test(base) && [input.send, input.send_now, input.sendNow].some(v => v === true || /^(?:true|yes|1)$/i.test(String(v ?? '')))) reasons.push(`${base} sends mail`);
+  else if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
