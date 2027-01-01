@@ -54,6 +54,7 @@ class KeyfileTests(unittest.TestCase):
         skip = ['r/.github/workflows/secret-scan.yml', 'p/dist/secrets.js', 'p/dist/secrets.js.map', 'p/dist/secrets.d.ts',
                 'env/Lib/site-packages/x/secrets.py', 'a/scripts/hermes_secret.py']
         keep = ['app/my-secrets.js', 'app/secret.py', 'app/client-secret.txt', 'p/dist/secrets.json',
+                'p/dist/secret_api_key.js', 'p/dist/secret_api_key.js.map',
                 'env/Lib/site-packages/x/server.key', 'env/Lib/site-packages/x/.env']
         for n in skip + keep:
             self.touch(n)

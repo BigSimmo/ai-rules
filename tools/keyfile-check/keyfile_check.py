@@ -70,7 +70,7 @@ def is_false_positive(name, folders=()):
 def is_library_code(dirpath, name, folders, pattern):
     """Published program code that only has 'secret' in its name. Never applies to key, .env or credential names."""
     low = name.lower()
-    if pattern != '*secret*':
+    if pattern != '*secret*' or any(fnmatch.fnmatchcase(low, p) for p in NAME_PATTERNS if p != '*secret*'):
         return False
     if low.endswith(('.d.ts', '.js.map', '.d.ts.map')):
         return True
