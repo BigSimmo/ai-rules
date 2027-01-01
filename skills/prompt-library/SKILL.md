@@ -26,7 +26,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 ## The 5-Stage Capture Pipeline
 
 ### Stage 1: Strip Secrets (Hard Gate)
-1. Scan input for API keys, tokens, passwords and credentials. Clinical and patient content may be stored as Josh provides it.
+1. Scan input for API keys, tokens, passwords and credentials. Clinical and patient content may be stored in his private Notion as Josh provides it, within the shared filter: never a UMRN/MRN beside a patient name, or a card, bank, TFN, Medicare or passport number, in archived drafts too. None of it goes in the Supermemory card.
 2. Use `{{PLACEHOLDER}}` variables where they make the prompt reusable. Strip credentials completely (never leave real or sample keys inside stored prompts or comments).
 3. If the user insists on storing live secrets, **refuse storage and stop**.
 4. Run a final pre-write scan on both the Notion payload and Supermemory card before any write tool executes.
