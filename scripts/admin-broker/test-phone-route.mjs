@@ -1,7 +1,7 @@
 // What Face ID may approve, and the words it must ask for. Run: node scripts/admin-broker/test-phone-route.mjs
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -79,11 +79,12 @@ t('the off switch stops a yes already given', () => {
   assert.equal(m.phoneOffState().locked, true); rmSync(off); assert.match(ask('Get-Date', '').ok().reason, /switched off/, 'moving the first file away changes nothing');
   rmSync(lock); assert.ok(ask('Get-Date', '').ok().ok);
 });
+// One approval at a time: the broker takes one each run, in name order, so one left from before could be the one that runs.
+const clear = () => { for (const d of ['approvals', 'requests']) for (const f of readdirSync(path.join(root, 'state', d))) rmSync(path.join(root, 'state', d, f)); };
 t('the off switch during a launch: either it stops it, or it says that one had started', () => {
-  tick(); // clear what the last test left
   const off = path.join(root, 'state', 'denials', m.PHONE_OFF), lock = path.join(root, 'state', 'used', m.PHONE_OFF), on = () => { rmSync(off, { force: true }); rmSync(lock, { force: true }); };
   // hardstopOpts is read by the last command check, after the claim, and the clock by each approval check: both are moments inside the launch.
-  const during = (at, seen = {}) => { const a = ask('Get-Service', ''); assert.ok(a.ok().ok); let n = 0, launched = false;
+  const during = (at, seen = {}) => { clear(); const a = ask('Get-Service', ''); assert.ok(a.ok().ok); let n = 0, launched = false;
     m.runApproved({ clock: () => { if (++n === at) seen.state = m.turnPhoneOff(); return now; }, hardstopOpts: hs, exec: () => { launched = true; if (!seen.state) seen.state = m.turnPhoneOff(); return { code: 0 }; } });
     const r = { launched, listed: seen.state.started.includes(a.id) }; on(); return r; };
   let stopped = 0;
@@ -91,7 +92,7 @@ t('the off switch during a launch: either it stops it, or it says that one had s
   assert.ok(stopped >= 2); assert.deepEqual(during(99), { launched: true, listed: true });
 });
 t('a yes picked up just after its 15 seconds waits for renewal instead of being lost', () => {
-  const a = ask('Get-Service', ''); assert.ok(a.ok().ok); const n = ran.length;
+  clear(); const a = ask('Get-Service', ''); assert.ok(a.ok().ok); const n = ran.length;
   m.runApproved({ now: now + 16000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } }); assert.equal(ran.length, n); assert.equal(m.readResult(a.id), null);
   assert.ok(a.ok().ok); tick(); assert.equal(ran.length, n + 1);
   const b = ask('Get-Service', ''); assert.ok(b.ok().ok); m.runApproved({ now: now + 90000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } });
