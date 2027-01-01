@@ -31,10 +31,10 @@ const DOSE_UNIT = String.raw`(?:mg|mcg|ug|[\u00b5\u03bc]g|microg(?:rams?)?|micro
 const LONG_UNIT = String.raw`(?:mcg|ug|[\u00b5\u03bc]g|microg(?:rams?)?|micrograms?|iu|international units?|units?)(?![A-Za-z])`;
 const DOSE_AT_RE = new RegExp(String.raw`^(?:${AMOUNT}[ -]?${LONG_UNIT}|(?!\d{7})${AMOUNT}[ -]?${DOSE_UNIT}|(?!\d{7})(?:(?!\d(?:[ ,]?\d){4})${AMOUNT}[ ]?(?:-|\/|to)[ ]?|${AMOUNT}[ ]?(?:-|\/|to)[ ]?(?=\d(?:[ ,]?\d){4}))${AMOUNT}[ -]?${DOSE_UNIT}|(?!\d{7})${AMOUNT}[ ]?[glu](?![A-Za-z])(?!\/(?!(?:h|hr|hour|min|day|kg|ml|l)(?![A-Za-z]))))`, 'i');
 const isDose = (text, at) => DOSE_AT_RE.test(text.slice(at, at + 60));
-const LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${NUMBER})`, 'gid');
+const LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:patient|client|pt)?${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${NUMBER})`, 'gid');
 const GLUED_RE = /(?<![A-Za-z0-9])(?:U?MRN|URN)([A-Za-z]?\d{6,8})(?![A-Za-z0-9])/gid;
 // More numbers in the same list ("MRNs: 1234567, 2345678 and 3456789").
-const MORE_RE = new RegExp(String.raw`[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?:(?=[A-Za-z]?\d{6})|(?=(?:${SPLIT_LONG}|${SPLIT_SHORT})(?![A-Za-z0-9])))(${NUMBER})`, 'iyd');
+const MORE_RE = new RegExp(String.raw`[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?:(?=[A-Za-z]?\d{6})|(?!\d{4}[ -])(?=(?:${SPLIT_LONG}|${SPLIT_SHORT})(?![A-Za-z0-9])))(${NUMBER})`, 'iyd');
 const LABEL_AFTER_RE = /(?<![A-Za-z0-9])([A-Za-z]?\d{6,8})(?=[ ]{0,2}[(\[]?[ ]?(?:U?MRN|URN)\b(?![ ]*[:=#]))/gid;
 const LABEL_LINE_RE = new RegExp(String.raw`(?<![A-Za-z0-9])${LABEL}s?(?![A-Za-z0-9])[^\n|]{0,60}$`, 'i');
 // A letter and seven digits with a patient word shortly before it on the line ("Patient Jane Citizen B1234567").

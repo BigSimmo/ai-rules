@@ -60,15 +60,34 @@ export const writesWords = (tool) => parts(tool).some((w) => WORDS.test(w)) && !
 // Colab (Josh, 2 Jan 2027, 2:01 am: "Yes make the Colab check lighter too"). A host that can rewrite a call hides the three
 // kinds with redactColab and lets the rest through. A host that can't uses colabPrivacyDecision: refused only if the older rule
 // refuses it AND one of the three kinds is there. The PC's Colab server then hides what is left before anything is sent.
-// "token = tokens[0]" in a script is code, not a password, and hiding it would break the script.
-const colabCode = (_path, kind, text) => kind === 'secret' && /^[A-Za-z_][\w.]*[[(][\w.,'" :-]*[\])]{1,3}$/.test(text);
+// "token = tokens[0]" or "password = args.password1" in a script is code, not a password: hiding it would break the script.
+const CODE_VALUE = /^(?:[A-Za-z_]\w*(?:\.\w+)*(?:[[(][^\]()\n]*[\])])+(?:\.\w+)*[\])[(]{0,2}|(?:self|cls|args|opts|options|params|config|conf|cfg|settings|secrets|env|os|userdata)(?:\.[A-Za-z_]\w*)+)$/;
+const NOT_TEXT = new Set(['script_path', 'local_path', 'remote_path', 'requirements_path', 'output_path', 'output_image_path', 'files_b64', 'payload_b64', 'session', 'session_name', 'job_id', 'drive_parent_id']);
+// A list of Medicare numbers under one heading carries the word only once.
+const MEDICARE_LIST = /(?<![\d.])[2-6]\d{3}[ \t.-]?\d{5}[ \t.-]?\d(?:[ \t/-]?\d)?(?![\d.]*\d)/g;
+function colabLight(value) {
+  const old = full.checkObjectPatientData(value, { tier: full.PATIENT_WRITE_TIER }).reasons;
+  const code = (_path, kind, text) => kind === 'secret' && (!old.includes('secret') || CODE_VALUE.test(text));
+  const { value: out, hits } = lightFilter(value, { keep: code });
+  const kinds = new Set(hits.filter((h) => !h.kept).map((h) => h.kind));
+  const list = (v) => (typeof v === 'string' ? v.replace(MEDICARE_LIST, () => { kinds.add('medicare'); return '[Medicare number hidden]'; })
+    : Array.isArray(v) ? v.map(list) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, list(x)])) : v);
+  const shown = old.some((r) => /medicare/.test(r)) || /\bmedicare\b[^\n]{0,25}?\d{4}[\s-]?\d{5}[\s-]?\d\b/i.test(typeof value === 'string' ? value : JSON.stringify(value).replace(/\\[nt]/g, (c) => (c === '\\n' ? '\n' : '\t'))) || (kinds.has('medicare') && /medicare/i.test(JSON.stringify(value))) ? list(out) : out;
+  return { value: shown, kinds };
+}
 export function colabPrivacyDecision(value, options) {
   const before = full.colabPrivacyDecision(value, options);
   if (!before) return null;
-  const kinds = new Set([value, decoded(value)].flatMap((v) => lightFilter(v, { keep: colabCode }).hits.filter((h) => !h.kept).map((h) => h.kind)));
+  const kinds = new Set([value, decoded(value)].flatMap((v) => [...colabLight(v).kinds]));
   return (before.kind === 'held' ? kinds.has('number') : kinds.size > 0) ? before : null;
 }
 export function redactColab(value) {
-  const { value: out, changed } = lightFilter(value, { keep: colabCode });
-  return { value: out, changed };
+  let changed = false;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    const shown = NOT_TEXT.has(k) ? null : colabLight({ [k]: v });
+    out[k] = shown?.kinds.size ? Object.values(shown.value)[0] : v;
+    changed ||= Boolean(shown?.kinds.size);
+  }
+  return { value: changed ? out : value, changed };
 }

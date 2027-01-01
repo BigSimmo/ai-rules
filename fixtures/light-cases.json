@@ -1,5 +1,9 @@
 {
 "hide": [
+  ["Jane Citizen, patientUMRN: A4455667", ["A4455667"], ["Jane Citizen"]],
+  ["UMRN 1234567, 9123 4567 is the ward phone", ["1234567"], ["9123 4567 is the ward phone"]],
+  ["UMRN 1234567, 1300 123 456", ["1234567"], ["1300 123 456"]],
+  ["UMRN 1234567, 2027 01 02", ["1234567"], ["2027 01 02"]],
   ["UMRN 1 234567", ["1 234567"], ["UMRN"]],
   ["UMRN 12 34567, clozapine 100 mg daily", ["12 34567"], ["clozapine 100 mg daily"]],
   ["UMRN 123 45678", ["123 45678"], ["UMRN"]],

@@ -42,9 +42,9 @@ def _is_dose(text: str, at: int) -> bool:
 
 
 SECRET_LABEL = r"""(?:password|passcode|passphrase|passwd|pwd|pin|secret|api[ _-]?key|secret[ _-]?key|access[ _-]?token|auth[ _-]?token|private[ _-]?key)"""
-LABELLED_RE = re.compile(rf"(?<![A-Za-z0-9]){LABEL}s?(?![A-Za-z]){LINK}(?<![A-Za-z])({NUMBER})", re.ASCII | re.I)
+LABELLED_RE = re.compile(rf"(?<![A-Za-z0-9])(?:patient|client|pt)?{LABEL}s?(?![A-Za-z]){LINK}(?<![A-Za-z])({NUMBER})", re.ASCII | re.I)
 GLUED_RE = re.compile(r"""(?<![A-Za-z0-9])(?:U?MRN|URN)([A-Za-z]?\d{6,8})(?![A-Za-z0-9])""", re.ASCII | re.I)
-MORE_RE = re.compile(rf"[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?:(?=[A-Za-z]?\d{{6}})|(?=(?:{SPLIT_LONG}|{SPLIT_SHORT})(?![A-Za-z0-9])))({NUMBER})", re.ASCII | re.I)
+MORE_RE = re.compile(rf"[ ]*(?:,|;|/|&|\band\b|\bor\b)[ ]*(?:and[ ]+)?(?:(?=[A-Za-z]?\d{{6}})|(?!\d{{4}}[ -])(?=(?:{SPLIT_LONG}|{SPLIT_SHORT})(?![A-Za-z0-9])))({NUMBER})", re.ASCII | re.I)
 LABEL_AFTER_RE = re.compile(r"""(?<![A-Za-z0-9])([A-Za-z]?\d{6,8})(?=[ ]{0,2}[(\[]?[ ]?(?:U?MRN|URN)\b(?![ ]*[:=#]))""", re.ASCII | re.I)
 LABEL_LINE_RE = re.compile(rf"(?<![A-Za-z0-9]){LABEL}s?(?![A-Za-z0-9])[^\n|]{{0,60}}\Z", re.ASCII | re.I)
 CODE_RE = re.compile(r"""(?<![A-Za-z0-9])[A-Za-z]\d{7}(?![A-Za-z0-9]|-[0-9A-Fa-f]{4}-)""", re.ASCII)
