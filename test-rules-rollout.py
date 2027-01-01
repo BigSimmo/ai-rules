@@ -17,10 +17,10 @@ class RolloutTests(TestCase):
         text = Path(__file__).with_name("chat-preferences.md").read_text(encoding="utf-8")
         body = re.search(r"^```\n(.*?)\n```$", text, re.S | re.M).group(1)
         rules, stamp = body.rsplit("\n\n", 1)
-        self.assertRegex(stamp, r"^Rules copy date: \d{1,2} [A-Z][a-z]{2} \d{4}\. ")
-        recorded = re.search(r"chat-text-sha256: ([0-9a-f]{64})", text).group(1)
-        self.assertEqual(hashlib.sha256(rules.encode("utf-8")).hexdigest(), recorded,
-                         "The chat text changed: update its date in the last line and this fingerprint.")
+        found = re.match(r"Rules copy: \d{1,2} [A-Z][a-z]{2} \d{4}, code ([0-9a-f]{8})\. ", stamp)
+        self.assertIsNotNone(found, stamp)
+        self.assertEqual(found.group(1), hashlib.sha256(rules.encode("utf-8")).hexdigest()[:8],
+                         "The chat text changed: update the date and code in its last line.")
         self.assertLess(len(body), 5000)  # paid ChatGPT plans were reported to allow 5,000 characters in Jan 2027
 
     def test_shared_core_fits_the_standing_budget(self):
