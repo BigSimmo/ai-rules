@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_SPEC, loadSpec, createLabelContext, firstBlocking } from './cloud-dispatch-labels.mjs';
+import { DEFAULT_SPEC, createNameVeto, loadSpec, createLabelContext, firstBlocking } from './cloud-dispatch-labels.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CASES = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'cloud-dispatch-labels-cases.json'), 'utf8'));
@@ -54,4 +54,43 @@ test('WA Health and Medicare labels are not tripwires any more', () => {
   const pats = casePatterns();
   assert.equal(firstBlocking('WA Health roster and Medicare rebate item numbers', pats), null);
   assert.equal(firstBlocking('UMRN 1234567', pats), 'patient_umrn');
+});
+
+test('the one-pass name veto gives the regex answer on every short text', () => {
+  const rx = new RegExp(DEFAULT_SPEC.name_veto_regex);
+  const veto = createNameVeto(DEFAULT_SPEC.name_veto_regex, DEFAULT_SPEC.name_veto_flags);
+  const alphabet = ['A', 'b', "'", '\u2019', '-', ' ', '\n', '_', '1', '.', '\u00e9'];
+  let texts = [''];
+  let checked = 0;
+  for (let len = 1; len <= 5; len += 1) {
+    texts = texts.flatMap((t) => alphabet.map((c) => t + c));
+    for (const t of texts) {
+      if (veto.test(t) !== rx.test(t)) assert.fail(JSON.stringify(t));
+      checked += 1;
+    }
+  }
+  assert.equal(checked, 177_155);
+  // Longer texts built from whole pieces, from a fixed seed.
+  const pieces = ['Dr', 'Mr.', 'Miss', 'Prof', ' ', '  ', '\t', 'Ann', 'Lee', "O'Neil", 'no', 'UMRN', 'mail', '-', '_', '4', '\u2019s', 'X'];
+  let seed = 7;
+  const pick = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  for (let i = 0; i < 50_000; i += 1) {
+    const t = Array.from({ length: 1 + pick(9) }, () => pieces[pick(pieces.length)]).join('');
+    if (veto.test(t) !== rx.test(t)) assert.fail(JSON.stringify(t));
+  }
+});
+
+test('the name veto stays quick on a long run of name characters, and still catches a name after it', () => {
+  const veto = createNameVeto(DEFAULT_SPEC.name_veto_regex, DEFAULT_SPEC.name_veto_flags);
+  const run = "Ab'".repeat(50_000);
+  const t0 = performance.now();
+  assert.equal(veto.test(`no ${run} x`), false);
+  assert.equal(veto.test(`no ${run} Smith`), true);
+  assert.ok(performance.now() - t0 < 2000, 'one pass should take milliseconds');
+  // Another regex or flags from a spec are searched as they are.
+  assert.equal(createNameVeto('zed', 'i').test('ZED'), true);
+});
+
+test('a system name beside the label still blocks, as in the Python twin', () => {
+  assert.equal(firstBlocking('No UMRN in Google Drive', casePatterns()), 'patient_umrn');
 });

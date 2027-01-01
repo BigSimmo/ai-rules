@@ -718,7 +718,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
       "role": "reviewed_local_control_dependency",
-      "sha256": "cf9cca7a3be8ec82bf20e0b6ea491a26e0782fb7db7a4a99011de43b158df87a"
+      "sha256": "b931fdf9dd2459baa496911a300a47e087773db2533e0b8f07c3a479050d2ee0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",
@@ -1508,7 +1508,7 @@
   },
   "last_manifest_refresh": {
     "utc": "2027-01-01T16:32:45Z",
-    "reviewed": "Claude session (claude-friction), reviewed Josh's typed Colab rule of 2 Jan 2027 00:18 AWST and the clearer external-text rule, merged with main",
+    "reviewed": "Claude session (claude-friction), reviewed Josh's typed Colab rule of 2 Jan 2027 00:18 AWST and the clearer external-text rule, merged with main; ai-rules PR 1035 added test line read in the separate Claude review of 7a01af1",
     "recorded_changes": [
       "source_master.sha256: 610311ef5bb8 -> 9b529d2e0f56",
       "source_master.core_sha256: ed0100aea2ad -> ada7c25d065d",
@@ -1520,7 +1520,8 @@
       "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: b9ee69b77bd0 -> c1c0ea28123f",
       "C:/Users/joshs/ai-rules/chat-preferences.md: 7e0f78ab7699 -> 55393d3da5c9",
       "C:/Users/joshs/ai-rules/core-facts.md: f6e86e66eedb -> 85537a2da968",
-      "public_projection.reviewed_private_sections: {'core': '3a -> {'core': 'ef"
+      "public_projection.reviewed_private_sections: {'core': '3a -> {'core': 'ef",
+      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: cf9cca7a3be8 -> b931fdf9dd24"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
