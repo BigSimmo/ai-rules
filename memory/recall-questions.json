@@ -151,7 +151,7 @@
       "question": "When does a card tap in Josh's Claude chat count as typed approval, and what still needs typed words?",
       "current_markers": ["card tap"],
       "stale_markers": [],
-      "source": "core.md; AGENT-CONTRACT.md (Josh, 21 Dec 2026)",
+      "source": "core.md; AGENT-CONTRACT.md (Josh, 21 Dec 2026 and 1 Jan 2027)",
       "lane": "system"
     },
     {
