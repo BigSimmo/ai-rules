@@ -119,6 +119,11 @@ class F210(unittest.TestCase):
         for title, description, ok in table["tasks"]:
             self.assertEqual(ar.tap_task_problem({"title": title, "description": description}) == "", ok, ("task", title, description))
 
+    def test_asking_to_hear_back_is_not_a_condition(self):
+        for text, want in (("Yes, go ahead - tell me once it is done", ("yes", "")), ("Yes, run it. Let me know when it's finished", ("yes", "")),
+                           ("Yes, go ahead once it is reviewed and tell me when it is done", ("conditional", "once it is reviewed"))):
+            self.assertEqual(ar.read_yes(text, "admin-run", False, True), want, text)
+
     def test_hesitation_is_no_yes_tapped_or_typed(self):
         for text in ("Okay, let me think about it", "Yes but I need more info", "Sure, I'll look at it", "Okay, send me the details", "yes I saw this", "Approved by nobody yet"):
             for rec in (self.option(text), self.marked(text)):

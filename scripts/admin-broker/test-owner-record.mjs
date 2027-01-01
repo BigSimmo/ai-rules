@@ -37,6 +37,7 @@ let n = 0;
 const file = (command, by = 'codex') => { const r = m.createRequest(command, { by, env: { ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker') } }); assert.ok(r.ok, r.reason); return r; };
 const sign2 = (rec, key = owner.privateKey) => { const body = { ...rec }; delete body.sig; return { ...body, sig: sign(null, v.canonicalV2(body), key).toString('base64') }; };
 const shown = q => `${m.ASK_INTRO}\nAsked by codex\n${q.command}\n${m.replyLine(q.command)}`;
+const cardAsk = q => `${m.ASK_INTRO}\n${q.command}`;
 const issue = (r, over = {}, key) => {
   const q = m.adminApprovalRequest(r.request, r.requestSha256);
   return sign2({ v: 1, id: `rec-${++n}`, kind: 'typed', claude_msg_id: `msg-${n}`, said_at: iso(NOW - 60_000), issued_at: iso(NOW - 50_000),
@@ -80,8 +81,7 @@ t('a valid card record (yes, matching question) approves a routine-class request
   const r = file(ROUTINE);
   const q = m.adminApprovalRequest(r.request, r.requestSha256);
   const mkCard = (req, option = 'Yes', over = {}) => {
-    const qq = m.adminApprovalRequest(req.request, req.requestSha256);
-    const rec = issue(req, { kind: 'card', words: undefined, card: { id: 'card-1', question: qq.question, option }, ...over });
+    const rec = issue(req, { kind: 'card', words: undefined, card: { id: 'card-1', question: cardAsk(req.request), option }, ...over });
     return rec;
   };
   assert.equal(q.step, 'admin-run');
@@ -122,11 +122,24 @@ t('owner-only switches are never relayable: ESTOP, kill switch, resume agent', (
 });
 t('a card with a negative or unclear option is refused', () => {
   for (const option of ['No', 'not now', 'maybe later', 'Cancel']) {
-    const r = file(ROUTINE), q = m.adminApprovalRequest(r.request, r.requestSha256);
-    refused(byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-2', question: q.question, option } })), /card-not-affirmative/);
+    const r = file(ROUTINE);
+    refused(byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-2', question: cardAsk(r.request), option } })), /card-not-affirmative/);
   }
   const r = file(ROUTINE);
-  refused(byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-2', question: 'Something else?', option: 'Yes' } })), /card-question-mismatch/);
+  refused(byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-2', question: 'Something else?', option: 'Yes' } })), /does not show exactly this command/);
+});
+t('a tap counts only on a card that showed this exact command, never on an id and hash alone', () => {
+  const on = (question, over = {}) => { const r = file('Set-Service -Name MadeUp -StartupType Manual');
+    return byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-4', question: typeof question === 'function' ? question(r) : question, option: 'Run once', approves: true }, ...over })); };
+  assert.ok(on(r => cardAsk(r.request)).ok);
+  for (const question of [r => m.adminApprovalRequest(r.request, r.requestSha256).question, r => `${cardAsk(r.request)} `, r => cardAsk(r.request).replace('Manual', 'Disabled'),
+    r => r.request.command, '', undefined]) refused(on(question), /does not show exactly this command/);
+  refused(on(r => cardAsk(r.request), { card: undefined }), /does not show exactly this command/);
+});
+t('asking to hear back is not a condition, and a real condition still holds the yes', () => {
+  const typed = words => { const r = file('Set-Service -Name MadeUp -StartupType Manual'); return byRecord(r, issue(r, { words })); };
+  for (const words of ['Yes, go ahead - tell me once it is done', "Yes, run it. Let me know when it's finished"]) assert.ok(typed(words).ok, words);
+  for (const words of ['Yes, once it is reviewed', 'Yes, go ahead once it is reviewed and tell me when it is done', 'Yes, tell me once it is done, but only after the backup']) refused(typed(words), /condition-not-met-yet/);
 });
 t('self-approval is refused: record taken by, or signed under a key named for, the requesting agent', () => {
   const r = file(HELD, 'codex');
@@ -474,8 +487,8 @@ t('hesitation is no yes in a signed typed record, and a tap reads the task text 
   assert.equal(v.verifyOwnerApprovalV2({ ...rec }, { ...q, step: 'openclaw-run' }, opts).reason, 'hard-line-needs-typed-words');
 });
 t('a tap of any length runs; a conditional tap reads as not met yet, because the broker has no way to be shown it was met', () => {
-  const card = option => { const r = file(ROUTINE), q = m.adminApprovalRequest(r.request, r.requestSha256);
-    return byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-3', question: q.question, option } })); };
+  const card = option => { const r = file(ROUTINE);
+    return byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-3', question: cardAsk(r.request), option } })); };
   for (const option of ['Approve once', `Yes, run it ${'and tell me about it '.repeat(10)}`]) assert.ok(card(option).ok, option);
   refused(card('Yes, when green'), /condition-not-met-yet/);
   refused(card('Approves (relayed by Claude)'), /relay-not-traced/);
