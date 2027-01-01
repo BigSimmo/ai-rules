@@ -1,6 +1,6 @@
 # Which agent suits which job
 
-_Last updated: 2027-01-02 by Claude. Model column added; long and timed jobs moved from Hermes Cloud, as Josh did on 31 Dec 2026._
+_Last updated: 2027-01-02 by Claude. Side-by-side test results added. Earlier the same day: Model column added; long and timed jobs moved from Hermes Cloud, as Josh did on 31 Dec 2026._
 
 One page for Josh and for every agent. Find the job, use the first choice, and fall back to the next one if it is paused or offline. Asked for by Josh on 24 Dec 2026.
 
@@ -15,7 +15,7 @@ One page for Josh and for every agent. Find the job, use the first choice, and f
 | Code change, failing check, pull request | Codex | Claude Code | Balanced | Strong at code; can work from GitHub alone |
 | Independent review of someone else's change | An agent that did not write it: Codex for Claude's work, Claude for Codex's | Antigravity | Top | A reviewer must not be the author |
 | Something on the PC: files, programs, installs | Hermes Local | Claude or Codex on the PC, then OpenClaw Local | Light, or Balanced for installs | Already lives there; needs the PC awake |
-| Everyday PC chores from the cloud | Dot | Hermes Local | Light | Has its own limited account; no sign-ins, keys or clinical folders. Cannot be started on demand |
+| Everyday PC chores from the cloud | Dot | Hermes Local | Light | Has its own limited account; no sign-ins, keys or clinical folders. Picked up both small test jobs when asked on 2 Jan 2027 |
 | Web pages with many clicks | OpenClaw Cloud | OpenClaw Local for jobs that need the PC browser | Balanced | Runs its own browser for a long time |
 | Long job that must keep going, timed jobs, chasing stuck work | Claude project thread or scheduled task | OpenClaw Cloud | Balanced | Runs in the cloud, does not need the PC. Hermes Cloud still coordinates, but takes no new long or timed jobs |
 | Quick question from the phone | Hermes on Telegram | Claude app | Light | Fastest reply |
@@ -24,6 +24,33 @@ One page for Josh and for every agent. Find the job, use the first choice, and f
 | Heavy computing: reading scans, large searches, model runs | Josh's Google Colab, started by any agent |  | Light (it only starts and checks the job) | Prepaid consumer Colab Pro+ units only; follow skill `colab-operator` for what may go there. Paid Cloud GPUs (`cloud-gpu`) and expensive cloud environments stay off by default and require Josh's express permission in chat every time before turning on |
 | Second opinion on a plan or a document | Claude Duet | Codex | Top | Separate account; collects its jobs hourly in the daytime, so not for anything urgent |
 | Web research and triage | Claude | Grok, when it has credit | Light to search, Balanced to write up |  |
+
+## Side-by-side test, 2 Jan 2027
+
+Josh asked for this. Each agent got the same made-up jobs, marked against an answer key fixed beforehand. The hard round had 16 planted faults: 8 in a piece of code and 8 in a plan.
+
+| Agent | Model | Hard round, out of 16 | Time | Notes |
+|---|---|---|---|---|
+| Claude (cloud helper) | Opus 5.6 | 16 | 0:24 | Not run through Paperclip, so its time isn't strictly comparable |
+| Claude Code | Sonnet 5.6 | 16 | 0:47 | Listed the planted faults and nothing else |
+| Hermes Cloud | gpt-6.2-sol | 16 | 0:55 | An earlier test job waited 8 min 31 s in its queue |
+| Hermes Local | gpt-6.2-sol | 16 | 1:33 | PC was 100% busy |
+| Dot | not known | 16 | 3:03 | The only one to close its own hard-round job |
+| Codex | not known | 16 | 4:10 | PC was 100% busy, with other Codex jobs running |
+| OpenClaw Local | gpt-6.2-sol | 16 | 5:54 | PC was 100% busy; left one non-fault in its list |
+| OpenClaw Cloud | gpt-6.2-sol | not given | 1:54 (easier round) | 50 out of 50 on the easier round |
+
+**What it means**
+
+- **Answer quality was a tie.** Choose by access, speed and who is free, using the table above. The test gives no reason to change a first choice.
+- **The Balanced model did as well as the Top one** on these jobs, so Balanced stays the default for everyday work.
+- **For a quick read-only answer, prefer a cloud agent.** The PC agents were slower while the PC was busy.
+- **For a second opinion, cross model families.** Hermes and OpenClaw, cloud and PC, all ran the same model, so one agreeing with another is weak evidence. Pair one with Claude.
+- **Check that the job closed.** Most agents gave a right answer but no accepted proof line, so Paperclip left the job blocked. Read the answer before sending the job again.
+
+**Limits:** one run each, so small time differences mean nothing. Claude set and marked the test. It did not test long builds, using a browser, or clinical work. It says nothing about whether any agent is safe for clinical decisions: the clinical row and Josh's sign-off stand.
+
+**Not tested yet:** Antigravity and Grok (out of usage) and Claude Duet (answers in the daytime). That is not a mark against them.
 
 ## Cheapest suitable model
 
