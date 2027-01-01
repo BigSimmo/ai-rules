@@ -137,6 +137,12 @@ test('colabNames handles padded staff roles, preserves patient-precedes holds, a
   assert.equal(colabPatientNamed(`Author:${pad}Jane Smith\nUMRN: 1234567`), null);
   assert.ok(colabPatientNamed(`Patient:${pad}Jane Smith\nUMRN: 1234567`));
   assert.ok(colabPatientNamed(`Patient: Author:${pad}Jane Smith\nUMRN: 1234567`));
+  // A patient label cut by the lookback window still counts, as it does in _colab_patient_named (made-up data).
+  for (const label of ['patient_name', 'client_name', 'patient name']) {
+    assert.ok(colabPatientNamed(`${label}: 12/03/1980 10:30 12/03/1980 by Dr Jane Smith\nUMRN: 1234567`), label);
+  }
+  // A longer word that only ends in a label word still does not.
+  assert.equal(colabPatientNamed('the long filename: 12/03/1980 10:30 12/03/1980 by Dr Jane Smith\nUMRN: 1234567'), null);
   const t0 = performance.now();
   assert.equal(colabPatientNamed(`Author: ${'By '.repeat(5000)}Jane Smith\nUMRN: 1234567`), null);
   assert.equal(colabPatientNamed(`${'by '.repeat(5000)}Jane Smith\nUMRN: 1234567`), null);

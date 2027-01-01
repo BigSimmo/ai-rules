@@ -2258,14 +2258,15 @@ function colabNames(line) {
             }
             if (delim) {
               const kwStart = Math.max(0, kwEnd - 40);
-              const kwSlice = kwStart > 0 && /\w/.test(line[kwStart - 1])
-                ? line.slice(kwStart, kwEnd).replace(/^\w+/, '')
+              // Drop only the letters of a word cut by the window: "_" and digits are where a label may start.
+              const kwSlice = kwStart > 0 && /[A-Za-z]/.test(line[kwStart - 1])
+                ? line.slice(kwStart, kwEnd).replace(/^[A-Za-z]+/, '')
                 : line.slice(kwStart, kwEnd);
               patientPrecedes = COLAB_PATIENT_LINE_TEST_RE.test(`${kwSlice}${delim} `);
             } else {
               const labelStart = Math.max(0, labelEnd - 40);
-              const labelLookback = labelStart > 0 && /\w/.test(line[labelStart - 1])
-                ? line.slice(labelStart, labelEnd).replace(/^\w+/, '')
+              const labelLookback = labelStart > 0 && /[A-Za-z]/.test(line[labelStart - 1])
+                ? line.slice(labelStart, labelEnd).replace(/^[A-Za-z]+/, '')
                 : line.slice(labelStart, labelEnd);
               patientPrecedes = COLAB_PATIENT_LINE_TEST_RE.test(labelLookback);
             }
