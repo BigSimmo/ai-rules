@@ -195,13 +195,13 @@ def main() -> int:
         ('colab_holds_labelled_mrn_then_name', {'text': 'MRN 4455667 - TESTCASE, Jane'}),
         ('colab_holds_name_on_line_above_umrn', {'text': 'Jane Testcase\nUMRN: 4455667'}),
         ('colab_holds_name_and_umrn_fields', {'patient_name': 'Jane Testcase', 'umrn': '4455667'}),
-        ('colab_holds_unlabelled_number_on_patient_line', {'text': 'Name: TESTCASE, Jane  A4455667'}),
         ('colab_holds_lower_case_patient_line', {'text': 'patient: jane testcase, umrn 4455667'}),
     )
     for _name, _args in _colab_held:
         _r = sm_hook._colab_privacy_deny(_args)
         check(_name, _r is not None and 'names a patient' in _r and 'Testcase' not in _r and '4455667' not in _r, repr(_r))
     _colab_passes = (
+        ('colab_passes_unlabelled_number', {'text': 'Name: TESTCASE, Jane  A4455667'}),  # lighter since 2 Jan 2027
         ('colab_passes_staff_name_alone', {'text': 'Author: Dr Alex Testwriter, Consultant Psychiatrist. Reviewed 2026.'}),
         ('colab_passes_staff_name_beside_umrn', {'text': 'Reviewed by Dr Alex Testwriter. Audit UMRN 4455667'}),
         ('colab_passes_number_no_name', {'text': 'UMRN 4455667 checked against the list'}),

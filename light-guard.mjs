@@ -64,7 +64,7 @@ export const writesWords = (tool) => parts(tool).some((w) => WORDS.test(w)) && !
 const CODE_VALUE = /^(?:[A-Za-z_]\w*(?:\.\w+)*(?:[[(][^\]()\n]*[\])])+(?:\.\w+)*[\])[(]{0,2}|(?:self|cls|args|opts|options|params|config|conf|cfg|settings|secrets|env|os|userdata)(?:\.[A-Za-z_]\w*)+)$/;
 const NOT_TEXT = new Set(['script_path', 'local_path', 'remote_path', 'requirements_path', 'output_path', 'output_image_path', 'files_b64', 'payload_b64', 'session', 'session_name', 'job_id', 'drive_parent_id']);
 // A list of Medicare numbers under one heading carries the word only once.
-const MEDICARE_LIST = /(?<![\d.])[2-6]\d{3}[ \t.-]?\d{5}[ \t.-]?\d(?:[ \t/-]?\d)?(?![\d.]*\d)/g;
+const MEDICARE_LIST = /(?<![\d.+])[2-6]\d{3}[ \t.-]?\d{5}[ \t.-]?\d(?:[ \t/-]?\d)?(?![\d.]*\d)/g;
 function colabLight(value) {
   const old = full.checkObjectPatientData(value, { tier: full.PATIENT_WRITE_TIER }).reasons;
   const code = (_path, kind, text) => kind === 'secret' && (!old.includes('secret') || CODE_VALUE.test(text));
