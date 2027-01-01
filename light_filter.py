@@ -59,12 +59,19 @@ def _is_dose(text: str, at: int) -> bool:
 
 
 # "MRN 738 334 50, 100, 150 mg": the third group is the first dose, so the number ends before it.
-TWO_GROUPS_RE = re.compile(r"([0-9]{2,4}[ -][0-9]{2,4})[ -]+(?=[0-9]{2,4}\Z)")
+TWO_GROUPS_RE = re.compile(r"([0-9]{2,4}[ -][0-9]{2,4})[ ]+(?=[0-9]{2,4}\Z)")
+# A third group that does not end in 0 or 5, before a comma or "and", is the number's own, not a dose list.
+OWN_GROUP_RE = re.compile(r"[0-9]{3,4}[ ]{0,3}(?:[,;&]|-[ ]|and\b|or\b|then\b)", re.ASCII | re.I)
 
 
 def _number_end(number: str, ahead: str) -> int:
     m = TWO_GROUPS_RE.match(number)
-    return m.end(1) if m and m.end(1) > 6 and FIGURES_RE.match(ahead[m.end():]) else len(number)
+    if not m or m.end(1) <= 6:
+        return len(number)
+    rest = ahead[m.end():]
+    if number[-1] not in "05" and OWN_GROUP_RE.match(rest):
+        return len(number)
+    return m.end(1) if FIGURES_RE.match(rest) else len(number)
 
 
 SECRET_LABEL = r"""(?:password|passcode|passphrase|passwd|pwd|pin|secret|api[ _-]?key|secret[ _-]?key|access[ _-]?token|auth[ _-]?token|private[ _-]?key)"""

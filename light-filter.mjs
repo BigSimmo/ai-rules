@@ -47,10 +47,10 @@ const DOSE_AT_RE = new RegExp(String.raw`^(?:${AMOUNT}[ -]?${LONG_UNIT}|(?!\d{7}
 const DATE_RE = /^(?:0?[1-9]|[12]\d|3[01])[ -](?:0?[1-9]|1[0-2])[ -](?:(?:19|20)\d\d(?!\d)|\d\d[ ,]{1,3}(?:[01]?\d|2[0-3]):[0-5]\d)/;
 const isDose = (text, at) => { const t = text.slice(at, at + 80); return DOSE_AT_RE.test(t.slice(0, 60)) || ROUND_AHEAD_RE.test(t) || DATE_RE.test(t); };
 // "MRN 738 334 50, 100, 150 mg": the third group is the first dose, so the number ends before it.
-const TWO_GROUPS_RE = /^(\d{2,4}[ -]\d{2,4})[ -]+(?=\d{2,4}$)/;
+const TWO_GROUPS_RE = /^(\d{2,4}[ -]\d{2,4})[ ]+(?=\d{2,4}$)/;
 function numberEnd(number, ahead) {
   const m = TWO_GROUPS_RE.exec(number);
-  return m && m[1].length > 6 && FIGURES_RE.test(ahead.slice(m[0].length)) ? m[1].length : number.length;
+  return m && m[1].length > 6 && !(/[^05]$/.test(number) && /^\d{3,4}[ ]{0,3}(?:[,;&]|-[ ]|and\b|or\b|then\b)/i.test(ahead.slice(m[0].length))) && FIGURES_RE.test(ahead.slice(m[0].length)) ? m[1].length : number.length;
 }
 const LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:patient|client|pt)?${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${NUMBER})`, 'gid');
 const SPLIT_LABELLED_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:patient|client|pt)?${LABEL}s?(?![A-Za-z])${LINK}(?<![A-Za-z]|[A-Za-z]\d+)(${SPLITS})`, 'gid');
