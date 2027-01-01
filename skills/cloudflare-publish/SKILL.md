@@ -30,7 +30,7 @@ Josh approved one agents' key on 22 Dec 2026 (18:58 AWST).
 
 ## Claude cloud chats (Josh, 1 Jan 2027: one shared key, pasted by him)
 Chats on the cloud setting `AI System (Cloudflare)` already have this key as a network secret. They can use it but not see it.
-1. Check the stop first, with `curl https://edge.joshsimpson.me/api/estop/state`. The key itself does not obey the emergency
+1. Check the stop first, with `curl https://<edge-hub-host>/api/estop/state` (the host is in `/mnt/project-files/docs-register/HUB-WRITE.md` and the setting's allowed list). The key itself does not obey the emergency
    stop, so if the page is unreachable or says stopped, change nothing.
 2. Call `https://api.cloudflare.com/client/v4/...` with `curl` and no `Authorization` header; the setting adds it.
    Never print request headers or try to read the key.
