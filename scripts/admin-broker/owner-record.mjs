@@ -268,14 +268,16 @@ export function readYes(text, step = "", approves = false, typed = false) {
   if (approves) label = label.replace(MARKED_IDIOM_RE, " ");
   label = label.split(/\s+/).filter(Boolean).join(" ");
   const steps = v2Norm(step).split(" ").filter(Boolean);
-  const found = COND_RE.exec(label);
-  const condition = found ? label.slice(found.index) : "";
+  // "Tell me once it is done" in his typed words asks to hear back; it is not a condition. Any other condition still is.
+  const asked = typed ? noReportBack(label).trim() : label;
+  const found = COND_RE.exec(asked);
+  const condition = found ? asked.slice(found.index) : "";
   const no = { reading: "no", condition };
   if (raw.includes("?") || !/[a-z]/.test(label) || CARD_NO_RE.test(label) || !(approves || CARD_YES_RE.test(label))) return no;
   if (unsure(label) || (typed ? typedRefused(raw, step) : /\byet\b/.test(label) || VAGUE_RE.test(label))) return no;
   if (!approves && !typed && !plainButton(found ? label.slice(0, found.index).trim() : label, steps)) return no;
   if ((label.match(REFUSE_RE) || []).some(w => !w.split(" ").every(x => steps.includes(x)))) return no;
-  if (!approves && !condition && label.split(" ").includes("once") && !ONCE_RE.test(label)) return no;
+  if (!approves && !condition && asked.split(" ").includes("once") && !ONCE_RE.test(label)) return no;
   const kept = [...label.matchAll(KEEP_RE)].map(m => m[1]);
   if (kept.length && !approves && !(kept.length === 1 && KEEP_SAFE_RE.test(label))) return no;
   for (const rest of kept) { // "keep it off" is a no; "keep the backup" is a yes unless the step is about the backup

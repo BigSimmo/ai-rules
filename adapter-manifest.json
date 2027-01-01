@@ -718,7 +718,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
       "role": "reviewed_local_control_dependency",
-      "sha256": "4db79f1d45613f76ebd97203e2631d057785d1cd74e9e3ee974354fb47c4eeb1"
+      "sha256": "cf9cca7a3be8ec82bf20e0b6ea491a26e0782fb7db7a4a99011de43b158df87a"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",
@@ -1516,7 +1516,9 @@
       "C:\\Users\\joshs\\ai-rules\\hard-lines.md: 7f875bb8ddc7 -> 54179525a59d",
       "C:\\Users\\joshs\\ai-rules\\core.md: ad0e3dee19c5 -> 43e39dbf7850",
       "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 9beec55b15e3 -> d2b26d5136a7",
-      "public_projection.reviewed_private_sections: {'core': 'b1 -> {'core': '26"
+      "public_projection.reviewed_private_sections: {'core': 'b1 -> {'core': '26",
+      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: 4db79f1d4561 -> 2f9976cf20be",
+      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: 2f9976cf20be -> cf9cca7a3be8"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

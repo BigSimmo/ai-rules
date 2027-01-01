@@ -23,7 +23,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, heldApprovalRoute, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, approve, approveByAgent, approveByRecord, approveInChat, autoApproveEnabled, autoHoldReason, createRequest, deny, elevatedChild, elevatedStartupProblem, everydayHold, heldApprovalRoute, NOT_EVERYDAY, secondAgentRoute, isAgentEnv, listPending, readAdminKey,
   flushAudit, readRequestFile, requestState, runApproved, runSummary } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -34,8 +34,9 @@ const print = o => process.stdout.write((typeof o === 'string' ? o : JSON.string
 // carries no node, OpenSSL or .NET loader variables (COR_PROFILER and the like would load a DLL into it, #313 review).
 const POWERSHELL = path.join(path.parse(INSTALL_ROOT).root, 'Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 function psExec(command) {
-  const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
-    { encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true, env: cleanChildEnv() });
+  const child = elevatedChild(command, { drive: path.parse(INSTALL_ROOT).root });
+  const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', child.command],
+    { encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true, env: child.env });
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? String(r.error.message) : ''),
     launched: !(r.error && !r.pid), ...(r.status === null ? { outcome: 'unknown' } : {}) };
 }
@@ -45,6 +46,7 @@ switch (cmd) {
     const r = createRequest(rest[0], { reason: flag('--reason') ?? '', by: flag('--by') ?? '' });
     if (!r.ok) { print(`REFUSED: ${r.reason}`); process.exit(2); }
     const hold = autoHoldReason(rest[0]);
+    if (autoApproveEnabled() && !hold && everydayHold(rest[0])) { print(`Admin request ${r.id} filed, request_sha256 ${r.requestSha256}. It ${NOT_EVERYDAY}, so it waits for a second agent. ${secondAgentRoute(r.request, r.requestSha256)}. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
     if (autoApproveEnabled() && !hold) { print(`Admin request ${r.id} filed (request_sha256 ${r.requestSha256}). Auto mode is on: it runs within a minute while Josh is logged on. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
     if (autoApproveEnabled()) print(`Auto mode holds this one: it ${hold}.`);
     if (hold) { print(`Admin request ${r.id} filed, request_sha256 ${r.requestSha256}. ${heldApprovalRoute(r.request, r.requestSha256, { auto: autoApproveEnabled() })}\nIf the request changed after it was filed, that is refused. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
