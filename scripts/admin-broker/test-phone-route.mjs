@@ -1,7 +1,7 @@
 // What Face ID may approve, and the words it must ask for. Run: node scripts/admin-broker/test-phone-route.mjs
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ const t = (name, fn) => { try { fn(); pass++; console.log('ok  ', name); } catch
 const go = c => m.phoneRoute(c);
 t('ordinary commands need only Face ID', () => {
   for (const c of ['Get-Date', 'Set-Service -Name Spooler -StartupType Manual', 'Stop-Process -Name notepad', 'New-Item -ItemType Directory -Path C:\\Made-up',
-    'Copy-Item C:\\a\\x.ps1 C:\\b\\x.ps1', 'Restart-Computer', 'Get-Date\nGet-Service', 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 5', 'ipconfig /all',
+    'Copy-Item C:\\a\\x.ps1 C:\\b\\x.ps1', 'Restart-Computer', 'Get-Date\nGet-Service', 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 5', 'ipconfig /all', 'schtasks /change /tn "Made up" /disable',
     'Set-ItemProperty -Path HKLM:\\SOFTWARE\\MadeUp -Name A -Value 1', 'sc.exe config MadeUp start= auto', 'C:\\Windows\\System32\\sfc.exe /scannow', 'Stop-Process -Name node', 'Stop-Service -Name "Made up" -Confirm:$false', 'Get-Service a, "b c"; Get-Date']) assert.deepEqual([go(c).ok, go(c).phrase], [true, ''], `${c}: ${go(c).reason}`);
 });
 t('deletes and protected settings need the exact words too', () => {
@@ -33,7 +33,7 @@ t('disk and boot commands, scripts, other shells and hidden text are turned away
   for (const c of [`& "${ps}" -Command Get-Date`, `${ps} -File x`, 'C:\\Windows\\System32\\cmd.exe /c dir', '& "C:\\Windows\\System32\\cmd.exe" /c dir', 'C:\\Windows\\System32\\wsl.exe ls', '& "C:\\Program Files\\nodejs\\node.exe" -e 1',
     '& "C:\\Program Files\\App\\a.exe" --status', 'C:\\Windows\\System32\\rundll32.exe x,y', 'C:\\Windows\\System32\\msiexec.exe /i C:\\a.msi', 'mshta x', 'winget install --id X.Y', 'Start-Process notepad', 'Start-Process -FilePath "C:\\Windows\\System32\\notepad.exe"',
     'Invoke-Command -ScriptBlock { Get-Date }', 'Invoke-CimMethod -ClassName Win32_Process', 'Import-Module x', 'sc stop Spooler', 'sc.exe config X binPath= C:\\a.exe', 'sc.exe create X binPath= C:\\a.exe', 'schtasks /create /tn X /tr cmd', 'schtasks /change /tn X /tr cmd',
-    'netsh exec C:\\a.txt', 'netsh -f C:\\a.txt', 'netsh add helper C:\\a.dll', 'reg import C:\\a.reg', 'reg add HKLM\\X /v a /d "powershell -c x"', 'Set-ItemProperty -Path HKLM:\\X -Name Run -Value C:\\a.exe', 'New-Item -Path Function:\\ipconfig -Value x; ipconfig', 'New-Item "Alias:\\x" -Value y', 'Set-Content Env:\\Path C:\\evil',
+    'Start-ScheduledTask -TaskName X', 'Enable-ScheduledTask -TaskName X', 'schtasks /run /tn X', 'schtasks /change /tn X /enable', 'schtasks /change /tn X /tr y /disable', 'schtasks /change /tn X /disable /ru z', 'netsh exec C:\\a.txt', 'netsh -f C:\\a.txt', 'netsh add helper C:\\a.dll', 'reg import C:\\a.reg', 'reg add HKLM\\X /v a /d "powershell -c x"', 'Set-ItemProperty -Path HKLM:\\X -Name Run -Value C:\\a.exe', 'New-Item -Path Function:\\ipconfig -Value x; ipconfig', 'New-Item "Alias:\\x" -Value y', 'Set-Content Env:\\Path C:\\evil',
     'Get-Date | ForEach-Object { x }', 'Get-Date > C:\\x', 'Get-Date # x', '<#\nGet-Date\n#>', 'Write-Output "$(x)"', 'Write-Output (x)', 'Get-Service @x', '[IO.File]::Delete("C:\\x")', 'rd C:\\x', 'Re`move-Item C:\\x', 'Get-Date |', 'Get-Service -Computer x', 'Get-Service -Com:x', 'reg query \\\\x\\HKLM\\y',
     "reg add HKLM\\X /d 'a\" /f \"b'", 'robocopy "C:\\a b\\" C:\\c', 'tailscale status', 'Rename-Item C:\\Example {Example}', '', 'Get-Date"x"', 'Invoke-Thing'])
     assert.equal(go(c).ok, false, c);
@@ -95,7 +95,11 @@ t('a yes picked up just after its 15 seconds waits for renewal instead of being 
   clear(); const a = ask('Get-Service', ''); assert.ok(a.ok().ok); const n = ran.length;
   m.runApproved({ now: now + 16000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } }); assert.equal(ran.length, n); assert.equal(m.readResult(a.id), null);
   assert.ok(a.ok().ok); tick(); assert.equal(ran.length, n + 1);
+  // The lease ends between the first check and the last one: the claim is given back, nothing runs, and a renewal still works.
+  clear(); const c = ask('Get-Service', ''); assert.ok(c.ok().ok); const used = path.join(root, 'state', 'used', c.id);
+  m.runApproved({ clock: () => existsSync(used) ? now + 16000 : now, hardstopOpts: hs, exec: x => { ran.push(x); return { code: 0 }; } });
+  assert.equal(ran.length, n + 1); assert.equal(m.readResult(c.id), null); assert.equal(existsSync(used), false); assert.ok(c.ok().ok); tick(); tick(); assert.equal(ran.length, n + 2);
   const b = ask('Get-Service', ''); assert.ok(b.ok().ok); m.runApproved({ now: now + 90000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } });
-  assert.equal(ran.length, n + 1); assert.equal(m.readResult(b.id).ran, false, 'once the signature is over it is closed');
+  assert.equal(ran.length, n + 2); assert.equal(m.readResult(b.id).ran, false, 'once the signature is over it is closed');
 });
 console.log(`${pass} passed`);

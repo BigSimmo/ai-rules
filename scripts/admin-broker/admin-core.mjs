@@ -27,7 +27,7 @@
 import { hostname as osHostname } from 'node:os';
 import { validAssertion } from './passkey.mjs';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
@@ -482,13 +482,15 @@ const DELETES_RE = new RegExp([
 ].join('|'), 'i');
 // The phone takes only commands that can be read in full: known Windows commands, spelled out, with plain values. So no
 // variables, brackets, script blocks, aliases, redirection, other shells, or programs and scripts of any kind but these.
+// Starting or switching on a scheduled task is left out too: the task's name doesn't show what it runs. A service is allowed by
+// name: only an administrator can set which program it runs, and it would run at the next restart anyway.
 // elevatedChild looks for both lists only in folders administrators own, so a name here can't be another program.
 const PHONE_CMDLETS = new Set(('Get-Date Get-Service Get-Process Get-ScheduledTask Get-ScheduledTaskInfo Get-MpPreference Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-NetAdapter Get-NetIPAddress Get-NetIPConfiguration '
   + 'Get-NetIPInterface Get-NetTCPConnection Get-NetRoute Get-NetConnectionProfile Get-NetFirewallRule Get-NetFirewallProfile Get-DnsClientServerAddress Get-DnsClientCache Get-Volume Get-Disk Get-PhysicalDisk Get-Partition Get-HotFix '
   + 'Get-ComputerInfo Get-WinEvent Get-EventLog Get-Content Get-ChildItem Get-Item Get-ItemProperty Get-ItemPropertyValue Get-Acl Get-FileHash Get-AuthenticodeSignature Get-LocalUser Get-LocalGroup Get-LocalGroupMember Get-CimInstance '
   + 'Get-WindowsOptionalFeature Get-WindowsCapability Get-PnpDevice Get-Printer Get-PrintJob Get-TimeZone Get-AppxPackage Get-SmbShare Get-ExecutionPolicy Test-Path Test-NetConnection Resolve-DnsName Write-Output Start-Sleep '
   + 'Select-Object Sort-Object Format-Table Format-List Measure-Object Out-String ConvertTo-Json '
-  + 'Start-Service Stop-Service Restart-Service Suspend-Service Resume-Service Set-Service Stop-Process Start-ScheduledTask Stop-ScheduledTask Enable-ScheduledTask Disable-ScheduledTask Unregister-ScheduledTask '
+  + 'Start-Service Stop-Service Restart-Service Suspend-Service Resume-Service Set-Service Stop-Process Stop-ScheduledTask Disable-ScheduledTask Unregister-ScheduledTask '
   + 'New-Item Copy-Item Move-Item Rename-Item Remove-Item Set-ItemProperty New-ItemProperty Rename-ItemProperty Remove-ItemProperty Set-Content Add-Content Clear-Content Unblock-File Clear-RecycleBin Clear-EventLog '
   + 'Restart-Computer Stop-Computer Rename-Computer Set-Date Set-TimeZone New-NetFirewallRule Set-NetFirewallRule Enable-NetFirewallRule Disable-NetFirewallRule Remove-NetFirewallRule Set-NetFirewallProfile '
   + 'New-NetIPAddress Set-NetIPAddress Remove-NetIPAddress Set-NetIPInterface New-NetRoute Remove-NetRoute Set-DnsClientServerAddress Clear-DnsClientCache Enable-NetAdapter Disable-NetAdapter Restart-NetAdapter Set-NetConnectionProfile '
@@ -502,7 +504,7 @@ const PHONE_TOOLS = Object.fromEntries(Object.entries({
   powercfg: String.raw`[-\/](?:l|list|getactivescheme|q|query|a|devicequery|requests|lastwake|waketimers|h|hibernate|s|setactive|change|x)(?: .*)?`,
   netsh: String.raw`(?!.*(?:\bexec\b|\bimport\b|\bhelper\b|\bkey=|\s-[a-z]\b))(?:advfirewall|interface|int|winsock|winhttp|wlan|lan) .*`, net: String.raw`(?:start|stop|pause|continue|user|localgroup|accounts|share|session|statistics)(?: .*)?`,
   'sc.exe': String.raw`(?:query|queryex|qc|qfailure|start|stop|delete|description) .*|config \S+ start= ?(?:auto|demand|disabled|delayed-auto)`, reg: String.raw`(?:query|add|delete) (?!\\\\).*`,
-  schtasks: String.raw`${LOCAL}(?!.*\/(?:tr|ru|rp)\b)\/(?:query|run|end|delete|change)(?: .*)?`, tasklist: `${LOCAL}.*`, taskkill: `${LOCAL}.*`, systeminfo: `${LOCAL}.*`, getmac: `${LOCAL}.*`, driverquery: `${LOCAL}.*`, takeown: `${LOCAL}.*`,
+  schtasks: String.raw`${LOCAL}\/(?:query|end|delete)(?: .*)?|\/change \/tn (?:(?! [-\/]).)+ \/disable`, tasklist: `${LOCAL}.*`, taskkill: `${LOCAL}.*`, systeminfo: `${LOCAL}.*`, getmac: `${LOCAL}.*`, driverquery: `${LOCAL}.*`, takeown: `${LOCAL}.*`,
   shutdown: String.raw`(?!.*[-\/](?:m|i|o|fw)\b).*`, whoami: '.*', hostname: '', gpupdate: '.*', ping: '.+', tracert: '.+', netstat: '.*', route: '.+', arp: '.+', tzutil: '.+', sfc: String.raw`\/(?:scannow|verifyonly)`, attrib: '.+',
   icacls: String.raw`(?!.*\/restore).+`, wevtutil: String.raw`(?!.*\/r(?:emote)?:)(?:el|gl|gli|qe|cl|enum-logs|get-log|get-log-info|query-events|clear-log)(?: .*)?`,
   dism: String.raw`(?!.*\/(?:source|packagepath)\b)\/online \/(?:get-\w+|cleanup-image|enable-feature|disable-feature)\b.*`, pnputil: String.raw`\/(?:enum-\w+|scan-devices|restart-device|enable-device|disable-device|remove-device|delete-driver)\b.*`,
@@ -1001,9 +1003,10 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const file = readRequestFile(id, env);
     const req = file?.req ?? null;
     const bad = verify(approval, req, file?.requestSha256 ?? '', key, clock(), env);
+    // Only the 15-second lease ran out, not the signature: `wait` renews it, so this is not an answer yet.
+    const leaseOnly = why => why === 'approval expired' && req?.phoneMachine && approval?.kind === 'record' && Date.parse(approval.record?.expires_at) > clock();
     if (bad) {
-      // Only the 15-second lease ran out, not the signature: `wait` renews it, so this is not an answer yet.
-      if (bad === 'approval expired' && req?.phoneMachine && approval?.kind === 'record' && Date.parse(approval.record?.expires_at) > clock()) continue;
+      if (leaseOnly(bad)) continue;
       if (req?.phoneMachine && approval?.kind === 'record' && approval.request_sha256 === file.requestSha256) {
         try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
         writeFileSync(path.join(d.results, f), JSON.stringify({ id, ran: false,
@@ -1019,6 +1022,8 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     // The whole approval is checked again at the last moment (the lease and Josh's signed expiry), so a pause since the
     // check above cannot outlive either.
     const late = recheck.ok ? verify(approval, req, file.requestSha256, key, clock(), env) : '';
+    // Nothing has started, so the claim is given back and the next renewal can use it. A no or the off switch is still looked at then.
+    if (late && leaseOnly(late)) { try { rmSync(path.join(d.used, id)); continue; } catch {} }
     if (late) Object.assign(recheck, { ok: false, reason: `approval no longer valid at launch: ${late}` });
     if (existsSync(path.join(d.denials, id))) Object.assign(recheck, { ok: false, reason: 'denied by Josh' }); // a no that came after the claim
     if (recheck.ok && req.phoneMachine && phoneIsOff(env)) Object.assign(recheck, { ok: false, reason: 'Face ID approvals are switched off on this PC' }); // the last look, after the claim and every slow check
