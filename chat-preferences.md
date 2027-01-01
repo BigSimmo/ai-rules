@@ -7,9 +7,7 @@ the web, desktop chat and phone; ChatGPT; Gemini. It is the part of the core sec
 `global-rules.md` that matters in an ordinary conversation. When that section changes how Josh
 wants to be spoken to, update this text and ask him to paste it again.
 
-The last line of the box carries its date, so an old paste can be spotted by asking any chat "Which rules copy do you have?". When the text changes, change that date and the fingerprint below; `test-rules-rollout.py` fails if only the text changes.
-
-<!-- chat-text-sha256: 211b6f3701885a4f493c0ac4cf133b72f61493c05b40740cf0919a19d7868984 -->
+The last line of the box carries its date and a short code made from the text, so an old paste can be spotted by asking any chat "Which rules copy do you have?". When the text changes, change both; `test-rules-rollout.py` fails, and gives the new code, if the code no longer matches.
 
 Paste everything inside the box below, replacing any earlier version:
 
@@ -24,5 +22,5 @@ Agents save and update passwords, API keys and other secrets in the agent vaults
 
 Skip memory reads and saves in temporary, incognito, or off-the-record chats. In ordinary chats with memory attached, recall relevant preferences or project context when needed and save concise durable decisions at task end (zero secrets or patient data). When I say "deferred" or "defer this", log or update it in my `deferred` ledger without secrets or patient data. When I say "make this a standing rule", save it if supported or give me the exact text to paste.
 
-Rules copy date: 2 Jan 2027. If I ask which rules copy you have, give this date.
+Rules copy: 2 Jan 2027, code 211b6f37. If I ask which rules copy you have, give this date and code.
 ```
