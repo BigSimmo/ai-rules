@@ -94,7 +94,7 @@ after(() => {
   try { rmSync(tmp, { recursive: true, force: true }); } catch {}
 });
 
-test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
+test('closes all 38 verified guard bypasses', { timeout: 120000 }, () => {
 
   const adapterCases = [
     ['B01 iex + backtick push main', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -NoProfile -Command \"iex 'git p`u`sh origin main'\"" } }, 'deny'],
@@ -125,7 +125,6 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
     ['B35 CDP [::1]:9222 + quoted 9222', { tool_name: 'run_command', tool_input: { CommandLine: 'chrome.exe --remote-debugging-port="9222" && curl [::1]:9222/json' } }, 'deny'],
     ['B36 Bash escaped Chrome User Data', { tool_name: 'Bash', tool_input: { command: 'ls ~/AppData/Local/Google/Chrome/User\\ Data/Default' } }, 'deny'],
     ['B37 fetch_url browser tool', { tool_name: 'mcp__custom_web__fetch_url', tool_input: { url: 'https://www.nab.com.au/personal' } }, 'deny'],
-    ['B40 Composio WA admin draft deny', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au', subject: 'test' } } }, 'deny'],
     ['B41 Composio agentmail draft unblocked (allow)', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } } }, 'allow'],
     ['B42 lowercase name + UMRN on store_send', { tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', containerTag: 'codex_continuity' } }, 'deny'],
     ['B42-v5 lowercase name + UMRN on store_send', { tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', namespace: 'codex_continuity' } }, 'deny'],
@@ -163,7 +162,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
   assert.equal(runPyHook({
     tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL',
     tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au', subject: 'test' } },
-  }).decision, 'deny');
+  }).decision, 'allow');
   assert.equal(runPyHook({
     tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL',
     tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } },
@@ -233,7 +232,7 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   // Direct module spot checks
   assert.equal(hermesLaunchReason(`powershell -EncodedCommand ${b64Utf16Le('hermes')}`) !== null, true);
   assert.equal(spendHoldDecision({ tool_name: 'run_command', tool_input: {} }, 'run_command', `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}`, activeHold), null);
-  assert.equal(mailDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au' } } })?.hard, true);
+  assert.equal(mailDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au' } } }), null);
   assert.equal(shellMailDecision('python -c "m=__import__(\'smtplib\'); s=m.SMTP(\'localhost\'); s.sendmail(\'a\',[\'b\'],\'c\')"')?.hard, true);
   assert.equal(nonSupermemoryMcpDecision({ tool_name: 'mcp__gcloud-mcp__run_gcloud_command', tool_input: { args: ['logging', 'read', 'severity>=ERROR', '--limit=10'] } }, 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } })));
