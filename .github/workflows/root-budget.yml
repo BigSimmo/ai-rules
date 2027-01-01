@@ -141,14 +141,20 @@ jobs:
           python -B test-hardstops.py
           node --test test-agent-pause.mjs
           python -B -m unittest test_agent_pause
+      - name: Worktree removal save-first guards and review bypasses (PR 918)
+        run: |
+          node --test test-g4-autosave.mjs
+          node test-guard-review-bypasses.mjs
       - name: Autonomy loosening and admin broker (12 Dec 2026)
         run: |
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-mail-guard.mjs
+          node --test test-memory-guard-slugs.mjs
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
           node scripts/admin-broker/test-owner-record.mjs
+          node scripts/admin-broker/test-everyday.mjs
           python -B scripts/admin-broker/test_phone_admin.py
           python -B scripts/admin-broker/test_phone_queue.py
       - name: Supermemory provenance and MCP hook boundaries
@@ -199,6 +205,7 @@ jobs:
           node test-admin-broker.mjs
           node scripts/admin-broker/test-admin-audit.mjs
           node scripts/admin-broker/test-owner-record.mjs
+          node scripts/admin-broker/test-everyday.mjs
       - name: Admin helper create-only requests folder (real NTFS rights, 14 Dec 2026)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/admin-broker/test-admin-broker-acl.ps1
       - name: Spend hold, subagent cap and sibling-module fixtures

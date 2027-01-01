@@ -592,6 +592,9 @@ function isPasscodePinValue(label, hasDelim, rawVal) {
   return false;
 }
 
+// Card numbers that payment companies publish for testing. They belong to nobody.
+const PUBLISHED_TEST_CARDS = new Set(['4242424242424242', '4111111111111111']);
+
 function luhnOk(digits) {
   let sum = 0;
   let dbl = false;
@@ -810,7 +813,10 @@ export function findCoreSpans(text, knownOnly = false) {
     ...passcodePinSpans(text),
     ...matchAllSpans(CORE_CLI_SECRET_RE, text, m => { const v = unquote(m[1]); return !v.startsWith('-') && isSecretValue(v, 6); }),
   ]);
-  add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => luhnOk(m[0].replace(/\D/g, ''))));
+  add(CORE_REASONS.card, matchAllSpans(CORE_CARD_RE, text, m => {
+    const digits = m[0].replace(/\D/g, '');
+    return luhnOk(digits) && !PUBLISHED_TEST_CARDS.has(digits);
+  }));
   add(CORE_REASONS.bank, [...matchAllSpans(CORE_BSB_RE, text), ...matchAllSpans(CORE_ACCOUNT_RE, text), ...matchAllSpans(CORE_IBAN_RE, text)]);
   if (CORE_TFN_WORD_RE.test(text)) {
     add(CORE_REASONS.tfn, [...matchAllSpans(CORE_TFN_RE, text), ...matchAllSpans(CORE_TFN_JSON_RE, text),
@@ -1433,10 +1439,29 @@ function withoutDoses(text, spans, cutDoses = false) {
   });
 }
 
-function paperclipNameSpans(text) {
+// Names marked as such: a title, a label, "SURNAME, Given" or a word before a birth date.
+function markedNameSpans(text) {
   const spans = [];
   for (const rx of PAPERCLIP_NAME_PATTERNS) pushAll(spans, findSpans(rx, text));
   pushAll(spans, capWordBeforeDobSpans(text));
+  return spans;
+}
+
+// A labelled number that was plainly made up: all zeros, or 1234567 straight after a word that says so ("dummy UMRN
+// 1234567"). Digits only: one with a letter could be real. Another long number close by means it is not skipped.
+const ZERO_ID_RE = /^[^0-9]*(?<![A-Za-z0-9])0{6,8}$/;
+const COUNTING_ID_RE = /^[^0-9]*(?<![A-Za-z0-9])(?:123456|1234567|12345678)$/;
+const MADE_UP_BEFORE_RE = /\b(?:[Pp]laceholder|[Dd]ummy|[Ss]ynthetic|[Mm]ade[- ]up|fake|example)[ \t]{1,3}$/;
+const LONG_NUMBER_RE = /\d(?:[^\dA-Za-z\r\n]{0,3}\d){4,}/;
+function isMadeUpId(text, [start, end]) {
+  const value = text.slice(start, end);
+  const before = text.slice(Math.max(0, start - 60), start);
+  if (!ZERO_ID_RE.test(value) && !(COUNTING_ID_RE.test(value) && MADE_UP_BEFORE_RE.test(before))) return false;
+  return !LONG_NUMBER_RE.test(before) && !LONG_NUMBER_RE.test(text.slice(end, end + 60));
+}
+
+function paperclipNameSpans(text) {
+  const spans = markedNameSpans(text);
   for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
     // e. two or more capitalised words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
@@ -1563,13 +1588,15 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
       // patient name any id still counts (josh, 19 Dec 2026 core filter).
       const broadUmrns = [
         ...ids.bare.filter(([st]) => !/[a-f]/.test(vt[st])),
-        ...ids.labelled,
+        ...ids.labelled.filter((sp) => !isMadeUpId(vt, sp)),
       ];
+      const madeUp = ids.labelled.filter((sp) => isMadeUpId(vt, sp));
       const readNames = findSpans(c.patientNameRe, vt);
       const { broad, lower } = namesFor(vt);
       pushAll(prox, mapViewSpans([
         ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
         ...findProximitySpans(broadUmrns, broad, PAPERCLIP_PROXIMITY_CHARS),
+        ...(madeUp.length ? findProximitySpans(madeUp, markedNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS) : []),
         ...findProximitySpans(umrnSpans, lower, PAPERCLIP_PROXIMITY_CHARS),
         ...labelledUmrnAfterNameSpans(vt, ids.labelled),
       ], view, text.length));
@@ -1603,8 +1630,13 @@ function evaluateText(text, tier, spec, { switchName, switchState } = {}) {
           const vt = view.text;
           const viewUmrns = [
             ...viewIds[i].bare.filter(([st]) => /[A-Z]/.test(vt[st])),
-            ...viewIds[i].labelled,
+            ...viewIds[i].labelled.filter((sp) => !isMadeUpId(vt, sp)),
           ];
+          const madeUp = viewIds[i].labelled.filter((sp) => isMadeUpId(vt, sp));
+          if (madeUp.length) {
+            const marked = readWideNameSpans(vt, { broad: markedNameSpans(vt), lower: namesFor(vt).lower });
+            pushAll(prox, mapViewSpans(findProximitySpans(madeUp, marked, PAPERCLIP_PROXIMITY_CHARS), view, text.length));
+          }
           if (!viewUmrns.length) continue;
           pushAll(prox, mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt, namesFor(vt)), PAPERCLIP_PROXIMITY_CHARS), view, text.length));
         }

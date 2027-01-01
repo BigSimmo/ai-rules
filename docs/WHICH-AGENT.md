@@ -1,5 +1,7 @@
 # Which agent suits which job
 
+_Last updated: 2026-12-30 by an agent. Last checked: 2027-01-01 by Claude (partly: still names Hermes Cloud for long jobs; Josh moved its jobs away on 31 Dec 2026)._
+
 One page for Josh and for every agent. Find the job, use the first choice, and fall back to the next one if it is paused or offline. Asked for by Josh on 24 Dec 2026.
 
 **Before handing work on:** check the agent is not paused or in error in Paperclip. Whether something is working today changes too often for this page; the blueprint (`system-ledger`, private) and Paperclip hold that.
@@ -17,7 +19,7 @@ One page for Josh and for every agent. Find the job, use the first choice, and f
 | Web pages with many clicks | OpenClaw Cloud | OpenClaw Local for jobs that need the PC browser | Runs its own browser for a long time |
 | Long job that must keep going, timed jobs, chasing stuck work | Hermes Cloud | OpenClaw Cloud | Always on, does not need the PC |
 | Quick question from the phone | Hermes on Telegram | Claude app | Fastest reply |
-| Email: sort, file, draft | Hermes Mail (on the PC) | Claude, with the mail connector | Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and work accounts. Never send email to WA Health about policy or access. Hold uncertain messages as drafts. |
+| Email: sort, file, draft | Hermes Mail (on the PC) | Claude, with the mail connector | Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. Hold uncertain messages as drafts. |
 | Clinical question | Any agent with the clinical library, giving the source page | | Open the original document before relying on a dose. Clinical sign-off is Josh's alone |
 | Heavy computing: reading scans, large searches, model runs | Josh's Google Colab, started by any agent | | Prepaid consumer Colab Pro+ units only; follow skill `colab-operator` for what may go there. Paid Cloud GPUs (`cloud-gpu`) and expensive cloud environments stay off by default and require Josh's express permission in chat every time before turning on |
 | Second opinion on a plan or a document | Claude Duet | Codex | Separate account; collects its jobs hourly in the daytime, so not for anything urgent |

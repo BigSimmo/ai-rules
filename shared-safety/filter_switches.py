@@ -1,7 +1,7 @@
 """Unified hot-reload filter switch reader (Python stdlib only, zero deps).
 
 Reads JOSH_FILTER_SWITCHES_PATH or ~/.config/josh-filters/switches.json.
-Caches by file (st_mtime_ns, st_size) with <=2s refresh so toggles take effect
+Caches by file (st_ino, st_mtime_ns, st_size) with <=2s refresh so toggles take effect
 live with zero restarts. Falls back safely to DEFAULT_SWITCHES on missing or
 malformed JSON.
 
@@ -39,7 +39,7 @@ HARDLINE_SWITCHES: frozenset[str] = frozenset({
 
 SWITCH_CACHE_MAX_SECONDS = 2.0
 
-_cache: dict[str, tuple[int, int, float, Mapping[str, bool]]] = {}
+_cache: dict[str, tuple[int, int, int, float, Mapping[str, bool]]] = {}
 
 
 def default_switches_path(env: Mapping[str, str] | None = None) -> pathlib.Path:
@@ -73,7 +73,7 @@ def read_switches(
     fresh: bool = False,
     env: Mapping[str, str] | None = None,
 ) -> Mapping[str, bool]:
-    """Read all filter switches with mtime-based hot reload (<=2s refresh).
+    """Read all filter switches with inode+mtime-based hot reload (<=2s refresh).
 
     Never raises: falls back to DEFAULT_SWITCHES if missing, unreadable, or malformed.
     """
@@ -90,23 +90,25 @@ def read_switches(
         _cache.pop(key, None)
         return DEFAULT_SWITCHES
 
+    ino = st.st_ino
     mtime_ns = st.st_mtime_ns
     size = st.st_size
     cached = _cache.get(key)
     if (
         not fresh
         and cached is not None
-        and cached[0] == mtime_ns
-        and cached[1] == size
-        and (now - cached[2]) < SWITCH_CACHE_MAX_SECONDS
+        and cached[0] == ino
+        and cached[1] == mtime_ns
+        and cached[2] == size
+        and (now - cached[3]) < SWITCH_CACHE_MAX_SECONDS
     ):
-        return cached[3]
+        return cached[4]
 
     try:
         text = target.read_text(encoding='utf-8-sig')
         parsed = json.loads(text)
         switches = MappingProxyType(normalize_switches(parsed))
-        _cache[key] = (mtime_ns, size, now, switches)
+        _cache[key] = (ino, mtime_ns, size, now, switches)
         return switches
     except Exception:
         _cache.pop(key, None)

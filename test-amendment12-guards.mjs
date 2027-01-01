@@ -124,9 +124,11 @@ test('Option 1A: Ward-Flow, Database, and PsychSift routine PR merges are ALLOWE
 test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-rules-pr-lookup-'));
   const calls = [];
+  const programs = [];
   const verified = { url: 'https://github.com/BigSimmo/ai-rules/pull/1', state: 'OPEN', changedFiles: 1, files: [{ path: 'global-rules.md', changeType: 'MODIFIED' }] };
   let response = verified;
   t.mock.method(childProcess, 'execFileSync', (program, args, options) => {
+    programs.push(program);
     assert.equal(program, 'gh');
     calls.push({ args, cwd: options.cwd });
     if (response instanceof Error) throw response;
@@ -134,10 +136,10 @@ test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
   });
   syncBuiltinESMExports();
   try {
-    const decision = () => assessBoundary(
-      { tool_name: 'Bash', tool_input: { command: 'gh pr merge --squash' }, cwd: dir },
+    const decision = (command = 'gh pr merge --squash', identity = aiRulesId) => assessBoundary(
+      { tool_name: 'Bash', tool_input: { command }, cwd: dir },
       'claude',
-      { identity: aiRulesId, environment: {} },
+      { identity, environment: {} },
     );
     assert.equal(decision(), null);
     assert.deepEqual(calls, [{ args: ['pr', 'view', '--json', 'changedFiles,files,state,url'], cwd: dir }]);
@@ -147,6 +149,30 @@ test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
     );
     assert.match(scopedDecision, /BLOCKED:/);
     assert.equal(calls.length, 1, 'an externally scoped selector must not be guessed');
+    for (const command of ['gh pr merge --squash', 'gh pr merge 1 --squash']) {
+      response = { ...verified, url: 'https://github.com/BigSimmo/PsychSift/pull/1' };
+      assert.match(decision(command), /PR URL does not match target repository/);
+      response = { ...verified, url: undefined };
+      assert.match(decision(command), /PR URL is missing or outside BigSimmo repositories/);
+      response = { ...verified, url: 'https://github.com/bigsimmo/AI-RULES/pull/1' };
+      assert.equal(decision(command), null);
+    }
+    response = verified;
+    assert.equal(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), null);
+    assert.equal(decision('gh pr -R BigSimmo/ai-rules merge 1 --squash'), null);
+    assert.equal(decision('gh pr --repo=BigSimmo/ai-rules merge 1 --squash'), null);
+    assert.equal(decision('gh pr -R BigSimmo/Ward-Flow view 1'), null);
+    response = { ...verified, files: [{ path: 'ward-host-hooks.mjs', changeType: 'MODIFIED' }] };
+    assert.match(decision('gh pr -R BigSimmo/ai-rules merge 1 --squash'), /BLOCKED:/);
+    response = { ...verified, url: 'https://github.com/BigSimmo/ai-rules/pull/999' };
+    assert.match(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), /PR URL does not match target pull request number/);
+    assert.match(decision('gh pr merge https://github.com/BigSimmo/ai-rules/pull/1 --squash'), /PR URL does not match target pull request number/);
+    response = { ...verified, url: 'https://github.com/BigSimmo/PsychSift/pull/1' };
+    assert.match(decision('gh pr merge 1 --squash -R BigSimmo/ai-rules'), /PR URL does not match target repository/);
+    response = { ...verified, url: 'https://github.com/BigSimmo/PsychSift/pull/7' };
+    assert.match(decision('gh pr merge 7 --squash', wardId), /PR URL does not match target repository/);
+    response = { ...verified, url: 'https://github.com/BigSimmo/Ward-Flow/pull/7' };
+    assert.equal(decision('gh pr merge 7 --squash', wardId), null);
     for (const inconclusive of [
       new Error('lookup unavailable'),
       { ...verified, state: 'CLOSED' },
@@ -158,6 +184,7 @@ test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
       response = inconclusive;
       assert.match(decision(), /BLOCKED:/);
     }
+    assert.ok(programs.every(program => program === 'gh'), 'implicit lookup failure must not fall back to a local diff');
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();

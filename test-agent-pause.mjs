@@ -220,6 +220,15 @@ test('a non-ISO expiry is unreadable, so the agent stays paused (same in the Pyt
   assert.equal(s.ask('beta').allowed, false);
 });
 
+test('an impossible date does not end a pause; a real past date still does', t => {
+  const s = sandbox(t);
+  mkdirSync(s.pauseDir, { recursive: true });
+  for (const [id, expires_at, allowed] of [['alpha', '2026-02-31T00:00:00Z', false], ['beta', '2026-02-29', false], ['gamma', '2024-02-29T00:00:00Z', true]]) {
+    writeFileSync(path.join(s.pauseDir, `${id}.json`), JSON.stringify({ active: true, reason: 'x', expires_at }));
+    assert.equal(s.ask(id).allowed, allowed, expires_at);
+  }
+});
+
 // Review finding 1: agent-identity env vars (HERMES_AGENT_ID, PAPERCLIP_AGENT_ID, AGENT_ID) make the caller an agent too.
 for (const key of ['HERMES_AGENT_ID', 'PAPERCLIP_AGENT_ID', 'AGENT_ID']) {
   test(`${key} alone marks an agent caller: cannot resume or shorten another agent's pause`, t => {

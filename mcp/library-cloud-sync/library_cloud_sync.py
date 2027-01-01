@@ -1033,6 +1033,21 @@ def with_heading(path: Any, text: str, title: str, after_reading: bool = False) 
     return text if opens else f"## [Section: {mark}]\n\n{text}"
 
 
+PAGE_MARK = "## [Section: Original page {}]"  # the online version's own words for "what follows is from this page"
+
+
+def with_page(part: str, page: int | None, under: str, bare: bool) -> str:
+    """The section with the page of the original it starts on, so a link opens the page cited, even of a table or a picture,
+    where there is little print to match. Where it runs on to another page nothing is added: a mark inside a section would
+    stand beside hidden text and move what the online hides go by, and later passages are placed by their print.
+
+    `under`: the last heading before this section. `bare`: this one has no heading of its own, so under a warning it gets no
+    mark either, or its items would lose the "Do not use" they were read under."""
+    if not page or not part.strip() or re.match(r"\s*(?:<!--\s*)?pdf_page:", part) or bare and WARNING_HEADING.search(under):
+        return part
+    return PAGE_MARK.format(page) + "\n\n" + part
+
+
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: str | None = None, grant: bool = False,
                         label_fallback_root: Path | None = None,
                         prev_by_origin: dict[str, list[dict[str, Any]]] | None = None):
@@ -1194,6 +1209,10 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
             con.execute("CREATE TEMP TABLE section_pages (doc_id TEXT, parent_id TEXT, pages TEXT)")
             con.execute("INSERT INTO section_pages SELECT DISTINCT doc_id, parent_id, page_numbers FROM chunks_meta")
             con.execute("CREATE INDEX temp.section_pages_doc ON section_pages (doc_id)")
+        # Also set per source: it says which page of the original each section is from.
+        page_marks = src.get("page_headings") is True
+        if page_marks and not paged:
+            raise FailClosed("page_headings is on, but the catalogue doesn't record which page each passage is from")
         done: set[str] = set()
         missing_non_prose_pages = 0
         rows = con.execute(f"SELECT {p_doc}, {p_text}, {p_path or 'NULL'}, {'parent_id' if paged else 'NULL'} FROM parent_sections ORDER BY {p_doc}, {by}")
@@ -1213,7 +1232,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                 sections = in_page_order(sections, opens, missing_pages=missing_here)
                 missing_non_prose_pages += len(missing_here)
             parts: list[str] = []
-            after_reading = False
+            after_reading, under = False, ""
             for pid, text, path in sections:
                 body = str(text or "")
                 if p_path:
@@ -1224,6 +1243,18 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report, route: 
                         # A table or figure can now sit between two sections. What follows it says whose it is.
                         after_reading = bool(PAGE_READING.search(str(path or ""))) or paged and "__parent_" not in str(pid)
                     body = part
+                if page_marks and body.strip():
+                    own = _SECTION_MARKER_RE.match(body)
+                    at = opens.get(pid) or (int(m[1]) if (m := _EMBEDDED_PAGE_RE.search(str(pid))) else None)
+                    # An AI reading of a page already names it, in words the online version's hides go by.
+                    if not (own and PAGE_READING.search(own[1])):
+                        body = with_page(body, at, under, own is None)
+                    said = [x[1] for x in _SECTION_MARKER_RE.finditer(body)]
+                    # A page mark alone doesn't end a warning, unless it stands over a section of its own.
+                    if named := [x for x in said if not x.startswith("Original page ")]:
+                        under = named[-1]
+                    elif said:
+                        under = ""
                 parts.append(body)
             yield did, meta[did], "\n\n".join(parts)
         if missing_non_prose_pages:

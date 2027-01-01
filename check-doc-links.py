@@ -200,7 +200,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 path = unquote(ref)
                 if is_placeholder(path):
                     continue
-                if path.startswith(('/', '~')):
+                if path.startswith('/') or re.match(r'^~[\\/]', path):
                     findings.append((n, 'warn-outside-checkout', ref, ''))
                     continue
                 try:
@@ -221,7 +221,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=(), checkout_links=
                 continue
             if kind == 'link':
                 # A relative link resolves from the referring file; a home link (~/...) from the home folder.
-                state = path_state(unquote(ref), base) if ref.startswith('~') else _check_path_state(docdir / unquote(ref))
+                state = path_state(unquote(ref), base) if re.match(r'^~[\\/]', ref) else _check_path_state(docdir / unquote(ref))
             elif kind in ('command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
                 states = (path_state(ref, docdir), path_state(ref, repo_root), path_state(ref, base))
                 state = 'exists' if 'exists' in states else ('unreadable' if 'unreadable' in states else 'missing')

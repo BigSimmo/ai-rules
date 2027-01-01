@@ -150,14 +150,14 @@ def main() -> int:
     for _o in ({'authorization': 'line1\nBearer ' + 'abcdefghijklmnopqr'}, {'pin': 'note\n' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123'}):
         check('core_secret_key_raw_value_scanned', pf.check_object_patient_data(_o, tier='store_send')['blocked'] is True, repr(_o))
     # A card number is held on its own (31 Dec 2026).
-    _card = pf.check_object_patient_data({'user_pin': 'card\n4111 1111 1111 1111'}, tier='store_send')
+    _card = pf.check_object_patient_data({'user_pin': 'card\n4000 0566 5566 5556'}, tier='store_send')
     check('core_card_under_secret_key_is_held', _card['blocked'] is True and 'card_number' in _card['reasons'], repr(_card))
     # Python skips the same Unicode spaces as JS around ':' and '=' (parity).
     for _t in ('password: \u00a0' + 'hunter2xyz9', 'api_key=\u2009' + 'abcdefghij', '--token=\u00a0' + 'hunter2xyz9'):
         check('core_unicode_space_delim_blocks', pf.check_patient_data(_t, tier='store_send')['blocked'] is True, repr(_t))
     check('core_secret_long_key_blocks', pf.check_object_patient_data({'my_app_prod_db_admin_password': 'Hunter2-' + 'Example!'}, tier='store_send')['reasons'] == ['secret'])
     for _t, _r in (('Medicare 2950 12345 1', 'medicare_number'), ('TFN 123 456 782', 'tax_file_number'), ('Passport number PA1234567', 'passport_number'),
-                   ('Card 4111 1111 1111 1111', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):
+                   ('Card 4000 0566 5566 5556', 'card_number'), ('BSB 062-000 account no 12345678', 'bank_account')):
         # 31 Dec 2026: Josh's own numbers are held, and listed in notices.
         _res = pf.check_patient_data(_t, tier='store_send')
         check(f'core_flags_{_r}', _r in _res['notices'] and _r in _res['reasons'] and _res['blocked'] is True, _t)
@@ -184,7 +184,7 @@ def main() -> int:
     check('colab_allows_name_dob', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is None)
     check('colab_allows_secrets_path_name', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is None)
     check('colab_blocks_umrn_and_name', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, UMRN 1234567'}) is not None)
-    check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4111 1111 1111 1111"'}) is not None)
+    check('colab_blocks_card', sm_hook._colab_privacy_deny({'script': 'card = "4000 0566 5566 5556"'}) is not None)
     # Josh, 23 Dec 2026 ("Hold patient-named docs"): Colab holds a call only when it names a patient. All records made up.
     _colab_held = (
         ('colab_holds_patient_line_umrn', {'script': 'print("Patient: Jane Testcase  UMRN 0000000")'}),
@@ -1328,10 +1328,31 @@ class AdversarialInputTimingTests(unittest.TestCase):
                     self.assertEqual(pf.redact_patient_data(f'Jane Citizen {text}', tier=tier, replacement='#')[0], want)
 
 
+# Same cases as test-patient-filter.mjs.
+MADE_UP = {
+    'pass': ['UMRN 0000000 Jane Citizen', 'Safety Gate Fixture UMRN: 00000000', 'Jane Citizen dummy UMRN 1234567', 'Case Fixture | placeholder MRN: 1234567',
+    'pay with 4242 4242 4242 4242', 'Card 4111-1111-1111-1111 exp 12/29', '4242424242424242'],
+    'hold': ['Jane Citizen UMRN 1234567', 'Jane Citizen UMRN A0000000', 'Jane Citizen dummy UMRN A1234567', 'UMRN 0000001 Jane Citizen', 'Jane Citizen blood test UMRN 1234567', 'Jane Citizen urine sample MRN 1234567', 'dummy UMRN 2345678 Jane Citizen',
+    'UMRN 0000000 7654321 Jane Citizen', 'UMRN 0000000, UMRN 7654321 Jane Citizen', 'UMRN 0000000 / A7654321 Jane Citizen', 'UMRN 0000000, really 76 54 321, Jane Citizen',
+    'dummy\nUMRN 1234567 Jane Citizen', 'Patient: Jane Citizen UMRN 0000000', 'CITIZEN, Jane UMRN 0000000', 'Mrs Citizen dummy UMRN 1234567', 'jane citizen umrn 0000000',
+    'Citizen DOB 01/02/1990 UMRN 0000000', 'Card 4000 0566 5566 5556', 'Card 4242 4242 4242 4242 or 5555 5555 5555 4444', 'Card 4242 4242 4242 4259'],
+}
+
+
+class MadeUpNumberTests(unittest.TestCase):
+    def test_made_up_numbers_pass_and_real_shapes_hold(self):
+        for want, texts in ((False, MADE_UP['pass']), (True, MADE_UP['hold'])):
+            for text in texts:
+                for tier in ('paperclip_write', 'store_send'):
+                    with self.subTest(text=text, tier=tier):
+                        self.assertIs(pf.check_patient_data(text, tier=tier)['blocked'], want)
+
+
 if __name__ == '__main__':
     suite = unittest.TestSuite([
         unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests),
         unittest.defaultTestLoader.loadTestsFromTestCase(AdversarialInputTimingTests),
+        unittest.defaultTestLoader.loadTestsFromTestCase(MadeUpNumberTests),
     ])
     if not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful():
         raise SystemExit(1)

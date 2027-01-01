@@ -27,7 +27,7 @@ let pass = 0;
 const t = async (name, fn) => { try { await fn(); pass++; console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n', e.message); process.exitCode = 1; } };
 const file = e => path.join(e.HERMES_ADMIN_BROKER_DIR, 'audit', 'admin-audit.jsonl');
 // A made-up command with a made-up secret-looking argument that must never leave the machine.
-const CMD = 'Restart-Service -Name FakeSvc -Token SECRET-ARG-777';
+const CMD = 'Restart-Service -Name "FakeSvc SECRET-ARG-777"'; // an everyday command, so auto mode runs it
 function runOne(e) {
   const r = m.createRequest(CMD, { by: 'tester-a', env: e });
   assert.ok(r.ok, r.reason);

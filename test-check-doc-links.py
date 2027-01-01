@@ -167,6 +167,20 @@ class T(unittest.TestCase):
         found = [(r['kind'], r['ref']) for r in __import__('json').loads(out)]
         self.assertEqual(sorted(found), [('dead-link', '~/notes/missing.md'), ('dead-path', '~/notes/missing.md')])
 
+    def test_relative_tilde_filename_link_resolves_from_doc_dir(self):
+        nested = self.root / 'docs'
+        nested.mkdir()
+        (nested / '~backup.md').touch()
+        doc = nested / 'guide.md'
+        doc.write_text('[local](~backup.md) [missing](~missing.md)', encoding='utf-8')
+        home = self.root / 'home'
+        home.mkdir()
+        with patch.object(Path, 'home', return_value=home), patch.dict('os.environ', {'HOME': str(home), 'USERPROFILE': str(home)}):
+            code, out = run([str(doc), '--base', str(home), '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(r['kind'], r['ref']) for r in __import__('json').loads(out)],
+                         [('dead-link', '~missing.md')])
+
     def test_delimited_home_path_does_not_stop_at_existing_directory(self):
         (self.root / 'work').mkdir()
         (self.root / 'work files').mkdir()

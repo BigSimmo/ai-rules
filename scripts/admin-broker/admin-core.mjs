@@ -327,6 +327,13 @@ export const OWNER_KEYS_FILE = 'owner-approval-pubkeys.json';
 export function ownerKeyPath(env = process.env) {
   return RUNNING_INSTALLED ? path.join(INSTALL_ROOT, OWNER_KEYS_FILE) : (env.OWNER_APPROVAL_PUBKEYS_PATH || '');
 }
+// Josh's own verified accounts, for a yes an agent passes on: a JSON list of account ids in a file named by OWNER_ACCOUNTS_PATH, never
+// the repo. The installed elevated copy reads only the admin-only file beside the install. No file means no relayed yes counts.
+export const OWNER_ACCOUNTS_FILE = 'owner-accounts.json';
+export function ownerAccounts(env = process.env) {
+  const file = RUNNING_INSTALLED ? path.join(INSTALL_ROOT, OWNER_ACCOUNTS_FILE) : (env.OWNER_ACCOUNTS_PATH || '');
+  try { const list = JSON.parse(readFileSync(file, 'utf8')); return Array.isArray(list) ? list.filter(x => typeof x === 'string' && x.trim()) : []; } catch { return []; }
+}
 // The broker is not one of the listed agents; owner_record only needs a known label for the verifier, and who approved
 // is checked separately (selfApprovalProblem, record taken_by / key_id).
 const RECORD_VERIFIER = 'claude-cli';
@@ -385,7 +392,7 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   if (!keyPath) return 'no owner public keys: set OWNER_APPROVAL_PUBKEYS_PATH to the key file';
   const publicKeys = loadOwnerPublicKeys({ path: keyPath, env });
   if (phone && publicKeys.size !== 1) return 'expected one enrolled phone key';
-  const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now });
+  const r = verifyOwnerApprovalV2(record, request, { publicKeys, agent: RECORD_VERIFIER, now, ownerAccounts: phone ? [] : ownerAccounts(env) });
   if (!r.ok) return `owner approval record refused: ${r.reason}`;
   // The hash proves which request the record names, not what Josh was shown: the signed question must show this command.
   if (record.kind === 'typed') {

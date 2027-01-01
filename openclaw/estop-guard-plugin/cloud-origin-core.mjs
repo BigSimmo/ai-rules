@@ -83,6 +83,23 @@ export function coreInCommand(command) {
   return CORE_COMMANDS.filter(([, re]) => re.test(text)).map(([name]) => name);
 }
 
+const lastSegment = token => {
+  const { segs, climbed, unclear } = parsePath(token);
+  return climbed || unclear ? '' : segs.at(-1) ?? '';
+};
+
+// `git commit` with plain quoted messages: the message is words, so the stop check reads the command without it. Double quotes, or single
+// quotes with nothing a shell could act on, and nothing that expands, so cmd, PowerShell and bash all read the message the same way.
+const COMMIT_WORDS_RE = /^(\s*(?:cd\s+[\w.:\\/-]+\s+&&\s+)?git(?:\s+-C\s+[\w.:\\/-]+)?\s+commit(?:\s+(?:-[asqv]+|--amend|--signoff))*)((?:\s+(?:-[asqv]*m|--message)(?:\s+|=)(?:"[^"\\`$%^!\r\n\u201c-\u201f]*"|'[^'"\\`$%^!;&|<>()\r\n\u2018-\u201b]*'))+)(?=\s|$)/;
+
+/** The core classes of a command that runs on the PC, with the words of a plain commit message left out. */
+function coreInNodeCommand(command) {
+  const hits = coreInCommand(command);
+  if (!hits.some(name => PATH_CLASSES.has(name))) return hits;
+  const wordless = command.replace(COMMIT_WORDS_RE, '$1 -m x');
+  return hits.filter(name => name !== 'estop' || coreInCommand(wordless).includes('estop'));
+}
+
 const refuse = blockReason => ({ block: true, blockReason });
 
 /**
@@ -152,6 +169,16 @@ function cwdValues(v, out = [], depth = 0) {
   return out;
 }
 
+
+/** The same for a file that is only read: source code named after the stop, and .env.example, are ordinary files. */
+const STOP_SOURCE_RE = /^[\w.-]+\.(?:[cm]?[jt]sx?|py|md)$/i;
+function readPathCore(p) {
+  const hits = pathCore(p);
+  const name = lastSegment(p);
+  if (!hits.length || !(STOP_SOURCE_RE.test(name) || name === '.env.example')) return hits;
+  if (name !== '.env.example' && pathCore(name).includes('secrets')) return hits;
+  return pathCore(`${parsePath(p).path.slice(0, -name.length)}x`);
+}
 
 /** The core classes a path touches (secrets, estop), after Windows path tricks are resolved. */
 export function pathCore(p) {
@@ -224,7 +251,7 @@ function decideNodeAction(action, params) {
     if (!action.paths.length || action.paths.some(x => typeof x !== 'string' || !x.trim())) {
       return refuse('BLOCKED: the file path on Josh\'s PC could not be read (fail-closed).');
     }
-    const hits = new Set(action.paths.flatMap(x => pathCore(x)));
+    const hits = new Set(action.paths.flatMap(x => (action.op === 'read' ? readPathCore(x) : pathCore(x))));
     if (hits.size) return refuse(`BLOCKED: this touches ${because([...hits])} on Josh's PC (core line).`);
     return action.op === 'write' ? coreContent(params, 'this file transfer') : undefined;
   }
@@ -275,7 +302,7 @@ export function decideCoreNode({ toolName, params, ctx, cfg } = {}) {
     extra.push(...items.map(String));
   }
   const full = extra.length ? `${base} ${extra.join(' ')}` : base;
-  const hits = coreInCommand(full);
+  const hits = coreInNodeCommand(full);
   if (hits.length) return refuse(`BLOCKED: this command on Josh's PC asks for ${because(hits)} (core line).`);
   // The shared content filter also reads the command text (secrets; a name next to a UMRN/MRN), JOSA-953 review.
   const content = coreContent({ command: full }, 'this command');

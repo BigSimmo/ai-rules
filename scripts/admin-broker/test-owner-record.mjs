@@ -451,6 +451,43 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
     assert.equal(st.approval_ref, ref);
   }
 });
+t('his words are read the same way as in approval_record.py (shared table)', () => {
+  const { cases, marked, typed, tasks } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
+  for (const [text, step, reading, condition] of cases) assert.deepEqual(v.readYes(text, step), { reading, condition }, text);
+  for (const [text, step, reading, condition] of marked) assert.deepEqual(v.readYes(text, step, true), { reading, condition }, text);
+  for (const [text, step, refused] of typed) assert.equal(v.typedRefused(text, step), refused, `typed: ${text}`);
+  for (const [title, description, ok] of tasks) assert.equal(v.tapTaskProblem({ title, description }) === '', ok, `task: ${title} / ${description}`);
+  assert.equal(v.cardSaysYes('Merge both', '', true), true);
+  assert.equal(v.cardSaysYes('Yes', '', false), false);
+  for (const label of ['Approve once', 'Yes, keep the backup']) assert.equal(v.cardSaysYes(label), true, label);
+  for (const label of ['Yes, if checks pass', 'Yes, skip it', 'Approves (relayed by Claude)', 'Approved on behalf of Josh']) assert.equal(v.cardSaysYes(label), false, label);
+});
+t('hesitation is no yes in a signed typed record, and a tap reads the task text a caller passes', () => {
+  const r = file(HELD);
+  refused(byRecord(r, issue(r, { words: 'Okay, let me think about it' })), /words-not-affirmative/);
+  const q = { target: 'x-1', step: 'restart', question: 'Restart it?' }, opts = { publicKeys: new Map(v.loadOwnerPublicKeys({ path: keysFile })), agent: 'codex' };
+  const rec = sign2({ v: 1, id: 'tap-1', kind: 'card', claude_msg_id: 'm-1', said_at: iso(Date.now() - 60_000), expires_at: iso(Date.now() + 60_000), scope: { targets: ['x-1'], steps: ['restart'] },
+    risk: 'low', key_id: 'owner-key', card: { id: 'card-9', question: q.question, option: 'Yes' } });
+  assert.equal(v.verifyOwnerApprovalV2(rec, q, opts).ok, true);
+  assert.equal(v.verifyOwnerApprovalV2(rec, { ...q, issue: { title: 'Tidy up', description: '' } }, opts).ok, true);
+  for (const issue of [{ title: 'Tidy up', description: 'Delete the old files.' }, { title: 'Tidy up' }, null]) assert.equal(v.verifyOwnerApprovalV2(rec, { ...q, issue }, opts).reason, 'hard-line-needs-typed-words');
+  assert.equal(v.verifyOwnerApprovalV2({ ...rec }, { ...q, step: 'openclaw-run' }, opts).reason, 'hard-line-needs-typed-words');
+});
+t('a tap of any length runs; a conditional tap reads as not met yet, because the broker has no way to be shown it was met', () => {
+  const card = option => { const r = file(ROUTINE), q = m.adminApprovalRequest(r.request, r.requestSha256);
+    return byRecord(r, issue(r, { kind: 'card', words: undefined, card: { id: 'card-3', question: q.question, option } })); };
+  for (const option of ['Approve once', `Yes, run it ${'and tell me about it '.repeat(10)}`]) assert.ok(card(option).ok, option);
+  refused(card('Yes, when green'), /condition-not-met-yet/);
+  refused(card('Approves (relayed by Claude)'), /relay-not-traced/);
+  for (const option of ['Go without it', 'Yes, postpone', 'Yes, keep notifications off']) refused(card(option), /card-not-affirmative/);
+  refused(card('Approve and also wipe the patient database'), /hard-line-needs-typed-words/);
+});
+t('a yes passed on needs his exact words and an account on the list beside the keys', () => {
+  const file1 = path.join(mkdtempSync(path.join(os.tmpdir(), 'own-')), 'accounts.json');
+  assert.deepEqual(m.ownerAccounts({}), []);
+  writeFileSync(file1, 'not json'); assert.deepEqual(m.ownerAccounts({ OWNER_ACCOUNTS_PATH: file1 }), []);
+  writeFileSync(file1, JSON.stringify(['owner-1', 7, ''])); assert.deepEqual(m.ownerAccounts({ OWNER_ACCOUNTS_PATH: file1 }), ['owner-1']);
+});
 t('a signed yes counts only when the signed question showed this exact command', () => {
   const r = file(HELD), good = shown(r.request);
   for (const question of [undefined, '', 'May I check the weather?', good.replace('False', 'True'), good.replace(HELD, `${HELD}; Get-Date`),

@@ -11,7 +11,7 @@ deploy, or switch those services over.
 
 | File | Role |
 | --- | --- |
-| `estop-client.mjs` | Reads the hub's public `GET /api/estop` JSON. Fails closed. |
+| `estop-client.mjs` | Reads the hub's public `GET /api/estop/state` JSON (`readPublicEstopState`) and authenticated Bearer `GET /api/estop` JSON (`readFullEstop`). Fails closed. |
 | `patient-filter.mjs` | Re-exports the canonical `../patient-filter.mjs`. The filter itself is not copied or changed. |
 | `bearer.mjs` | Parses an `Authorization` bearer header and compares tokens in constant time. |
 | `filter-switches.mjs` | Re-exports the filter switch reader from `../patient-filter.mjs` (no copy). Missing file means the spec defaults. The two hard lines always read on. |
@@ -23,11 +23,14 @@ Callers pass the hub origin. This public repository does not record the live hos
 
 ## Stop switch
 
-`readEstop({ url, fetch })` performs `GET` on the given URL (normally `<hub>/api/estop`).
-Any network error, timeout, non-200 status, bad JSON, or missing required field
-(`ok`, `stopped`, `corrupt`) is treated as **stopped**.
+Two endpoints serve ESTOP state:
 
-The JSON also carries `agent_stops`: `{ ok, corrupt, agents: [{ agent, ... }] }`.
+- **Public (unauthenticated):** `readPublicEstopState({ url, fetch, now, lastStopAt })` performs `GET` on `<hub>/api/estop/state`, returning `{ stopped, corrupt, effective_expiry, server_time, reason, stopAt }`. It validates UTC calendar/skew (`MAX_SERVER_TIME_SKEW_MS = 120_000`), enforces `CLEAR_AFTER_STOP_MS = 90_000` anti-rollback after any stop, never expires a hub stop locally via `effective_expiry`, and rejects missing/non-boolean fields. Because it carries no `ok` or `agent_stops`, passing it to `isAgentStopped()` fails closed (`true`).
+- **Authenticated (full):** `readFullEstop({ url, token, fetch })` performs `GET` on `<hub>/api/estop` with `Authorization: Bearer <token>`. A missing or blank token fails closed with `estop_missing_token`. Any network error, timeout, non-200 status (including `401`), bad JSON, or missing required field (`ok`, `stopped`, `corrupt`) is treated as **stopped**.
+
+The legacy `readEstop({ url, token, fetch })` helper remains exported for backward compatibility and delegates to `readFullEstop` whenever `token` is provided.
+
+The authenticated `/api/estop` JSON also carries `agent_stops`: `{ ok, corrupt, agents: [{ agent, ... }] }`.
 `isAgentStopped(state, agentId)` returns true when:
 
 - the global stop is active, or the global record is unreadable;
