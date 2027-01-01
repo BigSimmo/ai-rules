@@ -345,7 +345,30 @@ const PHONE_COMMANDS = new Set(['Get-Date', 'Get-Service -Name Spooler', 'Get-Pr
 // still limit the older typed phone route. Adding a file named face-id-off to denials\ stops every Face ID yes at once:
 // Josh's account may add it, so any agent can do it for him (a lost phone), and only an administrator can take it away.
 export const PHONE_OFF = 'face-id-off';
-export const phoneIsOff = (env = process.env) => existsSync(path.join(dirs(env).denials, PHONE_OFF));
+// The broker, which launches one command at a time, copies it to used\, where only administrators can write: from then on it holds
+// even if the first file could be moved away, and no later launch is possible.
+export const phoneIsOff = (env = process.env) => { const d = dirs(env); return existsSync(path.join(d.denials, PHONE_OFF)) || existsSync(path.join(d.used, PHONE_OFF)); };
+function lockPhoneOff(d) {
+  if (!existsSync(path.join(d.denials, PHONE_OFF)) || existsSync(path.join(d.used, PHONE_OFF))) return;
+  try { closeSync(openSync(path.join(d.used, PHONE_OFF), 'wx')); log(d, { event: 'phone_off' }); } catch {}
+}
+// A request is claimed in used\ before the last look at the switch. So once the switch is on, any phone request that could still start
+// is already claimed, and is listed here as started. Everything else can't start.
+export function phoneOffState(env = process.env, now = Date.now()) {
+  const d = dirs(env), started = [];
+  for (const f of readdirSync(d.requests)) {
+    const id = f.slice(0, -5);
+    if (!f.endsWith('.json') || !ID_RE.test(id) || !existsSync(path.join(d.used, id)) || existsSync(path.join(d.results, f))) continue;
+    const req = readRequestFile(id, env)?.req;
+    if (req?.phoneMachine && !(now - Date.parse(req.created) > JOSH_TTL_MS)) started.push(id);
+  }
+  return { off: phoneIsOff(env), locked: existsSync(path.join(d.used, PHONE_OFF)), started };
+}
+export function turnPhoneOff(env = process.env) {
+  const file = path.join(dirs(env).denials, PHONE_OFF);
+  try { closeSync(openSync(file, 'wx')); } catch (e) { if (!existsSync(file)) throw e; }
+  return phoneOffState(env);
+}
 // Use a separately enrolled phone key. Never fall back to the general key file.
 function phoneKeyPath(env) {
   if (RUNNING_INSTALLED) return path.join(INSTALL_ROOT, 'phone-approval-pubkeys.json');
@@ -369,7 +392,7 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
       const file = RUNNING_INSTALLED ? path.join(INSTALL_ROOT, 'owner-passkey.json') :
         testMode(env) ? env.FIXTURE_PASSKEY : '';
       const pin = JSON.parse(readFileSync(file, 'utf8'));
-      if (validAssertion(pin, record, phoneDigest(requestSha256, route.phrase), now)) return '';
+      if (validAssertion(pin, record, phoneDigest(requestSha256, route), now)) return '';
     } catch {}
     return 'passkey verification failed';
   }
@@ -454,36 +477,96 @@ export function shownProblem(question, req) {
 const DELETES_RE = new RegExp([
   String.raw`(?<![\w$.-])(?:Remove-Item(?:Property)?|ri|rm|rmdir|rd|del|erase|Clear-Content|Clear-Item(?:Property)?|Clear-RecycleBin|Clear-EventLog|sdelete(?:64)?|rimraf)(?:\.exe)?(?![\w:=-])`,
   String.raw`(?<![\w$.-])(?:Remove|Unregister|Uninstall)-[A-Za-z]\w*`, String.raw`\brobocopy\b[^;|&\n]*\/(?:mir|purge|move?)\b`, String.raw`\b(?:reg|sc|schtasks|pnputil)(?:\.exe)?\s+[-\/]?delete`,
-  String.raw`\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b`, String.raw`\b(?:winget|choco|scoop|pip|npm)(?:\.exe)?\s+(?:uninstall|remove|rm)\b`, String.raw`\bmsiexec(?:\.exe)?\b[^;|&\n]*\s\/(?:x|uninstall)`,
+  String.raw`\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b`, String.raw`\bnet(?:\.exe)?\s[^;|&\n]*\/del`, String.raw`\bpnputil(?:\.exe)?\s+\/remove-`, String.raw`\b(?:winget|choco|scoop|pip|npm)(?:\.exe)?\s+(?:uninstall|remove|rm)\b`, String.raw`\bmsiexec(?:\.exe)?\b[^;|&\n]*\s\/(?:x|uninstall)`,
   String.raw`\bgit(?:\.exe)?\s+(?:clean|reset\s+--hard)\b`, String.raw`\bdocker(?:\.exe)?\s+(?:\w+\s+)?(?:rm|rmi|prune)\b`, String.raw`(?:\.|::)Delete\w*\s*\(`, String.raw`\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE)\b`,
 ].join('|'), 'i');
-// A script, or a program outside the folders only administrators can change: the phone cannot show what is inside it, and
-// another program could swap it after the yes.
-const SAFE_DIR = String.raw`C:\\(?:Windows|Program Files(?: \(x86\))?)\\(?![^"'\n;|&]*\.\.)`;
-const STEP = String.raw`(?:^|[;|&{\n]|(?<!\w)\()\s*(?:\.\s+)?`; // where a new command can start, with & or a dot before it
-const RUNS_FILE = [
-  String.raw`(?:^|\s)-(?:f|fi|fil|file|FilePath)(?:\s+|:)["']?(?!${SAFE_DIR})[^\s"'-]`,
-  String.raw`(?<![\w$.-])(?:Start-Process|saps|start|Invoke-Item|ii)\s+(?!-)["']?(?!${SAFE_DIR})[^\s"']*[\\/.]`,
-  String.raw`${STEP}(?:"[^"\n]*|'[^'\n]*|[^\s"';|&]*)\.(?:ps1|psm1|bat|cmd|vbs|vbe|js|mjs|cjs|wsf|hta|py|sh|reg|msi|lnk|scr)(?![\w.\\/])`,
-  String.raw`${STEP}["']?(?!${SAFE_DIR})(?:[a-z]:|\.{1,2}|~|\\\\|[$%][\w:{}()%]+)[\\/]`,
-  String.raw`${STEP}["']?\$`, // a command held in a variable
-  String.raw`(?<![\w$.\\-])(?:powershell|pwsh|cmd|python\d?|pythonw|py|node|npx|bash|sh|wsl|cscript|wscript|mshta|rundll32|regsvr32|Import-Module|ipmo|Invoke-Command|icm|Add-Type)(?:\.exe)?(?=[\s"']|$)`,
-].map(x => new RegExp(x, 'i'));
+// The phone takes only commands that can be read in full: known Windows commands, spelled out, with plain values. So no
+// variables, brackets, script blocks, aliases, redirection, other shells, or programs and scripts of any kind but these.
+// elevatedChild looks for both lists only in folders administrators own, so a name here can't be another program.
+const PHONE_CMDLETS = new Set(('Get-Date Get-Service Get-Process Get-ScheduledTask Get-ScheduledTaskInfo Get-MpPreference Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-NetAdapter Get-NetIPAddress Get-NetIPConfiguration '
+  + 'Get-NetIPInterface Get-NetTCPConnection Get-NetRoute Get-NetConnectionProfile Get-NetFirewallRule Get-NetFirewallProfile Get-DnsClientServerAddress Get-DnsClientCache Get-Volume Get-Disk Get-PhysicalDisk Get-Partition Get-HotFix '
+  + 'Get-ComputerInfo Get-WinEvent Get-EventLog Get-Content Get-ChildItem Get-Item Get-ItemProperty Get-ItemPropertyValue Get-Acl Get-FileHash Get-AuthenticodeSignature Get-LocalUser Get-LocalGroup Get-LocalGroupMember Get-CimInstance '
+  + 'Get-WindowsOptionalFeature Get-WindowsCapability Get-PnpDevice Get-Printer Get-PrintJob Get-TimeZone Get-AppxPackage Get-SmbShare Get-ExecutionPolicy Test-Path Test-NetConnection Resolve-DnsName Write-Output Start-Sleep '
+  + 'Select-Object Sort-Object Format-Table Format-List Measure-Object Out-String ConvertTo-Json '
+  + 'Start-Service Stop-Service Restart-Service Suspend-Service Resume-Service Set-Service Stop-Process Start-ScheduledTask Stop-ScheduledTask Enable-ScheduledTask Disable-ScheduledTask Unregister-ScheduledTask '
+  + 'New-Item Copy-Item Move-Item Rename-Item Remove-Item Set-ItemProperty New-ItemProperty Rename-ItemProperty Remove-ItemProperty Set-Content Add-Content Clear-Content Unblock-File Clear-RecycleBin Clear-EventLog '
+  + 'Restart-Computer Stop-Computer Rename-Computer Set-Date Set-TimeZone New-NetFirewallRule Set-NetFirewallRule Enable-NetFirewallRule Disable-NetFirewallRule Remove-NetFirewallRule Set-NetFirewallProfile '
+  + 'New-NetIPAddress Set-NetIPAddress Remove-NetIPAddress Set-NetIPInterface New-NetRoute Remove-NetRoute Set-DnsClientServerAddress Clear-DnsClientCache Enable-NetAdapter Disable-NetAdapter Restart-NetAdapter Set-NetConnectionProfile '
+  + 'Enable-LocalUser Disable-LocalUser Remove-LocalUser New-LocalGroup Remove-LocalGroup Add-LocalGroupMember Remove-LocalGroupMember Set-MpPreference Add-MpPreference Remove-MpPreference Update-MpSignature Start-MpScan '
+  + 'Enable-WindowsOptionalFeature Disable-WindowsOptionalFeature Add-WindowsCapability Remove-WindowsCapability Enable-PnpDevice Disable-PnpDevice Remove-Printer Remove-PrintJob Remove-AppxPackage Remove-SmbShare Checkpoint-Computer').toLowerCase().split(' '));
+const LOCAL = String.raw`(?!.*(?:^|\s)[-\/](?:s|u|p)(?:[\s:]|$))`; // no other computer, no password
+// Windows' own tools, each with the uses that can't load a file of instructions or set a program to run later. Plain "sc" is
+// left out: Windows PowerShell reads it as Set-Content.
+const PHONE_TOOLS = Object.fromEntries(Object.entries({
+  ipconfig: String.raw`(?:\/(?:all|flushdns|release|renew|registerdns|displaydns))?`, w32tm: String.raw`\/(?:resync|query \/(?:status|source|configuration|peers))`,
+  powercfg: String.raw`[-\/](?:l|list|getactivescheme|q|query|a|devicequery|requests|lastwake|waketimers|h|hibernate|s|setactive|change|x)(?: .*)?`,
+  netsh: String.raw`(?!.*(?:\bexec\b|\bimport\b|\bhelper\b|\bkey=|\s-[a-z]\b))(?:advfirewall|interface|int|winsock|winhttp|wlan|lan) .*`, net: String.raw`(?:start|stop|pause|continue|user|localgroup|accounts|share|session|statistics)(?: .*)?`,
+  'sc.exe': String.raw`(?:query|queryex|qc|qfailure|start|stop|delete|description) .*|config \S+ start= ?(?:auto|demand|disabled|delayed-auto)`, reg: String.raw`(?:query|add|delete) (?!\\\\).*`,
+  schtasks: String.raw`${LOCAL}(?!.*\/(?:tr|ru|rp)\b)\/(?:query|run|end|delete|change)(?: .*)?`, tasklist: `${LOCAL}.*`, taskkill: `${LOCAL}.*`, systeminfo: `${LOCAL}.*`, getmac: `${LOCAL}.*`, driverquery: `${LOCAL}.*`, takeown: `${LOCAL}.*`,
+  shutdown: String.raw`(?!.*[-\/](?:m|i|o|fw)\b).*`, whoami: '.*', hostname: '', gpupdate: '.*', ping: '.+', tracert: '.+', netstat: '.*', route: '.+', arp: '.+', tzutil: '.+', sfc: String.raw`\/(?:scannow|verifyonly)`, attrib: '.+',
+  icacls: String.raw`(?!.*\/restore).+`, wevtutil: String.raw`(?!.*\/r(?:emote)?:)(?:el|gl|gli|qe|cl|enum-logs|get-log|get-log-info|query-events|clear-log)(?: .*)?`,
+  dism: String.raw`(?!.*\/(?:source|packagepath)\b)\/online \/(?:get-\w+|cleanup-image|enable-feature|disable-feature)\b.*`, pnputil: String.raw`\/(?:enum-\w+|scan-devices|restart-device|enable-device|disable-device|remove-device|delete-driver)\b.*`,
+  robocopy: String.raw`(?!.*\/(?:job|save|if)\b).+`, tailscale: String.raw`(?!.*auth-?key)(?:status|ip|up|down|set|switch|ping|netcheck|version|logout)\b.*`,
+}).map(([k, v]) => [k, new RegExp(`^(?:${v})$`, 'i')]));
+const TAILSCALE = 'c:\\program files\\tailscale\\tailscale.exe', SYSTEM32 = 'c:\\windows\\system32\\';
+const QUOTED = String.raw`'[^'\n]*'|"[^"\n$\x60]*"`, BARE = String.raw`[\w.:\\\/*?+=%~!^-]+`;
+const VALUE = String.raw`(?:${BARE}(?<=[=:])(?:${QUOTED})|${BARE}|${QUOTED})`;
+const PART_RE = new RegExp(String.raw`[ \t]*(?:(?<sep>[;|\n])|(?<call>&[ \t]*(?:"[^"\n$\x60]*"|'[^'\n]*'))(?=[ \t;|\n]|$)|(?<arg>-[A-Za-z]+:\$(?:true|false)|\$(?:true|false|null)|${VALUE}(?:[ \t]*,[ \t]*${VALUE})*)(?=[ \t;|\n]|$))`, 'y');
+const PROGRAM_RE = /\.(?:exe|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|mjs|wsf|wsh|hta|msi|scr|dll|cpl|sct|lnk|reg|py|sys|ocx)(?![\w])|(?:^|[\s\\\/,=])(?:powershell|pwsh|cmd|python\w*|node|wscript|cscript|mshta|rundll32|regsvr32|msiexec|wsl|bash)(?![\w])/i;
+const RUN_LATER = new Set(['set-itemproperty', 'new-itemproperty', 'new-item', 'reg']);
+// '' when every part of the command can be read in full, else why not.
+function unreadable(s) {
+  const commands = [[]];
+  for (let at = 0; at < s.length;) {
+    PART_RE.lastIndex = at;
+    const m = PART_RE.exec(s);
+    if (!m) { if (!s.slice(at).trim()) break; return 'it has more than plain commands and plain values (such as a variable, bracket, redirection or comment)'; }
+    at = PART_RE.lastIndex;
+    if (m.groups.sep) commands.push([]); else commands.at(-1).push(m.groups);
+  }
+  const used = commands.filter(c => c.length);
+  if (!used.length || /\|[ \t]*(?:[;|\n]|$)|^\||[;\n][ \t]*\|/.test(s.replace(/'[^'\n]*'|"[^"\n]*"/g, 'x'))) return 'it has an unfinished step';
+  for (const [first, ...rest] of used) {
+    if (rest.some(x => x.call)) return 'it starts a program in the middle of a step';
+    const raw = first.call ? first.call.replace(/^&[ \t]*/, '').slice(1, -1) : first.arg, values = rest.map(x => x.arg.replace(/["']/g, ''));
+    let name = raw.toLowerCase();
+    if (values.some(x => /(?<![a-z])(?:function|alias|env|variable):/i.test(x))) return 'it could change what a later command means';
+    if (PHONE_CMDLETS.has(name)) {
+      if (values.some(x => /^-(?:co(?!n|mpr)\w*|ci\w*|cn)(?::|$)/i.test(x))) return 'it is for another computer';
+    } else {
+      if (name === TAILSCALE) name = 'tailscale';
+      else if (name === 'tailscale' || name === 'tailscale.exe') return 'Tailscale must be started by its full path, C:\\Program Files\\Tailscale\\tailscale.exe';
+      else {
+        if (name.startsWith(SYSTEM32)) { name = name.slice(SYSTEM32.length); if (!name.endsWith('.exe')) name = ''; }
+        if (name !== 'sc.exe') name = name.replace(/\.exe$/, '');
+      }
+      const use = Object.hasOwn(PHONE_TOOLS, name) && PHONE_TOOLS[name];
+      if (!use) return `"${raw.slice(0, 60)}" isn't on the list of Windows commands that can be read in full`;
+      // Windows PowerShell passes these on wrongly, so the tool could see other words than the ones shown.
+      if (rest.some(x => /'[^']*"[^']*'|\\["']|""|''/.test(x.arg)) || values.includes('--%')) return 'it has quotes the tool could read differently';
+      if (!use.test(values.join(' '))) return `this use of ${name} isn't one that can be read in full`;
+    }
+    if (RUN_LATER.has(name) && values.some(x => PROGRAM_RE.test(x))) return 'it sets a program or script that could run later';
+  }
+  return '';
+}
 export function phoneRoute(command) {
   const no = reason => ({ ok: false, reason, phrase: '', warnings: [] }), s = String(command ?? '');
   if (s !== s.trim() || !/^[\x20-\x7e\n]+$/.test(s) || / {9}|\n{3}/.test(s)) return no('it has characters, blank space or blank lines that could hide something on a phone');
   if (s.length > MAX_COMMAND_CHARS) return no(`it is longer than ${MAX_COMMAND_CHARS} characters, too long to read on a phone; split it into steps`);
   if (irreversibleReason(s)) return no(NOT_BY_PHONE);
   const forms = [s, plainForm(s)];
-  if (forms.some(x => RUNS_FILE.some(re => re.test(x)))) return no('it runs a script, another shell or a program from an ordinary folder, so the phone could not show what would really run; send the plain commands instead');
+  const unclear = unreadable(s);
+  if (unclear) return no(`${unclear}, so the phone could not show what would really run. Send plain Windows commands, or ask a second agent`);
   const hold = autoHoldReason(s), deletes = forms.some(x => DELETES_RE.test(x)), warnings = [];
   if (hold) warnings.push(`It ${hold}.`);
   if (deletes) warnings.push('It deletes or removes something. That may not be possible to undo.');
   const words = approvalPhrase(s);
   return { ok: true, reason: '', warnings, phrase: words ? `${words}${deletes ? ' and delete this for good' : ''}` : deletes ? 'yes, delete this for good' : '' };
 }
-// What the passkey signs: the request file's own hash, joined to the words when the command needs them.
-export const phoneDigest = (requestSha256, phrase) => phrase ? sha256(`face-id-words-v1\n${requestSha256}\n${phrase}`) : requestSha256;
+// What the passkey signs: the request file's own hash, joined to the words and warnings when there are any. So a page that
+// showed other warnings than this helper worked out has signed something else, and its yes is refused.
+export const phoneDigest = (requestSha256, { phrase = '', warnings = [] } = {}) => phrase || warnings.length ? sha256(JSON.stringify(['face-id-v2', requestSha256, phrase, warnings])) : requestSha256;
 
 export const LOOK_AGAIN = 'the yes was last seen too long ago; look it up again';
 export function approveByRecord(id, { requestSha256 = '', record = null, by = '', env = process.env, now = Date.now(), seenAt = now } = {}) {
@@ -896,6 +979,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
 export function runApproved({ key, exec, env = process.env, now = null, clock = now === null ? Date.now : () => now, hardstopOpts } = {}) {
   const d = dirs(env);
   const out = [];
+  lockPhoneOff(d);
   const auto = autoApproveEnabled(env);
   if (!key && !chatApprovalsEnabled(env) && !auto) { log(d, { event: 'broker_no_key' }); return out; }
   if (auto) autoApprovePending(d, env, clock(), hardstopOpts);
@@ -918,6 +1002,8 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const req = file?.req ?? null;
     const bad = verify(approval, req, file?.requestSha256 ?? '', key, clock(), env);
     if (bad) {
+      // Only the 15-second lease ran out, not the signature: `wait` renews it, so this is not an answer yet.
+      if (bad === 'approval expired' && req?.phoneMachine && approval?.kind === 'record' && Date.parse(approval.record?.expires_at) > clock()) continue;
       if (req?.phoneMachine && approval?.kind === 'record' && approval.request_sha256 === file.requestSha256) {
         try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
         writeFileSync(path.join(d.results, f), JSON.stringify({ id, ran: false,
@@ -935,6 +1021,7 @@ export function runApproved({ key, exec, env = process.env, now = null, clock = 
     const late = recheck.ok ? verify(approval, req, file.requestSha256, key, clock(), env) : '';
     if (late) Object.assign(recheck, { ok: false, reason: `approval no longer valid at launch: ${late}` });
     if (existsSync(path.join(d.denials, id))) Object.assign(recheck, { ok: false, reason: 'denied by Josh' }); // a no that came after the claim
+    if (recheck.ok && req.phoneMachine && phoneIsOff(env)) Object.assign(recheck, { ok: false, reason: 'Face ID approvals are switched off on this PC' }); // the last look, after the claim and every slow check
     if (!recheck.ok) {
       log(d, { event: 'refuse', id, reason: recheck.reason });
       writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, request_sha256:file.requestSha256, reason: recheck.reason }));

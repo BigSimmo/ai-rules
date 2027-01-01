@@ -17,17 +17,26 @@ const t = (name, fn) => { try { fn(); pass++; console.log('ok  ', name); } catch
 const go = c => m.phoneRoute(c);
 t('ordinary commands need only Face ID', () => {
   for (const c of ['Get-Date', 'Set-Service -Name Spooler -StartupType Manual', 'Stop-Process -Name notepad', 'New-Item -ItemType Directory -Path C:\\Made-up',
-    'Copy-Item C:\\a\\x.ps1 C:\\b\\x.ps1', 'winget install --id Git.Git', 'Restart-Computer', 'Get-Date\nGet-Service', '& "C:\\Program Files\\App\\a.exe" --status',
-    'Start-Process -FilePath "C:\\Windows\\System32\\notepad.exe"']) assert.deepEqual([go(c).ok, go(c).phrase], [true, ''], `${c}: ${go(c).reason}`);
+    'Copy-Item C:\\a\\x.ps1 C:\\b\\x.ps1', 'Restart-Computer', 'Get-Date\nGet-Service', 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 5', 'ipconfig /all',
+    'Set-ItemProperty -Path HKLM:\\SOFTWARE\\MadeUp -Name A -Value 1', 'sc.exe config MadeUp start= auto', 'C:\\Windows\\System32\\sfc.exe /scannow', 'Stop-Process -Name node', 'Stop-Service -Name "Made up" -Confirm:$false', 'Get-Service a, "b c"; Get-Date']) assert.deepEqual([go(c).ok, go(c).phrase], [true, ''], `${c}: ${go(c).reason}`);
 });
 t('deletes and protected settings need the exact words too', () => {
-  for (const c of ['Remove-Item C:\\Made-up\\a.txt', 'Re`move-Item C:\\x', 'rd C:\\x', 'Unregister-ScheduledTask -TaskName X', 'reg delete HKLM\\Software\\X', 'winget uninstall --id X.Y', '[IO.File]::Delete("C:\\x")', 'robocopy C:\\a C:\\b /MIR'])
+  for (const c of ['Remove-Item C:\\Made-up\\a.txt', 'remove-item "C:\\x y"', 'Unregister-ScheduledTask -TaskName X', 'reg delete HKLM\\Software\\X', 'net share X /delete', 'robocopy C:\\a C:\\b /MIR'])
     assert.equal(go(c).phrase, 'yes, delete this for good', c);
   assert.equal(go('Enable-NetFirewallRule -DisplayName X').phrase, 'yes, change the firewall on my PC');
-  assert.equal(go('"netsh" advfirewall show allprofiles').phrase, 'yes, change the firewall on my PC');
+  assert.equal(go('netsh advfirewall show allprofiles').phrase, 'yes, change the firewall on my PC');
   assert.equal(go('Remove-NetFirewallRule -DisplayName X').phrase, 'yes, change the firewall on my PC and delete this for good');
 });
 t('disk and boot commands, scripts, other shells and hidden text are turned away', () => {
+  // Shells and programs by any spelling, including their real Windows or Program Files path.
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  for (const c of [`& "${ps}" -Command Get-Date`, `${ps} -File x`, 'C:\\Windows\\System32\\cmd.exe /c dir', '& "C:\\Windows\\System32\\cmd.exe" /c dir', 'C:\\Windows\\System32\\wsl.exe ls', '& "C:\\Program Files\\nodejs\\node.exe" -e 1',
+    '& "C:\\Program Files\\App\\a.exe" --status', 'C:\\Windows\\System32\\rundll32.exe x,y', 'C:\\Windows\\System32\\msiexec.exe /i C:\\a.msi', 'mshta x', 'winget install --id X.Y', 'Start-Process notepad', 'Start-Process -FilePath "C:\\Windows\\System32\\notepad.exe"',
+    'Invoke-Command -ScriptBlock { Get-Date }', 'Invoke-CimMethod -ClassName Win32_Process', 'Import-Module x', 'sc stop Spooler', 'sc.exe config X binPath= C:\\a.exe', 'sc.exe create X binPath= C:\\a.exe', 'schtasks /create /tn X /tr cmd', 'schtasks /change /tn X /tr cmd',
+    'netsh exec C:\\a.txt', 'netsh -f C:\\a.txt', 'netsh add helper C:\\a.dll', 'reg import C:\\a.reg', 'reg add HKLM\\X /v a /d "powershell -c x"', 'Set-ItemProperty -Path HKLM:\\X -Name Run -Value C:\\a.exe', 'New-Item -Path Function:\\ipconfig -Value x; ipconfig', 'New-Item "Alias:\\x" -Value y', 'Set-Content Env:\\Path C:\\evil',
+    'Get-Date | ForEach-Object { x }', 'Get-Date > C:\\x', 'Get-Date # x', '<#\nGet-Date\n#>', 'Write-Output "$(x)"', 'Write-Output (x)', 'Get-Service @x', '[IO.File]::Delete("C:\\x")', 'rd C:\\x', 'Re`move-Item C:\\x', 'Get-Date |', 'Get-Service -Computer x', 'Get-Service -Com:x', 'reg query \\\\x\\HKLM\\y',
+    "reg add HKLM\\X /d 'a\" /f \"b'", 'robocopy "C:\\a b\\" C:\\c', 'tailscale status', 'Rename-Item C:\\Example {Example}', '', 'Get-Date"x"', 'Invoke-Thing'])
+    assert.equal(go(c).ok, false, c);
   for (const c of ['Clear-Disk -Number 1', 'format D: /q', 'bcdedit /set x y', 'C:\\t\\a.ps1', '& "C:\\My Tools\\a.ps1"', '. .\\a.ps1', '.\\a.exe', 'C:\\Users\\x\\a.exe', '& $x', '& "C:\\Windows\\..\\Users\\a.exe"',
     'Start-Process C:\\Users\\x\\a.exe', 'Start-Process -FilePath D:\\a.exe', 'powershell -Command Get-Date', 'cmd /c dir', 'python -c 1', 'Get-Date; wsl ls', 'power`shell -c x', ' Get-Date', 'Get-Date\n\n\nx', `Get-Date${' '.repeat(40)}; x`,
     'Get-D\u0430te', `Write-Output ${'a'.repeat(1600)}`]) assert.equal(go(c).ok, false, c);
@@ -38,11 +47,11 @@ const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime
 const pin = { origin, id: randomBytes(32).toString('base64url'), spki: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') };
 writeFileSync(path.join(root, 'owner-passkey.json'), JSON.stringify(pin)); writeFileSync(path.join(root, 'chat-approvals.on'), 'x');
 const ran = [], tick = () => m.runApproved({ now, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } });
-function ask(command, words) {
+function ask(command, words, warnings = m.phoneRoute(command).warnings) {
   const { id, request } = m.createRequest('Get-Date', { by: 'codex', now });
   Object.assign(request, { command, sha256: m.sha256(command), phoneMachine: os.hostname() });
   writeFileSync(path.join(root, 'state', 'requests', `${id}.json`), JSON.stringify(request));
-  const { requestSha256 } = m.readRequestFile(id), r = { id, kind: 'admin', requestSha256: m.phoneDigest(requestSha256, words), expiresAt: now + 80000 };
+  const { requestSha256 } = m.readRequestFile(id), r = { id, kind: 'admin', requestSha256: m.phoneDigest(requestSha256, { phrase: words, warnings }), expiresAt: now + 80000 };
   const desk = passkeyDesk(origin, pin, () => now), o = desk.start(r), auth = Buffer.concat([hash(o.rpId), Buffer.from([5, 0, 0, 0, 0])]);
   const client = Buffer.from(JSON.stringify({ type: 'webauthn.get', origin, challenge: o.challenge, crossOrigin: false })), b = x => x.toString('base64url');
   const record = desk.finish(r, { id: pin.id, clientDataJSON: b(client), authenticatorData: b(auth), signature: b(sign('sha256', Buffer.concat([auth, hash(client)]), privateKey)) });
@@ -54,6 +63,7 @@ t('a yes runs that command once; without the right words a delete never runs', (
   assert.equal(m.approveByAgent(a.id, { requestSha256: m.readRequestFile(a.id).requestSha256, by: 'other', where: 'x', now }).ok && (tick(), ran.length), 0);
   const fresh = ask(plain, ''); assert.ok(fresh.ok().ok); tick(); tick(); assert.deepEqual(ran, [plain]);
   for (const w of ['', 'yes', 'yes, change the firewall on my PC']) assert.equal(ask(del, w).ok().ok, false, w);
+  for (const w of [[], ['Nothing to worry about.']]) assert.equal(ask(del, 'yes, delete this for good', w).ok().ok, false, 'other warnings than the PC worked out');
   assert.ok(ask(del, 'yes, delete this for good').ok().ok); tick(); assert.deepEqual(ran, [plain, del]);
 });
 t('the approval system, emergency stop, keys and disks are refused even with a Face ID yes', () => {
@@ -63,8 +73,28 @@ t('the approval system, emergency stop, keys and disks are refused even with a F
 });
 t('the off switch stops a yes already given', () => {
   const a = ask('Get-Service', ''); assert.ok(a.ok().ok);
-  const off = path.join(root, 'state', 'denials', m.PHONE_OFF); writeFileSync(off, '');
+  const off = path.join(root, 'state', 'denials', m.PHONE_OFF), lock = path.join(root, 'state', 'used', m.PHONE_OFF);
+  assert.deepEqual(m.turnPhoneOff(), { off: true, locked: false, started: [] });
   const n = ran.length; tick(); assert.equal(ran.length, n); assert.match(ask('Get-Date', '').ok().reason, /switched off/);
-  rmSync(off); assert.ok(ask('Get-Date', '').ok().ok);
+  assert.equal(m.phoneOffState().locked, true); rmSync(off); assert.match(ask('Get-Date', '').ok().reason, /switched off/, 'moving the first file away changes nothing');
+  rmSync(lock); assert.ok(ask('Get-Date', '').ok().ok);
+});
+t('the off switch during a launch: either it stops it, or it says that one had started', () => {
+  tick(); // clear what the last test left
+  const off = path.join(root, 'state', 'denials', m.PHONE_OFF), lock = path.join(root, 'state', 'used', m.PHONE_OFF), on = () => { rmSync(off, { force: true }); rmSync(lock, { force: true }); };
+  // hardstopOpts is read by the last command check, after the claim, and the clock by each approval check: both are moments inside the launch.
+  const during = (at, seen = {}) => { const a = ask('Get-Service', ''); assert.ok(a.ok().ok); let n = 0, launched = false;
+    m.runApproved({ clock: () => { if (++n === at) seen.state = m.turnPhoneOff(); return now; }, hardstopOpts: hs, exec: () => { launched = true; if (!seen.state) seen.state = m.turnPhoneOff(); return { code: 0 }; } });
+    const r = { launched, listed: seen.state.started.includes(a.id) }; on(); return r; };
+  let stopped = 0;
+  for (let at = 1; at <= 8; at++) { const r = during(at); assert.ok(!r.launched || r.listed, `moment ${at}`); if (!r.launched) stopped++; }
+  assert.ok(stopped >= 2); assert.deepEqual(during(99), { launched: true, listed: true });
+});
+t('a yes picked up just after its 15 seconds waits for renewal instead of being lost', () => {
+  const a = ask('Get-Service', ''); assert.ok(a.ok().ok); const n = ran.length;
+  m.runApproved({ now: now + 16000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } }); assert.equal(ran.length, n); assert.equal(m.readResult(a.id), null);
+  assert.ok(a.ok().ok); tick(); assert.equal(ran.length, n + 1);
+  const b = ask('Get-Service', ''); assert.ok(b.ok().ok); m.runApproved({ now: now + 90000, hardstopOpts: hs, exec: c => { ran.push(c); return { code: 0 }; } });
+  assert.equal(ran.length, n + 1); assert.equal(m.readResult(b.id).ran, false, 'once the signature is over it is closed');
 });
 console.log(`${pass} passed`);
