@@ -72,5 +72,6 @@ Start with the model in the table. The exact rules are in `working-rules.md` §2
 ## Rules that hold whoever does it
 
 - One job, one owner. Give the goal, the files or area, and what "done" means.
+- Moving a blocked Paperclip job to another agent doesn't start it. Set its status to `todo` as well, then check that a run began (tested 2 Jan 2027).
 - Ward Flow is made-up data only, and PsychSift, Ward Flow, Caring Contacts and Communication stay separate.
 - This page chooses who does a job. It gives no agent new permission.
