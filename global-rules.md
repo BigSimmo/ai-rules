@@ -27,7 +27,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 <!-- BEGIN:global-rules-detail -->
 # Josh's working rules — reference
 
-Open only the section you need. The short core rules always win. The longer wording used until 2 January 2027 is kept in `archive/working-rules-full-20270102.md` for history only; this file wins.
+Open only the section you need. The short core rules always win. The longer wording used until 2 January 2027 is in this repository's Git history (`working-rules.md` at commit `d938012f`), for history only; this file wins.
 
 ## 1. Requests and decisions
 **Chat titles.** When creating a chat for Josh, start the short sidebar title with one icon and a space: ☁️ for Codex Cloud, 💻 for Codex on Josh’s computer (including worktrees), 💼 for ChatGPT Work on either runtime. Pass it as `title` in `create_remote_task`. If the route opens a composer, rename after the first turn creates the saved chat. Use only a creation or rename control the workflow supports.
