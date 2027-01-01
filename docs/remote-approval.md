@@ -25,8 +25,8 @@ unchanged.
    declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
    14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
    (API :8642, Paperclip issue or cloud inbox). The acting agent or subagent checks and activates routine skills and
-   instructions automatically. Hermes Cloud's own guard and config bundles take one card tap or plain yes from Josh in
-   the originating chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
+   instructions automatically. Hermes Cloud's config bundles take one card tap or plain yes from Josh in the originating
+   chat; a bundle that contains or changes a guard takes his typed words (1 Jan 2027). Either way it is given in the chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
    `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
    tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
@@ -96,6 +96,6 @@ unchanged.
 - The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
 - Guard, hook and hardstop changes need Josh's exact words for that change, given once in his chat (24 Dec 2026 21:25 AWST, replacing 19 Dec); agents then do the rest, including the merge. One line covers that exact file everywhere it is used, never the emergency stop or patient filter (26 Dec 2026 19:57 AWST).
 
-## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
+## Card taps for everyday choices (Josh, 14 Dec 2026, narrowed 1 Jan 2027)
 
-Josh: "I want the PC to accept cards as well as long as they are available on the phone." Every PC-side approval route that needs his typed or quoted words also accepts a decision-card tap he made in the originating chat. The agent that posted the card relays it as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>` (the platform verifies the tap came from his own client). The card must name the exact action and target (command hash, plan id and sha, or scope). The relaying thread quotes a real card id it posted and Josh answered; no agent fabricates a tap. `pc-shell-gate.mjs --decide`/`--always` read the chosen option label like typed words (a quote starting `[card` without card id, time, question or option is refused); the other routes record the quote as given. Hard lines are unchanged: only the form of his answer widens.
+Josh: "I want the PC to accept cards as well as long as they are available on the phone." PC-side approval routes for everyday choices accept a decision-card tap he made in the originating chat. Safety guards, the emergency stop, the patient filter, clinical sign-off and permanent deletes need his typed words, whatever a tool accepts (1 Jan 2027). The agent that posted the card relays it as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>` (the platform verifies the tap came from his own client). The card must name the exact action and target (command hash, plan id and sha, or scope). The relaying thread quotes a real card id it posted and Josh answered; no agent fabricates a tap. `pc-shell-gate.mjs --decide`/`--always` read the chosen option label like typed words (a quote starting `[card` without card id, time, question or option is refused); the other routes record the quote as given. Hard lines are unchanged: only the form of his answer widens.
