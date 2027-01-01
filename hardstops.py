@@ -1496,16 +1496,27 @@ _ESTOP_RO_MCP_RE = re.compile(r"^mcp__[^_].*__(?:get|list|status|describe|whoami
 _ESTOP_RO_MCP_UNSAFE_RE = re.compile(r"(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)", re.I)
 _ESTOP_RO_PROGRAMS = frozenset({"ls", "dir", "cat", "head", "tail", "pwd", "wc", "stat", "grep", "rg", "findstr", "select-string", "sls", "get-childitem", "gci", "get-content", "gc", "type", "test-path", "get-item", "gi", "tree", "du", "which", "where", "whoami", "get-date", "get-location", "hostname", "uname"})
 _ESTOP_RO_GIT = frozenset({"status", "log", "diff", "show", "rev-parse", "rev-list", "ls-files", "blame", "describe", "shortlog"})
+# Look-only searches of mail, tasks and memory, by exact tool name (draft for Josh's approval, 31 Dec 2026). A name not listed stays refused.
+_ESTOP_RO_SEARCH_TOOLS = frozenset({
+    "mcp__josh_mail__mail_search", "mcp__Josh_Mail_MCP__mail_search", "mcp__claude_ai_Josh_Mail_MCP__mail_search",
+    "mcp__Josh_Personal_MCP__mail_outlook_search", "mcp__outlook_local__outlook_search", "mcp__Microsoft_365__outlook_email_search",
+    "mcp__Paperclip__paperclip_search_tasks", "mcp__Paperclip__paperclip_read_task", "mcp__Todoist__find-tasks", "mcp__Todoist__find-tasks-by-date",
+    "mcp__supermemory__search_memory", "mcp__Supermemory__search_memory", "mcp__plugin_supermemory_supermemory__search_memory",
+    "mcp__memory__memory_read", "mcp__memory__memory_search",
+})
 
 
 def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
     tool = str(tool_name or "")
     cmd = command if isinstance(command, str) else ""
     if not cmd.strip():
-        if _ESTOP_RO_TOOL_RE.match(tool):
+        if _ESTOP_RO_TOOL_RE.match(tool) or tool in _ESTOP_RO_SEARCH_TOOLS:
             return True
         return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search(tool)
     if re.search(r"[<>`$(){}\r]", cmd) or len(cmd) > 2000:
+        return False
+    # A backslash, a quote or a look-alike dash inside an option would hide it from the checks below.
+    if re.search(r"(?:^|\s)(?:\\+-|-[^\s=]*[\\\"'])|[\"']-[^\"'\s]*[\"'][^\s;|&]|[\u2010-\u2015\u2018-\u201f]", cmd):
         return False
     stmts = [x.strip() for x in re.split(r"&&|\|\||[;|&\n]", cmd) if x.strip()]
     if not stmts:
@@ -1522,6 +1533,20 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
         low = [a.lower() for a in args]
         if program in _ESTOP_RO_PROGRAMS:
             if program in ("rg", "grep") and any(re.match(r"^--pre\b|^--pre-glob\b", a) for a in low):
+                return False
+            continue
+        if program == "cd":
+            # Moving to one folder changes nothing by itself; what follows is judged on its own.
+            if len(args) != 1 or re.match(r"-.", args[0]):
+                return False
+            continue
+        if program == "sort":
+            # Order flags only: no file to read or write (-o, --output, Windows /O) and no helper program (--compress-program).
+            if not all(
+                re.fullmatch(r"-[bdfgiMnRrsuVz]+", a) or re.fullmatch(r"-k[0-9]+[0-9.,bdfgiMnRrV]*", a) or a == "-k"
+                or (i > 0 and args[i - 1] == "-k" and re.fullmatch(r"[0-9]+[0-9.,bdfgiMnRrV]*", a))
+                for i, a in enumerate(args)
+            ):
                 return False
             continue
         if program == "find":

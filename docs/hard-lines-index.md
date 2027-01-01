@@ -1,5 +1,7 @@
 # Hard-line rules index
 
+_Last updated: 2026-12-14 by Claude. Last checked: 2027-01-01 by Claude._
+
 This page is a navigation aid, not a second copy of the rules. The authoritative wording and precedence are unchanged. Read the linked canonical section before acting. Do not load this page instead of the generated core.
 
 | What to check | Canonical section |

@@ -254,6 +254,14 @@ class Pending:
     expires_at: str = ""
     action_digest: str = ""
     protected: str = ""       # one of PROTECTED when the ask touches either, whatever its wording says
+    # The labels of the buttons that mean yes, set when the ask is made. Any other button of this ask is not an approval. Left
+    # empty, a tap is read by its words alone: a plain yes, or "Approve once".
+    approve_options: tuple[str, ...] = ()
+
+
+def tap_mark(ev: "ChannelEvent", pending: "Pending") -> Optional[bool]:
+    """What the ask itself says about the tapped button: True, False, or None when the ask marks none."""
+    return ev.text in pending.approve_options if pending.approve_options else None
 
 
 def load_allowlist(path: str) -> dict[str, set[str]]:
@@ -285,10 +293,34 @@ def hard_line_of(pending: Pending) -> Optional[str]:
     return None
 
 
+# Josh, 31 Dec 2026 21:41 AWST: "My yes to a PC admin command lasts 24 hours instead of 15 minutes, for the exact command I was
+# shown, without disk and boot commands." An allowed list, because no list of bad words catches every disk or boot command: only
+# starting, restarting or looking at one plainly named service, shown in the PC's own fixed layout. All else keeps the short life.
+DAY_COMMAND_RE = re.compile(
+    r"Run this admin command on the PC\?\n(?:Asked by [A-Za-z0-9 _.-]{1,60}\n)?"
+    r"(?:(?:Start|Restart|Get)-Service(?: -Name)?|(?:sc|net)\.exe start) ([A-Za-z][A-Za-z0-9_-]{0,60}|\"[A-Za-z][A-Za-z0-9_ -]{0,60}\"|'[A-Za-z][A-Za-z0-9_ -]{0,60}')(?: -ErrorAction Stop)?"
+    r"\nTo approve: swipe left on this message to reply, then type yes\.")
+GUARD_NAME_RE = re.compile(r"guard|bitlocker|bde|vss|backup|recover|disk|boot|crypt|tpm|(?<!s)kill|fence|pii|defen|vds|wbengine|firewall|mpssvc|sense|antivirus|detector")
+
+
+def _admin_step(pending: Pending) -> bool:
+    return pending.step.split(":", 1)[0] == "admin-run"
+
+
+def _short_life(pending: Pending) -> bool:
+    """An ask whose yes keeps the short life: all that _short_rules names, but for the one exact admin command he was shown."""
+    if not _admin_step(pending):
+        return _short_rules(pending)
+    shown = DAY_COMMAND_RE.fullmatch(pending.question)
+    name = ar._norm(shown.group(1)).replace(" ", "") if shown else ""
+    return (bool(pending.protected) or pending.step != "admin-run" or not ADMIN_TARGET_RE.fullmatch(pending.target) or not name
+            or bool(hard_line_of(pending)) or bool(STOP_OR_FILTER_RE.search(name) or GUARD_NAME_RE.search(name)))
+
+
 def _short_rules(pending: Pending) -> bool:
     """True for an ask the 24-hour, any-chat rule leaves out: the emergency stop, the patient filter, emails and commands."""
     text = re.sub(r"[^a-z0-9]", "", ar._norm(f"{pending.target} {pending.step} {pending.question}"))
-    return (bool(pending.protected) or pending.step in ("send-email", "admin-run") or bool(COMMAND_STEP_RE.fullmatch(pending.step))
+    return (bool(pending.protected) or pending.step == "send-email" or _admin_step(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
             or hard_line_of(pending) in ("patient-data", "wa-health-send")
             or bool(STOP_OR_FILTER_RE.search(text)))
 
@@ -307,7 +339,7 @@ def message_link(ev: ChannelEvent) -> str:
 
 def written_yes(ev: ChannelEvent, pending: Pending) -> bool:
     """Typed words, with a link, about something the 24-hour rule covers. In another chat they must also name it (check_event)."""
-    if ev.is_tap or not re.search("[a-z]", ar._norm(ev.text)) or not message_link(ev) or _short_rules(pending):
+    if ev.is_tap or not re.search("[a-z]", ar._norm(ev.text)) or not message_link(ev) or _short_life(pending):
         return False
     # A thumbs-up beside only courtesy words is still an emoji yes: without it, his words must say yes by themselves.
     words = THUMBS.sub(" ", ev.text)
@@ -482,7 +514,8 @@ def _only_yes(text: str, steps: set[str], asked: set[str], *, hard: bool, names:
         his, asks = ({m for m in re.findall(r" (to|from)(?= (?:(?:a|an|the|my|our) )?@ )", x)} for x in (line, beside))
         if his - asks:
             return ""
-    if step and _part_only(line, name, target, step, steps):
+    # "go ahead" is a yes to the whole of "go-live", not its first word.
+    if step and _part_only(_swap(_swap(line, "go ahead", ","), "go for it", ","), name, target, step, steps):
         return ""
     stepped = bool(steps & set(line.split()))
     if target and not stepped:
@@ -753,33 +786,77 @@ def _step_words(pending: Pending) -> list[str]:
     return [w for w in words if w not in other]
 
 
+# The only steps his yes can answer on Telegram without a Reply. "update", "run", "fix" and "apply" are left out: they can be anything.
+NO_REPLY_STEPS = frozenset({"merge", "land", "ship", "deploy", "release", "install", "restart"})
+PLAIN_ASK_WORDS = frozenset("shall should can i ok to the this it now please pr pull request number on vm server pc cloud".split())
+# What he keeps for his own words, when the agent didn't mark it.
+KEPT_RE = re.compile(r"\b(?:prun|discard|format|remov|disabl|halt|trash|overwrit|truncat|clear|reset|expir|rent\b|paid\b|pro\b|tier\b|subscri|dos(?:e|es|ing|age)\b|insulin|lithium|medic|drug|prescri|chart\b|snapshot|bitlocker|tpm\b|crypt|disk|partition|boot)")
+
+KEPT_NAMES_RE = re.compile(r"librar|corpus|\brag\b|knowledge ?base|flowchart|guideline|\bocr\b"  # his library, medicines, safety systems
+    r"|haloperidol|valpro|epilim|lamotrigine|sertraline|agomelatine|bupropion|moclobemide|phenelzine|tranylcypromine|naltrexone|naloxone|methadone|buprenorphine|ketamine|methylphenidate|am(?:f|ph)etamine|modafinil|guanfacine|clonidine|benz?a?tropine"
+    r"|zopiclone|zolpidem|melatonin|promethazine|topiramate|gabapentin|pregabalin|acamprosate|disulfiram|thyroxine|donepezil|memantine|galantamine|rivastigmine|amisulpride|prazosin|morphine|codeine|oxycodone|fentanyl|paracetamol|ibuprofen|aspirin|warfarin|metformin"
+    r"|clozaril|clopine|acuphase|abilify|invega|seroquel|(?:apine|epine|epin|idone|prazine|azepam|zolam|oxetine|faxine|oxamine|citalopram|triptyline|ipramine|dosulepin|promazine|penthixol|pentixol|olol|sartan|statin|cillin|mycin|floxacin|prazole|oxaban|[a-z]{2}pril)\b"
+    r"|(?<!s)kill|fence|\bpii|defen[cd]|firewall|antivirus|watchdog|dead ?man|sandbox|notary")
+# With the names above, what needs his Reply on Telegram even when he types the words of a hard line (same rule as below).
+ALWAYS_REPLY_RE = re.compile(r"clinic|patient|filter|guard|\bstops?\b|estop|\bhalt|\bphi\b|mask|redact|medic|drug|prescri|insulin|lithium|\bdos(?:e|es|ing|age)\b")
+# The targets a plain Telegram yes may reach without Reply: none. Josh, 1 Jan 2027 01:43 AWST: "Leave yes without Reply switched off".
+# If he ever switches it on, list exact targets here, never words to refuse, which always miss a name; and never a repository with clinical
+# content, guards or shared rules: "Any approval that names a medicine, my clinical library or a safety system must always need Reply" (01:24).
+PLAIN_PR_RE = re.compile(r"(?!)")
+
+
+def _kept(pending: Pending) -> bool:
+    whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
+    return bool(NEEDS_REPLY_RE.search(whole) or KEPT_RE.search(whole) or KEPT_NAMES_RE.search(whole))
+
+
+def _always_reply(pending: Pending) -> bool:
+    """It names a medicine, his clinical library or a safety system."""
+    whole = ar._norm(f"{pending.target} {pending.step} {pending.target} {pending.question}")
+    return bool(KEPT_NAMES_RE.search(whole) or ALWAYS_REPLY_RE.search(whole))
+
+
 def _needs_reply(pending: Pending) -> bool:
-    """An ask his yes answers only by Reply: one with several parts, or that touches what he keeps for his own words. Wide on
-    purpose, as the agent may not have marked it: every word list here that means more care counts."""
+    """An ask his yes answers on Telegram only by Reply: all but a few everyday steps, asked in words that only say the
+    step and what it acts on ("Restart the worker?"), so nothing else can be in it. The word lists still apply to what it names, as the agent may not have marked it."""
     whole = f"{pending.target} {pending.step} {pending.target} {pending.question}"
+    step = " ".join(w for w in ar._norm(pending.step).split() if w not in PR_WORDS)
+    if step not in NO_REPLY_STEPS or set(ar._norm(pending.question).split()) - PLAIN_ASK_WORDS - {step, *ar._norm(pending.target).split()}:
+        return True
     return bool(hard_line_of(pending) or _short_rules(pending) or len(_step_words(pending)) > 1
                 or SEVERAL_PARTS_RE.search(f" {_spoken(pending.step)} | {_spoken(pending.target)} ")
-                or NEEDS_REPLY_RE.search(ar._norm(whole)) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
+                or _kept(pending) or SENSITIVE_RE.search(f"{whole} {ar._norm(whole)}".lower())
                 or any(ord(c) > 127 and c.isalpha() for c in whole))   # look-alike letters could hide a word
 
 
 def _names_only_part(text: str, pending: Pending) -> bool:
     """ "yes, restart it" to an ask to restart and clear the cache names part of the step. Josh, 31 Dec 2026: "a yes to part of a
     request approves only that part", and a record covers its whole step, so such a yes approves nothing here."""
-    said, words = set(ar._norm(text).split()), set(_step_words(pending))
+    # "go ahead" is a yes to the whole of "go-live", not its first word.
+    typed = re.sub(r"\bgo (?:ahead|for it)\b", " ", ar._norm(text)).split()
+    words = set(_step_words(pending))
+    # "restarting and clearing cache" names the same steps as "restart and clear cache".
+    said = set(typed) | {w for w in words | set(_spoken(pending.step).split()) if _forms(w) & set(typed)}
     if words & said and not words <= said:
         return True
     # The step, and what it acts on ("web-and-worker"), alike.
     for whole in (pending.step, pending.target):
         parts = [set(p.split()) - {"it", "the", "then"} for p in SEVERAL_PARTS_RE.split(_spoken(whole))]
         every = Counter(w for w in SEVERAL_PARTS_RE.sub(" ", _spoken(whole)).split() if w not in ("it", "the", "then"))
-        if not every - Counter(ar._norm(text).split()):   # said in full, each word as often: "api and api-2"
+        if not every - Counter(typed):   # said in full, each word as often: "api and api-2"
             continue
         # Fails closed: once he names any of it he must name every half, by a word the others don't share.
         named = sum(bool((p & said) - set().union(*parts[:i], *parts[i + 1:])) for i, p in enumerate(parts))
         if len(parts) > 1 and set().union(*parts) & said and named < len(parts):
             return True
     return False
+
+
+def _names_two_repos_at_once(text: str, target: str) -> bool:
+    """ "yes, just PR 13" to an ask that lists PR 13 of two repos could mean either, so it approves neither."""
+    known = {(o or HOME_OWNER, r, n) for o, r, n in _pr_refs(target)[0] if r}
+    return any(sum(num == n and repo in (None, r) and owner in (None, o) for o, r, n in known) > 1
+               for owner, repo, num in _pr_refs(text)[0])
 
 
 def _names_in_full(text: str, pending: Pending) -> bool:
@@ -934,7 +1011,7 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("request-changed", "action changed since request was asked")
     if not isinstance(ev.text, str) or len(ev.text) > MAX_REPLY:   # before any reading of the words
         raise Declined("not-affirmative", "no text, or too long to be a plain yes")
-    if elsewhere and (ev.reply_to or not written_yes(ev, pending)):
+    if elsewhere and (ev.reply_to or _admin_step(pending) or not written_yes(ev, pending)):
         raise Declined("wrong-chat", "answer must come in the chat where it was asked, or typed elsewhere with a link to it")
     if (ar.ESTOP_RE.search(ev.text) or ar.owner_only(ev.text, pending.question, idents=(pending.target, pending.step))
             or pending.step == "estop-release"):
@@ -948,7 +1025,14 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         raise Declined("not-affirmative" if no else "target-mismatch", "the message names something this ask doesn't")
     # Josh, 31 Dec 2026: his yes counts without pressing Reply when only one request is waiting. On Telegram, which shows
     # what he replied to, a hard line, a two-part step, or an ask about what he keeps for his own words, still needs his Reply.
-    linked = direct or (pending_count == 1 and not elsewhere and (ev.channel != "telegram" or not _needs_reply(pending)))
+    # Other chats don't say what he replied to, so there a bare yes reaches only the same few plain asks; for the rest he types
+    # what it is ("yes, update it"). Hard lines and commands have their own words. "Yes to all recommendations" says what it is.
+    fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
+    needs = _needs_reply(pending) or ev.channel == "telegram" and not PLAIN_PR_RE.fullmatch(pending.target)
+    linked = direct or (pending_count == 1 and not elsewhere and (not needs or ev.channel != "telegram" and (
+        bool(hard) or fixed or pending.step == "send-email" or not _kept(pending) and "recommend" in ev.text.lower() and _everyday_yes(ev.text, pending))))
+    if ev.channel == "telegram" and not direct and not no and (needs and not hard or _always_reply(pending)):
+        raise Declined("not-linked-to-request", "he must press Reply on this one")
     if pending.step == "send-email":
         from mail_approval import is_send_permission
 
@@ -963,28 +1047,38 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if not linked:
             raise Declined("not-linked-to-request")
         return "hard_line"
+    if not no and _names_two_repos_at_once(ev.text, pending.target):
+        raise Declined("names-only-part", "that PR number is in more than one repo of this ask; he must say which")
     if not no and _names_only_part(ev.text, pending):
         if hard:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
         raise Declined("names-only-part", "he named part of the step; ask again for that part alone")
     # A tap's label must itself be a plain yes.
     kind = _yes(ev.text, pending.target, pending.step, pending.question, pending.hard_line or (hard and "by-its-words"))
-    if not kind and linked and not ev.is_tap and _everyday_yes(ev.text, pending):
+    if ev.is_tap:
+        mark = tap_mark(ev, pending)
+        if not (mark or (mark is None and (kind or ar.ONCE_RE.match(ar._norm(ev.text))))) or not ar.card_says_yes(
+                ev.text or "tap", f"{pending.step} {pending.target}", mark):
+            raise Declined("not-affirmative", "the button must be one the ask marks as a yes, or its label a plain yes")
+        # The label may cover more than the ask, so everything he saw is read, not only the ask's own class.
+        if hard or ar.tap_never(ev.text, pending.question, pending.step, pending.target):
+            raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
+        if (_pr_refs(ev.text)[0] and not _all_prs(ev.text, pending.target)) or _part_only(
+                f" {_said(ev.text)} ", "", pending.target, pending.step, _steps(pending.step)):
+            raise Declined("not-affirmative", "the button names only a part of the ask, or something else")
+        kind = "yes"
+    elif not kind and linked and _everyday_yes(ev.text, pending):
         kind = "yes"
     if not kind or (kind == "thumb" and not direct):   # an emoji says nothing by itself: only his direct reply counts
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
         raise Declined("not-affirmative", "every word must be a yes, a politeness or part of the ask")
-    if ev.is_tap:
-        if hard:
-            raise Declined("hard-line-needs-typed-words", "a tap never counts for a hard line")
-        if not ar.card_says_yes(ev.text or "tap", pending.step):   # the reader of the signed record would refuse it later
-            raise Declined("not-affirmative", "the button's label must be a plain yes")
+    if not ev.is_tap and ar.typed_refused(ev.text, f"{pending.step} {pending.target}"):   # so a record made here always verifies
+        raise Declined("not-affirmative", "his words hesitate, ask or refuse")
     if elsewhere and pending.action_digest and pending_count != 1:
         raise Declined("ambiguous-pending", "more than one ask is waiting, and his words can't say which exact version he means")
     if elsewhere and not _names_in_full(ev.text, pending):
         raise Declined("not-linked-to-request", "in another chat he must name the step and the whole target")
-    fixed = _is_admin_run(pending) or bool(COMMAND_STEP_RE.fullmatch(pending.step))
     if hard and not (linked and _names_fixed_words(ev.text, pending) if fixed else _names_the_action(ev.text, pending)):
         raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
     if not linked and not hard and not _names_the_action(ev.text, pending, allow_step_only=pending_count == 1):
@@ -1101,6 +1195,33 @@ def _record_id(ev: ChannelEvent) -> str:
     return "ch-" + hashlib.sha256(f"{ev.channel}|{ev.chat_id}|{ev.message_id}".encode()).hexdigest()[:20]
 
 
+# "yes, just PR 13" to an ask about PRs 12 and 13 approves 13 alone (josh, 31 Dec 2026). Only for these steps, and only when the
+# ask's target is nothing but a list of PRs, so the signed target is one item of that list exactly as it was written.
+PART_STEPS = frozenset({"merge", "deploy", "review", "rebase", "release", "publish", "install"})
+PART_ITEM_RE = re.compile(r"(?:https://github\.com/[\w.-]+/[\w.-]+/pull/|(?:[\w.-]+/)?[\w.-]+#|pr[- #]|#)\d+", re.I | re.A)
+
+
+def part_he_named(ev: ChannelEvent, pending: Pending) -> Optional[tuple[ChannelEvent, Pending]]:
+    """(his reply, the ask cut down to the one PR he named), or None when the ask can't be cut down exactly. check_event still judges both."""
+    if (ev.is_tap or not isinstance(ev.text, str) or not ev.text.isascii() or len(ev.text) > MAX_REPLY
+            or pending.action_digest or pending.step not in PART_STEPS or hard_line_of(pending)):
+        return None
+    items = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|(?<=\d)\s+", pending.target.strip())
+    said, _, unclear = _pr_refs(ev.text)
+    if set(ar._norm(ev.text).split()) & {"green", "checks", "tests", "ci"}:
+        return None   # "merge PR 13 when green": the signed record has nowhere to keep that condition. Any other condition is refused below
+    if len(items) < 2 or len(set(items)) != len(items) or len(said) != 1 or unclear or not all(PART_ITEM_RE.fullmatch(x) for x in items):
+        return None
+    refs = [_pr_refs(x)[0] for x in items]
+    owner, repo, number = said[0]
+    hits = [x for x, r in zip(items, refs) if len(r) == 1 and r[0][2] == number and owner in (None, r[0][0]) and repo in (None, r[0][1])]
+    if len(hits) != 1:
+        return None   # none of them, or the same number in two repos
+    # "only" and "but just" cut the ask down, which has been done. Any other doubt or condition stays and is refused.
+    text = re.sub(r"\b(?:but\s+)?only\b|\bbut\s+just\b", "just", ev.text, count=1, flags=re.I)
+    return replace(ev, text=text), replace(pending, target=hits[0])
+
+
 def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlist: dict[str, set[str]],
                   signer, store: RecordStore, sinks: "list[Callable[[dict], None]] | dict[str, Callable[[dict], None]]",
                   key_id: str = "k1", bot_ids: frozenset[str] = frozenset(),
@@ -1113,17 +1234,33 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
     if taken_by not in ar.AGENTS:
         raise Declined("unknown-agent", taken_by)
     now = now or dt.datetime.now(dt.timezone.utc)
+    asked_target = pending.target
+
+    def check(p: Pending, count: int) -> tuple[str, Pending]:
+        """The risk, and the ask as he approved it: all of it, or the one part he named."""
+        rules: dict[str, Any] = dict(allowlist=allowlist, bot_ids=bot_ids, now=now, pending_count=count, expected_digest=expected_digest)
+        try:
+            return check_event(ev, p, **rules), p
+        except Declined as exc:
+            part = part_he_named(ev, p) if exc.code in ("not-affirmative", "names-only-part") else None
+            if part is None:
+                raise
+            if count != 1 and ev.reply_to != p.request_id:
+                raise Declined("ambiguous-pending", "more than one ask is waiting: he must reply to the one he means") from None
+            try:
+                return check_event(*part, **rules), part[1]
+            except Declined:
+                raise exc from None
+
     try:
         try:
-            risk = check_event(ev, pending, allowlist=allowlist, bot_ids=bot_ids, now=now,
-                               pending_count=pending_count, expected_digest=expected_digest)
+            risk, pending = check(pending, pending_count)
         except Declined as exc:
             # A yes already signed is only being delivered again: time passing, or a newer ask, doesn't undo it.
             signed = store.find(_record_id(ev)) if exc.code in ("request-expired", "ambiguous-pending") else None
             if not signed or signed.get("request_id") != pending.request_id or not _genuine(signed, signer):
                 raise
-            risk = check_event(ev, replace(pending, expires_at=""), allowlist=allowlist, bot_ids=bot_ids, now=now,
-                               pending_count=1, expected_digest=expected_digest)
+            risk, pending = check(replace(pending, expires_at=""), 1)
     except Declined as exc:
         is_owner = (
             (ev.channel == "telegram" and ev.sender_id in allowlist.get("telegram", set()))
@@ -1191,12 +1328,14 @@ def take_approval(ev: ChannelEvent, pending: Pending, *, taken_by: str, allowlis
         issued_at=now.isoformat(), expires_at=expires.isoformat(), targets=[pending.target],
         steps=[pending.step], risk=risk, key_id=key_id,
         words=ev.text if kind == "typed" else "",
-        card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap"} if kind == "card" else None,
+        card={"id": f"tap-{pending.request_id}", "question": pending.question, "option": ev.text or "tap",
+              **({"approves": True} if tap_mark(ev, pending) else {})} if kind == "card" else None,
         extra={"channel": ev.channel, "chat": f"{ev.channel}:private", "msg_ref": f"{ev.channel}:{ev.message_id}",
                **({"msg_url": ev.source_url} if ev.channel != "telegram" and message_link(ev) else {}),
                **({"action_digest": pending.action_digest} if pending.action_digest else {}),
                "request_id": pending.request_id, "taken_by": taken_by, "asked_by": pending.asked_by,
-               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question})
+               "said_at_awst": awst(sent), "expires_at_awst": awst(expires), "question": pending.question,
+               **({"asked_target": asked_target} if pending.target != asked_target else {})})
     store.add(rec)
     try:
         _deliver(rec, named, store)

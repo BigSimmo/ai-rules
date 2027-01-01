@@ -25,7 +25,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { findPermanentWipe, mayNeedContext } from './command-context.mjs';
 import { deleteAliasHelper, diskWipeReason, onlyNamesAWipe, PERMANENT_STEM, permanentDeleteCommandReason, permanentDeleteToolReason, splitHeredocs, unscannedDeleteReason } from './permanent-delete-guard.mjs';
-import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeRemovalSaved } from './save-before-delete.mjs';
+import { autosaveEnabled, checkoutSaved, commitsSaved, saveCommand, workingCopySaved, worktreeIgnoredContentAtRisk, worktreeRemovalSaved } from './save-before-delete.mjs';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
@@ -43,7 +43,7 @@ const LEAD = String.raw`(^|[;&|\s"'(])`;
 const DESTRUCTIVE = new RegExp([
   String.raw`${LEAD}(rm|rmdir|rd|ri|shred|unlink|del|erase|move|ren|rni|mi)(\s|$)`,
   'Remove-Item', 'Move-Item', 'Rename-Item', 'rm -rf', 'rm -fr',
-  String.raw`git\s+worktree\s+(remove|prune|move)`,
+  String.raw`git(?:\.exe)?\s+worktree\s+(remove|prune|move)`,
   // Flag forms stay inside one command: `[^;&|\s]` stops a match at the next ; & or |.
   String.raw`git\s+branch\s+([^;&|\s]+\s+)*(-[a-zA-Z]*[dD][a-zA-Z]*|--delete)(\s|$)`,
   String.raw`git\s+clean`, String.raw`git\s+reset\s+--hard`, String.raw`git\s+checkout\s+--`, String.raw`git\s+checkout\s+(?:\S+\s+)*(?:\.|:/)(\s|$)`,
@@ -65,7 +65,7 @@ const DESTRUCTIVE = new RegExp([
   String.raw`(?:\b|\.)promises\s*\[\s*['"](?:rm|rmdir|unlink|rename)['"]\s*\]\s*\(`,
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
-const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
+const GIT_OPTIONS = /git(\.exe)?(\s+(?:(?:-C|-c)\s*|--(?:git-dir|work-tree|namespace|config-env|exec-path)(?:\s+|=))("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
 // Protected roots: anything in them, wherever a command NAMES them (or the tool's own working folder
 // is inside them). 17 Nov 2026: the Ward-name, wardquestions, nostalgic-vaughan, pr-2390-fix and
 // outstanding-issues entries were dropped. Those paths and branches still exist, but they are git
@@ -90,10 +90,20 @@ const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$
 // home, a POSIX /home/<user> or /Users/<user> home and /root, so a Linux or WSL run cannot read them as unrelated paths.
 const ANY_HOME = String.raw`(?:${HOME}|[A-Za-z]:/Users/joshs|/home/[^/]+|/Users/[^/]+|/root)`;
 const TARGET_ONLY = new RegExp(String.raw`^${ANY_HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|Backups|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
-// 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
-// the branch keeps its commits). Forced removal and moves stay blocked.
-const WORKTREE_GIT_MOVE = /git\s+worktree\s+move/i;
-const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f+\b|--force))/i;
+const WORKTREE_GIT_MOVE = /git(?:\.exe)?\s+worktree\s+move/i;
+// A forcing flag on `git worktree remove`: --force and git's accepted abbreviations (--f, --fo, --for, --forc),
+// or a short-flag cluster holding f (-f, -ff, -qf). It must start a word, so a path such as D:/wf-wt/pr-5 is not one.
+// The letters before the first f exclude f, so a very long run of f is read once, not once per letter.
+const WORKTREE_FORCE_FLAG = String.raw`(?:^|[\s"'])(?:--f(?:o(?:r(?:c(?:e)?)?)?)?|-[A-EG-Za-eg-z]*f[A-Za-z]*)(?=$|[\s"'\\;&|)])`;
+// Strict mode (HARDSTOPS_STRICT=1 / HARDSTOPS_NO_AUTOSAVE=1) blocks a worktree move and a forced removal from the plain
+// text, wherever it sits (xargs, find -exec, eval, a non-shell tool's arguments), because the command parser that
+// decides forced removals in autosave mode does not see through every wrapper (independent review of PR 918).
+// So in the default (autosave) mode a removal wrapped in xargs, eval or find -exec is NOT caught.
+const WORKTREE_GIT = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+(?:move|remove(?=[^;&|\n]*${WORKTREE_FORCE_FLAG}))`, 'i');
+// A plain (unforced) removal. Git refuses a dirty worktree, so on its own it is not a protected-root delete: the
+// protected-root checks skip it (as on main) and the parser still checks ignored files, nested repos and a detached HEAD.
+// The scrub stops at a command substitution ($( ), backticks, <( ), >( )), so a delete hidden in one is still checked.
+const PLAIN_WORKTREE_REMOVE = new RegExp(String.raw`git(?:\.exe)?\s+worktree\s+remove(?![^;&|\n]*${WORKTREE_FORCE_FLAG})(?:[^;&|\n\`$<>]|\$(?!\()|[<>](?!\())*`, 'gi');
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
 // page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
@@ -126,7 +136,7 @@ function stripProse(text, shell) {
   return text;
 }
 // Reversible, version-controlled changes that read like deletions.
-const REVERSIBLE = [[/git\s+worktree\s+(remove|prune)(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
+const REVERSIBLE = [[/git(?:\.exe)?\s+worktree\s+prune(?![^;&|\n]*(\s-f+\b|--force))[^;&|\n]*/g, 'git WORKTREE-SAFE'], [/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
 // syntax error there, which made the advertised override unusable from the PowerShell tool.
 const OVERRIDE = /^\s*(CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/;
@@ -364,6 +374,49 @@ function extractInlineCodeBodies(text, shell) {
     }
   }
   return bodies;
+}
+
+/** Join lines ended by a continuation: Bash backslash or PowerShell backtick. Comments, single quotes and PowerShell
+ *  here-strings do not continue; a mark that ends a comment is dropped. Callers check the result AS WELL AS the unjoined
+ *  text, never instead of it, so a joined line can add a refusal but never hide one. */
+export function foldLineContinuations(text, shell = 'bash') {
+  if (typeof text !== 'string') return text;
+  const ps = shell === 'powershell', mark = ps ? '`' : '\\';
+  let res = text;
+  if (text.includes(`${mark}\n`) || text.includes(`${mark}\r\n`)) {
+    res = '';
+    let quote = '', wordStart = true;
+    const copyTo = (from, end) => { res += text.slice(from, end < 0 ? text.length : end); return (end < 0 ? text.length : end) - 1; };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], single = c === "'" || (ps && /[\u2018-\u201b]/.test(c)), double = c === '"' || (ps && /[\u201c-\u201e]/.test(c));
+      if (quote === "'") { if (single) quote = ''; res += c; continue; }
+      if (c === mark) {
+        const skip = text[i + 1] === '\n' ? 1 : text[i + 1] === '\r' && text[i + 2] === '\n' ? 2 : 0;
+        if (!skip) { res += c + (text[i + 1] ?? ''); wordStart = false; }
+        i += skip || 1;
+        continue;
+      }
+      if (quote) { if (double) quote = ''; res += c; continue; }
+      if (ps && c === '@' && /^@['"][ \t]*\r?\n/.test(text.slice(i, i + 200))) {
+        const close = text.indexOf(`\n${text[i + 1]}@`, i + 2);
+        i = copyTo(i, close < 0 ? -1 : close + 3); wordStart = false; continue;
+      }
+      if (ps && c === '<' && text[i + 1] === '#') {
+        const close = text.indexOf('#>', i + 2);
+        i = copyTo(i, close < 0 ? -1 : close + 2); wordStart = true; continue;
+      }
+      if (c === '#' && wordStart) {
+        // The mark that ends a comment is dropped too, so no later reader takes the next line for part of the comment.
+        const end = text.indexOf('\n', i), stop = end < 0 ? text.length : end;
+        res += text.slice(i, stop).replace(ps ? /[`\r]+$/ : /[\\\r]+$/, '');
+        i = stop - 1; continue;
+      }
+      if (single || double) { quote = single ? "'" : '"'; res += c; wordStart = false; continue; }
+      wordStart = (ps ? /[\s;&|(){},=]/ : /[\s;&|()<>]/).test(c);
+      res += c;
+    }
+  }
+  return !ps && /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(res) ? foldLineContinuations(res, 'powershell') : res;
 }
 
 /** Normalize cmd `^`, PowerShell backticks, Bash unquoted `\`, and in-word empty quotes. */
@@ -1077,6 +1130,32 @@ function estopFileWriteTarget(rawOrPayload) {
   return null;
 }
 
+// What a git statement does, apart from the words it carries (draft for Josh's approval, 31 Dec 2026): a commit message is dropped, and a
+// history or code search (`git log --grep`, `git grep`) is empty. Null for anything else, so the whole statement is checked as before: a
+// redirect, a variable, an escape, a curly quote, a comment or a here-string (each can end a quote early), an unknown shell, an assignment before git, a
+// git option before the verb, or a pager or file the search would run or write.
+const GIT_LOOK_VERBS = new Set(['log', 'show', 'diff', 'grep', 'blame', 'shortlog']);
+function gitStatementWithoutWords(stmt, shell) {
+  if ((shell !== 'bash' && shell !== 'powershell') || /[`$%^\u2018-\u201f]|@['"]|\\["']/.test(stmt)) return null;
+  if (/[<>]/.test(stmt.replace(/"[^"]*"|'[^']*'/g, ''))) return null;
+  // cmd does not read single quotes as quotes, so nothing in such a message may be able to start a new command.
+  if (stmt.includes("'") && /[;&|<>\n]/.test(stmt)) return null;
+  const segs = segments(stmt, shell);
+  if (segs.length !== 1 || segs[0][0] !== 'git' || segs[0].some(t => t.startsWith('#'))) return null;
+  const tokens = segs[0][1] === '-C' && segs[0][2] ? ['git', ...segs[0].slice(3)] : segs[0];
+  const verb = tokens[1];
+  const args = tokens.slice(2);
+  if (GIT_LOOK_VERBS.has(verb)) return args.some(a => /^--?o|^-[A-Za-z]*O|^--(?:ext|textc)/.test(a)) ? null : '';
+  if (verb !== 'commit') return null;
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (/^(?:-[aqsv]*m|--message)$/.test(args[i])) { i++; continue; }
+    if (/^--message=/.test(args[i])) continue;
+    rest.push(args[i]);
+  }
+  return ['git commit', ...rest].join(' ');
+}
+
 /** Fail-closed ESTOP + kill-switch self-release check for all agent hooks (C6 + A1). */
 export function estopDecision(rawOrPayload, opts = {}) {
   const risk = classifyToolRisk(rawOrPayload);
@@ -1106,13 +1185,15 @@ export function estopDecision(rawOrPayload, opts = {}) {
   const norm = deobfuscateShell(command, shell);
   const enc = decodeEncodedCommands(norm, shell);
   const texts = [command, norm, ...enc.decoded];
+  const cmdShell = /"shell"\s*:\s*"[^"]*cmd/i.test(typeof rawOrPayload === 'string' ? rawOrPayload : JSON.stringify(rawOrPayload));
   // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
   // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
   // Split statements and exempt READ_ONLY / TEXT_WRITERS BEFORE quote/backslash stripping so quoted `\|` in `rg` never splits into a pipe.
   for (const text of texts) {
     if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|agent-pause|[*?\[][^\s]*\.mjs/i.test(text) && !/agent-pause|resume|holds\.json|stop-all-agents|timed_resume/i.test(text.replace(/["'\\]/g, ''))) continue;
     const textStmts = statements(text, shell);
-    for (const stmt of textStmts) {
+    for (const whole of textStmts) {
+      const stmt = (cmdShell ? null : gitStatementWithoutWords(whole, shell)) ?? whole;
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
@@ -1135,14 +1216,24 @@ const ESTOP_RO_MCP_RE = /^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_
 const ESTOP_RO_MCP_UNSAFE_RE = /(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)/i;
 const ESTOP_RO_PROGRAMS = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'pwd', 'wc', 'stat', 'grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'get-content', 'gc', 'type', 'test-path', 'get-item', 'gi', 'tree', 'du', 'which', 'where', 'whoami', 'get-date', 'get-location', 'hostname', 'uname']);
 const ESTOP_RO_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'blame', 'describe', 'shortlog']);
+// Look-only searches of mail, tasks and memory, by exact tool name (draft for Josh's approval, 31 Dec 2026). A name not listed stays refused.
+const ESTOP_RO_SEARCH_TOOLS = new Set([
+  'mcp__josh_mail__mail_search', 'mcp__Josh_Mail_MCP__mail_search', 'mcp__claude_ai_Josh_Mail_MCP__mail_search',
+  'mcp__Josh_Personal_MCP__mail_outlook_search', 'mcp__outlook_local__outlook_search', 'mcp__Microsoft_365__outlook_email_search',
+  'mcp__Paperclip__paperclip_search_tasks', 'mcp__Paperclip__paperclip_read_task', 'mcp__Todoist__find-tasks', 'mcp__Todoist__find-tasks-by-date',
+  'mcp__supermemory__search_memory', 'mcp__Supermemory__search_memory', 'mcp__plugin_supermemory_supermemory__search_memory',
+  'mcp__memory__memory_read', 'mcp__memory__memory_search',
+]);
 export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   const tool = String(toolName ?? '');
   const cmd = typeof command === 'string' ? command : '';
   if (!cmd.trim()) {
-    if (ESTOP_RO_TOOL_RE.test(tool)) return true;
+    if (ESTOP_RO_TOOL_RE.test(tool) || ESTOP_RO_SEARCH_TOOLS.has(tool)) return true;
     return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
   }
   if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
+  // A backslash, a quote or a look-alike dash inside an option ("\--output", "-"-output) would hide it from the checks below.
+  if (/(?:^|\s)(?:\\+-|-[^\s=]*[\\"'])|["']-[^"'\s]*["'][^\s;|&]|[\u2010-\u2015\u2018-\u201f]/.test(cmd)) return false;
   const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
   if (!stmts.length) return false;
   for (const stmt of stmts) {
@@ -1155,6 +1246,17 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
     const low = args.map(a => a.toLowerCase());
     if (ESTOP_RO_PROGRAMS.has(program)) {
       if ((program === 'rg' || program === 'grep') && low.some(a => /^--pre\b|^--pre-glob\b/.test(a))) return false;
+      continue;
+    }
+    if (program === 'cd') {
+      // Moving to one folder changes nothing by itself; what follows is judged on its own.
+      if (args.length !== 1 || /^-./.test(args[0])) return false;
+      continue;
+    }
+    if (program === 'sort') {
+      // Order flags only: no file to read or write (-o, --output, Windows /O) and no helper program (--compress-program).
+      if (!args.every((a, i) => /^-[bdfgiMnRrsuVz]+$/.test(a) || /^-k\d+[\d.,bdfgiMnRrV]*$/.test(a) || a === '-k'
+        || (args[i - 1] === '-k' && /^\d+[\d.,bdfgiMnRrV]*$/.test(a)))) return false;
       continue;
     }
     if (program === 'find') {
@@ -1258,8 +1360,9 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
     try { permanent = permanentDeleteToolReason(mcpName, payload.tool_input ?? payload.toolInput); } catch {}
     if (permanent) return overrideMode === 'ask' ? { decision: 'ask', reason: permanent } : `BLOCKED: ${permanent}`;
   }
+  // A line continued with a backslash can split or hide the word too, so it always gets the full check.
   // A script or a relative delete can hide the word this filter looks for, so those only skip the older checks below.
-  const noDestructiveWord = !raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw) && !PERMANENT_STEM.test(raw.replace(/\\[nrtbf]/g, ' '));
+  const noDestructiveWord = !/\\\\(?:\\r)?\\n/.test(raw) && !raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw) && !PERMANENT_STEM.test(raw.replace(/\\[nrtbf]/g, ' '));
   const quick = noDestructiveWord && !mayNeedContext(raw);
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
@@ -1381,34 +1484,47 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
       const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
       if (applyDeny) return applyDeny + OVERRIDE_NOTE;
     }
-    // Plain `git worktree remove` is scrubbed as reversible above (git refuses a dirty worktree), but a clean DETACHED
-    // worktree can still be the only reference to unpushed commits (Codex review of PR 721): check it here.
+    // A plain removal inside a wrapper the parser below cannot read (xargs, eval, bash -c "...") is still matched as text
+    // (only a folder with its own .git counts, so /dev/null is not taken for one):
+    // a clean DETACHED worktree can be the only reference to unpushed commits (Codex review of PR 721).
     if (!structured && autosaveEnabled()) {
       for (const m of scanForStructure.matchAll(/\bgit\s+((?:-C\s+\S+\s+)?)worktree\s+remove\b([^;&|\n]*)/gi)) {
-        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision below
+        if (/(?:^|\s)(?:-f+|--force)\b/.test(m[2])) continue; // forced removal goes through gitDecision, which also reads inside these wrappers
         const cDir = (m[1].match(/-C\s+(\S+)/)?.[1] ?? '').replace(/^["']|["']$/g, '');
         const dir = cDir ? absolutePath(cDir, base) : base;
-        const words = m[2].trim().split(/\s+/).filter(w => w && !w.startsWith('-'));
-        const target = words.length ? absolutePath(words[words.length - 1].replace(/^["']|["']$/g, ''), dir) : null;
-        if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
+        for (const word of m[2].trim().split(/\s+/)) {
+          const target = word && !word.startsWith('-') ? absolutePath(word.replace(/^["']+|["']+$/g, ''), dir) : null;
+          if (!target || !existsSync(`${target}/.git`)) continue;
+          const atRisk = worktreeIgnoredContentAtRisk(target);
+          if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}${OVERRIDE_NOTE}`;
+          if (detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target) + OVERRIDE_NOTE;
+        }
       }
     }
-    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
+    const destructiveIn = text => anyLine(text, DESTRUCTIVE) || (structured && anyLine(text, STRUCTURED_DESTRUCTIVE)) || (INLINE_INPUT_READ.test(text) && INLINE_RECURSIVE_DELETE.test(text));
+    if (!destructiveIn(scan)) return null;
 
-    // G4: `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and the no-autosave mode keep the plain block.
+    // G4: in autosave mode `git worktree remove --force` is decided by gitDecision (fresh save needed); `move` and
+    // strict mode keep the plain-text block.
     if (anyLine(gitNormalised, autosaveEnabled() ? WORKTREE_GIT_MOVE : WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // Nothing destructive but plain worktree removals: a non-shell tool is allowed as on main (the parser cannot read it);
+    // a command line skips the protected-root checks and goes to the parser's ignored-file and detached-HEAD checks.
+    const onlyPlainWorktreeRemoval = !destructiveIn(perLine(scan, line => line.replace(PLAIN_WORKTREE_REMOVE, 'git WORKTREE-SAFE')));
+    if (onlyPlainWorktreeRemoval && structured) return null;
     // Protected roots count when the command names them or the tool's own folder is inside them.
     // The session folder alone never makes a command protected (17 Nov 2026).
     const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
     // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
     // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
     // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
-    if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    if (structured || archiveSource !== null) {
-      const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
-      if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    } else if (namedProtectedDecision(scanForStructure, shell, base)) {
-      return PROTECTED_REASON + OVERRIDE_NOTE;
+    if (!onlyPlainWorktreeRemoval) {
+      if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      if (structured || archiveSource !== null) {
+        const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
+        if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+      } else if (namedProtectedDecision(scanForStructure, shell, base)) {
+        return PROTECTED_REASON + OVERRIDE_NOTE;
+      }
     }
     // Relative paths resolve against the tool's folder, else the session folder.
     if (structured) {
@@ -1426,7 +1542,12 @@ function decideAsWritten(raw, { overrideMode = 'allow' } = {}) {
     return deny ? deny + OVERRIDE_NOTE : null;
   };
 
-  const reason = computeReason();
+  const written = commandText;
+  let reason = computeReason();
+  if (!reason && !structured && toolName !== 'apply_patch') {
+    const joined = foldLineContinuations(written, inspectionShellKind(toolName, input));
+    if (joined !== written) { commandText = joined; reason = computeReason(); }
+  }
   if (!reason) return null;
   if (hasOverride) {
     return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason };
@@ -1996,6 +2117,12 @@ export function shellStatementWriteTargets(command, shell, depth = 0) {
 // 19 Dec 2026 guard strip agents may run -Accept, -Init and -PauseHours (deploy runs -Accept); HARDSTOPS_STRICT=1 restores it.
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
+  const hit = guardShellDecisionAsWritten(command, shell, cwd);
+  if (hit) return hit;
+  const joined = foldLineContinuations(command, shell);
+  return joined === command ? null : guardShellDecisionAsWritten(joined, shell, cwd);
+}
+function guardShellDecisionAsWritten(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
   const encoded = decodeEncodedCommands(command, shell);
   if (encoded.undecodable) return 'an obfuscated PowerShell -EncodedCommand';
@@ -2186,9 +2313,11 @@ function strictGuardFileDecision(raw) {
 // letter or digit (kept literal so a Windows path such as D:\Worktrees\x stays recognisable).
 function segments(text, shell) {
   // Each segment records whether it reads a pipe from the previous one (`a | b`, not `a || b`).
-  const out = []; let tokens = [], token = '', quote = '', has = false, piped = false;
-  const flush = () => { if (has) { tokens.push(token); token = ''; has = false; } };
-  const end = () => { flush(); if (tokens.length) { tokens.piped = piped; out.push(tokens); tokens = []; } };
+  // `marks` says, per token, what quoting removal would hide: `comment` when an unquoted # starts it, and `redirect`,
+  // the position of its first unquoted < or > (-1 when there is none).
+  const out = []; let tokens = [], marks = [], token = '', quote = '', has = false, piped = false, mark = { comment: false, redirect: -1 };
+  const flush = () => { if (has) { tokens.push(token); marks.push(mark); token = ''; has = false; mark = { comment: false, redirect: -1 }; } };
+  const end = () => { flush(); if (tokens.length) { tokens.piped = piped; tokens.marks = marks; out.push(tokens); tokens = []; marks = []; } };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (shell === 'powershell' && c === '`' && quote !== "'") { token += text[++i] ?? ''; has = true; continue; }
@@ -2201,6 +2330,8 @@ function segments(text, shell) {
     if (c === '"' || c === "'") { quote = c; has = true; continue; }
     if (/[;&|\n(){}]/.test(c)) { end(); piped = c === '|' && text[i + 1] !== '|' && text[i - 1] !== '|'; continue; }
     if (/\s/.test(c)) { flush(); continue; }
+    if (c === '#' && !has) mark.comment = true;
+    if ((c === '<' || c === '>') && mark.redirect < 0) mark.redirect = token.length;
     token += c; has = true;
   }
   end();
@@ -2208,6 +2339,9 @@ function segments(text, shell) {
 }
 
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'then', 'do', 'if', 'else', 'elif', 'time', 'nohup', 'env', '&', '.', 'call']);
+const COMMAND_RUNNERS = new Set(['xargs', 'find', 'timeout', 'nice', 'ionice', 'stdbuf', 'setsid', 'flock', 'script', 'su', 'doas', 'start-process']);
+// These join their words and run them as a command line; a shell, su, flock or script does so only after -c.
+const TEXT_RUNNERS = new Set(['eval', 'iex', 'invoke-expression', 'watch', 'parallel']);
 const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 
@@ -2228,6 +2362,36 @@ function joinCallArgs(rhs) {
   }
   if (tokens.length < 2) return null;
   return { parent: tokens[0], children: tokens.slice(1) };
+}
+
+/** A worktree removal carried by a runner. Quoted text is a command only where a shell or eval runs it: the words of a
+ *  search (`xargs grep "git worktree remove --force"`) are not. */
+function wrappedWorktreeRemoval(tokens, start, cwd, shell, depth, envRepo) {
+  let active = true, runsText = false, inner = shell;
+  for (let k = start; k < tokens.length; k++) {
+    const word = tokens[k], name = path.win32.basename(word).toLowerCase().replace(/\.exe$/, '');
+    if (/^-(?:exec|ok)(?:dir)?$/.test(word)) { active = true; runsText = false; continue; }
+    if (!active) continue;
+    // A search or print program reads the rest as text. After an option the word may be that option's value, so go on.
+    if (READ_ONLY.has(name) && !tokens[k - 1]?.startsWith('-')) { active = false; continue; }
+    if (name === 'find') active = false;
+    else if (name === 'git' && tokens.includes('worktree', k + 1)) {
+      const deny = gitDecision(tokens.slice(k + 1), cwd, envRepo, tokens.marks.slice(k + 1));
+      if (deny) return deny;
+    } else if (TEXT_RUNNERS.has(name)) return structuralDecision(tokens.slice(k + 1).join(' '), cwd, shell, depth + 1);
+    else if (SHELLS.has(name) || ['su', 'flock', 'script'].includes(name)) {
+      inner = ['powershell', 'pwsh'].includes(name) ? 'powershell' : 'bash'; runsText = inner === 'powershell' ? 'yes' : 'after -c';
+    } else if (runsText) {
+      const attached = /^(?:--command=|-c(?=.*\s))/.exec(word)?.[0] ?? '';
+      if (runsText === 'after -c' && !attached) { if (/^(?:-[a-z]*c[a-z]*|--command|\/[ck])$/i.test(word)) runsText = 'yes'; }
+      else if ((attached || !word.startsWith('-')) && /\bworktree\b/i.test(tokens.slice(k).join(' '))) {
+        const deny = structuralDecision([word.slice(attached.length), ...tokens.slice(k + 1)].join(' '), cwd, inner, depth + 1);
+        if (deny) return deny;
+        runsText = false;
+      }
+    }
+  }
+  return null;
 }
 
 function structuralDecision(text, base, shell, depth) {
@@ -2327,7 +2491,13 @@ function structuralDecision(text, base, shell, depth) {
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t)), tokens.marks.slice(i + 1)); if (deny) return deny; continue; }
+      // A runner that carries its own command (eval, bash -lc "...", xargs, timeout, sudo -u x): the forced removal of a
+      // worktree inside it needs the same fresh save as one typed directly.
+      if (autosaveEnabled() && (COMMAND_RUNNERS.has(program) || TEXT_RUNNERS.has(program) || SHELLS.has(program) || program.startsWith('-') || program === '+') && /\bworktree\b/i.test(args.join(' '))) {
+        const deny = wrappedWorktreeRemoval(tokens, i, cwd, shell, depth, gitEnvSeen);
+        if (deny) return deny;
+      }
       if (SHELLS.has(program) || ((program === 'invoke-expression' || program === 'iex') && tokens.piped)) {
         const at = SHELLS.has(program) ? args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase())) : -1;
         if (at >= 0) {
@@ -2374,7 +2544,8 @@ function structuralDecision(text, base, shell, depth) {
         }
       }
       const line = tokens.slice(i).join(' ');
-      if (!DESTRUCTIVE.test(line) && !/^(?:os\.(?:remove|rename|unlink|rmdir)|fs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)|shutil\.(?:rmtree|move))$/i.test(program)) continue;
+      // A plain worktree removal was checked above and by git itself, so on its own it is no reason to check the paths.
+      if (!DESTRUCTIVE.test(line.replace(PLAIN_WORKTREE_REMOVE, 'git WORKTREE-SAFE')) && !/^(?:os\.(?:remove|rename|unlink|rmdir)|fs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)|shutil\.(?:rmtree|move))$/i.test(program)) continue;
       // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
       // inside one protected root onto a new name loses nothing. Neither is a deletion target.
       if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;
@@ -2620,34 +2791,81 @@ function remoteBranchSaved(dir, remote, name) {
   return !!sha && commitsSaved(dir, [sha]);
 }
 
+function resolveWorktreeTarget(spec, dir, gitArgs = []) {
+  const candidate = absolutePath(spec, dir);
+  if (!candidate || existsSync(candidate) || !dir || !spec) return candidate;
+  const normSpec = String(spec).replaceAll('\\', '/').replace(/\/+$/, '');
+  if (!normSpec || /^[A-Za-z]:$|^\/?$/.test(normSpec)) return candidate;
+  const list = gitRead(dir, [...gitArgs, 'worktree', 'list', '--porcelain']);
+  if (!list) return candidate;
+  const fold = process.platform === 'win32' ? s => s.toLowerCase() : s => s;
+  const needle = fold(normSpec);
+  const matches = list.split(/\r?\n/)
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice(9).replaceAll('\\', '/').replace(/\/+$/, ''))
+    .filter(wt => fold(wt) === needle || fold(wt).endsWith('/' + needle));
+  return matches.length === 1 ? matches[0] : candidate;
+}
+
+// The words git itself receives. A redirection (`2>/dev/null`, `> out.txt`, `2>$null`, `path>file`) or a trailing comment
+// is not an operand; counting one as a second path left the real worktree unchecked. `marks` comes from segments(): a quoted
+// '#h' or 'a>b' is an ordinary word.
+function withoutRedirections(args, marks) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    if (marks[k].comment) break;
+    const at = marks[k].redirect;
+    if (at < 0) { out.push(args[k]); continue; }
+    const before = args[k].slice(0, at);
+    if (before && !/^(?:\d+|\*)$/.test(before)) out.push(before);
+    if (/^[<>]+$/.test(args[k].slice(at))) k++; // the file name is the next word
+  }
+  return out;
+}
+
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
-function gitDecision(args, cwd, envRepo = false) {
+function gitDecision(args, cwd, envRepo, marks) {
   // 19 Dec 2026 guard strip: git worktree remove/move, branch delete, clean, reset --hard and whole-folder
   // Kept on 19 Dec 2026 (guard strip): these lose unpushed or uncommitted work, an irreversible delete (core 7).
-  let i = 0, dir = cwd;
+  let i = 0, dir = cwd, gitDirRaw = null;
   gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
     if (a.startsWith('-C') && a.length > 2) { dir = absolutePath(a.slice(2), dir); i++; continue; }
-    if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
+    if (a === '--git-dir') { gitDirRaw = args[i + 1] ?? ''; i += 2; continue; }
+    if (a.startsWith('--git-dir=')) { gitDirRaw = a.slice(10); i++; continue; }
+    if (['-c', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
     i++;
   }
   const sub = args[i], rest = args.slice(i + 1);
   const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
   if (sub === 'worktree') {
-    if (rest[0] === 'move') return WORKTREE_REASON;
-    if (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f')))) {
-      // G4 (19 Dec 2026): a forced removal is allowed once a fresh save of that worktree exists.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+    const words = withoutRedirections(rest, marks.slice(i + 1));
+    if (words[0] === 'move') return WORKTREE_REASON;
+    if (words[0] !== 'remove') return null;
+    const endOfOptions = words.indexOf('--');
+    const options = endOfOptions < 0 ? words.slice(1) : words.slice(1, endOfOptions);
+    const paths = options.filter(a => !a.startsWith('-')).concat(endOfOptions < 0 ? [] : words.slice(endOfOptions + 1));
+    const gitDirArgs = gitDirRaw ? ['--git-dir', absolutePath(gitDirRaw, dir) ?? gitDirRaw] : [];
+    const targets = paths.map(p => resolveWorktreeTarget(p, dir, gitDirArgs));
+    const target = targets.length === 1 ? targets[0] : null;
+    // A forcing flag counts wherever it stands, even after a # or a redirection: misreading one there would drop the save.
+    const forced = [...options, ...rest].some(a => (a.startsWith('--f') && '--force'.startsWith(a)) || (SHORT_FLAGS(a) && a.includes('f')));
+    if (forced) {
       return target && existsSync(target) && worktreeRemovalSaved(target) ? null : needSave(WORKTREE_REASON, target);
     }
-    if (rest[0] === 'remove') {
-      // Git refuses a dirty worktree, but a clean DETACHED one can still be the only reference to unpushed commits
-      // (Codex review of PR 721). Its HEAD must be on a branch or remote, or in a fresh save.
-      const target = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
-      if (target && existsSync(target) && detachedHeadAtRisk(target)) return needSave(WORKTREE_REASON, target);
+    // Git refuses dirty working copies but can discard ignored files and a detached HEAD. More than one word may be a
+    // variable or an option value this parser cannot tell from a path, so each one that is a folder is checked.
+    for (const wt of targets) {
+      if (!wt || !existsSync(wt)) continue;
+      const atRisk = worktreeIgnoredContentAtRisk(wt);
+      if (atRisk) return `BLOCKED: removing this worktree may discard local-only ignored files or a nested repository. ${atRisk}`;
+      if (detachedHeadAtRisk(wt)) return needSave(WORKTREE_REASON, wt);
     }
+    // The last word is checked for a detached HEAD even when it looked like part of a comment or a redirection.
+    const last = plain.length > 1 ? absolutePath(plain[plain.length - 1], dir) : null;
+    if (last && existsSync(`${last}/.git`) && detachedHeadAtRisk(last)) return needSave(WORKTREE_REASON, last);
     return null;
   }
   if (sub === 'branch') {

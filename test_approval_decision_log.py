@@ -24,6 +24,18 @@ SENT = (NOW - dt.timedelta(minutes=1)).isoformat()
 OWNER = "123456789"
 
 
+# These tests are about the log, so their made-up targets count as listed: a bare Telegram yes reaches only listed ones.
+_REAL_PLAIN_PR_RE = ca.PLAIN_PR_RE
+
+
+def setUpModule():
+    ca.PLAIN_PR_RE = ca.re.compile(r"(?s).*")
+
+
+def tearDownModule():
+    ca.PLAIN_PR_RE = _REAL_PLAIN_PR_RE
+
+
 class DecisionLogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -429,7 +441,7 @@ class DecisionLogTests(unittest.TestCase):
         first = ca.Pending(request_id="req-a", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
                            target="svc", step="restart", question="Restart svc?", asked_by="hermes-local")
         other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
-                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+                           target="web", step="restart", question="Restart web?", asked_by="hermes-local")
         ev = ca.ChannelEvent(channel="claude-chat", chat_id=OWNER, chat_type="private", sender_id=OWNER,
                              message_id="93", text="yes", sent_at=SENT, host_verified_owner=True)
         rec = ca.take_approval(ev, first, taken_by="hermes-local", allowlist={"telegram": {OWNER}},
@@ -439,13 +451,13 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(again, rec)
         rows = [json.loads(line) for line in (self.tmp / "cross.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual({row["action"] for row in rows}, {"svc:restart"})
-        self.assertNotIn("web:reload", {row["action"] for row in rows})
+        self.assertNotIn("web:restart", {row["action"] for row in rows})
 
     def test_replay_never_borrows_the_current_request_id_or_logs_an_unsigned_scope(self):
         key = Ed25519PrivateKey.generate()
         owner = {"telegram": {OWNER}}
         other = ca.Pending(request_id="req-b", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
-                           target="web", step="reload", question="Reload web?", asked_by="hermes-local")
+                           target="web", step="restart", question="Restart web?", asked_by="hermes-local")
         # 1. A stored record with no request id: the replay logs nothing rather than pair it with req-b.
         store = ca.RecordStore(str(self.tmp / "records-noid.jsonl"))
         noid = ca.Pending(request_id="", channel="claude-chat", chat_id=OWNER, asked_at=ASKED,
@@ -480,7 +492,7 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(delivered, [])
         rows = [json.loads(line) for line in forged_log.read_text(encoding="utf-8").splitlines()] if forged_log.exists() else []
         self.assertNotIn("db:drop", {row["action"] for row in rows})
-        self.assertNotIn("web:reload", {row["action"] for row in rows})
+        self.assertNotIn("web:restart", {row["action"] for row in rows})
 
     def test_retry_keeps_signed_scope_when_a_sink_edits_its_payload(self):
         key = Ed25519PrivateKey.generate()
@@ -977,7 +989,7 @@ class DeliverFirstTests(unittest.TestCase):
             "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K\n"
             "store, path, key, owner, asked, sent, now = sys.argv[1:]\n"
             "ar._LOG_WAIT_S = 0.2; log = ar.DecisionLog(path); log._append_row = lambda row: time.sleep(60)\n"
-            "ev = ca.ChannelEvent('telegram', owner, 'private', owner, '1', 'yes, restart it', sent)\n"
+            "ev = ca.ChannelEvent('telegram', owner, 'private', owner, '1', 'yes, restart it', sent, reply_to='req-1')\n"
             "p = ca.Pending('req-1', 'telegram', owner, asked, 'svc', 'restart', 'Restart svc?', 'hermes-local')\n"
             "ca.take_approval(ev, p, taken_by='codex', allowlist={'telegram': {owner}}, decision_log=log, sinks=[],\n"
             "                 signer=K.from_private_bytes(bytes.fromhex(key)), store=ca.RecordStore(store),\n"

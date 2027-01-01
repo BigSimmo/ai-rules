@@ -360,9 +360,11 @@ def codex_clean_for_head(comments: list[dict], head: str) -> bool:
         if not starts:
             continue
         end = body.find("-->", starts[-1].end())
-        when = c.get("updated_at") or c.get("created_at") or ""
+        raw_when = c.get("updated_at") or c.get("created_at") or ""
+        bad_when = bool(raw_when) and _comment_time(raw_when) is None
+        when = _time_sort_key(raw_when, fail_late=True)
         if latest is None or when >= latest[0]:
-            latest = (when, None if end < 0 else body[starts[-1].end():end])
+            latest = (when, None if end < 0 or bad_when else body[starts[-1].end():end])
     if latest is None or latest[1] is None:
         return False
     # The newest genuine state is chosen first; if it cannot be read, fail closed (an older clean state never counts).
@@ -450,8 +452,53 @@ def grants_override(words: str, number: int) -> bool:
     return False
 
 
-def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None) -> bool:
-    """True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
+# "Yes, merge PR 9 when green" (Josh, 31 Dec 2026 22:04 AWST: "my yes with a condition counts once that condition is met").
+# Only a condition about the checks or the review can ever be met here, because only those can this script see for itself. The
+# author's column-0 line `CONDITION-MET: <his exact condition> | <how> | <full head sha>` is needed too, but is never proof.
+# Same rule as agent-estate's guard-review (conditionalGrant).
+CONDITIONAL_RE = re.compile(r"(.*?),? ((?:but )?(?:only )?(?:when|once|after|if|as soon as|provided|following|on|unless|until|before|subject to)"
+                            r" (.+?))[.!]?", re.I)
+NEVER_SEEN_RE = re.compile(r"(?:but )?(?:only )?(?:unless|until|before)\b", re.I)
+CHECKS_COND_RE = re.compile(r"(?:(?:it(?:'s| is)|they(?:'re| are)) )?(?:(?:all |the )*(?:ci|checks?|tests?|builds?) )?"
+                            r"(?:(?:is|are|have|has) )?(?:all )?(?:green|pass(?:es|ed|ing)?)", re.I)
+REVIEW_COND_RE = re.compile(r"(?:(?:it(?:'s| is| has been)) )?(?:(?:a|an|the|independent|outside) )*(?:review(?:ed)?|approval|approved)"
+                            r"(?: (?:is done|passes|approves it|approves))?", re.I)
+CONDITION_MET_RE = re.compile(r"^CONDITION-MET: (\S.*?) \| (\S.{2,}?) \| ([0-9a-fA-F]{40})$")
+
+
+def _plain_condition(text: str) -> str:
+    return " ".join(re.sub("[\u2018\u2019]", "'", text).split()).lower()
+
+
+def conditional_grant(words: str, number: int) -> tuple[str, set[str]] | None:
+    """(his condition, what must be true: "checks" and/or "review"), or None when the words are not a yes with a condition.
+    An empty set means a condition this script can't see, so it is never met here."""
+    text = " ".join(re.sub("[\u2018\u2019]", "'", words or "").split())
+    m = CONDITIONAL_RE.fullmatch(text)
+    if not m or "?" in text or RELAYED_WORDS_RE.search(words or "") or not grants_override(m.group(1), number):
+        return None
+    kinds = {"checks" if CHECKS_COND_RE.fullmatch(p) else "review" if REVIEW_COND_RE.fullmatch(p) else ""
+             for p in re.split(r" and (?:(?:when|once|after|if) )?", m.group(3), flags=re.I)}
+    return m.group(2), set() if "" in kinds or NEVER_SEEN_RE.match(m.group(2)) else kinds
+
+
+def condition_seen(condition: str, needs: set[str], comments: list[dict], author: str, since: str, head: str, seen: set[str]) -> bool:
+    if not needs or not needs <= seen:
+        return False
+    for c in comments:
+        if (c.get("author_association") not in TRUSTED_ASSOCIATIONS or (c.get("created_at") or "") < since
+                or ((c.get("user") or {}).get("login") or "").lower() != author.lower()):
+            continue
+        for m in map(CONDITION_MET_RE.fullmatch, visible_lines(c.get("body") or "")):
+            if m and _plain_condition(m.group(1)) == _plain_condition(condition) and m.group(3).lower() == head.lower():
+                return True
+    return False
+
+
+def owner_override_for_head(comments: list[dict], head: str, author: str | None, number: int | None,
+                            current: str = "", seen: set[str] | frozenset[str] = frozenset(), unmet: list[str] | None = None) -> bool:
+    """`current` is the PR's head now and `seen` what this run found true there; a condition he set is added to `unmet` when it
+    isn't met yet. True when the author's trusted login posted OWNER-OVERRIDE for the exact head with Josh's quoted words, which
     must name this PR by number and give permission to proceed."""
     if not author or not head or not number:
         return False
@@ -462,12 +509,15 @@ def owner_override_for_head(comments: list[dict], head: str, author: str | None,
             continue
         lines = visible_lines(c.get("body") or "")
         words = [m.group(1) for m in map(JOSH_WORDS_RE.fullmatch, lines) if m]
-        if not any(grants_override(w, number) for w in words):
+        if not any(m and m.group(1).lower() == head.lower() for m in map(OWNER_OVERRIDE_RE.fullmatch, lines)):
             continue
-        for line in lines:
-            m = OWNER_OVERRIDE_RE.fullmatch(line)
-            if m and m.group(1).lower() == head.lower():
+        if any(grants_override(w, number) for w in words):
+            return True
+        for condition, needs in filter(None, (conditional_grant(w, number) for w in words)):
+            if condition_seen(condition, needs, comments, author, c.get("created_at") or "", current, set(seen)):
                 return True
+            if unmet is not None:
+                unmet.append(condition)
     return False
 
 
@@ -1009,11 +1059,16 @@ def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[di
     if not risky and declared_high_risk(pr.get("body", ""), comments):
         risky = ["RISK: high declared"]
     if risky:
+        unmet: list[str] = []
+        seen = {"checks"} if checks_green(check_runs, statuses)[0] else set()   # a review he waits for is the "approved" case
         if state == "approved":
             verdict = "MUST-FIX-CLOSED after two review rounds" if closed else "REVIEW: APPROVE"
-        elif (any(owner_override_for_head(comments, h, author, pr.get("number")) for h in heads)
+        elif (any(owner_override_for_head(comments, h, author, pr.get("number"), head, seen, unmet) for h in heads)
               and any(self_reviewed_for_head(comments, h, author, author_agent) for h in heads)):
             verdict = "OWNER-OVERRIDE + SELF-REVIEW: PASS"
+        elif unmet and (top or not codex_clean_for_head(comments, head)):
+            return "skip", (f"Josh's yes has a condition not met yet: \"{unmet[0]}\"; it needs a CONDITION-MET line for the "
+                            "current head, and the checks or review he named must really be done")
         elif top:
             return "skip", ("top-level PR (" + ", ".join(top[:3]) + (", ..." if len(top) > 3 else "")
                             + ") needs an independent agent REVIEW: APPROVE for the current head sha, or Josh's plain "
@@ -1239,9 +1294,12 @@ def clean_merge_heads(repo: str, token: str, base: str, head: str, shas: list[st
 
 
 def _edited(c: dict) -> bool:
-    """True when GitHub says the comment changed after it was posted (updated_at later than created_at)."""
-    made, changed = _comment_time(c.get("created_at")), _comment_time(c.get("updated_at"))
-    return bool(made and changed and changed > made)
+    """True when GitHub says the comment changed after it was posted, or its edit timestamp cannot be trusted."""
+    updated = c.get("updated_at")
+    if updated is None or updated == "":
+        return False
+    made, changed = _comment_time(c.get("created_at")), _comment_time(updated)
+    return made is None or changed is None or changed != made
 
 
 def _drop_approvals(body: str, keep=None) -> str:
@@ -1288,10 +1346,14 @@ def with_formal_reviews(comments: list[dict], reviews: list[dict]) -> list[dict]
     for c in [*comments, *extra]:
         if _edited(c):
             c = {ROUND_BODY: c.get("body") or "", **c, "body": _drop_approvals(c.get("body") or "")}
-            when = c.get("updated_at") if is_any_hold(c["body"]) else c.get("created_at")
-        else:
+            hold = is_any_hold(c["body"])
             when = c.get("created_at")
-        entries.append((when or "", c))
+            if hold:  # the later of the two times: an edit time earlier than the post must not move a hold back
+                when = max(when, c.get("updated_at"), key=lambda t: _time_sort_key(t, fail_late=True))
+        else:
+            hold = is_any_hold(c.get("body") or "")
+            when = c.get("created_at")
+        entries.append((_time_sort_key(when, fail_late=hold), c))
     return [c for _when, c in sorted(entries, key=lambda e: e[0])]
 
 
@@ -1342,8 +1404,10 @@ def _paged(path: str, token: str, key: str | None = None) -> list:
         items = data.get(key, []) if key else data
         out.extend(items)
         if len(items) < 100:
-            break
-    return out
+            return out
+    if path.split("?", 1)[0].endswith("/files"):
+        return out
+    raise RuntimeError(f"pagination limit reached for {path}")
 
 
 _DECISION_LOG = None
@@ -1457,11 +1521,35 @@ def record_pr_decision(*, repo: str, number: int, head: str, action: str, decide
         return None
 
 
-def _comment_time(stamp: str | None):
-    try:
-        return datetime.datetime.fromisoformat((stamp or "").replace("Z", "+00:00"))
-    except ValueError:
+_UTC_MIN = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+
+
+def _comment_time(stamp) -> datetime.datetime | None:
+    """Parse a timezone-aware ISO-8601 timestamp into UTC, else None."""
+    if not isinstance(stamp, str):
         return None
+    text = stamp.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            return None
+        return dt.astimezone(datetime.timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _time_sort_key(stamp, *, fail_late: bool = False) -> tuple[int, datetime.datetime, int]:
+    """Sort key comparing aware UTC instants, never raw ISO strings (handles offsets, fractions, bad stamps)."""
+    dt = _comment_time(stamp)
+    if dt is not None:
+        return (1, dt, 1 if fail_late else 0)
+    if fail_late and stamp is not None and stamp != "":
+        return (2, _UTC_MIN, 1)
+    return (0, _UTC_MIN, 0)
 
 
 def comment_decisions(pr: dict, files: list[str], comments: list[dict]) -> list[tuple]:

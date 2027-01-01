@@ -2,6 +2,8 @@
 
 # Approving PC terminal steps remotely (Josh, 12 Dec 2026)
 
+_Last updated: 2026-12-31 by Claude. Last checked: 2027-01-01 by Claude (partly: the installed PC helper)._
+
 Josh should never need to type into a terminal on his PC. Steps that used to be "Josh runs this himself"
 (git pull + `sync.sh`, `guard-tripwire.ps1 -Accept`, OpenClaw settings, Hermes config) are run by an agent
 after Josh approves the exact command where he is. The ai-rules hooks still check every call, so the vital
