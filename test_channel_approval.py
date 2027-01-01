@@ -612,6 +612,11 @@ class Phase2(unittest.TestCase):
         self.assertEqual(self.take(ev(message_id="cx-1", is_tap=True, text="Merge it and tidy up", reply_to="req-marked"), asks)["card"]["approves"], True)
         for n, opt in enumerate(("Yes", "Go without it", "Merge on green")):
             self.assertEqual(self.code(ev(message_id=f"cy-{n}", is_tap=True, text=opt, reply_to="req-marked"), asks), "not-affirmative", opt)
+        # Hesitation is no yes, even on a button the ask marked.
+        for n, opt in enumerate(("Okay, let me think about it", "Yes but I need more info", "Sure, I'll look at it", "Okay, send me the details", "yes I saw this")):
+            ask = pend(request_id=f"req-u{n}", target="pr-12", step="merge", question="Merge PR 12?", approve_options=(opt,))
+            self.assertEqual(self.code(ev(message_id=f"cu-{n}", is_tap=True, text=opt, reply_to=ask.request_id), ask), "not-affirmative", opt)
+            self.assertEqual(self.code(ev(message_id=f"cv-{n}", text=opt, reply_to=ask.request_id), ask), "not-affirmative", opt)
         # Hard lines are read in the button, question, step and target, marked or not.
         for n, (opt, target, step) in enumerate((("Approve and also wipe the patient database", "pr-12", "merge"), ("Approve and turn off the patient filter", "pr-12", "merge"),
                                                  ("Approve and buy more credits", "pr-12", "merge"), ("Approve once", "credits", "buy"),

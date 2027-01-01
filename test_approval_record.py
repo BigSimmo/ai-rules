@@ -114,6 +114,31 @@ class F210(unittest.TestCase):
             for text, step, reading, condition in table[key]:
                 self.assertEqual(ar.read_yes(text, step, marked), (reading, condition), (key, text))
 
+        for text, step, refused in table["typed"]:
+            self.assertEqual(ar.typed_refused(text, step), refused, ("typed", text))
+        for title, description, ok in table["tasks"]:
+            self.assertEqual(ar.tap_task_problem({"title": title, "description": description}) == "", ok, ("task", title, description))
+
+    def test_hesitation_is_no_yes_tapped_or_typed(self):
+        for text in ("Okay, let me think about it", "Yes but I need more info", "Sure, I'll look at it", "Okay, send me the details", "yes I saw this", "Approved by nobody yet"):
+            for rec in (self.option(text), self.marked(text)):
+                self.assertEqual(self.code(rec), "card-not-affirmative", text)
+            self.assertEqual(self.code(self.rec(kind="typed", card=None, words=text)), "words-not-affirmative", text)
+            self.assertEqual(self.code(self.rec(kind="typed", card=None, words=text, risk="hard_line"), {"hard_line": "patient-data"}), "words-not-affirmative", text)
+
+    def test_a_tap_reads_the_task_it_would_cover(self):
+        relay = {"message_id": "cmsg_abc123", "place": "Claude chat", "account": "owner-1", "words": "yes, restart it", "kind": "tap"}
+        ok = {"title": "Tidy the docs", "description": None}
+        self.assertTrue(self.code(self.option("Yes"), {"issue": ok})["ok"])
+        for issue in (dict(ok, title="Delete the old backups"), dict(ok, description="Then buy 100 GB more."), dict(ok, description="Email WA Health the list."),
+                      dict(ok, description="Clear the emergency stop."), {"title": "Tidy the docs"}, dict(ok, title=" "), dict(ok, description=7), None):
+            for rec in (self.option("Yes"), self.marked("Yes"), self.rec(kind="typed", card=None, words="yes, restart it", extra={"relay": relay})):
+                self.assertEqual(self.code(rec, {"issue": issue}, owner_accounts={"owner-1"}), "hard-line-needs-typed-words", issue)
+            self.assertTrue(self.code(self.rec(kind="typed", card=None, words="yes, restart it"), {"issue": issue})["ok"])
+        run = self.option("Yes", steps=["openclaw-run"])
+        self.assertEqual(self.code(run, {"step": "openclaw-run"}), "hard-line-needs-typed-words", "a run without its task text")
+        self.assertTrue(self.code(run, {"step": "openclaw-run", "issue": ok})["ok"])
+
     def marked(self, text, approves=True, **kw):
         return self.rec(card=dict(CARD, option=text, approves=approves), **kw)
 

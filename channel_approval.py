@@ -1073,6 +1073,8 @@ def check_event(ev: ChannelEvent, pending: Pending, *, allowlist: dict[str, set[
         if hard and _starts_yes(ev.text) and not no and not set(ar._norm(ev.text).split()) & CONDITION_WORDS and "?" not in ev.text:
             raise Declined("hard-line-needs-explicit-words", f"he must say what and where: {hard_line_words(pending)}")
         raise Declined("not-affirmative", "every word must be a yes, a politeness or part of the ask")
+    if not ev.is_tap and ar.typed_refused(ev.text, f"{pending.step} {pending.target}"):   # so a record made here always verifies
+        raise Declined("not-affirmative", "his words hesitate, ask or refuse")
     if elsewhere and pending.action_digest and pending_count != 1:
         raise Declined("ambiguous-pending", "more than one ask is waiting, and his words can't say which exact version he means")
     if elsewhere and not _names_in_full(ev.text, pending):

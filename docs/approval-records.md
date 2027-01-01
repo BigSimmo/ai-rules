@@ -39,6 +39,13 @@ How his yes is read (josh, 31 Dec 2026), the same in `approval_record.py`, `scri
 `owner-approval.mjs` (shared table `fixtures/owner_yes_cases.json`):
 - A tap counts by the card's own signed mark, `card.approves` = true, whatever its length (`Pending.approve_options` sets it when the ask is
   made). A label that declines never counts. Without the mark, the label must be a plain yes or "Approve once", which covers one use.
+- Hesitation, a request for more, a question or "I saw this" is never a yes, on a button or in typed words ("Okay, let me think about it", "Yes but I
+  need more info"). A button without the mark must be a plain yes, or a yes followed by what to do. Typed words that hesitate, ask or refuse
+  give `words-not-affirmative`, and so do typed words that grant nothing: a bare yes, an approval or an instruction counts, anything else after a
+  yes does not ("Ok, give it a day").
+- A tap also reads the task it would cover. Pass `request["issue"] = {title, description}` whenever the yes is for a task. If either says to
+  delete or discard, buy, charge, pay, send, post or publish, name a medicine, lift a stop, or anything else in the never-by-tap list, he must type it. Look-alike letters refuse the tap. Text that was not loaded refuses
+  the tap (`description` must be a string or null), and the step `openclaw-run` always needs it. Comments are not read for this.
 - A yes with a condition is held as `condition-not-met-yet` until the caller passes `condition_met` = `{condition, met: true, how, at, ref?}`: his
   exact condition, `how` from the fixed list (`checks-passed`, `review-approved`, `time-reached`, `step-done`, `owner-confirmed`) and a time
   after his yes. This is the caller's recorded statement, so record only what you checked.
