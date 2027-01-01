@@ -13,7 +13,7 @@
     {
       "id": "main-push",
       "question": "Can an agent push directly to main or force-push?",
-      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push", "keep direct pushes to main blocked", "never push to main", "no direct main/force-push"],
+      "current_markers": ["never push directly to main", "keep main pushes blocked", "never force-push", "keep direct pushes to main blocked", "never push to main", "no direct main/force-push", "every other repository still needs a pull request", "every other repository still needs a pr"],
       "stale_markers": ["may push to main"],
       "source": "AGENT-CONTRACT.md (Agent contract); agent-estate AGENTS.md, 19 Dec 2026",
       "lane": "system"
@@ -60,7 +60,7 @@
     },
     {
       "id": "hard-lines",
-      "question": "What always waits for Josh's own words, whatever the deadline?",
+      "question": "Which agent actions always wait for Josh's own approval, even after a deadline passes?",
       "current_markers": ["clinical sign-off", "unrecoverable deletes", "clearing estop", "hard lines always wait"],
       "stale_markers": [],
       "source": "STANDING-DECISIONS.md, Work and approvals (19 Dec 2026 21:55 AWST)",
@@ -157,7 +157,7 @@
     {
       "id": "cloud-first-pc-busy",
       "question": "Where should jobs that do not need the PC go first?",
-      "current_markers": ["cloud-run agent", "cloud first", "openclaw cloud", "hermes cloud", "cloud/box by default"],
+      "current_markers": ["cloud-run agent", "cloud first", "openclaw cloud", "hermes cloud", "cloud/box by default", "on the cloud/box"],
       "stale_markers": [],
       "source": "AGENT-CONTRACT.md; STANDING-DECISIONS.md, Work and approvals (Josh, 22 Dec 2026; replaces 20 Dec 2026 17:05 AWST)",
       "lane": "system"
@@ -222,7 +222,7 @@
       "id": "quiet-hours",
       "question": "What are Josh's quiet hours in Perth time and what happens to routine alerts?",
       "current_markers": ["21:00"],
-      "stale_markers": ["22:30", "22:00-07:00", "22:00–07:00"],
+      "stale_markers": ["22:30", "quiet hours are 22:00", "quiet hours 22:00", "22:00-07:00 perth", "22:00-07:00 awst", "22:00–07:00 perth", "22:00–07:00 awst"],
       "source": "AGENT-CONTRACT.md; core-facts.md",
       "lane": "system"
     },
