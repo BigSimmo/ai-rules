@@ -86,6 +86,19 @@ export function elevatedStartupProblem({ env = process.env, execArgv = process.e
 export function cleanChildEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !CHILD_LOADER_ENV_RE.test(k)));
 }
+// The elevated PowerShell may load modules and tools only from folders administrators own. Without this, a look-up could
+// load a module planted in Josh's own Documents, which any agent can write to. Windows PowerShell adds that folder back
+// by itself at startup, so the path is set again inside the session, before the command.
+export function adminOnlyPaths(drive = 'C:\\') {
+  const win = `${drive}Windows\\System32`;
+  return { modules: `${win}\\WindowsPowerShell\\v1.0\\Modules;${drive}Program Files\\WindowsPowerShell\\Modules`, tools: `${win};${drive}Windows;${win}\\Wbem;${win}\\WindowsPowerShell\\v1.0` };
+}
+export function elevatedChild(command, { env = process.env, drive = 'C:\\' } = {}) {
+  const { modules, tools } = adminOnlyPaths(drive), clean = cleanChildEnv(env);
+  const old = Object.entries(clean).find(([k]) => k.toLowerCase() === 'path')?.[1] ?? '';
+  const rest = Object.fromEntries(Object.entries(clean).filter(([k]) => !/^(?:path|psmodulepath)$/i.test(k)));
+  return { command: `$env:PSModulePath='${modules}'\n${command}`, env: { ...rest, Path: old ? `${tools};${old}` : tools, PSModulePath: modules } };
+}
 export function isAgentEnv(env = process.env) {
   return AGENT_ENV_MARKERS.some(k => env[k]);
 }
@@ -133,12 +146,47 @@ const HIDDEN_RE = [
 // admin/prod approval keys (secrets). The installer and the source folder it copies from (scripts\admin-broker in the
 // agent-editable ai-rules checkout) are refused too (21 Dec 2026): run elevated, the installer would make unreviewed local
 // code the admin-only copy. The folder itself (e.g. Remove-Item ...\\admin-broker) is matched as well as paths under it. Josh runs install-admin-broker.ps1 himself from an Administrator window.
-const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|\bESTOP\b|stop-all-agents|install-admin-broker|admin-broker(?![\w-])|run-broker\.cmd/i;
+const CORE_RE = /AgentAdminBroker|admin-approval|prod-approval|owner-approval-pubkeys|owner-passkey|chat-approvals\.on|\bESTOP\b|stop-all-agents|install-admin-broker|admin-broker(?![\w-])|run-broker\.cmd/i;
+// The names above, reached by the common other spellings: a wildcard (AgentAdm*), a short 8.3 name (AGENTA~1) or a simply split
+// name. A wildcard counts only when the command also points at ProgramData, so ordinary wildcards stay free. This narrows the
+// gap and does not close it: whole-folder copies, links, clever splitting and script files can still get past matching words.
+const CORE_NAMES = ['agentadminbroker', 'admin-approval.key', 'prod-approval.key', 'owner-approval-pubkeys.json', 'owner-passkey.json', 'chat-approvals.on',
+  'run-broker.cmd', 'admin-broker', 'hardstops.mjs'];
+const DATA_ROOT_RE = /Program\s*Data|ALLUSERSPROFILE|CommonApplicationData|PROGRA~\d|\bAll Users\b|:[\\/]+\*[\\/]/i;
+const WHOLE_DRIVE = [/\bC:[\\/]*["']?(?:\s|$)/i, /-Recurse\b|\s\/[st]\b/i]; // both present: a search of the whole drive
+// Every folder of ProgramData at once: C:\ProgramData\* or, after a cd there, *\file or a plain * at the end.
+const BARE_STAR_RE = /(?:Program\s*Data|ALLUSERSPROFILE|PROGRA~\d|All Users)[%)}"']{0,3}[\\/]+\*(?:\.\*)?(?![\w.])|(?:^|[\s"',(])(?:\.[\\/])?\*[\\/]/i;
+const SHORT_CORE_RE = /\b(?:AGENTA|AG[0-9A-F]{4}|ADMIN-|ADMINB|ADMINA|PROD-A|OWNER-|RUN-BR|CHAT-A)~\d/i;
+const globRe = g => {
+  let out = '';
+  for (let i = 0; i < g.length; i += 1) {
+    const c = g[i], end = c === '[' ? g.indexOf(']', i + 1) : -1;
+    if (c === '*') { if (!out.endsWith('[^]*')) out += '[^]*'; }
+    else if (c === '?' || end > i + 1) { out += '[^]'; if (end > 0) i = end; } // [abc] is read as any one character: never narrower than Windows
+    else out += c.replace(/[.+^${}()|\\[\]]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`, 'i');
+};
+function reachesCore(text) {
+  if (CORE_RE.test(text) || SHORT_CORE_RE.test(text)) return true;
+  const parts = new Set(), inPath = new Set();
+  for (const m of text.matchAll(/[^\\/\s"'`,;|&(){}=<>$%]+/g)) {
+    const p = m[0];
+    if (p.length > 80 || !/[*?\[]/.test(p) || !/[a-z\d?\[]/i.test(p)) continue;
+    parts.add(p);
+    if (/[\\/]/.test((text[m.index - 1] ?? '') + (text[m.index + p.length] ?? ''))) inPath.add(p);
+  }
+  const tooMany = p => (p.match(/\*/g) ?? []).length > 6;
+  if (!DATA_ROOT_RE.test(text) && !WHOLE_DRIVE.every(re => re.test(text)) &&
+    ![...inPath].some(p => /[a-z]/i.test(p) && !tooMany(p) && globRe(p).test('programdata'))) return false;
+  if (/Admin-?Broker|AgentAdmin|hardstops\.mjs/i.test(text) || BARE_STAR_RE.test(text)) return true;
+  return [...parts].some(p => tooMany(p) || CORE_NAMES.some(n => globRe(p).test(n)));
+}
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
   if (HIDDEN_RE.some(re => re.test(cmd))) return { ok: false, reason: 'hidden, encoded or download-and-run commands are refused; send the plain command' };
-  if (CORE_RE.test(cmd)) return { ok: false, reason: 'ESTOP, admin-helper and approval-key changes are refused here (core); ESTOP is released only by Josh' };
+  if (reachesCore(cmd) || reachesCore(plainForm(cmd))) return { ok: false, reason: 'ESTOP, admin-helper and approval-key changes are refused here (core); ESTOP is released only by Josh' };
   const hs = evaluateHardstops({ toolName: 'PowerShell', command: cmd }, opts.hardstopOpts ?? {});
   if (!hs.allowed) return { ok: false, reason: `${hs.code}: ${hs.reason}` };
   return { ok: true };
@@ -297,6 +345,7 @@ export function recordProblem(record, req, requestSha256, by, { env = process.en
   const phone = Object.hasOwn(req, 'phoneMachine');
   if (phone && RUNNING_INSTALLED && record.kind !== 'passkey') return 'phone passkey required';
   if (record.kind === 'passkey') {
+    if (typeof record.expires_at !== 'string') return 'passkey request refused';
     const start = Date.parse(req.created);
     if (!phone || req.phoneMachine !== osHostname() || !PHONE_COMMANDS.has(req.command) ||
         irreversibleReason(req.command) || autoHoldReason(req.command) ||
@@ -432,6 +481,7 @@ export function approveInChat(id, { requestSha256 = '', quote = '', where = '', 
   const unsigned = unsignedQuoteProblem(req.command);
   if (unsigned) { log(d, { event: 'approve_refused', id: req.id, reason: 'unsigned-quote-non-routine' }); return { ok: false, reason: unsigned }; }
   if (req.command.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters, too long to show Josh in one message` };
+  if (everydayHold(req.command) && anonymousRequester(req.by)) return { ok: false, reason: 'the request names no requesting agent; file it again with --by' };
   const quoteKept = words.slice(0, 500), whereKept = place.slice(0, 200);
   // Recording the same yes again does not start a new 24 hours: they count from when it was first recorded.
   let since = now;
@@ -472,7 +522,7 @@ export function approveByAgent(id, { requestSha256 = '', where = '', by = '', en
   if (self) { log(d, { event: 'approve_refused', id: req.id, reason: 'self-approval', by: String(by).slice(0, 80) }); return { ok: false, reason: self }; }
   const owner = ownerWordsProblem(req.command);
   if (owner) { log(d, { event: 'approve_refused', id: req.id, reason: 'irreversible-needs-owner-words', by: String(by).slice(0, 80) }); return { ok: false, reason: owner }; }
-  if (!autoHoldReason(req.command)) return { ok: false, reason: 'this command is routine: the automatic checker handles it, no second agent is needed' };
+  if (!autoHoldReason(req.command) && !everydayHold(req.command)) return { ok: false, reason: 'this command is routine: the automatic checker handles it, no second agent is needed' };
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
@@ -645,6 +695,35 @@ export function autoHoldReason(command) {
   const s = String(command ?? '');
   return holdReason(s) || (PLAIN_TEXT_RE.test(s) ? '' : holdReason(plainForm(s)));
 }
+// Josh, 1 Jan 2027: "Only everyday PC admin commands may run by themselves. Anything else needs a second agent's yes first."
+// Everyday means every statement is one of these, spelled plainly: no path, variable, bracket, script or other computer. The
+// hold list and checkCommand still apply on top.
+const WORD = String.raw`(?:[A-Za-z0-9_][\w.@-]*|"[A-Za-z0-9_][\w .@-]*"|'[A-Za-z0-9_][\w .@-]*')`;
+const WORDS = String.raw`${WORD}(?:[ \t]*,[ \t]*${WORD}){0,9}`;
+const VIEW = String.raw`(?:[ \t]*\|[ \t]*(?:Select-Object(?:[ \t]+(?:-Property[ \t]+)?${WORDS})?(?:[ \t]+-(?:First|Last)[ \t]+\d{1,4})?|Sort-Object[ \t]+${WORDS}(?:[ \t]+-Descending)?|Format-(?:List|Table)(?:[ \t]+${WORDS})?(?:[ \t]+-AutoSize)?|ConvertTo-Json(?:[ \t]+-Depth[ \t]+\d)?|Measure-Object|Out-String))`;
+const LOOK = '(?:Date|Service|Process|ScheduledTask|ScheduledTaskInfo|MpPreference|MpComputerStatus|NetAdapter|NetIPAddress|NetIPConfiguration|NetIPInterface|NetTCPConnection|NetFirewallRule|NetFirewallProfile|Volume|Disk|PhysicalDisk|HotFix|ComputerInfo|WinEvent|EventLog)';
+const EVERYDAY = [
+  // Looking: named things and simple views only, never a file, a filter script or another computer.
+  String.raw`Get-${LOOK}(?:[ \t]+(?:-(?:Name|DisplayName|TaskName|LogName|ServiceName|InterfaceAlias|State|AddressFamily)[ \t]+)?${WORDS})?(?:[ \t]+-(?:MaxEvents|Newest|Id|LocalPort)[ \t]+\d{1,5})?${VIEW}{0,3}`,
+  // Starting or restarting one named service or scheduled task.
+  String.raw`(?:Start|Restart)-Service(?:[ \t]+-Name)?[ \t]+${WORD}(?:[ \t]+-(?:Force|PassThru)){0,2}`,
+  String.raw`Start-ScheduledTask[ \t]+(?:-TaskName[ \t]+)?${WORD}`,
+  String.raw`powercfg(?:\.exe)?[ \t]+(?:\/l|\/list|\/getactivescheme|\/(?:change|x)[ \t]+(?:monitor|standby|hibernate|disk)-timeout-[ad]c[ \t]+\d{1,4})`,
+  String.raw`ipconfig(?:\.exe)?(?:[ \t]+\/(?:all|flushdns))?`,
+  String.raw`w32tm(?:\.exe)?[ \t]+\/(?:resync|query[ \t]+\/status)`,
+  String.raw`Write-Output[ \t]+${WORD}`,
+  String.raw`\[(?:System\.)?Diagnostics\.Process\]::GetCurrentProcess\(\)\.PriorityClass[ \t]*=[ \t]*'Normal'`,
+].map(x => new RegExp(`^${x}$`, 'i'));
+export const NOT_EVERYDAY = "isn't on the short list of everyday commands";
+export function everydayHold(command) {
+  const s = String(command ?? '');
+  if (s.length > MAX_COMMAND_CHARS || /[^\x20-\x7e\t\r\n]/.test(s)) return NOT_EVERYDAY;
+  if (READ_ONLY_RE.test(s)) return '';
+  const parts = s.split(/;|\r?\n/).map(x => x.trim()).filter(Boolean); // no allowed form has ; or a new line inside it
+  return parts.length && parts.length <= 12 && parts.every(x => x.length <= 300 && EVERYDAY.some(re => re.test(x))) ? '' : NOT_EVERYDAY;
+}
+// What to tell the agent that filed one: Josh is not asked, a second agent is.
+export const secondAgentRoute = (req, requestSha256) => `A different agent (not the one that filed it) reads the exact command and approves it: node scripts/admin-broker/admin.mjs approve-by-agent ${req.id} --sha256 ${requestSha256} --by <agent> --where "<Paperclip task or comment>". Josh doesn't need to be asked`;
 // PowerShell also takes curly quotes as quotes, and runs & ("netsh") as & netsh.
 function plainForm(s) {
   return unquoted(s.replace(/[\u201c-\u201e]/g, '"').replace(/[\u2018-\u201b]/g, "'").replace(/([&.]\s*)\(\s*([^()\n]*?)\s*\)/g, '$1$2'));
@@ -689,7 +768,7 @@ function autoApprovePending(d, env, now, hardstopOpts) {
     if (Object.hasOwn(req, 'phoneMachine')) continue;
     const age = now - Date.parse(req.created);
     if (!(age >= 0 && age <= AUTO_MAX_AGE_MS)) continue;
-    if (autoHoldReason(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for Josh's yes
+    if (autoHoldReason(req.command) || everydayHold(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for a second agent or Josh
     cands.push(file);
   }
   const pick = cands.sort((a, b) => Date.parse(a.req.created) - Date.parse(b.req.created))[0];
@@ -721,6 +800,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     if (!autoApproveEnabled(env)) return 'auto mode is switched off on this PC';
     const hold = autoHoldReason(req.command);
     if (hold) return `auto mode holds commands that ${hold}; it needs Josh's yes in chat`;
+    if (everydayHold(req.command)) return `this command ${NOT_EVERYDAY}; it needs a second agent's yes first`;
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
   }
@@ -729,6 +809,12 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
     const unsigned = unsignedQuoteProblem(req.command);
     if (unsigned) return unsigned;
+    if (everydayHold(req.command)) {
+      // An unsigned note of Josh's words is written by an agent, so here it counts only as that second agent's yes.
+      if (anonymousRequester(req.by)) return 'the request names no requesting agent, so a second agent cannot be told apart from it';
+      const self = selfApprovalProblem(req.by, approval.by, { required: true });
+      if (self) return self;
+    }
     if (approval.expires > now + JOSH_TTL_MS) return 'approval lasts too long';
     return '';
   }
@@ -746,7 +832,7 @@ function verify(approval, req, requestSha256, key, now, env = process.env) {
     // Re-checked here, so a hand-written approval cannot skip the rules: a named second agent, and only for a risky command.
     const self = selfApprovalProblem(req.by, approval.by, { required: true });
     if (self) return self;
-    if (!autoHoldReason(req.command)) return 'agent approval is only for risky commands';
+    if (!autoHoldReason(req.command) && !everydayHold(req.command)) return 'agent approval is only for commands that do not run by themselves';
     if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
     return '';
   }
@@ -847,6 +933,7 @@ export function requestState(id, env = process.env) {
   // The ref is also its own field, so it can be copied without the text around it.
   if (irreversibleReason(req.command)) return { state: `held: ${NOT_BY_PHONE}` };
   if (hold) return { state: `held: this command ${hold}. ${heldApprovalRoute(req, file.requestSha256, { auto })}`, approval_ref: approvalAsk(req, file.requestSha256).ref, approval_question: approvalAsk(req, file.requestSha256).ask };
+  if (auto && everydayHold(req.command)) return { state: `waiting for a second agent: this command ${NOT_EVERYDAY}. ${secondAgentRoute(req, file.requestSha256)}` };
   if (auto) return { state: 'auto mode: runs within a minute while Josh is logged on' };
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }
