@@ -136,6 +136,7 @@ class PrepareRulePrTests(unittest.TestCase):
             "hard-lines.md",
             "core.md",
             "working-rules.md",
+            "rules-index.md",
             "curated-supermemory-saving.md",
             "claude-core-import.md",
             "clinical-rag-agent-keys.md",
