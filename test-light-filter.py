@@ -20,6 +20,14 @@ class LightFilter(unittest.TestCase):
         for text in CASES["pass"]:
             self.assertEqual(light.light_text(text), text)
 
+    def test_every_dose_stays_whole_after_a_patient_number(self):
+        for place in CASES["doses"]["places"]:
+            before, after = place.split("{d}")
+            for amount in CASES["doses"]["amounts"]:
+                for unit in CASES["doses"]["units"]:
+                    dose = f"{amount} {unit} IV{after}"
+                    self.assertTrue(light.light_text(before + dose).endswith(dose), before + dose)
+
     def test_fields_and_tables(self):
         for value, want in CASES["objects"]:
             self.assertEqual(light.light_filter(value)[0], want)

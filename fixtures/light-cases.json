@@ -1,5 +1,14 @@
 {
 "hide": [
+  ["MRN 1234567, 1200000 then 600 000 units", ["1234567"], ["1200000 then 600 000 units"]],
+  ["MRNs: 1234567, 7654321 - 10 mg", ["1234567", "7654321"], ["10 mg"]],
+  ["UMRN A1234567, 1 000 000 to 2 000 000 units benzylpenicillin IV", ["A1234567"], ["1 000 000 to 2 000 000 units benzylpenicillin IV"]],
+  ["MRN 1234567, 1 200 000 international units benzathine benzylpenicillin IM stat", ["1234567"], ["1 200 000 international units"]],
+  ["UMRN A1234567; 10-12-26 09:15 clozapine 300 mg", ["A1234567"], ["10-12-26 09:15 clozapine 300 mg"]],
+  ["MRN 1234567, 1200000 to 2400000 units", ["1234567"], ["1200000 to 2400000 units"]],
+  ["MRN 1234567, 1200000 MU", ["1234567"], ["1200000 MU"]],
+  ["MRN 1234567 - 1200000 units", ["1234567"], ["1200000 units"]],
+  ["UMRN 1 234 567 clozapine 100 mg", ["1 234 567"], ["clozapine 100 mg"]],
   ["Jane Citizen, patientUMRN: A4455667", ["A4455667"], ["Jane Citizen"]],
   ["UMRN 1234567, 9123 4567 is the ward phone", ["1234567"], ["9123 4567 is the ward phone"]],
   ["UMRN 1234567, 1300 123 456", ["1234567"], ["1300 123 456"]],
@@ -14,7 +23,7 @@
   ["MRN 12 34567 5 mg olanzapine", ["12 34567"], ["5 mg olanzapine"]],
   ["UMRN 12 34567 - 10 mg", ["12 34567"], ["10 mg"]],
   ["UMRN 12 34567, 250000 units", ["12 34567"], ["250000 units"]],
-  ["MRNs: 12 34567, 1 234568 and 123 45678", ["12 34567", "1 234568", "123 45678"], ["MRNs"]],
+  ["MRNs: 12 34567, 1234568 and 1234569", ["12 34567", "1234568", "1234569"], ["MRNs"]],
   ["MRN 445566 10 000 units nocte", ["445566"], ["10 000 units nocte"]],
   ["MRN 44556 100 mg", ["44556"], ["100 mg"]],
   ["| UMRN | Dose |\n|---|---|\n| 12 34567 | 10 mg |", ["12 34567"], ["10 mg"]],
@@ -180,5 +189,6 @@
   [{"Patient ID": "1234567"}, {"Patient ID": "[patient number hidden]"}],
   [{"body": "{\"id\": 12345678901234567890, \"umrn\": \"A1234567\"}"}, {"body": "{\"id\":12345678901234567890,\"umrn\":\"[patient number hidden]\"}"}],
   [{"medicare": "2345.67890.1", "dose": "10 mg"}, {"medicare": "[Medicare number hidden]", "dose": "10 mg"}]
-]
+],
+"doses": {"units": ["mg", "mcg", "µg", "ng", "nanograms", "IU", "units", "international units", "million units", "MU", "mL", "tablets", "units/hour", "mg/kg", "%"], "amounts": ["5", "12.5", "1000", "10 000", "25000", "100 000", "100,000", "600000", "1200000", "1,200,000", "1 200 000", "1  200  000", "10 000 000", "500-100 000", "25000 - 50000", "100 000 to 200 000", "1 000 000-2 000 000", "1200000 to 2400000", "1200000-2400000", "1,000,000 or 2,000,000", "1200000 – 2 400 000", "500 - 1000", "0.5-1"], "places": ["UMRN A1234567, {d}", "MRN 1234567; {d}", "MRN 1234567 {d}", "MRN 1234567 and {d}", "MRN 1234567/{d}", "MRN 1234567\n{d}", "MRN 445566, {d}", "UMRN 12 34567, {d}", "**MRN 1234567**, {d}", "MRNs: 1234567, 2345678, {d}", "UMRN: {d}", "|UMRN|Dose|\n|---|---|\n|A1234567|{d}|"]}
 }

@@ -18,6 +18,15 @@ test('hides the three kinds, keeps the rest, and changes nothing the second time
 test('ordinary text passes unchanged', () => {
   for (const text of cases.pass) assert.equal(lightText(text), text);
 });
+test('every dose stays whole after a patient number', () => {
+  const { units, amounts, places } = cases.doses;
+  for (const place of places) for (const amount of amounts) for (const unit of units) {
+    const [before, after] = place.split('{d}');
+    const dose = `${amount} ${unit} IV${after}`;
+    const out = lightText(before + dose);
+    assert.ok(out.endsWith(dose), `${before + dose} => ${out}`);
+  }
+});
 test('fields and tables', () => {
   for (const [value, want] of cases.objects) assert.deepEqual(lightFilter(value).value, want);
 });
