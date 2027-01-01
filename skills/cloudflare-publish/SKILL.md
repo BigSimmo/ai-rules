@@ -3,8 +3,8 @@ name: cloudflare-publish
 description: Publish to Cloudflare with the agents' own key instead of asking Josh to sign in. Use before any cf or wrangler command, or when Cloudflare asks for a login.
 metadata:
   owner: ai-rules
-  version: "1.1.0"
-  last-verified: "2026-12-24 claude-code: a real wrangler deploy and delete of a throwaway Worker with this key, through agentvault on the PC; cf deploy itself still untested"
+  version: "1.2.0"
+  last-verified: "2026-12-24 claude-code: a real wrangler deploy and delete of a throwaway Worker with this key, through agentvault on the PC; cf deploy itself still untested. 2027-01-01 claude cloud chat: read, then create and delete a throwaway KV namespace with curl; billing, members and tokens refused; wrangler from the cloud untested"
 ---
 
 # Cloudflare publish
@@ -28,9 +28,19 @@ Josh approved one agents' key on 22 Dec 2026 (18:58 AWST).
    command hangs on Windows, start its script with `node` and a time limit.
 5. Check the live result, and undo if it fails.
 
+## Claude cloud chats (Josh, 1 Jan 2027: one shared key, pasted by him)
+Chats on the cloud setting `AI System (Cloudflare)` already have this key as a network secret. They can use it but not see it.
+1. Check the stop first, with `curl https://edge.joshsimpson.me/api/estop/state`. The key itself does not obey the emergency
+   stop, so if the page is unreachable or says stopped, change nothing.
+2. Call `https://api.cloudflare.com/client/v4/...` with `curl` and no `Authorization` header; the setting adds it.
+   Never print request headers or try to read the key.
+3. The same backup, undo and check rules apply. Chats started before the setting was chosen don't have the key.
+4. If the key is replaced, Josh must paste the new one into that setting too. Undo: remove the network secret.
+
+## Other hosts
 Without agentvault, use this host's fill-only route to the same item (such as Hermes `agent-vault.ps1 run`).
 If there is none, pass the publish to an agent that has one, or stop and report. Never use `op read` or `op item get`, and never copy the key into a file,
-a chat, a repository, a CI secret or another vault.
+a chat, a repository, a CI secret or another vault. The cloud setting above is the only approved second place.
 
 ## If it is refused
 - Report the exact error and permission. Do not fall back to Josh's login, another agent's key or a new key.
