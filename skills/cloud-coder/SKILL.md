@@ -10,7 +10,7 @@ metadata:
 # Cloud Coder (Google Cloud Run Jobs)
 
 > [!CAUTION]
-> **LOCKED OFF BY DEFAULT — EXPRESS PERMISSION REQUIRED (Josh, 30 Dec 2026 19:54 & 22:31 AWST):** `cloud-coder` is fail-closed blocked by `C:\Users\joshs\AppData\Local\hermes\gcp-cloud-blocked.json` (`blocked: true`). Never unblock or launch `cloud-coder` without Josh's express permission in his current chat for that run (even if GCP credit remains). Before asking, give him the estimated cost and the approved limit it sits inside. Anything beyond that limit needs his exact payment line (working rules §8). Afterwards report what it used and confirm nothing is still running. Re-lock after any approved run finishes.
+> **LOCKED OFF BY DEFAULT — EXPRESS PERMISSION REQUIRED (Josh, 30 Dec 2026 19:54 & 22:31 AWST):** `cloud-coder` is fail-closed blocked by `C:\Users\joshs\AppData\Local\hermes\gcp-cloud-blocked.json` (`blocked: true`). Never unblock or launch `cloud-coder` without Josh's express permission in his current chat for that run (even if GCP credit remains). Before asking, give him the estimated cost and the approved limit it sits inside. If there is no approved limit, or the cost goes beyond it, it needs his exact payment line (working rules §8). Afterwards report what it used and confirm nothing is still running. Re-lock after any approved run finishes.
 
 Use `cloud-coder` (on Windows `PATH`) **only when** Josh expressly authorises turning it on in his current chat (`"turn cloud on"`, `"use cloud"`, `"run in Google Cloud"`, or `"Google Cloud max"` with explicit confirmation to lift the block for that run) for coding, builds, or tests (`coding-runner` / `coding-runner-max` in `us-west1`, project `gen-lang-client-0689052844`).
 
