@@ -152,6 +152,7 @@ class PrepareRulePrTests(unittest.TestCase):
             "ledger/rule-ledger.jsonl",
             "ledger/RULES-LEDGER.md",
             "test-agent-setup-e2e.mjs",
+            "tools/instruction-review/managed_sections.py",
         ]
         for rel in files_to_copy:
             src = REPO_ROOT / rel
