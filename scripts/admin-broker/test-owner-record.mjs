@@ -452,13 +452,26 @@ t('the ask for Josh ends with the approval ref alone on its line', () => {
   }
 });
 t('his words are read the same way as in approval_record.py (shared table)', () => {
-  const { cases, marked } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
+  const { cases, marked, typed, tasks } = JSON.parse(readFileSync(path.join(here, '..', '..', 'fixtures', 'owner_yes_cases.json'), 'utf8'));
   for (const [text, step, reading, condition] of cases) assert.deepEqual(v.readYes(text, step), { reading, condition }, text);
   for (const [text, step, reading, condition] of marked) assert.deepEqual(v.readYes(text, step, true), { reading, condition }, text);
+  for (const [text, step, refused] of typed) assert.equal(v.typedRefused(text, step), refused, `typed: ${text}`);
+  for (const [title, description, ok] of tasks) assert.equal(v.tapTaskProblem({ title, description }) === '', ok, `task: ${title} / ${description}`);
   assert.equal(v.cardSaysYes('Merge both', '', true), true);
   assert.equal(v.cardSaysYes('Yes', '', false), false);
   for (const label of ['Approve once', 'Yes, keep the backup']) assert.equal(v.cardSaysYes(label), true, label);
   for (const label of ['Yes, if checks pass', 'Yes, skip it', 'Approves (relayed by Claude)', 'Approved on behalf of Josh']) assert.equal(v.cardSaysYes(label), false, label);
+});
+t('hesitation is no yes in a signed typed record, and a tap reads the task text a caller passes', () => {
+  const r = file(HELD);
+  refused(byRecord(r, issue(r, { words: 'Okay, let me think about it' })), /words-not-affirmative/);
+  const q = { target: 'x-1', step: 'restart', question: 'Restart it?' }, opts = { publicKeys: new Map(v.loadOwnerPublicKeys({ path: keysFile })), agent: 'codex' };
+  const rec = sign2({ v: 1, id: 'tap-1', kind: 'card', claude_msg_id: 'm-1', said_at: iso(Date.now() - 60_000), expires_at: iso(Date.now() + 60_000), scope: { targets: ['x-1'], steps: ['restart'] },
+    risk: 'low', key_id: 'owner-key', card: { id: 'card-9', question: q.question, option: 'Yes' } });
+  assert.equal(v.verifyOwnerApprovalV2(rec, q, opts).ok, true);
+  assert.equal(v.verifyOwnerApprovalV2(rec, { ...q, issue: { title: 'Tidy up', description: '' } }, opts).ok, true);
+  for (const issue of [{ title: 'Tidy up', description: 'Delete the old files.' }, { title: 'Tidy up' }, null]) assert.equal(v.verifyOwnerApprovalV2(rec, { ...q, issue }, opts).reason, 'hard-line-needs-typed-words');
+  assert.equal(v.verifyOwnerApprovalV2({ ...rec }, { ...q, step: 'openclaw-run' }, opts).reason, 'hard-line-needs-typed-words');
 });
 t('a tap of any length runs; a conditional tap reads as not met yet, because the broker has no way to be shown it was met', () => {
   const card = option => { const r = file(ROUTINE), q = m.adminApprovalRequest(r.request, r.requestSha256);
