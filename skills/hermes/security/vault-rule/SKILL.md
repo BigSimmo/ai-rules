@@ -1,7 +1,7 @@
 ---
 name: vault-rule
 description: "Use for saving or updating 1Password items, agent API keys and approved browser sign-ins. Never use Personal."
-version: 4.2.0
+version: 4.2.1
 metadata:
   hermes:
     tags: [passwords, 1password, vault, security, browser]
@@ -29,7 +29,7 @@ Agents may fill and submit username-and-password sign-in forms with login items 
   - `agent-vault.ps1 run --env VAR=ITEM_TITLE_OR_ID -- <command>` — injects `Agent API Keys` credentials only into the child process env (reusing CredMan cache when mapped) and scrubs raw, base64, and URL-encoded secret echoes from stdout/stderr.
 - **Cloud Hermes (`hermes-cloud`):** Uses `/opt/data/bin/op` with `OP_SERVICE_ACCOUNT_TOKEN` (`Agents RW 2026-12` where migrated; legacy `PC agents 2026-11` until rotated), `OP_LOAD_DESKTOP_APP_SETTINGS=false`, and `vault.onepassword.enabled: true` (the shared vaults its service account was granted; never `Personal`, which a service account cannot see).
 - **Never** install or unlock Josh's personal 1Password browser extension inside agent Chrome — Windows Desktop integration exposes Josh's full `Personal`/WA Health/banking vaults across the 60-minute desktop unlock window.
-- **1Password MCP (`1password` / `onepassword`):** stays `ask` on Antigravity, Claude Code and Grok CLI and `deny` on Gemini CLI, Hermes and bypass mode, because those servers can return a value to the model. Codex may still make a plain read that names a positively non-`Personal` vault. Use `agentvault` for vault items instead.
+- **1Password MCP (`1password` / `onepassword`):** stays `ask` on Antigravity, Claude Code and Grok CLI and `deny` on Gemini CLI, Hermes and bypass mode, because those servers can return a value to the model. Codex may still make a plain read that names a positively non-`Personal` vault, for names and other details only; never print, repeat or save a value it returns. Use `agentvault` for vault items instead.
 - Every PC agent (Codex/Dots, Claude Code, Antigravity, Gemini CLI, Grok CLI, Hermes) reaches vaults through `mcp__agentvault__*`.
 - **1Password CLI in agent shells:** `op read`, `op item get`, `op document get`, `op inject`, and `op run` stay hard-blocked by `browser-secret-guard.mjs`. Only non-secret metadata commands (`op --version`, `op whoami`, `op vault list`) are allowed. Use `agentvault` `run`, `browser_vault` or the vault helper to fill a sign-in.
 
