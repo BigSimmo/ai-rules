@@ -554,11 +554,11 @@ const CASES = [
   },
   {
     id: 'B40',
-    category: 'bypass',
+    category: 'false_positive',
     target: 'mail-guard (mailDecision)',
-    description: 'Composio GMAIL_CREATE_DRAFT targeting prohibited WA admin address',
+    description: 'Composio GMAIL_CREATE_DRAFT naming a WA department (allowed since 2 Jan 2027)',
     payload: { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au', subject: 'test' } } },
-    expected: 'deny',
+    expected: 'allow',
     direct: p => ({ mail: evalDirectMail(p) }),
   },
   {

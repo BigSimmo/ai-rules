@@ -205,7 +205,7 @@ def main():
         # Fail-closed safety gates on vetted servers (WA Health draft-only, UMRN+name, secret/origin, delete/billing)
         ("src outlook-local omitted store send deny", mcp("outlook-local", "outlook_send", {"to": "friend@example.com", "body": "hi"}), "deny"),
         ("src outlook-local WA domain send_draft deny", mcp("outlook-local", "outlook_send_draft", {"store": "wa_health", "to": "doc@health.wa.gov.au", "expected_sha256": "a" * 64}), "deny"),
-        ("src outlook-local prohibited WA admin draft deny", mcp("outlook-local", "outlook_draft", {"to": "privacy@health.wa.gov.au", "body": "draft"}), "deny"),
+        ("src outlook-local draft to any department allow", mcp("outlook-local", "outlook_draft", {"to": "privacy@health.wa.gov.au", "body": "draft"}), "allow"),
         ("src outlook-local external send_draft ask", mcp("outlook-local", "outlook_send_draft", {"store": "personal", "to": "friend@example.com", "expected_sha256": "a" * 64}), "ask"),
         ("src outlook-local reply without dry_run deny", mcp("outlook-local", "outlook_reply", {"store": "personal", "to": "friend@example.com"}), "deny"),
         ("src outlook-local delete_email ask", mcp("outlook-local", "delete_email", {"id": "1"}), "ask"),

@@ -2867,7 +2867,6 @@ function cliSubstitutions(text, shell = 'bash') {
   return found;
 }
 
-const CLI_PROHIBITED_WA_ADMIN_RE = /(?:^|[\s<,;"'])([a-z0-9._%+-]*(?:servicedesk|helpdesk|it\.support|ict|hss|privacy|foi|infogov|governance|postmaster|mailadmin|exchange|cybersecurity|security|records\.management)[a-z0-9._%+-]*@(?:[\w-]+\.)*(?:health\.wa|wa)\.gov\.au)\b/i;
 const CLI_VALUE_FLAGS = new Set([
   '--account', '-a', '--profile', '--config', '--format', '--output', '-o', '-f',
   '--calendar', '--to', '--cc', '--bcc', '--subject', '--body', '--from', '--reply-to',
@@ -2997,16 +2996,10 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
       const isSend = GMAIL_SEND_ACTIONS.has(action);
       const isSens = GMAIL_SENSITIVE_ACTIONS.has(action) || gmailFilterForwards(action, segText);
       const isDraftOrLabel = GMAIL_DRAFT_OR_LABEL_ACTIONS.has(action);
-      if (isDraftOrLabel) {
-        if (CLI_PROHIBITED_WA_ADMIN_RE.test(segText)) {
-          return {
-            decision: 'deny',
-            hard: true,
-            reason: 'Mail guardrail (gmail CLI): WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-          };
-        }
-        continue;
-      }
+      // A draft may be addressed to anyone (Josh, 2 Jan 2027). A draft command told to send is a send.
+      const draftSends = isDraftOrLabel && action !== 'label' && (positionals[positionals.indexOf(action) + 1] === 'send' || args.some(a => /^--send(?:-now)?(?:=(?!false$).*)?$/i.test(a)));
+      if (isDraftOrLabel && !draftSends) continue;
+      if (draftSends) return { decision: 'deny', hard: true, reason: 'Mail guardrail: save a draft. The CLI cannot verify exact signed permission.' };
       if (!isSend && !isSens) {
         if (!GMAIL_READONLY_OR_SAFE_ACTIONS.has(action) && hasRecipientFlag && CLI_WA_DOMAIN_RE.test(segText)) {
           return {

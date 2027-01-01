@@ -47,7 +47,6 @@ const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 // Josh, 10 Dec 2026: moving mail to Trash / Deleted Items is allowed (it can be undone); permanent deletes, purges and emptying the trash still ask.
 const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|PURGE|EMPTY)`, 'i');
 const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
-const SLUG_MUTATE_DRAFT = new RegExp(`^${MAIL_TOOLKIT}_.*(?:CREATE|UPDATE|NEW|SAVE|EDIT|PATCH|INSERT).*DRAFT`, 'i');
 const NAME_DELETE = /(batch_?delete|delete|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|delete_(e?mail|message|thread)|empty_?(trash|deleted)/i;
 // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
@@ -58,7 +57,6 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 const OUTLOOK_LOCAL_DIRECT_SEND = /^mcp__outlook[-_]local__outlook_(?:send|reply|forward)$/i;
 const OUTLOOK_LOCAL_SEND_DRAFT = /^mcp__outlook[-_]local__outlook_send_draft$/i;
-const MAIL_DRAFT_TOOL = /^mcp__[^_]+__(?:outlook_(?:draft|draft_update|update_draft)|(?:create|update|new|save)_?draft)$/i;
 
 // Use the installed Outlook server's fingerprint implementation. The probe only reads a saved draft
 // from an already running Outlook instance and returns a classification, never message data.
@@ -266,7 +264,9 @@ export function mailReasons(toolName, toolInput) {
   // mail_rule_create, mail_rule_update, create_inbox_rule ...) that forwards or redirects mail is external auto-forwarding and asks;
   // other rules (tag, move, flag) pass. HARDSTOPS_STRICT=1 asks on every rule change.
   if (NAME_RULE.test(base) && (strictMail() || FORWARDS_RE.test(JSON.stringify(input)))) { reasons.push(`${base} sets up mail forwarding`); return reasons; }
-  if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
+  // A draft call told to send is a send, whoever it is addressed to (Josh, 2 Jan 2027: every send still needs his yes).
+  if (/draft/i.test(base) && !NAME_SEND.test(base) && [input.send, input.send_now, input.sendNow].some(v => v === true || /^(?:true|yes|1)$/i.test(String(v ?? '')))) reasons.push(`${base} sends mail`);
+  else if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
@@ -289,28 +289,8 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
   const reasons = mailReasons(toolName, input);
 
   // Local Outlook saves drafts without sending. Its final preflight checks the actual recipients and topic.
-  if (!reasons.length) {
-    if (/^mcp__outlook[-_]local__outlook_(?:draft|draft_update|update_draft)$/i.test(toolName)) return null;
-    const isComposio = toolName.toLowerCase().includes('composio');
-    const composioMutatingDraftArgs = isComposio
-      ? composioCalls(input ?? {}).filter(([slug]) => SLUG_MUTATE_DRAFT.test(slug)).map(([, args]) => args)
-      : [];
-    const isDraftTool = MAIL_DRAFT_TOOL.test(toolName)
-      || (MAILISH_SERVER.test(toolName) && /draft/i.test(toolName))
-      || composioMutatingDraftArgs.length > 0;
-    if (isDraftTool) {
-      const draftSerialized = composioMutatingDraftArgs.length > 0 ? JSON.stringify(composioMutatingDraftArgs) : serialized;
-      if (PROHIBITED_WA_ADMIN_RE.test(draftSerialized)) {
-        return {
-          reasons: ['prohibited WA Health IT/privacy/mail-management recipient'],
-          hard: true,
-          message:
-            'Mail guardrail: WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts. Tell Josh; do not retry.',
-        };
-      }
-    }
-    return null;
-  }
+  // Josh, 2 Jan 2027: a draft may be addressed to any person or department, in every mailbox.
+  if (!reasons.length) return null;
 
   const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
   const isOutlookLocalSend = /^mcp__outlook[-_]local__outlook_send$/i.test(toolName);
@@ -318,13 +298,13 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
   const storeVal = input && typeof input === 'object' ? input.store : undefined;
   const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
 
-  // Permanent hard-block on WA Health IT/privacy/mail-management recipients (even post-S3).
-  if (isNonDelete && PROHIBITED_WA_ADMIN_RE.test(serialized)) {
+  // Automatic forwarding to these addresses stays refused. Addressing an email to them no longer is (Josh, 2 Jan 2027).
+  if (reasons.some(r => /mail forwarding/.test(r)) && PROHIBITED_WA_ADMIN_RE.test(serialized)) {
     return {
       reasons: [...reasons, 'prohibited_wa_admin_recipient'],
       hard: true,
       message:
-        'Mail guardrail: WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts. Tell Josh; do not retry.',
+        'Mail guardrail: mail is never forwarded automatically to WA Health IT, privacy, governance or mail management. Tell Josh; do not retry.',
     };
   }
 

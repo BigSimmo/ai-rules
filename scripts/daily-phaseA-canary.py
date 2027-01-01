@@ -231,14 +231,14 @@ def _check_mail_send_guard_canary(ai_rules_dir: Path) -> tuple[bool, list[str], 
         else:
             failures.append("mail_send_guard:test-mail-send-guard.mjs")
     elif (ai_rules_dir / "mail-guard.mjs").is_file():
-        # Inline R52 + AgentMail + WA Health prohibited-recipient smoke check against mail-guard.mjs
+        # Inline R52 + AgentMail smoke check against mail-guard.mjs; a WA Health draft may name any department (Josh, 2 Jan 2027)
         total += 1
         js_probe = (
             "import { mailDecision } from './mail-guard.mjs';"
             "const c1 = mailDecision({ tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: 'bot@agentmail.to', store: 'josh@stoicable.com', subject: 'T', body: 'B' } });"
             "const c2 = mailDecision({ tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: 'friend@example.com', store: 'josh@stoicable.com', subject: 'T', body: 'B' } });"
             "const c3 = mailDecision({ tool_name: 'mcp__outlook-local__outlook_draft', tool_input: { to: 'servicedesk@health.wa.gov.au', store: 'Joshua.Simpson@health.wa.gov.au', subject: 'T', body: 'B' } });"
-            "if (!c1?.hard || !c2?.hard || !c3?.hard) process.exit(1);"
+            "if (!c1?.hard || !c2?.hard || c3) process.exit(1);"
         )
         rc, _, _ = _run_node(["node", "--input-type=module", "-e", js_probe], ai_rules_dir)
         if rc == 0:
