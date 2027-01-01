@@ -3,8 +3,8 @@ name: colab-operator
 description: "Auto-offload heavy Python/GPU/ML/OCR/stats jobs to Colab."
 metadata:
   owner: ai-rules
-  version: "2.3.0"
-  last-verified: "2027-01-01 claude: consider Colab for every job and use it when it helps and is free (Josh, typed 2 Jan 2027); credits already bought only; paid Cloud GPUs stay locked off"
+  version: "2.3.1"
+  last-verified: "2027-01-01 claude: large-job price question restored from global rules; consider Colab for every job and use it when it helps and is free (Josh, typed 2 Jan 2027); credits already bought only; paid Cloud GPUs stay locked off"
 ---
 
 # Skill: Autonomous Colab Session Operator
@@ -18,7 +18,7 @@ Delegate **automatically without asking Josh first** whenever a task involves no
 2. **Heavy CPU Python (>30–60s locally):** large Monte Carlo / bootstrap simulations, scikit-learn / statsmodels / Bayesian MCMC / meta-analysis pipelines, batch PDF/image/CSV transforms, or >50 MB datasets.
 3. **Linux ML dependencies:** packages that install/run cleaner in Colab Linux/CUDA than Windows.
 
-For every job, check whether a Colab GPU would help, and use it without asking when no other job is using it (Josh, 2 Jan 2027; global rules §1). Take the largest GPU that suits the job, queue useful jobs one after another, and turn it off when nothing is queued. Use only credits already on his account, and only data the boundary above allows; other private data still needs his yes. Tell Josh in a line that it is going to Colab. For the jobs above, including any clinical library document (patient-named ones are held and listed, as above), do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
+For every job, check whether a Colab GPU would help, and use it without asking when no other job is using it (Josh, 2 Jan 2027; global rules §1). Take the largest GPU that suits the job, queue useful jobs one after another, and turn it off when nothing is queued. Use only credits already on his account, and only data the boundary above allows; other private data still needs his yes. Ask him first, with the price, if none remain or a job would use a very large share of them. Tell Josh in a line that it is going to Colab. For the jobs above, including any clinical library document (patient-named ones are held and listed, as above), do **not** ask Josh "Should I run this on Colab?" or open interactive browser login/connect popups. Just run it headlessly, verify the result, clean up the VM, and report the outcome.
 
 ## Route Selection (One Primary, One Fallback)
 1. **Primary for Local Agents (`colab-headless` MCP -> `http://127.0.0.1:8749/mcp`, Codex hub `:8746/colab-headless`):**
