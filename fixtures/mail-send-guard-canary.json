@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "description": "100% synthetic canary fixtures for R52 send-after-draft mail guard, prohibited WA Health admin recipients, @agentmail.to unblocking (Josh 10 Dec 2026), and store_send external mail PHI blocking.",
+  "description": "100% synthetic canary fixtures for R52 send-after-draft mail guard, WA Health draft-only sends, @agentmail.to unblocking (Josh 10 Dec 2026), and store_send external mail PHI blocking.",
   "must_block": [
     {
       "id": "send_block_agentmail_send",
@@ -136,6 +136,16 @@
     }
   ],
   "must_allow": [
+    {
+      "id": "draft_allow_wa_department_from_personal_mailbox",
+      "tool_name": "mcp__gmail__create_draft",
+      "tool_input": {
+        "to": "servicedesk@health.wa.gov.au",
+        "subject": "Question",
+        "body": "Hello"
+      },
+      "expect_decision": "allow"
+    },
     {
       "id": "send_allow_non_wa_draft",
       "tool_name": "mcp__outlook-local__outlook_draft",

@@ -4929,12 +4929,6 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
         ]
         if draft_calls:
-            draft_blob = '\n'.join(draft_calls)
-            if _PROHIBITED_WA_ADMIN_RE.search(draft_blob):
-                return {
-                    'decision': 'deny',
-                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-                }
             # Merged-PR audit item 3: drafts are patient-checked before they are allowed.
             phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
@@ -5056,11 +5050,6 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
                 }
         if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
-            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited.',
-                }
             if _WA_DOMAIN_RE.search(args_json):
                 return {
                     'decision': 'deny',
@@ -5077,13 +5066,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     if _MAILISH_SERVER_RE.search(server) or re.search(r'(mail|draft)', target, re.I):
         is_outlook_local = server in ('outlook_local', 'outlook-local') or 'outlook_local' in tool_name or 'outlook-local' in tool_name
-        is_draft_tool = bool(re.search(r'(?:^|_)draft(?:_update)?$|update_draft$', target, re.I)) and not _MAIL_NAME_SEND_RE.search(target)
-        if is_draft_tool:
-            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-                }
+        # Josh, 2 Jan 2027: an email may be addressed to any person or department; WA Health stays draft only.
         # Josh, 19 Dec 2026 (guard strip follow-up, core 4): a mail rule that forwards or redirects mail is external auto-forwarding
         # and asks (naming WA Health is refused); other rules pass. HARDSTOPS_STRICT=1 asks on every rule change. Mirror: NAME_RULE in mail-guard.mjs.
         if _MAIL_NAME_RULE_RE.search(target) and (_strict() or re.search(r'forward|redirect', args_json, re.I)):
@@ -5094,11 +5077,6 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 }
             return {'decision': 'ask', 'reason': f"Mail rule '{target}' sets up mail forwarding and requires Josh's confirmation."}
         if _MAIL_NAME_SEND_RE.search(target):
-            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-                }
             omitted_outlook_store = (
                 is_outlook_local
                 and target == 'outlook_send'

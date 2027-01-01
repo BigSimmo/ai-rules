@@ -111,4 +111,14 @@ check('hermes adapter allows non-WA outlook_draft to normal recipient', () => {
   assert.equal(r.stdout, '{}');
 });
 
+check('a draft may name any person or department; sends and automatic forwarding to them stay refused', () => {
+  const people = ['victoria.smith@health.wa.gov.au', 'benedict@example.wa.gov.au', 'servicedesk@health.wa.gov.au', 'privacy@health.wa.gov.au'];
+  for (const to of people) {
+    for (const tool of ['mcp__gmail__create_draft', 'mcp__outlook-local__outlook_draft', 'mcp__josh_mail__mail_draft'])
+      assert.equal(mailDecision({ tool_name: tool, tool_input: { to, subject: 'Hi', body: 'Hello' } }), null, `${tool} ${to}`);
+    assert.equal(mailDecision({ tool_name: 'mcp__gmail__send_email', tool_input: { to, subject: 'Hi', body: 'Hello' } })?.hard, true, to);
+  }
+  assert.equal(mailDecision({ tool_name: 'mcp__gmail__create_rule', tool_input: { forward_to: 'privacy@x.wa.gov.au' } })?.hard, true);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-mail-send-guard.mjs', passed }));
