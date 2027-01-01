@@ -3,8 +3,8 @@ name: paperclip-handoff
 description: Edit, resolve or close Paperclip tasks, diagnose missing run context (403), and coordinate multi-agent handoffs and checkouts.
 metadata:
   owner: ai-rules
-  version: "1.1.1"
-  last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment"
+  version: "1.1.2"
+  last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment. 2027-01-01 claude-code: Hermes Cloud created one open assigned task for Codex with the four named fields; the rest not re-run"
 ---
 
 # Paperclip Handoff Protocol
@@ -76,6 +76,7 @@ The comment and attribution checks above apply throughout this guide, including 
 
 1. **Verify connectivity / identity if needed:** Check the current client with `paperclipMe`. A board-only client may return 401. In that case `paperclipListAgents` can confirm connectivity only. Never assume agent identity from a client name.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
+   - **Fields for an assigned task:** name all four: `projectId`, `visibility: "open"`, `status: "todo"` and a unique `idempotencyKey`, without `allowDuplicate`. Ordinary work is open. Hermes Cloud's connector refuses an assigned task marked `private`. If a task must stay private, don't mark it open to get it through: report the refusal.
    - **Routine tasks:** The assigned agent checks the result and records evidence. Do not add a reviewer, send another agent an approval request or create a review stage by default. Keep any existing required workflow or repository check. Ask Josh once in the main chat for decisions reserved to him. A review or a task status cannot authorise a protected action.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code, shared work or status on an assigned issue. Only the authorised direct chat task edits and verified closures above are exempt from checkout. Code and shared work still require checkout.
