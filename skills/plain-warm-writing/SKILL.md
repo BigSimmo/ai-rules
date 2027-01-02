@@ -3,8 +3,8 @@ name: plain-warm-writing
 description: "Draft letters/emails/summaries for Josh: answer first, short plain Australian English, warm, numbered actions."
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-23 antigravity: static walk-through of rules, hard lines, Australian spelling, and before/after example"
+  version: "1.0.1"
+  last-verified: "2027-01-01 claude: drafts only when Josh asks, matching working rules 6a"
 ---
 
 # Plain, Warm Writing
@@ -15,7 +15,7 @@ Makes letters, emails and summaries read as plain, warm, human Australian Englis
 
 1. **Never add patient identifiers.** Do not invent, infer or copy in a name, date of birth, address, phone number, UMRN or MRN that the source did not already give you for this task. Use "the patient" or the placeholder the user supplied.
 2. **Keep any UMRN or MRN next to a name masked** (for example `UMRN ****1234`). If you cannot tell whether a number is an identifier, mask it.
-3. **Writing requests produce drafts only.** Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. Hold uncertain messages as drafts.
+3. **Writing requests produce drafts only.** Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. If unsure whether to send, don't: ask him in chat. Create or save a draft only when he asked for one or accepted that suggestion.
 
 ## Style rules
 

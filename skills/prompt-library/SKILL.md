@@ -7,7 +7,7 @@ description: "Use when storing, perfecting, updating, or recalling prompts in th
 
 ## Overview
 
-**Canonical prompts live in Josh's Notion `Prompt Vault` under `Prompt Library`; Supermemory holds only a compact (< 1 KB) sanitized index card for cross-agent discovery.**
+**Canonical prompts live in Josh's Notion `Prompt Vault` under `Prompt Library`; Supermemory may hold only an optional, compact (< 1 KB) sanitized index card for cross-agent discovery.**
 
 Every coding agent on this machine (Antigravity, Claude Code, Codex, Gemini CLI, Copilot CLI, Grok CLI, Grok Bot, Local Hermes) and Hermes Cloud (via `hermes-cloud-mirror`) follow this single pipeline so prompts are safe, polished, copy-ready, deduplicated, and discoverable everywhere.
 
@@ -17,7 +17,7 @@ Every coding agent on this machine (Antigravity, Claude Code, Codex, Gemini CLI,
 
 | Mode | Trigger Examples | Stages Run | Writes Allowed |
 |---|---|---|---|
-| **Capture / Store** | "store this prompt", "save prompt", `/store-prompt`, "add to prompt library" | Stages 1 to 5 (full pipeline) | Notion `Prompt Vault` + 1 verified Supermemory namespace |
+| **Capture / Store** | "store this prompt", "save prompt", `/store-prompt`, "add to prompt library" | Stages 1 to 5 (full pipeline) | Notion `Prompt Vault`, plus an optional card in 1 verified Supermemory namespace (Stage 5) |
 | **Recall / Find** | "find saved prompt", "what was my prompt for..." | Stage 2 (read-only search across Notion + Supermemory) | None |
 | **Refine-Only** | "perfect this prompt without saving", "rewrite this prompt only" | Stage 1 + Stage 4 only | None |
 
@@ -26,7 +26,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 ## The 5-Stage Capture Pipeline
 
 ### Stage 1: Strip Secrets (Hard Gate)
-1. Scan input for API keys, tokens, passwords and credentials. Clinical and patient content may be stored as Josh provides it.
+1. Scan input for API keys, tokens, passwords and credentials. Clinical and patient content may be stored in his private Notion as Josh provides it, within the shared filter: never a UMRN/MRN beside a patient name, or a card, bank, TFN, Medicare or passport number, in archived drafts too. None of it goes in the Supermemory card.
 2. Use `{{PLACEHOLDER}}` variables where they make the prompt reusable. Strip credentials completely (never leave real or sample keys inside stored prompts or comments).
 3. If the user insists on storing live secrets, **refuse storage and stop**.
 4. Run a final pre-write scan on both the Notion payload and Supermemory card before any write tool executes.
@@ -36,7 +36,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 2. Recall relevant durable style and domain constraints. For Recall / Find, search for the prompt's safe title or known topic key in the corresponding Stage 5 namespace using the host's approved, scoped Supermemory route. Use any card as a pointer and confirm the entry in Prompt Vault. If the route is unavailable, search Prompt Vault alone.
 
 ### Stage 3: Duplicate & Update Guard
-- **Same purpose exists in `Prompt Vault`:** Update that existing page in place. Move the prior prompt text into `<toggle color="gray">Original Draft & Improvements Made</toggle>`, update `Last Refined` to today's ISO date, and post the updated Supermemory card on the same `topic_key` using the Stage 5 replacement format.
+- **Same purpose exists in `Prompt Vault`:** Update that existing page in place. Move the prior prompt text into `<toggle color="gray">Original Draft & Improvements Made</toggle>`, update `Last Refined` to today's ISO date, and, only if Stage 5 permits a card, replace the Supermemory card on the same `topic_key` using its replacement format.
 - **Distinct specialization (clearly different inputs/outputs):** Create a new `Prompt Vault` entry, add a `<mention url="...">Related Prompt</mention>` cross-reference in `Usage, Best-Fit Mode & Guardrails`, and state the boundary for when to use each.
 
 ### Stage 4: Perfection + Compaction Pass
@@ -54,7 +54,7 @@ Read `references/notion-schema-and-format.md` for exact IDs, properties, and syn
    - `josh_preferences` — general, clinical-template, or writing-style prompts
    - `codex_continuity` — general coding, agent, or meta-prompting workflows
    - `psychsift_engineering` / `wardflow_design` / `caring_contacts_engineering` / `communication_engineering` — project-scoped prompts (keep strictly isolated)
-   - For clinical templates, use a general, filter-safe title and purpose. Omit clinical terminology, placeholder labels for patient data, patient details and all sample values. Skip the card if the remaining metadata cannot pass the filter or identify the page safely.
+   - For clinical templates, use a general, filter-safe title, purpose, category and triggers. Omit clinical terminology, placeholder labels for patient data, patient details and all sample values. Skip the card if the remaining metadata cannot pass the filter or identify the page safely.
    - New card
      `YYYY-MM-DD. Prompt: <Title>. Purpose: <1-line>. Category: <Category>. Triggers: <triggers>. Placeholders: <list or none>. Hermes Key: <key or none>. Notion: <URL>.`
    - Replacement card

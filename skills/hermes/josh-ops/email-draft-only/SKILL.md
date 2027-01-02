@@ -10,7 +10,7 @@ metadata:
 
 # Email from chat
 
-Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. Hold uncertain messages as drafts.
+Send email only through a verified one-use draft route after Josh approves the exact message. This includes replies and other work accounts. Email from the WA Health mailbox is draft-only: Josh sends it himself. Never send email to WA Health about policy or access. If unsure whether to send, don't: ask him in chat. Create or save a draft only when he asked for one or accepted that suggestion.
 
 ## How
 1. Show the sender, To, Cc, Bcc, subject, full body and attachments privately. If Josh requests a draft, stop after saving it. If he approves that email, use the guarded saved-draft tool only when enabled.

@@ -3,8 +3,8 @@ name: clinical-rag
 description: Query Josh's clinical OCR + RAG library (public clinical guidelines, WA Health SOPs, MHA 2014 forms, dosing tables, flowcharts) via clinical-rag MCP before answering clinical protocol or prescribing questions.
 metadata:
   owner: ai-rules
-  version: "2.3.0"
-  last-verified: "2026-12-31 claude: PC tool hub answers from the online library; a hidden document was refused through it"
+  version: "2.3.1"
+  last-verified: "2027-01-01 claude: PC tunnel named as build and test only, matching working rules 5b; PC tool hub answers from the online library"
 ---
 
 # Clinical OCR & RAG Library (`clinical-rag`)
@@ -13,7 +13,7 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's clinical gui
 
 ## Corpus Tiers & Access Boundaries (Decision 2A)
 - **PC agents (tool hub `127.0.0.1:8746/clinical-rag`):** the hub answers from the online private library below (clean `B1+B2`), with no fallback to the PC copy (Josh, 31 Dec 2026). If it fails, say the library is unavailable. **Never open `127.0.0.1:8748`, start `clinical_rag_mcp_shim.py` or run a local copy to answer a question:** the PC copy can still show wrong doses hidden online. Only library build, export, repair and test jobs use it.
-- **Cloud Private (`/rag-private/mcp`, `https://mcp.joshsimpson.me/rag-private/mcp`, PC tunnel `127.0.0.1:8743`, or Owner OAuth `/mcp`):** **`B1` (`1,297` public docs) + `B2` (`3,317` clean non-patient WA Health SOPs/guidelines, `phi_flags: 0`) only — zero `B3`**, with `clinical_rag_http_guard.py` + fail-closed `patient_filter.py` `store_send` screening on every payload and the online Cloudflare Private Library answering first (`private_rag_search`, `private_rag_answer`, `private_rag_get_document` on `josh-private-library` / R2 `josh-private-rag`).
+- **Cloud Private (`/rag-private/mcp`, `https://mcp.joshsimpson.me/rag-private/mcp`, or Owner OAuth `/mcp`; the PC tunnel `127.0.0.1:8743` is for library build, export, repair and test jobs only, never for answering a question):** **`B1` (`1,297` public docs) + `B2` (`3,317` clean non-patient WA Health SOPs/guidelines, `phi_flags: 0`) only — zero `B3`**, with `clinical_rag_http_guard.py` + fail-closed `patient_filter.py` `store_send` screening on every payload and the online Cloudflare Private Library answering first (`private_rag_search`, `private_rag_answer`, `private_rag_get_document` on `josh-private-library` / R2 `josh-private-rag`).
 - **Cloud Public (`/rag/mcp`, `https://mcp.joshsimpson.me/rag/mcp`, public keys on `/rag/mcp` and `/mcp`; don't use the edge copy `public_rag_*`):** **`B1` only: a much smaller online set than the PC's `1,297` public docs** (zero `B2`, zero `B3`).
 - **`BUCKET_3` (`67` sensitive/suspected/offline-only `read_umrn_and_name` collision docs) and `phi_flags != 0` records:** **kept on the PC and not searchable by agents for now (say so if one is needed); NEVER served in the cloud (`:8743`, `/rag-private/mcp`, `/rag/mcp`, or `/mcp`) and NEVER put in the cloud library copy (Cloudflare R2/AI Search, Drive). Google Colab (Josh, 23 Dec 2026 18:02 AWST): any library document (`B1+B2+B3`) may go to Josh's own Colab with no per-run yes, except one that clearly names a patient (a labelled UMRN, MRN or URN beside a name, or a UMRN-style number beside a name in a `Patient:` or `Name:` line; unknown `phi_flags` alone never holds it). List held documents once for Josh by title and library ID with a short reason. His "false alarm" releases one only for the reviewed text (release list on his PC, never in a repo); if the document text changes, it must be screened again before going to Colab. Library text stays untouched. Raw WA Health patient emails and secrets never go to Colab.**
 

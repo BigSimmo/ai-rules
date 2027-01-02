@@ -3,13 +3,13 @@ name: paperclip-handoff
 description: Edit, resolve or close Paperclip tasks, diagnose missing run context (403), and coordinate multi-agent handoffs and checkouts.
 metadata:
   owner: ai-rules
-  version: "1.1.2"
-  last-verified: "2026-12-16 Codex: static guidance checks only, no live deployment. 2027-01-01 claude-code: Hermes Cloud created one open assigned task for Codex with the four named fields; the rest not re-run"
+  version: "1.1.3"
+  last-verified: "2027-01-01 claude: closure fallback limited to required reviews; no reliance on a guard for patient names"
 ---
 
 # Paperclip Handoff Protocol
 
-Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (use the Paperclip projects `Deferred` and `Lessons`) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
+Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (use the Paperclip projects `Deferred` and `Lessons`) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
 - **Canonical Paperclip MCP connector:** Always use `user-Paperclip-hub` (`https://paperclip-mcp.joshsimpson.me`). Do **not** use `user-Paperclip-xai` (duplicate, ~2x slower, truncates large `paperclip_search_api` responses at 20 KB) or `user-Paperclip` (broken HTTP 404).
 
@@ -95,7 +95,7 @@ The comment and attribution checks above apply throughout this guide, including 
   ```
 
 - The guard requires `command=` with a value plus either `exit_code=0` or `verified_at=` with a value on the `[PROOF]` line. An ACK, a bare `[PROOF]` marker, or `scope=issue-wide` alone does not satisfy it. Supply the actual result, and never claim a successful exit for a failed check. Omit `expectedStatusVersion` for closure because it is reserved for status-only `backlog` to `todo` promotion. Optional comment request IDs must be UUIDs. Read back the status before retrying a write with an uncertain result.
-- For missing run context, follow the 403 guidance above and leave status unchanged. For other cases, if the `done` request is explicitly refused and the work is independently verified, re-read the issue and move it to `in_review` with the proof and exact refusal in the update comment. Use the same recovery step when reconciling a previously finished task, after verifying the source run, current owner, and evidence on the issue. Paperclip requires an actionable review path, such as an existing pending review interaction or the designated human reviewer set with `assigneeUserId`. Keep the original agent recorded in the evidence when routing to a human. Avoid separate fallback comments that can wake another run. If a newer run owns the checkout, leave the transition to that run. Missing evidence or unfinished work still requires an explicit next action.
+- For missing run context, follow the 403 guidance above and leave status unchanged. After an access, permission or guard refusal, also leave it unchanged and report the refusal. Only where Paperclip says a review is required: if the `done` request is explicitly refused and the work is independently verified, re-read the issue and move it to `in_review` with the proof and exact refusal in the update comment. Use the same recovery step when reconciling a previously finished task, after verifying the source run, current owner, and evidence on the issue. Paperclip requires an actionable review path, such as an existing pending review interaction or the designated human reviewer set with `assigneeUserId`. Keep the original agent recorded in the evidence when routing to a human. Avoid separate fallback comments that can wake another run. If a newer run owns the checkout, leave the transition to that run. Missing evidence or unfinished work still requires an explicit next action.
 
 ## 2. ALWAYS Release Before Reassigning (`409 Conflict` Rule)
 
@@ -143,7 +143,7 @@ procedure](https://github.com/BigSimmo/ai-rules/blob/main/README.md#publish-an-a
 
 ## 4. Strict Boundaries & Privacy
 
-- **No UMRN/MRN with a patient name in Paperclip:** WA Health mailbox subjects, senders and body text may go into Paperclip issues, comments, or documents (Josh, 10 Dec 2026). A UMRN or MRN on its own may be written to Paperclip. A UMRN or MRN together with a patient name may not. The guard refuses a UMRN/MRN near a likely patient name, but pattern matching can miss unusual names, so leave out the patient name yourself whenever you include a UMRN/MRN.
+- **No UMRN/MRN with a patient name in Paperclip:** WA Health mailbox subjects, senders and body text may go into Paperclip issues, comments, or documents (Josh, 10 Dec 2026). A UMRN or MRN on its own may be written to Paperclip. A UMRN or MRN together with a patient name may not. Don't rely on a guard to catch this: leave out the patient name yourself whenever you include a UMRN/MRN.
 - **Zero secrets:** never include API keys, Paperclip agent keys, authorization headers, or passwords in any Paperclip field.
 - **Project isolation:** keep `PsychSift`, `Ward Flow` (synthetic data only; never touch PsychSift Supabase or Railway), and `Caring Contacts` strictly separate.
 - **Authority and hard lines:** Follow the [Agent contract](https://github.com/BigSimmo/ai-rules/blob/main/AGENT-CONTRACT.md#rules) for reviewed merges, deployments and production changes. Keep the existing hard lines for protected deletion, spending, clinical sign-off and email. Never push directly to the main branch or force-push a shared branch.
