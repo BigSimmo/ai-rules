@@ -67,6 +67,7 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(xwSecrets?.decision, 'deny');
   assert.equal(xwSecrets?.hard, true);
   // Josh, 13 Dec 2026 (batch A): Crosswalk 'remove' (channel membership) no longer asks, interactive or headless.
+  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'secrets_store_and_fetch_keys'), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
 

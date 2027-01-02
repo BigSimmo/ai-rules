@@ -5049,7 +5049,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': f"Patient filter: {_filter_what(phi['reasons'])} ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
                 }
-        if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
+        # Crosswalk renamed its tools (mail_send_and_manage_subscriptions, secrets_store_and_fetch_keys): match by first word.
+        if re.match(r'mail(?:_|$)', target, re.I) and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
             if _WA_DOMAIN_RE.search(args_json):
                 return {
                     'decision': 'deny',
@@ -5061,7 +5062,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 return {'decision': 'allow'}
             return {'decision': 'ask'}
         # Josh, 13 Dec 2026 (batch A): Crosswalk 'remove' (channel membership) no longer asks; secrets still do.
-        if target == 'secrets':
+        if re.match(r'secrets(?:_|$)', target, re.I):
             return {'decision': 'ask'}
 
     if _MAILISH_SERVER_RE.search(server) or re.search(r'(mail|draft)', target, re.I):

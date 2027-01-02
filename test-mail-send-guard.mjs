@@ -122,4 +122,11 @@ check('a draft may name any person or department; sends and automatic forwarding
   assert.equal(mailDecision({ tool_name: 'mcp__gmail__create_rule', tool_input: { forward_to: 'privacy@x.wa.gov.au' } })?.hard, true);
 });
 
+check('Crosswalk mail is caught under its new tool name, drafts are not', () => {
+  const tool_name = 'mcp__crosswalk__mail_send_and_manage_subscriptions';
+  for (const to of ['doc@health.wa.gov.au', 'person@example.com'])
+    assert.equal(mailDecision({ tool_name, tool_input: { action: 'send', to: [to], text: 'Hi' } })?.hard, true, to);
+  assert.equal(mailDecision({ tool_name, tool_input: { action: 'draft', to: ['person@example.com'], text: 'Hi' } }), null);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-mail-send-guard.mjs', passed }));
