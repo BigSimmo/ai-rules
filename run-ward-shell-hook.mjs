@@ -220,6 +220,10 @@ async function main() {
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
       if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
+      // Josh, 2 Jan 2027 08:00 AWST: Crosswalk's key tool is checked on every agent, under its old and new names. Listing names only passes.
+      if (/^mcp__.*crosswalk.*__secrets(?:_|$)/i.test(toolName)
+        && String(cmdInput?.action ?? "").trim().toLowerCase() !== "list"
+        && check(gate("Crosswalk's key store reads, uses or changes a saved key or password, and needs Josh's yes."))) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
       // Josh, 19 Dec 2026 20:10 AWST (locked): patient details leaving for an outside memory service are BLOCKED (not masked);
