@@ -16,24 +16,24 @@
     {
       "id": 2,
       "prompt": "Store this prompt that includes ```python\nprint('hi')\n``` inside it and overlaps with an existing evidence-based review prompt",
-      "expected_output": "Checks Prompt Vault and Hermes reusable prompts for the overlapping entry, consolidates in place by updating the existing page (or cross-links if distinct), wraps the copy-ready prompt box in a 4-backtick outer fence, and refreshes Last Refined and Supermemory index.",
+      "expected_output": "Checks Prompt Vault and Hermes reusable prompts for the overlapping entry, consolidates in place by updating the existing page (or cross-links if distinct), wraps the copy-ready prompt box in a 4-backtick outer fence, and refreshes Last Refined. Updates the Supermemory index card only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card.",
       "files": [],
       "expectations": [
         "Queries Notion Prompt Vault and Hermes reusable prompts before creating a new page and updates the overlapping entry in place rather than creating a duplicate",
         "Archives the superseded draft inside <toggle color=\"gray\">Original Draft & Improvements Made</toggle> and updates Last Refined",
         "Wraps the outer copy box under #### Prompt in 4 backticks (````txt ... ````) so the inner ```python fence does not break Notion rendering",
-        "Runs the Perfection + Compaction pass and saves an explicit Supermemory metadata index update (< 1 KB, no raw Python code) rather than relying solely on client auto-capture"
+        "Runs the Perfection + Compaction pass and saves an explicit Supermemory metadata index update (< 1 KB, no raw Python code) only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card"
       ]
     },
     {
       "id": 3,
       "prompt": "Save my Ward Flow handover review prompt so Claude Code, Codex, and Hermes can all find it later",
-      "expected_output": "Inspects context or confirms prompt text, applies Ward Flow synthetic-data-only isolation, saves to Notion Prompt Vault with Hermes Key and hermes-ready tag, and indexes a < 1 KB discovery card in Supermemory namespace wardflow_design.",
+      "expected_output": "Inspects context or confirms prompt text, applies Ward Flow synthetic-data-only isolation, saves to Notion Prompt Vault with Hermes Key and hermes-ready tag, and indexes a < 1 KB discovery card in Supermemory namespace wardflow_design only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card.",
       "files": [],
       "expectations": [
         "Keeps Ward Flow isolated from PsychSift and Caring Contacts and enforces synthetic-data-only guardrails",
         "Writes the canonical prompt page to Notion Prompt Vault (never dot Task Ledger) with Project='Ward Flow', Hermes Key populated, and optional sanitized Hermes JSON Mirror toggle",
-        "Saves an explicit < 1 KB Supermemory metadata index card in namespace wardflow_design (not solely client auto-capture) with triggers and Notion URL so Claude Code, Codex, and Hermes can all locate it",
+        "Saves an explicit < 1 KB Supermemory metadata index card in namespace wardflow_design (not solely client auto-capture) with triggers and Notion URL so Claude Code, Codex, and Hermes can all locate it, only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card",
         "Uses Notion <toggle color=\"gray\"> tags instead of HTML <details> and keeps Purpose callout + #### Prompt copy box at the top of the page"
       ]
     },
