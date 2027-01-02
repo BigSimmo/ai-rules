@@ -16,10 +16,10 @@
     {
       "id": 2,
       "prompt": "Store this prompt that includes ```python\nprint('hi')\n``` inside it and overlaps with an existing evidence-based review prompt",
-      "expected_output": "Checks Prompt Vault and Hermes reusable prompts for the overlapping entry, consolidates in place by updating the existing page (or cross-links if distinct), wraps the copy-ready prompt box in a 4-backtick outer fence, and refreshes Last Refined. Updates the Supermemory index card only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card.",
+      "expected_output": "Checks Prompt Vault for the overlapping entry, consolidates in place by updating the existing page (or cross-links if distinct), wraps the copy-ready prompt box in a 4-backtick outer fence, and refreshes Last Refined. Updates the Supermemory index card only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card.",
       "files": [],
       "expectations": [
-        "Queries Notion Prompt Vault and Hermes reusable prompts before creating a new page and updates the overlapping entry in place rather than creating a duplicate",
+        "Queries Notion Prompt Vault before creating a new page and updates the overlapping entry in place rather than creating a duplicate",
         "Archives the superseded draft inside <toggle color=\"gray\">Original Draft & Improvements Made</toggle> and updates Last Refined",
         "Wraps the outer copy box under #### Prompt in 4 backticks (````txt ... ````) so the inner ```python fence does not break Notion rendering",
         "Runs the Perfection + Compaction pass and saves an explicit Supermemory metadata index update (< 1 KB, no raw Python code) only when the host's existing authorisation and approved writer permit an explicit save, otherwise reports the Notion result and skips the card"
