@@ -58,6 +58,11 @@ jobs:
           # No decision log path here: this runner is discarded after the job. PR verdicts stay in GitHub comments and
           # a persistent private host copies them into the private log (`--record-decisions`, docs/approval-records.md).
         run: |
+          # Josh's emergency stop holds merges too. So does a stop page that can't be read: the next run tries again.
+          if ! node scripts/check-stop-page.mjs; then
+            echo "::warning::Nothing was merged: the emergency stop is on, or its page can't be read."
+            exit 0
+          fi
           if [ "$EVENT_NAME" = "schedule" ]; then
             python -B scripts/agent_approved_merge.py --scan
           elif [ "$EVENT_NAME" = "issue_comment" ]; then
