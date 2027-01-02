@@ -1929,6 +1929,7 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
+  'ai-rules/light-filter.mjs', 'ai-rules/light-finder.mjs', 'ai-rules/light-guard.mjs', 'ai-rules/light_filter.py', 'ai-rules/light_guard.py',
   'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
   '.claude/rules/hardstops.md',

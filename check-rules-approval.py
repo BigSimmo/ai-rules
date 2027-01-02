@@ -25,6 +25,7 @@ HARD_LINE_GUARDS = [
     'memory-guard.mjs', 'browser-secret-guard.mjs', 'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
     'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
     'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
+    'light-filter.mjs', 'light-finder.mjs', 'light-guard.mjs', 'light_filter.py', 'light_guard.py',
     'onepassword-redact.mjs', 'onepassword-redact-hook.mjs',
     # Tripwire & patterns & WA Health boundary & split hard-lines list
     'hard-lines.md', 'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'PERMISSIONS.md',
