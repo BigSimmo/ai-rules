@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "129a8526badac33e7eb184948dc1e2454185f196742230bbfbf9c7fa175ad568",
+    "sha256": "1cbb043c51764a0d216153c072fd6e4c146b33faee6a1ee7aef0718e67191d0d",
     "core_sha256": "b568ab7f79eb016b6a6593ef1ed0e6bef9a3b80ab248d59161084b5d1c1b8fe8",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "c45a151e5a3dfa55f49b615223dc659ae758f4ac7dd02affd71d764c3ca3f5cf",
+    "detail_sha256": "bc8216f0711350da73f190963165488af512b745528f592247cd30960214d8e4",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "129a8526badac33e7eb184948dc1e2454185f196742230bbfbf9c7fa175ad568"
+      "sha256": "1cbb043c51764a0d216153c072fd6e4c146b33faee6a1ee7aef0718e67191d0d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "c45a151e5a3dfa55f49b615223dc659ae758f4ac7dd02affd71d764c3ca3f5cf"
+      "sha256": "bc8216f0711350da73f190963165488af512b745528f592247cd30960214d8e4"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -592,7 +592,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "29729221734eb98393f6717d27814d2194388276ca9adc14e6a2554d967e62ee"
+      "sha256": "9066cabdf701677ae83c5bb3bc9c9d669852752aa32f1a6b4f5d149761ae8a7d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1185,7 +1185,7 @@
     "approved_public_sha256": "b6af4172117a3d0bc1c7b51247b42310d7195484b7bace2341a73ab8460b3247",
     "reviewed_private_sections_sha256": {
       "core": "efd7e24a6d4cea2b81f2ea62a0e54d2e5cedfd5c30b9ea534c4c3ce70ece2cb5",
-      "detail": "c45a151e5a3dfa55f49b615223dc659ae758f4ac7dd02affd71d764c3ca3f5cf"
+      "detail": "bc8216f0711350da73f190963165488af512b745528f592247cd30960214d8e4"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1508,13 +1508,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2027-01-02T08:12:16Z",
-    "reviewed": "finished test and read-only checks that name a medicine close with proof (Josh, 2 Jan 2027 15:26 AWST), reviewed by claude-audit-list",
+    "utc": "2027-01-02T13:44:45Z",
+    "reviewed": "closing a task when Josh asks for it (Josh, 2 Jan 2027 21:16 AWST), checked by claude-audit-list",
     "recorded_changes": [
-      "source_master.sha256: 790b7d688207 -> 129a8526bada",
-      "source_master.detail_sha256: c2502fe36d9f -> c45a151e5a3d",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 790b7d688207 -> 129a8526bada",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: c2502fe36d9f -> c45a151e5a3d",
+      "source_master.sha256: b2a3365c13ec -> 1cbb043c5176",
+      "source_master.detail_sha256: b9d52c2c36fb -> bc8216f07113",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b2a3365c13ec -> 1cbb043c5176",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: b9d52c2c36fb -> bc8216f07113",
       "public_projection.reviewed_private_sections: {'core': 'ef -> {'core': 'ef"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
