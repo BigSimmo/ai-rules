@@ -9,7 +9,7 @@
 | `Prompt Vault` (Database ID) | `4187889e8a22814c9bceddb660d9017a` | Inline database inside `Prompt Library` |
 | `Prompt Vault` (Data Source URL) | `collection://4187889e-8a22-8105-9aed-000bae39807a` | Target for `notion-query-data-sources` & `notion-create-pages` (`parent.data_source_id`) |
 | `💬 Prompts` (Legacy Pinned Page) | `3357889e8a2280559e98c7f8680bb878` | Preserve untouched; top callout links to `Prompt Library` |
-| `Hermes reusable prompts` | `4187889e8a22818e8918cad746a49dae` | Read-only duplicate check & optional JSON mirror target |
+| `Hermes reusable prompts` | `4187889e8a22818e8918cad746a49dae` | Retired: preserve untouched, never search or write |
 
 > Verified canonical IDs are populated above; if any page is ever moved or unmounted, fetch `2667889e8a2280e9b904fa9d98dab59c` (`⭐ Important`) or search Notion for `"Prompt Library"` and `"Prompt Vault"` before writing, and never invent IDs.
 
@@ -138,7 +138,7 @@ The example below uses a four-backtick copy box for a prompt that contains a thr
 
 ## Duplicate Query & Update Workflow
 
-1. Search `Prompt Vault` via `notion-query-data-sources` (`mode: "sql"`, table `"collection://4187889e-8a22-8105-9aed-000bae39807a"` with parameterized `?` bindings) and `notion-search` against `Hermes reusable prompts` (`4187889e8a22818e8918cad746a49dae`).
+1. Search `Prompt Vault` via `notion-query-data-sources` (`mode: "sql"`, table `"collection://4187889e-8a22-8105-9aed-000bae39807a"` with parameterized `?` bindings). Don't search the retired `Hermes reusable prompts`.
 2. If updating an existing `Prompt Vault` entry:
    - Fetch the existing page first (`notion-fetch`).
    - Update only changed properties (`notion-update-page`, `command: "update_properties"`, refreshing `date:Last Refined:start`).
