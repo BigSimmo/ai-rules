@@ -58,3 +58,11 @@ SEARCH-EVERYWHERE.md::scripts/local-mcp-hub.mjs
 ai-rules/ledger/estate_ledger.py
 # Hosted OpenClaw Cloud status contract read by hosted_health.mjs (not a file in this repository).
 README.md::state/estate-status.json
+# The shared core names this file by its path in ai-rules; the installed copies sit in other folders.
+AGENTS.md::docs/approval-records.md
+GEMINI.md::docs/approval-records.md
+copilot-instructions.md::docs/approval-records.md
+josh-shared-core.md::docs/approval-records.md
+SOUL.md::docs/approval-records.md
+# One of the example local-only files HOOKS.md lists; it is not in this repository and is often absent.
+HOOKS.md::.local/verify-ci-stamp.json
