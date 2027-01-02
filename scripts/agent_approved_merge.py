@@ -1687,6 +1687,15 @@ def raise_refusals(repo: str, token: str, refusals: list[dict], all_refused: boo
     return failed
 
 
+def stop_holds() -> bool:
+    """True unless Josh's emergency stop page clearly says "not stopped" right now. Anything else holds the merge."""
+    try:
+        return subprocess.run(["node", str(Path(__file__).with_name("check-stop-page.mjs"))], stdout=subprocess.DEVNULL,
+                              timeout=30).returncode != 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
 def process(repo: str, number: int, token: str, dry_run: bool, refusals: list[dict] | None = None) -> str:
     pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
     head = pr["head"]["sha"]
@@ -1737,6 +1746,9 @@ def process(repo: str, number: int, token: str, dry_run: bool, refusals: list[di
             _call("POST", f"/repos/{repo}/issues/{number}/comments", token,
                   {"body": f"{marker}\nNeeds josh to merge: touches {detail}"})
     elif action == "merge":
+        if stop_holds():  # asked again here: a stop can come while earlier PRs are being read
+            _report_held(f"PR #{number} head {head[:12]}: held, the emergency stop is on or its page can't be read")
+            return "held"
         try:
             _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
                   {"merge_method": "merge", "sha": head,

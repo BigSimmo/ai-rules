@@ -1296,5 +1296,38 @@ class TwoRounds(unittest.TestCase):
         self.assertEqual(run(24.25, refused=(1, 2)), (1, ["PATCH", "PATCH"]))
 
 
+class EmergencyStop(unittest.TestCase):
+    def test_a_stop_that_comes_during_a_scan_holds_the_next_merge(self):
+        merged = []
+        def call(method, path, token, body=None):
+            if method == "PUT":
+                merged.append(path)
+            return {"files": []} if "/compare/" in path else {} if method == "PUT" or path.endswith("/status") else pr()
+        def paged(path, token, key=None):
+            if path.endswith("state=open"):
+                return [{"number": n, "head": {"sha": SHA}} for n in (1, 2, 3)]
+            return [{"filename": "a.py"}] if path.endswith("/files") else []
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_STEP_SUMMARY": ""}), \
+                mock.patch.object(aam, "_call", call), mock.patch.object(aam, "_paged", paged), \
+                mock.patch.object(aam, "stop_holds", side_effect=[False, True, True]), \
+                mock.patch.object(aam, "decide", return_value=("merge", "REVIEW: APPROVE")), \
+                mock.patch.object(aam, "record_pr_decision"):
+            self.assertEqual(aam.main(["--scan"]), 0)
+        self.assertEqual(merged, ["/repos/o/r/pulls/1/merge"])
+
+    def test_only_a_clear_stop_page_lets_a_merge_through(self):
+        for answer, holds in ((0, False), (10, True), (3, True), (OSError("no node"), True), (subprocess.TimeoutExpired("node", 30), True)):
+            got = {"side_effect": answer} if isinstance(answer, Exception) else {"return_value": mock.Mock(returncode=answer)}
+            with mock.patch.object(subprocess, "run", **got):
+                self.assertIs(STOP_HOLDS(), holds)
+
+
+STOP_HOLDS = aam.stop_holds
+
+
+def setUpModule():
+    aam.stop_holds = lambda: False  # no test reads the real stop page
+
+
 if __name__ == "__main__":
     unittest.main()
